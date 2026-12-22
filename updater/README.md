@@ -15,7 +15,7 @@ uses Tauri's updater instead, against the same feed and key.
   the repository it runs in, so a fork's builds follow the fork.
 
 The manifests are made by `scripts/release/make-manifest.py` and signed
-offline: see [docs/releasing.md](../docs/releasing.md).
+offline: see [Releasing](../docs/009-releasing.md).
 
 ## Test
 

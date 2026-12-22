@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Generates a self-signed TLS cert/key for local development only.
-# Not for anything that crosses a real network — see README.md's TLS section.
+# Not for anything that crosses a real network — see docs/005-tls-and-pinning.md.
 #
 # Usage: bash relay/scripts/generate-dev-cert.sh [<ip or hostname>...]
 #   Extra arguments are added to the cert alongside localhost/127.0.0.1, so
@@ -8,7 +8,7 @@
 #   `generate-dev-cert.sh 192.168.1.150 my-pc`.
 #
 # An existing certs/dev-key.pem is reused rather than replaced: machines pin
-# the relay's key (see README.md), so a new key would lock every enrolled
+# the relay's key (see docs/005-tls-and-pinning.md), so a new key would lock every enrolled
 # machine out until it's reinstalled with the new -RelayPin.
 set -euo pipefail
 

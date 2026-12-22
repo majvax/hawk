@@ -49,12 +49,21 @@ Releases aren't signed with a Windows code-signing certificate, so SmartScreen w
 | [scripts/](scripts/README.md) | Versioning, release tooling, running a build as the service | Python, PowerShell |
 | [packaging/](packaging), [assets/](assets) | The Arch package; icons | |
 
-And in [docs/](docs):
+The design is in [docs/](docs/README.md), one topic per file:
 
-- [Architecture](docs/architecture.md): how the parts fit together, and the Windows design choices
-- [Security design](docs/security.md): the mitigations and end-to-end encryption
-- [Roadmap](docs/roadmap.md): what's built, planned and being considered
-- [Releasing](docs/releasing.md)
+| | |
+|---|---|
+| [000-architecture.md](docs/000-architecture.md) | How the parts fit together |
+| [001-authentication.md](docs/001-authentication.md) | Accounts, sign-in, two-factor, passkeys, email |
+| [002-machines-and-sharing.md](docs/002-machines-and-sharing.md) | Enrolling machines, sharing them, input |
+| [003-encryption.md](docs/003-encryption.md) | What the relay can't read, and how |
+| [004-security.md](docs/004-security.md) | The other mitigations |
+| [005-tls-and-pinning.md](docs/005-tls-and-pinning.md) | Certificates, and the key machines pin |
+| [006-audit-log.md](docs/006-audit-log.md) | What the relay records |
+| [007-windows-design.md](docs/007-windows-design.md) | Session 0, the secure desktop, input injection |
+| [008-dashboard-hosting.md](docs/008-dashboard-hosting.md) | Served by the relay, or hosted elsewhere |
+| [009-releasing.md](docs/009-releasing.md) | Versions, signing, publishing |
+| [010-roadmap.md](docs/010-roadmap.md) | What's built, planned and being considered, with a page per feature |
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md). Changes are in
 [CHANGELOG.md](CHANGELOG.md).

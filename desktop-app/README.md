@@ -3,12 +3,12 @@
 The dashboard in a window of its own (Tauri), for Windows and Linux. The
 code that holds your keys then comes from a signed install rather than from
 whichever relay served the page. The reasoning is in
-[the roadmap](../docs/roadmap.md#native-dashboard-app).
+[the roadmap](../docs/roadmap/012-native-app.md).
 
 The page is the dashboard's standalone build (`dashboard/dist-app`): the user
 enters their relay's address, and the relay has to list the app's origin in
 `HAWK_ALLOWED_ORIGINS` (see
-[Frontend Hosting](../docs/architecture.md#frontend-hosting)). The Rust side
+[Frontend Hosting](../docs/008-dashboard-hosting.md)). The Rust side
 (`src/main.rs`) is the window, opening links in the browser, and updates from
 the signed release feed.
 

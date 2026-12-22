@@ -13,7 +13,7 @@
 // rejected, DACL limited to SYSTEM, which hawk-capture runs as) alongside the
 // video pipe, and its name is handed to hawk-capture on its command line as
 // `--input-pipe <name>`. Keeping input off the video pipe is the control /
-// data channel separation docs/security.md asks for: a stalled video reader can't
+// data channel separation docs/004-security.md asks for: a stalled video reader can't
 // hold up input, and neither end has to frame two kinds of packet. The
 // stream's encoder settings travel here too: they're control, not data.
 namespace hawk::ipc {

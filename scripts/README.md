@@ -1,7 +1,7 @@
 # Scripts
 
 `bump-version.py` sets the version everywhere, and `release/` holds the
-release tooling (see [docs/releasing.md](../docs/releasing.md)).
+release tooling (see [Releasing](../docs/009-releasing.md)).
 
 The PowerShell scripts below are the developer's way to run a build from
 `bin\` as the service. Installs from a release use `hawk-setup` instead
@@ -44,7 +44,7 @@ default — see `kRelayServerUrl` in `machine/service/main.cpp`) and enrolls:
   answers with against the owner's own MAC under the same code. Only if that
   matches does it pin the owner's key in `owner-key.txt`; from then on it
   admits only viewers the owner has signed a grant for (see
-  [End-to-end encryption](../docs/security.md#end-to-end-encryption)). It logs its own key's fingerprint
+  [End-to-end encryption](../docs/003-encryption.md)). It logs its own key's fingerprint
   (`machine key fingerprint`) on every connect, for the owner to compare.
 - `C:\ProgramData\HawkService\machine.txt` records which machine it enrolled
   as and the key's name (neither is secret). The code file is deleted once
@@ -84,4 +84,4 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall-service.ps1
   file above rather than expecting output in a window.
 - If you change `kRelayServerUrl` to a non-localhost relay, the server's TLS
   certificate must be trusted by this machine (see
-  [TLS](../relay/README.md#tls)).
+  [TLS](../docs/005-tls-and-pinning.md)).

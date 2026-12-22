@@ -222,7 +222,7 @@ fn service_info() -> ServiceInfo {
         executable_path: install_dir().join("hawk-service.exe"),
         launch_arguments: vec![],
         dependencies: vec![],
-        // LocalSystem: what capturing the secure desktop takes (see docs/architecture.md).
+        // LocalSystem: what capturing the secure desktop takes (see docs/007-windows-design.md).
         account_name: None,
         account_password: None,
     }

@@ -13,8 +13,8 @@ ship together:
 - `common/`: the formats of the named pipes between them.
 
 Why it's split this way (Session 0, the secure desktop, input injection) is
-in [docs/architecture.md](../docs/architecture.md); the encryption is in
-[docs/security.md](../docs/security.md#end-to-end-encryption).
+in [Windows design choices](../docs/007-windows-design.md); the encryption is in
+[End-to-end encryption](../docs/003-encryption.md).
 
 `service/main.cpp` and `service/e2e.cpp` mirror `relay/src/protocol.rs` and
 `dashboard/src/e2e.ts`: change them together.

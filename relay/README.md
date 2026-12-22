@@ -10,6 +10,12 @@ Each viewer gets a bounded frame queue. A viewer that falls behind loses
 frames until the next keyframe instead of making the relay buffer video for
 it, and a new viewer starts on a keyframe.
 
+How it works, by topic: [authentication](../docs/001-authentication.md),
+[machines and sharing](../docs/002-machines-and-sharing.md),
+[encryption](../docs/003-encryption.md),
+[TLS and pinning](../docs/005-tls-and-pinning.md) and the
+[audit log](../docs/006-audit-log.md).
+
 ## Development
 
 Needs a Rust toolchain (`cargo`), and `bun` for the dashboard. From the
@@ -62,10 +68,11 @@ Configuration is by environment variable: `HOST` (default `127.0.0.1`),
 `HAWK_DB_PATH` (default `data/hawk.db`), `HAWK_SECRET_KEY_PATH` (default
 `secret.key` beside the database), `PUBLIC_URL` (the address people reach
 the dashboard at, used in links the relay logs and emails), `HAWK_SMTP_URL`
-and `HAWK_MAIL_FROM` (see "Email" below), `HAWK_ALLOWED_ORIGINS` (other
+and `HAWK_MAIL_FROM` (see [Email](../docs/001-authentication.md#email)), `HAWK_ALLOWED_ORIGINS` (other
 origins that may sign in with bearer tokens: the desktop app and any
 separately hosted dashboard, comma separated), `HAWK_WEBAUTHN_RP_ID` and
-`HAWK_WEBAUTHN_ORIGINS` (where passkeys work; see "Passkeys" below),
+`HAWK_WEBAUTHN_ORIGINS` (where passkeys work; see
+[Passkeys](../docs/001-authentication.md#passkeys)),
 `HAWK_AUDIT_RETENTION_DAYS` (how many days the audit log keeps events,
 default 90, `0` for forever; pruned hourly), `HAWK_BACKUP_DIR`,
 `HAWK_BACKUP_INTERVAL` and `HAWK_BACKUP_KEEP` (scheduled backups, below),
@@ -116,268 +123,6 @@ and seals every TOTP seed under it, so a copy of the database alone doesn't
 give the seeds away. Without the key, a restored database still works, but
 every authenticator has to be removed by the admin and set up again.
 
-## Accounts
-
-Accounts are invite-only; there is no open sign-up.
-
-- **First run:** with no accounts in the database, the relay logs a one-time
-  link (`.../invite/<token>`) that creates the **admin** account. Only
-  someone who can read the server's output can claim it. Restarting before
-  it's used replaces the link.
-- **Inviting:** the admin creates single-use invite links (valid 7 days) in
-  the dashboard's Admin tab, and can revoke unused ones.
-- **Admin:** lists users and can disable/enable them. Disabling ends the
-  user's sessions, closes their open dashboards and disconnects the
-  machines they own, immediately. Being admin does not grant access to
-  other people's machines.
-- **Settings:** every user's Settings tab picks the dashboard's accent
-  color (kept in that browser), shows their identity key's fingerprint,
-  changes their password (the current one is checked first; wrong guesses
-  count toward the login throttle) and lists their sessions with the
-  browser and IP each signed in from. A session can be revoked on its own,
-  or all but the current one at once. Changing the password also ends every
-  other session. Revoking closes that session's open dashboards immediately.
-- Passwords never reach the relay. The browser stretches the password
-  (PBKDF2-SHA256, 600,000 iterations, salted with the email) and derives
-  two keys from it: an auth key, which is what login sends and what the
-  relay hashes with argon2id, and a wrapping key, which encrypts the
-  account's identity key before the relay stores it. At least 10 characters,
-  checked by the dashboard. Accounts made before this send their password
-  itself one last time on their next login, which upgrades them. Session
-  and invite tokens are 32 random bytes; the database stores only their
-  SHA-256.
-- Sessions: `hawk_session` cookie, `HttpOnly`, `SameSite=Strict`, `Secure`
-  under TLS, valid 30 days. Every `/api/*` route except login, signup,
-  invite lookup and email verification requires one, as does the
-  `/v1/dashboard` socket, which also rejects a cross-origin `Origin`.
-- Failed logins are throttled per client IP (10 per 15 minutes). Behind a
-  reverse proxy all clients share the proxy's IP, so this is a coarse brake.
-
-### Two-factor authentication
-
-- **Authenticator apps (TOTP, RFC 6238):** SHA-1, 6 digits, 30-second
-  steps, one step of clock drift either way. Settings shows a QR code and
-  the key to type in by hand. A code from the app proves it was set up
-  right before anything is stored. An account can have up to 8, and any of
-  them signs in, so losing one phone isn't a lockout. Each factor remembers
-  the last time step it accepted, so a code can't be used twice.
-- **Passkeys (WebAuthn):** security keys, platform authenticators (Windows
-  Hello, Touch ID, Android) and synced passkeys (`passkeys.rs`): a factor
-  on top of the password, user verification preferred (and required from
-  then on of a passkey that did it at registration), no attestation (only
-  "none" or self-attestation is taken). The checks are the relay's own, in
-  pure Rust: client data (type, challenge, origin, not cross-origin),
-  authenticator data (RP ID hash, user present, backup flags, sign
-  counter) and the signature, ES256, EdDSA or RS256, with `ring`; CBOR is
-  read strictly (no trailing bytes, no indefinite lengths, small and
-  shallow). They share the authenticators' table (`mfa_factors`, kind
-  `passkey`: credential id, a JSON record with the COSE public key, its
-  algorithm and flags, the sign counter in `last_counter`, transports),
-  the limit of 8, the rules for adding and removing, and the
-  admin's reset. Each challenge lives server side, in memory, for 2
-  minutes, is spent by its first answer, and belongs to one account and to
-  one session (adding one, stepping up) or one login ticket. A sign counter
-  that goes backwards is refused and logged as a possibly copied key;
-  synced passkeys, which count 0, aren't affected. No passwordless sign-in:
-  a passkey answers where a code would.
-- **Recovery codes:** the first factor (an authenticator or a passkey)
-  comes with 10 single-use codes (80 random bits each), shown once. Only
-  their SHA-256 is stored.
-  Settings can replace the whole set. Signing in with one sends a notice.
-- **Login** takes two steps for an account with a factor: the password
-  gets a ticket (in memory, 5 minutes, 5 tries), and a code, or a passkey's
-  answer to a challenge for that ticket (`POST /api/login/mfa/passkey`),
-  trades it for the session. Wrong codes and refused passkey answers count
-  against the client IP and against the account (10 per 15 minutes
-  wherever they come from), and against the ticket's tries.
-- **Step-up:** some actions need a factor proved in the last 5 minutes,
-  checked by the relay on each request: enrolling, renaming, endorsing and
-  removing a machine, sharing and unsharing, changing the password, adding
-  and removing factors, new recovery codes, and every change in the Admin
-  tab (reading it doesn't). A refused request answers 403 with
-  `"stepUp": true`; the dashboard asks for a passkey (offered first, when
-  the account has one this page can use) or a code (`POST
-  /api/account/step-up`, after `/api/account/step-up/passkey` for a
-  passkey's challenge) and tries again. Signing in with either counts as
-  stepping up.
-- **Control, files and shells** need the same over the dashboard socket.
-  The relay can't read sealed messages, so it gates whole channels: a view
-  is *elevated* when it starts inside the window, or later on `elevate`, and
-  stays elevated until it ends. Until then the relay drops the view's
-  input, file and shell messages (watching and the clipboard aren't
-  affected), and the dashboard shows **Confirm to control**.
-- **Adding or removing a factor** ends every other session. The first
-  factor is confirmed with the password, later ones by stepping up, so a
-  stolen session can't quietly add its own. A passkey is added in two
-  steps: `POST /api/account/mfa/passkey/setup` (the password or the
-  step-up is checked here) gives the challenge, and
-  `POST /api/account/mfa/passkey` registers what the browser made.
-- **Admin:** the Users table shows who has two-factor on. **Reset
-  two-factor** removes every factor and recovery code of an account that
-  lost them all, and signs it out. **Require two-factor** (only once the
-  admin has it) confines every account without a factor to setting one up
-  after signing in, and keeps anyone from removing their last one.
-- **Audit:** `mfa_added` and `mfa_removed` say which kind of factor and
-  its name; `step_up`, `sign_in` and `mfa_failed` say whether it was a
-  passkey, a code or a recovery code.
-- Security notices (a factor added or removed, new recovery codes, a
-  recovery-code sign-in, a password change, a reset by the admin) go to the
-  account's email address when a mailer is configured.
-
-### Passkeys
-
-A passkey is bound to a relying party ID (a domain), and browsers only let
-pages on that domain or under it use it. The relay is told both:
-
-- `HAWK_WEBAUTHN_RP_ID`: default, the host of `PUBLIC_URL` (or of the
-  listen address). An IP address can't be one, so passkeys are off on a
-  relay without a domain; `off` turns them off anyway.
-- `HAWK_WEBAUTHN_ORIGINS`: the pages that may use them, comma separated.
-  Default: the relay's own origin and every `HAWK_ALLOWED_ORIGINS` entry
-  on the RP ID. Each has to be on the RP ID (or under it), and https, or
-  http on `localhost`; the relay refuses to start otherwise.
-
-A dashboard hosted elsewhere works when it shares a parent domain with the
-relay: `dash.example.com` and `relay.example.com` with
-`HAWK_WEBAUTHN_RP_ID=example.com`. One on an unrelated domain can only
-have them if the RP ID is its domain instead (then the relay-served one
-can't). The dashboard checks its own host against the RP ID and doesn't
-offer passkeys where they can't work. That includes the desktop app,
-whose page is at `tauri.localhost` (Windows) or `tauri://localhost`: no
-relay's passkeys can be bound there, so the app only offers codes.
-Changing the RP ID orphans every passkey made under the old one, and
-turning passkeys off (or losing the domain) leaves them unusable: the
-relay warns at start when passkeys are off with some registered, and an
-account whose only factors are passkeys then needs a recovery code (or
-the admin's reset). `HAWK_WEBAUTHN_RP_ID` must be a host name (letters,
-digits, hyphens, dot-separated, at least one dot unless `localhost`; no
-scheme, port, path or IP), or the relay refuses to start.
-
-### Email
-
-Optional. With `HAWK_SMTP_URL` (`smtps://user:password@host:465`, or
-`smtp://user:password@host:587?tls=required` for STARTTLS) and
-`HAWK_MAIL_FROM` (`Hawk <hawk@example.com>`), the relay sends:
-
-- **Verification links.** A new account gets a link (valid 24 hours, only
-  its hash stored) to confirm its address. It works in any browser, signed
-  in or not. Until it's opened, the account can sign in, but no one can
-  share a machine with it and it can't enroll one. The dashboard can send
-  the link again, at most once a minute and 5 times an hour.
-- **Security notices**, listed above. They never contain a link to act on.
-
-With neither variable set there is no mailer: addresses are taken as
-given, and nothing is sent. Accounts that existed before verification are
-taken as confirmed. Mail goes out in the background, so a broken mail
-server shows in the log, not in the dashboard.
-
-## Machines
-
-Every machine has exactly one owner and its own key pair.
-
-- **Enrolling:** in the dashboard, **Machines > Add machine** makes a
-  one-time enrollment code (25 characters, valid 1 hour) with the relay's
-  address and pin, for hawk-setup's window or as one command,
-  `hawk-setup install machine --relay <address> --pin <pin> --code <code>`
-  (see [installer/](../installer/README.md)). The code is made in the browser, and the relay
-  only ever gets its hash: it keys the bindings that let the machine and its
-  owner trust each other's keys (see
-  [End-to-end encryption](../docs/security.md#end-to-end-encryption)). The
-  service creates an ECDSA P-256 key in the machine's TPM (or the software
-  key store without one) and sends the public key with the code's hash. The
-  relay stores the public key, and consumes the code only once the machine
-  has proven it holds the private key.
-- **Connecting:** hello, then the relay sends a fresh 32-byte challenge and
-  the machine signs it (`hawk-machine-auth-v1\0 || nonce`, verified with
-  `ring`). An unknown or removed machine, a failed proof, a spent or expired
-  code, or a disabled owner closes the socket with `1008` (policy violation)
-  before the machine is registered. Nothing secret is stored server-side or
-  sent over the wire. The dashboard shows owners whether each machine's key
-  is in a TPM ("software key" otherwise); that's as reported by the
-  machine, not attested.
-- **Removing** a machine (owner only) deletes its public key, disconnects
-  it, and takes it away from everyone it was shared with. To bring it back,
-  or move it to another account, enroll it again.
-- Machines enrolled before key-based authentication show "re-enroll needed"
-  and can't connect until they are.
-- Live connections are keyed by machine, so the dashboard also lists your
-  machines while they're offline, with when they were last seen.
-
-### Sharing
-
-An owner can share a machine with another existing account (the admin
-invites them first if they have none), with one of two roles:
-
-- **view** - can watch the screen.
-- **control** - can watch and use the machine's mouse and keyboard.
-
-The owner always has full access and sees, live, who is watching each of
-their machines. Access is enforced twice. The relay only tells a dashboard
-about machines its user can access and checks every `start_view`. The
-machine checks again, from the owner's own signatures: every share is a
-grant the owner's browser signs, every revoke a signed revocation, and the
-machine refuses anyone without a valid grant, so not even the relay can add
-a viewer. Granting, changing or revoking a share, renaming or removing a
-machine all apply to open dashboards immediately; a revoked viewer's stream
-stops at once.
-
-Sharing needs the recipient's identity key, so they must have logged in
-once. The owner's browser pins each recipient's key the first time it's
-seen and shows its fingerprint; a different key later is refused until the
-owner confirms it with them. Shares from before grants existed are signed
-automatically the next time the owner opens the machine's Sharing tab.
-
-A share can also be temporary. These combine freely:
-
-- **Expiry:** for 30 minutes up to a week, or until a chosen date and
-  time. When it runs out the relay deletes the share and cuts off a live
-  viewer, the same as a manual revoke. **+1 h** extends it.
-- **Scheduled start:** the share grants nothing until its start time
-  (e.g. tomorrow 9:00 for 2 hours), then appears on the viewer's dashboard
-  live.
-- **One viewing:** the share is used up when the viewer stops watching, or
-  leaves for more than 60 seconds (long enough for the dashboard to
-  reconnect and resume after a network blip). A machine going offline mid-view
-  doesn't use it up.
-
-Sharing again with the same person replaces the share's terms. A timer in
-the relay wakes at the next start or expiry, so changes land within about a
-second. Starts and ends can be at most a year away.
-
-### Input
-
-A viewer with the **control** role, and the owner, can use the machine as
-well as watch it: clicking the live screen hands it your mouse and keyboard,
-and clicking away (or **Release**) takes them back. **Full screen** also
-asks the browser for a keyboard lock where it supports one (Chromium), so
-shortcuts it would otherwise keep (`Alt+Tab`, `Ctrl+W`, `Esc`) go to the
-machine too; holding `Esc` leaves full screen.
-
-- The dashboard sends pointer positions as a fraction of the screen, button
-  presses, wheel notches and physical keys (`KeyboardEvent.code`). Pointer
-  moves are coalesced to one per repaint.
-- Input is sealed for the machine, so the relay can't read it. The relay
-  still checks the sender's role on **every** input message: input from a
-  `view` share, or from a dashboard that isn't watching that machine at that
-  moment, is dropped without an answer, and each dashboard is capped at 500
-  events a second.
-- The machine opens each event with that viewer's session key, refuses any
-  it has already seen (so input can't be replayed), checks the role its
-  owner granted, clamps positions and wheel deltas, and rejects unusable
-  events.
-- When a viewer stops watching, or their share changes mid-session (which
-  restarts their view), the machine releases whatever that viewer's input
-  was holding down, unless another viewer holds it too. The dashboard
-  releases it as well when the screen loses focus, so nothing stays pressed
-  on the machine with nobody pressing it.
-- The machine replays events with `SendInput`, as physical scancodes and
-  absolute desktop positions — see
-  [Input Injection](../docs/architecture.md#3-input-injection) for what that reaches and what it can't (`Ctrl+Alt+Del` and the
-  UAC prompt, among others).
-- Desktop Duplication doesn't put the machine's own mouse cursor in the
-  captured frames, so while controlling, the viewer's own pointer stands in
-  for it; someone only watching sees no pointer at all.
-
 ### Dashboard connection
 
 If the dashboard loses its link to the relay (relay restart, network loss)
@@ -386,61 +131,3 @@ Coming back online retries straight away. Before each attempt it checks the
 session is still valid, and returns to the login page if it isn't. An open
 live view stays open and resumes once the link is back. If the machine is
 offline at that point, it resumes when the machine reconnects.
-
-### Audit log
-
-`audit_events` records who did what, on which machine, from which address
-(the TCP peer: behind a reverse proxy, the proxy) and browser. Account
-events (sign-ins and failures, wrong codes, step-up, password and factor
-changes, invites, accounts disabled, the MFA policy), machine events
-(enrolled, renamed, removed, shared, unshared) and view events (started
-when the machine accepts, ended with its length and sealed shell/file
-bytes each way, refused, elevated mid-view; the first shell, file and
-picture-paste use per view; every power action, Ctrl+Alt+Del, process
-ended (not which: it's sealed), config change and update install). The relay can't see content, so there is one
-row per view per channel rather than per shell or transfer; quality
-changes and plain input aren't recorded. No secret ever is: events are
-built from typed fields only.
-
-Recording never waits: events go through a bounded queue (4096) to one
-writer task that inserts them in batches; when it's full, events are
-dropped, counted and logged at warn. `GET /api/audit` (cursor-paginated,
-newest first: `machine`, `user`, `kind` comma separated, `since`, `until`,
-`before`, `limit` up to 200) shows a user what they did, what was done to
-their account, and everything on the machines they own;
-`GET /api/admin/audit` shows the admin everything.
-
-## TLS
-
-The relay serves `https`/`wss` whenever it finds a cert and key — by
-default at `certs/dev-cert.pem` / `certs/dev-key.pem`, or wherever
-`TLS_CERT_PATH` / `TLS_KEY_PATH` point. `scripts/generate-dev-cert.sh`
-generates a self-signed one for local dev. If neither is found it falls back to plain
-`http`/`ws` with a logged warning — fine for a throwaway local test, never
-for anything crossing a network you don't control. Note that hawk-service
-always connects with `wss://`, so it can't reach a relay running without TLS.
-
-The hawk-service client validates the server cert the normal way (via the
-Windows trust store), so to point it at a local dev relay you need to import
-`certs/dev-cert.pem` into that machine's **Trusted Root Certification
-Authorities** store first. For anything beyond your own LAN, skip the
-self-signed cert entirely and use one from a real CA (e.g. Let's Encrypt)
-for an actual domain pointed at this server.
-
-### Pinning
-
-On top of the chain check, machines pin the relay's **TLS key**: the relay
-logs `relay certificate pin` at startup (base64 SHA-256 of the
-certificate's SubjectPublicKeyInfo) and the dashboard shows it with every
-enrollment code. A machine with a pin refuses any other key, even from a
-certificate that chains to a root it trusts (a rogue or corporate CA),
-before sending its hello. With a pin, the pin is also all the trust it
-needs: a self-signed certificate is accepted when it carries the pinned
-key, without becoming a root on the machine.
-
-Because it pins the key, not the certificate, renewing the certificate is
-fine **as long as the key stays the same** (e.g. certbot `--reuse-key`). To
-change the key: put the new key's pin on every machine first, alongside the
-old one (`hawk-setup install machine --pin <old> --pin <new>`), then switch the relay
-to it. A machine whose pins don't match logs `refusing ...: server key <pin>
-is not pinned` and retries every 30s.

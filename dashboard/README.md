@@ -2,7 +2,7 @@
 
 The web UI (React, Vite, bun): where people sign in, add machines, watch and
 control them. The browser holds the user's identity key and does its half of
-the [end-to-end encryption](../docs/security.md#end-to-end-encryption).
+the [end-to-end encryption](../docs/003-encryption.md).
 
 The same source is built three ways:
 
