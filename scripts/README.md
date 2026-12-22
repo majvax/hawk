@@ -1,11 +1,11 @@
 # Scripts
 
 `bump-version.py` sets the version everywhere, and `release/` holds the
-release tooling (see "Releasing" in the main README).
+release tooling (see [docs/releasing.md](../docs/releasing.md)).
 
 The PowerShell scripts below are the developer's way to run a build from
 `bin\` as the service. Installs from a release use `hawk-setup` instead
-(`src/installer`), which also locks down `C:\ProgramData\HawkService`,
+([installer/](../installer/README.md)), which also locks down `C:\ProgramData\HawkService`,
 registers updates and can uninstall cleanly. All require an **elevated**
 PowerShell prompt (right-click → Run as administrator). Run them on the
 Windows machine you are capturing, not the relay host.
@@ -28,7 +28,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -EnrollCode
 ```
 
 The service connects to the relay (`wss://127.0.0.1:8080/v1/ws` by
-default — see `kRelayServerUrl` in `src/service/main.cpp`) and enrolls:
+default — see `kRelayServerUrl` in `machine/service/main.cpp`) and enrolls:
 
 - It creates an ECDSA P-256 key **inside the TPM** (Microsoft Platform
   Crypto Provider), non-exportable, so the private key never leaves the
@@ -43,8 +43,8 @@ default — see `kRelayServerUrl` in `src/service/main.cpp`) and enrolls:
   MACs its public key with the code, and checks the owner key the relay
   answers with against the owner's own MAC under the same code. Only if that
   matches does it pin the owner's key in `owner-key.txt`; from then on it
-  admits only viewers the owner has signed a grant for (see "End-to-end
-  encryption" in `src/server/README.md`). It logs its own key's fingerprint
+  admits only viewers the owner has signed a grant for (see
+  [End-to-end encryption](../docs/security.md#end-to-end-encryption)). It logs its own key's fingerprint
   (`machine key fingerprint`) on every connect, for the owner to compare.
 - `C:\ProgramData\HawkService\machine.txt` records which machine it enrolled
   as and the key's name (neither is secret). The code file is deleted once
@@ -83,4 +83,5 @@ powershell -ExecutionPolicy Bypass -File scripts\uninstall-service.ps1
 - Because the service runs in Session 0, it has no console — watch the log
   file above rather than expecting output in a window.
 - If you change `kRelayServerUrl` to a non-localhost relay, the server's TLS
-  certificate must be trusted by this machine (see `src/server/README.md`).
+  certificate must be trusted by this machine (see
+  [TLS](../relay/README.md#tls)).

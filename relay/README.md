@@ -1,15 +1,10 @@
-# Relay server
+# Relay
 
-Rust relay + React/Vite dashboard:
-
-- `relay/` — the relay (axum + tokio, TLS via rustls). Devices (hawk-service
-  clients) connect to `/v1/ws` and register with a `hello` message, then
-  stream H.264 frames up; dashboards connect to `/v1/dashboard` to see who's
-  connected and to start/stop watching a device. It also serves the built
-  dashboard from `frontend/dist`.
-- `frontend/` — the dashboard UI (a bun workspace). `frontend/docs/` is the
-  user documentation served at `/docs`, one Markdown file per page; keep it
-  in step when a feature or a setup step changes.
+The server that browsers and machines connect to (Rust: axum + tokio, TLS via
+rustls). Machines connect to `/v1/ws` and register with a `hello` message,
+then stream H.264 frames up; dashboards connect to `/v1/dashboard` to see
+who's connected and to start/stop watching a machine. It also serves the
+[dashboard](../dashboard/README.md)'s build from `../dashboard/dist`.
 
 Each viewer gets a bounded frame queue. A viewer that falls behind loses
 frames until the next keyframe instead of making the relay buffer video for
@@ -17,26 +12,34 @@ it, and a new viewer starts on a keyframe.
 
 ## Development
 
-Needs a Rust toolchain (`cargo`) and `bun`.
+Needs a Rust toolchain (`cargo`), and `bun` for the dashboard. From the
+repository's root:
 
 ```sh
-bun install       # from src/server, installs the frontend workspace
-bun run certs     # generates a local dev TLS cert into certs/ (one-time)
+bash relay/scripts/generate-dev-cert.sh   # a local dev TLS cert in relay/certs/ (one-time)
+cargo run -p hawk-relay                   # terminal 1: relay on :8080 (https/wss)
 
-bun run dev:relay      # terminal 1 — relay on :8080 (https/wss)
-bun run dev:frontend   # terminal 2 — dashboard on :5173, proxies to :8080
+cd dashboard && bun install && bun run dev   # terminal 2: dashboard on :5173, proxies to :8080
+```
+
+A development relay keeps its state in this folder, ignored by git: `data/`
+(the database and `secret.key`) and `certs/`.
+
+```sh
+cargo test -p hawk-relay
 ```
 
 ### Reaching it from another computer on the LAN
 
 ```sh
-bun run certs -- 192.168.1.150 my-pc   # add this PC's LAN address(es) to the cert
-bun run dev:relay:lan                  # relay on 0.0.0.0:8080 instead of 127.0.0.1
+bash relay/scripts/generate-dev-cert.sh 192.168.1.150 my-pc   # add this PC's LAN address(es) to the cert
+HOST=0.0.0.0 cargo run -p hawk-relay                          # instead of 127.0.0.1
 ```
 
-`bun run certs` reuses the existing key, so the pin enrolled machines check
-stays valid. Windows Firewall also has to let port 8080 in; from an elevated
-PowerShell, limited to the local subnet on Private networks:
+(In PowerShell: `$env:HOST = "0.0.0.0"; cargo run -p hawk-relay`.) The script
+reuses the existing key, so the pin enrolled machines check stays valid.
+Windows Firewall also has to let port 8080 in; from an elevated PowerShell,
+limited to the local subnet on Private networks:
 
 ```powershell
 New-NetFirewallRule -DisplayName "Hawk relay (LAN)" -Direction Inbound -Protocol TCP -LocalPort 8080 `
@@ -44,14 +47,14 @@ New-NetFirewallRule -DisplayName "Hawk relay (LAN)" -Direction Inbound -Protocol
 ```
 
 The other computer then browses to `https://192.168.1.150:8080`. The cert
-is self-signed, so its browser warns until `certs/dev-cert.pem` is imported
-into that computer's trusted roots.
+is self-signed, so its browser warns until `relay/certs/dev-cert.pem` is
+imported into that computer's trusted roots.
 
 ## Production build
 
 ```sh
-bun run build   # builds frontend/dist and the release relay
-bun run start   # serves the built frontend and runs the relay on :8080
+cd dashboard && bun install && bun run build && cd ..   # builds dashboard/dist
+cargo run --release -p hawk-relay                       # serves it, on :8080
 ```
 
 Configuration is by environment variable: `HOST` (default `127.0.0.1`),
@@ -276,9 +279,10 @@ Every machine has exactly one owner and its own key pair.
   one-time enrollment code (25 characters, valid 1 hour) with the relay's
   address and pin, for hawk-setup's window or as one command,
   `hawk-setup install machine --relay <address> --pin <pin> --code <code>`
-  (see `src/installer`). The code is made in the browser, and the relay
+  (see [installer/](../installer/README.md)). The code is made in the browser, and the relay
   only ever gets its hash: it keys the bindings that let the machine and its
-  owner trust each other's keys (see "End-to-end encryption" below). The
+  owner trust each other's keys (see
+  [End-to-end encryption](../docs/security.md#end-to-end-encryption)). The
   service creates an ECDSA P-256 key in the machine's TPM (or the software
   key store without one) and sends the public key with the code's hash. The
   relay stores the public key, and consumes the code only once the machine
@@ -367,93 +371,12 @@ machine too; holding `Esc` leaves full screen.
   releases it as well when the screen loses focus, so nothing stays pressed
   on the machine with nobody pressing it.
 - The machine replays events with `SendInput`, as physical scancodes and
-  absolute desktop positions — see "Input Injection" in the top-level
-  README for what that reaches and what it can't (`Ctrl+Alt+Del` and the
+  absolute desktop positions — see
+  [Input Injection](../docs/architecture.md#3-input-injection) for what that reaches and what it can't (`Ctrl+Alt+Del` and the
   UAC prompt, among others).
 - Desktop Duplication doesn't put the machine's own mouse cursor in the
   captured frames, so while controlling, the viewer's own pointer stands in
   for it; someone only watching sees no pointer at all.
-
-### End-to-end encryption
-
-The relay carries the stream and input but can read neither, and nothing
-it says is taken on trust. Formats are in `relay/src/e2e.rs`,
-`frontend/src/e2e.ts` and `src/service/e2e.cpp`.
-
-- **Identity keys:** every account has an ECDSA P-256 key. Its private half
-  is stored on the relay encrypted under the password-derived wrapping key,
-  and kept in each signed-in browser as a non-extractable WebCrypto key.
-- **Enrollment:** the machine and the owner's browser each MAC their own
-  public key with the enrollment code, which the relay never sees. The
-  machine pins the owner's key only if its MAC checks out; the browser that
-  made the code checks the machine's MAC, then signs the machine's key (an
-  endorsement). From another browser, the owner can compare the machine's
-  fingerprint (logged by the service as `machine key fingerprint`) instead.
-- **Trust:** viewers trust the machine's key through the owner's
-  endorsement. The owner trusts their own key; everyone else pins the
-  owner's key the first time they see it.
-- **Each view:** the browser sends a join signed with its identity key and a
-  fresh ECDH key. The machine checks the owner's grant for that key,
-  answers with its own ECDH key signed by its machine key, and sends the
-  stream key wrapped for that viewer alone. Keys come from HKDF over the
-  shared secret.
-- **Frames:** AES-256-GCM under the stream key, with a counter nonce. The
-  header (keyframe flag, timestamp, key id) stays readable, so the relay can
-  still start a viewer on a keyframe, and is authenticated. When a viewer
-  leaves, everyone else moves to a new stream key.
-- **Input:** AES-256-GCM under a key only that viewer and the machine
-  share, with a counter the machine requires to keep increasing.
-- **Clipboard:** a viewer's paste or read request is sealed like input
-  (same key, same counter, its own associated data, so neither can be
-  replayed as the other). The machine's answer is sealed under a third
-  per-viewer key, the reply key, with its own counter. The relay passes
-  requests on for any role while the viewer is watching, and leaves the
-  rest to the machine. Each message is at most about 342 KB, and there are
-  at most 2 a second per dashboard and per viewer.
-- **Clipboard pictures** (protocol 9): PNG of up to 8 MB, far past that
-  cap, so it goes in 64 KB chunks over an image channel of its own rather
-  than as clipboard text. A viewer's requests (hello, ack, cancel) are
-  sealed like input; the chunks of a picture it pastes are sealed apart
-  from them, with their own associated data, so the relay can pass those
-  on for control alone while the requests go for any role watching. What
-  the machine sends uses a ninth per-viewer key with its own counter, and
-  is queued with file data, behind events and video; its small answers
-  (progress, done, error, too large) are sealed on the reply key instead
-  and go with the events, which are never dropped. A few chunks are
-  unacknowledged at a time either way, so a large picture never holds up
-  input or the stream. Requests are budgeted at 256 a second per dashboard
-  and chunks at 32 MB/s, both apart from clipboard text's budget; each
-  message is at most about 89 KB. Only for machines that speak protocol 9.
-- **Files:** requests and upload chunks are sealed like input, with their
-  own associated data. What the machine sends back (listings, progress,
-  download chunks) uses a fourth per-viewer key with its own counter,
-  because the relay queues it apart from everything else and may deliver it
-  out of order with the rest. Only passed on for control, dev or owner. The relay queues
-  file data per dashboard in a bounded queue, written after events and
-  video, and drops what overflows. It caps each message at about 171 KB and
-  each dashboard at 64 MB/s of uploads.
-- **Shells:** the same scheme with a fifth per-viewer key for output, and
-  their own associated data. Only passed on for roles that may open shells
-  (dev and owner); output shares the bounded per-dashboard queue with file
-  data, and keystrokes are budgeted at 1 MB/s per dashboard.
-- **Config:** a request for the machine's config, or the owner's change to
-  it, is sealed like input with its own associated data. The machine's
-  answer (the schema, the values, or why a change was refused) uses an
-  eighth per-viewer key with its own counter. The relay passes requests on
-  for control and the owner, and changes for the owner alone, elevated;
-  the machine checks the role and every value again. At most 16 KB a
-  request, one a second per dashboard.
-- **Roles** are capabilities, not a ladder (see the top-level README): dev
-  gets shells and files but no screen. The machine never gives a dev viewer
-  the stream key, and the relay neither starts capture for it nor forwards
-  it frames.
-- **Limits:** the relay can still refuse service, see who watches what and
-  when, and delay a revocation it should pass on, though not past the
-  share's expiry. A dashboard served by a compromised relay could be
-  modified to leak keys; a separately hosted dashboard (see the top-level
-  README) closes that.
-- Machines enrolled before end-to-end encryption have no pinned owner key
-  and refuse every viewer until they're enrolled again.
 
 ### Dashboard connection
 
@@ -491,8 +414,8 @@ their account, and everything on the machines they own;
 
 The relay serves `https`/`wss` whenever it finds a cert and key — by
 default at `certs/dev-cert.pem` / `certs/dev-key.pem`, or wherever
-`TLS_CERT_PATH` / `TLS_KEY_PATH` point. `bun run certs` generates a
-self-signed one for local dev. If neither is found it falls back to plain
+`TLS_CERT_PATH` / `TLS_KEY_PATH` point. `scripts/generate-dev-cert.sh`
+generates a self-signed one for local dev. If neither is found it falls back to plain
 `http`/`ws` with a logged warning — fine for a throwaway local test, never
 for anything crossing a network you don't control. Note that hawk-service
 always connects with `wss://`, so it can't reach a relay running without TLS.
@@ -521,11 +444,3 @@ change the key: put the new key's pin on every machine first, alongside the
 old one (`hawk-setup install machine --pin <old> --pin <new>`), then switch the relay
 to it. A machine whose pins don't match logs `refusing ...: server key <pin>
 is not pinned` and retries every 30s.
-
-## Roadmap
-
-Planned work on the server. Nothing below is implemented yet.
-
-- **On-machine indicator.** Show something on the shared PC itself while
-  anyone is watching it.
-

@@ -17,4 +17,4 @@ Every install trusts one minisign key, baked in at build time. Releases
 are built by CI from a tag but signed offline, so the key that ships code
 to every install never sits in CI. An install only ever moves forward,
 and only to files whose SHA-256 is in a manifest that key signed. The
-design is described in `src/update/src/lib.rs` and the main README.
+design is described in `updater/src/lib.rs` and [docs/releasing.md](docs/releasing.md).
