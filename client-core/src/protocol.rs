@@ -1,0 +1,319 @@
+//! What travels on the dashboard socket. Mirrors relay/src/protocol.rs and
+//! dashboard/src/protocol.ts.
+
+use serde::{Deserialize, Serialize};
+
+use crate::statement::Signed;
+
+/// Bumped with relay/src/protocol.rs when a message changes in a way the
+/// other side can't follow.
+pub const PROTOCOL_VERSION: u32 = 11;
+
+/// What a user may do with a machine. Not a ladder: dev gets a shell and
+/// files, but neither the screen nor input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    View,
+    Control,
+    Dev,
+    Owner,
+}
+
+impl Role {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Some(match text {
+            "view" => Self::View,
+            "control" => Self::Control,
+            "dev" => Self::Dev,
+            "owner" => Self::Owner,
+            _ => return None,
+        })
+    }
+
+    pub fn can_view(self) -> bool {
+        self != Self::Dev
+    }
+
+    /// Sends mouse and keyboard input.
+    pub fn can_control(self) -> bool {
+        matches!(self, Self::Control | Self::Owner)
+    }
+
+    pub fn can_use_files(self) -> bool {
+        self != Self::View
+    }
+
+    pub fn can_open_shells(self) -> bool {
+        matches!(self, Self::Dev | Self::Owner)
+    }
+}
+
+/// A machine as the signed-in user sees it. The flags at the end say what
+/// it takes right now from this user's role; all are off while it's offline.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Machine {
+    pub id: String,
+    pub name: String,
+    pub hostname: String,
+    pub owner_email: String,
+    pub role: Role,
+    pub online: bool,
+    /// Unix seconds.
+    pub last_seen_at: Option<i64>,
+    /// Unix seconds, when a temporary share ends.
+    pub access_expires_at: Option<i64>,
+    /// The share is used up by one viewing.
+    #[serde(default)]
+    pub single_view: bool,
+    /// Who is watching; only the owner is told.
+    pub viewers: Option<Vec<String>>,
+    /// Base64. Not to be trusted before [`crate::trust::check`].
+    pub public_key: Option<String>,
+    pub owner_public_key: Option<String>,
+    pub endorsement: Option<String>,
+    /// Whether the owner has signed a grant for this user.
+    #[serde(default)]
+    pub granted: bool,
+    pub version: Option<String>,
+    pub update_available: Option<String>,
+    #[serde(default)]
+    pub restarting: bool,
+    #[serde(default)]
+    pub analytics: bool,
+    #[serde(default)]
+    pub power: bool,
+    #[serde(default)]
+    pub audio_devices: bool,
+    #[serde(default)]
+    pub ping: bool,
+    #[serde(default)]
+    pub config: bool,
+    #[serde(default)]
+    pub quality: bool,
+    #[serde(default)]
+    pub sas: bool,
+    /// Types `text` events as characters, whatever its keyboard layout.
+    #[serde(default)]
+    pub text: bool,
+    #[serde(default)]
+    pub end_process: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ClipboardAccess {
+    #[default]
+    Off,
+    /// Read when asked.
+    Pull,
+    /// Copies made on the machine are also pushed.
+    Sync,
+}
+
+/// The machine's answer to a join, as it arrives: worth nothing until
+/// [`crate::session::ViewSession::accept`] has checked it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Answer {
+    pub statement: String,
+    pub signature: String,
+    pub wrapped_key: String,
+    #[serde(default)]
+    pub clipboard: ClipboardAccess,
+    #[serde(default)]
+    pub files: bool,
+    #[serde(default)]
+    pub shell: bool,
+    #[serde(default)]
+    pub analytics: bool,
+    #[serde(default)]
+    pub clipboard_images: bool,
+}
+
+/// What the relay says on the socket.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum Event {
+    Snapshot { machines: Vec<Machine> },
+    MachineUpdated { machine: Box<Machine> },
+    MachineRemoved { id: String },
+    /// The machine dropped off while it was being viewed.
+    CaptureEnded { device_id: String },
+    ViewAccepted {
+        device_id: String,
+        #[serde(flatten)]
+        answer: Answer,
+    },
+    ViewRejected { device_id: String, reason: String },
+    /// Whether the relay passes on this view's input, files and shells.
+    Elevation { device_id: String, elevated: bool },
+    StreamKey { device_id: String, wrapped_key: String },
+    Clipboard { device_id: String, sealed: String },
+    ClipboardImage { device_id: String, sealed: String },
+    ClipboardImageReply { device_id: String, sealed: String },
+    File { device_id: String, sealed: String },
+    Shell { device_id: String, sealed: String },
+    Metrics { device_id: String, sealed: String },
+    Audio { device_id: String, sealed: String },
+    Config { device_id: String, sealed: String },
+    Sas { device_id: String, sealed: String },
+    EndProcess { device_id: String, sealed: String },
+    Pong { device_id: String, nonce: String },
+    /// What the stream is encoded at: bits per second, frames per second.
+    Quality { device_id: String, preset: String, bitrate: u32, fps: u32 },
+    /// Something a newer relay says that this client doesn't know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// A message to the relay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Command {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    device_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    join: Option<Signed>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sealed: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nonce: Option<String>,
+}
+
+impl Command {
+    fn plain(kind: &'static str, machine: &str) -> Self {
+        Self { kind, device_id: machine.to_owned(), join: None, sealed: None, nonce: None }
+    }
+
+    pub fn start_view(machine: &str, join: Signed) -> Self {
+        Self { join: Some(join), ..Self::plain("start_view", machine) }
+    }
+
+    pub fn stop_view(machine: &str) -> Self {
+        Self::plain("stop_view", machine)
+    }
+
+    /// Asks for input, files and shells on a view, once the session has
+    /// proved a second factor lately. Answered with [`Event::Elevation`].
+    pub fn elevate(machine: &str) -> Self {
+        Self::plain("elevate", machine)
+    }
+
+    /// Asks the machine to echo `nonce`, to time the round trip.
+    pub fn ping(machine: &str, nonce: &str) -> Self {
+        Self { nonce: Some(nonce.to_owned()), ..Self::plain("ping", machine) }
+    }
+
+    /// Owner only: installs the update the machine is holding.
+    pub fn install_update(machine: &str) -> Self {
+        Self::plain("install_update", machine)
+    }
+
+    pub(crate) fn sealed(kind: &'static str, machine: &str, sealed: String) -> Self {
+        Self { sealed: Some(sealed), ..Self::plain(kind, machine) }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MouseButton {
+    Left,
+    Right,
+    Middle,
+}
+
+pub const MODIFIER_CTRL: u32 = 1;
+pub const MODIFIER_ALT: u32 = 2;
+pub const MODIFIER_SHIFT: u32 = 4;
+pub const MODIFIER_WIN: u32 = 8;
+
+/// The most UTF-16 units one text event carries.
+pub const MAX_TEXT_UNITS: usize = 16;
+
+/// One notch of the wheel.
+pub const WHEEL_DELTA: i32 = 120;
+
+/// One input event. Positions are a fraction of the captured screen, 0 to 1
+/// from its top left. Keys are physical ones, named as in the web's
+/// `KeyboardEvent.code`, and read through the machine's own layout.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum InputEvent {
+    MouseMove { x: f64, y: f64 },
+    MouseButton { button: MouseButton, down: bool },
+    /// In [`WHEEL_DELTA`] units; positive is up and right.
+    Wheel { dx: i32, dy: i32 },
+    Key { code: String, down: bool },
+    /// Characters to type as themselves; see [`InputEvent::text`].
+    Text { text: String },
+    /// The modifiers (`MODIFIER_*`) held while the machine presses whichever
+    /// key types `text`, one character, in its own layout.
+    Chord { text: String, modifiers: u32 },
+}
+
+impl InputEvent {
+    /// `text` as events to send in turn, each short enough. Control
+    /// characters are left out: Enter and Tab are keys.
+    pub fn text(text: &str) -> Vec<Self> {
+        let mut parts = Vec::new();
+        let mut part = String::new();
+        let mut units = 0;
+        for character in text.chars().filter(|character| !character.is_control()) {
+            if units + character.len_utf16() > MAX_TEXT_UNITS {
+                parts.push(Self::Text { text: std::mem::take(&mut part) });
+                units = 0;
+            }
+            units += character.len_utf16();
+            part.push(character);
+        }
+        if !part.is_empty() {
+            parts.push(Self::Text { text: part });
+        }
+        parts
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PowerAction {
+    Lock = 1,
+    SignOut = 2,
+    Restart = 3,
+    ShutDown = 4,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_events_and_shrugs_at_new_ones() {
+        let accepted = r#"{"type":"view_accepted","deviceId":"m","statement":"s","signature":"x","wrappedKey":"k",
+            "clipboard":"sync","files":true,"shell":false,"analytics":true,"clipboardImages":true}"#;
+        let Event::ViewAccepted { device_id, answer } = serde_json::from_str(accepted).unwrap() else { panic!() };
+        assert_eq!((device_id.as_str(), answer.clipboard, answer.files), ("m", ClipboardAccess::Sync, true));
+        let unknown: Event = serde_json::from_str(r#"{"type":"from_the_future","deviceId":"m"}"#).unwrap();
+        assert_eq!(unknown, Event::Unknown);
+    }
+
+    #[test]
+    fn commands_have_only_their_own_fields() {
+        let json = |command| serde_json::to_value(command).unwrap();
+        assert_eq!(json(Command::stop_view("m")), serde_json::json!({"type": "stop_view", "deviceId": "m"}));
+        assert_eq!(json(Command::ping("m", "7")), serde_json::json!({"type": "ping", "deviceId": "m", "nonce": "7"}));
+    }
+
+    #[test]
+    fn long_text_is_split_between_characters() {
+        let text = format!("{}\n{}", "a".repeat(15), "😀b");
+        let parts = InputEvent::text(&text);
+        assert_eq!(
+            parts,
+            [InputEvent::Text { text: "a".repeat(15) }, InputEvent::Text { text: "😀b".into() }]
+        );
+        assert!(InputEvent::text("\n").is_empty());
+    }
+}

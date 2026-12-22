@@ -5,6 +5,12 @@ Each release's section becomes its release notes (see
 
 ## Unreleased
 
+- **The start of native apps: `client-core/`.** A Rust library with the
+  client side of Hawk and no UI: signing in, two-factor codes, the relay
+  connection with its key pinned or a public certificate, and the end-to-end
+  encryption. It speaks the dashboard's formats, checked by both against the
+  same test vectors. Nothing installed uses it yet; `hawk-view`, a
+  command-line client, is there to try it.
 - **The repository is organised by component.** Each part has its own
   top-level folder and README: `relay/`, `dashboard/`, `machine/` (the
   service, the capture helper and their CMake build), `desktop-app/`,
