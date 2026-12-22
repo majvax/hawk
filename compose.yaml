@@ -5,7 +5,7 @@
 #   docker compose up -d --build
 #   docker compose logs relay    # the link to create the admin account
 #
-# See "Run it in a container" in src/server/frontend/docs/02-relay.md.
+# See "Run it in a container" in dashboard/docs/02-relay.md.
 services:
   relay:
     build: .

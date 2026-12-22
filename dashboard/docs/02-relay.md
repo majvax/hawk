@@ -1,0 +1,344 @@
+# Running the relay
+
+The relay is one Rust program. It serves this dashboard, the API, and the
+WebSocket endpoints that browsers and machines connect to. Its state is
+one SQLite database and one secret key file.
+
+## Install on a server
+
+On a Linux server with systemd (any current Debian, Ubuntu, Fedora…), as
+root, with `hawk-setup-<version>-linux-x64` (or `-arm64`) from the
+releases:
+
+```sh
+chmod +x hawk-setup-*-linux-x64
+./hawk-setup-*-linux-x64 install relay --public-url https://relay.example.com --tls certbot --email you@example.com
+```
+
+It checks the release's signature, then:
+
+- installs the relay and dashboard in `/opt/hawk`, running as its own
+  `hawk` user under systemd (`hawk-relay.service`), locked down to its
+  data folder, `/var/lib/hawk`;
+- sets up TLS: `--tls certbot` gets a Let's Encrypt certificate (port 80
+  must be reachable) that renews with **the same key**, `--tls
+  self-signed` makes one, and `--tls existing --cert … --key …` uses
+  yours;
+- opens the port in ufw or firewalld if one is running;
+- prints the relay's **key pin** and the link to create the admin account.
+
+| Option | Meaning |
+|---|---|
+| `--public-url` | Where people and machines reach it. Its port is the one it listens on, unless `--port` says otherwise. |
+| `--port` | Listen here instead, behind a proxy or a port forward. |
+| `--origin` | Another origin allowed to use this relay: a separately hosted dashboard. The desktop app is always allowed. Repeat for several. |
+| `--smtp-url`, `--mail-from` | Mail, see [Email](#email). |
+| `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
+
+Settings end up in `/etc/hawk/relay.env`; change them there and
+`systemctl restart hawk-relay`. Run `hawk-setup status` to see what's
+installed, and `hawk-setup uninstall relay` to remove it (the database,
+settings and TLS key stay unless you add `--delete-data`).
+
+A self-signed certificate is fine for machines, which pin its key, but
+browsers warn about it and the desktop app refuses it: give the relay a
+domain and a real certificate if people will use either.
+
+## Build from source
+
+You need a Rust toolchain (`cargo`) and [bun](https://bun.sh). All commands
+run from the repository's root.
+
+```sh
+cd dashboard && bun install && bun run build && cd ..   # into dashboard/dist
+cargo run --release -p hawk-relay   # builds the relay and runs it on 127.0.0.1:8080
+```
+
+By default it listens on `127.0.0.1` only. Set `HOST=0.0.0.0` to accept
+connections from other computers.
+
+### For development
+
+```sh
+bash relay/scripts/generate-dev-cert.sh   # self-signed certificate for localhost, once
+cargo run -p hawk-relay                   # terminal 1: the relay on :8080
+cd dashboard && bun run dev               # terminal 2: the dashboard on :5173, with live reload
+```
+
+A relay run this way keeps its database, secret key and certificates in
+`relay/data` and `relay/certs`.
+
+To reach a development relay from another computer on your network, add
+this PC's address to the certificate and listen on every interface:
+
+```sh
+bash relay/scripts/generate-dev-cert.sh 192.168.1.150 my-pc
+HOST=0.0.0.0 cargo run -p hawk-relay   # PowerShell: $env:HOST = "0.0.0.0"; cargo run -p hawk-relay
+```
+
+Then let port 8080 through Windows Firewall, from an elevated PowerShell:
+
+```powershell
+New-NetFirewallRule -DisplayName "Hawk relay (LAN)" -Direction Inbound -Protocol TCP -LocalPort 8080 `
+  -Action Allow -Profile Private -RemoteAddress LocalSubnet
+```
+
+The other computer browses to `https://192.168.1.150:8080`. It warns about
+the certificate until `relay/certs/dev-cert.pem` is imported into its trusted
+roots.
+
+## Run it in a container
+
+The repository's `Dockerfile` builds the dashboard and the relay into one
+small image (distroless: no shell, no package manager), running as a
+non-root user (uid 65532). From the repository's root:
+
+```sh
+docker build -t hawk-relay .
+```
+
+Or start from `compose.yaml` there: set `PUBLIC_URL`, put the
+certificate and key in `./tls`, and `docker compose up -d --build`. The
+link to create the admin account is in `docker compose logs relay`.
+
+| In the image | |
+|---|---|
+| Port | `8443` (`PORT`); map it to 443 on the host. |
+| `/var/lib/hawk` | Volume: the database and `secret.key`. |
+| `/var/lib/hawk-backups` | Where compose points `HAWK_BACKUP_DIR`, on a volume of its own. |
+| `/etc/hawk/tls/cert.pem`, `key.pem` | Mount them read-only. Without them the relay serves plain HTTP, for a proxy in front that terminates TLS. |
+| Health check | `hawk-relay healthcheck`, which asks the relay for `/healthz`. |
+
+Every [environment variable](#environment-variables) works as usual;
+`HOST`, `PORT`, `FRONTEND_DIST`, `HAWK_DB_PATH` and the TLS paths are set
+to the paths above. Files you mount (the TLS key, a bind-mounted data
+folder) must be readable, or writable for data, by uid 65532. The root
+filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
+
+## Environment variables
+
+| Variable | Default | What it sets |
+|---|---|---|
+| `HOST` | `127.0.0.1` | Address to listen on. `0.0.0.0` for every IPv4 interface, `[::]` for IPv6 and IPv4 both (what hawk-setup sets). |
+| `PORT` | `8080` | Port to listen on. |
+| `PUBLIC_URL` | the listen address | The address people reach the dashboard at. Used in the links the relay logs and emails. Set it in production. |
+| `TLS_CERT_PATH` | `certs/dev-cert.pem` | TLS certificate (PEM). |
+| `TLS_KEY_PATH` | `certs/dev-key.pem` | TLS private key (PEM). |
+| `HAWK_DB_PATH` | `data/hawk.db` | The SQLite database. |
+| `HAWK_SECRET_KEY_PATH` | `secret.key` beside the database | The key two-factor secrets are encrypted with. |
+| `HAWK_SMTP_URL` | none | Mail server, to send verification links and security notices. See [Email](#email). |
+| `HAWK_MAIL_FROM` | none | Sender address, e.g. `Hawk <hawk@example.com>`. |
+| `FRONTEND_DIST` | `../dashboard/dist` | The built dashboard to serve. |
+| `HAWK_ALLOWED_ORIGINS` | none | Other origins that may sign in to this relay, comma separated: the desktop app (`http://tauri.localhost,tauri://localhost`) and any separately hosted dashboard. They get bearer tokens instead of the cookie. |
+| `HAWK_WEBAUTHN_RP_ID` | the host of `PUBLIC_URL` | The domain passkeys are bound to; `off` turns them off. See [Passkeys](#passkeys). |
+| `HAWK_WEBAUTHN_ORIGINS` | `PUBLIC_URL`, and the `HAWK_ALLOWED_ORIGINS` on the RP ID | The pages that may use passkeys, comma separated. |
+| `HAWK_AUDIT_RETENTION_DAYS` | `90` | How many days the activity log keeps events. `0` keeps them forever. Older ones are deleted hourly. |
+| `HAWK_BACKUP_DIR` | none (off) | Where to write scheduled backups of the database. See [Backups](#backups). |
+| `HAWK_BACKUP_INTERVAL` | `24` | Hours between backups. |
+| `HAWK_BACKUP_KEEP` | `7` | How many backups to keep; older ones are deleted. |
+| `HAWK_METRICS_TOKEN` | none | Turns on `/metrics` for requests with `Authorization: Bearer <token>`. At least 16 characters. See [Metrics](#metrics). |
+| `HAWK_METRICS_ADDR` | none | Serves `/metrics` on a listener of its own instead, e.g. `127.0.0.1:9100`, plain HTTP. With a token as well, it asks for it there. |
+| `HAWK_SERVER_ROOT` | the repository's `relay` folder | The directory the default paths above are relative to. |
+| `RUST_LOG` | `info` | Log detail, e.g. `debug`. |
+
+## TLS and the pin
+
+The relay serves HTTPS whenever it finds a certificate and key. Without
+one it falls back to plain HTTP with a warning. That's fine for a quick
+local test, but machines always connect with `wss://`, so **a machine
+can't connect to a relay without TLS**.
+
+- **On the internet:** use a certificate from a real CA for a domain
+  pointed at the server, e.g. Let's Encrypt.
+- **On a LAN:** `relay/scripts/generate-dev-cert.sh` (or `hawk-setup install relay --tls
+  self-signed`) makes a self-signed one. Machines given its pin accept
+  it as it is. Browsers have to trust it: import its certificate into
+  *Trusted Root Certification Authorities*.
+
+At startup the relay logs `relay certificate pin`, the SHA-256 of its TLS
+**key**. The dashboard shows it with every enrollment code.
+A machine with a pin refuses any other key, even one with a certificate
+its system trusts, so a rogue CA or an intercepting proxy can't pose as
+your relay.
+
+Because the pin is the key, not the certificate, **renewing is fine as
+long as the key stays the same** (with certbot: `--reuse-key`).
+`generate-dev-cert.sh` also reuses the existing key. To move to a new key:
+
+1. Add the new pin on every machine first, alongside the old one:
+   `hawk-setup install machine --pin <old> --pin <new>`.
+2. Then switch the relay to the new key.
+
+## Passkeys
+
+Passkeys (security keys, Windows Hello, Touch ID, a phone) work as a
+second factor beside authenticator apps. A browser binds each passkey to a
+domain, the **RP ID**, and only lets pages on that domain or under it use
+it. That's what makes them phishing-proof, and why the relay has to know
+where the dashboard is served. At startup it logs `passkeys are on` with
+the RP ID and the origins it accepts, or why they're off.
+
+- **The dashboard served by the relay** (the usual case): nothing to set.
+  The RP ID is the host of `PUBLIC_URL`, e.g. `relay.example.com`.
+- **A dashboard hosted on another subdomain**, e.g. `dash.example.com` with
+  the relay at `relay.example.com`: set `HAWK_WEBAUTHN_RP_ID=example.com`.
+  The dashboard's origin, already in `HAWK_ALLOWED_ORIGINS`, is picked up;
+  or list every origin in `HAWK_WEBAUTHN_ORIGINS`
+  (`https://relay.example.com,https://dash.example.com`).
+- **A dashboard on an unrelated domain** (e.g. `you.github.io`): one RP ID
+  can't cover both it and the relay's domain. Pick the one people use:
+  `HAWK_WEBAUTHN_RP_ID=you.github.io` and
+  `HAWK_WEBAUTHN_ORIGINS=https://you.github.io`. The other dashboard then
+  doesn't offer passkeys; codes still work there.
+- **An IP address only** (no `PUBLIC_URL` with a domain): passkeys are off.
+  Browsers don't allow them on an IP.
+- **The desktop app** never offers passkeys: its page lives at
+  `tauri.localhost` (or `tauri://localhost`), outside any relay's RP ID.
+  People who use the app need an authenticator app or recovery codes too.
+- **Development:** with the dashboard's dev server,
+  `HAWK_WEBAUTHN_RP_ID=localhost HAWK_WEBAUTHN_ORIGINS=http://localhost:5173`.
+
+**Choose the RP ID before anyone adds a passkey.** Passkeys stay bound to
+the RP ID they were made for: after a change, they stop working and have
+to be removed (after signing in with a code) and added again.
+
+Mistakes stop the relay at startup rather than in a browser: an origin
+outside the RP ID, an IP or a URL as the RP ID, or plain `http` anywhere
+but `localhost`.
+
+## Email
+
+Optional. With a mail server set, the relay asks new accounts to confirm
+their address, and tells account holders when their sign-in settings
+change.
+
+```sh
+HAWK_SMTP_URL='smtps://user:password@mail.example.com:465'
+# or, for STARTTLS on port 587:
+HAWK_SMTP_URL='smtp://user:password@mail.example.com:587?tls=required'
+HAWK_MAIL_FROM='Hawk <hawk@example.com>'
+```
+
+Set both or neither: with only one, the relay refuses to start. Set
+`PUBLIC_URL` too, so links point at the right address. With neither set,
+nothing is sent and email addresses are taken as given.
+
+Mail is sent in the background. If it doesn't arrive, look for
+`mail: sending failed` in the relay's log.
+
+## Backups
+
+What to keep:
+
+- **The database** (`data/hawk.db`): accounts, machines, shares, sessions.
+- **The secret key** (`data/secret.key`): 32 random bytes the relay makes
+  on its first start. Two-factor secrets are encrypted with it.
+
+A database restored without its key still works, but no one's
+authenticator app does: the admin has to reset two-factor for every
+account, and everyone sets it up again.
+
+Keep the TLS key too. A new key means a new pin, and every machine
+refuses it until you update the pin on it.
+
+### Scheduled backups
+
+Set `HAWK_BACKUP_DIR` and the relay backs the database up there itself,
+every `HAWK_BACKUP_INTERVAL` hours (24 by default), keeping the newest
+`HAWK_BACKUP_KEEP` (7). Each is a consistent copy taken while the relay
+runs (SQLite's `VACUUM INTO`, which doesn't hold up sign-ins or views),
+named for when it was taken, e.g. `hawk-20261025T081500Z.db`. It's
+written under a temporary name, checked, and only then renamed, so a
+file with that name is always a whole database. After a restart the next
+one is due an interval after the newest there is. Each one, and each
+failure, is in the log (`backup:`) and in the [metrics](#metrics).
+
+**A backup is as sensitive as the database.** It holds password hashes,
+the encrypted two-factor secrets and session hashes. The relay makes the
+files readable by its own user only (`0600`, in a folder it creates as
+`0700`), on Linux. Copy them somewhere else (another disk, another
+machine) with the same care; a folder beside the database doesn't
+survive losing the disk. The secret key isn't in them: keep it apart,
+and keep it.
+
+To restore: stop the relay, replace the database with a backup (and
+delete any `hawk.db-wal` and `hawk.db-shm` beside it), start the relay.
+What changed since that backup is gone: sessions and invites made since
+don't exist any more, and machines enrolled since have to enroll again.
+
+## Health checks and metrics
+
+- **`GET /healthz`** answers `204` while the relay and its database are
+  up, `503` otherwise. No body. For liveness checks and the updater.
+- **`GET /readyz`** answers `200` with `{"status":"ok"}` when the relay
+  can take clients, and `503` when it can't, including while it's
+  stopping. For a load balancer.
+
+Neither needs a sign-in, and neither says anything about the relay's
+accounts, machines or release.
+
+### Metrics
+
+`GET /metrics`, in Prometheus' text format, is off unless asked for.
+Either:
+
+- **`HAWK_METRICS_TOKEN`** alone: on the relay's own port, for requests
+  that send `Authorization: Bearer <token>` (anything else gets `401`).
+  Use a long random token, at least 16 characters.
+- **`HAWK_METRICS_ADDR`**: on a listener of its own, e.g.
+  `127.0.0.1:9100`, plain HTTP, and not on the relay's port at all. With
+  `HAWK_METRICS_TOKEN` as well, the token is asked for there too. The
+  relay warns if it's on an address other machines can reach without one.
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: hawk-relay
+    static_configs:
+      - targets: ["127.0.0.1:9100"]
+    # With HAWK_METRICS_TOKEN:
+    # authorization:
+    #   credentials: "<the token>"
+```
+
+| Metric | |
+|---|---|
+| `hawk_relay_build_info` | The release and protocol, as labels. |
+| `hawk_relay_machines_connected`, `hawk_relay_dashboards_connected` | Connected now. |
+| `hawk_relay_views{role}` | Views open now, by the viewer's role. |
+| `hawk_relay_bytes_total{peer,direction}` | Bytes over machine and dashboard sockets, `in` and `out`. |
+| `hawk_relay_frames_dropped_total` | Video frames dropped for viewers that fell behind. |
+| `hawk_relay_http_requests_total{route,class}` | Requests by route template (`/api/invites/{token}`, never the token) and `2xx`… `5xx`. |
+| `hawk_relay_logins_total{result}`, `hawk_relay_mfa_failures_total` | Sign-ins that worked and failed; wrong second factors. |
+| `hawk_relay_rate_limited_total` | Requests refused by the sign-in throttles. |
+| `hawk_relay_audit_queue_depth`, `hawk_relay_audit_events_dropped_total` | The activity log's queue, and events it lost. |
+| `hawk_relay_db_size_bytes` | The database's size. |
+| `hawk_relay_backup_last_success_timestamp_seconds`, `hawk_relay_backups_total`, `hawk_relay_backup_failures_total` | With scheduled backups on. The timestamp starts from the newest backup already there, so it survives a restart. |
+
+No metric names an account, a machine or an address.
+
+## Stopping
+
+On `SIGTERM` or `SIGINT` (Ctrl+C on Windows) the relay stops taking
+connections and `/readyz` turns to `503`; requests in flight get up to 5
+seconds to finish; machines and dashboards are disconnected as "going
+away", and reconnect by themselves once it's back (machines at once,
+dashboards on their usual backoff); the activity log writes out what's
+queued (up to 3 seconds). Then it exits with `0`, within the 10 seconds
+Docker and systemd give before they kill a process.
+
+## Behind a reverse proxy
+
+The relay can sit behind a proxy such as nginx or Caddy. The proxy must
+pass WebSocket upgrades on `/v1/ws` (machines) and `/v1/dashboard`
+(browsers), and keep the original `Host` header: the dashboard socket is
+refused when the page's origin doesn't match it.
+
+Two catches:
+
+- **Pinning:** machines pin the key of the certificate *they* see. When
+  the proxy terminates TLS, that's the proxy's key, so put the proxy's pin
+  on machines, not the relay's.
+- **Login throttling** counts failed sign-ins per client address. Behind a
+  proxy, every client shares the proxy's address, so the limit applies to
+  everyone at once.

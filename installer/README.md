@@ -1,0 +1,50 @@
+# Installer
+
+`hawk-setup` installs, updates and removes every part, from the project's
+releases: the machine service and the desktop app on Windows, the relay on
+Linux. On Windows it opens a window in the dashboard's style when
+double-clicked; with a command it's a plain CLI that never opens one, for
+scripts and servers. It's also the updater that the machine service and the
+relay's timer run.
+
+How to use it: `/docs/machine`, `/docs/relay` and `/docs/updates` in the
+dashboard (Markdown in [dashboard/docs](../dashboard/docs)).
+
+## What it sets up
+
+* **Machine (Windows):** `hawk-setup install machine --relay … --pin … --code …`, the same three values the dashboard shows under *Add machine*. Preflight in plain words before anything is written (administrator, Windows version, TPM, relay reachable with the pinned key), then `Program Files\Hawk\Service`, the `HawkService` service (LocalSystem, auto-start, restart on failure), ProgramData locked to SYSTEM and administrators, an *Apps & features* entry, and enrollment followed live. Uninstall deletes the TPM key too.
+* **Relay (Linux):** `hawk-setup install relay --public-url https://… --tls certbot|self-signed|existing`. A hardened systemd unit under its own `hawk` user, TLS whose key survives renewals (certbot `--reuse-key` and a deploy hook), firewall, and the pin and first admin invite printed at the end.
+* **Desktop app:** on Windows `hawk-setup install app` or its own installer; on Linux an AppImage, or the release's `PKGBUILD` on Arch.
+* **Updates:** every part checks a signed release feed (see [updater/](../updater/README.md)). The machine service runs `hawk-setup update machine` daily and the relay a systemd timer; each rolls back if the new version doesn't come up, the relay with its database. The app uses Tauri's updater against the same key. The policy (`notify`, `auto`, `off`), channel (`stable`, `beta`), feed URL and key are set per install, and builds default to the feed of the repository they were built from, so a fork works with nothing to edit.
+
+## Layout
+
+| File | |
+|---|---|
+| `src/main.rs` | The commands. |
+| `src/machine.rs`, `machine_config.rs` | The Windows service: install, repair, uninstall, its `config.toml`. |
+| `src/relay.rs` | The relay on Linux: systemd, TLS, firewall. |
+| `src/app.rs` | The desktop app on Windows. |
+| `src/gui.rs` | The window (Windows, `gui` feature). |
+| `src/release.rs`, `archive.rs` | Getting a release and unpacking it; checking it is [updater/](../updater/README.md)'s job. |
+| `src/probe.rs`, `report.rs` | Asking a relay for its key, and reporting progress. |
+
+The window's page is in [dashboard/setup](../dashboard/setup) and
+`dashboard/src/setup`, because it shares the dashboard's styles and
+components.
+
+## Build and test
+
+From the repository's root:
+
+```sh
+cargo test -p hawk-setup
+cargo build --release -p hawk-setup          # command line only
+```
+
+With the window, build its page first; it's embedded in the exe:
+
+```sh
+cd dashboard && bun install && bun run build:setup && cd ..
+cargo build --release -p hawk-setup --features gui
+```

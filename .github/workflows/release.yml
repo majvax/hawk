@@ -37,31 +37,31 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  frontend:
+  dashboard:
     needs: prepare
     runs-on: ubuntu-24.04
     defaults:
       run:
-        working-directory: src/server
+        working-directory: dashboard
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: bun run --cwd frontend build
-      - run: bun run --cwd frontend build:app
+      - run: bun run build
+      - run: bun run build:app
       - name: Standalone dashboard, for static hosting
-        run: tar -C frontend/dist-app -czf "hawk-dashboard-${{ needs.prepare.outputs.version }}.tar.gz" .
+        run: tar -C dist-app -czf "hawk-dashboard-${{ needs.prepare.outputs.version }}.tar.gz" .
       - uses: actions/upload-artifact@v4
         with:
           name: dashboard-dist
-          path: src/server/frontend/dist
+          path: dashboard/dist
       - uses: actions/upload-artifact@v4
         with:
           name: release-dashboard
-          path: src/server/hawk-dashboard-*.tar.gz
+          path: dashboard/hawk-dashboard-*.tar.gz
 
   linux:
-    needs: [prepare, frontend]
+    needs: [prepare, dashboard]
     strategy:
       matrix:
         include:
@@ -118,22 +118,22 @@ jobs:
       - name: Service and capture helper
         shell: msys2 {0}
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/package"
+          cmake -S machine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/package"
           cmake --build build
           ./package/hawk-service.exe --version
       - uses: oven-sh/setup-bun@v2
       - name: Pages for hawk-setup and the app
-        working-directory: src/server
+        working-directory: dashboard
         run: |
           bun install --frozen-lockfile
-          bun run --cwd frontend build:setup
-          bun run --cwd frontend build:app
+          bun run build:setup
+          bun run build:app
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: hawk-setup, with its window
         run: cargo build --locked --release -p hawk-setup --features gui
       - name: Desktop app and its installer
-        working-directory: src/app
+        working-directory: desktop-app
         run: bun x --bun @tauri-apps/cli@2 build --ci --bundles nsis
       - name: Package
         shell: pwsh
@@ -169,16 +169,16 @@ jobs:
           sudo apt-get install -y gstreamer1.0-libav gstreamer1.0-plugins-good gstreamer1.0-plugins-bad
       - uses: oven-sh/setup-bun@v2
       - name: The app's page
-        working-directory: src/server
+        working-directory: dashboard
         run: |
           bun install --frozen-lockfile
-          bun run --cwd frontend build:app
+          bun run build:app
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           key: app-linux
       - name: Desktop app (AppImage, and a .deb for the Arch PKGBUILD)
-        working-directory: src/app
+        working-directory: desktop-app
         run: bun x --bun @tauri-apps/cli@2 build --ci --bundles appimage,deb
       - name: Package
         run: |
@@ -191,7 +191,7 @@ jobs:
           path: out/*
 
   draft:
-    needs: [prepare, linux, windows, app-linux, frontend]
+    needs: [prepare, linux, windows, app-linux, dashboard]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

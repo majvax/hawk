@@ -5,17 +5,16 @@
 #   docker build -t hawk-relay .
 #
 # See compose.yaml for running it, and "Run it in a container" in
-# src/server/frontend/docs/02-relay.md for the settings.
+# dashboard/docs/02-relay.md for the settings.
 
 # ---- the dashboard -------------------------------------------------------
-# The bun that wrote src/server/bun.lock, so --frozen-lockfile reads it.
+# The bun that wrote dashboard/bun.lock, so --frozen-lockfile reads it.
 FROM oven/bun:1.4.2 AS dashboard
-WORKDIR /src/server
-COPY src/server/package.json src/server/bun.lock ./
-COPY src/server/frontend/package.json frontend/
+WORKDIR /src/dashboard
+COPY dashboard/package.json dashboard/bun.lock ./
 RUN bun install --frozen-lockfile
-COPY src/server/frontend frontend
-RUN bun run --cwd frontend build
+COPY dashboard ./
+RUN bun run build
 
 # ---- the relay -----------------------------------------------------------
 FROM rust:1.89.0-slim-bookworm AS relay
@@ -23,10 +22,10 @@ WORKDIR /src
 # Every workspace member's manifest has to be there for cargo to read the
 # workspace; only the relay is built.
 COPY Cargo.toml Cargo.lock ./
-COPY src/update src/update
-COPY src/installer src/installer
-COPY src/app src/app
-COPY src/server/relay src/server/relay
+COPY updater updater
+COPY installer installer
+COPY desktop-app desktop-app
+COPY relay relay
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --locked --release -p hawk-relay \
@@ -41,7 +40,7 @@ RUN mkdir -p /state/hawk /state/hawk-backups
 # gives the digest; write it as gcr.io/distroless/cc-debian12:nonroot@sha256:<digest>.
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=relay /hawk-relay /usr/local/bin/hawk-relay
-COPY --from=dashboard /src/server/frontend/dist /opt/hawk/dashboard
+COPY --from=dashboard /src/dashboard/dist /opt/hawk/dashboard
 COPY --from=relay --chown=65532:65532 /state/hawk /var/lib/hawk
 COPY --from=relay --chown=65532:65532 /state/hawk-backups /var/lib/hawk-backups
 

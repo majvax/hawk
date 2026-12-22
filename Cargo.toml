@@ -3,7 +3,7 @@
 # (scripts/bump-version keeps the two in step).
 [workspace]
 resolver = "3"
-members = ["src/server/relay", "src/update", "src/installer", "src/app"]
+members = ["relay", "updater", "installer", "desktop-app"]
 
 [workspace.package]
 version = "1.0.0-rc.9"
