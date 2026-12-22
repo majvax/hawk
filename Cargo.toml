@@ -3,7 +3,7 @@
 # (scripts/bump-version keeps the two in step).
 [workspace]
 resolver = "3"
-members = ["relay", "updater", "installer", "desktop-app"]
+members = ["relay", "updater", "installer", "desktop-app", "client-core"]
 
 [workspace.package]
 version = "1.0.0-rc.9"
@@ -15,3 +15,8 @@ publish = false
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# Stretching a password takes seconds without it, in every debug build and
+# test that signs in.
+[profile.dev.package.ring]
+opt-level = 3

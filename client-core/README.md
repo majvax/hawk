@@ -1,0 +1,60 @@
+# Client core
+
+`hawk-client` is the client side of Hawk with no UI, in Rust: what the native
+apps for Android, Windows, Linux and later iPhone will share (see
+[issue #3](https://github.com/majvax/hawk/issues/3)). It signs in, talks to
+the relay, does the end-to-end encryption, and hands over H.264 access units
+and Opus packets. Decoding and drawing them is the app's job.
+
+| | |
+|---|---|
+| `src/api.rs` | The relay's HTTP API: sign-in, second factors, the session |
+| `src/account.rs` | What a password turns into, and the identity key |
+| `src/trust.rs` | Whether a machine's key is the one its owner vouched for |
+| `src/session.rs` | One encrypted view: the key exchange, frames, sealed messages |
+| `src/socket.rs`, `src/view.rs` | The live connection, and what to do with its events |
+| `src/tls.rs` | Public certificates, or a pinned key |
+
+How the encryption works is in [docs/003-encryption.md](../docs/003-encryption.md).
+
+What an app using it has to do itself:
+
+- keep the session token and the identity key in the OS keychain;
+- keep each owner's key the first time it's seen
+  (`TrustedMachine::first_seen_owner`), and pass it back from then on;
+- warn before using a relay over `http://` (`RelayAddress::is_encrypted`).
+
+Not there yet: creating accounts' second factors, passkeys, enrolling and
+sharing machines, and reconnecting. Accounts from before end-to-end
+encryption have to sign in with the web dashboard once first.
+
+## Try it
+
+Lists your machines, or records one for a few seconds and types on it:
+
+```sh
+cargo run -p hawk-client --example hawk-view -- relay.example.com
+cargo run -p hawk-client --example hawk-view -- relay.example.com "My PC" --record out.h264 --type hello
+ffplay out.h264
+```
+
+For a relay with a self-signed certificate, add `--pin` with the pin it
+prints when it starts.
+
+## Test
+
+```sh
+cargo test -p hawk-client
+```
+
+One test goes through a real relay, with a stand-in for the machine:
+
+```sh
+cargo build -p hawk-relay
+HAWK_RELAY_BIN=target/debug/hawk-relay cargo test -p hawk-client -- --include-ignored
+```
+
+`tests/vectors.json` holds messages made by the dashboard's own code. Both
+this crate and the dashboard (`bun test`) are checked against it, so neither
+can drift from the other unnoticed. After changing a format on purpose, make
+it again with `bun client-core/tests/make-vectors.ts`.

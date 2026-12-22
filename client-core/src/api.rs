@@ -1,0 +1,367 @@
+//! The relay's HTTP API, as far as a client needs it: signing in, second
+//! factors and the session.
+//!
+//! No `Origin` is sent, so the relay takes this for what it is, not a web
+//! page, and nothing has to be listed in `HAWK_ALLOWED_ORIGINS`. The session
+//! token comes back in the cookie and is then sent as a bearer token.
+
+use std::num::NonZeroU32;
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use reqwest::header::SET_COOKIE;
+use reqwest::{Method, Response, StatusCode};
+use rustls::ClientConfig;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use url::Url;
+use zeroize::Zeroizing;
+
+use crate::account::{DEFAULT_ITERATIONS, Identity, MAX_ITERATIONS, MIN_ITERATIONS, Stretched, stretch};
+use crate::crypto::{from_base64, to_base64};
+use crate::protocol::PROTOCOL_VERSION;
+use crate::tls::{self, Pin};
+
+const TIMEOUT: Duration = Duration::from_secs(20);
+const SESSION_COOKIE: &str = "hawk_session=";
+
+#[derive(Debug, thiserror::Error)]
+pub enum ApiError {
+    #[error("\"{0}\" isn't a relay address like relay.example.com")]
+    BadAddress(String),
+    #[error("can't reach the relay: {0}")]
+    Network(#[from] reqwest::Error),
+    /// The relay said no; `step_up` when it wants a second factor proved
+    /// again first ([`Api::step_up`]), `mfa_setup` when its admin requires
+    /// one and this account has none.
+    #[error("{message}")]
+    Refused { status: u16, message: String, step_up: bool, mfa_setup: bool },
+    #[error("the relay's answer doesn't make sense: {0}")]
+    BadAnswer(&'static str),
+    #[error("this account is from before end-to-end encryption: sign in once with the web dashboard to upgrade it")]
+    LegacyAccount,
+    #[error("the encryption key couldn't be opened with this password")]
+    LockedKey,
+}
+
+/// Where a relay is: scheme, host and port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayAddress(Url);
+
+impl RelayAddress {
+    /// "relay.example.com:8443" and a pasted "wss://…/v1/ws" both work.
+    pub fn parse(input: &str) -> Result<Self, ApiError> {
+        let bad = || ApiError::BadAddress(input.trim().to_owned());
+        let text = input.trim();
+        let (scheme, rest) = text.split_once("://").unwrap_or(("https", text));
+        let scheme = match scheme.to_ascii_lowercase().as_str() {
+            "https" | "wss" => "https",
+            "http" | "ws" => "http",
+            _ => return Err(bad()),
+        };
+        let url = Url::parse(&format!("{scheme}://{rest}")).map_err(|_| bad())?;
+        let origin = url.host().is_some().then(|| url.origin().ascii_serialization()).ok_or_else(bad)?;
+        Url::parse(&origin).map(Self).map_err(|_| bad())
+    }
+
+    /// False for http://, where anyone on the way can take over the session
+    /// (though not read a machine's screen): the app should say so.
+    pub fn is_encrypted(&self) -> bool {
+        self.0.scheme() == "https"
+    }
+
+    fn http(&self, path: &str) -> String {
+        format!("{}{path}", self.origin())
+    }
+
+    pub(crate) fn socket(&self) -> String {
+        format!("{}/v1/dashboard", self.origin().replacen("http", "ws", 1))
+    }
+
+    fn origin(&self) -> &str {
+        self.0.as_str().trim_end_matches('/')
+    }
+}
+
+impl std::fmt::Display for RelayAddress {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.origin())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct User {
+    pub id: i64,
+    pub email: String,
+    pub is_admin: bool,
+    /// Has a second factor.
+    pub mfa: bool,
+    pub email_verified: bool,
+    /// The admin requires a second factor and this account has none: only
+    /// setting one up is allowed until it does.
+    pub mfa_setup_required: bool,
+}
+
+/// The relay's protocol next to this client's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compatibility {
+    Same,
+    RelayTooOld,
+    RelayTooNew,
+}
+
+// One is made per sign-in, so its size doesn't matter.
+#[allow(clippy::large_enum_variant)]
+pub enum LogIn {
+    Done(SignedIn),
+    /// The password was right; the account also wants a code.
+    NeedsCode(Box<PendingLogIn>),
+}
+
+pub struct SignedIn {
+    pub user: User,
+    pub identity: Identity,
+}
+
+pub struct PendingLogIn {
+    ticket: String,
+    stretched: Stretched,
+}
+
+#[derive(Deserialize)]
+struct LogInParams {
+    kdf: String,
+    iterations: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+enum LogInAnswer {
+    // `mfa_required` is only ever sent as true.
+    #[allow(dead_code)]
+    NeedsCode { mfa_required: bool, ticket: String },
+    Done(User),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountKey {
+    public_key: String,
+    wrapped_key: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct Refusal {
+    error: Option<String>,
+    step_up: bool,
+    mfa_setup: bool,
+}
+
+/// A connection to one relay, and the session on it.
+pub struct Api {
+    relay: RelayAddress,
+    pub(crate) tls: ClientConfig,
+    client: reqwest::Client,
+    token: Mutex<Option<Zeroizing<String>>>,
+}
+
+impl Api {
+    /// `token` is a session kept from before ([`Api::token`]).
+    pub fn new(relay: RelayAddress, pin: Option<Pin>, token: Option<String>) -> Result<Self, ApiError> {
+        let tls = tls::config(pin);
+        let client = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls.clone())
+            .user_agent(concat!("Hawk/", env!("CARGO_PKG_VERSION")))
+            // The relay never redirects, and what's sent isn't for anyone else.
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(TIMEOUT)
+            .build()?;
+        Ok(Self { relay, tls, client, token: Mutex::new(token.map(Zeroizing::new)) })
+    }
+
+    pub fn relay(&self) -> &RelayAddress {
+        &self.relay
+    }
+
+    /// The session, for the OS keychain. As good as being signed in.
+    pub fn token(&self) -> Option<Zeroizing<String>> {
+        self.token.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn set_token(&self, token: Option<Zeroizing<String>>) {
+        *self.token.lock().unwrap_or_else(PoisonError::into_inner) = token;
+    }
+
+    async fn send(&self, method: Method, path: &str, body: Option<&impl Serialize>) -> Result<Response, ApiError> {
+        let mut request = self.client.request(method, self.relay.http(path));
+        let token = self.token();
+        if let Some(token) = &token {
+            request = request.bearer_auth(token.as_str());
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = request.send().await?;
+        let issued = response
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .filter_map(|cookie| cookie.to_str().ok()?.strip_prefix(SESSION_COOKIE)?.split(';').next())
+            .find(|token| !token.is_empty())
+            .map(|token| Zeroizing::new(token.to_owned()));
+        let status = response.status();
+        if issued.is_some() {
+            self.set_token(issued);
+        } else if status == StatusCode::UNAUTHORIZED && token.is_some() {
+            self.set_token(None);
+        }
+        if status.is_success() {
+            return Ok(response);
+        }
+        let refusal: Refusal = response.json().await.unwrap_or_default();
+        Err(ApiError::Refused {
+            status: status.as_u16(),
+            message: refusal.error.unwrap_or_else(|| format!("the relay refused ({status})")),
+            step_up: refusal.step_up,
+            mfa_setup: refusal.mfa_setup,
+        })
+    }
+
+    /// Any of the relay's routes, for those without a method here.
+    pub async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ApiError> {
+        Ok(self.send(Method::GET, path, None::<&()>).await?.json().await?)
+    }
+
+    pub async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, ApiError> {
+        Ok(self.send(Method::POST, path, Some(body)).await?.json().await?)
+    }
+
+    /// For routes that answer with nothing.
+    pub async fn submit(&self, method: Method, path: &str, body: &impl Serialize) -> Result<(), ApiError> {
+        self.send(method, path, Some(body)).await.map(drop)
+    }
+
+    pub async fn compatibility(&self) -> Result<Compatibility, ApiError> {
+        #[derive(Deserialize)]
+        struct Version {
+            protocol: u32,
+        }
+        let protocol = match self.get::<Version>("/api/version").await {
+            Ok(version) => version.protocol,
+            // From before relays said.
+            Err(ApiError::Refused { status: 404, .. }) => 0,
+            Err(error) => return Err(error),
+        };
+        Ok(match protocol.cmp(&PROTOCOL_VERSION) {
+            std::cmp::Ordering::Less => Compatibility::RelayTooOld,
+            std::cmp::Ordering::Equal => Compatibility::Same,
+            std::cmp::Ordering::Greater => Compatibility::RelayTooNew,
+        })
+    }
+
+    /// Who's signed in; None when the session is over.
+    pub async fn session(&self) -> Result<Option<User>, ApiError> {
+        match self.get("/api/session").await {
+            Ok(user) => Ok(Some(user)),
+            Err(ApiError::Refused { status: 401, .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Needs a Tokio runtime: the slow part runs on its blocking threads.
+    pub async fn log_in(&self, email: &str, password: &str) -> Result<LogIn, ApiError> {
+        let params: LogInParams = self.post("/api/login/params", &json!({ "email": email })).await?;
+        // Such an account signs in with its password itself. The relay
+        // could claim that of any account to get at a password, so this
+        // never goes along with it.
+        if params.kdf != "pbkdf2-sha256" {
+            return Err(ApiError::LegacyAccount);
+        }
+        if !(MIN_ITERATIONS..=MAX_ITERATIONS).contains(&params.iterations) {
+            return Err(ApiError::BadAnswer("it asks for the password to be stretched too little or too much"));
+        }
+        let stretched = stretch_apart(password, email, params.iterations).await?;
+        let answer =
+            self.post("/api/login", &json!({ "email": email, "password": stretched.auth_key.as_str() })).await?;
+        match answer {
+            LogInAnswer::NeedsCode { ticket, .. } => Ok(LogIn::NeedsCode(Box::new(PendingLogIn { ticket, stretched }))),
+            LogInAnswer::Done(user) => self.unlock(user, &stretched).await.map(LogIn::Done),
+        }
+    }
+
+    /// `code` is from an authenticator app, or a recovery code. After a
+    /// wrong one, try again with the same `pending`.
+    pub async fn finish_log_in(&self, pending: &PendingLogIn, code: &str) -> Result<SignedIn, ApiError> {
+        let user = self.post("/api/login/mfa", &json!({ "ticket": pending.ticket, "code": code })).await?;
+        self.unlock(user, &pending.stretched).await
+    }
+
+    async fn unlock(&self, user: User, stretched: &Stretched) -> Result<SignedIn, ApiError> {
+        let key: AccountKey = self.get("/api/account/key").await?;
+        let (Ok(wrapped), Ok(public)) = (from_base64(&key.wrapped_key), from_base64(&key.public_key)) else {
+            return Err(ApiError::BadAnswer("the account's key isn't base64"));
+        };
+        let identity = Identity::unwrap(stretched, &wrapped, &public).map_err(|_| ApiError::LockedKey)?;
+        Ok(SignedIn { user, identity })
+    }
+
+    /// Creates the account an invite link is for. `invite` is the link's
+    /// last part.
+    pub async fn sign_up(&self, invite: &str, email: &str, password: &str) -> Result<SignedIn, ApiError> {
+        let stretched = stretch_apart(password, email, DEFAULT_ITERATIONS).await?;
+        let identity = Identity::generate();
+        let body = json!({
+            "token": invite,
+            "email": email,
+            "password": stretched.auth_key.as_str(),
+            "publicKey": to_base64(identity.public_key()),
+            "wrappedKey": to_base64(&identity.wrap(&stretched)),
+            "iterations": DEFAULT_ITERATIONS,
+        });
+        Ok(SignedIn { user: self.post("/api/signup", &body).await?, identity })
+    }
+
+    /// Proves the second factor again, for what a stolen session shouldn't
+    /// be enough for. Lasts a few minutes.
+    pub async fn step_up(&self, code: &str) -> Result<(), ApiError> {
+        self.submit(Method::POST, "/api/account/step-up", &json!({ "code": code })).await
+    }
+
+    /// Forgets the session here even if the relay can't be told.
+    pub async fn log_out(&self) -> Result<(), ApiError> {
+        let result = self.send(Method::POST, "/api/logout", None::<&()>).await;
+        self.set_token(None);
+        result.map(drop)
+    }
+}
+
+async fn stretch_apart(password: &str, email: &str, iterations: u32) -> Result<Stretched, ApiError> {
+    let iterations = NonZeroU32::new(iterations).ok_or(ApiError::BadAnswer("no iterations"))?;
+    let (password, email) = (Zeroizing::new(password.to_owned()), email.to_owned());
+    tokio::task::spawn_blocking(move || stretch(&password, &email, iterations))
+        .await
+        .map_err(|_| ApiError::BadAnswer("deriving the keys failed"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_addresses_as_people_type_them() {
+        let parse = |text: &str| RelayAddress::parse(text).map(|relay| relay.to_string()).ok();
+        assert_eq!(parse(" relay.example.com ").as_deref(), Some("https://relay.example.com"));
+        assert_eq!(parse("relay.example.com:8443").as_deref(), Some("https://relay.example.com:8443"));
+        assert_eq!(parse("wss://relay.example.com/v1/ws").as_deref(), Some("https://relay.example.com"));
+        assert_eq!(parse("ws://[::1]:8080/x?y").as_deref(), Some("http://[::1]:8080"));
+        assert_eq!(parse("https://me:secret@relay.example.com").as_deref(), Some("https://relay.example.com"));
+        for bad in ["", "ftp://relay.example.com", "https://", "a b"] {
+            assert_eq!(parse(bad), None, "{bad}");
+        }
+        assert_eq!(RelayAddress::parse("https://a:1").unwrap().socket(), "wss://a:1/v1/dashboard");
+        assert!(!RelayAddress::parse("http://a").unwrap().is_encrypted());
+    }
+}

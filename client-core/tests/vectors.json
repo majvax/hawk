@@ -1,0 +1,251 @@
+{
+  "account": {
+    "email": " Someone@Example.com ",
+    "password": "correct horse battery stäple",
+    "iterations": 600000,
+    "authKey": "zVCI53DC00a9jpNb4TO438F0ohkzqMxwoxZRVSmNamI",
+    "publicKey": "BLRcW+DbmRJ+HkwcXqnPYrUFfWRHe2ueaPfpMqPElKnHt15DWUAuohJAdCLj6qdh8u1VsywAcZZQryCf8Uj/HUc=",
+    "wrappedKey": "wcb1VZw+WEZ5jS4fHOOvsliqaJUAhn1H0WYeaoSQ4FHADSYB67+L+J4T0DlxkWM9vhIJuUSk0ETrb8pa/8bxX6N888vODFpVq5PX8GpQLlLMt17YEPXNT2THL4x5+J0YUZmwIOAgZJ7NgvaFTOutXOMuoxgZBJ+F+l2m7fDP6XqNPMiYDxvQeufycyLLf8v26CrKARymSIEqmH3oaMsNeBEYIjstEg=="
+  },
+  "machine": {
+    "id": "machine-1",
+    "publicKey": "BOIpk2FFJdTesryRT8p3UsVdZ417jjyKfSUv7ATEmPbeXlQb20R/VfbTosZFc/FrSCFhBW48aTqXhvfrhPMui3w=",
+    "fingerprint": "68F4 2E4B F5DA C16E 6D14 D780 784C 83BB",
+    "ownerPublicKey": "BGgPFNt8pKfQYhOst84h9Ur1HjRuSGuz+pFlZEqYHAMGclUicmTTdNUMPe8pSK81rSjLxkI5fJ7Bk8sBLSiBXT4=",
+    "endorsement": "teBLg/NZZ87L6Nva5lhs+M/xENVVLzwpR9URZTIirwyAoK/C0jhPJA4k2ETuxmwB3US+9A9EXr+KOorU49SF9g=="
+  },
+  "view": {
+    "join": {
+      "statement": "hawk-join-v1\nmachine=machine-1\nviewer=BGgPFNt8pKfQYhOst84h9Ur1HjRuSGuz+pFlZEqYHAMGclUicmTTdNUMPe8pSK81rSjLxkI5fJ7Bk8sBLSiBXT4=\nephemeral=BK8qIpkD1aqpc+TI9S/bpwmN9hp7K+bLmpAA7qdhafvOvc8togqLaC0/wyC+7vwLSxccIv3o7MM/n0OLyHMr74M=\ntime=1797981314176",
+      "signature": "3PCyWbjZuVK6C04W5jpB7eYtprFFFy7QxhTVmkBG/jRdWb2RGaSpF5rEPbsEZflbk1aLJyskgnIvuaHzxDMDvw=="
+    },
+    "exchangePrivateKey": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg1YsTB+eDp/J8VZVNAAVoOFNxPftKqOGjnIhF8f0T0aihRANCAASvKiKZA9WqqXPkyPUv26cJjfYaeyvmy5qQAO6nYWn7zr3PLaIKi2gtP8Mgvu78C0sXHCL96OzDP59Di8hzK++D",
+    "shared": "x+VZ8pBFfLBhhEj92qAxGuTb7/bK0uurkVafkSDZcG8=",
+    "answer": {
+      "statement": "hawk-accept-v1\nmachine=machine-1\njoin=1bcc11IWEd70+XhhCxW0+oq8iLvjx+3pxHVgr7+r4Vo=\nrole=owner\nephemeral=BGZnM+W4dvBuEifwalXCu0FcqlBlEIFym1El9WLkge6CnMaC2/sQCDpDoR6bDtNoRb6Zh796/ie362xByIZFr+c=",
+      "signature": "Pzm+tEgfmHyP9c0NeuGuWyMGFVghJjwMw/jkZd9zzqG1EbGY0ja/TIyP7BUpY3tfQ0L1d9M8hlJl6N3kSWzmHg==",
+      "wrappedKey": "1uD93UODNjfGz2tQFZ8j4t4+JgtTnMy8arrzZvaAk5OGbkFZEIL5Yo0RUWFRJw8w4Q14pRnrDPNSDAhLuEP74w=="
+    },
+    "frames": [
+      {
+        "flags": 1,
+        "timestamp": 1700000000123456,
+        "text": "a keyframe",
+        "bytes": "AgFAIiAYJAoGAAECAwQAAAAAAAAAAQAAAABtZ6oCARCGwg4YkySJML0RKiXZAzHCAypsnw=="
+      },
+      {
+        "flags": 2,
+        "timestamp": -5,
+        "text": "some sound",
+        "bytes": "AgL7/////////wECAwQAAAAAAAAAAgAAAADVMXvI3uTQ9Wu1fdNS/sZQHD/98+VFffVCOw=="
+      }
+    ],
+    "inputs": [
+      {
+        "json": "{\"kind\":\"mouse_move\",\"x\":0.25,\"y\":0.5}",
+        "sealed": "AAAAAAAAAAEbPjRfjMyYKOjaqrNr0mG/NfjSKSyZsoZ4mXxUdS80mRnr0Primtw/f9PfbyhHipKHfvq/yA4="
+      },
+      {
+        "json": "{\"kind\":\"mouse_button\",\"button\":\"right\",\"down\":true}",
+        "sealed": "AAAAAAAAAAJiQ16TReYnr/O673fWif4WoUzNPa009DIaFldWnAvdlc31fMRGxEaDWfYLWNKGe9/fNDGY9ri/l3vmgre31ZrpkzfGVQ=="
+      },
+      {
+        "json": "{\"kind\":\"wheel\",\"dx\":0,\"dy\":-120}",
+        "sealed": "AAAAAAAAAAPjFeZt5RUqQap2P5EeM+hi316Eo13K0bg2sFU12fr2welurCmHp3s0BYOZdiopoXLU"
+      },
+      {
+        "json": "{\"kind\":\"key\",\"code\":\"KeyA\",\"down\":false}",
+        "sealed": "AAAAAAAAAASwoiMp/VQSj4xmUkSwMenxrJge2YqY6kZGN8ddlLi/Ml2MeYPrnriZs93i2f5RZcPcYXst1Z9I0EI="
+      },
+      {
+        "json": "{\"kind\":\"text\",\"text\":\"é\\\"😀\"}",
+        "sealed": "AAAAAAAAAAWeucKJ8Y2w7X2AUndAlVt2p5kQ8IdLNxWObcls89vBAAV8b6kwFNdR9OT67MVx1nQ3"
+      },
+      {
+        "json": "{\"kind\":\"chord\",\"text\":\"c\",\"modifiers\":1}",
+        "sealed": "AAAAAAAAAAaSHGbNOAixdcUPZ8/Elufhf8Ff0aT1HA+Esp455Hx+/QWnHSwZbV138NDMyh40bJlapfPlLmTTYW0="
+      }
+    ],
+    "requests": [
+      {
+        "kind": "clipboard",
+        "text": "\u0001héllo",
+        "sealed": "AAAAAAAAAAdBkjhChuoWeyrrxkTjL4F6rOjixqjNew=="
+      },
+      {
+        "kind": "clipboard",
+        "text": "\u0002",
+        "sealed": "AAAAAAAAAAgL3DoIAQHkJ4DwHhFNilTSVg=="
+      },
+      {
+        "kind": "power",
+        "text": "\u0003",
+        "sealed": "AAAAAAAAAAkLyHdSkXPd1NG4bUya5p670Q=="
+      },
+      {
+        "kind": "audio_devices",
+        "text": "",
+        "sealed": "AAAAAAAAAAqAjA/GILABLitNwuT+z4WS"
+      },
+      {
+        "kind": "audio_select",
+        "text": "{id}",
+        "sealed": "AAAAAAAAAAtjxElHqCalZ9+adgmdbR/12mxoIA=="
+      },
+      {
+        "kind": "config_get",
+        "text": "",
+        "sealed": "AAAAAAAAAAw2Fv2nCMk2p7F88F1J2K4t"
+      },
+      {
+        "kind": "config_set",
+        "text": "{\"version\":\"v\",\"changes\":{\"a\":1}}",
+        "sealed": "AAAAAAAAAA3uxyZ8Zkm7ZvFh3RYgxPhWXel2+1Z5u26jRYDPhqV9oO2PeBfBByVwGuLFojtOT4TB"
+      },
+      {
+        "kind": "quality",
+        "text": "auto",
+        "sealed": "AAAAAAAAAA4IUJ0b3DSd5zTut1135KCC133ojg=="
+      },
+      {
+        "kind": "sas",
+        "text": "",
+        "sealed": "AAAAAAAAAA+b4ds1XtVBfijFzrh41EM0"
+      },
+      {
+        "kind": "end_process",
+        "text": "{\"pid\":7,\"started\":8}",
+        "sealed": "AAAAAAAAABB/MQgVDdm/yYOKm/+SfckY/8tru7xHVVt58ZI6MdibjhsEAWEH"
+      }
+    ],
+    "messages": [
+      {
+        "kind": "file",
+        "op": 1,
+        "header": {
+          "path": "C:\\é"
+        },
+        "text": "data",
+        "sealed": "AAAAAAAAABE+2UjXLlL7Rtdh5YPfrZpyjohgQGb4cDpvakbqdpGUC1On4n8sfY1+"
+      },
+      {
+        "kind": "shell",
+        "op": 2,
+        "header": {
+          "path": "C:\\é"
+        },
+        "text": "",
+        "sealed": "AAAAAAAAABKt5PPCWYoL3xXtujGBMuRC3+Y+CfvIhpQAwXuOLZF5kRYHfsw="
+      },
+      {
+        "kind": "metrics",
+        "op": 3,
+        "header": {
+          "path": "C:\\é"
+        },
+        "text": "",
+        "sealed": "AAAAAAAAABMiGnhQMTsI5wKzI/y4j30ghUxriQFkmbQTgdMUQdlsusjy5VE="
+      },
+      {
+        "kind": "clipboard_image",
+        "op": 4,
+        "header": {
+          "path": "C:\\é"
+        },
+        "text": "",
+        "sealed": "AAAAAAAAABS2iFUUoCxHwdLO4MYNJ4sYiqbZbNyQcuqO751YoTEIK1mLjGE="
+      },
+      {
+        "kind": "clipboard_image_put",
+        "op": 5,
+        "header": {
+          "path": "C:\\é"
+        },
+        "text": "png",
+        "sealed": "AAAAAAAAABWWf0Gkd5t91fMo7MCjbRzsykYXYhjAcr7p09W5K4e40L5vnydIjkc="
+      }
+    ],
+    "replies": [
+      {
+        "kind": "clipboard",
+        "sealed": "AAAAAAAAAAG40QsWzZRkpI7erNeFkLNPRBDIBdWirw==",
+        "text": "\u0004copied"
+      },
+      {
+        "kind": "sas",
+        "sealed": "AAAAAAAAAALg/NjVXxAMf9oDpAILnFm/nVMI",
+        "text": "\u0002no"
+      },
+      {
+        "kind": "end_process",
+        "sealed": "AAAAAAAAAAPhuGpN4SHMrCbFi0Iv/Ed0EgQsMidoT6VBVz8bvF5VjuslA4ug016nNzkmwWrYb6Zj17kFRaMG+tQHuVWQjgL9",
+        "text": "\u0001{\"pid\":7,\"started\":8,\"name\":\"a.exe\",\"error\":\"\"}"
+      }
+    ],
+    "messageReplies": [
+      {
+        "kind": "clipboard_image_reply",
+        "sealed": "AAAAAAAAAAT5csOXPeYcT7ANrQeKkYcvsIkQvv1IrM76n8JfPTZWkL9hk60bFtyE",
+        "op": 9,
+        "header": {
+          "path": "C:\\é"
+        },
+        "text": "data"
+      },
+      {
+        "kind": "file",
+        "sealed": "AAAAAAAAAAEJeu0he4fpyEpGh4HhvbytmO70cVe2vc5wNWZXYXD2uF4KFhtT1Pkw",
+        "op": 9,
+        "header": {
+          "path": "C:\\é"
+        },
+        "text": "data"
+      },
+      {
+        "kind": "shell",
+        "sealed": "AAAAAAAAAAFNjScYF5badvvr3LaY+HWy233Qm2IgwEyFHZva03dYcLIbXqqZL/wv",
+        "op": 9,
+        "header": {
+          "path": "C:\\é"
+        },
+        "text": "data"
+      },
+      {
+        "kind": "metrics",
+        "sealed": "AAAAAAAAAAFBE024f3Ro5PkxVI1H2j0En2G/hWMJGS1i3lozpEd8oyHeGuBrmOxk",
+        "op": 9,
+        "header": {
+          "path": "C:\\é"
+        },
+        "text": "data"
+      },
+      {
+        "kind": "audio",
+        "sealed": "AAAAAAAAAAGEb/TT8OWhj8qi3iV4D8KXn51VJa0dST3jcCVVmlbeDt4aEMf6Ic60",
+        "op": 9,
+        "header": {
+          "path": "C:\\é"
+        },
+        "text": "data"
+      },
+      {
+        "kind": "config",
+        "sealed": "AAAAAAAAAAEzDSvFHDgv8VoQzB6dZpQY2IdO9NCtlyMGaD5WCuxN6XWrLcK2I3+k",
+        "op": 9,
+        "header": {
+          "path": "C:\\é"
+        },
+        "text": "data"
+      },
+      {
+        "kind": "clipboard_image",
+        "sealed": "AAAAAAAAAAGd3dtpcKdBuooGVgl5jgB8VU/PY1r3A1XFB9pUOp2baxW3nZ3BB62D",
+        "op": 9,
+        "header": {
+          "path": "C:\\é"
+        },
+        "text": "data"
+      }
+    ]
+  }
+}

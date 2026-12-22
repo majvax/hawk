@@ -1,0 +1,25 @@
+//! The client side of Hawk, for the native apps: signing in, the connection
+//! to the relay, and the end-to-end encryption between this device and a
+//! machine. No UI, and no video decoding: it hands over access units.
+//!
+//! It speaks the same formats as the web dashboard (dashboard/src/e2e.ts and
+//! keys.ts), the relay (relay/src/e2e.rs) and the machine
+//! (machine/service/e2e.cpp). `tests/vectors.json` is made by the dashboard's
+//! code and checked by both.
+//!
+//! - [`api`]: the relay's HTTP API, and signing in ([`api::Api::log_in`]).
+//! - [`account`]: what a password turns into, and the identity key.
+//! - [`trust`]: whether a machine's key is the one its owner vouched for.
+//! - [`session`]: one encrypted view of a machine.
+//! - [`socket`]: the live connection, and [`view`] what to do with it.
+
+pub mod account;
+pub mod api;
+pub mod crypto;
+pub mod protocol;
+pub mod session;
+pub mod socket;
+pub mod statement;
+pub mod tls;
+pub mod trust;
+pub mod view;
