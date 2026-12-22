@@ -1,4 +1,4 @@
-// File transfer, the dashboard's side (src/service/files.hpp has the
+// File transfer, the dashboard's side (machine/service/files.hpp has the
 // machine's, and the message table). Uploads are hashed first, then sent in
 // a window of chunks the machine acknowledges; downloads are written as they
 // arrive and acknowledged once written. Either kind that a dropped

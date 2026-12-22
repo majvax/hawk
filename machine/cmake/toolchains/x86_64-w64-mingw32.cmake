@@ -2,7 +2,7 @@
 # using the mingw-w64 GCC toolchain.
 #
 # Usage:
-#   cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/x86_64-w64-mingw32.cmake
+#   cmake -S machine -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/x86_64-w64-mingw32.cmake
 #   cmake --build build-win
 
 set(CMAKE_SYSTEM_NAME Windows)

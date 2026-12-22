@@ -45,7 +45,7 @@ export const MAX_CLIPBOARD_BYTES = 256 * 1024;
 
 // The most a clipboard picture may be either way: PNG bytes, the longest
 // side and the pixels in all (8K). Must match max_clipboard_image_* in
-// src/common/clipboard_pipe.hpp. Larger ones are skipped, never cut.
+// machine/common/clipboard_pipe.hpp. Larger ones are skipped, never cut.
 export const MAX_CLIPBOARD_IMAGE_BYTES = 8 * 1024 * 1024;
 export const MAX_CLIPBOARD_IMAGE_SIDE = 16384;
 export const MAX_CLIPBOARD_IMAGE_PIXELS = 7680 * 4320;

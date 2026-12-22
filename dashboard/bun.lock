@@ -3,15 +3,11 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "hawk-service-server",
-    },
-    "frontend": {
-      "name": "@hawk-service/frontend",
-      "version": "0.0.1",
+      "name": "hawk-dashboard",
       "dependencies": {
         "@fontsource/ibm-plex-mono": "^5.3.0",
         "@fontsource/ibm-plex-sans": "^5.3.0",
-        "@tauri-apps/api": "2",
+        "@tauri-apps/api": "^2.12.3",
         "@xterm/addon-fit": "0.10.0",
         "@xterm/xterm": "5.5.0",
         "qrcode-generator": "1.4.4",
@@ -122,8 +118,6 @@
     "@fontsource/ibm-plex-mono": ["@fontsource/ibm-plex-mono@5.3.0", "", {}, "sha512-eTgnZjZEGk1QtD3ZstF+Vclo2HLAni8YMy34/DxllwZvyz1lR/1RF/xTiAquOBO7MvqBx8D2Ig2WCPMVfdZu7Q=="],
 
     "@fontsource/ibm-plex-sans": ["@fontsource/ibm-plex-sans@5.3.0", "", {}, "sha512-CbE4CbbEEZJX860XyUiRpsksXIQR8Rp2XDva2VO53NJox9tVNtusrysd2x5YkUEY3ErQ66W1IiiQL8/wihhw5w=="],
-
-    "@hawk-service/frontend": ["@hawk-service/frontend@workspace:frontend"],
 
     "@jridgewell/gen-mapping": ["@jridgewell/gen-mapping@0.3.13", "", { "dependencies": { "@jridgewell/sourcemap-codec": "^1.5.0", "@jridgewell/trace-mapping": "^0.3.24" } }, "sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA=="],
 

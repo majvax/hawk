@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 /// What a viewer can pick from the live view, and what the machine says it
 /// streams at. The bitrates and frame rates live on the machine
-/// (src/service/quality.hpp); Auto's range is mirrored below.
+/// (machine/service/quality.hpp); Auto's range is mirrored below.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Preset {
@@ -29,7 +29,7 @@ pub enum Preset {
 }
 
 /// Auto's range, as the machine clamps it (kAutoMinBitrate and
-/// kAutoMaxBitrate in src/service/quality.hpp).
+/// kAutoMaxBitrate in machine/service/quality.hpp).
 pub const AUTO_MIN_BITRATE: u32 = 500_000;
 pub const AUTO_MAX_BITRATE: u32 = 12_000_000;
 

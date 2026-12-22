@@ -8,8 +8,8 @@
 
 // The stream's quality presets: what a viewer picks from the live view's
 // Quality menu, and the machine's default ([[stream]] quality). Mirrors
-// Preset in src/server/relay/src/quality.rs and QUALITY_PRESETS in
-// frontend/src/quality.ts.
+// Preset in relay/src/quality.rs and QUALITY_PRESETS in
+// dashboard/src/quality.ts.
 namespace hawk::service {
 
 enum class QualityPreset : std::uint8_t { automatic, low, balanced, high, max };
@@ -36,7 +36,7 @@ static_assert(std::ranges::equal(kQualityNames, kQualityLevels, {}, {}, &Quality
 
 // Where Auto's bitrate may go: the relay's controller steers it inside
 // this, and the machine holds it there whatever the relay says. Must match
-// AUTO_MIN_BITRATE and AUTO_MAX_BITRATE in src/server/relay/src/quality.rs.
+// AUTO_MIN_BITRATE and AUTO_MAX_BITRATE in relay/src/quality.rs.
 inline constexpr std::uint32_t kAutoMinBitrate = 500'000;
 inline constexpr std::uint32_t kAutoMaxBitrate = 12'000'000;
 

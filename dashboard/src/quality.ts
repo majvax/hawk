@@ -1,6 +1,6 @@
 // The stream's quality presets, as the live view's Quality menu offers them
 // and the stats show them. The machine holds the bitrates and frame rates
-// (src/service/quality.hpp); these are only for the labels. Nothing here
+// (machine/service/quality.hpp); these are only for the labels. Nothing here
 // touches the DOM.
 
 export type QualityPreset = "auto" | "low" | "balanced" | "high" | "max";

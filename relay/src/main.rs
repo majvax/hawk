@@ -21,7 +21,7 @@ mod routes;
 mod totp;
 
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -111,11 +111,12 @@ struct Config {
 
 impl Config {
     /// Everything can be overridden from the environment. Paths default to
-    /// the src/server layout, so `cargo run` works from a checkout.
+    /// this crate's folder (`data/`, `certs/`) and the dashboard's build beside
+    /// it, so `cargo run` works from a checkout.
     fn from_env() -> Result<Self, String> {
         let root = std::env::var_os("HAWK_SERVER_ROOT")
             .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
         let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
         let addr = format!("{host}:{port}").parse().map_err(|error| format!("invalid HOST/PORT: {error}"))?;
@@ -124,7 +125,7 @@ impl Config {
         let beside_db = db_path.parent().map_or_else(|| PathBuf::from("secret.key"), |dir| dir.join("secret.key"));
         Ok(Self {
             addr,
-            frontend_dist: path_or("FRONTEND_DIST", root.join("frontend/dist")),
+            frontend_dist: path_or("FRONTEND_DIST", root.join("../dashboard/dist")),
             tls_cert: path_or("TLS_CERT_PATH", root.join("certs/dev-cert.pem")),
             tls_key: path_or("TLS_KEY_PATH", root.join("certs/dev-key.pem")),
             secret_key_path: path_or("HAWK_SECRET_KEY_PATH", beside_db),
@@ -497,8 +498,8 @@ async fn main() -> Result<(), String> {
         }
         None => {
             warn!(
-                "no TLS cert/key found: serving plain http/ws. Run `bun run certs` for a local dev cert, \
-                 or set TLS_CERT_PATH/TLS_KEY_PATH. Never expose this beyond localhost without TLS."
+                "no TLS cert/key found: serving plain http/ws. Run relay/scripts/generate-dev-cert.sh for a local \
+                 dev cert, or set TLS_CERT_PATH/TLS_KEY_PATH. Never expose this beyond localhost without TLS."
             );
             info!("relay listening at http://{}", config.addr);
             let listener = tokio::net::TcpListener::bind(config.addr).await.map_err(|error| error.to_string())?;

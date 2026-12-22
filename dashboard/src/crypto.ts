@@ -1,6 +1,6 @@
 // The WebCrypto building blocks end-to-end encryption is made of, in the
 // exact forms the relay (relay/src/e2e.rs) and the machine
-// (src/service/e2e.cpp) expect: P-256 keys as uncompressed points, ECDSA
+// (machine/service/e2e.cpp) expect: P-256 keys as uncompressed points, ECDSA
 // signatures as r || s, AES-256-GCM, HKDF and HMAC over SHA-256.
 
 const subtle = (): SubtleCrypto => {

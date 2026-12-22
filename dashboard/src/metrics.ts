@@ -1,4 +1,4 @@
-// A machine's analytics, the dashboard's side (src/service/metrics.hpp has
+// A machine's analytics, the dashboard's side (machine/service/metrics.hpp has
 // the machine's, and the message table). The machine samples itself once a
 // second and keeps its own history; nothing is stored on the relay. While
 // the Analytics or Processes tab is open, this subscribes to the live

@@ -78,7 +78,7 @@ constexpr std::byte kClipboardPush{4};
 
 // The first byte of the answer to a Ctrl+Alt+Del: pressed, or not (with why,
 // in UTF-8, after it). Must match SAS_SENT and SAS_FAILED in
-// frontend/src/e2e.ts.
+// dashboard/src/e2e.ts.
 constexpr std::byte kSasSent{1};
 constexpr std::byte kSasFailed{2};
 // The longest reason sent with it; the relay drops a longer answer
@@ -87,7 +87,7 @@ constexpr std::size_t kMaxSasError = 512;
 
 // The first byte of the answer to a process to end: ended, or not; a JSON
 // saying which, and why not, after it. Must match END_PROCESS_ENDED and
-// END_PROCESS_FAILED in frontend/src/e2e.ts.
+// END_PROCESS_FAILED in dashboard/src/e2e.ts.
 constexpr std::byte kEndProcessEnded{1};
 constexpr std::byte kEndProcessFailed{2};
 // The longest JSON sent with it; the relay drops a longer answer
@@ -107,7 +107,7 @@ constexpr std::size_t kMaxHeld = 32;
 
 constexpr std::byte   kFrameKindEncrypted{0x02};
 constexpr std::byte   kFrameKeyframeFlag{0x01};
-// The frame is an Opus packet, not video; see frontend/src/e2e.ts.
+// The frame is an Opus packet, not video; see dashboard/src/e2e.ts.
 constexpr std::byte   kFrameAudioFlag{0x02};
 constexpr std::size_t kFrameAadSize = 14;  // kind, flags, timestamp, key id
 

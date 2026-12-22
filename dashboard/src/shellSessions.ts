@@ -1,4 +1,4 @@
-// Shells on the machine, the dashboard's side (src/service/shell.hpp has
+// Shells on the machine, the dashboard's side (machine/service/shell.hpp has
 // the machine's, and the message table). Output is acknowledged once the
 // terminal has written it, which is what keeps the machine sending: it holds
 // back past 256 KB unacknowledged. A shell doesn't outlive its view: the

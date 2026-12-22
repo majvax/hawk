@@ -3,7 +3,7 @@
   "productName": "Hawk Setup",
   "identifier": "app.hawk.setup",
   "build": {
-    "frontendDist": "../server/frontend/dist-setup"
+    "frontendDist": "../dashboard/dist-setup"
   },
   "app": {
     "windows": [
@@ -25,6 +25,6 @@
   },
   "bundle": {
     "active": false,
-    "icon": ["../../assets/icons/icon.ico", "../../assets/icons/icon.png"]
+    "icon": ["../assets/icons/icon.ico", "../assets/icons/icon.png"]
   }
 }

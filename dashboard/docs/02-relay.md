@@ -47,12 +47,11 @@ domain and a real certificate if people will use either.
 ## Build from source
 
 You need a Rust toolchain (`cargo`) and [bun](https://bun.sh). All commands
-run from `src/server` in the repository.
+run from the repository's root.
 
 ```sh
-bun install
-bun run build    # builds the dashboard into frontend/dist, and the release relay
-bun run start    # runs the relay on 127.0.0.1:8080
+cd dashboard && bun install && bun run build && cd ..   # into dashboard/dist
+cargo run --release -p hawk-relay   # builds the relay and runs it on 127.0.0.1:8080
 ```
 
 By default it listens on `127.0.0.1` only. Set `HOST=0.0.0.0` to accept
@@ -61,17 +60,20 @@ connections from other computers.
 ### For development
 
 ```sh
-bun run certs          # self-signed certificate for localhost, once
-bun run dev:relay      # terminal 1: the relay on :8080
-bun run dev:frontend   # terminal 2: the dashboard on :5173, with live reload
+bash relay/scripts/generate-dev-cert.sh   # self-signed certificate for localhost, once
+cargo run -p hawk-relay                   # terminal 1: the relay on :8080
+cd dashboard && bun run dev               # terminal 2: the dashboard on :5173, with live reload
 ```
+
+A relay run this way keeps its database, secret key and certificates in
+`relay/data` and `relay/certs`.
 
 To reach a development relay from another computer on your network, add
 this PC's address to the certificate and listen on every interface:
 
 ```sh
-bun run certs -- 192.168.1.150 my-pc
-bun run dev:relay:lan
+bash relay/scripts/generate-dev-cert.sh 192.168.1.150 my-pc
+HOST=0.0.0.0 cargo run -p hawk-relay   # PowerShell: $env:HOST = "0.0.0.0"; cargo run -p hawk-relay
 ```
 
 Then let port 8080 through Windows Firewall, from an elevated PowerShell:
@@ -82,7 +84,7 @@ New-NetFirewallRule -DisplayName "Hawk relay (LAN)" -Direction Inbound -Protocol
 ```
 
 The other computer browses to `https://192.168.1.150:8080`. It warns about
-the certificate until `certs/dev-cert.pem` is imported into its trusted
+the certificate until `relay/certs/dev-cert.pem` is imported into its trusted
 roots.
 
 ## Run it in a container
@@ -126,7 +128,7 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `HAWK_SECRET_KEY_PATH` | `secret.key` beside the database | The key two-factor secrets are encrypted with. |
 | `HAWK_SMTP_URL` | none | Mail server, to send verification links and security notices. See [Email](#email). |
 | `HAWK_MAIL_FROM` | none | Sender address, e.g. `Hawk <hawk@example.com>`. |
-| `FRONTEND_DIST` | `frontend/dist` | The built dashboard to serve. |
+| `FRONTEND_DIST` | `../dashboard/dist` | The built dashboard to serve. |
 | `HAWK_ALLOWED_ORIGINS` | none | Other origins that may sign in to this relay, comma separated: the desktop app (`http://tauri.localhost,tauri://localhost`) and any separately hosted dashboard. They get bearer tokens instead of the cookie. |
 | `HAWK_WEBAUTHN_RP_ID` | the host of `PUBLIC_URL` | The domain passkeys are bound to; `off` turns them off. See [Passkeys](#passkeys). |
 | `HAWK_WEBAUTHN_ORIGINS` | `PUBLIC_URL`, and the `HAWK_ALLOWED_ORIGINS` on the RP ID | The pages that may use passkeys, comma separated. |
@@ -136,7 +138,7 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `HAWK_BACKUP_KEEP` | `7` | How many backups to keep; older ones are deleted. |
 | `HAWK_METRICS_TOKEN` | none | Turns on `/metrics` for requests with `Authorization: Bearer <token>`. At least 16 characters. See [Metrics](#metrics). |
 | `HAWK_METRICS_ADDR` | none | Serves `/metrics` on a listener of its own instead, e.g. `127.0.0.1:9100`, plain HTTP. With a token as well, it asks for it there. |
-| `HAWK_SERVER_ROOT` | `src/server` | The directory the default paths above are relative to. |
+| `HAWK_SERVER_ROOT` | the repository's `relay` folder | The directory the default paths above are relative to. |
 | `RUST_LOG` | `info` | Log detail, e.g. `debug`. |
 
 ## TLS and the pin
@@ -148,7 +150,7 @@ can't connect to a relay without TLS**.
 
 - **On the internet:** use a certificate from a real CA for a domain
   pointed at the server, e.g. Let's Encrypt.
-- **On a LAN:** `bun run certs` (or `hawk-setup install relay --tls
+- **On a LAN:** `relay/scripts/generate-dev-cert.sh` (or `hawk-setup install relay --tls
   self-signed`) makes a self-signed one. Machines given its pin accept
   it as it is. Browsers have to trust it: import its certificate into
   *Trusted Root Certification Authorities*.
@@ -161,7 +163,7 @@ your relay.
 
 Because the pin is the key, not the certificate, **renewing is fine as
 long as the key stays the same** (with certbot: `--reuse-key`).
-`bun run certs` also reuses the existing key. To move to a new key:
+`generate-dev-cert.sh` also reuses the existing key. To move to a new key:
 
 1. Add the new pin on every machine first, alongside the old one:
    `hawk-setup install machine --pin <old> --pin <new>`.

@@ -1,4 +1,4 @@
-// hawk-setup's window (src/installer/src/gui.rs): installs the machine
+// hawk-setup's window (installer/src/gui.rs): installs the machine
 // service or the desktop app, and updates or removes what's there. Every
 // action is a command in gui.rs, the same code the command line runs; its
 // progress arrives as "progress" events, one line at a time.

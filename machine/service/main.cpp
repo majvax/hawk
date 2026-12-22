@@ -59,7 +59,7 @@ namespace {
 // Windows trust store like any other wss:// client, and the pins in
 // relay-pins.txt on top of that.
 constexpr std::chrono::seconds kReconnectDelay{5};
-// Must match PROTOCOL_VERSION in src/server/relay/src/protocol.rs.
+// Must match PROTOCOL_VERSION in relay/src/protocol.rs.
 constexpr std::uint32_t kProtocolVersion = 11;
 // After the relay refuses this machine (unknown machine, bad code, failed
 // key proof), or while there's nothing to identify with, retry less eagerly.
@@ -71,7 +71,7 @@ constexpr std::wstring_view kServiceName = L"HawkService";
 namespace crypto = hawk::crypto;
 
 // What the machine signs to answer the relay's challenge; must match
-// machine_auth_message() in src/server/relay/src/protocol.rs.
+// machine_auth_message() in relay/src/protocol.rs.
 constexpr std::string_view kMachineAuthContext{"hawk-machine-auth-v1\0", 21};
 
 // Opens every connection. An enrolled machine sends `machine`; a new one

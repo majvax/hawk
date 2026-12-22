@@ -1,4 +1,4 @@
-// Clipboard pictures, the dashboard's side (src/service/clipboard_images.hpp
+// Clipboard pictures, the dashboard's side (machine/service/clipboard_images.hpp
 // has the machine's, and the message table). A picture is PNG, the one
 // image format browsers read from and write to their clipboard, of up to
 // 8 MB: far more than clipboard text, so it travels in 64 KB chunks over an

@@ -5,7 +5,7 @@
 //! The password never reaches the relay. The browser stretches it into an
 //! auth key, which is what login, signup and password changes send as
 //! "password" and what the relay hashes, and a wrapping key that encrypts the
-//! account's identity key before it's stored here (see frontend/src/keys.ts).
+//! account's identity key before it's stored here (see dashboard/src/keys.ts).
 //! Accounts from before this are "legacy" until their next login, which
 //! sends the password itself one last time to upgrade them.
 //!

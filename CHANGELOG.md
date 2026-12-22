@@ -5,6 +5,22 @@ Each release's section becomes its release notes (see
 
 ## Unreleased
 
+- **The repository is organised by component.** Each part has its own
+  top-level folder and README: `relay/`, `dashboard/`, `machine/` (the
+  service, the capture helper and their CMake build), `desktop-app/`,
+  `installer/` and `updater/`. Architecture, security design, roadmap and
+  releasing moved from the root README to `docs/`. Installed relays,
+  machines and apps, and the container image, aren't affected.
+  **If you run a relay from a checkout, move its state by hand** before
+  starting it again, since git leaves ignored files behind: `src/server/data`
+  to `relay/data`, and `src/server/certs` to `relay/certs`. Otherwise it
+  starts with an empty database, and a new certificate's key doesn't match
+  the pin on enrolled machines. A `HAWK_SERVER_ROOT` without `FRONTEND_DIST`
+  now looks for the dashboard in `../dashboard/dist` under it, not
+  `frontend/dist`. `src/server/package.json` is gone: use
+  `cargo run -p hawk-relay` for `bun run dev:relay`,
+  `relay/scripts/generate-dev-cert.sh` for `bun run certs`, and
+  `cmake -S machine -B build` for the C++ build.
 - **Analytics upgrades.** **Sparklines:** the last five minutes of CPU,
   memory, GPU, network, disk and temperatures over the Analytics charts,
   and CPU and memory in the machine list, kept in the browser per machine

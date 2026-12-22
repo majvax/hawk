@@ -2,10 +2,10 @@
 # Generates a self-signed TLS cert/key for local development only.
 # Not for anything that crosses a real network — see README.md's TLS section.
 #
-# Usage: bun run certs [-- <ip or hostname>...]
+# Usage: bash relay/scripts/generate-dev-cert.sh [<ip or hostname>...]
 #   Extra arguments are added to the cert alongside localhost/127.0.0.1, so
 #   other machines on the LAN can reach the relay by that address, e.g.
-#   `bun run certs -- 192.168.1.150 my-pc`.
+#   `generate-dev-cert.sh 192.168.1.150 my-pc`.
 #
 # An existing certs/dev-key.pem is reused rather than replaced: machines pin
 # the relay's key (see README.md), so a new key would lock every enrolled
@@ -27,7 +27,7 @@ done
 
 if [[ -f certs/dev-key.pem ]]; then
   key_args=(-key certs/dev-key.pem)
-  echo "Reusing certs/dev-key.pem (the relay's pin is unchanged)"
+  echo "Reusing relay/certs/dev-key.pem (the relay's pin is unchanged)"
 else
   key_args=(-newkey rsa:2048 -noenc -keyout certs/dev-key.pem)
 fi
@@ -37,4 +37,4 @@ openssl req -x509 "${key_args[@]}" -days 365 \
   -subj "/CN=hawk-service-dev" \
   -addext "subjectAltName=$san"
 
-echo "Wrote certs/dev-cert.pem for $san"
+echo "Wrote relay/certs/dev-cert.pem for $san"

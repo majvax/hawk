@@ -1,5 +1,5 @@
 // What the dashboard does differently inside the desktop app
-// (src/app/src/main.rs): links open in the browser, and the app's own
+// (desktop-app/src/main.rs): links open in the browser, and the app's own
 // updates and settings. Everything here is a no-op in a browser.
 
 export const IN_APP: boolean = "__TAURI_INTERNALS__" in window;

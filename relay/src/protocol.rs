@@ -1,6 +1,6 @@
 //! Wire messages. The JSON shapes must stay identical to
-//! `frontend/src/protocol.ts` and to the hello / RelayCommand handling in
-//! `src/service/main.cpp`.
+//! `dashboard/src/protocol.ts` and to the hello / RelayCommand handling in
+//! `machine/service/main.cpp`.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -10,8 +10,8 @@ use crate::db::{Role, Signed};
 use crate::quality::Preset;
 
 /// Bumped when a message changes in a way an older dashboard or machine
-/// can't follow. Must match `PROTOCOL_VERSION` in `frontend/src/protocol.ts`
-/// and `kProtocolVersion` in `src/service/main.cpp`.
+/// can't follow. Must match `PROTOCOL_VERSION` in `dashboard/src/protocol.ts`
+/// and `kProtocolVersion` in `machine/service/main.cpp`.
 pub const PROTOCOL_VERSION: u32 = 11;
 
 /// The first protocol whose machines take power actions.

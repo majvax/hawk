@@ -12,7 +12,7 @@
 namespace hawk::service {
 
 // The byte a sealed power request carries; must match POWER_ACTIONS in
-// frontend/src/e2e.ts.
+// dashboard/src/e2e.ts.
 enum class PowerAction : std::uint8_t {
     lock = 1,
     sign_out = 2,

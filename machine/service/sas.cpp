@@ -12,7 +12,7 @@ namespace {
 // "Disable or enable software Secure Attention Sequence": SendSAS from a
 // service does nothing unless this is 1 (services) or 3 (services and ease
 // of access apps). hawk-setup turns services on when it installs the
-// machine (allow_software_sas in src/installer/src/machine.rs).
+// machine (allow_software_sas in installer/src/machine.rs).
 constexpr const wchar_t* kPolicyKey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
 constexpr const wchar_t* kPolicyValue = L"SoftwareSASGeneration";
 constexpr DWORD          kServices = 1;

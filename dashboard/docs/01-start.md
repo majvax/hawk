@@ -38,13 +38,13 @@ Something not working? See [Troubleshooting](/docs/troubleshooting).
 
 ## Quick local test
 
-To try everything on one PC before deploying anything, from
-`src/server` in the repository:
+To try everything on one PC before deploying anything, from the
+repository's root:
 
 ```sh
-bun install
-bun run certs        # a self-signed certificate for localhost, once
-bun run dev:relay    # the relay on https://127.0.0.1:8080
+cd dashboard && bun install && bun run build && cd ..   # the dashboard
+bash relay/scripts/generate-dev-cert.sh   # a self-signed certificate for localhost, once
+cargo run -p hawk-relay                   # the relay on https://127.0.0.1:8080
 ```
 
 Open `https://127.0.0.1:8080`, accept the certificate warning, and create

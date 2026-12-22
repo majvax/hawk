@@ -23,7 +23,7 @@
 // of it: the machine decides who may watch from its owner's signatures,
 // checked against the owner key it pinned at enrollment, and every viewer
 // gets a key exchange signed by the machine's own key (see
-// frontend/src/e2e.ts for the browser's side and relay/src/e2e.rs for the
+// dashboard/src/e2e.ts for the browser's side and relay/src/e2e.rs for the
 // statement format).
 namespace hawk::service {
 

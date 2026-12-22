@@ -1,5 +1,5 @@
 {
-  "name": "@hawk-service/frontend",
+  "name": "hawk-dashboard",
   "private": true,
   "version": "1.0.0-rc.9",
   "license": "AGPL-3.0-only",

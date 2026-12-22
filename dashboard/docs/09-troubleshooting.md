@@ -24,7 +24,7 @@ Look at the end of the machine's log.
   certificate against Windows' trusted roots, which a self-signed one
   isn't in. Give the machine the relay's pin.
 - **The relay is listening on 127.0.0.1:** other computers can't reach
-  it. Set `HOST=0.0.0.0` (or `bun run dev:relay:lan` in development), and
+  it. Set `HOST=0.0.0.0` (in development too), and
   allow the port in the firewall.
 - **The relay has no TLS:** machines only connect over `wss://`. Give the
   relay a certificate.
