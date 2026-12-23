@@ -54,6 +54,15 @@ Each release's section becomes its release notes (see
   for the address, certificate, mail and updates on one screen, and checks
   each answer against the server before anything is installed. With
   `--public-url` it asks nothing, as before.
+- **Behind nginx or Caddy, set up for you.** The guided install notices a
+  proxy on port 443 and offers to go behind it (`--tls proxy` in a script):
+  the relay then listens to this server only, without a certificate, and the
+  install ends with the lines to add to the proxy. Caddy gets and renews the
+  certificate itself. `hawk-setup status` says whether the proxy passes
+  requests on, and its pin. Before, a relay set up this way by hand was taken
+  for broken at its next update and rolled back.
+- **IPv6 addresses for a relay**, such as `https://[2001:db8::1]`, are
+  accepted by `hawk-setup` without a port.
 - **Installing the relay again keeps what was set up.** Settings added to
   `relay.env` by hand used to be dropped, and without `--tls` a Let's Encrypt
   certificate was replaced by a self-signed one. Both now stay, and if the

@@ -13,7 +13,7 @@ dashboard (Markdown in [dashboard/docs](../dashboard/docs)).
 ## What it sets up
 
 * **Machine (Windows):** `hawk-setup install machine --relay … --pin … --code …`, the same three values the dashboard shows under *Add machine*. Preflight in plain words before anything is written (administrator, Windows version, TPM, relay reachable with the pinned key), then `Program Files\Hawk\Service`, the `HawkService` service (LocalSystem, auto-start, restart on failure), ProgramData locked to SYSTEM and administrators, an *Apps & features* entry, and enrollment followed live. Uninstall deletes the TPM key too.
-* **Relay (Linux):** `hawk-setup install relay` asks for what it needs on a full screen and checks each answer; `hawk-setup install relay --public-url https://… --tls certbot|self-signed|existing|keep` asks nothing. A hardened systemd unit under its own `hawk` user, TLS whose key survives renewals (certbot `--reuse-key` and a deploy hook), firewall, and the pin and first admin invite printed at the end.
+* **Relay (Linux):** `hawk-setup install relay` asks for what it needs on a full screen and checks each answer; `hawk-setup install relay --public-url https://… --tls certbot|self-signed|existing|keep|proxy` asks nothing. A hardened systemd unit under its own `hawk` user, TLS whose key survives renewals (certbot `--reuse-key` and a deploy hook), firewall, and the pin and first admin invite printed at the end.
 * **Desktop app:** on Windows `hawk-setup install app` or its own installer; on Linux an AppImage, or the release's `PKGBUILD` on Arch.
 * **Updates:** every part checks a signed release feed (see [updater/](../updater/README.md)). The machine service runs `hawk-setup update machine` daily and the relay a systemd timer; each rolls back if the new version doesn't come up, the relay with its database. The app uses Tauri's updater against the same key. The policy (`notify`, `auto`, `off`), channel (`stable`, `beta`), feed URL and key are set per install, and builds default to the feed of the repository they were built from, so a fork works with nothing to edit.
 
@@ -24,6 +24,7 @@ dashboard (Markdown in [dashboard/docs](../dashboard/docs)).
 | `src/main.rs` | The commands. |
 | `src/machine.rs`, `machine_config.rs` | The Windows service: install, repair, uninstall, its `config.toml`. |
 | `src/relay.rs` | The relay on Linux: systemd, TLS, firewall. |
+| `src/proxy.rs` | A relay behind nginx or Caddy: which one is there, and the settings to give it. |
 | `src/wizard.rs` | The questions `install relay` asks on a terminal, and the checks on the answers. |
 | `src/app.rs` | The desktop app on Windows. |
 | `src/gui.rs` | The window (Windows, `gui` feature). |

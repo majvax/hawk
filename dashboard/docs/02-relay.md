@@ -35,7 +35,8 @@ Either way it checks the release's signature, then:
   data folder, `/var/lib/hawk`;
 - sets up TLS: `--tls certbot` gets a Let's Encrypt certificate (port 80
   must be reachable) that renews with **the same key**, `--tls
-  self-signed` makes one, `--tls existing --cert … --key …` uses
+  self-signed` makes one, `--tls proxy` leaves it to
+  [nginx or Caddy](#behind-a-reverse-proxy), `--tls existing --cert … --key …` uses
   yours, and `--tls keep` leaves the one an earlier install set up. Without
   `--tls`, one that's there and for this address is kept, or else it makes a
   self-signed one;
@@ -45,7 +46,7 @@ Either way it checks the release's signature, then:
 | Option | Meaning |
 |---|---|
 | `--public-url` | Where people and machines reach it. Its port is the one it listens on, unless `--port` says otherwise. |
-| `--port` | Listen here instead, behind a proxy or a port forward. |
+| `--port` | Listen here instead, behind a port forward. With `--tls proxy`, 8080 unless you say. |
 | `--origin` | Another origin allowed to use this relay: a separately hosted dashboard. The desktop app is always allowed. Repeat for several. |
 | `--smtp-url`, `--mail-from` | Mail, see [Email](#email). |
 | `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
@@ -424,9 +425,16 @@ List only the proxies' own addresses, not a network other computers are on:
 whoever connects from a listed address can claim to be anyone. The header is
 ignored from every other address.
 
+On a server, `hawk-setup install relay` sets up the relay's side: choose
+**Behind nginx, Caddy or another proxy** for the certificate (it's chosen
+for you when something else has port 443), or give `--tls proxy`. It ends
+with the lines below for your address, to add to the proxy yourself. Then
+`hawk-setup status` says whether the proxy passes requests on, and its pin.
+
 In both examples the proxy is on the relay's computer and has the
 certificate, so the relay has none (it warns about that at startup) and
-only listens locally:
+only listens locally. These are the settings `hawk-setup` makes, for a relay
+set up another way:
 
 ```sh
 HOST=127.0.0.1
@@ -480,6 +488,8 @@ relay.example.com {
 Caddy gets the certificate, passes on WebSockets and adds
 `X-Forwarded-For` by itself. `reuse_private_keys` is for machines that have
 a pin: without it, each renewal comes with a new key, and they refuse it.
+Machines without a pin check the certificate like a browser does, so you can
+leave the `tls` block out if none has one.
 
 ## Logs
 

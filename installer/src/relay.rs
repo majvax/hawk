@@ -7,6 +7,7 @@
 //! reinstall finds and keeps it.
 
 use std::fs;
+use std::net::{IpAddr, Ipv4Addr};
 use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::probe::{self, RelayAddress};
+use crate::proxy;
 use crate::release::{Overrides, Staging};
 use crate::report::Report;
 
@@ -158,7 +160,15 @@ pub enum Tls {
     Existing { cert: PathBuf, key: PathBuf },
     /// What an earlier install put there.
     Keep,
+    /// None of its own: a proxy on this server has the certificate and
+    /// passes requests on.
+    Proxy,
 }
+
+/// Where the relay listens for a proxy, unless told.
+pub const PROXIED_PORT: u16 = 8080;
+/// Where a proxy on this server connects from.
+const LOCAL_PROXY: &str = "127.0.0.1";
 
 /// How the relay sends mail.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,9 +194,13 @@ pub fn covers(cert: &rustls::pki_types::CertificateDer, host: &str) -> bool {
     })
 }
 
-/// When nobody said: the certificate that's there if it fits the address,
-/// so that a reinstall never trades a trusted one for a self-signed one.
+/// When nobody said: as it is now. A proxy stays in front, and a
+/// certificate that fits the address stays, so that a reinstall never
+/// trades a trusted one for a self-signed one.
 pub fn default_tls(public_url: &str) -> Tls {
+    if Current::read().is_proxied() {
+        return Tls::Proxy;
+    }
     let fits = RelayAddress::parse(public_url)
         .is_ok_and(|address| check_certificate(&cert_path(), &key_path()).is_ok_and(|cert| covers(&cert, &address.host)));
     if fits { Tls::Keep } else { Tls::SelfSigned }
@@ -247,6 +261,8 @@ fn set_up_tls(tls: &Tls, host: &str, report: &Report) -> Result<(), String> {
             report.detail(format!("Using the certificate from {}", cert.display()));
         }
         Tls::Keep => report.detail("Keeping the certificate that's there"),
+        // One that's there stays, with the key machines may pin.
+        Tls::Proxy => return Ok(()),
         Tls::Certbot { email } => {
             if !has_certbot() {
                 return Err(NO_CERTBOT.into());
@@ -502,6 +518,15 @@ impl Current {
         Self { version: Some(version.into()), settings: parse_env(env), policy: Some(policy.into()) }
     }
 
+    /// Installed to leave TLS to a proxy.
+    pub fn is_proxied(&self) -> bool {
+        self.setting("PUBLIC_URL").is_some() && self.setting("TLS_CERT_PATH").is_none()
+    }
+
+    pub fn port(&self) -> Option<u16> {
+        self.setting("PORT")?.parse().ok()
+    }
+
     pub fn setting(&self, name: &str) -> Option<&str> {
         let found = self.settings.iter().rev().find(|(known, _)| known == name)?;
         Some(found.1.as_str()).filter(|value| !value.is_empty())
@@ -520,12 +545,18 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         return Err("this server doesn't use systemd, which hawk-setup needs".into());
     }
     let address = RelayAddress::parse(&options.public_url)?;
-    let listen_port = options.listen_port.unwrap_or(address.port);
-    let public_url = if address.port == 443 {
-        format!("https://{}", address.host)
-    } else {
-        format!("https://{}:{}", address.host, address.port)
-    };
+    let behind_proxy = options.tls == Tls::Proxy;
+    let listen_port = options.listen_port.unwrap_or_else(|| {
+        let current = Current::read();
+        match behind_proxy {
+            true => current.port().filter(|_| current.is_proxied()).unwrap_or(PROXIED_PORT),
+            false => address.port,
+        }
+    });
+    if behind_proxy && listen_port == address.port {
+        return Err(format!("the proxy has port {listen_port}: give the relay another one"));
+    }
+    let public_url = format!("https://{}", address.display());
     if let Some(policy) = &options.policy
         && !matches!(policy.as_str(), "off" | "notify" | "auto")
     {
@@ -536,7 +567,7 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         Tls::Existing { cert, key } => drop(check_certificate(cert, key)?),
         Tls::Keep => drop(check_certificate(&cert_path(), &key_path())?),
         Tls::Certbot { .. } if !has_certbot() => return Err(NO_CERTBOT.into()),
-        Tls::Certbot { .. } | Tls::SelfSigned => {}
+        Tls::Certbot { .. } | Tls::SelfSigned | Tls::Proxy => {}
     }
     report.ok(format!("Relay at {public_url}, listening on port {listen_port}"));
 
@@ -581,13 +612,17 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         }
         return Err(error);
     }
-    open_firewall(listen_port, report);
+    if !behind_proxy {
+        open_firewall(listen_port, report);
+    }
 
     report.step("Starting");
-    wait_healthy(listen_port)?;
+    wait_healthy()?;
     report.ok("The relay is up");
-    let pin = current_pin()?;
-    report.ok(format!("TLS key pin (machines check this): {pin}"));
+    if !behind_proxy {
+        let pin = current_pin()?;
+        report.ok(format!("TLS key pin (machines check this): {pin}"));
+    }
     match admin_invite() {
         Some(link) => report.ok(format!("Create the admin account (link works once, for 7 days): {link}")),
         None if was_running => report.detail("Existing accounts were kept"),
@@ -600,7 +635,34 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         );
     }
     report.detail(format!("Manage it with: sudo {INSTALL_DIR}/hawk-relay manage"));
+    if behind_proxy {
+        explain_proxy(&address, listen_port, report);
+    }
     Ok(())
+}
+
+/// Whether the proxy already does its part, or else what to tell it.
+fn explain_proxy(address: &RelayAddress, port: u16, report: &Report) {
+    if let Ok(pin) = probe::proxied_pin(address) {
+        report.ok(format!("The proxy passes requests on. Its key pin, if machines should check one: {pin}"));
+        return;
+    }
+    let there = proxy::listener(address.port).unwrap_or_default();
+    let mut configs = vec![("nginx", proxy::nginx(address, port)), ("Caddy", proxy::caddy(address, port))];
+    if let Some(known) = configs.iter().position(|(name, _)| there.eq_ignore_ascii_case(name)) {
+        configs.swap(0, known);
+        configs.truncate(1);
+    }
+    for (name, config) in configs {
+        report.step(format!("Now tell the proxy. For {name}, add this and reload it"));
+        for line in config.lines() {
+            report.detail(line);
+        }
+        if name == "nginx" {
+            report.warn("nginx needs a certificate: put its files where the example has Let's Encrypt's");
+        }
+    }
+    report.step(format!("Then sudo {INSTALL_DIR}/hawk-setup status says if it works, and the proxy's key pin"));
 }
 
 pub fn is_running() -> bool {
@@ -632,27 +694,41 @@ fn put_in_place(
             origins.push(origin.to_owned());
         }
     }
+    let behind_proxy = options.tls == Tls::Proxy;
+    // Changed by hand, it stays so, but not from behind a proxy to in front
+    // or back: one listens to this server only, the other to everyone.
+    let host = before.setting("HOST").filter(|_| before.is_proxied() == behind_proxy);
     let mut ours = vec![
-        // Set to this computer only, for a proxy in front, it stays so.
-        ("HOST", before.setting("HOST").unwrap_or("[::]").to_owned()),
+        ("HOST", host.unwrap_or(if behind_proxy { "127.0.0.1" } else { "[::]" }).to_owned()),
         ("PORT", listen_port.to_string()),
         ("PUBLIC_URL", public_url.to_owned()),
         ("FRONTEND_DIST", format!("{INSTALL_DIR}/dashboard")),
-        ("TLS_CERT_PATH", cert_path().display().to_string()),
-        ("TLS_KEY_PATH", key_path().display().to_string()),
         ("HAWK_DB_PATH", format!("{DATA_DIR}/hawk.db")),
         ("HAWK_SECRET_KEY_PATH", format!("{DATA_DIR}/secret.key")),
         ("HAWK_ALLOWED_ORIGINS", origins.join(",")),
     ];
-    let mut dropped: &[&str] = &[];
+    let mut dropped = Vec::new();
+    if behind_proxy {
+        dropped.extend(["TLS_CERT_PATH", "TLS_KEY_PATH"]);
+        let trusted = before.setting("HAWK_TRUSTED_PROXIES").unwrap_or(LOCAL_PROXY);
+        ours.push(("HAWK_TRUSTED_PROXIES", trusted.to_owned()));
+    } else {
+        ours.extend([
+            ("TLS_CERT_PATH", cert_path().display().to_string()),
+            ("TLS_KEY_PATH", key_path().display().to_string()),
+        ]);
+        if before.is_proxied() && before.setting("HAWK_TRUSTED_PROXIES") == Some(LOCAL_PROXY) {
+            dropped.push("HAWK_TRUSTED_PROXIES");
+        }
+    }
     match &options.mail {
         Mail::Keep => {}
-        Mail::Off => dropped = &["HAWK_SMTP_URL", "HAWK_MAIL_FROM"],
+        Mail::Off => dropped.extend(["HAWK_SMTP_URL", "HAWK_MAIL_FROM"]),
         Mail::Server { url, from } => {
             ours.extend([("HAWK_SMTP_URL", url.clone()), ("HAWK_MAIL_FROM", from.clone())]);
         }
     }
-    let env = merged_env(&ours, dropped, &before.settings)?;
+    let env = merged_env(&ours, &dropped, &before.settings)?;
     write_file(&env_path(), &env, 0o640)?;
     give_to_hawk_group(&env_path(), 0o640)?;
 
@@ -765,19 +841,26 @@ fn open_firewall(port: u16, report: &Report) {
     }
 }
 
-fn local(port: u16) -> RelayAddress {
-    RelayAddress { host: "127.0.0.1".into(), port }
+/// Where to reach the relay from this server: it may listen on one address
+/// only.
+fn local(current: &Current) -> RelayAddress {
+    let host = current.setting("HOST").unwrap_or_default().trim_matches(['[', ']']);
+    let ip = host.parse::<IpAddr>().ok().filter(|ip| !ip.is_unspecified());
+    RelayAddress { host: ip.unwrap_or(Ipv4Addr::LOCALHOST.into()).to_string(), port: current.port().unwrap_or(443) }
 }
 
 pub fn listen_port() -> u16 {
-    Current::read().setting("PORT").and_then(|port| port.parse().ok()).unwrap_or(443)
+    Current::read().port().unwrap_or(443)
 }
 
-fn wait_healthy(port: u16) -> Result<(), String> {
+fn wait_healthy() -> Result<(), String> {
+    let current = Current::read();
+    let address = local(&current);
+    let ask = if current.is_proxied() { probe::plain_http_status } else { probe::http_status };
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut last = String::from("no answer");
     while Instant::now() < deadline {
-        match probe::http_status(&local(port), "/healthz") {
+        match ask(&address, "/healthz") {
             Ok(204) => return Ok(()),
             Ok(status) => last = format!("/healthz answered {status}"),
             Err(error) => last = error,
@@ -844,7 +927,7 @@ pub fn update(check_only: bool, scheduled: bool, overrides: &Overrides, report: 
     let backup = back_up_database(&current, report)?;
     swap_in(&unpacked)?;
     systemctl(&["start", UNIT])?;
-    if let Err(error) = wait_healthy(listen_port()) {
+    if let Err(error) = wait_healthy() {
         report.warn(format!("The new version didn't come up: {error}"));
         let _ = systemctl(&["stop", UNIT]);
         roll_back()?;
@@ -949,16 +1032,24 @@ pub struct Summary {
     pub installed: bool,
     pub version: Option<String>,
     pub active: bool,
+    pub behind_proxy: bool,
+    /// The key machines see: the proxy's when there's one.
     pub pin: Option<String>,
     pub update_policy: String,
 }
 
 pub fn summary() -> Summary {
+    let current = Current::read();
+    let address = current.setting("PUBLIC_URL").and_then(|url| RelayAddress::parse(url).ok());
     Summary {
         installed: install_dir().join("hawk-relay").exists(),
         version: installed_version(),
         active: systemctl(&["is-active", "--quiet", UNIT]).is_ok(),
-        pin: current_pin().ok(),
+        behind_proxy: current.is_proxied(),
+        pin: match address {
+            Some(address) if current.is_proxied() => probe::proxied_pin(&address).ok(),
+            _ => current_pin().ok(),
+        },
         update_policy: read_update_settings().policy,
     }
 }
@@ -989,6 +1080,21 @@ mod tests {
         assert_eq!(merged_env(&ours, &[], &after).unwrap(), env);
         // No setting can smuggle in another.
         assert!(merged_env(&[("PUBLIC_URL", "x\nHOST=y".into())], &[], &[]).is_err());
+    }
+
+    #[test]
+    fn the_health_check_follows_the_settings() {
+        let at = |env: &str| {
+            let current = Current::from_settings("1.0.0", env, "notify");
+            (local(&current).display(), current.is_proxied())
+        };
+        let tls = "PUBLIC_URL=https://r.example.com\nTLS_CERT_PATH=/c\n";
+        assert_eq!(at(&format!("HOST=[::]\nPORT=8443\n{tls}")), ("127.0.0.1:8443".into(), false));
+        assert_eq!(at(&format!("HOST=192.0.2.4\n{tls}")), ("192.0.2.4".into(), false));
+        let proxied = "HOST=127.0.0.1\nPORT=8080\nPUBLIC_URL=https://r.example.com\n";
+        assert_eq!(at(proxied), ("127.0.0.1:8080".into(), true));
+        // Nothing installed isn't a relay behind a proxy.
+        assert!(!at("").1);
     }
 
     #[test]

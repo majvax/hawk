@@ -23,6 +23,8 @@ mod gui;
 #[cfg(windows)]
 mod machine;
 #[cfg(unix)]
+mod proxy;
+#[cfg(unix)]
 mod relay;
 #[cfg(unix)]
 mod wizard;
@@ -131,7 +133,7 @@ enum InstallPart {
         #[arg(long)]
         public_url: Option<String>,
         /// The port to listen on, when it isn't the public URL's (behind a
-        /// proxy or port forward).
+        /// port forward). With --tls proxy, 8080 unless told.
         #[arg(long)]
         port: Option<u16>,
         /// Unless told, the certificate that's there if it's for this
@@ -214,6 +216,8 @@ enum TlsChoice {
     Existing,
     /// The one an earlier install left.
     Keep,
+    /// None: nginx, Caddy or another proxy on this server has it.
+    Proxy,
 }
 
 #[derive(Args, Clone, Default)]
@@ -336,6 +340,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                         TlsChoice::Certbot => wizard::Certificate::LetsEncrypt,
                         TlsChoice::Existing => wizard::Certificate::Own,
                         TlsChoice::Keep => wizard::Certificate::Keep,
+                        TlsChoice::Proxy => wizard::Certificate::Proxy,
                     }),
                     email,
                     cert,
@@ -356,6 +361,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     key: key.ok_or("--tls existing needs --key")?,
                 },
                 Some(TlsChoice::Keep) => relay::Tls::Keep,
+                Some(TlsChoice::Proxy) => relay::Tls::Proxy,
             };
             relay::install(
                 relay::InstallOptions {
@@ -459,7 +465,13 @@ fn status(json: bool) -> Result<(), String> {
         if relay.installed {
             println!("  version   {}", relay.version.as_deref().unwrap_or("unknown"));
             println!("  running   {}", if relay.active { "yes" } else { "no" });
-            println!("  pin       {}", relay.pin.as_deref().unwrap_or("no certificate"));
+            match relay.behind_proxy {
+                true => match &relay.pin {
+                    Some(pin) => println!("  proxy     passes requests on\n  pin       {pin} (the proxy's)"),
+                    None => println!("  proxy     doesn't pass requests on to the relay yet"),
+                },
+                false => println!("  pin       {}", relay.pin.as_deref().unwrap_or("no certificate")),
+            }
             println!("  updates   {}", relay.update_policy);
         } else {
             println!("  not installed");
