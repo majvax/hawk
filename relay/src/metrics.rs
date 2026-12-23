@@ -228,11 +228,7 @@ pub async fn serve(State(state): State<AppState>, config: Arc<MetricsConfig>, he
     }
     let db_size = state
         .db
-        .call(|conn| {
-            let pages: i64 = conn.pragma_query_value(None, "page_count", |row| row.get(0))?;
-            let size: i64 = conn.pragma_query_value(None, "page_size", |row| row.get(0))?;
-            Ok(pages * size)
-        })
+        .call(crate::db::size)
         .await
         .ok();
     let live = state.registry.counts();

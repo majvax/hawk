@@ -3,6 +3,7 @@
 
 mod access;
 mod account_networks;
+mod admin;
 mod api;
 mod audit;
 mod auth;
@@ -23,6 +24,8 @@ mod registry;
 mod e2e;
 mod routes;
 mod sign_in_alerts;
+#[cfg(unix)]
+mod terminal;
 mod totp;
 mod trusted_devices;
 
@@ -124,19 +127,40 @@ struct Config {
     backup: Option<BackupConfig>,
 }
 
+/// What the default paths are relative to: `HAWK_SERVER_ROOT`, or this
+/// crate's folder.
+fn server_root() -> PathBuf {
+    std::env::var_os("HAWK_SERVER_ROOT").map_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")), PathBuf::from)
+}
+
+fn db_path_from_env() -> PathBuf {
+    std::env::var_os("HAWK_DB_PATH").map_or_else(|| server_root().join("data/hawk.db"), PathBuf::from)
+}
+
+/// The same for a command typed without the relay's settings: an installed
+/// relay's database, when there is one.
+fn db_path_for_commands() -> PathBuf {
+    #[cfg(unix)]
+    if std::env::var_os("HAWK_DB_PATH").is_none() {
+        let installed = PathBuf::from(terminal::INSTALLED_DATA_DIR).join("hawk.db");
+        if installed.exists() {
+            return installed;
+        }
+    }
+    db_path_from_env()
+}
+
 impl Config {
     /// Everything can be overridden from the environment. Paths default to
     /// this crate's folder (`data/`, `certs/`) and the dashboard's build beside
     /// it, so `cargo run` works from a checkout.
     fn from_env() -> Result<Self, String> {
-        let root = std::env::var_os("HAWK_SERVER_ROOT")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+        let root = server_root();
         let host = std::env::var("HOST").unwrap_or_else(|_| "127.0.0.1".into());
         let port = std::env::var("PORT").unwrap_or_else(|_| "8080".into());
         let addr = format!("{host}:{port}").parse().map_err(|error| format!("invalid HOST/PORT: {error}"))?;
         let path_or = |var: &str, default: PathBuf| std::env::var_os(var).map(PathBuf::from).unwrap_or(default);
-        let db_path = path_or("HAWK_DB_PATH", root.join("data/hawk.db"));
+        let db_path = db_path_from_env();
         let beside_db = db_path.parent().map_or_else(|| PathBuf::from("secret.key"), |dir| dir.join("secret.key"));
         Ok(Self {
             addr,
@@ -227,6 +251,14 @@ fn spki_pin(cert: &CertificateDer<'_>) -> Result<String, String> {
     Ok(base64::engine::general_purpose::STANDARD.encode(digest))
 }
 
+/// When the certificate stops being valid, for `hawk-relay status`.
+#[cfg(unix)]
+fn cert_expires_at(path: &std::path::Path) -> Option<i64> {
+    let cert = CertificateDer::pem_file_iter(path).ok()?.next()?.ok()?;
+    let (_, parsed) = x509_parser::parse_x509_certificate(&cert).ok()?;
+    Some(parsed.validity().not_after.timestamp())
+}
+
 /// Loads the cert/key into a rustls config (and the cert's pin), or None
 /// when either file is missing (plain http/ws for localhost-only development).
 fn load_tls(config: &Config) -> Result<Option<(rustls::ServerConfig, String)>, String> {
@@ -308,6 +340,19 @@ fn cors_layer(origins: &AllowedOrigins) -> CorsLayer {
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
+    // The commands first: what they print is for whoever asked, without
+    // the relay's log around it.
+    #[cfg(unix)]
+    {
+        let arguments: Vec<String> = std::env::args().skip(1).collect();
+        if matches!(arguments.first().map(String::as_str), Some("help" | "--help" | "-h")) {
+            println!("{}", terminal::USAGE);
+            return Ok(());
+        }
+        if let Some(code) = terminal::run(&arguments, &db_path_from_env()) {
+            std::process::exit(code);
+        }
+    }
     logs::init(logs::Format::parse(std::env::var("HAWK_LOG_FORMAT").ok().as_deref())?);
     let _ = rustls::crypto::ring::default_provider().install_default();
 
@@ -327,10 +372,15 @@ async fn main() -> Result<(), String> {
         }
         Some("clear-networks") => {
             let email = std::env::args().nth(2);
-            println!("{}", account_networks::clear_from_terminal(&Config::from_env()?.db_path, email.as_deref()).await?);
+            println!("{}", account_networks::clear_from_terminal(&db_path_for_commands(), email.as_deref()).await?);
             return Ok(());
         }
-        _ => {}
+        // Not a relay started by a typo.
+        Some(other) => {
+            eprintln!("unknown command {other:?}: see hawk-relay --help");
+            std::process::exit(2);
+        }
+        None => {}
     }
     info!(version = env!("CARGO_PKG_VERSION"), protocol = protocol::PROTOCOL_VERSION, "hawk relay starting");
 
@@ -436,6 +486,19 @@ async fn main() -> Result<(), String> {
             backup::spawn(backup.clone(), config.db_path.clone());
         }
         None => info!("scheduled backups are off (set HAWK_BACKUP_DIR)"),
+    }
+
+    #[cfg(unix)]
+    if let Some(path) = terminal::socket_path(std::env::var("HAWK_ADMIN_SOCKET").ok().as_deref(), &config.db_path) {
+        let relay = terminal::Relay {
+            state: state.clone(),
+            base_url: base_url.clone(),
+            started_at: auth::now(),
+            cert_expires_at: cert_expires_at(&config.tls_cert),
+            db_path: config.db_path.clone(),
+            backup: config.backup.clone(),
+        };
+        terminal::spawn(relay, &path);
     }
 
     // Told to stop, every listener stops taking connections and drains.

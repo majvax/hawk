@@ -65,6 +65,7 @@ jobs:
           done
           docker logs relay
           docker exec relay /usr/local/bin/hawk-relay healthcheck
+          docker exec relay hawk-relay status
           curl -fsS http://localhost:8443/ | grep -q '<title>'
 
   app-linux:

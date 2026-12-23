@@ -1,6 +1,6 @@
 # Relay operations
 
-*Status: built, except ACME.*
+*Status: built with terminal commands, except a terminal UI and ACME.*
 
 Running the relay on a VPS should be a documented path, not an exercise.
 It's one binary and one SQLite file, which makes this mostly packaging and
@@ -12,8 +12,9 @@ Built: a distroless image (`Dockerfile`, `compose.yaml`) with
 listener of its own, with fixed-set labels only; scheduled `VACUUM INTO`
 backups with retention; and a graceful shutdown that drains requests,
 closes sockets as going away and writes out the audit queue; JSON logs with
-a request id on every line about one (`relay/src/logs.rs`); and nginx and
-Caddy examples. See
+a request id on every line about one (`relay/src/logs.rs`); nginx and Caddy
+examples; and commands to manage it (`hawk-relay status`, `users`, `invite`
+and so on) over a local socket that a terminal UI would use too. See
 `dashboard/docs/02-relay.md`. The plan as it was:
 
 * **Container image and compose file.** Multi-stage build (cargo release +

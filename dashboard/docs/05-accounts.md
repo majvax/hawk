@@ -115,7 +115,9 @@ The admin can **Reset two-factor** for your account in the Admin tab. It
 removes every passkey, authenticator and recovery code, and signs you
 out. Then sign in with your password and set it up again.
 
-The admin can't reset their own. Keep your recovery codes somewhere safe.
+The admin can't reset their own there, only with
+`hawk-relay reset-two-factor <email>` [on the relay's computer](02-relay.md#manage-it-from-the-terminal).
+Keep your recovery codes somewhere safe.
 
 ### Requiring it for everyone
 
@@ -191,11 +193,11 @@ until you're back. Your machines aren't affected.
 The page shows your address now, and won't save lists that would lock you
 out. Home connections often change address, though: if yours does and you
 can't get in, ask the admin to use **Clear networks** in the Admin tab. If
-you are the admin, run this on the relay's computer, with the relay's own
-settings (such as `HAWK_DB_PATH`) and as its user:
+you are the admin, run this on the relay's computer ([more
+commands](02-relay.md#manage-it-from-the-terminal)):
 
 ```sh
-hawk-relay clear-networks you@example.com
+sudo /opt/hawk/hawk-relay clear-networks you@example.com
 ```
 
 Refused attempts are in your activity as "Address refused" or "Sign-in failed".

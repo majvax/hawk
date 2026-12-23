@@ -4,6 +4,7 @@ import {
   type ActivityEvent,
   activityQuery,
   describeDetails,
+  eventActor,
   eventCategory,
   eventLabel,
   formatBytes,
@@ -43,6 +44,12 @@ describe("activity", () => {
     expect(signIn({ factor: "totp", newAddress: true })).toBe("with a code · from a new address");
     expect(signIn({ newBrowser: true })).toBe("from a new browser");
     expect(signIn({ newAddress: true, newBrowser: true })).toBe("from a new address and browser");
+  });
+
+  test("says who: an account, the relay's terminal, or nobody known", () => {
+    expect(eventActor(event({}))).toBe("bob@example.com");
+    expect(eventActor(event({ userId: null, userEmail: null, details: { terminal: true } }))).toBe("the relay's terminal");
+    expect(eventActor(event({ userId: null, userEmail: null }))).toBeNull();
   });
 
   test("categories ask for their kinds, everything for none", () => {

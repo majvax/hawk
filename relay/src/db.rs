@@ -527,6 +527,28 @@ pub fn list_users(conn: &Connection) -> rusqlite::Result<Vec<UserRow>> {
         .collect()
 }
 
+/// Whether the account is an admin and no other one can sign in.
+pub fn is_last_admin(conn: &Connection, user_id: i64) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND is_admin)
+            AND NOT EXISTS (SELECT 1 FROM users WHERE id <> ?1 AND is_admin AND NOT disabled)",
+        [user_id],
+        |row| row.get(0),
+    )
+}
+
+/// How many machines each account has, for those that have any.
+pub fn machine_counts(conn: &Connection) -> rusqlite::Result<Vec<(i64, usize)>> {
+    conn.prepare("SELECT owner_id, COUNT(*) FROM machines GROUP BY owner_id")?
+        .query_map([], |row| Ok((row.get(0)?, row.get::<_, u32>(1)? as usize)))?
+        .collect()
+}
+
+/// The database's size, without what waits in its write-ahead log.
+pub fn size(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row("SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()", [], |row| row.get(0))
+}
+
 /// Disabling also ends every session the user has. Returns false if there
 /// is no such user.
 pub fn set_user_disabled(conn: &Connection, user_id: i64, disabled: bool) -> rusqlite::Result<bool> {
