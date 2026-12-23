@@ -37,7 +37,7 @@ import { AlertBadge, AlertToasts, AlertsDialog } from "./Alerts.js";
 import { AnalyticsPanel, type ProcessEnding, ProcessesPanel, Sparkline } from "./AnalyticsPanel.js";
 import { ANSWER_TIMEOUT_MS, ConfigPanel } from "./ConfigPanel.js";
 import { FilesPanel } from "./FilesPanel.js";
-import { type Displays, displayLabel, placeDisplays } from "../displays.js";
+import { ALL_DISPLAYS, type Displays, displayLabel, placeDisplays } from "../displays.js";
 import { QUALITY_PRESETS, describeQuality } from "../quality.js";
 import { KeyStorage, MachineSettings, SharingPanel } from "./MachineAccess.js";
 
@@ -1996,32 +1996,42 @@ function orNa(value: number | null, format: (value: number) => string): string {
   return value === null ? "N/A" : format(value);
 }
 
-// The stream's numbers over the picture, top left. It takes no clicks, so
-// input goes on to the screen under it.
-// `pings`: the machine answers pings; an older one has no round trip.
 // The machine's screens, to scale and where they sit, to pick one from.
 function DisplayPicker({ displays, onPick }: { displays: Displays; onPick: (id: string) => void }): JSX.Element {
   const { aspect, placed } = placeDisplays(displays.displays);
   return (
-    <div className="display-picker" style={{ aspectRatio: aspect, width: `min(calc(100% - 24px), ${Math.round(140 * aspect)}px)` }}>
-      {placed.map(({ display, left, top, width, height }) => (
-        <button
-          key={display.id}
-          type="button"
-          role="menuitemradio"
-          aria-checked={display.id === displays.current}
-          aria-label={displayLabel(display.id)}
-          title={`${displayLabel(display.id)}, ${display.width}×${display.height}${display.primary ? ", primary" : ""}`}
-          style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` }}
-          onClick={() => onPick(display.id)}
-        >
-          {displayLabel(display.id).replace("Display ", "")}
-        </button>
-      ))}
-    </div>
+    <>
+      <div className="display-picker" style={{ aspectRatio: aspect, width: `min(calc(100% - 24px), ${Math.round(140 * aspect)}px)` }}>
+        {placed.map(({ display, left, top, width, height }) => (
+          <button
+            key={display.id}
+            type="button"
+            role="menuitemradio"
+            aria-checked={display.id === displays.current}
+            aria-label={displayLabel(display.id)}
+            title={`${displayLabel(display.id)}, ${display.width}×${display.height}${display.primary ? ", primary" : ""}`}
+            style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` }}
+            onClick={() => onPick(display.id)}
+          >
+            {displayLabel(display.id).replace("Display ", "")}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        role="menuitemradio"
+        aria-checked={displays.current === ALL_DISPLAYS}
+        onClick={() => onPick(ALL_DISPLAYS)}
+      >
+        {displayLabel(ALL_DISPLAYS)}
+      </button>
+    </>
   );
 }
 
+// The stream's numbers over the picture, top left. It takes no clicks, so
+// input goes on to the screen under it.
+// `pings`: the machine answers pings; an older one has no round trip.
 // `quality`: what the machine says it encodes at; an older one doesn't.
 function StatsOverlay({
   stats,

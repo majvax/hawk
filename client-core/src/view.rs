@@ -173,7 +173,8 @@ impl View {
         self.request(Request::Power, &[action as u8])
     }
 
-    /// Shows another of the machine's displays, to everyone watching.
+    /// Shows another of the machine's displays, or with `all` every one in one
+    /// picture, to everyone watching.
     /// Answered with [`Update::Displays`]. Takes control.
     pub fn select_display(&mut self, id: &str) -> Result<Command, SessionError> {
         self.request(Request::Display, id.as_bytes())
