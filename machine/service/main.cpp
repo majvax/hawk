@@ -519,7 +519,7 @@ struct Connection {
     std::unique_ptr<svc::ViewerHub>&     hub;
     std::unique_ptr<svc::FileTransfers>& files;
     std::unique_ptr<svc::ClipboardImages>& images;
-    std::unique_ptr<svc::ShellSessions>& shells;
+    svc::ShellSessions*                  shells;  // null with [[shell]] off; outlives the connection
     std::unique_ptr<svc::MetricsChannel>& metrics;
     svc::MetricsRecorder*                recorder;  // null with [[metrics]] off
     // Changed by the owner from the dashboard: what applies live is
@@ -901,8 +901,8 @@ void OpenViewerHub(Connection& connection) {
     }
     // Whatever the config says now: the owner can turn pictures on live.
     connection.images = std::make_unique<svc::ClipboardImages>(*connection.hub);
-    if (connection.config.shell.enabled) {
-        connection.shells = std::make_unique<svc::ShellSessions>(connection.config.shell, *connection.hub);
+    if (connection.shells != nullptr) {
+        connection.shells->connect(*connection.hub);
     }
     if (connection.recorder != nullptr) {
         connection.metrics = std::make_unique<svc::MetricsChannel>(*connection.recorder, *connection.hub);
@@ -1172,6 +1172,9 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
     // history has no hole where the relay was unreachable.
     const auto recorder =
         config.metrics.enabled ? std::make_unique<svc::MetricsRecorder>(config.metrics) : nullptr;
+    // Likewise: a shell goes on while the relay is unreachable, for its
+    // viewer to come back to.
+    const auto shells = config.shell.enabled ? std::make_unique<svc::ShellSessions>(config.shell) : nullptr;
 
     const std::string& relay_url = config.relay.url;
     if (relay_url.empty()) {
@@ -1238,7 +1241,6 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
         std::unique_ptr<svc::ViewerHub>     hub;
         std::unique_ptr<svc::FileTransfers> files;
         std::unique_ptr<svc::ClipboardImages> images;
-        std::unique_ptr<svc::ShellSessions> shells;
         std::unique_ptr<svc::MetricsChannel> metrics;
         Connection                          connection{.client = client,
                                                        .capture = capture,
@@ -1246,7 +1248,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
                                                        .hub = hub,
                                                        .files = files,
                                                        .images = images,
-                                                       .shells = shells,
+                                                       .shells = shells.get(),
                                                        .metrics = metrics,
                                                        .recorder = recorder.get(),
                                                        .config = config,
@@ -1286,7 +1288,9 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
         capture.stop();
         files.reset();  // these answer through the hub
         images.reset();
-        shells.reset();
+        if (shells != nullptr) {
+            shells->disconnect();
+        }
         metrics.reset();
         hub.reset();
         active_client.store(nullptr);
