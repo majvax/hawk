@@ -1,0 +1,65 @@
+package io.github.majvax.hawk
+
+import android.view.Surface
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.view.TextureRegistry
+
+/** Gives the decoder in Rust a Surface to draw on, and Flutter its texture. */
+class MainActivity : FlutterActivity() {
+    private var producer: TextureRegistry.SurfaceProducer? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/video").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "texture" -> result.success(texture(flutterEngine).id())
+                "resize" -> {
+                    resize(call.argument<Int>("width")!!, call.argument<Int>("height")!!)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        setSurface(null)
+        producer?.release()
+        producer = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private fun texture(engine: FlutterEngine): TextureRegistry.SurfaceProducer =
+        producer
+            ?: engine.renderer.createSurfaceProducer().also {
+                it.setSize(1920, 1080)
+                it.setCallback(
+                    object : TextureRegistry.SurfaceProducer.Callback {
+                        override fun onSurfaceAvailable() = setSurface(it.surface)
+
+                        override fun onSurfaceCleanup() = setSurface(null)
+                    },
+                )
+                setSurface(it.surface)
+                producer = it
+            }
+
+    /** A new size means a new Surface, and waiting for the next keyframe. */
+    private fun resize(width: Int, height: Int) {
+        val producer = producer ?: return
+        if (producer.width == width && producer.height == height) return
+        producer.setSize(width, height)
+        setSurface(producer.surface)
+    }
+
+    /** app/rust/src/video/android.rs; null when there's nowhere to draw. */
+    private external fun setSurface(surface: Surface?)
+
+    companion object {
+        init {
+            System.loadLibrary("hawk_bridge")
+        }
+    }
+}

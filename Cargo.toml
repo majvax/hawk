@@ -3,7 +3,7 @@
 # (scripts/bump-version keeps the two in step).
 [workspace]
 resolver = "3"
-members = ["relay", "updater", "installer", "desktop-app", "client-core"]
+members = ["relay", "updater", "installer", "desktop-app", "client-core", "app/rust"]
 
 [workspace.package]
 version = "1.0.0-rc.10"

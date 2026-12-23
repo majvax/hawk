@@ -1,0 +1,8 @@
+//! What the Flutter app calls. Dart gets the machines, the state of the view
+//! and some numbers; the video never passes through it. Frames go from the
+//! socket to the platform's decoder and into a texture, all on this side.
+
+pub mod api;
+mod frb_generated;
+mod video;
+mod view;
