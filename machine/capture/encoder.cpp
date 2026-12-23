@@ -101,11 +101,12 @@ struct VideoProcessor {
             make_error(EncoderError::Code::device_manager_failed, hresult, "ID3D11VideoContext"));
     }
 
+    const bool                               sideways = config.quarter_turns % 2 != 0;
     const D3D11_VIDEO_PROCESSOR_CONTENT_DESC content_desc{
         .InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
         .InputFrameRate = {.Numerator = config.fps, .Denominator = 1},
-        .InputWidth = config.width,
-        .InputHeight = config.height,
+        .InputWidth = sideways ? config.height : config.width,
+        .InputHeight = sideways ? config.width : config.height,
         .OutputFrameRate = {.Numerator = config.fps, .Denominator = 1},
         .OutputWidth = config.width,
         .OutputHeight = config.height,
@@ -120,6 +121,19 @@ struct VideoProcessor {
     hresult = video.device->CreateVideoProcessor(video.enumerator.Get(), 0, &video.processor);
     if (FAILED(hresult)) {
         return std::unexpected(make_error(EncoderError::Code::convert_failed, hresult, "CreateVideoProcessor"));
+    }
+
+    if (config.quarter_turns != 0) {
+        D3D11_VIDEO_PROCESSOR_CAPS caps{};
+        hresult = video.enumerator->GetVideoProcessorCaps(&caps);
+        if (FAILED(hresult) || (caps.FeatureCaps & D3D11_VIDEO_PROCESSOR_FEATURE_CAPS_ROTATION) == 0) {
+            // A turned picture still beats none.
+            spdlog::error("encoder: this GPU can't turn the picture; a rotated display will look wrong");
+        } else {
+            // The enum counts quarter turns clockwise, too.
+            video.context->VideoProcessorSetStreamRotation(
+                video.processor.Get(), 0, TRUE, static_cast<D3D11_VIDEO_PROCESSOR_ROTATION>(config.quarter_turns));
+        }
     }
 
     // The screen is full-range RGB; the stream is studio-range BT.709 YUV,

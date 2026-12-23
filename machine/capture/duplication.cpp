@@ -46,6 +46,20 @@ template <typename T>
     return result;
 }
 
+// How far clockwise a duplicated frame has to be turned to be upright.
+[[nodiscard]] std::uint32_t quarter_turns(DXGI_MODE_ROTATION rotation) {
+    switch (rotation) {
+        case DXGI_MODE_ROTATION_ROTATE90:
+            return 1;
+        case DXGI_MODE_ROTATION_ROTATE180:
+            return 2;
+        case DXGI_MODE_ROTATION_ROTATE270:
+            return 3;
+        default:
+            return 0;
+    }
+}
+
 // The adapter's output with this display on it, or null.
 [[nodiscard]] IDXGIOutput* find_output(IDXGIAdapter* adapter, std::string_view display) {
     IDXGIOutput* output = nullptr;
@@ -114,6 +128,7 @@ struct DesktopDuplicator::Impl {
 
     std::uint32_t width = 0;
     std::uint32_t height = 0;
+    std::uint32_t quarter_turns = 0;  // see Frame
     std::string   display;  // the one open() bound, so reacquire() hits the same one
     DesktopBounds bounds{};
 
@@ -170,9 +185,12 @@ std::expected<void, CaptureError> DesktopDuplicator::open(std::string_view displ
         return acquired;
     }
 
+    // The size the frames themselves have: the mode's is the desktop's, so
+    // on a display standing on its side the two are swapped.
+    const bool                 sideways = impl_->quarter_turns % 2 != 0;
     const D3D11_TEXTURE2D_DESC copy_desc{
-        .Width = impl_->width,
-        .Height = impl_->height,
+        .Width = sideways ? impl_->height : impl_->width,
+        .Height = sideways ? impl_->width : impl_->height,
         .MipLevels = 1,
         .ArraySize = 1,
         .Format = DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -253,6 +271,7 @@ std::expected<void, CaptureError> DesktopDuplicator::acquire_duplication() {
     impl_->duplication->GetDesc(&desc);
     impl_->width = desc.ModeDesc.Width;
     impl_->height = desc.ModeDesc.Height;
+    impl_->quarter_turns = quarter_turns(desc.Rotation);
     if (impl_->bounds.right <= impl_->bounds.left || impl_->bounds.bottom <= impl_->bounds.top) {
         // GetDesc above didn't say where the monitor is; assume it's the one
         // at the desktop's origin, which is where a single monitor sits.
@@ -270,14 +289,16 @@ std::expected<void, CaptureError> DesktopDuplicator::reacquire() {
     }
     const std::uint32_t previous_width = impl_->width;
     const std::uint32_t previous_height = impl_->height;
+    const std::uint32_t previous_turns = impl_->quarter_turns;
     if (auto acquired = acquire_duplication(); !acquired.has_value()) {
         return acquired;
     }
     // The copy texture and the encoder downstream are sized to the old
-    // resolution. If the mode changed while duplication was lost, keeping
+    // resolution, and the encoder turns frames the old way. If the mode changed while duplication was lost, keeping
     // them would feed the encoder a mismatched frame; report it as a lost
     // duplication so the caller restarts instead.
-    if (impl_->width != previous_width || impl_->height != previous_height) {
+    if (impl_->width != previous_width || impl_->height != previous_height ||
+        impl_->quarter_turns != previous_turns) {
         return std::unexpected(make_simple_error(CaptureError::Code::access_lost,
                                                  "display mode changed while duplication was lost"));
     }
@@ -316,6 +337,20 @@ std::expected<Frame, CaptureError> DesktopDuplicator::capture_frame(std::uint32_
         return std::unexpected(make_error(CaptureError::Code::frame_failed, hresult, "ID3D11Texture2D"));
     }
 
+    // Copying between sizes does nothing, without an error: the picture would
+    // just stay black.
+    D3D11_TEXTURE2D_DESC frame_desc{};
+    D3D11_TEXTURE2D_DESC copy_desc{};
+    frame_texture->GetDesc(&frame_desc);
+    impl_->copy->GetDesc(&copy_desc);
+    if (frame_desc.Width != copy_desc.Width || frame_desc.Height != copy_desc.Height) {
+        release(frame_texture);
+        impl_->duplication->ReleaseFrame();
+        return std::unexpected(make_simple_error(
+            CaptureError::Code::frame_failed, std::format("got a {}x{} frame, expected {}x{}", frame_desc.Width,
+                                                          frame_desc.Height, copy_desc.Width, copy_desc.Height)));
+    }
+
     impl_->context->CopyResource(impl_->copy, frame_texture);
     release(frame_texture);
     impl_->duplication->ReleaseFrame();
@@ -323,6 +358,7 @@ std::expected<Frame, CaptureError> DesktopDuplicator::capture_frame(std::uint32_
     return Frame{
         .width = impl_->width,
         .height = impl_->height,
+        .quarter_turns = impl_->quarter_turns,
         .texture = impl_->copy,
     };
 }
