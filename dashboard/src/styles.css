@@ -660,14 +660,10 @@ select {
 
 .shell {
   display: grid;
-  grid-template-rows: var(--bar-h) minmax(0, 1fr) var(--status-h);
+  /* The second is for banners, and takes no room without any. */
+  grid-template-rows: var(--bar-h) auto minmax(0, 1fr) var(--status-h);
   height: 100vh;
   height: 100dvh;
-}
-
-/* A notice under the top bar, such as an unconfirmed email address. */
-.shell.with-banner {
-  grid-template-rows: var(--bar-h) auto minmax(0, 1fr) var(--status-h);
 }
 
 .topbar {

@@ -6,6 +6,7 @@ import { AdminPage } from "./pages/Admin.js";
 import { LoginPage, RelayPage, SignupPage, UnlockPage, VerifyEmailPage } from "./pages/Auth.js";
 import { MachinesPage, formatBitrate } from "./pages/Machines.js";
 import { SettingsPage } from "./pages/Settings.js";
+import { SignInBanner, useSignInAlerts } from "./pages/SignIns.js";
 import { MfaSetupPage } from "./pages/TwoFactor.js";
 import { type AppUpdate, installAppUpdate, onAppUpdate } from "./desktop.js";
 import { STANDALONE, activeRelay, checkRelayProtocol, leaveRelay, relayIsTls, relayPageUrl } from "./relay.js";
@@ -135,12 +136,13 @@ function Console({
   const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
   const [installing, setInstalling] = useState(false);
   useEffect(() => onAppUpdate(setAppUpdate), []);
+  const signIns = useSignInAlerts();
   // Owned here rather than by the machines page so the status bar can show
   // the relay link from any tab, and a live view survives switching tabs.
   const dashboard = useDashboard(identity, onSessionEnded);
 
   return (
-    <div className={user.emailVerified && mismatch === null && appUpdate === null ? "shell" : "shell with-banner"}>
+    <div className="shell">
       <header className="topbar">
         <div className="brand">
           <Logo size={18} />
@@ -189,31 +191,36 @@ function Console({
         </div>
       </header>
 
-      {mismatch !== null && (
-        <div className="banner" role="alert">
-          <span>{mismatch}</span>
-        </div>
-      )}
-      {appUpdate !== null && mismatch === null && (
-        <div className="banner" role="status">
-          <span>
-            Hawk {appUpdate.version} is available (you have {appUpdate.current}). Installing it restarts the app, so
-            finish what you're watching first.
-          </span>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={installing}
-            onClick={() => {
-              setInstalling(true);
-              installAppUpdate().catch(() => setInstalling(false));
-            }}
-          >
-            {installing ? "Installing…" : "Install and restart"}
-          </button>
-        </div>
-      )}
-      {!user.emailVerified && <VerifyBanner email={user.email} />}
+      {/* Always here, so the rows below keep their place with none, one or
+          several banners. */}
+      <div>
+        {mismatch !== null && (
+          <div className="banner" role="alert">
+            <span>{mismatch}</span>
+          </div>
+        )}
+        {appUpdate !== null && mismatch === null && (
+          <div className="banner" role="status">
+            <span>
+              Hawk {appUpdate.version} is available (you have {appUpdate.current}). Installing it restarts the app, so
+              finish what you're watching first.
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={installing}
+              onClick={() => {
+                setInstalling(true);
+                installAppUpdate().catch(() => setInstalling(false));
+              }}
+            >
+              {installing ? "Installing…" : "Install and restart"}
+            </button>
+          </div>
+        )}
+        <SignInBanner signIns={signIns} onSettings={() => setTab("settings")} />
+        {!user.emailVerified && <VerifyBanner email={user.email} />}
+      </div>
 
       {/* The machines page stays mounted so switching tabs doesn't drop a
           live view. */}

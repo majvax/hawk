@@ -24,6 +24,15 @@ Accounts are invite-only; there is no open sign-up.
   browser and IP each signed in from. A session can be revoked on its own,
   or all but the current one at once. Changing the password also ends every
   other session. Revoking closes that session's open dashboards immediately.
+- **Sign-ins from somewhere new:** the relay keeps the networks (`/24`,
+  `/48` for IPv6) and browsers (name and system) each account has signed in
+  from, in `known_places`. A sign-in from a new one raises an alert in the
+  account's other dashboards (`GET /api/account/sign-in-alerts`) and by
+  email, unless the account turned them off, a step-up action. The session
+  an alert is about can't see or answer it. "Not me" ends every other
+  session and forgets the place. A later session from a place already
+  alerted about does see the alert, so the email and the activity log are
+  what someone with the password can't take back.
 - Passwords never reach the relay. The browser stretches the password
   (PBKDF2-SHA256, 600,000 iterations, salted with the email) and derives
   two keys from it: an auth key, which is what login sends and what the

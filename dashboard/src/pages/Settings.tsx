@@ -25,6 +25,7 @@ import { ACCENT_PRESETS, DEFAULT_ACCENT, applyAccent, isAccent, loadAccent, save
 import { Alert, ConfirmButton, Dot, Segmented, Tag, errorMessage } from "../ui.js";
 import { ActivityTable } from "./Activity.js";
 import { NetworksSection } from "./Networks.js";
+import { SignInAlertsSetting } from "./SignIns.js";
 import { TwoFactorSection } from "./TwoFactor.js";
 
 const MIN_PASSWORD_LENGTH = 10; // mirrors auth::MIN_PASSWORD_LEN
@@ -493,6 +494,7 @@ function SessionsSection({
             Sign out everywhere else
           </ConfirmButton>
         </div>
+        <SignInAlertsSetting />
       </div>
     </section>
   );

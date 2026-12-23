@@ -86,7 +86,7 @@ attached, which is why it isn't in the list above yet.
 
 | | Feature | Status |
 |---|---|---|
-| 015 | [Session audit log](roadmap/015-session-audit-log.md) | events built; recordings open |
+| 015 | [Session audit log](roadmap/015-session-audit-log.md) | events and sign-in alerts built; recordings open |
 | 016 | [Attended access](roadmap/016-attended-access.md) | open |
 | 017 | [WebRTC or WebTransport for the stream](roadmap/017-webrtc-or-webtransport.md) | open |
 | 018 | [Quality controls](roadmap/018-quality-controls.md) | first part built |

@@ -36,6 +36,15 @@ describe("activity", () => {
     expect(eventCategory("something_new")).toBe("all");
   });
 
+  test("a sign-in says what was new about it", () => {
+    const signIn = (details: ActivityEvent["details"]): string =>
+      describeDetails(event({ kind: "sign_in", role: null, details }));
+    expect(signIn({})).toBe("");
+    expect(signIn({ factor: "totp", newAddress: true })).toBe("with a code · from a new address");
+    expect(signIn({ newBrowser: true })).toBe("from a new browser");
+    expect(signIn({ newAddress: true, newBrowser: true })).toBe("from a new address and browser");
+  });
+
   test("categories ask for their kinds, everything for none", () => {
     expect(kindsFor("all")).toEqual([]);
     expect(kindsFor("sessions")).toEqual(["view_started", "view_ended", "view_rejected", "view_elevated"]);
