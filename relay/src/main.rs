@@ -1,6 +1,7 @@
 //! Hawk relay: devices (hawk-service) and dashboards connect here, and the
 //! relay routes capture commands down and video frames back up.
 
+mod access;
 mod api;
 mod audit;
 mod auth;
@@ -42,6 +43,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 
+use crate::access::AccessLists;
 use crate::audit::AuditLog;
 use crate::auth::{AccountLimiter, AllowedOrigins, LoginLimiter};
 use crate::backup::BackupConfig;
@@ -102,6 +104,8 @@ struct Config {
     /// `HAWK_TRUSTED_PROXIES` and `HAWK_PROXY_HOPS`: whose word is taken for
     /// where a request came from.
     trusted_proxies: TrustedProxies,
+    /// `HAWK_DENY_NETWORKS` and `HAWK_DASHBOARD_ALLOW_NETWORKS`.
+    access: AccessLists,
     /// How many days audit events are kept; 0 for forever.
     audit_retention_days: u32,
     /// `HAWK_WEBAUTHN_RP_ID` and `HAWK_WEBAUTHN_ORIGINS`, read once the
@@ -140,6 +144,10 @@ impl Config {
             trusted_proxies: TrustedProxies::parse(
                 std::env::var("HAWK_TRUSTED_PROXIES").ok().as_deref(),
                 std::env::var("HAWK_PROXY_HOPS").ok().as_deref(),
+            )?,
+            access: AccessLists::parse(
+                std::env::var("HAWK_DENY_NETWORKS").ok().as_deref(),
+                std::env::var("HAWK_DASHBOARD_ALLOW_NETWORKS").ok().as_deref(),
             )?,
             audit_retention_days: audit::retention_days(std::env::var("HAWK_AUDIT_RETENTION_DAYS").ok().as_deref())?,
             webauthn_rp_id: std::env::var("HAWK_WEBAUTHN_RP_ID").ok(),
@@ -328,6 +336,13 @@ async fn main() -> Result<(), String> {
             "client addresses come from X-Forwarded-For when a trusted proxy sends it"
         );
     }
+    if !config.access.is_empty() {
+        info!(
+            denied = config.access.denied(),
+            dashboard_allowed = config.access.allowed(),
+            "address lists are on (networks in each; 0 allowed means anyone not denied)"
+        );
+    }
     let (tls, relay_pin) = match load_tls(&config)? {
         Some((tls, pin)) => {
             info!(pin = %pin, "relay certificate pin (machines check this; see install-service.ps1 -RelayPin)");
@@ -491,6 +506,12 @@ async fn main() -> Result<(), String> {
     }
     let app = router
         .fallback_service(frontend)
+        // Inside the metrics and CORS, so refusals are counted and a
+        // dashboard on another origin can read why.
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::new(access::Gate::new(config.access.clone(), Arc::clone(&state.audit))),
+            access::enforce,
+        ))
         .layer(axum::middleware::from_fn(metrics::track))
         .layer(cors)
         // Outermost, so everything inside sees the client's address.

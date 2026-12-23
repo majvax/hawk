@@ -48,6 +48,8 @@ pub struct Metrics {
     mfa_failed: AtomicU64,
     /// Requests refused with 429 by a login or second-factor throttle.
     rate_limited: AtomicU64,
+    /// Requests refused by the address lists.
+    addresses_refused: AtomicU64,
     /// By route template, then status class (1xx to 5xx).
     requests: Mutex<BTreeMap<String, [u64; 5]>>,
     backups_enabled: AtomicBool,
@@ -66,6 +68,7 @@ impl Metrics {
             sign_ins_failed: AtomicU64::new(0),
             mfa_failed: AtomicU64::new(0),
             rate_limited: AtomicU64::new(0),
+            addresses_refused: AtomicU64::new(0),
             requests: Mutex::new(BTreeMap::new()),
             backups_enabled: AtomicBool::new(false),
             backups: AtomicU64::new(0),
@@ -108,6 +111,10 @@ impl Metrics {
 
     pub fn rate_limited(&self) {
         self.rate_limited.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn address_refused(&self) {
+        self.addresses_refused.fetch_add(1, Ordering::Relaxed);
     }
 
     fn request(&self, route: &str, status: StatusCode) {
@@ -321,6 +328,8 @@ pub fn render(metrics: &Metrics, live: &Live, audit: &AuditLog, db_size: Option<
     let _ = writeln!(out, "hawk_relay_mfa_failures_total {}", load(&metrics.mfa_failed));
     family(&mut out, "hawk_relay_rate_limited_total", "counter", "Requests refused by a login or second-factor throttle.");
     let _ = writeln!(out, "hawk_relay_rate_limited_total {}", load(&metrics.rate_limited));
+    family(&mut out, "hawk_relay_addresses_refused_total", "counter", "Requests refused by the address lists.");
+    let _ = writeln!(out, "hawk_relay_addresses_refused_total {}", load(&metrics.addresses_refused));
 
     family(&mut out, "hawk_relay_audit_queue_depth", "gauge", "Audit events waiting to be written.");
     let _ = writeln!(out, "hawk_relay_audit_queue_depth {}", audit.queued());
