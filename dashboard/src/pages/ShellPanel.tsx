@@ -4,12 +4,24 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { type JSX, useEffect, useRef, useState } from "react";
 
+import {
+  automaticChoice,
+  choiceName,
+  loadChoice,
+  saveChoice,
+  settleChoice,
+  type ShellChoice,
+  type ShellChoices,
+} from "../shellChoices.js";
 import type { ShellInfo } from "../shellSessions.js";
 import type { ShellActions, ShellsState } from "../useDashboard.js";
 
 // Until the terminal has measured itself; it sends its real size at once.
 const INITIAL_COLS = 120;
 const INITIAL_ROWS = 30;
+// How long the first shell waits for the machine to say what it offers. One
+// too old to answer opens its own command, as it always did.
+const CHOICES_WAIT_MS = 1500;
 
 // Chromium only: in full screen it can hand the page the keys the browser
 // keeps for itself (Ctrl+W, Alt+Tab, Esc), so they reach the shell too.
@@ -80,13 +92,60 @@ function tabLabel(shell: ShellInfo): string {
   return shell.title;
 }
 
+const ACCOUNT_LABEL = { user: "Signed-in user", system: "SYSTEM" } as const;
+
+// Which shell the button opens: only what the machine offers.
+function ShellMenu({
+  choices,
+  choice,
+  onPick,
+}: {
+  choices: ShellChoices;
+  choice: ShellChoice;
+  onPick: (choice: ShellChoice) => void;
+}): JSX.Element {
+  const option = choices.shells.find(({ id }) => id === choice.shell);
+  const row = (key: string, label: string, checked: boolean, next: ShellChoice): JSX.Element => (
+    <button key={key} type="button" role="menuitemradio" aria-checked={checked} onClick={() => onPick(next)}>
+      {checked ? "✓ " : ""}
+      {label}
+    </button>
+  );
+  return (
+    <div className="stage-menu shell-menu" role="menu">
+      <div className="stage-menu-label">Shell</div>
+      {choices.shells.map(({ id, name }) => row(id, name, id === choice.shell, { ...choice, shell: id }))}
+      <div className="stage-menu-label">Run as</div>
+      {option?.accounts.map((account) =>
+        row(
+          account,
+          account === "user" && choices.user !== null ? `${ACCOUNT_LABEL.user} (${choices.user})` : ACCOUNT_LABEL[account],
+          account === choice.account,
+          { ...choice, account },
+        ),
+      )}
+      {option !== undefined && option.bits.length > 1 && (
+        <>
+          <div className="stage-menu-label">Architecture</div>
+          {option.bits.map((bits) => row(String(bits), `${bits}-bit`, bits === choice.bits, { ...choice, bits }))}
+        </>
+      )}
+      {choice.account === "system" && (
+        <div className="stage-menu-label shell-menu-warning">SYSTEM has full control of this PC.</div>
+      )}
+    </div>
+  );
+}
+
 // Shells on the machine, as tabs of terminals.
 export function ShellPanel({
+  machineId,
   shells,
   actions,
   connected,
   visible,
 }: {
+  machineId: string;
   shells: ShellsState;
   actions: ShellActions;
   connected: boolean;
@@ -99,19 +158,59 @@ export function ShellPanel({
   const list = shells.shells;
   const active = list.find((shell) => shell.id === activeId) ?? list[list.length - 1] ?? null;
 
-  const openShell = (): void => {
-    const id = actions.open(INITIAL_COLS, INITIAL_ROWS);
+  const { choices } = shells;
+  const [wanted, setWanted] = useState(() => loadChoice(machineId));
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const choice = choices === null ? null : settleChoice(wanted, choices);
+  const nothingToOpen = choices !== null && choice === null;
+
+  const openShell = (picked: ShellChoice | null): void => {
+    setMenuOpen(false);
+    const id = actions.open(INITIAL_COLS, INITIAL_ROWS, picked);
     if (id !== null) setActiveId(id);
   };
 
-  // The first time it's shown on a live view with nothing in it, a shell
-  // starts on its own.
-  const startedRef = useRef(false);
   useEffect(() => {
-    if (startedRef.current || !visible || !connected || list.length > 0) return;
-    startedRef.current = true;
-    openShell();
+    if (visible && connected) actions.requestChoices();
+  }, [visible, connected, actions]);
+
+  // The first time it's shown on a live view with nothing in it, a shell
+  // starts on its own, once the machine has said what it offers.
+  const startedRef = useRef(false);
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (startedRef.current || !visible || !connected) return;
+    const timer = window.setTimeout(() => setWaited(true), CHOICES_WAIT_MS);
+    return () => window.clearTimeout(timer);
   }, [visible, connected]);
+  useEffect(() => {
+    if (startedRef.current || !visible || !connected || (choices === null && !waited)) return;
+    startedRef.current = true;
+    if (list.length > 0) return;
+    const first = choices === null ? null : automaticChoice(wanted, choices);
+    if (choices === null || first !== null) openShell(first);
+  }, [visible, connected, choices, waited]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPress = (event: PointerEvent): void => {
+      if (!(event.target instanceof Node) || menuRef.current?.contains(event.target) !== true) setMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", onPress);
+    return () => document.removeEventListener("pointerdown", onPress);
+  }, [menuOpen]);
+
+  const emptyText = (): string => {
+    if (!connected) return "Waiting for the machine…";
+    if (nothingToOpen) return "Nobody is signed in on this machine, so there's no account to open a shell as.";
+    if (startedRef.current) {
+      return choice?.account === "system" && choices?.user === null
+        ? "Nobody is signed in on this machine. You can open a shell as SYSTEM."
+        : "No shell is open.";
+    }
+    return "Starting a shell…";
+  };
 
   useEffect(() => {
     const onChange = (): void => {
@@ -163,6 +262,7 @@ export function ShellPanel({
               onClick={() => setActiveId(shell.id)}
             >
               {tabLabel(shell)}
+              {shell.system && <span className="tag tone-warn">SYSTEM</span>}
             </button>
           ))}
         </div>
@@ -180,9 +280,46 @@ export function ShellPanel({
             )}
           </span>
         )}
-        <button type="button" className="btn btn-sm" onClick={openShell} disabled={!connected}>
-          New shell
-        </button>
+        <div ref={menuRef} className="shell-new">
+          <button
+            type="button"
+            className="btn btn-sm"
+            title={choice !== null && choices !== null ? choiceName(choice, choices) : undefined}
+            onClick={() => openShell(choice)}
+            disabled={!connected || nothingToOpen}
+          >
+            {choice?.account === "system" ? "New SYSTEM shell" : "New shell"}
+          </button>
+          {choices !== null && choice !== null && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label="Choose the shell"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              disabled={!connected}
+              onClick={() => {
+                // Fresh each time: people sign in and out.
+                if (!menuOpen) actions.requestChoices();
+                setMenuOpen(!menuOpen);
+              }}
+            >
+              ▾
+            </button>
+          )}
+          {menuOpen && choices !== null && choice !== null && (
+            <ShellMenu
+              choices={choices}
+              choice={choice}
+              onPick={(picked) => {
+                const settled = settleChoice(picked, choices);
+                if (settled === null) return;
+                setWanted(settled);
+                saveChoice(machineId, settled);
+              }}
+            />
+          )}
+        </div>
         {active !== null && (
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => actions.close(active.id)}>
             Close
@@ -197,7 +334,7 @@ export function ShellPanel({
           {active.message ?? `The shell exited${active.code !== null ? ` with code ${active.code}` : ""}.`}
         </div>
       )}
-      {list.length === 0 && <div className="empty">{connected ? "Starting a shell…" : "Waiting for the machine…"}</div>}
+      {list.length === 0 && <div className="empty">{emptyText()}</div>}
       {list
         .filter((shell) => shell.state !== "failed")
         .map((shell) => (
