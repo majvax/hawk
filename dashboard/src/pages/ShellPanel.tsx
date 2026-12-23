@@ -15,6 +15,7 @@ import {
   type ShellChoices,
 } from "../shellChoices.js";
 import type { ShellInfo } from "../shellSessions.js";
+import { sendShiftEnter } from "../shiftEnter.js";
 import type { ShellActions, ShellsState } from "../useDashboard.js";
 
 // Until the terminal has measured itself; it sends its real size at once.
@@ -50,6 +51,7 @@ function TerminalView({ id, actions, shown }: { id: string; actions: ShellAction
     });
     const addon = new FitAddon();
     terminal.loadAddon(addon);
+    sendShiftEnter(terminal);
     terminal.open(host);
     // Hidden, the panel has no size. And while a shell's past is written,
     // the terminal keeps the size that was drawn for.
