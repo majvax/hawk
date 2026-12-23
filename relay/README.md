@@ -118,7 +118,8 @@ before they sign in.
   (`HAWK_ADMIN_SOCKET`, or `off`): one line of JSON each way. The socket is
   `0600`, and the relay asks the kernel for the peer's uid and answers only
   root and its own. The actions are the Admin tab's, from `admin.rs`, and
-  are audited with `terminal: true` and no account. `clear-networks` opens
+  are audited with `terminal: true` and no account. `manage`
+  (`terminal/screen.rs`, ratatui) is a screen over the same requests. `clear-networks` opens
   the database itself, so it also works with the relay stopped. Unix only.
 - **Shutdown** on SIGTERM/SIGINT (Ctrl+C on Windows): listeners stop
   accepting and drain for up to 5 s, `/readyz` turns 503, every machine

@@ -8,13 +8,12 @@
 //! the database and its key anyway. That's checked twice, by the file's
 //! mode (0600) and by asking the kernel who connected.
 //!
-//! They show less about people's machines than an admin could dig out of the
-//! database: how many each account has and how many are online, not which.
+//! They show every machine's name and whether it's online, like the admin's
+//! activity log. Once a relay has a mode (issue #27), a private one won't.
 //!
 //! One line of JSON each way per connection, between two copies of the same
 //! binary; the format isn't an interface. `--json` is.
 
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -34,13 +33,17 @@ use crate::backup::{self, BackupConfig};
 use crate::error::ApiError;
 use crate::{AppState, auth, db, protocol};
 
+mod screen;
+
 pub const USAGE: &str = "\
 hawk-relay                      run the relay
 
 Manage the relay running on this computer, as root or as its own user:
+  manage                        all of this on one screen, kept up to date
   status                        version, address, certificate, connections, backups
   users                         the accounts
-  machines                      how many PCs each account has, and how many are online
+  machines                      the PCs, whose they are, and which are online
+  activity                      what happened lately: sign-ins, views, changes
   invite                        make an invite link, for one new account
   disable <email>               sign someone out and keep them out
   enable <email>                let them back in
@@ -49,7 +52,7 @@ Manage the relay running on this computer, as root or as its own user:
   backup                        back up the database now
   update [--check]              install the newest release (or only look for one)
 
-  --json                        status, users, machines, invite, backup: for scripts
+  --json                        status, users, machines, activity, invite, backup: for scripts
   --socket <path>               the relay's admin socket, when it isn't found by itself
 
   --version                     the version
@@ -62,6 +65,11 @@ const SOCKET_NAME: &str = "admin.sock";
 /// A request is one short line; an answer lists every account.
 const MAX_REQUEST: u64 = 4 * 1024;
 const MAX_ANSWER: u64 = 64 * 1024 * 1024;
+/// Less than this left and the screen shows the certificate as a problem:
+/// certbot renews at 30 days.
+const CERTIFICATE_SOON: i64 = 14 * 86400;
+/// How far back `activity` goes. The dashboard has the rest, with filters.
+const ACTIVITY_LINES: i64 = 100;
 /// For the request to come, and the answer to be read.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// A backup of a large database takes a while.
@@ -73,6 +81,7 @@ enum Request {
     Status,
     Users,
     Machines,
+    Activity,
     Invite,
     SetDisabled { email: String, disabled: bool },
     ResetTwoFactor { email: String },
@@ -142,13 +151,30 @@ struct UserLine {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MachinesLine {
+struct MachineLine {
+    name: String,
     owner: String,
-    machines: usize,
-    online: usize,
-    /// Releases of the ones online, and how many run each. Those that
-    /// don't say are left out.
-    versions: BTreeMap<String, usize>,
+    online: bool,
+    /// None if it's online now, or never was.
+    last_seen_at: Option<i64>,
+    /// Its release, while it's online.
+    version: Option<String>,
+    viewers: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ActivityLine {
+    at: i64,
+    kind: String,
+    /// The account that did it. None for an unknown one, or the terminal.
+    who: Option<String>,
+    from_terminal: bool,
+    /// The account it was done to, when that's another.
+    about: Option<String>,
+    machine: Option<String>,
+    ip: Option<String>,
+    reason: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -281,6 +307,7 @@ async fn answer(relay: &Relay, request: Request) -> Answer {
             Request::Status => to_value(status(relay).await?),
             Request::Users => to_value(users(&relay.state).await?),
             Request::Machines => to_value(machines(&relay.state).await?),
+            Request::Activity => to_value(activity(&relay.state).await?),
             Request::Invite => {
                 let invite = admin::create_invite(&relay.state, Actor::Terminal).await?;
                 info!("invite created from the terminal");
@@ -380,7 +407,7 @@ async fn users(state: &AppState) -> Result<Vec<UserLine>, ApiError> {
         .into_iter()
         .map(|row| UserLine {
             machines: machines.iter().find(|(owner, _)| *owner == row.user.id).map_or(0, |(_, count)| *count),
-            machines_online: online.iter().filter(|(owner, _)| *owner == row.user.id).count(),
+            machines_online: online.values().filter(|machine| machine.owner_id == row.user.id).count(),
             email: row.user.email,
             admin: row.user.is_admin,
             disabled: row.disabled,
@@ -391,22 +418,43 @@ async fn users(state: &AppState) -> Result<Vec<UserLine>, ApiError> {
         .collect())
 }
 
-async fn machines(state: &AppState) -> Result<Vec<MachinesLine>, ApiError> {
-    let (users, machines) = state.db.call(|conn| Ok((db::list_users(conn)?, db::machine_counts(conn)?))).await?;
-    let online = state.registry.online();
-    Ok(users
+async fn machines(state: &AppState) -> Result<Vec<MachineLine>, ApiError> {
+    let machines = state.db.call(db::list_machines).await?;
+    let mut online = state.registry.online();
+    Ok(machines
         .into_iter()
-        .filter_map(|row| {
-            let (_, count) = machines.iter().find(|(owner, _)| *owner == row.user.id)?;
-            let mut versions = BTreeMap::new();
-            let mut connected = 0;
-            for (_, version) in online.iter().filter(|(owner, _)| *owner == row.user.id) {
-                connected += 1;
-                if let Some(version) = version {
-                    *versions.entry(version.clone()).or_default() += 1;
-                }
+        .map(|machine| {
+            let connected = online.remove(&machine.public_id);
+            MachineLine {
+                name: machine.name,
+                owner: machine.owner,
+                last_seen_at: machine.last_seen_at.filter(|_| connected.is_none()),
+                viewers: connected.as_ref().map_or(0, |connected| connected.viewers),
+                online: connected.is_some(),
+                version: connected.and_then(|connected| connected.version),
             }
-            Some(MachinesLine { owner: row.user.email, machines: *count, online: connected, versions })
+        })
+        .collect())
+}
+
+async fn activity(state: &AppState) -> Result<Vec<ActivityLine>, ApiError> {
+    let filter = db::AuditFilter { limit: ACTIVITY_LINES, ..db::AuditFilter::default() };
+    let events = state.db.call(move |conn| db::audit_events(conn, &filter)).await?;
+    Ok(events
+        .into_iter()
+        .map(|event| {
+            let details: Details =
+                event.details.and_then(|details| serde_json::from_str(&details).ok()).unwrap_or_default();
+            ActivityLine {
+                at: event.at,
+                kind: event.kind,
+                who: event.user_email,
+                from_terminal: details.terminal == Some(true),
+                about: event.subject_email.filter(|_| event.subject_id != event.user_id),
+                machine: event.machine_name,
+                ip: event.ip,
+                reason: details.reason,
+            }
         })
         .collect())
 }
@@ -423,6 +471,8 @@ struct Invocation {
 #[derive(Debug, PartialEq, Eq)]
 enum Task {
     Ask(Request),
+    /// The screen (see [`screen`]).
+    Manage,
     /// hawk-setup's job; only looks when told to `--check`.
     Update { check: bool },
 }
@@ -431,7 +481,7 @@ enum Task {
 fn parse(args: &[String]) -> Option<Result<Invocation, String>> {
     let (command, rest) = args.split_first()?;
     let takes_email = matches!(command.as_str(), "disable" | "enable" | "reset-two-factor");
-    if !takes_email && !matches!(command.as_str(), "status" | "users" | "machines" | "invite" | "backup" | "update") {
+    if !takes_email && !matches!(command.as_str(), "manage" | "status" | "users" | "machines" | "activity" | "invite" | "backup" | "update") {
         return None;
     }
     Some((|| {
@@ -439,7 +489,7 @@ fn parse(args: &[String]) -> Option<Result<Invocation, String>> {
         let mut rest = rest.iter();
         while let Some(argument) = rest.next() {
             match argument.as_str() {
-                "--json" if !takes_email && command != "update" => json = true,
+                "--json" if !takes_email && !matches!(command.as_str(), "update" | "manage") => json = true,
                 "--check" if command == "update" => check = true,
                 "--socket" if command != "update" => {
                     socket = Some(PathBuf::from(rest.next().ok_or("--socket needs a path")?));
@@ -453,11 +503,13 @@ fn parse(args: &[String]) -> Option<Result<Invocation, String>> {
             "status" => Request::Status,
             "users" => Request::Users,
             "machines" => Request::Machines,
+            "activity" => Request::Activity,
             "invite" => Request::Invite,
             "backup" => Request::Backup,
             "disable" => Request::SetDisabled { email: email()?, disabled: true },
             "enable" => Request::SetDisabled { email: email()?, disabled: false },
             "reset-two-factor" => Request::ResetTwoFactor { email: email()? },
+            "manage" => return Ok(Invocation { task: Task::Manage, json, socket }),
             _ => return Ok(Invocation { task: Task::Update { check }, json, socket }),
         });
         Ok(Invocation { task, json, socket })
@@ -470,8 +522,10 @@ fn parse(args: &[String]) -> Option<Result<Invocation, String>> {
 pub fn run(args: &[String], default_db: &Path) -> Option<i32> {
     let done = parse(args)?.and_then(|invocation| match &invocation.task {
         Task::Update { check } => update(*check),
+        Task::Manage => screen::run(sockets(invocation.socket.clone(), default_db)).map(|()| 0),
         Task::Ask(request) => {
             let value = ask(&sockets(invocation.socket.clone(), default_db), request)?;
+            let value = if invocation.json { value } else { clean(value) };
             let text = if invocation.json {
                 serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?
             } else {
@@ -567,18 +621,32 @@ fn update(check: bool) -> Result<i32, String> {
 
 // ---- for people ----------------------------------------------------------
 
-/// Without control characters: root's terminal shouldn't act on what a
-/// machine calls its version.
+/// Without control characters, or those that turn text around: root's
+/// terminal shouldn't act on what someone called their PC, nor show it as
+/// something else.
 fn printable(text: &str) -> String {
-    text.chars().filter(|character| !character.is_control() || *character == '\n').collect()
+    let turns = |character| matches!(character, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    text.chars().filter(|character| !character.is_control() && !turns(*character)).collect()
+}
+
+/// An answer with every text in it printable, on one line each.
+fn clean(value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::String(text) => Value::String(printable(&text)),
+        Value::Array(items) => Value::Array(items.into_iter().map(clean).collect()),
+        Value::Object(fields) => fields.into_iter().map(|(name, field)| (name, clean(field))).collect(),
+        other => other,
+    }
 }
 
 fn describe(request: &Request, value: serde_json::Value, now: i64) -> serde_json::Result<String> {
     use serde_json::from_value;
-    let text = match request {
+    Ok(match request {
         Request::Status => describe_status(&from_value(value)?, now),
         Request::Users => describe_users(&from_value::<Vec<UserLine>>(value)?),
-        Request::Machines => describe_machines(&from_value::<Vec<MachinesLine>>(value)?),
+        Request::Machines => describe_machines(&from_value::<Vec<MachineLine>>(value)?, now),
+        Request::Activity => describe_activity(&from_value::<Vec<ActivityLine>>(value)?),
         Request::Invite => {
             let invite: Invite = from_value(value)?;
             format!("{}\nFor one new account, until {}.", invite.url, day(invite.expires_at))
@@ -589,13 +657,18 @@ fn describe(request: &Request, value: serde_json::Value, now: i64) -> serde_json
             format!("{email} has no second factor any more, and is signed out: their password is enough to sign in")
         }
         Request::Backup => from_value::<Written>(value)?.path,
-    };
-    Ok(printable(&text))
+    })
 }
 
 /// `2026-12-23`, in UTC.
 fn day(at: i64) -> String {
     OffsetDateTime::from_unix_timestamp(at).map_or_else(|_| "?".to_owned(), |at| at.date().to_string())
+}
+
+/// `2026-12-23 14:05`, in UTC.
+fn minute(at: i64) -> String {
+    let clock = OffsetDateTime::from_unix_timestamp(at).map_or((0, 0), |at| (at.hour(), at.minute()));
+    format!("{} {:02}:{:02}", day(at), clock.0, clock.1)
 }
 
 /// `3 days`, `1 hour`, `5 minutes`.
@@ -623,7 +696,8 @@ fn size(bytes: i64) -> String {
     format!("{whole} {unit}")
 }
 
-fn describe_status(status: &Status, now: i64) -> String {
+/// The status as named lines, for the command and for the screen.
+fn status_lines(status: &Status, now: i64) -> Vec<(&'static str, String)> {
     let certificate = match &status.tls {
         None => "none: plain HTTP, for a proxy in front".to_owned(),
         Some(Tls { expires_at: None, .. }) => "in use".to_owned(),
@@ -663,41 +737,93 @@ fn describe_status(status: &Status, now: i64) -> String {
         ("Backups", backups),
         ("Mail", if status.mail { "on" } else { "off" }.to_owned()),
     ]);
-    lines.iter().map(|(name, value)| format!("{name:<12} {value}")).collect::<Vec<_>>().join("\n")
+    lines
+}
+
+fn describe_status(status: &Status, now: i64) -> String {
+    let lines = status_lines(status, now).into_iter().map(|(name, value)| format!("{name:<12} {value}"));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+impl UserLine {
+    fn notes(&self) -> String {
+        let notes = [
+            (self.admin, "admin"),
+            (self.disabled, "disabled"),
+            (!self.two_factor, "no two-factor"),
+            (self.limited_networks, "limited networks"),
+        ];
+        notes.iter().filter(|(is, _)| *is).map(|(_, note)| *note).collect::<Vec<_>>().join(", ")
+    }
 }
 
 fn describe_users(users: &[UserLine]) -> String {
     let rows = users.iter().map(|user| {
-        let mut notes = Vec::new();
-        for (is, note) in [
-            (user.admin, "admin"),
-            (user.disabled, "disabled"),
-            (!user.two_factor, "no two-factor"),
-            (user.limited_networks, "limited networks"),
-        ] {
-            if is {
-                notes.push(note);
-            }
-        }
         [
             user.email.clone(),
             format!("{} of {}", user.machines_online, user.machines),
             day(user.created_at),
-            notes.join(", "),
+            user.notes(),
         ]
     });
     table(["EMAIL", "PCS ONLINE", "SINCE", ""], rows)
 }
 
-fn describe_machines(machines: &[MachinesLine]) -> String {
+impl MachineLine {
+    /// `online`, `3 days ago`, `never connected`.
+    fn seen(&self, now: i64) -> String {
+        match self.last_seen_at {
+            _ if self.online => "online".to_owned(),
+            Some(at) => format!("{} ago", span(now - at)),
+            None => "never connected".to_owned(),
+        }
+    }
+}
+
+fn describe_machines(machines: &[MachineLine], now: i64) -> String {
     if machines.is_empty() {
         return "No PCs yet.".to_owned();
     }
-    let rows = machines.iter().map(|line| {
-        let versions: Vec<String> = line.versions.iter().map(|(version, count)| format!("{version} ×{count}")).collect();
-        [line.owner.clone(), format!("{} of {}", line.online, line.machines), versions.join(", ")]
+    let rows = machines.iter().map(|machine| {
+        [
+            machine.name.clone(),
+            machine.owner.clone(),
+            machine.seen(now),
+            machine.version.clone().unwrap_or_default(),
+            if machine.viewers == 0 { String::new() } else { format!("{} watching", machine.viewers) },
+        ]
     });
-    table(["OWNER", "ONLINE", "RELEASES ONLINE"], rows)
+    table(["PC", "OWNER", "SEEN", "RELEASE", ""], rows)
+}
+
+impl ActivityLine {
+    fn who(&self) -> &str {
+        match &self.who {
+            Some(email) => email,
+            None if self.from_terminal => "the relay's terminal",
+            None => "unknown account",
+        }
+    }
+
+    fn what(&self) -> String {
+        self.kind.replace('_', " ")
+    }
+
+    /// Whom or what it was about, and why.
+    fn about(&self) -> String {
+        [&self.about, &self.machine, &self.reason].into_iter().flatten().cloned().collect::<Vec<_>>().join(", ")
+    }
+}
+
+/// Oldest first, as a log reads.
+fn describe_activity(activity: &[ActivityLine]) -> String {
+    if activity.is_empty() {
+        return "Nothing recorded.".to_owned();
+    }
+    let rows = activity.iter().rev().map(|line| {
+        [minute(line.at), line.who().to_owned(), line.what(), line.about(), line.ip.clone().unwrap_or_default()]
+    });
+    table(["WHEN (UTC)", "WHO", "WHAT", "ABOUT", "FROM"], rows)
 }
 
 fn table<const COLUMNS: usize>(header: [&str; COLUMNS], rows: impl Iterator<Item = [String; COLUMNS]>) -> String {
@@ -860,25 +986,40 @@ mod tests {
     fn says_when_there_is_no_relay() {
         let folder = Scratch::new();
         let path = folder.0.join("admin.sock");
-        assert!(connect(&[path.clone()]).unwrap_err().contains("no relay found"));
+        assert!(connect(std::slice::from_ref(&path)).unwrap_err().contains("no relay found"));
         drop(bind(&path).unwrap());
         assert!(connect(&[path]).unwrap_err().contains("isn't running"));
     }
 
     #[tokio::test]
-    async fn counts_machines_without_naming_them() {
+    async fn lists_every_machine_and_whose_it_is() {
         let (relay, _events) = relay().await;
-        let all = [Request::Status, Request::Users, Request::Machines];
-        let mut text = String::new();
-        for request in all {
-            let value = ok(answer(&relay, request.clone()).await);
-            text += &value.to_string();
-            text += &describe(&request, value, 0).unwrap();
-        }
-        assert!(!text.contains("secret-"), "{text}");
-        assert!(!text.contains("m1"), "{text}");
+        relay.state.db.call(|conn| conn.execute("UPDATE machines SET last_seen_at = 100 WHERE id = 1", [])).await.unwrap();
         let machines = ok(answer(&relay, Request::Machines).await);
-        assert_eq!(machines, json!([{ "owner": "admin@example.com", "machines": 2, "online": 0, "versions": {} }]));
+        assert_eq!(machines[0]["name"], "b");
+        assert_eq!(
+            machines[1],
+            json!({ "name": "secret-name", "owner": "admin@example.com", "online": false,
+                    "lastSeenAt": 100, "version": null, "viewers": 0 })
+        );
+        let text = describe(&Request::Machines, machines, 100 + 2 * 3600).unwrap();
+        assert!(text.contains("never connected"), "{text}");
+        assert!(text.contains("2 hours ago"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn activity_says_who_did_what() {
+        let (relay, mut events) = relay().await;
+        ok(answer(&relay, Request::SetDisabled { email: "bob@example.com".into(), disabled: true }).await);
+        let written = [events.try_recv().unwrap(), Event::new(Kind::SignIn).by(1), Event::new(Kind::SignInFailed)];
+        relay.state.db.call(move |conn| db::insert_audit_events(conn, &written)).await.unwrap();
+        let text = describe(&Request::Activity, ok(answer(&relay, Request::Activity).await), 0).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 4);
+        assert!(lines[1].contains("the relay's terminal") && lines[1].contains("user disabled"), "{text}");
+        assert!(lines[1].contains("bob@example.com"), "{text}");
+        assert!(lines[2].contains("admin@example.com"), "{text}");
+        assert!(lines[3].contains("unknown account"), "{text}");
     }
 
     #[tokio::test]
@@ -1014,6 +1155,9 @@ mod tests {
     fn a_table_lines_up_and_control_characters_go() {
         let rows = [["a".to_owned(), "1".to_owned()], ["long".to_owned(), String::new()]];
         assert_eq!(table(["X", "Y"], rows.into_iter()), "X     Y\na     1\nlong");
-        assert_eq!(printable("a\x1b[2Jb\nc\u{9b}"), "a[2Jb\nc");
+        assert_eq!(printable("a\x1b[2Jb\nc\u{9b}\u{202e}"), "a[2Jbc");
+        // A PC's name can't add a line of its own to the list, or colours.
+        let name = json!([{ "name": "x\nroot  admin", "owner": "\u{1b}[31ma" }]);
+        assert_eq!(clean(name), json!([{ "name": "xroot  admin", "owner": "[31ma" }]));
     }
 }

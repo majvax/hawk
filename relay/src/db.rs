@@ -544,6 +544,25 @@ pub fn machine_counts(conn: &Connection) -> rusqlite::Result<Vec<(i64, usize)>> 
         .collect()
 }
 
+/// Every machine, for whoever runs the relay.
+pub struct ListedMachine {
+    pub public_id: String,
+    pub name: String,
+    pub owner: String,
+    pub last_seen_at: Option<i64>,
+}
+
+pub fn list_machines(conn: &Connection) -> rusqlite::Result<Vec<ListedMachine>> {
+    conn.prepare(
+        "SELECT m.public_id, m.name, u.email, m.last_seen_at
+           FROM machines m JOIN users u ON u.id = m.owner_id ORDER BY u.email, m.name, m.id",
+    )?
+    .query_map([], |row| {
+        Ok(ListedMachine { public_id: row.get(0)?, name: row.get(1)?, owner: row.get(2)?, last_seen_at: row.get(3)? })
+    })?
+    .collect()
+}
+
 /// The database's size, without what waits in its write-ahead log.
 pub fn size(conn: &Connection) -> rusqlite::Result<i64> {
     conn.query_row("SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()", [], |row| row.get(0))
