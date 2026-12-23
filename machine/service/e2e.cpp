@@ -60,6 +60,7 @@ constexpr std::string_view kConfigGetAad = "hawk-config-get-v1";
 constexpr std::string_view kConfigSetAad = "hawk-config-set-v1";
 constexpr std::string_view kConfigAad = "hawk-config-v1";
 constexpr std::string_view kQualityAad = "hawk-quality-v1";
+constexpr std::string_view kDisplayAad = "hawk-display-v1";
 // Ctrl+Alt+Del, and the machine's answer to it on the reply key.
 constexpr std::string_view kSasAad = "hawk-sas-v1";
 // A process to end, and the machine's answer to it on the reply key.
@@ -293,6 +294,7 @@ struct InputMessage {
     std::string  code;
     std::string  text;
     std::uint32_t modifiers = 0;  // chord: ipc::modifier_* bits
+    std::string  display;  // mouse_*, wheel: the one it was aimed at
 };
 
 struct AcceptMessage {
@@ -363,7 +365,8 @@ struct glz::meta<hawk::service::InputMessage> {
     using T                     = hawk::service::InputMessage;
     static constexpr auto value = object("kind", &T::kind, "x", &T::x, "y", &T::y, "button", &T::button, "down",
                                          &T::down, "dx", &T::dx, "dy", &T::dy, "code", &T::code,
-                                         "text", &T::text, "modifiers", &T::modifiers);
+                                         "text", &T::text, "modifiers", &T::modifiers, "display",
+                                         &T::display);
 };
 
 template <>
@@ -1236,6 +1239,11 @@ std::optional<ipc::InputPacket> ViewerHub::input(std::uint64_t viewer, std::stri
     if (!packet.has_value()) {
         return std::nullopt;
     }
+    const auto kind = static_cast<ipc::InputKind>(packet->kind);
+    if ((kind == ipc::InputKind::mouse_move || kind == ipc::InputKind::mouse_button || kind == ipc::InputKind::wheel) &&
+        ipc::is_display_id(event.display)) {
+        std::ranges::copy(event.display, packet->code.begin());  // hawk-capture compares it
+    }
     session.sent_input = true;
     if (const auto held = held_name(*packet); held.has_value()) {
         if (packet->down == 0) {
@@ -1711,6 +1719,27 @@ std::optional<QualityPreset> ViewerHub::quality(std::uint64_t viewer, std::strin
     }
     spdlog::info("quality: viewer {} ({}) chose {}", viewer, found->second.fingerprint, to_string(*preset));
     return preset;
+}
+
+std::optional<std::string> ViewerHub::display(std::uint64_t viewer, std::string_view sealed) {
+    auto&                 impl = *impl_;
+    const std::lock_guard lock(impl.mutex);
+    const auto            found = impl.viewers.find(viewer);
+    if (found == impl.viewers.end() || found->second.refused || !Impl::can_control(found->second)) {
+        spdlog::warn("displays: viewer {} asked for another display, which its role doesn't allow; ignored", viewer);
+        return std::nullopt;
+    }
+    const auto plain = Impl::open_request(found->second, sealed, kDisplayAad);
+    if (!plain.has_value()) {
+        return std::nullopt;
+    }
+    std::string id(reinterpret_cast<const char*>(plain->data()), plain->size());
+    if (!ipc::is_display_id(id)) {
+        spdlog::warn("displays: viewer {} asked for a display there can't be; ignored", viewer);
+        return std::nullopt;
+    }
+    spdlog::info("displays: viewer {} ({}) chose {}", viewer, found->second.fingerprint, id);
+    return id;
 }
 
 bool ViewerHub::sas(std::uint64_t viewer, std::string_view sealed) {

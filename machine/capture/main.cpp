@@ -2,6 +2,7 @@
 #include "clipboard.hpp"
 #include "common/capture_pipe.hpp"
 #include "desktop.hpp"
+#include "displays.hpp"
 #include "duplication.hpp"
 #include "encoder.hpp"
 #include "input.hpp"
@@ -122,6 +123,16 @@ public:
         return write_all(std::as_bytes(std::span(&header, 1))) && write_all(packet.data);
     }
 
+    // The displays, and which one is captured.
+    [[nodiscard]] bool write_displays(std::string_view json) {
+        const hawk::ipc::CapturePacketHeader header{
+            .size = static_cast<std::uint32_t>(json.size()),
+            .flags = hawk::ipc::capture_flag_displays,
+        };
+        const std::scoped_lock lock(mutex_);
+        return write_all(std::as_bytes(std::span(&header, 1))) && write_all(std::as_bytes(std::span(json)));
+    }
+
 private:
     [[nodiscard]] bool write_all(std::span<const std::byte> data) {
         while (!data.empty()) {
@@ -141,8 +152,10 @@ private:
 // hawk-service launches us with `--pipe <name> --input-pipe <name>`,
 // `--clipboard-pipe <name>` (plus `--clipboard-listen`, and
 // `--clipboard-images`) when its config allows the clipboard, `--audio` when the machine's sound goes too
-// (plus `--audio-device <endpoint id>` when a viewer chose the device), and
-// `--bitrate <bits/s> --fps <n>` for the stream's quality preset.
+// (plus `--audio-device <endpoint id>` when a viewer chose the device),
+// `--bitrate <bits/s> --fps <n>` for the stream's quality preset,
+// `--display <id>` for the display a viewer chose, and `--primary-only` when
+// the config keeps the others private.
 [[nodiscard]] std::optional<std::string> option_value(std::span<char* const> args, std::string_view option) {
     for (std::size_t i = 1; i + 1 < args.size(); ++i) {
         if (std::string_view(args[i]) == option) {
@@ -240,21 +253,28 @@ int main(int argc, char* argv[]) {
         spdlog::warn("capture: couldn't attach to the input desktop; the secure desktop won't be captured");
     }
 
+    // Which displays there are to capture, which one a viewer asked for, and
+    // which one it is: not the same while the one asked for isn't there.
+    const bool  primary_only = has_flag(args, "--primary-only");
+    auto        chosen_display = option_value(args, "--display").value_or("");
+    auto        displays = capture::list_displays(primary_only);
+    std::string display = capture::pick_display(displays, chosen_display);
+
     capture::DesktopDuplicator duplicator;
-    if (auto opened = duplicator.open(); !opened.has_value()) {
+    if (auto opened = duplicator.open(display); !opened.has_value()) {
         spdlog::error("capture: failed to open desktop duplication: {}", capture::to_string(opened.error()));
         capture::close_desktop(capture_desktop);
         return EXIT_FAILURE;
     }
 
-    spdlog::info("capture: desktop duplication started");
+    spdlog::info("capture: desktop duplication started on {}, one of {}", display, displays.size());
 
     // Input is best-effort: a viewer who can't control the machine (or a
     // standalone run with no `--input-pipe`) just means no input channel,
     // never a failed capture. It's closed before the duplicator so nothing
     // is left held down if the capture loop gives up below.
     capture::InputChannel input;
-    if (input_pipe_name.has_value() && !input.open(*input_pipe_name, duplicator.bounds())) {
+    if (input_pipe_name.has_value() && !input.open(*input_pipe_name, duplicator.bounds(), display)) {
         spdlog::warn("capture: continuing without input");
     }
 
@@ -329,6 +349,49 @@ int main(int argc, char* argv[]) {
     auto       next_reacquire = std::chrono::steady_clock::now();
     const auto reacquire_interval = std::chrono::milliseconds(250);
 
+    // Starts capturing `display` from scratch: another one, or the same one
+    // in another mode, which needs a device and an encoder of its own. When
+    // it can't be opened (it's just being plugged in, say) the loop tries
+    // again.
+    bool       display_open = true;
+    auto       display_lost_at = std::chrono::steady_clock::now();
+    int        failed_reacquires = 0;
+    const auto open_display = [&] {
+        encoder = capture::H264Encoder();
+        encoder_ready = false;
+        last_frame.reset();
+        duplicator = capture::DesktopDuplicator();
+        duplication_lost = false;
+        failed_reacquires = 0;
+        const auto now = std::chrono::steady_clock::now();
+        if (display_open) {
+            display_lost_at = now;
+        }
+        auto opened = duplicator.open(display);
+        display_open = opened.has_value();
+        if (display_open) {
+            input.set_target(duplicator.bounds(), display);
+            spdlog::info("capture: now capturing {}", display);
+        } else {
+            next_reacquire = now + reacquire_interval;
+            spdlog::warn("capture: can't capture {} yet: {}", display, capture::to_string(opened.error()));
+        }
+    };
+
+    const auto report_displays = [&] {
+        const auto json = capture::describe_displays(displays, display);
+        if (pipe.is_open()) {
+            return pipe.write_displays(json);
+        }
+        spdlog::info("capture: {}", json);
+        return true;
+    };
+    if (!report_displays()) {
+        return EXIT_SUCCESS;
+    }
+    const auto display_check_interval = std::chrono::seconds(1);
+    auto       next_display_check = std::chrono::steady_clock::now() + display_check_interval;
+
     for (;;) {
         std::this_thread::sleep_until(next_tick);
 
@@ -354,6 +417,51 @@ int main(int argc, char* argv[]) {
             encoding = wanted;
         }
 
+        // Another display chosen, or the displays themselves changed: one
+        // plugged in, unplugged (the primary one stands in until it's back),
+        // moved or resized.
+        const auto requested = input.take_display_request();
+        if (requested.has_value()) {
+            chosen_display = *requested;
+        }
+        if (requested.has_value() || std::chrono::steady_clock::now() >= next_display_check) {
+            next_display_check = std::chrono::steady_clock::now() + display_check_interval;
+            // None at all is Windows between two arrangements: wait it out.
+            auto now_there = capture::list_displays(primary_only);
+            if (!now_there.empty()) {
+                const auto wanted = capture::pick_display(now_there, chosen_display);
+                const bool switched = wanted != display;
+                const bool changed = now_there != displays;
+                displays = std::move(now_there);
+                if (switched) {
+                    display = wanted;
+                    open_display();
+                } else if (changed && display_open) {
+                    // Moved, perhaps; a new size shows as a lost duplication.
+                    const auto here = std::ranges::find(displays, display, &capture::Display::id);
+                    input.set_target(here->bounds, display);
+                }
+                if ((switched || changed) && !report_displays()) {
+                    return EXIT_SUCCESS;
+                }
+            }
+        }
+        if (!display_open) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - display_lost_at > std::chrono::seconds(30)) {
+                spdlog::error("capture: {} can't be captured, giving up", display);
+                return EXIT_FAILURE;
+            }
+            if (now >= next_reacquire) {
+                static_cast<void>(capture::follow_input_desktop(capture_desktop));
+                open_display();
+            }
+            if (!display_open) {
+                next_tick = std::chrono::steady_clock::now() + frame_interval;
+                continue;
+            }
+        }
+
         auto frame = duplicator.capture_frame(0);
         if (frame.has_value()) {
             last_frame = *frame;
@@ -377,14 +485,20 @@ int main(int argc, char* argv[]) {
                     // 'recovered' is logged above once a real frame arrives.
                     // The resolution is unchanged, but the monitor may have
                     // moved on the virtual desktop while we weren't looking.
-                    input.set_bounds(duplicator.bounds());
+                    input.set_target(duplicator.bounds(), display);
+                    failed_reacquires = 0;
                 } else if (reacquired.error().code == capture::CaptureError::Code::access_lost) {
                     // The display mode changed while the duplication was
-                    // down; the encoder is sized to the old resolution, so
-                    // exit and let hawk-service relaunch us to re-open at the
-                    // new one.
-                    spdlog::info("capture: {}; restarting", capture::to_string(reacquired.error()));
-                    return EXIT_SUCCESS;
+                    // down, and everything here is sized to the old one.
+                    spdlog::info("capture: {}", capture::to_string(reacquired.error()));
+                    open_display();
+                    next_display_check = std::chrono::steady_clock::now();
+                } else if (++failed_reacquires % 8 == 0 &&
+                           capture::DesktopDuplicator().open(display).has_value()) {
+                    // Two seconds of that, and a new device can: this one
+                    // doesn't know about displays rearranged since it was
+                    // made. Tried first, to keep the last frame until then.
+                    open_display();
                 } else {
                     // Still the secure desktop (DuplicateOutput is denied
                     // while it's up); try again shortly.

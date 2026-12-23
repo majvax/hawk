@@ -110,8 +110,17 @@ struct StreamConfig {
     QualityPreset quality = QualityPreset::automatic;
 };
 
+// [[displays]]: which screens viewers can see and choose from. The others
+// aren't captured or listed, for anyone, the owner included.
+enum class ShareableDisplays : std::uint8_t { all, primary };
+
+struct DisplaysConfig {
+    ShareableDisplays shareable = ShareableDisplays::all;
+};
+
 struct MachineConfig {
     StreamConfig    stream;
+    DisplaysConfig  displays;
     AudioConfig     audio;
     ClipboardConfig clipboard;
     FilesConfig     files;
@@ -131,6 +140,9 @@ struct MachineConfig {
 //
 //   [[stream]]
 //   quality = "auto"     # auto | low | balanced | high | max
+//
+//   [[displays]]
+//   shareable = "all"    # all | primary
 //
 //   [[audio]]
 //   enabled = true

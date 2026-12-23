@@ -57,6 +57,11 @@ struct CaptureOptions {
     // packet through send_input().
     std::uint32_t bitrate_bps = 0;
     std::uint32_t fps = 0;
+    // The display a viewer chose (ipc::is_display_id), empty for the primary
+    // one. Changed while it runs with an ipc::InputKind::display packet.
+    std::string display;
+    // Only the primary display can be captured, or even listed.
+    bool primary_only = false;
 };
 
 // Runs hawk-capture.exe inside the active console session and receives its
@@ -81,6 +86,11 @@ public:
     // during the call.
     using ClipboardHandler = std::function<void(ipc::ClipboardKind kind, std::string_view payload)>;
 
+    // The displays there are and the one captured, as JSON
+    // (capture/displays.hpp): when capture starts, and on every change. On
+    // the PacketHandler's thread.
+    using DisplaysHandler = std::function<void(std::string_view json)>;
+
     CaptureHost();
     ~CaptureHost();
 
@@ -90,7 +100,8 @@ public:
     CaptureHost& operator=(CaptureHost&&) = delete;
 
     [[nodiscard]] std::expected<void, CaptureHostError> start(PacketHandler on_packet, CaptureOptions options = {},
-                                                              ClipboardHandler on_clipboard = {});
+                                                              ClipboardHandler on_clipboard = {},
+                                                              DisplaysHandler on_displays = {});
 
     // Sends one input event to hawk-capture, which replays it into the
     // session with SendInput. Returns false when capture isn't running, or

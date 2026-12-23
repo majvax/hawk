@@ -41,6 +41,8 @@ struct DesktopBounds {
     std::int32_t top = 0;
     std::int32_t right = 0;
     std::int32_t bottom = 0;
+
+    bool operator==(const DesktopBounds&) const = default;
 };
 
 // A captured frame, resident entirely on the GPU: BGRA8, D3D11_USAGE_DEFAULT,
@@ -71,8 +73,10 @@ public:
     DesktopDuplicator(const DesktopDuplicator&) = delete;
     DesktopDuplicator& operator=(const DesktopDuplicator&) = delete;
 
-    // Binds to the given output (monitor) index on the default adapter.
-    [[nodiscard]] std::expected<void, CaptureError> open(std::uint32_t output_index = 0);
+    // Binds to a display by id (see capture/displays.hpp), on whichever
+    // adapter drives it. For another display, or another mode of the same
+    // one, start over with a new duplicator: the device goes with it.
+    [[nodiscard]] std::expected<void, CaptureError> open(std::string_view display);
 
     // Blocks up to `timeout_ms` for the next frame. A timeout (no screen
     // changes in that window) is reported as CaptureError::Code::timeout;
@@ -99,9 +103,9 @@ public:
     [[nodiscard]] ID3D11Device* device() const noexcept;
 
 private:
-    // (Re)binds the duplication interface for `output_index` on the existing
+    // (Re)binds the duplication interface for the display on the existing
     // device. Shared by open() and reacquire().
-    [[nodiscard]] std::expected<void, CaptureError> acquire_duplication(std::uint32_t output_index);
+    [[nodiscard]] std::expected<void, CaptureError> acquire_duplication();
 
     struct Impl;
     std::unique_ptr<Impl> impl_;

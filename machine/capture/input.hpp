@@ -44,19 +44,23 @@ public:
     InputChannel& operator=(InputChannel&&) = delete;
 
     // Opens hawk-service's end of the pipe and starts reading. `bounds` is
-    // the captured monitor's rectangle, which pointer positions are
-    // relative to. Failures are logged; input simply stays unavailable.
-    [[nodiscard]] bool open(const std::string& pipe_name, DesktopBounds bounds);
+    // the captured display's rectangle, which pointer positions are
+    // relative to, and `display` its id: pointer events aimed at another are
+    // dropped. Failures are logged; input simply stays unavailable.
+    [[nodiscard]] bool open(const std::string& pipe_name, DesktopBounds bounds, std::string display);
 
-    // Where the captured monitor now sits, after a reacquired duplication
-    // found it moved on the virtual desktop. Safe to call from any thread,
+    // Which display is captured now, and where it sits on the virtual
+    // desktop: another was chosen, or this one moved. Safe to call from any thread,
     // and when the channel was never opened.
-    void set_bounds(DesktopBounds bounds);
+    void set_target(DesktopBounds bounds, std::string display);
 
     // The encoder settings hawk-service asked for since the last call, the
     // latest one only; nullopt if it asked for none. Safe to call from any
     // thread, and when the channel was never opened.
     [[nodiscard]] std::optional<EncoderRequest> take_encoder_request();
+
+    // The display hawk-service asked for since the last call, likewise.
+    [[nodiscard]] std::optional<std::string> take_display_request();
 
     // Stops reading and releases anything still held. Safe to call when the
     // channel was never opened.

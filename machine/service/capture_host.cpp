@@ -219,6 +219,12 @@ private:
     if (options.bitrate_bps != 0 && options.fps != 0) {
         command_line += std::format(L" --bitrate {} --fps {}", options.bitrate_bps, options.fps);
     }
+    if (ipc::is_display_id(options.display)) {
+        command_line += L" --display " + std::wstring(options.display.begin(), options.display.end());
+    }
+    if (options.primary_only) {
+        command_line += L" --primary-only";
+    }
     std::wstring desktop = L"winsta0\\default";
 
     auto token = system_token_for_session(session);
@@ -553,7 +559,7 @@ struct CaptureHost::Impl {
         clipboard_connected.store(false);
     }
 
-    void read_packets(const PacketHandler& on_packet) {
+    void read_packets(const PacketHandler& on_packet, const DisplaysHandler& on_displays) {
         DWORD result = connect_pipe(pipe.get(), io_event.get(), stop_event.get(), process.get());
         if (result == NO_ERROR) {
             spdlog::info("capture: hawk-capture connected");
@@ -575,6 +581,12 @@ struct CaptureHost::Impl {
             result = read_exact(payload);
             if (result != NO_ERROR) {
                 break;
+            }
+            if ((header.flags & ipc::capture_flag_displays) != 0) {
+                if (on_displays) {
+                    on_displays({reinterpret_cast<const char*>(payload.data()), payload.size()});
+                }
+                continue;
             }
             on_packet(CapturePacket{
                 .data = payload,
@@ -606,7 +618,7 @@ CaptureHost::~CaptureHost() {
 }
 
 std::expected<void, CaptureHostError> CaptureHost::start(PacketHandler on_packet, CaptureOptions options,
-                                                         ClipboardHandler on_clipboard) {
+                                                         ClipboardHandler on_clipboard, DisplaysHandler on_displays) {
     if (impl_->running.load()) {
         return std::unexpected(CaptureHostError{
             .code = CaptureHostError::Code::already_running, .native_code = 0, .message = "capture already running"});
@@ -684,7 +696,8 @@ std::expected<void, CaptureHostError> CaptureHost::start(PacketHandler on_packet
     impl_->clipboard_failed = false;
     impl_->session = session;
     impl_->running.store(true);
-    impl_->reader = std::jthread([impl = impl_.get(), handler = std::move(on_packet)] { impl->read_packets(handler); });
+    impl_->reader = std::jthread([impl = impl_.get(), handler = std::move(on_packet),
+                                  displays = std::move(on_displays)] { impl->read_packets(handler, displays); });
     if (impl_->clipboard_pipe) {
         impl_->clipboard_reader = std::jthread(
             [impl = impl_.get(), handler = std::move(on_clipboard)] { impl->read_clipboard(handler); });

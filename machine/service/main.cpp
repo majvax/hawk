@@ -60,7 +60,7 @@ namespace {
 // relay-pins.txt on top of that.
 constexpr std::chrono::seconds kReconnectDelay{5};
 // Must match PROTOCOL_VERSION in relay/src/protocol.rs.
-constexpr std::uint32_t kProtocolVersion = 11;
+constexpr std::uint32_t kProtocolVersion = 12;
 // After the relay refuses this machine (unknown machine, bad code, failed
 // key proof), or while there's nothing to identify with, retry less eagerly.
 constexpr std::chrono::seconds kRejectedRetryDelay{30};
@@ -120,6 +120,23 @@ struct QualityMessage {
     std::string   preset;
     std::uint32_t bitrate = 0;
     std::uint32_t fps = 0;
+};
+
+// The displays the machine shares and the one its stream shows, for
+// everyone watching to choose from. Not sealed: only sizes and places.
+struct DisplayEntry {
+    std::string  id;
+    std::int32_t x = 0;
+    std::int32_t y = 0;
+    std::int32_t width = 0;
+    std::int32_t height = 0;
+    bool         primary = false;
+};
+
+struct DisplaysMessage {
+    std::string               type = "displays";
+    std::vector<DisplayEntry> displays;
+    std::string               current;
 };
 
 // The header of the audio channel's one message: the machine's output
@@ -205,6 +222,19 @@ template <>
 struct glz::meta<QualityMessage> {
     using T                     = QualityMessage;
     static constexpr auto value = object("type", &T::type, "preset", &T::preset, "bitrate", &T::bitrate, "fps", &T::fps);
+};
+
+template <>
+struct glz::meta<DisplayEntry> {
+    using T                     = DisplayEntry;
+    static constexpr auto value = object("id", &T::id, "x", &T::x, "y", &T::y, "width", &T::width, "height", &T::height,
+                                         "primary", &T::primary);
+};
+
+template <>
+struct glz::meta<DisplaysMessage> {
+    using T                     = DisplaysMessage;
+    static constexpr auto value = object("type", &T::type, "displays", &T::displays, "current", &T::current);
 };
 
 template <>
@@ -517,6 +547,11 @@ struct Connection {
     // it failed (its input pipe wasn't open yet) and should be tried again.
     Encoding encoding;
     bool     encoder_pending = false;
+    // The display a viewer with control chose for this stream, empty for the
+    // primary one, and whether telling hawk-capture failed likewise.
+    // Forgotten when the stream stops.
+    std::string display_choice;
+    bool        display_pending = false;
 };
 
 // What the stream should be encoded at now.
@@ -537,6 +572,23 @@ void ReportQuality(net::WebSocketClient& client, const Encoding& encoding) {
     if (auto json = glz::write_json(message); json.has_value()) {
         if (auto sent = client.send_text(*json); !sent.has_value()) {
             spdlog::warn("relay: failed to say what the stream is encoded at: {}", net::to_string(sent.error()));
+        }
+    }
+}
+
+// Passes on what hawk-capture says of the displays. It comes as JSON, read
+// and written again here so that only what the relay expects goes out.
+void ReportDisplays(net::WebSocketClient& client, std::string_view json) {
+    DisplaysMessage message;
+    if (auto error = glz::read<glz::opts{.error_on_unknown_keys = false}>(message, json); error) {
+        spdlog::warn("displays: hawk-capture sent a list that doesn't parse");
+        return;
+    }
+    message.type = "displays";
+    spdlog::info("displays: {} there, showing {}", message.displays.size(), message.current);
+    if (auto text = glz::write_json(message); text.has_value()) {
+        if (auto sent = client.send_text(*text); !sent.has_value()) {
+            spdlog::warn("relay: failed to say which displays there are: {}", net::to_string(sent.error()));
         }
     }
 }
@@ -568,7 +620,10 @@ void StartCapture(Connection& connection) {
                                       // plausible_device_id() let only ASCII through.
                                       .audio_device = std::wstring(audio_device.begin(), audio_device.end()),
                                       .bitrate_bps = encoding.bitrate_bps,
-                                      .fps = encoding.fps};
+                                      .fps = encoding.fps,
+                                      .display = connection.display_choice,
+                                      .primary_only = connection.config.displays.shareable ==
+                                                      svc::ShareableDisplays::primary};
     auto on_clipboard = [&hub, images = connection.images.get()](ipc::ClipboardKind kind, std::string_view payload) {
         if (!ipc::is_image(kind)) {
             hub.deliver_clipboard(payload, kind == ipc::ClipboardKind::changed);
@@ -590,13 +645,14 @@ void StartCapture(Connection& connection) {
         if (auto sent = client.send_binary(frame); !sent.has_value()) {
             spdlog::warn("relay: failed to forward video packet: {}", net::to_string(sent.error()));
         }
-    }, options, on_clipboard);
+    }, options, on_clipboard, [&client](std::string_view json) { ReportDisplays(client, json); });
     if (!started.has_value()) {
         spdlog::error("relay: failed to start capture: {}", svc::to_string(started.error()));
         return;
     }
     connection.encoding = encoding;
     connection.encoder_pending = false;
+    connection.display_pending = false;
     ReportQuality(connection.client, encoding);
 }
 
@@ -619,6 +675,17 @@ void ApplyQuality(Connection& connection) {
     }
 }
 
+// Has hawk-capture show the display chosen; one that isn't there (or isn't
+// shared) leaves it on the primary one. Told again by CaptureSupervisor, as
+// with the quality.
+void ApplyDisplay(Connection& connection) {
+    if (!connection.capture.is_running()) {
+        return;
+    }
+    ipc::InputPacket packet{.kind = static_cast<std::uint8_t>(ipc::InputKind::display)};
+    std::ranges::copy(connection.display_choice, packet.code.begin());  // is_display_id() kept it short
+    connection.display_pending = !connection.capture.send_input(packet);
+}
 
 // Sends one viewer the machine's output devices, and which one is captured.
 void SendAudioDevices(svc::ViewerHub& hub, std::uint64_t viewer, const Connection& connection) {
@@ -685,11 +752,13 @@ void ApplyConfig(Connection& connection, const svc::MachineConfig& saved) {
     auto&      config = connection.config;
     const bool restart_capture = saved.clipboard.mode != config.clipboard.mode ||
                                  saved.clipboard.images != config.clipboard.images ||
-                                 saved.audio.enabled != config.audio.enabled;
+                                 saved.audio.enabled != config.audio.enabled ||
+                                 saved.displays.shareable != config.displays.shareable;
     const bool was_auto = CurrentEncoding(connection).preset == svc::QualityPreset::automatic;
     config.clipboard = saved.clipboard;
     config.audio = saved.audio;
     config.stream = saved.stream;
+    config.displays = saved.displays;
     // Back on Auto from a fixed preset: it starts over from its start.
     if (!was_auto && CurrentEncoding(connection).preset == svc::QualityPreset::automatic) {
         connection.auto_bitrate = svc::level(svc::QualityPreset::automatic).bitrate_bps;
@@ -847,7 +916,8 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         return;
     }
     auto& [client, capture, session, hub, files, images, shells, metrics, recorder, config, updater, capture_wanted,
-           capture_audio, relay_audio, audio_device, quality_choice, auto_bitrate, encoding, encoder_pending] =
+           capture_audio, relay_audio, audio_device, quality_choice, auto_bitrate, encoding, encoder_pending,
+           display_choice, display_pending] =
         connection;
 
     if (command.type == "challenge") {
@@ -882,6 +952,8 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         capture_wanted = false;
         audio_device.clear();
         quality_choice.reset();
+        display_choice.clear();
+        display_pending = false;
         auto_bitrate = svc::level(svc::QualityPreset::automatic).bitrate_bps;
         encoding = {};
         capture.stop();
@@ -969,6 +1041,11 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         if (const auto preset = hub->quality(command.viewer, command.sealed); preset.has_value()) {
             ChooseQuality(connection, *preset);
         }
+    } else if (command.type == "display") {
+        if (auto id = hub->display(command.viewer, command.sealed); id.has_value()) {
+            display_choice = std::move(*id);
+            ApplyDisplay(connection);
+        }
     } else if (command.type == "sas") {
         if (hub->sas(command.viewer, command.sealed)) {
             PressCtrlAltDel(*hub, command.viewer);
@@ -1049,6 +1126,9 @@ void CaptureSupervisor(const std::stop_token& stop_token, std::mutex& lock, Conn
             }
             if (connection.encoder_pending) {
                 ApplyQuality(connection);  // hawk-capture's input pipe wasn't open the last time
+            }
+            if (connection.display_pending) {
+                ApplyDisplay(connection);
             }
             continue;
         }
@@ -1276,6 +1356,8 @@ void WINAPI ServiceMain([[maybe_unused]] DWORD argc, [[maybe_unused]] LPWSTR* ar
     spdlog::info("config: shell {}", config.shell.enabled ? std::format("on (\"{}\")", config.shell.command) : "off");
     spdlog::info("config: sound {}", config.audio.enabled ? "on" : "off");
     spdlog::info("config: stream quality {}", svc::to_string(config.stream.quality));
+    spdlog::info("config: {} shared", config.displays.shareable == svc::ShareableDisplays::all ? "every display"
+                                                                                                : "only the primary display");
 
     ServiceContext service;
     service.status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;

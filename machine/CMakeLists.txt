@@ -125,6 +125,7 @@ add_executable(hawk-capture
     capture/encoder.cpp
     capture/input.cpp
     capture/desktop.cpp
+    capture/displays.cpp
     capture/clipboard.cpp
     capture/clipboard_image.cpp
     capture/audio.cpp

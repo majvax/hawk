@@ -66,6 +66,10 @@ struct StreamTable {
     std::optional<std::string> quality;
 };
 
+struct DisplaysTable {
+    std::optional<std::string> shareable;
+};
+
 struct LockedTable {
     std::optional<std::vector<std::string>> keys;
 };
@@ -79,6 +83,7 @@ struct ConfigFile {
     std::vector<MetricsTable>   metrics;
     std::vector<AudioTable>     audio;
     std::vector<StreamTable>    stream;
+    std::vector<DisplaysTable>  displays;
     std::vector<LockedTable>    locked;
 };
 
@@ -137,6 +142,12 @@ struct glz::meta<hawk::service::StreamTable> {
 };
 
 template <>
+struct glz::meta<hawk::service::DisplaysTable> {
+    using T                     = hawk::service::DisplaysTable;
+    static constexpr auto value = object("shareable", &T::shareable);
+};
+
+template <>
 struct glz::meta<hawk::service::LockedTable> {
     using T                     = hawk::service::LockedTable;
     static constexpr auto value = object("keys", &T::keys);
@@ -147,7 +158,7 @@ struct glz::meta<hawk::service::ConfigFile> {
     using T                     = hawk::service::ConfigFile;
     static constexpr auto value = object("clipboard", &T::clipboard, "files", &T::files, "shell", &T::shell, "relay",
                                          &T::relay, "update", &T::update, "metrics", &T::metrics, "audio", &T::audio,
-                                         "stream", &T::stream, "locked", &T::locked);
+                                         "stream", &T::stream, "displays", &T::displays, "locked", &T::locked);
 };
 
 namespace hawk::service {
@@ -325,6 +336,23 @@ using Checked = std::expected<T, std::string>;
     return config;
 }
 
+[[nodiscard]] Checked<DisplaysConfig> displays_config(const std::vector<DisplaysTable>& tables) {
+    DisplaysConfig config;
+    if (tables.empty()) {
+        return config;
+    }
+    if (tables.size() > 1) {
+        return std::unexpected(more_than_one("displays"));
+    }
+    if (const auto& shareable = tables.front().shareable; shareable.has_value()) {
+        if (*shareable != "all" && *shareable != "primary") {
+            return std::unexpected(std::format("displays shareable \"{}\" isn't all or primary", *shareable));
+        }
+        config.shareable = *shareable == "all" ? ShareableDisplays::all : ShareableDisplays::primary;
+    }
+    return config;
+}
+
 [[nodiscard]] Checked<MetricsConfig> metrics_config(const std::vector<MetricsTable>& tables) {
     MetricsConfig config;
     if (tables.empty()) {
@@ -463,6 +491,13 @@ MachineConfig load_machine_config() {
     } else {
         spdlog::error("config: {}; the stream is on auto until {} is fixed", stream.error(), kConfigPath.string());
     }
+    if (auto displays = displays_config(parsed.displays); displays.has_value()) {
+        config.displays = *displays;
+    } else {
+        spdlog::error("config: {}; only the primary display is shared until {} is fixed", displays.error(),
+                      kConfigPath.string());
+        config.displays.shareable = ShareableDisplays::primary;
+    }
     if (auto locked = locked_keys(parsed.locked); locked.has_value()) {
         config.locked = *locked;
     } else {
@@ -490,11 +525,13 @@ std::expected<MachineConfig, std::string> parse_machine_config(std::string_view 
     auto metrics = metrics_config(parsed.metrics);
     auto audio = audio_config(parsed.audio);
     auto stream = stream_config(parsed.stream);
+    auto displays = displays_config(parsed.displays);
     auto locked = locked_keys(parsed.locked);
     for (const std::string* error :
          {clipboard ? nullptr : &clipboard.error(), files ? nullptr : &files.error(), shell ? nullptr : &shell.error(),
           relay ? nullptr : &relay.error(), update ? nullptr : &update.error(), metrics ? nullptr : &metrics.error(),
-          audio ? nullptr : &audio.error(), stream ? nullptr : &stream.error(), locked ? nullptr : &locked.error()}) {
+          audio ? nullptr : &audio.error(), stream ? nullptr : &stream.error(),
+          displays ? nullptr : &displays.error(), locked ? nullptr : &locked.error()}) {
         if (error != nullptr) {
             return std::unexpected(*error);
         }
@@ -507,6 +544,7 @@ std::expected<MachineConfig, std::string> parse_machine_config(std::string_view 
     config.metrics = *metrics;
     config.audio = *audio;
     config.stream = *stream;
+    config.displays = *displays;
     config.locked = *locked;
     return config;
 }
@@ -514,6 +552,7 @@ std::expected<MachineConfig, std::string> parse_machine_config(std::string_view 
 namespace {
 
 constexpr std::array<std::string_view, 3> kClipboardModes{"off", "pull", "sync"};
+constexpr std::array<std::string_view, 2> kShareableDisplays{"all", "primary"};
 constexpr std::array<std::string_view, 3> kUpdatePolicies{"off", "notify", "auto"};
 constexpr std::array<std::string_view, 2> kUpdateChannels{"stable", "beta"};
 
@@ -565,6 +604,16 @@ constexpr std::array kSettings{
             .choices = kQualityNames,
             .apply = SettingApply::live,
             .value = [](const MachineConfig& c) -> SettingValue { return std::string(to_string(c.stream.quality)); }},
+    Setting{.key = "displays.shareable",
+            .type = SettingType::choice,
+            .description = "Which screens viewers can see and choose from: all, or only the primary one. The others "
+                           "aren't even listed.",
+            .choices = kShareableDisplays,
+            .apply = SettingApply::live,
+            .locked = true,
+            .value = [](const MachineConfig& c) -> SettingValue {
+                return std::string(kShareableDisplays.at(static_cast<std::size_t>(c.displays.shareable)));
+            }},
     Setting{.key = "files.enabled",
             .type = SettingType::boolean,
             .description = "File transfer into and out of the drop folder, for control, dev and the owner.",
