@@ -218,7 +218,7 @@ describe("Ctrl+Alt+End", () => {
   });
 });
 
-describe("touch", () => {
+describe("mouse and touch", () => {
   const saved = { window: globalThis.window, document: globalThis.document };
   beforeEach(() => {
     (globalThis as Record<string, unknown>).window = fakeWindow;
@@ -229,6 +229,46 @@ describe("touch", () => {
     cleanups = [];
     (globalThis as Record<string, unknown>).window = saved.window;
     (globalThis as Record<string, unknown>).document = saved.document;
+  });
+
+  // Somebody may be using the machine's own pointer.
+  test("passing over, dragging across or scrolling on the screen sends nothing until it's clicked", () => {
+    const { canvas, sent } = rig(false);
+    Object.assign(canvas, {
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+      setPointerCapture: () => {},
+      hasPointerCapture: () => false,
+    });
+    let scrolled = true;
+    const event = (buttons: number) => ({
+      pointerType: "mouse",
+      pointerId: 1,
+      clientX: 50,
+      clientY: 25,
+      buttons,
+      deltaX: 0,
+      deltaY: 100,
+      deltaMode: 0,
+      preventDefault: () => (scrolled = false),
+    });
+    canvas.blur();
+    canvas.fire("pointermove", event(0));
+    canvas.fire("pointermove", event(1)); // a drag that began elsewhere
+    canvas.fire("pointerup", event(0));
+    canvas.fire("wheel", event(0));
+    expect(sent).toEqual([]);
+    expect(scrolled).toBe(true);
+
+    canvas.fire("pointerdown", event(1));
+    canvas.fire("pointerup", event(0));
+    canvas.fire("wheel", event(0));
+    expect(sent.map(({ kind }) => kind)).toEqual(["mouse_move", "mouse_button", "mouse_move", "mouse_button", "wheel"]);
+    expect(scrolled).toBe(false);
+
+    // Another window took the focus; the page's focused element is the same.
+    canvas.fire("blur");
+    canvas.fire("wheel", event(0));
+    expect(sent).toHaveLength(5);
   });
 
   // Fingers are useTouchInput's; the mouse still goes through here.

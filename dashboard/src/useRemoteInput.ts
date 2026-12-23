@@ -99,6 +99,11 @@ export function useRemoteInput(
     const send = (event: InputEvent): void => sendInputRef.current(event);
     const keysHeld = new Set<string>();
     const buttonsHeld = new Set<MouseButton>();
+    // Until the screen is clicked, and once the browser's window is left, the
+    // pointer only passes over it: nothing goes to the machine, where
+    // somebody may be using theirs. Not `document.activeElement`, which
+    // stays the canvas while another window has the focus.
+    let focused = document.activeElement === canvas;
 
     // One move per repaint at most: a mouse reports far more often than the
     // screen is redrawn, and only the newest position matters.
@@ -148,7 +153,7 @@ export function useRemoteInput(
     // Touches are useTouchInput's: a finger isn't a mouse (a drag there may
     // be a scroll, a pinch or a trackpad), so only mouse and pen go here.
     const onPointerMove = (event: PointerEvent): void => {
-      if (event.pointerType === "touch") return;
+      if (event.pointerType === "touch" || !focused) return;
       pendingMove = position(event);
       if (buttonsDiffer(event.buttons)) {
         // A chorded press or release: it has to land where the pointer is.
@@ -176,11 +181,12 @@ export function useRemoteInput(
 
     const onPointerUp = (event: PointerEvent): void => {
       if (event.pointerType === "touch") return;
+      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
+      if (!focused) return;
       event.preventDefault();
       pendingMove = position(event);
       flushMove();
       syncButtons(event.buttons);
-      if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId);
     };
 
     // The browser took the pointer away (pointercancel, e.g. a touch it
@@ -191,6 +197,7 @@ export function useRemoteInput(
     };
 
     const onWheel = (event: WheelEvent): void => {
+      if (!focused) return; // the page scrolls
       event.preventDefault(); // don't scroll the dashboard behind the screen
       // Windows counts a wheel up, the browser counts it down.
       const dx = wheelUnits(event.deltaX, event.deltaMode);
@@ -278,8 +285,13 @@ export function useRemoteInput(
     // Losing focus (or the whole window) means the viewer has moved on:
     // whatever they were holding has to be let go, or it stays down on the
     // machine with nobody pressing it.
-    const onFocus = (): void => setActive(true);
+    const onFocus = (): void => {
+      focused = true;
+      setActive(true);
+    };
     const onBlur = (): void => {
+      focused = false;
+      pendingMove = null;
       setActive(false);
       releaseHeld();
     };
