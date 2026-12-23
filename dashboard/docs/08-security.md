@@ -33,7 +33,11 @@ have to trust with your screen.
 
 - **The service runs as SYSTEM**, so it can capture the lock screen and
   UAC prompts. That's what makes them controllable remotely.
-- **Shells and files run as the signed-in user**, never as SYSTEM.
+- **Shells and files run as the signed-in user.** The one exception is off
+  unless it's turned on at the PC: `shell.system` lets the owner, never a
+  share, open shells as SYSTEM. The machine checks both itself, for every
+  shell, and writes who opened it to its own log. The relay's activity log
+  only says that a shell was used, not that it was SYSTEM's.
 - **Ending a process** (the Processes tab) is a privileged request, like
   power actions: control, shell or the owner's role, a fresh second factor
   (the relay won't pass it on without), and the machine checks the role
