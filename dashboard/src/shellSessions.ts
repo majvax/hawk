@@ -184,11 +184,13 @@ export class ShellManager {
         this.send(SHELL_OP.attach, { id: shell.id });
       }
     }
+    const running = new Set(choices.running.map(({ id }) => id));
     for (const shell of this.shells.values()) {
-      if (shell.lost && shell.state === "away") {
+      if (running.has(shell.id)) continue;
+      if (shell.state === "away" || shell.state === "elsewhere") {
         shell.lost = false;
         shell.state = "exited";
-        shell.message = "The shell ended while you were away.";
+        shell.message = "The shell has ended.";
       }
     }
   }

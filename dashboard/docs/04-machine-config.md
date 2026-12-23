@@ -53,6 +53,7 @@ max_size = 1073741824    # bytes per file, either way; at most 64 GiB
 enabled = true
 command = "powershell.exe -NoLogo"   # or pwsh.exe, cmd.exe, ...
 system = false           # let the owner open shells as SYSTEM
+keep_minutes = 480       # how long a shell goes on after its viewer leaves
 
 [[metrics]]
 enabled = true           # the Analytics and Processes tabs
@@ -164,9 +165,15 @@ Gives a terminal on the machine to the owner and to **Shell only** shares.
   restart, and have full control of the PC, so it's off by default and can
   only be turned on at the PC unless you unlock it. `command` never runs as SYSTEM, only the
   installed shells.
-- Closing the tab, leaving, or losing the connection ends the shell and
-  everything it started.
-- Each viewer can have 2 shells open, and the machine 4.
+- **Leaving doesn't end a shell.** It runs on without a viewer for
+  `keep_minutes` (8 hours unless you change it, at most 7 days), and the same
+  account can come back to it from any device. `0` ends it as its viewer
+  leaves.
+- **Close**, that time running out, the share expiring or being revoked, and
+  the PC or the service restarting all end it, with everything it started.
+  A one-viewing share's shells end when it leaves.
+- Each account can have 4 shells, and the machine 8, counting the ones left
+  running.
 - Every shell is logged on the machine with who opened it, which one, as
   which account and for how long. What's typed
   isn't.

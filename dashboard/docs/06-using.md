@@ -266,7 +266,15 @@ File transfer is off unless the machine's
 A shell on the machine, running as the signed-in user, with no video at
 all: it works over a slow connection. **New shell** opens one; each is a
 tab. The arrow beside it chooses which shell, in 64 or 32 bits, and this
-browser remembers it for each machine. **Full screen** sends shortcuts like `Ctrl+W` to the shell too.
+browser remembers it for each machine.
+
+Shells keep running when you leave or the connection drops, 8 hours unless
+the machine's config says otherwise, so a long job or a program like Claude
+Code carries on. Open the machine's **Terminal** again, on this device or
+another one signed in to the same account, and they're back with their
+recent output. One that's open somewhere else asks before it moves:
+**Continue here**. **Close** ends a shell for good.
+ **Full screen** sends shortcuts like `Ctrl+W` to the shell too.
 
 Shells are off unless the machine's
 [config file](/docs/machine-config#shell) turns them on. The same file can
