@@ -1353,7 +1353,8 @@ void WINAPI ServiceMain([[maybe_unused]] DWORD argc, [[maybe_unused]] LPWSTR* ar
                  config.clipboard.view_pull ? ", view shares may read it" : "",
                  config.clipboard.images ? ", pictures too" : ", text only");
     spdlog::info("config: file transfer {}", config.files.enabled ? "on" : "off");
-    spdlog::info("config: shell {}", config.shell.enabled ? std::format("on (\"{}\")", config.shell.command) : "off");
+    spdlog::info("config: shell {}{}", config.shell.enabled ? std::format("on (\"{}\")", config.shell.command) : "off",
+                 config.shell.enabled && config.shell.system ? ", as SYSTEM too for the owner" : "");
     spdlog::info("config: sound {}", config.audio.enabled ? "on" : "off");
     spdlog::info("config: stream quality {}", svc::to_string(config.stream.quality));
     spdlog::info("config: {} shared", config.displays.shareable == svc::ShareableDisplays::all ? "every display"
