@@ -30,6 +30,10 @@ reached, never one the client sent. A `/0` network is refused at startup.
 
 ## Address lists
 
+Two scopes, both judged by the same rules (deny wins, a non-empty allow list
+refuses the rest, an unknown client address is refused): the relay's, from
+its settings, and each account's own.
+
 `relay/src/access.rs` judges every request by its client address before any
 handler runs. `HAWK_DENY_NETWORKS` is for everyone and wins.
 `HAWK_DASHBOARD_ALLOW_NETWORKS`, when set, refuses whatever it doesn't name on
@@ -42,3 +46,11 @@ refused if any list is set, even if the proxy's own address is allowed. A
 mistake in a list stops the relay from starting. Refusals are logged and
 audited at most once an hour per address, for up to 1024 addresses at a time,
 so someone being refused can't flood the log; the metrics count all of them.
+
+An account's lists (`relay/src/account_networks.rs`) are checked wherever a
+session is loaded, so a stolen session is worth nothing elsewhere: it gets the
+same 401 as no session, isn't deleted, and works again from an allowed
+address. A sign-in is told why only after the right password. Changing the
+lists takes a step-up, closes dashboards open from addresses no longer
+allowed, and can't shut out the address it's done from. The admin can clear
+another account's lists, not read or set them.

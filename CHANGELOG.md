@@ -17,6 +17,10 @@ Each release's section becomes its release notes (see
   dashboard only to the ones it names; machines still connect from anywhere.
   Whoever is refused is told their address, and the admin sees it in the
   activity log. Behind a reverse proxy, set `HAWK_TRUSTED_PROXIES` first.
+- **Limit where your account works.** Settings → Allowed networks: name the
+  addresses your account can be used from, and it's refused from anywhere
+  else, sessions included. The admin can clear a locked-out user's, and
+  `hawk-relay clear-networks <email>` clears them from the terminal.
 - **The start of native apps: `client-core/`.** A Rust library with the
   client side of Hawk and no UI: signing in, two-factor codes, the relay
   connection with its key pinned or a public certificate, and the end-to-end

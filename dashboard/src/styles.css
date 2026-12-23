@@ -1669,6 +1669,13 @@ select {
   resize: vertical;
 }
 
+.networks-input {
+  height: auto;
+  min-height: 64px;
+  padding: 6px 10px;
+  resize: vertical;
+}
+
 .clip-actions {
   display: flex;
   flex-direction: column;

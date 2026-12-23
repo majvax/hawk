@@ -5,6 +5,7 @@ import {
   type CreatedInvite,
   type PendingInvite,
   type User,
+  clearUserNetworks,
   createInvite,
   deleteInvite,
   formatTime,
@@ -211,6 +212,15 @@ export function AdminPage({ me }: { me: User }): JSX.Element {
                       {user.id !== me.id && user.mfa && (
                         <ConfirmButton small confirmLabel="Reset it" onConfirm={() => void run(() => resetUserMfa(user.id))()}>
                           Reset two-factor
+                        </ConfirmButton>
+                      )}
+                      {user.id !== me.id && user.networks && (
+                        <ConfirmButton
+                          small
+                          confirmLabel="Allow everywhere"
+                          onConfirm={() => void run(() => clearUserNetworks(user.id))()}
+                        >
+                          Clear networks
                         </ConfirmButton>
                       )}
                       {user.id !== me.id &&

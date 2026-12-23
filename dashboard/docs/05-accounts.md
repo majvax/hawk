@@ -131,6 +131,28 @@ You can end any one, or all but this one.
 Signing in on a new browser asks for your password again. That's what
 unlocks your identity key in that browser.
 
+## Limit where your account works
+
+**Settings → Allowed networks** limits your account to the addresses you
+name, such as home and the office. From anywhere else, signing in is refused
+even with the right password, and a session that's already open stops working
+until you're back. Your machines aren't affected.
+
+- **Only allow**: addresses or networks, one per line. Empty means anywhere.
+- **Never allow**: these are refused even if the first list has them.
+
+The page shows your address now, and won't save lists that would lock you
+out. Home connections often change address, though: if yours does and you
+can't get in, ask the admin to use **Clear networks** in the Admin tab. If
+you are the admin, run this on the relay's computer, with the relay's own
+settings (such as `HAWK_DB_PATH`) and as its user:
+
+```sh
+hawk-relay clear-networks you@example.com
+```
+
+Refused attempts are in your activity as "Address refused" or "Sign-in failed".
+
 ## Activity
 
 The relay keeps a log of who did what, and from which address:
