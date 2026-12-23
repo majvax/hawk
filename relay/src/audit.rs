@@ -69,6 +69,8 @@ pub enum Kind {
     InviteCreated,
     InviteRevoked,
     MfaPolicyChanged,
+    /// Kept out by the address lists (see crate::access).
+    AddressRefused,
     // Machines and shares.
     MachineEnrolled,
     MachineRenamed,
@@ -91,7 +93,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 33] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -107,6 +109,7 @@ impl Kind {
         Self::InviteCreated,
         Self::InviteRevoked,
         Self::MfaPolicyChanged,
+        Self::AddressRefused,
         Self::MachineEnrolled,
         Self::MachineRenamed,
         Self::MachineRemoved,
@@ -143,6 +146,7 @@ impl Kind {
             Self::InviteCreated => "invite_created",
             Self::InviteRevoked => "invite_revoked",
             Self::MfaPolicyChanged => "mfa_policy_changed",
+            Self::AddressRefused => "address_refused",
             Self::MachineEnrolled => "machine_enrolled",
             Self::MachineRenamed => "machine_renamed",
             Self::MachineRemoved => "machine_removed",
@@ -199,7 +203,8 @@ impl<S: Send + Sync> FromRequestParts<S> for Client {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Details {
-    /// Why: a refused view (the machine's words), a failed sign-in.
+    /// Why: a refused view (the machine's words), a failed sign-in, a
+    /// refused address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
     /// How long a view lasted.

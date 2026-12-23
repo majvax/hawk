@@ -12,6 +12,11 @@ Each release's section becomes its release notes (see
   one address, so one person's failed sign-ins blocked them all. With
   several proxies in a row, set `HAWK_PROXY_HOPS` too. The header is ignored
   from anyone else, and nothing changes if neither is set.
+- **Limit who can connect, by address.** `HAWK_DENY_NETWORKS` keeps networks
+  off the relay altogether, and `HAWK_DASHBOARD_ALLOW_NETWORKS` opens the
+  dashboard only to the ones it names; machines still connect from anywhere.
+  Whoever is refused is told their address, and the admin sees it in the
+  activity log. Behind a reverse proxy, set `HAWK_TRUSTED_PROXIES` first.
 - **The start of native apps: `client-core/`.** A Rust library with the
   client side of Hawk and no UI: signing in, two-factor codes, the relay
   connection with its key pinned or a public certificate, and the end-to-end

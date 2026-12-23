@@ -27,3 +27,18 @@ proxy. Counting hops alone wouldn't do: with two proxies, someone reaching
 the inner one directly could have an entry they wrote themselves believed.
 When the header is missing or malformed, the address is the last proxy's
 reached, never one the client sent. A `/0` network is refused at startup.
+
+## Address lists
+
+`relay/src/access.rs` judges every request by its client address before any
+handler runs. `HAWK_DENY_NETWORKS` is for everyone and wins.
+`HAWK_DASHBOARD_ALLOW_NETWORKS`, when set, refuses whatever it doesn't name on
+every path but `/v1/ws` (machines prove who they are with a key, and a laptop
+that travels would cut itself off) and `/metrics` (which has its own token).
+`/healthz` and `/readyz` always answer.
+
+It fails closed: when a trusted proxy doesn't name the client, the request is
+refused if any list is set, even if the proxy's own address is allowed. A
+mistake in a list stops the relay from starting. Refusals are logged and
+audited at most once an hour per address, for up to 1024 addresses at a time,
+so someone being refused can't flood the log; the metrics count all of them.

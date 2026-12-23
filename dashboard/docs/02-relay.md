@@ -132,6 +132,8 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `HAWK_ALLOWED_ORIGINS` | none | Other origins that may sign in to this relay, comma separated: the desktop app (`http://tauri.localhost,tauri://localhost`) and any separately hosted dashboard. They get bearer tokens instead of the cookie. |
 | `HAWK_TRUSTED_PROXIES` | none | Reverse proxies in front of the relay, as addresses or networks (`127.0.0.1, 10.0.0.0/24`), comma separated. See [Behind a reverse proxy](#behind-a-reverse-proxy). |
 | `HAWK_PROXY_HOPS` | `1` | How many of those proxies a request goes through, one after the other. |
+| `HAWK_DENY_NETWORKS` | none | Addresses or networks (IPv4 or IPv6) that can't use the relay at all, comma separated. See [Limit who can connect](#limit-who-can-connect). |
+| `HAWK_DASHBOARD_ALLOW_NETWORKS` | none | When set, only these addresses or networks can reach the dashboard. Machines still connect from anywhere. |
 | `HAWK_WEBAUTHN_RP_ID` | the host of `PUBLIC_URL` | The domain passkeys are bound to; `off` turns them off. See [Passkeys](#passkeys). |
 | `HAWK_WEBAUTHN_ORIGINS` | `PUBLIC_URL`, and the `HAWK_ALLOWED_ORIGINS` on the RP ID | The pages that may use passkeys, comma separated. |
 | `HAWK_AUDIT_RETENTION_DAYS` | `90` | How many days the activity log keeps events. `0` keeps them forever. Older ones are deleted hourly. |
@@ -313,6 +315,7 @@ scrape_configs:
 | `hawk_relay_http_requests_total{route,class}` | Requests by route template (`/api/invites/{token}`, never the token) and `2xx`… `5xx`. |
 | `hawk_relay_logins_total{result}`, `hawk_relay_mfa_failures_total` | Sign-ins that worked and failed; wrong second factors. |
 | `hawk_relay_rate_limited_total` | Requests refused by the sign-in throttles. |
+| `hawk_relay_addresses_refused_total` | Requests refused by the [address lists](#limit-who-can-connect). |
 | `hawk_relay_audit_queue_depth`, `hawk_relay_audit_events_dropped_total` | The activity log's queue, and events it lost. |
 | `hawk_relay_db_size_bytes` | The database's size. |
 | `hawk_relay_backup_last_success_timestamp_seconds`, `hawk_relay_backups_total`, `hawk_relay_backup_failures_total` | With scheduled backups on. The timestamp starts from the newest backup already there, so it survives a restart. |
@@ -357,3 +360,28 @@ all of them and set `HAWK_PROXY_HOPS` to how many there are.
 List only the proxies' own addresses, not a network other computers are on:
 whoever connects from a listed address can claim to be anyone. The header is
 ignored from every other address.
+
+## Limit who can connect
+
+Two settings decide by address who can use the relay. Both take addresses and
+networks, IPv4 and IPv6, comma separated:
+
+- **`HAWK_DENY_NETWORKS`**: these can't use the relay at all, neither
+  dashboards nor machines. It wins over the other list.
+- **`HAWK_DASHBOARD_ALLOW_NETWORKS`**: only these can open the dashboard, sign
+  in and watch. Machines aren't affected: they connect from wherever they are.
+
+For a dashboard that only opens at home and at the office:
+
+```sh
+HAWK_DASHBOARD_ALLOW_NETWORKS="192.168.1.0/24, 203.0.113.9, 2001:db8:12::/48"
+```
+
+List IPv6 networks too if your clients have IPv6: an IPv4 address says nothing
+about them. Behind a reverse proxy, set `HAWK_TRUSTED_PROXIES`
+[first](#behind-a-reverse-proxy), or every client is judged by the proxy's
+address.
+
+Someone who's refused sees their own address on the page, and the admin finds
+it under **Admin → Activity** as "Address refused" (once an hour per address).
+If you lock yourself out, change the setting and restart the relay.

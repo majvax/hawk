@@ -14,7 +14,8 @@
 - [ ] Passwordless sign-in with a passkey
 - [x] Email ownership verification and security notices (when the relay has a mailer)
 - [x] Trusted-proxy address resolution (`HAWK_TRUSTED_PROXIES`)
-- [ ] IP allow/deny lists: relay-wide, per account, per machine
+- [x] Relay-wide IP allow/deny lists (`HAWK_DENY_NETWORKS`, `HAWK_DASHBOARD_ALLOW_NETWORKS`)
+- [ ] IP allow/deny lists per account and per machine
 - [x] Machine analytics (CPU/RAM/GPU/disk/network, processes) with charts, history kept on the machine, end-to-end encrypted
 - [x] Analytics alerts (CPU, memory, disk, temperature, offline; checked in the browser), sparklines, temperatures, ending processes
 - [x] `dev` role: a shell instead of a video stream, for low bandwidth (ConPTY as the logged-on user)
@@ -59,7 +60,7 @@ the top, and keeps the original plan.
 | | Feature | Status |
 |---|---|---|
 | 000 | [Multi-factor authentication](roadmap/000-multi-factor-authentication.md) | TOTP, passkeys and recovery codes built |
-| 001 | [Safe IP forwarding, allow lists and deny lists](roadmap/001-ip-forwarding-and-lists.md) | forwarded addresses built; lists not built |
+| 001 | [Safe IP forwarding, allow lists and deny lists](roadmap/001-ip-forwarding-and-lists.md) | forwarded addresses and relay-wide lists built; per account and per machine not built |
 | 002 | [Machine analytics](roadmap/002-machine-analytics.md) | built: history on the machine, not the relay |
 | 003 | [`dev` role: a shell, and nothing else](roadmap/003-dev-role.md) | built |
 | 004 | [Installer](roadmap/004-installer.md) | built, except the stamped download and code signing |

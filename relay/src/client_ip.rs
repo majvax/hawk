@@ -59,6 +59,16 @@ impl Network {
         Ok(Self { base, prefix })
     }
 
+    /// Comma separated, as the settings have them; empty when unset.
+    pub fn parse_list(text: Option<&str>) -> Result<Vec<Self>, String> {
+        text.unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(Self::parse)
+            .collect()
+    }
+
     /// `address` has to be canonical (IPv4, not IPv4-mapped IPv6).
     pub fn contains(&self, address: IpAddr) -> bool {
         address.is_ipv4() == self.base.is_ipv4() && mask(address, self.prefix) == self.base
@@ -84,19 +94,10 @@ pub struct TrustedProxies {
 
 impl TrustedProxies {
     pub fn parse(proxies: Option<&str>, hops: Option<&str>) -> Result<Self, String> {
-        let networks = proxies
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|entry| !entry.is_empty())
-            .map(|entry| match Network::parse(entry) {
-                Ok(network) if network.prefix == 0 => {
-                    Err(format!("{entry:?} would let anyone choose their own address: name the proxy's"))
-                }
-                parsed => parsed,
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| format!("HAWK_TRUSTED_PROXIES: {error}"))?;
+        let networks = Network::parse_list(proxies).map_err(|error| format!("HAWK_TRUSTED_PROXIES: {error}"))?;
+        if networks.iter().any(|network| network.prefix == 0) {
+            return Err("HAWK_TRUSTED_PROXIES: a /0 network would let anyone choose their own address: name the proxy's".into());
+        }
         let hops = match hops.map(str::trim).filter(|hops| !hops.is_empty()) {
             None => 1,
             Some(_) if networks.is_empty() => {
@@ -133,11 +134,12 @@ impl TrustedProxies {
     /// inner one directly would otherwise have an entry they wrote believed.
     ///
     /// When the header runs out or makes no sense, the answer is the last
-    /// address reached: a proxy's, so never one the client picked.
-    fn client(&self, peer: IpAddr, headers: &HeaderMap) -> IpAddr {
+    /// address reached: a proxy's, so never one the client picked. The second
+    /// half is false then: it isn't who's really asking.
+    fn client(&self, peer: IpAddr, headers: &HeaderMap) -> (IpAddr, bool) {
         let mut address = peer.to_canonical();
         if !self.trusts(address) {
-            return address;
+            return (address, true);
         }
         // Several header lines mean the same as one, joined in order.
         let mut entries = headers
@@ -149,10 +151,10 @@ impl TrustedProxies {
             if !self.trusts(address) {
                 break;
             }
-            let Some(next) = entries.next().and_then(parse_entry) else { break };
+            let Some(next) = entries.next().and_then(parse_entry) else { return (address, false) };
             address = next;
         }
-        address
+        (address, true)
     }
 }
 
@@ -170,12 +172,20 @@ fn parse_entry(entry: &str) -> Option<IpAddr> {
 /// Whether the missing header has been reported: once is enough.
 static WARNED: AtomicBool = AtomicBool::new(false);
 
+/// On a request whose client a trusted proxy didn't name: the address in
+/// `ConnectInfo` is a proxy's (see crate::access, which won't judge by it).
+#[derive(Debug, Clone, Copy)]
+pub struct Unresolved;
+
 /// Middleware: replaces the connection's address with the client's. The port
 /// is kept only when they're the same; a forwarded address has none, so 0.
 pub async fn resolve(State(proxies): State<Arc<TrustedProxies>>, mut request: Request, next: Next) -> Response {
     if let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>().copied() {
         let peer_ip = peer.ip().to_canonical();
-        let client = proxies.client(peer_ip, request.headers());
+        let (client, known) = proxies.client(peer_ip, request.headers());
+        if !known {
+            request.extensions_mut().insert(Unresolved);
+        }
         // Health checks come from the proxy itself, on nobody's behalf.
         let health = matches!(request.uri().path(), "/healthz" | "/readyz");
         if !health
@@ -206,7 +216,7 @@ mod tests {
         for line in lines {
             headers.append(FORWARDED_FOR, HeaderValue::from_bytes(line.as_bytes()).unwrap());
         }
-        TrustedProxies::parse(Some(proxies), Some(hops)).unwrap().client(ip(peer), &headers).to_string()
+        TrustedProxies::parse(Some(proxies), Some(hops)).unwrap().client(ip(peer), &headers).0.to_string()
     }
 
     #[test]
@@ -259,7 +269,7 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(FORWARDED_FOR, HeaderValue::from_static("198.51.100.1"));
         let nobody = TrustedProxies::parse(None, None).unwrap();
-        assert_eq!(nobody.client(ip("127.0.0.1"), &headers), ip("127.0.0.1"));
+        assert_eq!(nobody.client(ip("127.0.0.1"), &headers), (ip("127.0.0.1"), true));
     }
 
     #[test]
@@ -291,6 +301,16 @@ mod tests {
         }
         // Fewer entries than hops: as far as it goes.
         assert_eq!(client("10.0.0.0/8", "2", "10.0.0.1", &["10.0.0.2"]), "10.0.0.2");
+
+        let known = |hops: &str, line: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(FORWARDED_FOR, HeaderValue::from_static(line));
+            TrustedProxies::parse(Some("10.0.0.0/8"), Some(hops)).unwrap().client(ip("10.0.0.1"), &headers).1
+        };
+        assert!(known("1", "10.0.0.2"));
+        assert!(known("2", "203.0.113.9"));
+        assert!(!known("2", "10.0.0.2"));
+        assert!(!known("1", "unknown"));
     }
 
     #[test]
