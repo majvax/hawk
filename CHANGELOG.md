@@ -34,6 +34,14 @@ Each release's section becomes its release notes (see
   config, its owner can also open shells as SYSTEM, even with nobody signed
   in. That's off by default, never available to shares, and can only be
   turned on at the PC. Needs this version on the machine.
+- **Shells keep running when you leave.** A dropped connection or a closed tab
+  no longer ends a shell and what's running in it. Open the Terminal again,
+  from any device on the same account, and it's back with its recent output;
+  one open elsewhere moves with **Continue here**. They're kept for 8 hours;
+  set `shell.keep_minutes` in the machine's config to change that, or to 0
+  for the old behaviour. **Close** still ends one at once. An account can now
+  have 4 shells and a machine 8, instead of 2 and 4. The machine and the
+  dashboard both need this version.
 - **Very large screens work.** A picture larger than hardware H.264 encoders
   take (4096 pixels a side, 4096 × 2160 in all) is scaled down to fit.
 - **Hovering over a machine's screen no longer moves its pointer.** Control

@@ -183,6 +183,8 @@ describe("shell sessions", () => {
     manager.handle(SHELL_OP.attached, { id: "tab", cols: 80, rows: 24, length: 0 }, none);
     manager.handle(SHELL_OP.detached, { id: "tab" }, none);
     expect(manager.snapshot()[0]?.state).toBe("elsewhere");
+    answer(manager, both); // closed there meanwhile
+    expect(manager.snapshot()[0]?.state).toBe("exited");
   });
 
   test("leaving doesn't end them; closing does", () => {
