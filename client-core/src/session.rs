@@ -59,6 +59,7 @@ pub enum Request {
     ConfigGet,
     ConfigSet,
     Quality,
+    Display,
     Sas,
     EndProcess,
 }
@@ -80,6 +81,7 @@ impl Request {
             Self::ConfigGet => "config_get",
             Self::ConfigSet => "config_set",
             Self::Quality => "quality",
+            Self::Display => "display",
             Self::Sas => "sas",
             Self::EndProcess => "end_process",
         }
@@ -100,6 +102,7 @@ impl Request {
             Self::ConfigGet => b"hawk-config-get-v1",
             Self::ConfigSet => b"hawk-config-set-v1",
             Self::Quality => b"hawk-quality-v1",
+            Self::Display => b"hawk-display-v1",
             Self::Sas => b"hawk-sas-v1",
             Self::EndProcess => b"hawk-end-process-v1",
         }

@@ -22,7 +22,7 @@ use crate::db::{MachineRow, Role, Signed};
 use crate::metrics::{self, METRICS};
 use crate::protocol::{
     AUDIO_DEVICES_PROTOCOL, CONFIG_PROTOCOL, DashboardEvent, DeviceCommand, END_PROCESS_PROTOCOL, IMAGE_CLIPBOARD_PROTOCOL, MachineView,
-    PING_PROTOCOL, POWER_PROTOCOL, QUALITY_PROTOCOL, SAS_PROTOCOL, SignedView, TEXT_INPUT_PROTOCOL, is_audio, is_keyframe, timestamp_us,
+    DISPLAYS_PROTOCOL, Display, PING_PROTOCOL, POWER_PROTOCOL, QUALITY_PROTOCOL, SAS_PROTOCOL, SignedView, TEXT_INPUT_PROTOCOL, is_audio, is_keyframe, timestamp_us,
 };
 use crate::quality::{Meter, Preset, RateController, TICK_US};
 
@@ -147,6 +147,13 @@ pub struct StreamQuality {
     pub fps: u32,
 }
 
+/// The displays a machine shares, and the one its stream shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamDisplays {
+    pub displays: Vec<Display>,
+    pub current: String,
+}
+
 /// The machine's stream, while it captures: what it's encoded at, and on
 /// Auto, the controller steering its bitrate and what it measures.
 /// Everyone watching shares the one stream, so the slowest viewer's queue
@@ -154,6 +161,7 @@ pub struct StreamQuality {
 #[derive(Default)]
 struct Stream {
     quality: Option<StreamQuality>,
+    displays: Option<StreamDisplays>,
     controller: Option<RateController>,
     meter: Meter,
     next_tick_us: Option<i64>,
@@ -166,6 +174,14 @@ impl Stream {
             preset: quality.preset,
             bitrate: quality.bitrate,
             fps: quality.fps,
+        })
+    }
+
+    fn displays_event(&self, device_id: &str) -> Option<DashboardEvent> {
+        self.displays.clone().map(|StreamDisplays { displays, current }| DashboardEvent::Displays {
+            device_id: device_id.to_owned(),
+            displays,
+            current,
         })
     }
 }
@@ -263,6 +279,7 @@ impl Inner {
             audio_devices: device.is_some_and(|device| device.protocol >= AUDIO_DEVICES_PROTOCOL),
             ping: device.is_some_and(|device| device.protocol >= PING_PROTOCOL),
             config: row.role.can_control() && device.is_some_and(|device| device.protocol >= CONFIG_PROTOCOL),
+            displays: row.role.can_control() && device.is_some_and(|device| device.protocol >= DISPLAYS_PROTOCOL),
             quality: row.role.can_control() && device.is_some_and(|device| device.protocol >= QUALITY_PROTOCOL),
             sas: row.role.can_control() && device.is_some_and(|device| device.protocol >= SAS_PROTOCOL),
             text: row.role.can_control() && device.is_some_and(|device| device.protocol >= TEXT_INPUT_PROTOCOL),
@@ -547,6 +564,28 @@ impl Registry {
         id
     }
 
+    /// The machine says which displays it shares and which one its stream
+    /// shows now. Everyone watching is told.
+    pub fn set_displays(&self, machine_id: &str, connection: u64, displays: StreamDisplays) {
+        let mut inner = self.lock();
+        let Some(device) = inner
+            .devices
+            .get_mut(machine_id)
+            .filter(|device| device.connection == connection && device.protocol >= DISPLAYS_PROTOCOL)
+        else {
+            return;
+        };
+        device.stream.displays = Some(displays);
+        let Some(event) = device.stream.displays_event(machine_id) else { return };
+        let watchers: Vec<DashboardId> =
+            device.viewers.iter().filter(|(_, viewer)| viewer.video).map(|(id, _)| *id).collect();
+        for id in watchers {
+            if let Some(dashboard) = inner.dashboards.get(&id) {
+                dashboard.handle.send(event.clone());
+            }
+        }
+    }
+
     /// Drops a dashboard and detaches it from everything it was watching.
     pub fn remove_dashboard(&self, id: DashboardId) {
         self.lock().remove_dashboard(id);
@@ -637,11 +676,15 @@ impl Registry {
             grant,
         });
         let quality = if video { device.stream.event(machine_id) } else { None };
+        let displays = if video { device.stream.displays_event(machine_id) } else { None };
         if let Some(dashboard) = inner.dashboards.get(&dashboard_id) {
             dashboard.handle.send(DashboardEvent::Elevation { device_id: machine_id.to_owned(), elevated });
             // A stream already running: what it's encoded at, for the stats.
             if let Some(quality) = quality {
                 dashboard.handle.send(quality);
+            }
+            if let Some(displays) = displays {
+                dashboard.handle.send(displays);
             }
         }
         if let Some(event) = took_control {
@@ -1029,6 +1072,25 @@ impl Registry {
             DeviceCommand::ConfigSet { viewer: dashboard_id, sealed },
             Some(Use::ConfigChange),
         )
+    }
+
+    /// Passes a sealed choice of display on to the machine if this dashboard
+    /// may control it and is watching it. No fresh factor, as with quality:
+    /// it changes only what's shown, for everyone watching, among displays
+    /// the machine shares with all of them. The machine checks again.
+    pub fn display(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
+        let inner = self.lock();
+        let may = inner
+            .dashboards
+            .get(&dashboard_id)
+            .and_then(|dashboard| dashboard.access.get(machine_id))
+            .is_some_and(|row| row.role.can_control());
+        let Some(device) = inner.devices.get(machine_id) else { return false };
+        if !may || !device.viewers.contains_key(&dashboard_id) || device.protocol < DISPLAYS_PROTOCOL {
+            return false;
+        }
+        device.send(DeviceCommand::Display { viewer: dashboard_id, sealed });
+        true
     }
 
     /// Passes a sealed quality preset on to the machine if this dashboard
@@ -2343,6 +2405,50 @@ mod tests {
         let late = registry.add_dashboard(handle, vec![row(Role::View)]);
         assert!(registry.start_view(late, MACHINE, join()));
         assert_eq!(next_quality(&mut late_events), Some((Preset::High, 8_000_000)));
+    }
+
+    /// Everyone watching hears which displays there are and which one is
+    /// shown, a late viewer on joining; only control chooses, and only on a
+    /// machine new enough.
+    #[test]
+    fn displays_reach_every_viewer_and_control_chooses() {
+        fn next_current(events: &mut mpsc::UnboundedReceiver<Outbound>) -> Option<String> {
+            while let Ok(outbound) = events.try_recv() {
+                if let Outbound::Event(event) = outbound
+                    && let DashboardEvent::Displays { current, .. } = *event
+                {
+                    return Some(current);
+                }
+            }
+            None
+        }
+        let shown = |current: &str| StreamDisplays { displays: Vec::new(), current: current.to_owned() };
+
+        let registry = Registry::default();
+        let (viewer, mut events) = handle(2);
+        let viewer = registry.add_dashboard(viewer, vec![row(Role::View)]);
+        let (outbound, mut device_rx) = mpsc::unbounded_channel();
+        let info = DeviceInfo { version: None, protocol: DISPLAYS_PROTOCOL };
+        let connection = registry.add_device(MACHINE, 1, info, outbound);
+        assert!(registry.start_view(viewer, MACHINE, join()));
+        registry.set_displays(MACHINE, connection, shown("DISPLAY1"));
+        assert_eq!(next_current(&mut events).as_deref(), Some("DISPLAY1"));
+        registry.set_displays(MACHINE, connection + 100, shown("DISPLAY2"));
+        assert_eq!(next_current(&mut events), None);
+        assert!(!registry.display(viewer, MACHINE, "sealed".to_owned()));
+
+        let (control, mut events) = handle(3);
+        let control = registry.add_dashboard(control, vec![row(Role::Control)]);
+        assert!(!registry.display(control, MACHINE, "sealed".to_owned()), "not watching");
+        assert!(registry.start_view(control, MACHINE, join()));
+        assert_eq!(next_current(&mut events).as_deref(), Some("DISPLAY1"));
+        while next(&mut device_rx).is_some() {}
+        assert!(registry.display(control, MACHINE, "sealed".to_owned()));
+        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::Display { viewer, .. }) if viewer == control));
+
+        let (registry, dashboard, _connection, mut device_rx, _events) = watching_quality(Role::Owner);
+        assert!(!registry.display(dashboard, MACHINE, "sealed".to_owned()));
+        assert!(next(&mut device_rx).is_none());
     }
 
     /// On Auto, a viewer that can't keep up has the relay lower the

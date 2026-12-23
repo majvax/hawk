@@ -3,7 +3,7 @@
 
 // Bumped with relay/src/protocol.rs PROTOCOL_VERSION when a message changes
 // in a way the other side can't follow.
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 12;
 
 // What a user may do with a machine. Not a ladder: dev gets a shell and
 // files, but neither the screen nor input.
@@ -99,6 +99,9 @@ export interface Machine {
   // While online: the machine takes a quality preset from this user's role
   // (control or owner).
   quality?: boolean;
+  // While online: the machine lists its displays, and this user's role
+  // (control or owner) may choose one.
+  displays?: boolean;
   // While online: the machine presses Ctrl+Alt+Del for this user's role
   // (control or owner).
   sas?: boolean;
@@ -166,6 +169,9 @@ export type DashboardEvent =
   // What the stream is encoded at: on starting to watch, and on every
   // change (a preset chosen, Auto's next step). See quality.ts.
   | { type: "quality"; deviceId: string; preset: string; bitrate: number; fps: number }
+  // The machine's displays and the one the stream shows: on joining, and on
+  // every change. See displays.ts.
+  | { type: "displays"; deviceId: string; displays: unknown; current: unknown }
   // Whether the machine pressed this viewer's Ctrl+Alt+Del, sealed for it
   // (ViewSession.openSas).
   | { type: "sas"; deviceId: string; sealed: string }
@@ -180,10 +186,12 @@ export type MouseButton = "left" | "right" | "middle";
 // other's resolution. Keys are named by `KeyboardEvent.code` — the physical
 // key, which the machine then reads through its own keyboard layout.
 export type InputEvent =
-  | { kind: "mouse_move"; x: number; y: number }
-  | { kind: "mouse_button"; button: MouseButton; down: boolean }
+  // Pointer events carry the `display` they were aimed at (useDashboard adds
+  // it): the machine drops one meant for a display it no longer shows.
+  | { kind: "mouse_move"; x: number; y: number; display?: string }
+  | { kind: "mouse_button"; button: MouseButton; down: boolean; display?: string }
   // In WHEEL_DELTA units (120 per notch); positive is up / right.
-  | { kind: "wheel"; dx: number; dy: number }
+  | { kind: "wheel"; dx: number; dy: number; display?: string }
   | { kind: "key"; code: string; down: boolean }
   // Characters to type as themselves, whatever the machine's layout: at
   // most MAX_TEXT_UNITS UTF-16 units, no controls (Enter and Tab are keys).
@@ -247,6 +255,9 @@ export type DashboardCommand =
   // Picks the stream's quality preset (ViewSession.sealQuality); control and
   // owner, no fresh factor needed. Everyone watching shares the stream.
   | { type: "quality"; deviceId: string; sealed: string }
+  // Picks the display the stream shows (ViewSession.sealDisplay), for
+  // everyone watching; control and the owner.
+  | { type: "display"; deviceId: string; sealed: string }
   // Presses Ctrl+Alt+Del on the machine (ViewSession.sealSas); control and
   // owner, elevated, as input is.
   | { type: "sas"; deviceId: string; sealed: string }

@@ -37,6 +37,7 @@ import { AlertBadge, AlertToasts, AlertsDialog } from "./Alerts.js";
 import { AnalyticsPanel, type ProcessEnding, ProcessesPanel, Sparkline } from "./AnalyticsPanel.js";
 import { ANSWER_TIMEOUT_MS, ConfigPanel } from "./ConfigPanel.js";
 import { FilesPanel } from "./FilesPanel.js";
+import { type Displays, displayLabel, placeDisplays } from "../displays.js";
 import { QUALITY_PRESETS, describeQuality } from "../quality.js";
 import { KeyStorage, MachineSettings, SharingPanel } from "./MachineAccess.js";
 
@@ -819,6 +820,8 @@ function Viewer({
     setStatsVisible,
     streamQuality,
     setQuality,
+    displays,
+    selectDisplay,
     sendSas,
     sasResult,
     clearSasResult,
@@ -879,6 +882,10 @@ function Viewer({
   // everyone watching, on a machine new enough to take one. No fresh
   // factor: it only changes how the picture is encoded.
   const canChooseQuality = secured && viewing.quality === true && roleCanControl(security.role);
+  // Which screen everyone watching sees: control picks, when there's more
+  // than one to pick from.
+  const canChooseDisplay =
+    secured && viewing.displays === true && roleCanControl(security.role) && (displays?.displays.length ?? 0) > 1;
   // Ctrl+Alt+Del: control, elevated, as with input (it's a key press), on a
   // machine new enough to press it. The machine checks the role again.
   const canSas = secured && viewing.sas === true && roleCanControl(security.role) && elevated;
@@ -1341,6 +1348,18 @@ function Viewer({
               >
                 {sync ? "✓ " : ""}Sync to sound
               </button>
+            )}
+            {canChooseDisplay && displays !== null && (
+              <>
+                <div className="stage-menu-label">Display, for everyone watching</div>
+                <DisplayPicker
+                  displays={displays}
+                  onPick={(id) => {
+                    setMoreMenu(false);
+                    if (id !== displays.current) selectDisplay(id);
+                  }}
+                />
+              </>
             )}
             {canChooseQuality && (
               <>
@@ -1980,6 +1999,29 @@ function orNa(value: number | null, format: (value: number) => string): string {
 // The stream's numbers over the picture, top left. It takes no clicks, so
 // input goes on to the screen under it.
 // `pings`: the machine answers pings; an older one has no round trip.
+// The machine's screens, to scale and where they sit, to pick one from.
+function DisplayPicker({ displays, onPick }: { displays: Displays; onPick: (id: string) => void }): JSX.Element {
+  const { aspect, placed } = placeDisplays(displays.displays);
+  return (
+    <div className="display-picker" style={{ aspectRatio: aspect, width: `min(calc(100% - 24px), ${Math.round(140 * aspect)}px)` }}>
+      {placed.map(({ display, left, top, width, height }) => (
+        <button
+          key={display.id}
+          type="button"
+          role="menuitemradio"
+          aria-checked={display.id === displays.current}
+          aria-label={displayLabel(display.id)}
+          title={`${displayLabel(display.id)}, ${display.width}×${display.height}${display.primary ? ", primary" : ""}`}
+          style={{ left: `${left}%`, top: `${top}%`, width: `${width}%`, height: `${height}%` }}
+          onClick={() => onPick(display.id)}
+        >
+          {displayLabel(display.id).replace("Display ", "")}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 // `quality`: what the machine says it encodes at; an older one doesn't.
 function StatsOverlay({
   stats,
