@@ -109,7 +109,8 @@ it. It's remembered in this browser.
 
 When the machine has more than one screen, the menu above the picture draws
 them to scale, where they sit on its desktop. With control or as the owner,
-click one to see it. The picture changes without reconnecting.
+click one to see it, or **All displays** to see them in one picture. The
+picture changes without reconnecting.
 
 - Everyone watching shares one picture, so the choice is for all of them,
   and lasts until the stream stops. It starts on the primary display.
@@ -121,8 +122,12 @@ click one to see it. The picture changes without reconnecting.
 - The owner can keep the others private with `displays.shareable` in the
   machine's [config](/docs/machine-config#displays).
 
-A rotated screen is shown upright, as its owner sees it. Seeing all the
-screens in one picture isn't possible yet.
+A rotated screen is shown upright, as its owner sees it.
+
+**All displays** shows the machine's whole desktop, with black where there's
+no screen. It shares one stream's bitrate, so text is softer than on one
+screen. A desktop larger than 4096 pixels either way, or than 4096 × 2160 in
+all, is scaled down to fit; so is a single screen that large.
 
 ## Quality
 

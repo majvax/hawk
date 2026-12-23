@@ -179,7 +179,7 @@ default: nothing leaves the machine unless someone allowed asks for it.
 
 - `all`, the default: every screen of the machine.
 - `primary`: only the one Windows calls the main display. The others are
-  never captured, and nobody is told they exist, the owner included. A
+  never captured, not even in **All displays**, and nobody is told they exist, the owner included. A
   window moved onto the main display is seen, wherever it was before.
 
 A value it doesn't know is logged, and only the primary display is shared.

@@ -22,11 +22,14 @@ Each release's section becomes its release notes (see
   else, sessions included. The admin can clear a locked-out user's, and
   `hawk-relay clear-networks <email>` clears them from the terminal.
 - **Choose which screen you see.** On a machine with several, the menu above
-  the picture draws them to scale: click one and the picture switches, for
-  everyone watching, without reconnecting. The pointer lands on the screen
+  the picture draws them to scale: click one, or **All displays** for the
+  whole desktop, and the picture switches, for everyone watching, without
+  reconnecting. The pointer lands on the screen
   shown, and plugging in, moving or resizing a screen is followed live. To
   keep the others private, set `displays.shareable = "primary"` in the
   machine's config. The relay and the machine both need this version.
+- **Very large screens work.** A picture larger than hardware H.264 encoders
+  take (4096 pixels a side, 4096 × 2160 in all) is scaled down to fit.
 - **Rotated screens work.** A screen turned to portrait gave a black
   picture, and one turned upside down an upside-down picture. Both are now
   shown upright, and the pointer lands where you click.
