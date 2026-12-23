@@ -1526,6 +1526,11 @@ select {
   max-height: 60vh;
 }
 
+.stage-menu .shell-menu-note {
+  max-width: 260px;
+  padding-bottom: 8px;
+}
+
 .stage-menu .shell-menu-warning {
   color: var(--warn);
 }
