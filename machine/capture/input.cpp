@@ -432,9 +432,8 @@ private:
     // and games watch for, and SetCursorPos then puts the cursor exactly on
     // the pixel the viewer pointed at.
     //
-    // This assumes the captured monitor isn't rotated; on a rotated display
-    // the duplicated frames are rotated too, which the encoder would have to
-    // deal with first.
+    // A rotated monitor needs nothing more: the bounds are the desktop's, and
+    // the encoder turns the frames upright (EncoderConfig::quarter_turns).
     void move(double x, double y) const {
         const DesktopBounds bounds = bounds_.get();
         const auto          width = std::max(1, bounds.right - bounds.left);

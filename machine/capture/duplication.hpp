@@ -33,8 +33,8 @@ struct CaptureError {
 [[nodiscard]] std::string      to_string(const CaptureError& error);
 
 // The captured monitor's rectangle on the virtual desktop, in pixels, as
-// DXGI reports it (DXGI_OUTPUT_DESC::DesktopCoordinates). Frames cover
-// exactly this rectangle, so it's what turns a position within a frame back
+// DXGI reports it (DXGI_OUTPUT_DESC::DesktopCoordinates). Upright frames
+// cover exactly this rectangle, so it's what turns a position within a frame back
 // into a position on the desktop — see capture/input.cpp.
 struct DesktopBounds {
     std::int32_t left = 0;
@@ -51,9 +51,14 @@ struct DesktopBounds {
 // H264Encoder). Borrows the DesktopDuplicator's copy texture: valid only
 // until the next capture_frame() call or the duplicator's destruction,
 // whichever is first.
+//
+// On a rotated display the texture is the way the panel scans out, not the
+// way the desktop is laid out: turned `quarter_turns` clockwise it's
+// upright, and `width` by `height`.
 struct Frame {
     std::uint32_t    width = 0;
     std::uint32_t    height = 0;
+    std::uint32_t    quarter_turns = 0;  // 0..=3
     ID3D11Texture2D* texture = nullptr;  // owned by the DesktopDuplicator, not this Frame
 };
 

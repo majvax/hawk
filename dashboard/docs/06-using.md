@@ -121,8 +121,8 @@ click one to see it. The picture changes without reconnecting.
 - The owner can keep the others private with `displays.shareable` in the
   machine's [config](/docs/machine-config#displays).
 
-Seeing all the screens in one picture isn't possible yet, and a rotated
-screen's picture arrives on its side.
+A rotated screen is shown upright, as its owner sees it. Seeing all the
+screens in one picture isn't possible yet.
 
 ## Quality
 
