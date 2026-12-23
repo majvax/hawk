@@ -51,6 +51,9 @@ std::vector<Display> list_displays(bool primary_only) {
 }
 
 std::string pick_display(const std::vector<Display>& displays, std::string_view chosen) {
+    if (chosen == all_displays && displays.size() > 1) {
+        return std::string(all_displays);
+    }
     if (const auto found = std::ranges::find(displays, chosen, &Display::id); found != displays.end()) {
         return found->id;
     }

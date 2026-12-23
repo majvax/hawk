@@ -17,7 +17,9 @@
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -85,7 +87,8 @@ struct VideoProcessor {
 
 [[nodiscard]] std::expected<VideoProcessor, EncoderError> create_video_processor(ID3D11Device*        device,
                                                                                   const EncoderConfig& config) {
-    VideoProcessor video;
+    VideoProcessor   video;
+    const StreamSize stream = stream_size(config.width, config.height);
 
     HRESULT hresult = device->QueryInterface(__uuidof(ID3D11VideoDevice), &video.device);
     if (FAILED(hresult)) {
@@ -108,8 +111,8 @@ struct VideoProcessor {
         .InputWidth = sideways ? config.height : config.width,
         .InputHeight = sideways ? config.width : config.height,
         .OutputFrameRate = {.Numerator = config.fps, .Denominator = 1},
-        .OutputWidth = config.width,
-        .OutputHeight = config.height,
+        .OutputWidth = stream.width,
+        .OutputHeight = stream.height,
         .Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL,
     };
     hresult = video.device->CreateVideoProcessorEnumerator(&content_desc, &video.enumerator);
@@ -157,8 +160,8 @@ struct VideoProcessor {
     }
 
     const D3D11_TEXTURE2D_DESC nv12_desc{
-        .Width = config.width,
-        .Height = config.height,
+        .Width = stream.width,
+        .Height = stream.height,
         .MipLevels = 1,
         .ArraySize = 1,
         .Format = DXGI_FORMAT_NV12,
@@ -242,6 +245,7 @@ struct VideoProcessor {
 
 [[nodiscard]] std::expected<void, EncoderError> configure_output_type(IMFTransform&        transform,
                                                                        const EncoderConfig& config) {
+    const StreamSize     size = stream_size(config.width, config.height);
     ComPtr<IMFMediaType> out_type;
     HRESULT              hresult = MFCreateMediaType(&out_type);
     if (SUCCEEDED(hresult)) {
@@ -257,7 +261,7 @@ struct VideoProcessor {
         hresult = out_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
     }
     if (SUCCEEDED(hresult)) {
-        hresult = MFSetAttributeSize(out_type.Get(), MF_MT_FRAME_SIZE, config.width, config.height);
+        hresult = MFSetAttributeSize(out_type.Get(), MF_MT_FRAME_SIZE, size.width, size.height);
     }
     if (SUCCEEDED(hresult)) {
         hresult = MFSetAttributeRatio(out_type.Get(), MF_MT_FRAME_RATE, config.fps, 1);
@@ -279,6 +283,7 @@ struct VideoProcessor {
 
 [[nodiscard]] std::expected<void, EncoderError> configure_input_type(IMFTransform&        transform,
                                                                       const EncoderConfig& config) {
+    const StreamSize     size = stream_size(config.width, config.height);
     ComPtr<IMFMediaType> in_type;
     HRESULT              hresult = MFCreateMediaType(&in_type);
     if (SUCCEEDED(hresult)) {
@@ -291,7 +296,7 @@ struct VideoProcessor {
         hresult = in_type->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive);
     }
     if (SUCCEEDED(hresult)) {
-        hresult = MFSetAttributeSize(in_type.Get(), MF_MT_FRAME_SIZE, config.width, config.height);
+        hresult = MFSetAttributeSize(in_type.Get(), MF_MT_FRAME_SIZE, size.width, size.height);
     }
     if (SUCCEEDED(hresult)) {
         hresult = MFSetAttributeRatio(in_type.Get(), MF_MT_FRAME_RATE, config.fps, 1);
@@ -350,6 +355,16 @@ void log_rate_control(ICodecAPI& codec_api) {
 }
 
 }  // namespace
+
+StreamSize stream_size(std::uint32_t width, std::uint32_t height) {
+    constexpr double max_side = 4096.0;
+    constexpr double max_pixels = 4096.0 * 2160.0;  // 2,073,600 macroblocks a second
+    const double     w = width;
+    const double     h = height;
+    const double     scale = std::min({1.0, max_side / w, max_side / h, std::sqrt(max_pixels / (w * h))});
+    const auto       even = [scale](double side) { return static_cast<std::uint32_t>(side * scale / 2.0) * 2; };
+    return {.width = std::max(even(w), 2U), .height = std::max(even(h), 2U)};
+}
 
 std::string_view to_string(EncoderError::Code code) noexcept {
     switch (code) {

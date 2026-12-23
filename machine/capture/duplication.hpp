@@ -81,7 +81,9 @@ public:
     // Binds to a display by id (see capture/displays.hpp), on whichever
     // adapter drives it. For another display, or another mode of the same
     // one, start over with a new duplicator: the device goes with it.
-    [[nodiscard]] std::expected<void, CaptureError> open(std::string_view display);
+    // `shared`, another duplicator's device, is used instead of a new one if
+    // the same adapter drives both.
+    [[nodiscard]] std::expected<void, CaptureError> open(std::string_view display, ID3D11Device* shared = nullptr);
 
     // Blocks up to `timeout_ms` for the next frame. A timeout (no screen
     // changes in that window) is reported as CaptureError::Code::timeout;
