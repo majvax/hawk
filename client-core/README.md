@@ -12,7 +12,8 @@ and Opus packets. Decoding and drawing them is the app's job.
 | `src/account.rs` | What a password turns into, and the identity key |
 | `src/trust.rs` | Whether a machine's key is the one its owner vouched for |
 | `src/session.rs` | One encrypted view: the key exchange, frames, sealed messages |
-| `src/socket.rs`, `src/view.rs` | The live connection, and what to do with its events |
+| `src/client.rs` | The connection and its view, kept up across dropped links: what an app talks to |
+| `src/socket.rs`, `src/view.rs` | One connection, and what to do with its events |
 | `src/tls.rs` | Public certificates, or a pinned key |
 
 How the encryption works is in [docs/003-encryption.md](../docs/003-encryption.md).
@@ -20,12 +21,14 @@ How the encryption works is in [docs/003-encryption.md](../docs/003-encryption.m
 What an app using it has to do itself:
 
 - keep the session token and the identity key in the OS keychain;
-- keep each owner's key the first time it's seen
-  (`TrustedMachine::first_seen_owner`), and pass it back from then on;
+- keep each owner's key the first time it's seen (`News::OwnerSeen`), and
+  pass it back from then on (`Settings::owners`);
+- take the news as it comes, and show an open view as stale while it's
+  `Reconnecting`: what's typed then is dropped, never sent late;
 - warn before using a relay over `http://` (`RelayAddress::is_encrypted`).
 
-Not there yet: creating accounts' second factors, passkeys, enrolling and
-sharing machines, and reconnecting. Accounts from before end-to-end
+Not there yet: creating accounts' second factors, passkeys, and enrolling and
+sharing machines. Accounts from before end-to-end
 encryption have to sign in with the web dashboard once first.
 
 ## Try it
@@ -47,7 +50,7 @@ prints when it starts.
 cargo test -p hawk-client
 ```
 
-One test goes through a real relay, with a stand-in for the machine:
+Two tests go through a real relay, with a stand-in for the machine:
 
 ```sh
 cargo build -p hawk-relay
