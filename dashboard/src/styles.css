@@ -1519,13 +1519,14 @@ select {
   padding: 0 7px;
 }
 
-/* Over the terminal, whatever its height. */
-.shell-menu {
+/* Over the terminal, whatever its height. Specific enough to undo the
+   stage menu's own limits. */
+.stage-menu.shell-menu {
   max-width: 80vw;
   max-height: 60vh;
 }
 
-.shell-menu-warning {
+.stage-menu .shell-menu-warning {
   color: var(--warn);
 }
 
