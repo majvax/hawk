@@ -1,6 +1,6 @@
 # Session audit log
 
-*Status: events built; recordings open.*
+*Status: events and sign-in alerts built; recordings open.*
 
 **Built:** the relay records events (sign-ins and failures, views with
 their length and traffic, the first shell/file/picture use per view, power,
@@ -9,8 +9,9 @@ the account and the client address, in `audit_events`, kept
 `HAWK_AUDIT_RETENTION_DAYS` (90 by default). Owners see their machines'
 Activity, everyone their own account's, the admin everything. Because of
 end-to-end encryption the relay sees a shell or file *channel* in use, not
-individual shells or transfers, so those are one row per view. Still open:
-recordings and alerting, below.
+individual shells or transfers, so those are one row per view. A sign-in
+from a new address or browser alerts the account, in the dashboard and by
+email. Still open: recordings, below.
 
 One page per machine answering "who did what on this, and when" — every
 view (start, stop, duration), control grab and release, shell session,

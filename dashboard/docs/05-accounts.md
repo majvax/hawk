@@ -119,7 +119,8 @@ banner with **Send the link again**, usable once a minute.
 
 The relay also emails you when your sign-in settings change: a passkey or
 an authenticator added or removed, new recovery codes, a sign-in with a
-recovery code, a password change, or a reset by the admin. If you didn't
+recovery code, a password change, or a reset by the admin; and when
+someone signs in [from somewhere new](#sign-ins-from-somewhere-new). If you didn't
 make the change, change your password and check your sessions.
 
 ## Sessions
@@ -127,6 +128,31 @@ make the change, change your password and check your sessions.
 A sign-in lasts 30 days in that browser. **Settings → Sessions** lists
 every browser you're signed into, with the IP address each signed in from.
 You can end any one, or all but this one.
+
+### Sign-ins from somewhere new
+
+When someone signs in to your account from an address or a browser it
+hasn't been used with, every other dashboard you have open says so at the
+top, and the relay emails you if it has a mail server. Answer it:
+
+- **It was me**: that place is known from now on.
+- **Not me: sign out everywhere else**: ends every session but the one
+  you're in. Whoever it was has your password, so change it right away.
+
+Your first sign-in is only remembered. "New" is judged loosely, to keep
+this quiet: an address close to one you've used, or an update of the same
+browser, isn't new. A phone on mobile data can still set it off now and
+then.
+
+An alert stays for 30 days if nobody answers it, and the sign-in itself is
+marked in your activity. The new session never sees the alert about
+itself. To stop them, untick **Tell me about sign-ins from a new address or
+browser** under **Settings → Sessions**; with two-factor on, that asks for
+your passkey or a code.
+
+Behind a reverse proxy the relay has to be told which proxy to trust, or
+every sign-in looks like it comes from the same address: see
+[Running the relay](02-relay.md#behind-a-reverse-proxy).
 
 Signing in on a new browser asks for your password again. That's what
 unlocks your identity key in that browser.

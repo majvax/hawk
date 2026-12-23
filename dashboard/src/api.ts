@@ -219,6 +219,26 @@ export interface AccountNetworks {
 export const getNetworks = () => request<AccountNetworks>("GET", "/api/account/networks");
 export const setNetworks = (allow: string[], deny: string[]) =>
   request<AccountNetworks>("PUT", "/api/account/networks", { allow, deny });
+
+// Sign-ins from somewhere new that nobody answered yet, newest first. Never
+// one about the session asking.
+export interface SignInAlert {
+  id: number;
+  at: number; // unix seconds
+  ip: string;
+  userAgent: string | null;
+  newAddress: boolean;
+  newBrowser: boolean;
+}
+
+export const getSignInAlerts = () =>
+  request<{ enabled: boolean; alerts: SignInAlert[] }>("GET", "/api/account/sign-in-alerts");
+export const setSignInAlerts = (enabled: boolean) =>
+  request<void>("PUT", "/api/account/sign-in-alerts", { enabled });
+// `mine: false` ends every session but this one.
+export const answerSignInAlert = (id: number, mine: boolean) =>
+  request<void>("POST", `/api/account/sign-in-alerts/${id}`, { mine });
+
 export const revokeSession = (id: number) => request<void>("DELETE", `/api/sessions/${id}`);
 export const revokeOtherSessions = () => request<void>("POST", "/api/sessions/revoke-others");
 

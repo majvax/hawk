@@ -21,6 +21,11 @@ Each release's section becomes its release notes (see
   addresses your account can be used from, and it's refused from anywhere
   else, sessions included. The admin can clear a locked-out user's, and
   `hawk-relay clear-networks <email>` clears them from the terminal.
+- **Sign-ins from somewhere new.** When someone signs in to your account from
+  an address or browser it hasn't been used with, your other dashboards say
+  so, and the relay emails you if it has a mail server. Say it was you, or
+  sign out everywhere else in one click. Turn it off under Settings →
+  Sessions. Behind a reverse proxy, set `HAWK_TRUSTED_PROXIES` first.
 - **Choose which screen you see.** On a machine with several, the menu above
   the picture draws them to scale: click one, or **All displays** for the
   whole desktop, and the picture switches, for everyone watching, without
