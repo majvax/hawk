@@ -142,7 +142,8 @@ The relay keeps a log of who did what, and from which address:
 - **A machine's Activity tab**: for its owner, every view of it and what
   was done in it. Someone it's shared with sees only their own.
 - **Admin → Activity**: everything, for the admin, including failed
-  sign-ins for addresses that have no account.
+  sign-ins for addresses that have no account, and networks the relay's
+  [address lists](02-relay.md#limit-who-can-connect) kept out.
 
 What's recorded: sign-ins and failures, wrong second-factor codes and
 passkey answers, step-ups (and whether with a passkey, a code or a recovery

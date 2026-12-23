@@ -1,6 +1,9 @@
 # Safe IP forwarding, allow lists and deny lists
 
-*Status: part 1 built (see [Client addresses](../004-security.md#client-addresses)); the lists aren't.*
+*Status: part 1 and the relay-wide lists built (see
+[Client addresses](../004-security.md#client-addresses) and
+[Address lists](../004-security.md#address-lists)); the per-account and
+per-machine lists aren't. The relay-wide allow list doesn't cover machines.*
 
 Two problems that have to be solved in this order, because the second is
 worthless without the first.
