@@ -6,6 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::account_networks::AccountNetworks;
+use crate::client_ip::Network;
+
 /// Schema migrations, applied in order. `PRAGMA user_version` records how
 /// many have run. Append new ones; never edit a released one.
 const MIGRATIONS: &[&str] = &["
@@ -234,6 +237,11 @@ const MIGRATIONS: &[&str] = &["
     -- The account's WebAuthn user handle: random, so it says nothing about
     -- the account. Made with its first passkey.
     ALTER TABLE users ADD COLUMN webauthn_handle BLOB;
+", "
+    -- Where the account may be used from: comma-separated networks, NULL for
+    -- no limit (see account_networks.rs).
+    ALTER TABLE users ADD COLUMN allowed_networks TEXT;
+    ALTER TABLE users ADD COLUMN denied_networks TEXT;
 "];
 
 #[derive(Clone)]
@@ -347,6 +355,8 @@ pub struct UserRow {
     pub created_at: i64,
     pub mfa: bool,
     pub email_verified: bool,
+    /// Limits where it can be used from.
+    pub networks: bool,
 }
 
 pub struct InviteRow {
@@ -458,7 +468,8 @@ pub fn upgrade_account(
 pub fn list_users(conn: &Connection) -> rusqlite::Result<Vec<UserRow>> {
     let mut statement = conn.prepare(
         "SELECT u.id, u.email, u.is_admin, u.disabled, u.created_at,
-                EXISTS (SELECT 1 FROM mfa_factors f WHERE f.user_id = u.id), u.email_verified_at IS NOT NULL
+                EXISTS (SELECT 1 FROM mfa_factors f WHERE f.user_id = u.id), u.email_verified_at IS NOT NULL,
+                u.allowed_networks IS NOT NULL OR u.denied_networks IS NOT NULL
            FROM users u ORDER BY u.created_at, u.id",
     )?;
     statement
@@ -469,6 +480,7 @@ pub fn list_users(conn: &Connection) -> rusqlite::Result<Vec<UserRow>> {
                 created_at: row.get(4)?,
                 mfa: row.get(5)?,
                 email_verified: row.get(6)?,
+                networks: row.get(7)?,
             })
         })?
         .collect()
@@ -517,6 +529,7 @@ pub struct SessionInfo {
     pub user: User,
     pub step_up_at: Option<i64>,
     pub account: AccountFlags,
+    pub networks: AccountNetworks,
 }
 
 /// What every request needs to know about the account besides who it is.
@@ -550,7 +563,8 @@ fn account_flags_from(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result
 pub fn find_session(conn: &Connection, token_hash: &[u8], now: i64) -> rusqlite::Result<Option<SessionInfo>> {
     conn.query_row(
         &format!(
-            "SELECT s.id, u.id, u.email, u.is_admin, s.step_up_at, {ACCOUNT_FLAGS_SQL}
+            "SELECT s.id, u.id, u.email, u.is_admin, s.step_up_at, u.allowed_networks, u.denied_networks,
+                    {ACCOUNT_FLAGS_SQL}
                FROM sessions s JOIN users u ON u.id = s.user_id
               WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.disabled = 0"
         ),
@@ -560,11 +574,40 @@ pub fn find_session(conn: &Connection, token_hash: &[u8], now: i64) -> rusqlite:
                 id: row.get(0)?,
                 user: User { id: row.get(1)?, email: row.get(2)?, is_admin: row.get(3)? },
                 step_up_at: row.get(4)?,
-                account: account_flags_from(row, 5)?,
+                networks: networks_from(row, 5)?,
+                account: account_flags_from(row, 7)?,
             })
         },
     )
     .optional()
+}
+
+/// Lists that don't parse are an error, never an account without any.
+fn networks_from(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<AccountNetworks> {
+    let list = |column: usize| {
+        let text: Option<String> = row.get(column)?;
+        Network::parse_list(text.as_deref())
+            .map_err(|error| rusqlite::Error::FromSqlConversionFailure(column, rusqlite::types::Type::Text, error.into()))
+    };
+    Ok(AccountNetworks { allow: list(first)?, deny: list(first + 1)? })
+}
+
+pub fn account_networks(conn: &Connection, user_id: i64) -> rusqlite::Result<AccountNetworks> {
+    conn.query_row("SELECT allowed_networks, denied_networks FROM users WHERE id = ?1", [user_id], |row| {
+        networks_from(row, 0)
+    })
+}
+
+pub fn set_account_networks(conn: &Connection, user_id: i64, networks: &AccountNetworks) -> rusqlite::Result<()> {
+    let text = |networks: &[Network]| {
+        let entries: Vec<String> = networks.iter().map(Network::to_string).collect();
+        (!entries.is_empty()).then(|| entries.join(","))
+    };
+    conn.execute(
+        "UPDATE users SET allowed_networks = ?1, denied_networks = ?2 WHERE id = ?3",
+        params![text(&networks.allow), text(&networks.deny), user_id],
+    )?;
+    Ok(())
 }
 
 pub fn account_flags(conn: &Connection, user_id: i64) -> rusqlite::Result<AccountFlags> {

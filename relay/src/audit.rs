@@ -71,6 +71,8 @@ pub enum Kind {
     MfaPolicyChanged,
     /// Kept out by the address lists (see crate::access).
     AddressRefused,
+    /// Where the account may be used from.
+    NetworksChanged,
     // Machines and shares.
     MachineEnrolled,
     MachineRenamed,
@@ -93,7 +95,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -110,6 +112,7 @@ impl Kind {
         Self::InviteRevoked,
         Self::MfaPolicyChanged,
         Self::AddressRefused,
+        Self::NetworksChanged,
         Self::MachineEnrolled,
         Self::MachineRenamed,
         Self::MachineRemoved,
@@ -147,6 +150,7 @@ impl Kind {
             Self::InviteRevoked => "invite_revoked",
             Self::MfaPolicyChanged => "mfa_policy_changed",
             Self::AddressRefused => "address_refused",
+            Self::NetworksChanged => "networks_changed",
             Self::MachineEnrolled => "machine_enrolled",
             Self::MachineRenamed => "machine_renamed",
             Self::MachineRemoved => "machine_removed",
@@ -764,20 +768,21 @@ pub async fn admin_list(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use axum::http::Request;
     use tokio::sync::Notify;
 
     use super::*;
+    use crate::access::Address;
     use crate::auth::{AccountLimiter, AllowedOrigins, LoginLimiter};
     use crate::db::AccountFlags;
     use crate::mfa::LoginTickets;
     use crate::registry::Registry;
     use crate::totp::SecretKey;
 
-    fn test_state() -> (AppState, mpsc::Receiver<Event>) {
+    pub(crate) fn test_state() -> (AppState, mpsc::Receiver<Event>) {
         let (audit, events) = AuditLog::new(QUEUE_LEN);
         let audit = Arc::new(audit);
         let (view_ended, _) = mpsc::unbounded_channel();
@@ -796,6 +801,7 @@ mod tests {
             allowed_origins: Arc::new(AllowedOrigins::default()),
             audit,
             passkeys: Arc::new(crate::passkeys::Passkeys::new(None)),
+            account_refusals: Arc::default(),
         };
         (state, events)
     }
@@ -1145,7 +1151,7 @@ mod tests {
         let headers = axum::http::HeaderMap::new();
         let peer: SocketAddr = "198.51.100.1:5000".parse().unwrap();
         let jar = axum_extra::extract::cookie::CookieJar::new();
-        assert!(api::login_mfa(State(state.clone()), ConnectInfo(peer), headers, jar, Json(wrong)).await.is_err());
+        assert!(api::login_mfa(State(state.clone()), ConnectInfo(peer), Address(None), headers, jar, Json(wrong)).await.is_err());
 
         drain(&state, &mut events).await;
         let stored = everything_stored(&state.db).await;

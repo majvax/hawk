@@ -11,6 +11,8 @@ pub enum ApiError {
     BadRequest(String),
     Unauthorized,
     Forbidden,
+    /// The account's own lists don't allow the address: says which.
+    AddressRefused(String),
     NotFound,
     Conflict(String),
     TooManyRequests,
@@ -45,6 +47,7 @@ impl IntoResponse for ApiError {
             Self::BadRequest(message) => (StatusCode::BAD_REQUEST, json!({ "error": message })),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, json!({ "error": "not logged in" })),
             Self::Forbidden => (StatusCode::FORBIDDEN, json!({ "error": "not allowed" })),
+            Self::AddressRefused(message) => (StatusCode::FORBIDDEN, json!({ "error": message })),
             Self::NotFound => (StatusCode::NOT_FOUND, json!({ "error": "not found" })),
             Self::Conflict(message) => (StatusCode::CONFLICT, json!({ "error": message })),
             Self::TooManyRequests => {

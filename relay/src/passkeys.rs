@@ -1249,6 +1249,7 @@ mod tests {
     use tokio::sync::{Notify, mpsc};
 
     use super::*;
+    use crate::access::Address;
     use crate::audit::AuditLog;
     use crate::auth::{AccountLimiter, CurrentUser, LoginLimiter, SteppedUp};
     use crate::db::Db;
@@ -1839,6 +1840,7 @@ mod tests {
             allowed_origins: Arc::new(AllowedOrigins::default()),
             audit,
             passkeys: Arc::new(Passkeys::new(Some(&config()))),
+            account_refusals: Arc::default(),
         };
         (state, events)
     }
@@ -1954,7 +1956,7 @@ mod tests {
         let answer = authenticator.answer(&request);
         let second = api::SecondStep::new(ticket, Answer::passkey(answer));
         let signed_in =
-            api::login_mfa(State(state.clone()), peer(), HeaderMap::new(), CookieJar::new(), Json(second)).await;
+            api::login_mfa(State(state.clone()), peer(), Address(None), HeaderMap::new(), CookieJar::new(), Json(second)).await;
         assert!(signed_in.is_ok());
 
         let logged = drain(&mut events);
@@ -2314,7 +2316,7 @@ mod tests {
         let origin = || db::SessionOrigin { user_agent: None, ip: "127.0.0.1".into() };
         let post = |state: &AppState, body: serde_json::Value| {
             let second: api::SecondStep = serde_json::from_value(body).unwrap();
-            api::login_mfa(State(state.clone()), peer(), HeaderMap::new(), CookieJar::new(), Json(second))
+            api::login_mfa(State(state.clone()), peer(), Address(None), HeaderMap::new(), CookieJar::new(), Json(second))
         };
 
         // Account 2's login, answered by account 1's passkey.
