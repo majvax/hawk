@@ -42,6 +42,8 @@ Each release's section becomes its release notes (see
   for the old behaviour. **Close** still ends one at once. An account can now
   have 4 shells and a machine 8, instead of 2 and 4. The machine and the
   dashboard both need this version.
+- **`Shift+Enter` starts a new line in shells**, in PowerShell and in programs
+  like Claude Code, instead of running or sending what's typed so far.
 - **Very large screens work.** A picture larger than hardware H.264 encoders
   take (4096 pixels a side, 4096 × 2160 in all) is scaled down to fit.
 - **Hovering over a machine's screen no longer moves its pointer.** Control
