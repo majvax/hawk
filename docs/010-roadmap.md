@@ -92,3 +92,4 @@ attached, which is why it isn't in the list above yet.
 | 018 | [Quality controls](roadmap/018-quality-controls.md) | first part built |
 | 019 | [Touch and mobile input](roadmap/019-touch-and-mobile-input.md) | built for the browser |
 | 020 | [Non-Windows hosts](roadmap/020-non-windows-hosts.md) | open |
+| 021 | [ghostty-web for the terminal](roadmap/021-ghostty-web-terminal.md) | measured; xterm.js kept for now |
