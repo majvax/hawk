@@ -274,7 +274,11 @@ Code carries on. Open the machine's **Terminal** again, on this device or
 another one signed in to the same account, and they're back with their
 recent output. One that's open somewhere else asks before it moves:
 **Continue here**. **Close** ends a shell for good.
- **Full screen** sends shortcuts like `Ctrl+W` to the shell too.
+**Full screen** sends shortcuts like `Ctrl+W` to the shell too.
+
+`Shift+Enter` starts a new line without running or sending what you typed,
+in PowerShell and in programs like Claude Code. Command Prompt has no such
+thing and ignores it.
 
 Shells are off unless the machine's
 [config file](/docs/machine-config#shell) turns them on. The same file can
