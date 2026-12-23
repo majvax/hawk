@@ -1981,7 +1981,14 @@ function ShellTab({
       {mounted && (
         <div hidden={!onThisMachine}>
           <Suspense fallback={<div className="empty">Loading the terminal…</div>}>
-            <ShellPanel shells={shells} actions={shellActions} connected={live} visible={shown && onThisMachine} />
+            <ShellPanel
+              key={viewing.id}
+              machineId={viewing.id}
+              shells={shells}
+              actions={shellActions}
+              connected={live}
+              visible={shown && onThisMachine}
+            />
           </Suspense>
         </div>
       )}
