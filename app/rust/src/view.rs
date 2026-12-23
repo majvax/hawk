@@ -1,0 +1,151 @@
+//! From the connection's news to the app's events, with the video on its way
+//! to the decoder.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use hawk_client::api::Compatibility;
+use hawk_client::client::{Client as Connection, News};
+use hawk_client::protocol::{self, Command};
+use hawk_client::session::SessionError;
+use hawk_client::view::{Update, View};
+use tokio::sync::mpsc::Receiver;
+use tokio::time::MissedTickBehavior;
+
+use crate::api::{AppEvent, Machine, lock};
+use crate::video::{Picture, Video};
+
+/// What the app shows of the open view.
+#[derive(Default)]
+pub struct Screen {
+    /// An answer to a view the app has left since doesn't start a decoder.
+    pub wanted: bool,
+    pub video: Option<Video>,
+}
+
+/// Why this relay can't be used, if so.
+pub fn incompatible(compatibility: Compatibility) -> Option<&'static str> {
+    match compatibility {
+        Compatibility::Same => None,
+        Compatibility::RelayTooOld => Some("this relay is older than the app: update the relay"),
+        Compatibility::RelayTooNew => Some("this relay is newer than the app: update the app"),
+    }
+}
+
+/// Asks something of the open view. Without one, it's lost: input meant for
+/// a moment ago would land on something else.
+pub fn act(
+    connection: &Mutex<Option<Connection>>,
+    act: impl FnOnce(&mut View) -> Result<Command, SessionError> + Send + 'static,
+) {
+    if let Some(connection) = lock(connection).as_ref() {
+        // It's on its way already; this would only wait for the answer.
+        drop(connection.act(act));
+    }
+}
+
+fn list(machines: &[protocol::Machine]) -> AppEvent {
+    let mut machines: Vec<_> = machines
+        .iter()
+        .map(|machine| Machine {
+            id: machine.id.clone(),
+            name: machine.name.clone(),
+            owner: machine.owner_email.clone(),
+            role: format!("{:?}", machine.role).to_lowercase(),
+            online: machine.online,
+            can_view: machine.role.can_view(),
+        })
+        .collect();
+    machines.sort_by_key(|machine| (!machine.online, machine.name.to_lowercase()));
+    AppEvent::Machines { machines }
+}
+
+/// Until the connection is over, or `report` says that nobody listens.
+pub async fn run(
+    mut news: Receiver<News>,
+    connection: &Mutex<Option<Connection>>,
+    screen: &Mutex<Screen>,
+    report: impl Fn(AppEvent) -> bool,
+) {
+    let mut second = tokio::time::interval(Duration::from_secs(1));
+    second.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let (mut pinged, mut round_trip) = (None::<Instant>, None);
+    loop {
+        let events = tokio::select! {
+            news = news.recv() => match news {
+                None => return,
+                Some(News::View(Update::Pong(_))) => {
+                    round_trip = pinged.take().map(|sent| sent.elapsed());
+                    Vec::new()
+                }
+                Some(news) => on_news(news, screen).into_iter().collect(),
+            },
+            _ = second.tick() => {
+                let events = progress(screen, round_trip);
+                if !events.is_empty() {
+                    pinged = Some(Instant::now());
+                    act(connection, |view| Ok(Command::ping(view.machine_id(), "app")));
+                }
+                events
+            }
+        };
+        if !events.into_iter().all(&report) {
+            return;
+        }
+    }
+}
+
+/// How the video did in the last second. Nothing while there is none.
+fn progress(screen: &Mutex<Screen>, round_trip: Option<Duration>) -> Vec<AppEvent> {
+    let screen = lock(screen);
+    let Some(video) = &screen.video else { return Vec::new() };
+    let mut stats = video.take_stats();
+    stats.round_trip_ms = round_trip.map(|time| time.as_secs_f64() * 1000.0);
+    let size = video.take_new_size().map(|(width, height)| AppEvent::VideoSize { width, height });
+    let failure = video.take_failure().map(|reason| AppEvent::VideoFailed { reason });
+    [Some(AppEvent::Stats { stats }), size, failure].into_iter().flatten().collect()
+}
+
+fn on_news(news: News, screen: &Mutex<Screen>) -> Option<AppEvent> {
+    let mut screen = lock(screen);
+    match news {
+        News::Frame(frame) => {
+            // No sound in the prototype.
+            if let Some(video) = screen.video.as_mut().filter(|_| !frame.audio) {
+                let (keyframe, timestamp) = (frame.keyframe, frame.timestamp);
+                video.push(Picture { keyframe, timestamp, data: frame.data, received: Instant::now() });
+            }
+            None
+        }
+        News::View(Update::Accepted { role, .. }) => {
+            screen.video = screen.wanted.then(Video::start);
+            Some(AppEvent::Watching { can_control: role.can_control() })
+        }
+        News::View(Update::Elevated(elevated)) => Some(AppEvent::Elevated { elevated }),
+        News::View(Update::Ended) => {
+            screen.video = None;
+            Some(AppEvent::Offline)
+        }
+        News::Refused(reason) => {
+            screen.video = None;
+            Some(AppEvent::Refused { reason })
+        }
+        News::Removed => {
+            screen.video = None;
+            Some(AppEvent::Refused { reason: "this PC isn't yours to view any more".into() })
+        }
+        News::Reconnecting { reason, .. } => {
+            screen.video = None;
+            Some(AppEvent::Reconnecting { reason })
+        }
+        News::Connected => Some(AppEvent::Connected),
+        News::Machines(machines) => Some(list(&machines)),
+        News::SignedOut => Some(AppEvent::SignedOut { reason: "the session is over: sign in again".into() }),
+        News::Incompatible(how) => {
+            Some(AppEvent::SignedOut { reason: incompatible(how).unwrap_or_default().into() })
+        }
+        // The key is trusted until the app closes: a prototype has nowhere
+        // to keep it.
+        News::OwnerSeen { .. } | News::Connecting | News::View(_) => None,
+    }
+}

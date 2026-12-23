@@ -26,6 +26,7 @@ COPY updater updater
 COPY installer installer
 COPY desktop-app desktop-app
 COPY client-core client-core
+COPY app/rust app/rust
 COPY relay relay
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \

@@ -80,7 +80,7 @@ impl ServerCertVerifier for PinVerifier {
 }
 
 /// With no pin, the relay needs a certificate from a public authority.
-pub(crate) fn config(pin: Option<Pin>) -> ClientConfig {
+pub fn config(pin: Option<Pin>) -> ClientConfig {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()

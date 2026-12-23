@@ -41,6 +41,15 @@ cargo run -p hawk-client --example hawk-view -- relay.example.com "My PC" --reco
 ffplay out.h264
 ```
 
+With no PC at hand, the `fake-machine` example enrolls a pretend one that
+plays a video and prints what's typed on it, and removes it when stopped:
+
+```sh
+ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=60 -t 8 -c:v libx264 -profile:v main \
+  -preset veryfast -tune zerolatency -pix_fmt yuv420p -x264-params keyint=60:aud=1:repeat-headers=1 test.h264
+HAWK_EMAIL=… HAWK_PASSWORD=… cargo run -p hawk-client --example fake-machine -- relay.example.com test.h264
+```
+
 For a relay with a self-signed certificate, add `--pin` with the pin it
 prints when it starts.
 

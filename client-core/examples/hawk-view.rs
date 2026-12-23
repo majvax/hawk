@@ -118,7 +118,7 @@ async fn run(api: &Arc<Api>, me: SignedIn, options: &Options) -> Result<(), Box<
     }
     client.watch(&machine.id);
 
-    let mut text = options.text.as_deref();
+    let (mut accepted, mut elevated, mut text) = (false, false, options.text.as_deref());
     let mut record = options.record.as_ref().map(File::create).transpose()?;
     let (mut frames, mut keyframes, mut sounds, mut size) = (0u64, 0u64, 0u64, 0usize);
     let deadline = tokio::time::sleep(Duration::from_secs(options.seconds));
@@ -132,14 +132,12 @@ async fn run(api: &Arc<Api>, me: SignedIn, options: &Options) -> Result<(), Box<
             News::Reconnecting { wait, reason } => eprintln!("{reason}; trying again in {} s", wait.as_secs_f32().ceil()),
             // An app remembers this key; this only shows it.
             News::OwnerSeen { email, key } => eprintln!("{email}'s key, to compare with them: {}", fingerprint(&key)),
-            News::View(Update::Accepted { role, .. }) => eprintln!("watching {} as {role:?}", machine.name),
-            News::View(Update::Ended) => eprintln!("the machine went away; waiting for it"),
-            News::View(Update::Elevated(true)) => {
-                // Once, not again after reconnecting.
-                for event in text.take().iter().flat_map(|text| InputEvent::text(text)) {
-                    client.act(move |view| view.input(&event)).await?;
-                }
+            News::View(Update::Accepted { role, .. }) => {
+                eprintln!("watching {} as {role:?}", machine.name);
+                accepted = role.can_control();
             }
+            News::View(Update::Ended) => eprintln!("the machine went away; waiting for it"),
+            News::View(Update::Elevated(true)) => elevated = true,
             News::View(Update::Elevated(false)) if text.is_some() => {
                 api.step_up(&ask("Code, to type on it")?).await?;
                 client.act(|view| Ok(Command::elevate(view.machine_id()))).await?;
@@ -165,6 +163,12 @@ async fn run(api: &Arc<Api>, me: SignedIn, options: &Options) -> Result<(), Box<
             News::SignedOut => return Err("the session is over: sign in again".into()),
             News::Incompatible(_) => return Err("the relay was updated: update this client".into()),
             _ => {}
+        }
+        // The two come in either order. Once, not again after reconnecting.
+        if accepted && elevated {
+            for event in text.take().iter().flat_map(|text| InputEvent::text(text)) {
+                client.act(move |view| view.input(&event)).await?;
+            }
         }
     }
     println!("{frames} frames ({keyframes} keyframes, {} kB) and {sounds} sound packets", size / 1000);

@@ -1,0 +1,166 @@
+//! A stand-in for a machine, as machine/service behaves towards the relay:
+//! for tests/relay.rs, and examples/fake-machine.rs to try an app on.
+
+// Each of the two uses its own part of it.
+#![allow(dead_code)]
+
+use std::sync::Arc;
+
+use bytes::Bytes;
+use futures_util::{SinkExt, StreamExt};
+use hawk_client::account::Identity;
+use hawk_client::crypto::{AesKey, counter_nonce, from_base64, hkdf, hmac, sha256, to_base64};
+use hawk_client::statement;
+use ring::agreement::{ECDH_P256, EphemeralPrivateKey, UnparsedPublicKey, agree_ephemeral};
+use ring::rand::SystemRandom;
+use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
+use serde_json::{Value, json};
+use tokio::net::TcpStream;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
+
+/// The only stream key it ever has.
+const STREAM_KEY_ID: u32 = 1;
+
+pub struct FakeMachine {
+    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    key: Identity,
+    pub id: String,
+    pub stream_key: [u8; 32],
+    frames: u64,
+}
+
+/// A viewer it accepted, and the keys they share.
+pub struct Viewer {
+    pub id: u64,
+    pub keys: Vec<[u8; 32]>,
+}
+
+/// What an enrollment code's holder proves about a key.
+pub fn binding(code: &str, context: &str, public_key: &[u8]) -> [u8; 32] {
+    let key = hkdf::<32>(code.as_bytes(), &[], "hawk-enroll-v1");
+    hmac(key.as_slice(), &[context.as_bytes(), public_key].concat())
+}
+
+impl FakeMachine {
+    /// `relay` is its https:// or http:// address, and `code` a registered
+    /// enrollment code in its canonical form.
+    pub async fn enroll(relay: &str, tls: rustls::ClientConfig, code: &str, hostname: &str) -> Self {
+        let url = format!("{}/v1/ws", relay.replacen("http", "ws", 1));
+        let connector = Connector::Rustls(Arc::new(tls));
+        let (socket, _) = connect_async_tls_with_config(url, None, true, Some(connector)).await.unwrap();
+        let mut machine = Self {
+            socket,
+            key: Identity::generate(),
+            id: String::new(),
+            stream_key: hawk_client::crypto::random(),
+            frames: 0,
+        };
+        let public = machine.key.public_key().to_vec();
+        machine
+            .say(json!({
+                "type": "hello", "machine_id": hostname, "enroll_code_hash": to_base64(&sha256(code.as_bytes())),
+                "public_key": to_base64(&public), "key_storage": "software",
+                "binding": to_base64(&binding(code, "hawk-enroll-machine-v1\0", &public)), "protocol": 11,
+            }))
+            .await;
+        let nonce = from_base64(machine.hear("challenge").await["nonce"].as_str().unwrap()).unwrap();
+        let proof = machine.sign_bytes(&[b"hawk-machine-auth-v1\0".as_slice(), &nonce].concat());
+        machine.say(json!({ "type": "proof", "signature": proof })).await;
+        machine.id = machine.hear("enrolled").await["machine_id"].as_str().unwrap().to_owned();
+        machine
+    }
+
+    pub fn public_key(&self) -> String {
+        to_base64(self.key.public_key())
+    }
+
+    fn sign_bytes(&self, message: &[u8]) -> String {
+        let random = SystemRandom::new();
+        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, self.key.to_pkcs8(), &random).unwrap();
+        to_base64(key.sign(&random, message).unwrap().as_ref())
+    }
+
+    pub async fn say(&mut self, message: Value) {
+        self.socket.send(Message::Text(message.to_string().into())).await.unwrap();
+    }
+
+    /// The next message; None once the relay is gone. Dropping the future
+    /// loses nothing.
+    pub async fn next(&mut self) -> Option<Value> {
+        loop {
+            if let Message::Text(text) = self.socket.next().await?.ok()? {
+                return Some(serde_json::from_str(&text).unwrap());
+            }
+        }
+    }
+
+    /// The next message of this type, skipping others.
+    pub async fn hear(&mut self, kind: &str) -> Value {
+        let waiting = async {
+            loop {
+                let message = self.next().await.expect("the relay hung up");
+                if message["type"] == kind {
+                    return message;
+                }
+            }
+        };
+        let limit = std::time::Duration::from_secs(10);
+        tokio::time::timeout(limit, waiting).await.unwrap_or_else(|_| panic!("no {kind} within 10 seconds"))
+    }
+
+    /// Lets in whoever sent this `viewer_join`, as the owner.
+    pub async fn accept(&mut self, join: &Value) -> Viewer {
+        let request = join["statement"].as_str().unwrap();
+        let fields = statement::parse(request, "hawk-join-v1").unwrap();
+        assert_eq!(fields["machine"], self.id);
+        let viewer_key = from_base64(fields["viewer"]).unwrap();
+        assert!(statement::verify(&viewer_key, request, join["signature"].as_str().unwrap()));
+        let exchange = EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).unwrap();
+        let hash = sha256(request.as_bytes());
+        let answer = self.key.sign(statement::build(
+            "hawk-accept-v1",
+            &[
+                ("machine", &self.id),
+                ("join", &to_base64(&hash)),
+                ("role", "owner"),
+                ("ephemeral", &to_base64(exchange.compute_public_key().unwrap().as_ref())),
+            ],
+        ));
+        let peer = UnparsedPublicKey::new(&ECDH_P256, from_base64(fields["ephemeral"]).unwrap());
+        let keys = agree_ephemeral(exchange, &peer, |shared| hkdf::<288>(shared, &hash, "hawk-session-v1")).unwrap();
+        let keys: Vec<[u8; 32]> = keys.chunks(32).map(|key| key.try_into().unwrap()).collect();
+        let stream_key = [STREAM_KEY_ID.to_be_bytes().as_slice(), &self.stream_key].concat();
+        let wrapped = AesKey::new(&keys[1]).seal(&stream_key, b"hawk-stream-key-v1");
+        let id = join["viewer"].as_u64().unwrap();
+        self.say(json!({
+            "type": "viewer_accept", "viewer": id, "statement": answer.statement, "signature": answer.signature,
+            "wrapped_key": to_base64(&wrapped), "clipboard": "sync", "files": true,
+        }))
+        .await;
+        Viewer { id, keys }
+    }
+
+    /// `picture` is an H.264 access unit, `timestamp` in microseconds.
+    pub async fn send_frame(&mut self, keyframe: bool, timestamp: i64, picture: &[u8]) {
+        self.frames += 1;
+        let mut frame = vec![2, u8::from(keyframe)];
+        frame.extend_from_slice(&timestamp.to_le_bytes());
+        frame.extend_from_slice(&STREAM_KEY_ID.to_be_bytes());
+        let nonce = counter_nonce(self.frames);
+        let sealed = AesKey::new(&self.stream_key).encrypt(nonce, picture, &frame);
+        frame.extend_from_slice(&nonce);
+        frame.extend_from_slice(&sealed);
+        self.socket.send(Message::Binary(Bytes::from(frame))).await.unwrap();
+    }
+}
+
+impl Viewer {
+    /// The input event in an `input` message.
+    pub fn open_input(&self, message: &Value) -> Vec<u8> {
+        let sealed = from_base64(message["sealed"].as_str().unwrap()).unwrap();
+        let (counter, sealed) = sealed.split_first_chunk::<8>().unwrap();
+        let nonce = counter_nonce(u64::from_be_bytes(*counter));
+        AesKey::new(&self.keys[0]).decrypt(nonce, sealed, b"hawk-input-v1").unwrap()
+    }
+}

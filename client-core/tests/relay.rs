@@ -12,25 +12,22 @@ use std::process::{Child, Command as Process, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
-use bytes::Bytes;
-use hawk_client::account::Identity;
 use hawk_client::api::{Api, ApiError, Compatibility, LogIn, RelayAddress};
+use hawk_client::account::Identity;
 use hawk_client::client::{Client, News, Settings};
-use hawk_client::crypto::{self, AesKey, counter_nonce, from_base64, hkdf, hmac, sha256, to_base64};
+use hawk_client::crypto::{AesKey, counter_nonce, sha256, to_base64};
 use hawk_client::protocol::{Command, Event, InputEvent, Machine};
 use hawk_client::socket::{self, Incoming, Receiver};
 use hawk_client::tls::Pin;
 use hawk_client::view::{Update, View};
 use hawk_client::{statement, trust};
-use futures_util::{SinkExt, StreamExt};
 use reqwest::Method;
-use ring::agreement::{ECDH_P256, EphemeralPrivateKey, UnparsedPublicKey, agree_ephemeral};
-use ring::rand::SystemRandom;
 use rustls::pki_types::CertificateDer;
 use serde_json::{Value, json};
-use tokio::net::TcpStream as AsyncTcpStream;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
+
+mod fake;
+
+use fake::{FakeMachine, binding};
 
 const EMAIL: &str = "owner@example.com";
 const PASSWORD: &str = "a long enough password";
@@ -101,120 +98,21 @@ impl Relay {
         Self { process, folder, address, pin, invite, certificate }
     }
 
-    fn api(&self, pin: Option<Pin>) -> Api {
-        Api::new(RelayAddress::parse(&self.address).unwrap(), pin, None).unwrap()
-    }
-}
-
-/// The machine's end, as machine/service does it.
-struct FakeMachine {
-    socket: WebSocketStream<MaybeTlsStream<AsyncTcpStream>>,
-    key: Identity,
-    id: String,
-}
-
-impl FakeMachine {
-    async fn enroll(relay: &Relay, code: &str) -> Self {
+    /// Trusts this relay's certificate the usual way, as a machine might.
+    fn tls(&self) -> rustls::ClientConfig {
         let mut roots = rustls::RootCertStore::empty();
-        roots.add(relay.certificate.clone()).unwrap();
+        roots.add(self.certificate.clone()).unwrap();
         let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let tls = rustls::ClientConfig::builder_with_provider(provider)
+        rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_root_certificates(roots)
-            .with_no_client_auth();
-        let url = format!("{}/v1/ws", relay.address.replacen("https", "wss", 1));
-        let (socket, _) =
-            connect_async_tls_with_config(url, None, true, Some(Connector::Rustls(Arc::new(tls)))).await.unwrap();
-        let mut machine = Self { socket, key: Identity::generate(), id: String::new() };
-        let public = machine.key.public_key().to_vec();
-        machine
-            .say(json!({
-                "type": "hello", "machine_id": "TEST-PC", "enroll_code_hash": to_base64(&sha256(code.as_bytes())),
-                "public_key": to_base64(&public), "key_storage": "software",
-                "binding": to_base64(&binding(code, "hawk-enroll-machine-v1\0", &public)), "protocol": 11,
-            }))
-            .await;
-        let nonce = from_base64(machine.hear("challenge").await["nonce"].as_str().unwrap()).unwrap();
-        // Signed as a statement would be: the same bytes, the same key.
-        let proof = machine.sign_bytes(&[b"hawk-machine-auth-v1\0".as_slice(), &nonce].concat());
-        machine.say(json!({ "type": "proof", "signature": proof })).await;
-        machine.id = machine.hear("enrolled").await["machine_id"].as_str().unwrap().to_owned();
-        machine
+            .with_no_client_auth()
     }
 
-    fn sign_bytes(&self, message: &[u8]) -> String {
-        use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
-        let random = SystemRandom::new();
-        let key = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, self.key.to_pkcs8(), &random).unwrap();
-        to_base64(key.sign(&random, message).unwrap().as_ref())
+    fn api(&self, pin: Option<Pin>) -> Api {
+        Api::new(RelayAddress::parse(&self.address).unwrap(), pin, None).unwrap()
     }
-
-    async fn say(&mut self, message: Value) {
-        self.socket.send(Message::Text(message.to_string().into())).await.unwrap();
-    }
-
-    /// The next message of this type, skipping others.
-    async fn hear(&mut self, kind: &str) -> Value {
-        soon(async {
-            loop {
-                if let Message::Text(text) = self.socket.next().await.unwrap().unwrap() {
-                    let message: Value = serde_json::from_str(&text).unwrap();
-                    if message["type"] == kind {
-                        return message;
-                    }
-                }
-            }
-        })
-        .await
-    }
-
-    /// Answers a join; gives back the session's keys.
-    async fn accept(&mut self, stream_key: &[u8; 32]) -> (u64, Vec<[u8; 32]>) {
-        let join = self.hear("viewer_join").await;
-        let request = join["statement"].as_str().unwrap();
-        let fields = statement::parse(request, "hawk-join-v1").unwrap();
-        assert_eq!(fields["machine"], self.id);
-        assert!(statement::verify(&from_base64(fields["viewer"]).unwrap(), request, join["signature"].as_str().unwrap()));
-        let exchange = EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).unwrap();
-        let hash = sha256(request.as_bytes());
-        let answer = self.key.sign(statement::build(
-            "hawk-accept-v1",
-            &[
-                ("machine", &self.id),
-                ("join", &to_base64(&hash)),
-                ("role", "owner"),
-                ("ephemeral", &to_base64(exchange.compute_public_key().unwrap().as_ref())),
-            ],
-        ));
-        let peer = UnparsedPublicKey::new(&ECDH_P256, from_base64(fields["ephemeral"]).unwrap());
-        let keys = agree_ephemeral(exchange, &peer, |shared| hkdf::<288>(shared, &hash, "hawk-session-v1")).unwrap();
-        let keys: Vec<[u8; 32]> = keys.chunks(32).map(|key| key.try_into().unwrap()).collect();
-        let wrapped = AesKey::new(&keys[1]).seal(&[&[0, 0, 0, 1], stream_key.as_slice()].concat(), b"hawk-stream-key-v1");
-        let viewer = join["viewer"].as_u64().unwrap();
-        self.say(json!({
-            "type": "viewer_accept", "viewer": viewer, "statement": answer.statement, "signature": answer.signature,
-            "wrapped_key": to_base64(&wrapped), "clipboard": "sync", "files": true,
-        }))
-        .await;
-        (viewer, keys)
-    }
-
-    async fn send_keyframe(&mut self, stream_key: &[u8; 32], picture: &[u8]) {
-        let mut frame = vec![2, 1];
-        frame.extend_from_slice(&123_456_i64.to_le_bytes());
-        frame.extend_from_slice(&1_u32.to_be_bytes());
-        let nonce = counter_nonce(1);
-        let sealed = AesKey::new(stream_key).encrypt(nonce, picture, &frame);
-        frame.extend_from_slice(&nonce);
-        frame.extend_from_slice(&sealed);
-        self.socket.send(Message::Binary(Bytes::from(frame))).await.unwrap();
-    }
-}
-
-fn binding(code: &str, context: &str, public_key: &[u8]) -> [u8; 32] {
-    let key = hkdf::<32>(code.as_bytes(), &[], "hawk-enroll-v1");
-    hmac(key.as_slice(), &[context.as_bytes(), public_key].concat())
 }
 
 async fn soon<T>(future: impl Future<Output = T>) -> T {
@@ -274,7 +172,7 @@ async fn enroll(relay: &Relay, api: &Api, owner: &Identity) -> FakeMachine {
         .await
         .unwrap();
     assert_eq!(registered["relayPin"], relay.pin.to_string());
-    FakeMachine::enroll(relay, code).await
+    FakeMachine::enroll(&relay.address, relay.tls(), code, "TEST-PC").await
 }
 
 async fn endorse(api: &Api, owner: &Identity, machine: &Machine) {
@@ -300,7 +198,7 @@ impl Link {
             while let Ok((mut client, _)) = listener.accept().await {
                 let mut cut = cuts.subscribe();
                 tokio::spawn(async move {
-                    let mut relay = AsyncTcpStream::connect(("127.0.0.1", relay_port)).await.unwrap();
+                    let mut relay = tokio::net::TcpStream::connect(("127.0.0.1", relay_port)).await.unwrap();
                     tokio::select! {
                         _ = tokio::io::copy_bidirectional(&mut client, &mut relay) => {}
                         _ = cut.changed() => {}
@@ -340,14 +238,14 @@ async fn a_cut_link_comes_back_with_its_view() {
     client.watch(&machine.id);
 
     for picture in [b"before", b"after!"] {
-        let stream_key = crypto::random();
-        let (_, keys) = machine.accept(&stream_key).await;
-        machine.send_keyframe(&stream_key, picture).await;
+        let request = machine.hear("viewer_join").await;
+        let viewer = machine.accept(&request).await;
+        machine.send_frame(true, 123_456, picture).await;
         let shown = news(&mut told, |news| if let News::Frame(frame) = news { Some(frame.data) } else { None }).await;
         assert_eq!(shown, picture);
         client.act(|view| view.input(&InputEvent::Key { code: "KeyA".into(), down: true })).await.unwrap();
-        let sealed = from_base64(machine.hear("input").await["sealed"].as_str().unwrap()).unwrap();
-        assert!(AesKey::new(&keys[0]).decrypt(counter_nonce(1), &sealed[8..], b"hawk-input-v1").is_ok());
+        let heard = machine.hear("input").await;
+        assert!(viewer.open_input(&heard).starts_with(b"{"));
 
         link.cut.send(()).unwrap();
         news(&mut told, |news| matches!(news, News::Reconnecting { .. }).then_some(())).await;
@@ -403,9 +301,9 @@ async fn a_client_signs_in_and_views_a_machine() {
     let (mut view, join) = View::start(&me.identity, trusted);
     assert!(view.input(&InputEvent::MouseMove { x: 0.0, y: 0.0 }).is_err());
     sender.send(&join).await.unwrap();
-    let stream_key = crypto::random();
-    let (viewer, keys) = machine.accept(&stream_key).await;
-    machine.send_keyframe(&stream_key, b"a picture").await;
+    let request = machine.hear("viewer_join").await;
+    let viewer = machine.accept(&request).await;
+    machine.send_frame(true, 123_456, b"a picture").await;
     let accepted = update_where(&mut receiver, &mut view, |update| matches!(update, Update::Accepted { .. })).await;
     let Update::Accepted { role, answer } = accepted else { unreachable!() };
     assert!(role.can_control() && answer.files && !answer.shell);
@@ -423,26 +321,22 @@ async fn a_client_signs_in_and_views_a_machine() {
     assert_eq!((frame.keyframe, frame.timestamp, frame.data.as_slice()), (true, 123_456, b"a picture".as_slice()));
 
     // Type on it. No second factor yet, so nothing more to prove.
-    for (number, event) in InputEvent::text("hello from the native client").iter().enumerate() {
-        sender.send(&view.input(event).unwrap()).await.unwrap();
+    for event in InputEvent::text("hello from the native client") {
+        sender.send(&view.input(&event).unwrap()).await.unwrap();
         let heard = machine.hear("input").await;
-        assert_eq!(heard["viewer"], viewer);
-        let sealed = from_base64(heard["sealed"].as_str().unwrap()).unwrap();
-        let nonce = counter_nonce(number as u64 + 1);
-        assert_eq!(sealed[..8], nonce[..8]);
-        let plain = AesKey::new(&keys[0]).decrypt(nonce, &sealed[8..], b"hawk-input-v1").unwrap();
-        assert_eq!(plain, serde_json::to_vec(event).unwrap());
+        assert_eq!(heard["viewer"], viewer.id);
+        assert_eq!(viewer.open_input(&heard), serde_json::to_vec(&event).unwrap());
     }
 
     // The machine's clipboard, and a ping.
-    let sealed = AesKey::new(&keys[2]).encrypt(counter_nonce(1), b"\x04copied", b"hawk-clipboard-v1");
+    let sealed = AesKey::new(&viewer.keys[2]).encrypt(counter_nonce(1), b"\x04copied", b"hawk-clipboard-v1");
     let sealed = to_base64(&[1_u64.to_be_bytes().as_slice(), &sealed].concat());
-    machine.say(json!({ "type": "clipboard", "viewer": viewer, "sealed": sealed })).await;
+    machine.say(json!({ "type": "clipboard", "viewer": viewer.id, "sealed": sealed })).await;
     let copied = update_where(&mut receiver, &mut view, |update| matches!(update, Update::Clipboard { .. })).await;
     assert_eq!(copied, Update::Clipboard { text: "copied".into(), pushed: true });
     sender.send(&Command::ping(view.machine_id(), "42")).await.unwrap();
     let nonce = machine.hear("ping").await["nonce"].clone();
-    machine.say(json!({ "type": "pong", "viewer": viewer, "nonce": nonce })).await;
+    machine.say(json!({ "type": "pong", "viewer": viewer.id, "nonce": nonce })).await;
     update_where(&mut receiver, &mut view, |update| *update == Update::Pong("42".into())).await;
 
     sender.send(&view.stop()).await.unwrap();

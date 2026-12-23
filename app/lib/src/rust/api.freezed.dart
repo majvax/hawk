@@ -1,0 +1,913 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+// coverage:ignore-file
+// ignore_for_file: type=lint, type=warning, deprecated_member_use, deprecated_member_use_from_same_package
+// ignore_for_file: unused_element, deprecated_member_use, deprecated_member_use_from_same_package, use_function_type_syntax_for_parameters, unnecessary_const, avoid_init_to_null, invalid_override_different_default_values_named, prefer_expression_function_bodies, annotate_overrides, invalid_annotation_target, unnecessary_question_mark
+
+part of 'api.dart';
+
+// **************************************************************************
+// FreezedGenerator
+// **************************************************************************
+
+// GENERATED CODE - DO NOT MODIFY BY HAND
+// dart format off
+T _$identity<T>(T value) => value;
+/// @nodoc
+mixin _$AppEvent {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'AppEvent()';
+}
+
+
+}
+
+/// @nodoc
+class $AppEventCopyWith<$Res>  {
+$AppEventCopyWith(AppEvent _, $Res Function(AppEvent) __);
+}
+
+
+/// Adds pattern-matching-related methods to [AppEvent].
+extension AppEventPatterns on AppEvent {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( AppEvent_Machines value)?  machines,TResult Function( AppEvent_Watching value)?  watching,TResult Function( AppEvent_Elevated value)?  elevated,TResult Function( AppEvent_VideoSize value)?  videoSize,TResult Function( AppEvent_Stats value)?  stats,TResult Function( AppEvent_VideoFailed value)?  videoFailed,TResult Function( AppEvent_Offline value)?  offline,TResult Function( AppEvent_Refused value)?  refused,TResult Function( AppEvent_Connected value)?  connected,TResult Function( AppEvent_Reconnecting value)?  reconnecting,TResult Function( AppEvent_SignedOut value)?  signedOut,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case AppEvent_Machines() when machines != null:
+return machines(_that);case AppEvent_Watching() when watching != null:
+return watching(_that);case AppEvent_Elevated() when elevated != null:
+return elevated(_that);case AppEvent_VideoSize() when videoSize != null:
+return videoSize(_that);case AppEvent_Stats() when stats != null:
+return stats(_that);case AppEvent_VideoFailed() when videoFailed != null:
+return videoFailed(_that);case AppEvent_Offline() when offline != null:
+return offline(_that);case AppEvent_Refused() when refused != null:
+return refused(_that);case AppEvent_Connected() when connected != null:
+return connected(_that);case AppEvent_Reconnecting() when reconnecting != null:
+return reconnecting(_that);case AppEvent_SignedOut() when signedOut != null:
+return signedOut(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( AppEvent_Machines value)  machines,required TResult Function( AppEvent_Watching value)  watching,required TResult Function( AppEvent_Elevated value)  elevated,required TResult Function( AppEvent_VideoSize value)  videoSize,required TResult Function( AppEvent_Stats value)  stats,required TResult Function( AppEvent_VideoFailed value)  videoFailed,required TResult Function( AppEvent_Offline value)  offline,required TResult Function( AppEvent_Refused value)  refused,required TResult Function( AppEvent_Connected value)  connected,required TResult Function( AppEvent_Reconnecting value)  reconnecting,required TResult Function( AppEvent_SignedOut value)  signedOut,}){
+final _that = this;
+switch (_that) {
+case AppEvent_Machines():
+return machines(_that);case AppEvent_Watching():
+return watching(_that);case AppEvent_Elevated():
+return elevated(_that);case AppEvent_VideoSize():
+return videoSize(_that);case AppEvent_Stats():
+return stats(_that);case AppEvent_VideoFailed():
+return videoFailed(_that);case AppEvent_Offline():
+return offline(_that);case AppEvent_Refused():
+return refused(_that);case AppEvent_Connected():
+return connected(_that);case AppEvent_Reconnecting():
+return reconnecting(_that);case AppEvent_SignedOut():
+return signedOut(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( AppEvent_Machines value)?  machines,TResult? Function( AppEvent_Watching value)?  watching,TResult? Function( AppEvent_Elevated value)?  elevated,TResult? Function( AppEvent_VideoSize value)?  videoSize,TResult? Function( AppEvent_Stats value)?  stats,TResult? Function( AppEvent_VideoFailed value)?  videoFailed,TResult? Function( AppEvent_Offline value)?  offline,TResult? Function( AppEvent_Refused value)?  refused,TResult? Function( AppEvent_Connected value)?  connected,TResult? Function( AppEvent_Reconnecting value)?  reconnecting,TResult? Function( AppEvent_SignedOut value)?  signedOut,}){
+final _that = this;
+switch (_that) {
+case AppEvent_Machines() when machines != null:
+return machines(_that);case AppEvent_Watching() when watching != null:
+return watching(_that);case AppEvent_Elevated() when elevated != null:
+return elevated(_that);case AppEvent_VideoSize() when videoSize != null:
+return videoSize(_that);case AppEvent_Stats() when stats != null:
+return stats(_that);case AppEvent_VideoFailed() when videoFailed != null:
+return videoFailed(_that);case AppEvent_Offline() when offline != null:
+return offline(_that);case AppEvent_Refused() when refused != null:
+return refused(_that);case AppEvent_Connected() when connected != null:
+return connected(_that);case AppEvent_Reconnecting() when reconnecting != null:
+return reconnecting(_that);case AppEvent_SignedOut() when signedOut != null:
+return signedOut(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<Machine> machines)?  machines,TResult Function( bool canControl)?  watching,TResult Function( bool elevated)?  elevated,TResult Function( int width,  int height)?  videoSize,TResult Function( Stats stats)?  stats,TResult Function( String reason)?  videoFailed,TResult Function()?  offline,TResult Function( String reason)?  refused,TResult Function()?  connected,TResult Function( String reason)?  reconnecting,TResult Function( String reason)?  signedOut,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case AppEvent_Machines() when machines != null:
+return machines(_that.machines);case AppEvent_Watching() when watching != null:
+return watching(_that.canControl);case AppEvent_Elevated() when elevated != null:
+return elevated(_that.elevated);case AppEvent_VideoSize() when videoSize != null:
+return videoSize(_that.width,_that.height);case AppEvent_Stats() when stats != null:
+return stats(_that.stats);case AppEvent_VideoFailed() when videoFailed != null:
+return videoFailed(_that.reason);case AppEvent_Offline() when offline != null:
+return offline();case AppEvent_Refused() when refused != null:
+return refused(_that.reason);case AppEvent_Connected() when connected != null:
+return connected();case AppEvent_Reconnecting() when reconnecting != null:
+return reconnecting(_that.reason);case AppEvent_SignedOut() when signedOut != null:
+return signedOut(_that.reason);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<Machine> machines)  machines,required TResult Function( bool canControl)  watching,required TResult Function( bool elevated)  elevated,required TResult Function( int width,  int height)  videoSize,required TResult Function( Stats stats)  stats,required TResult Function( String reason)  videoFailed,required TResult Function()  offline,required TResult Function( String reason)  refused,required TResult Function()  connected,required TResult Function( String reason)  reconnecting,required TResult Function( String reason)  signedOut,}) {final _that = this;
+switch (_that) {
+case AppEvent_Machines():
+return machines(_that.machines);case AppEvent_Watching():
+return watching(_that.canControl);case AppEvent_Elevated():
+return elevated(_that.elevated);case AppEvent_VideoSize():
+return videoSize(_that.width,_that.height);case AppEvent_Stats():
+return stats(_that.stats);case AppEvent_VideoFailed():
+return videoFailed(_that.reason);case AppEvent_Offline():
+return offline();case AppEvent_Refused():
+return refused(_that.reason);case AppEvent_Connected():
+return connected();case AppEvent_Reconnecting():
+return reconnecting(_that.reason);case AppEvent_SignedOut():
+return signedOut(_that.reason);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<Machine> machines)?  machines,TResult? Function( bool canControl)?  watching,TResult? Function( bool elevated)?  elevated,TResult? Function( int width,  int height)?  videoSize,TResult? Function( Stats stats)?  stats,TResult? Function( String reason)?  videoFailed,TResult? Function()?  offline,TResult? Function( String reason)?  refused,TResult? Function()?  connected,TResult? Function( String reason)?  reconnecting,TResult? Function( String reason)?  signedOut,}) {final _that = this;
+switch (_that) {
+case AppEvent_Machines() when machines != null:
+return machines(_that.machines);case AppEvent_Watching() when watching != null:
+return watching(_that.canControl);case AppEvent_Elevated() when elevated != null:
+return elevated(_that.elevated);case AppEvent_VideoSize() when videoSize != null:
+return videoSize(_that.width,_that.height);case AppEvent_Stats() when stats != null:
+return stats(_that.stats);case AppEvent_VideoFailed() when videoFailed != null:
+return videoFailed(_that.reason);case AppEvent_Offline() when offline != null:
+return offline();case AppEvent_Refused() when refused != null:
+return refused(_that.reason);case AppEvent_Connected() when connected != null:
+return connected();case AppEvent_Reconnecting() when reconnecting != null:
+return reconnecting(_that.reason);case AppEvent_SignedOut() when signedOut != null:
+return signedOut(_that.reason);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class AppEvent_Machines extends AppEvent {
+  const AppEvent_Machines({required  List<Machine> machines}): _machines = machines,super._();
+  
+
+ final  List<Machine> _machines;
+ List<Machine> get machines {
+  if (_machines is EqualUnmodifiableListView) return _machines;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_machines);
+}
+
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AppEvent_MachinesCopyWith<AppEvent_Machines> get copyWith => _$AppEvent_MachinesCopyWithImpl<AppEvent_Machines>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_Machines&&const DeepCollectionEquality().equals(other.machines, _machines));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_machines));
+}
+
+@override
+String toString() {
+    return 'AppEvent.machines(machines: $machines)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AppEvent_MachinesCopyWith<$Res> implements $AppEventCopyWith<$Res> {
+  factory $AppEvent_MachinesCopyWith(AppEvent_Machines value, $Res Function(AppEvent_Machines) _then) = _$AppEvent_MachinesCopyWithImpl;
+@useResult
+$Res call({
+ List<Machine> machines
+});
+
+
+
+
+}
+/// @nodoc
+class _$AppEvent_MachinesCopyWithImpl<$Res>
+    implements $AppEvent_MachinesCopyWith<$Res> {
+  _$AppEvent_MachinesCopyWithImpl(this._self, this._then);
+
+  final AppEvent_Machines _self;
+  final $Res Function(AppEvent_Machines) _then;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? machines = null,}) {
+  return _then(AppEvent_Machines(
+machines: null == machines ? _self._machines : machines // ignore: cast_nullable_to_non_nullable
+as List<Machine>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class AppEvent_Watching extends AppEvent {
+  const AppEvent_Watching({required this.canControl}): super._();
+  
+
+ final  bool canControl;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AppEvent_WatchingCopyWith<AppEvent_Watching> get copyWith => _$AppEvent_WatchingCopyWithImpl<AppEvent_Watching>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_Watching&&(identical(other.canControl, canControl) || other.canControl == canControl));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,canControl);
+}
+
+@override
+String toString() {
+    return 'AppEvent.watching(canControl: $canControl)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AppEvent_WatchingCopyWith<$Res> implements $AppEventCopyWith<$Res> {
+  factory $AppEvent_WatchingCopyWith(AppEvent_Watching value, $Res Function(AppEvent_Watching) _then) = _$AppEvent_WatchingCopyWithImpl;
+@useResult
+$Res call({
+ bool canControl
+});
+
+
+
+
+}
+/// @nodoc
+class _$AppEvent_WatchingCopyWithImpl<$Res>
+    implements $AppEvent_WatchingCopyWith<$Res> {
+  _$AppEvent_WatchingCopyWithImpl(this._self, this._then);
+
+  final AppEvent_Watching _self;
+  final $Res Function(AppEvent_Watching) _then;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? canControl = null,}) {
+  return _then(AppEvent_Watching(
+canControl: null == canControl ? _self.canControl : canControl // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class AppEvent_Elevated extends AppEvent {
+  const AppEvent_Elevated({required this.elevated}): super._();
+  
+
+ final  bool elevated;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AppEvent_ElevatedCopyWith<AppEvent_Elevated> get copyWith => _$AppEvent_ElevatedCopyWithImpl<AppEvent_Elevated>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_Elevated&&(identical(other.elevated, elevated) || other.elevated == elevated));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,elevated);
+}
+
+@override
+String toString() {
+    return 'AppEvent.elevated(elevated: $elevated)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AppEvent_ElevatedCopyWith<$Res> implements $AppEventCopyWith<$Res> {
+  factory $AppEvent_ElevatedCopyWith(AppEvent_Elevated value, $Res Function(AppEvent_Elevated) _then) = _$AppEvent_ElevatedCopyWithImpl;
+@useResult
+$Res call({
+ bool elevated
+});
+
+
+
+
+}
+/// @nodoc
+class _$AppEvent_ElevatedCopyWithImpl<$Res>
+    implements $AppEvent_ElevatedCopyWith<$Res> {
+  _$AppEvent_ElevatedCopyWithImpl(this._self, this._then);
+
+  final AppEvent_Elevated _self;
+  final $Res Function(AppEvent_Elevated) _then;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? elevated = null,}) {
+  return _then(AppEvent_Elevated(
+elevated: null == elevated ? _self.elevated : elevated // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class AppEvent_VideoSize extends AppEvent {
+  const AppEvent_VideoSize({required this.width, required this.height}): super._();
+  
+
+ final  int width;
+ final  int height;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AppEvent_VideoSizeCopyWith<AppEvent_VideoSize> get copyWith => _$AppEvent_VideoSizeCopyWithImpl<AppEvent_VideoSize>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_VideoSize&&(identical(other.width, width) || other.width == width)&&(identical(other.height, height) || other.height == height));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,width,height);
+}
+
+@override
+String toString() {
+    return 'AppEvent.videoSize(width: $width, height: $height)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AppEvent_VideoSizeCopyWith<$Res> implements $AppEventCopyWith<$Res> {
+  factory $AppEvent_VideoSizeCopyWith(AppEvent_VideoSize value, $Res Function(AppEvent_VideoSize) _then) = _$AppEvent_VideoSizeCopyWithImpl;
+@useResult
+$Res call({
+ int width, int height
+});
+
+
+
+
+}
+/// @nodoc
+class _$AppEvent_VideoSizeCopyWithImpl<$Res>
+    implements $AppEvent_VideoSizeCopyWith<$Res> {
+  _$AppEvent_VideoSizeCopyWithImpl(this._self, this._then);
+
+  final AppEvent_VideoSize _self;
+  final $Res Function(AppEvent_VideoSize) _then;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? width = null,Object? height = null,}) {
+  return _then(AppEvent_VideoSize(
+width: null == width ? _self.width : width // ignore: cast_nullable_to_non_nullable
+as int,height: null == height ? _self.height : height // ignore: cast_nullable_to_non_nullable
+as int,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class AppEvent_Stats extends AppEvent {
+  const AppEvent_Stats({required this.stats}): super._();
+  
+
+ final  Stats stats;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AppEvent_StatsCopyWith<AppEvent_Stats> get copyWith => _$AppEvent_StatsCopyWithImpl<AppEvent_Stats>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_Stats&&(identical(other.stats, stats) || other.stats == stats));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,stats);
+}
+
+@override
+String toString() {
+    return 'AppEvent.stats(stats: $stats)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AppEvent_StatsCopyWith<$Res> implements $AppEventCopyWith<$Res> {
+  factory $AppEvent_StatsCopyWith(AppEvent_Stats value, $Res Function(AppEvent_Stats) _then) = _$AppEvent_StatsCopyWithImpl;
+@useResult
+$Res call({
+ Stats stats
+});
+
+
+
+
+}
+/// @nodoc
+class _$AppEvent_StatsCopyWithImpl<$Res>
+    implements $AppEvent_StatsCopyWith<$Res> {
+  _$AppEvent_StatsCopyWithImpl(this._self, this._then);
+
+  final AppEvent_Stats _self;
+  final $Res Function(AppEvent_Stats) _then;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? stats = null,}) {
+  return _then(AppEvent_Stats(
+stats: null == stats ? _self.stats : stats // ignore: cast_nullable_to_non_nullable
+as Stats,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class AppEvent_VideoFailed extends AppEvent {
+  const AppEvent_VideoFailed({required this.reason}): super._();
+  
+
+ final  String reason;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AppEvent_VideoFailedCopyWith<AppEvent_VideoFailed> get copyWith => _$AppEvent_VideoFailedCopyWithImpl<AppEvent_VideoFailed>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_VideoFailed&&(identical(other.reason, reason) || other.reason == reason));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,reason);
+}
+
+@override
+String toString() {
+    return 'AppEvent.videoFailed(reason: $reason)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AppEvent_VideoFailedCopyWith<$Res> implements $AppEventCopyWith<$Res> {
+  factory $AppEvent_VideoFailedCopyWith(AppEvent_VideoFailed value, $Res Function(AppEvent_VideoFailed) _then) = _$AppEvent_VideoFailedCopyWithImpl;
+@useResult
+$Res call({
+ String reason
+});
+
+
+
+
+}
+/// @nodoc
+class _$AppEvent_VideoFailedCopyWithImpl<$Res>
+    implements $AppEvent_VideoFailedCopyWith<$Res> {
+  _$AppEvent_VideoFailedCopyWithImpl(this._self, this._then);
+
+  final AppEvent_VideoFailed _self;
+  final $Res Function(AppEvent_VideoFailed) _then;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? reason = null,}) {
+  return _then(AppEvent_VideoFailed(
+reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class AppEvent_Offline extends AppEvent {
+  const AppEvent_Offline(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_Offline);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'AppEvent.offline()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class AppEvent_Refused extends AppEvent {
+  const AppEvent_Refused({required this.reason}): super._();
+  
+
+ final  String reason;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AppEvent_RefusedCopyWith<AppEvent_Refused> get copyWith => _$AppEvent_RefusedCopyWithImpl<AppEvent_Refused>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_Refused&&(identical(other.reason, reason) || other.reason == reason));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,reason);
+}
+
+@override
+String toString() {
+    return 'AppEvent.refused(reason: $reason)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AppEvent_RefusedCopyWith<$Res> implements $AppEventCopyWith<$Res> {
+  factory $AppEvent_RefusedCopyWith(AppEvent_Refused value, $Res Function(AppEvent_Refused) _then) = _$AppEvent_RefusedCopyWithImpl;
+@useResult
+$Res call({
+ String reason
+});
+
+
+
+
+}
+/// @nodoc
+class _$AppEvent_RefusedCopyWithImpl<$Res>
+    implements $AppEvent_RefusedCopyWith<$Res> {
+  _$AppEvent_RefusedCopyWithImpl(this._self, this._then);
+
+  final AppEvent_Refused _self;
+  final $Res Function(AppEvent_Refused) _then;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? reason = null,}) {
+  return _then(AppEvent_Refused(
+reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class AppEvent_Connected extends AppEvent {
+  const AppEvent_Connected(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_Connected);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'AppEvent.connected()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class AppEvent_Reconnecting extends AppEvent {
+  const AppEvent_Reconnecting({required this.reason}): super._();
+  
+
+ final  String reason;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AppEvent_ReconnectingCopyWith<AppEvent_Reconnecting> get copyWith => _$AppEvent_ReconnectingCopyWithImpl<AppEvent_Reconnecting>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_Reconnecting&&(identical(other.reason, reason) || other.reason == reason));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,reason);
+}
+
+@override
+String toString() {
+    return 'AppEvent.reconnecting(reason: $reason)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AppEvent_ReconnectingCopyWith<$Res> implements $AppEventCopyWith<$Res> {
+  factory $AppEvent_ReconnectingCopyWith(AppEvent_Reconnecting value, $Res Function(AppEvent_Reconnecting) _then) = _$AppEvent_ReconnectingCopyWithImpl;
+@useResult
+$Res call({
+ String reason
+});
+
+
+
+
+}
+/// @nodoc
+class _$AppEvent_ReconnectingCopyWithImpl<$Res>
+    implements $AppEvent_ReconnectingCopyWith<$Res> {
+  _$AppEvent_ReconnectingCopyWithImpl(this._self, this._then);
+
+  final AppEvent_Reconnecting _self;
+  final $Res Function(AppEvent_Reconnecting) _then;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? reason = null,}) {
+  return _then(AppEvent_Reconnecting(
+reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class AppEvent_SignedOut extends AppEvent {
+  const AppEvent_SignedOut({required this.reason}): super._();
+  
+
+ final  String reason;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AppEvent_SignedOutCopyWith<AppEvent_SignedOut> get copyWith => _$AppEvent_SignedOutCopyWithImpl<AppEvent_SignedOut>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_SignedOut&&(identical(other.reason, reason) || other.reason == reason));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,reason);
+}
+
+@override
+String toString() {
+    return 'AppEvent.signedOut(reason: $reason)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AppEvent_SignedOutCopyWith<$Res> implements $AppEventCopyWith<$Res> {
+  factory $AppEvent_SignedOutCopyWith(AppEvent_SignedOut value, $Res Function(AppEvent_SignedOut) _then) = _$AppEvent_SignedOutCopyWithImpl;
+@useResult
+$Res call({
+ String reason
+});
+
+
+
+
+}
+/// @nodoc
+class _$AppEvent_SignedOutCopyWithImpl<$Res>
+    implements $AppEvent_SignedOutCopyWith<$Res> {
+  _$AppEvent_SignedOutCopyWithImpl(this._self, this._then);
+
+  final AppEvent_SignedOut _self;
+  final $Res Function(AppEvent_SignedOut) _then;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? reason = null,}) {
+  return _then(AppEvent_SignedOut(
+reason: null == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+// dart format on
