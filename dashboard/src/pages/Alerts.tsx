@@ -3,9 +3,9 @@
 // happens. The rules and their evaluation are alerts.ts and useAlerts.ts.
 import { type FormEvent, type JSX, useEffect, useRef, useState } from "react";
 
-import { ALERT_KINDS, ALERT_LABEL, type AlertKind, type Thresholds, anyEnabled } from "../alerts.js";
+import { ALERT_KINDS, ALERT_LABEL, type AlertKind, type Thresholds, anyEnabled } from "../analytics/alerts.js";
 import type { Machine } from "../protocol.js";
-import type { AlertToast, Alerts } from "../useAlerts.js";
+import type { AlertToast, Alerts } from "../analytics/useAlerts.js";
 import { Corners, Tag } from "../ui.js";
 
 // "Alert" on a machine with rules firing, naming them on hover.

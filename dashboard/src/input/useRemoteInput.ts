@@ -1,6 +1,6 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 
-import { type InputEvent, type MouseButton, WHEEL_DELTA } from "./protocol.js";
+import { type InputEvent, type MouseButton, WHEEL_DELTA } from "../protocol.js";
 
 // Each button a machine is sent, by its bit in `PointerEvent.buttons`. The
 // rest (back, forward, a pen's eraser) are left alone.

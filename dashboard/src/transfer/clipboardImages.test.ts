@@ -8,8 +8,8 @@ import {
   imageProblem,
   pngSize,
 } from "./clipboardImages.js";
-import { MAX_CLIPBOARD_IMAGE_BYTES } from "./protocol.js";
-import { hkdf } from "./crypto.js";
+import { MAX_CLIPBOARD_IMAGE_BYTES } from "../protocol.js";
+import { hkdf } from "../security/crypto.js";
 
 // Enough of a PNG for its header to be read: the signature, then IHDR with
 // the width and height, then `length` bytes in all.

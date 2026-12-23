@@ -17,8 +17,8 @@ import {
 } from "react";
 import qrcode from "qrcode-generator";
 
-import { type User, setStepUpHandler, stepUp, stepUpPasskeyChallenge } from "./api.js";
-import { Alert, Corners, errorMessage } from "./ui.js";
+import { type User, setStepUpHandler, stepUp, stepUpPasskeyChallenge } from "../api.js";
+import { Alert, Corners, errorMessage } from "../ui.js";
 import { PasskeyCancelled, getPasskey, passkeysUsable } from "./webauthn.js";
 
 // Resolves true once the session has stepped up, false if the user cancelled.

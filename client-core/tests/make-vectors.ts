@@ -1,6 +1,6 @@
 // Makes vectors.json: what the dashboard's own code sends and accepts, for
 // the Rust client to be held to. Checked by both sides
-// (client-core/src/session/tests.rs and dashboard/src/clientVectors.test.ts).
+// (client-core/src/session/tests.rs and dashboard/src/security/clientVectors.test.ts).
 // The keys in it are made here and used nowhere else.
 //
 //   bun client-core/tests/make-vectors.ts
@@ -25,11 +25,11 @@ import {
   statement,
   toBase64,
   utf8,
-} from "../../dashboard/src/crypto.js";
+} from "../../dashboard/src/security/crypto.js";
 
 (globalThis as { window?: unknown }).window ??= globalThis;
-const { ViewSession } = await import("../../dashboard/src/e2e.js");
-const { signUp } = await import("../../dashboard/src/keys.js");
+const { ViewSession } = await import("../../dashboard/src/security/e2e.js");
+const { signUp } = await import("../../dashboard/src/security/keys.js");
 
 // --- An account, as signUp uploads it --------------------------------------
 

@@ -24,8 +24,8 @@ import {
   formatBytes,
   formatDuration,
   formatRate,
-} from "../metrics.js";
-import { type SparkSeries, sparkLabel, sparkPath } from "../sparkline.js";
+} from "../analytics/metrics.js";
+import { type SparkSeries, sparkLabel, sparkPath } from "../analytics/sparkline.js";
 import { Corners, Metric, Segmented } from "../ui.js";
 import type { EndProcessResult, MetricsActions } from "../useDashboard.js";
 import { ANSWER_TIMEOUT_MS } from "./ConfigPanel.js";

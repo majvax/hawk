@@ -1,5 +1,5 @@
 //! The account side of the encryption: what a password turns into, and the
-//! identity key every signature comes from (dashboard/src/keys.ts).
+//! identity key every signature comes from (dashboard/src/security/keys.ts).
 //!
 //! The password never leaves this device. It's stretched into a master key,
 //! and two keys come from that: the auth key, which is what the relay is sent

@@ -15,10 +15,10 @@ import {
   removeFactor,
   totpSetup,
 } from "../api.js";
-import { authKeyFor, logOut } from "../keys.js";
-import { CodeField, QrCode } from "../stepUp.js";
+import { authKeyFor, logOut } from "../security/keys.js";
+import { CodeField, QrCode } from "../security/stepUp.js";
 import { Alert, CodeBlock, ConfirmButton, Corners, CopyButton, Logo, Segmented, Tag, errorMessage } from "../ui.js";
-import { type CreationOptionsJson, PasskeyCancelled, createPasskey, passkeysUsable } from "../webauthn.js";
+import { type CreationOptionsJson, PasskeyCancelled, createPasskey, passkeysUsable } from "../security/webauthn.js";
 
 const DEFAULT_LABEL = "Authenticator app";
 const DEFAULT_PASSKEY_LABEL = "Passkey";

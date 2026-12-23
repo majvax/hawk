@@ -1,6 +1,6 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 
-import type { InputEvent, MouseButton } from "./protocol.js";
+import type { InputEvent, MouseButton } from "../protocol.js";
 import {
   type GestureAction,
   type TouchMode,

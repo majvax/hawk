@@ -9,7 +9,7 @@ import {
   revokeOtherSessions,
   revokeSession,
 } from "../api.js";
-import { fingerprint } from "../crypto.js";
+import { fingerprint } from "../security/crypto.js";
 import {
   type AppSettings,
   type AppUpdate,
@@ -20,7 +20,7 @@ import {
   installAppUpdate,
   saveAppSettings,
 } from "../desktop.js";
-import { type Identity, changePassword } from "../keys.js";
+import { type Identity, changePassword } from "../security/keys.js";
 import { ACCENT_PRESETS, DEFAULT_ACCENT, applyAccent, isAccent, loadAccent, saveAccent } from "../theme.js";
 import { Alert, ConfirmButton, Dot, Segmented, Tag, errorMessage } from "../ui.js";
 import { ActivityTable } from "./Activity.js";

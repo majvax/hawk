@@ -4,9 +4,9 @@
 // again (see client-core/tests/make-vectors.ts).
 import { describe, expect, test } from "bun:test";
 
-import vectors from "../../client-core/tests/vectors.json";
+import vectors from "../../../client-core/tests/vectors.json";
 import { fingerprint, fromBase64, statement, utf8, verify } from "./crypto.js";
-import type { InputEvent } from "./protocol.js";
+import type { InputEvent } from "../protocol.js";
 
 (globalThis as { window?: unknown }).window ??= globalThis;
 const { ViewSession } = await import("./e2e.js");

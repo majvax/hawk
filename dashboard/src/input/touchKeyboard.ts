@@ -1,4 +1,4 @@
-import { MAX_TEXT_UNITS, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_SHIFT, MODIFIER_WIN } from "./protocol.js";
+import { MAX_TEXT_UNITS, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_SHIFT, MODIFIER_WIN } from "../protocol.js";
 
 // Typing from a phone's on-screen keyboard. Those keyboards send text, not
 // keys: `keydown` mostly arrives as "Unidentified" (key code 229) while a
