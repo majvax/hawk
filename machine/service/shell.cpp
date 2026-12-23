@@ -7,6 +7,7 @@
 #undef NTDDI_VERSION
 #define NTDDI_VERSION 0x0A000006  // NTDDI_WIN10_RS5
 
+#include "shell_history.hpp"
 #include "win_util.hpp"
 
 #include <windows.h>
@@ -25,6 +26,7 @@
 #include <deque>
 #include <expected>
 #include <format>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -54,8 +56,12 @@ using win::user_token;
 // unacknowledged before the shell's output stops being read.
 constexpr std::size_t kChunkSize = 16 * 1024;
 constexpr std::uint64_t kWindow = 256 * 1024;
-constexpr std::size_t kMaxPerViewer = 2;
-constexpr std::size_t kMaxShells = 4;
+// What's kept of the output for a viewer coming back: under the window, so
+// it goes out in one go.
+constexpr std::size_t kHistory = 192 * 1024;
+// Counting the ones running without a viewer.
+constexpr std::size_t kMaxPerAccount = 4;
+constexpr std::size_t kMaxShells = 8;
 constexpr std::size_t kMaxIdLength = 40;
 constexpr int kMaxCols = 1000;
 constexpr int kMaxRows = 500;
@@ -69,6 +75,7 @@ struct RequestHeader {
     std::optional<std::string> shell;
     std::optional<std::string> account;
     std::optional<int>         bits;
+    bool                       keep = false;  // it knows how to attach again
 };
 
 struct ReplyHeader {
@@ -76,6 +83,9 @@ struct ReplyHeader {
     std::optional<std::uint64_t> offset;
     std::optional<std::uint32_t> code;
     std::optional<std::string>   message;
+    std::optional<int>           cols;
+    std::optional<int>           rows;
+    std::optional<std::uint64_t> length;
 };
 
 // One shell a viewer could open.
@@ -86,9 +96,20 @@ struct ShellChoice {
     std::vector<int>         bits;  // empty: whatever the command is
 };
 
+// One of the account's shells that's still running, or ended unseen.
+struct RunningShell {
+    std::string        id;
+    std::string        name;
+    std::string        account;
+    std::optional<int> bits;
+    bool               attached = false;  // someone has it open
+};
+
 struct Choices {
     std::optional<std::string> user;  // who is signed in
     std::vector<ShellChoice>   shells;
+    std::vector<RunningShell>  running;
+    std::uint32_t              keep_minutes = 0;
 };
 
 }  // namespace
@@ -99,7 +120,7 @@ template <>
 struct glz::meta<hawk::service::RequestHeader> {
     using T                     = hawk::service::RequestHeader;
     static constexpr auto value = object("id", &T::id, "cols", &T::cols, "rows", &T::rows, "received", &T::received,
-                                         "shell", &T::shell, "account", &T::account, "bits", &T::bits);
+                                         "shell", &T::shell, "account", &T::account, "bits", &T::bits, "keep", &T::keep);
 };
 
 template <>
@@ -112,14 +133,23 @@ struct glz::meta<hawk::service::ShellChoice> {
 template <>
 struct glz::meta<hawk::service::Choices> {
     using T                     = hawk::service::Choices;
-    static constexpr auto value = object("user", &T::user, "shells", &T::shells);
+    static constexpr auto value = object("user", &T::user, "shells", &T::shells, "running", &T::running,
+                                         "keep_minutes", &T::keep_minutes);
+};
+
+template <>
+struct glz::meta<hawk::service::RunningShell> {
+    using T                     = hawk::service::RunningShell;
+    static constexpr auto value = object("id", &T::id, "name", &T::name, "account", &T::account, "bits", &T::bits,
+                                         "attached", &T::attached);
 };
 
 template <>
 struct glz::meta<hawk::service::ReplyHeader> {
     using T                     = hawk::service::ReplyHeader;
     static constexpr auto value =
-        object("id", &T::id, "offset", &T::offset, "code", &T::code, "message", &T::message);
+        object("id", &T::id, "offset", &T::offset, "code", &T::code, "message", &T::message, "cols",
+               &T::cols, "rows", &T::rows, "length", &T::length);
 };
 
 namespace hawk::service {
@@ -165,6 +195,7 @@ struct AccountInfo {
 }
 
 constexpr std::string_view kConfigured = "default";
+constexpr std::string_view kConfiguredName = "Machine's default";
 constexpr std::string_view kAccountUser = "user";
 constexpr std::string_view kAccountSystem = "system";
 
@@ -262,6 +293,8 @@ struct Launch {
     std::wstring application;  // full path; empty to find it from the command line
     std::wstring command_line;
     std::string  label;  // for the log and errors
+    std::string  name;   // for the viewer, who may not read the config
+    std::optional<int> bits;
 };
 
 // One running shell. Its output is read on a thread of its own, which
@@ -269,8 +302,17 @@ struct Launch {
 // to exit and then closes the pseudoconsole, which is what lets the output
 // pipe reach its end once the last of the output is read.
 struct Shell {
-    std::uint64_t viewer = 0;
-    std::string   id;
+    std::string           id;
+    std::string           name;
+    std::optional<int>    bits;
+    bool                  system = false;
+
+    // Worker thread only.
+    ViewerHub::ShellOwner owner;
+    bool                  keep = false;  // goes on without a viewer
+    COORD                 size{};
+    std::chrono::steady_clock::time_point detached_at;
+
     HPCON         console = nullptr;
     UniqueHandle  input;   // what we write keystrokes to
     UniqueHandle  output;  // what we read the terminal from
@@ -278,8 +320,16 @@ struct Shell {
     UniqueHandle  job;
     UniqueHandle  stop;  // manual-reset; set when the viewer closes it
 
+    // Held from numbering output to sending it, so that what a viewer missed
+    // goes out before anything newer. Taken before `mutex`.
+    std::mutex              send_mutex;
+
     std::mutex              mutex;
     std::condition_variable window_open;
+    std::uint64_t           viewer = 0;  // none: 0. Written by the worker alone
+    ShellHistory            history{kHistory};
+    std::optional<DWORD>    ended;             // its exit code
+    bool                    reported = false;  // and a viewer was told
     std::uint64_t           sent = 0;
     std::uint64_t           acked = 0;
     bool                    closing = false;  // drain and discard: nobody is listening
@@ -287,6 +337,7 @@ struct Shell {
     std::atomic<bool>     console_closed{false};
     std::atomic<bool>     finished{false};
     std::uint64_t         bytes_in = 0;
+    std::atomic<std::uint64_t> bytes_out{0};
     std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
 
     std::jthread reader;
@@ -341,23 +392,34 @@ struct Drop {
     std::uint64_t viewer = 0;
 };
 
+struct HubChange {
+    ViewerHub*          hub = nullptr;
+    std::promise<void>* done = nullptr;
+};
+
+using Event = std::variant<Request, Drop, HubChange>;
+
 }  // namespace
 
 struct ShellSessions::Impl {
     ShellConfig config;
-    ViewerHub&  hub;
 
-    std::mutex                              mutex;
-    std::condition_variable                 wake;
-    std::deque<std::variant<Request, Drop>> queue;
-    bool                                    stopping = false;
+    // Changed by the worker alone, under the mutex; the shells' readers send
+    // through it under the same.
+    std::mutex hub_mutex;
+    ViewerHub* hub = nullptr;
 
-    // Worker thread only.
-    std::map<std::pair<std::uint64_t, std::string>, std::unique_ptr<Shell>> shells;
+    std::mutex              mutex;
+    std::condition_variable wake;
+    std::deque<Event>       queue;
+    bool                    stopping = false;
+
+    // Worker thread only. By account and the id its dashboard gave.
+    std::map<std::pair<std::string, std::string>, std::unique_ptr<Shell>> shells;
 
     std::jthread worker;
 
-    Impl(ShellConfig shell_config, ViewerHub& viewer_hub) : config(std::move(shell_config)), hub(viewer_hub) {
+    explicit Impl(ShellConfig shell_config) : config(std::move(shell_config)) {
         worker = std::jthread([this] { run(); });
     }
 
@@ -375,7 +437,7 @@ struct ShellSessions::Impl {
     Impl(Impl&&) = delete;
     Impl& operator=(Impl&&) = delete;
 
-    void push(std::variant<Request, Drop> event) {
+    void push(Event event) {
         {
             const std::lock_guard lock(mutex);
             queue.push_back(std::move(event));
@@ -385,7 +447,7 @@ struct ShellSessions::Impl {
 
     void run() {
         for (;;) {
-            std::deque<std::variant<Request, Drop>> events;
+            std::deque<Event> events;
             {
                 std::unique_lock lock(mutex);
                 // Woken for requests; otherwise now and then, to reap shells
@@ -399,8 +461,10 @@ struct ShellSessions::Impl {
             for (auto& event : events) {
                 if (auto* request = std::get_if<Request>(&event)) {
                     serve(request->viewer, request->message);
+                } else if (auto* drop = std::get_if<Drop>(&event)) {
+                    release([viewer = drop->viewer](const Shell& shell) { return shell.viewer == viewer; });
                 } else {
-                    close_viewer(std::get<Drop>(event).viewer);
+                    change_hub(std::get<HubChange>(event));
                 }
             }
             reap();
@@ -413,11 +477,63 @@ struct ShellSessions::Impl {
 
     void reply(std::uint64_t viewer, std::uint8_t op, const ReplyHeader& header, std::span<const std::byte> data = {}) {
         auto json = glz::write_json(header);
-        hub.send_shell(viewer, ChannelMessage{.op = op, .header = json.value_or("{}"), .data = {data.begin(), data.end()}});
+        const std::lock_guard lock(hub_mutex);
+        if (hub != nullptr) {
+            hub->send_shell(viewer,
+                            ChannelMessage{.op = op, .header = json.value_or("{}"), .data = {data.begin(), data.end()}});
+        }
+    }
+
+    // Worker thread only.
+    [[nodiscard]] std::string fingerprint_of(std::uint64_t viewer) {
+        return hub != nullptr ? hub->fingerprint_of(viewer) : std::string{};
+    }
+
+    void change_hub(const HubChange& change) {
+        // Another connection numbers its viewers anew.
+        release([](const Shell& shell) { return shell.viewer != 0; });
+        {
+            const std::lock_guard lock(hub_mutex);
+            hub = change.hub;
+        }
+        change.done->set_value();
+    }
+
+    void set_hub(ViewerHub* next) {
+        std::promise<void> done;
+        push(HubChange{.hub = next, .done = &done});
+        done.get_future().wait();
+    }
+
+    // The viewers of these are gone.
+    template <typename Predicate>
+    void release(Predicate predicate) {
+        for (auto it = shells.begin(); it != shells.end();) {
+            Shell& shell = *it->second;
+            if (!predicate(shell)) {
+                ++it;
+                continue;
+            }
+            if (!shell.keep) {
+                log_closed(shell);
+                it = shells.erase(it);
+                continue;
+            }
+            spdlog::info("shell: viewer {} left its {} running, for up to {} min", shell.viewer, shell.name,
+                         config.keep_minutes);
+            {
+                const std::lock_guard lock(shell.mutex);
+                shell.viewer = 0;
+                shell.sent = shell.acked = 0;
+            }
+            shell.detached_at = std::chrono::steady_clock::now();
+            shell.window_open.notify_all();  // nobody to wait for
+            ++it;
+        }
     }
 
     void fail(std::uint64_t viewer, const std::string& id, std::string message) {
-        spdlog::info("shell: viewer {} ({}): {}", viewer, hub.fingerprint_of(viewer), message);
+        spdlog::info("shell: viewer {} ({}): {}", viewer, fingerprint_of(viewer), message);
         reply(viewer, shell_op::error, ReplyHeader{.id = id, .message = std::move(message)});
     }
 
@@ -426,26 +542,43 @@ struct ShellSessions::Impl {
         if (glz::read<glz::opts{.error_on_unknown_keys = false}>(header, message.header) || !is_valid_id(header.id)) {
             return;
         }
-        const auto key = std::pair{viewer, header.id};
+        // It may have left since: then it has no shells to act on.
+        const auto owner = hub != nullptr ? hub->shell_owner(viewer) : std::nullopt;
+        if (!owner.has_value()) {
+            return;
+        }
         if (message.op == shell_op::open) {
-            open(viewer, header);
+            open(viewer, *owner, header);
             return;
         }
         if (message.op == shell_op::list) {
-            list(viewer, header.id);
+            list(viewer, *owner, header.id);
             return;
         }
-        const auto found = shells.find(key);
+        const auto found = shells.find(std::pair{owner->key, header.id});
         if (found == shells.end()) {
+            if (message.op == shell_op::attach) {
+                fail(viewer, header.id, "that shell has ended");
+            }
             return;
         }
         Shell& shell = *found->second;
+        if (message.op == shell_op::attach) {
+            attach(viewer, *owner, shell);
+            return;
+        }
+        // Another viewer of the same account has it: only closing it is
+        // still this one's to ask, as it is for one nobody has open.
+        if (shell.viewer != viewer && message.op != shell_op::close) {
+            return;
+        }
         switch (message.op) {
             case shell_op::input:
                 write_input(shell, message.data);
                 break;
             case shell_op::resize:
-                ResizePseudoConsole(shell.console, console_size(header.cols, header.rows));
+                shell.size = console_size(header.cols, header.rows);
+                ResizePseudoConsole(shell.console, shell.size);
                 break;
             case shell_op::ack: {
                 {
@@ -456,6 +589,9 @@ struct ShellSessions::Impl {
                 break;
             }
             case shell_op::close:
+                if (shell.viewer != 0 && shell.viewer != viewer) {
+                    reply(shell.viewer, shell_op::exited, ReplyHeader{.id = shell.id, .code = 1});
+                }
                 log_closed(shell);
                 shells.erase(found);  // shuts it down
                 break;
@@ -481,15 +617,71 @@ struct ShellSessions::Impl {
 
     // Both the config and the viewer's role have to allow it. Asked again
     // for every shell: what the dashboard was told doesn't count.
-    [[nodiscard]] bool may_open_system(std::uint64_t viewer) { return config.system && hub.may_open_system_shell(viewer); }
+    [[nodiscard]] bool may_open_system(std::uint64_t viewer) { return config.system && hub->may_open_system_shell(viewer); }
 
-    void list(std::uint64_t viewer, const std::string& id) {
+    // Gives a running shell to this viewer, with what it missed.
+    void attach(std::uint64_t viewer, const ViewerHub::ShellOwner& owner, Shell& shell) {
+        if (shell.system && !may_open_system(viewer)) {
+            fail(viewer, shell.id, "the machine doesn't allow shells as SYSTEM");
+            return;
+        }
+        const std::lock_guard sending(shell.send_mutex);
+        std::string           missed;
+        std::uint64_t         previous = 0;
+        std::optional<DWORD>  ended;
+        bool                  truncated = false;
+        {
+            const std::lock_guard lock(shell.mutex);
+            previous = std::exchange(shell.viewer, viewer);
+            missed = shell.history.replay();
+            truncated = shell.history.truncated();
+            shell.sent = missed.size();
+            shell.acked = 0;
+            ended = shell.ended;
+            shell.reported = ended.has_value();
+        }
+        shell.owner = owner;  // a renewed share's dates, too
+        shell.window_open.notify_all();
+        if (previous != 0 && previous != viewer) {
+            reply(previous, shell_op::detached, ReplyHeader{.id = shell.id});
+        }
+        spdlog::info("shell: viewer {} ({}) came back to its {}", viewer, fingerprint_of(viewer), shell.name);
+        reply(viewer, shell_op::attached,
+              ReplyHeader{.id = shell.id, .cols = shell.size.X, .rows = shell.size.Y, .length = missed.size()});
+        const auto bytes = std::as_bytes(std::span(missed));
+        for (std::size_t offset = 0; offset < bytes.size(); offset += kChunkSize) {
+            reply(viewer, shell_op::output, ReplyHeader{.id = shell.id, .offset = offset},
+                  bytes.subspan(offset, std::min(kChunkSize, bytes.size() - offset)));
+        }
+        if (ended.has_value()) {
+            reply(viewer, shell_op::exited, ReplyHeader{.id = shell.id, .code = *ended});
+        } else if (truncated) {
+            // Part of the picture may be missing: a full-screen program
+            // draws all of it again when its window changes size.
+            const COORD nudged{.X = shell.size.X, .Y = static_cast<SHORT>(std::max(1, shell.size.Y - 1))};
+            ResizePseudoConsole(shell.console, nudged);
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            ResizePseudoConsole(shell.console, shell.size);
+        }
+    }
+
+    void list(std::uint64_t viewer, const ViewerHub::ShellOwner& owner, const std::string& id) {
         const auto user = signed_in_user();
-        Choices    choices;
+        Choices    choices{.user = {}, .shells = {}, .running = {}, .keep_minutes = config.keep_minutes};
+        for (const auto& [key, shell] : shells) {
+            if (key.first == owner.key) {
+                choices.running.push_back(
+                    RunningShell{.id = shell->id,
+                                 .name = shell->name,
+                                 .account = std::string(shell->system ? kAccountSystem : kAccountUser),
+                                 .bits = shell->bits,
+                                 .attached = shell->viewer != 0 && shell->viewer != viewer});
+            }
+        }
         if (user.token) {
             choices.user = user.name;
             choices.shells.push_back(ShellChoice{.id = std::string(kConfigured),
-                                                 .name = "Machine's default",
+                                                 .name = std::string(kConfiguredName),
                                                  .accounts = {std::string(kAccountUser)},
                                                  .bits = {}});
         }
@@ -536,6 +728,7 @@ struct ShellSessions::Impl {
             }
             launch.command_line = std::move(*command);
             launch.label = config.command;
+            launch.name = kConfiguredName;
         } else {
             const auto* known = std::ranges::find(kKnownShells, std::string_view(wanted), &KnownShell::id);
             if (known == kKnownShells.end()) {
@@ -546,6 +739,8 @@ struct ShellSessions::Impl {
                 return std::unexpected("a shell is 64- or 32-bit");
             }
             launch.label = std::format("{} ({}-bit)", known->name, bits);
+            launch.name = known->name;
+            launch.bits = bits;
             launch.application = find_shell(*known, bits);
             if (launch.application.empty()) {
                 return std::unexpected(std::format("{} isn't installed on the machine", launch.label));
@@ -571,14 +766,14 @@ struct ShellSessions::Impl {
         return launch;
     }
 
-    void open(std::uint64_t viewer, const RequestHeader& header) {
-        const auto key = std::pair{viewer, header.id};
+    void open(std::uint64_t viewer, const ViewerHub::ShellOwner& owner, const RequestHeader& header) {
+        const auto key = std::pair{owner.key, header.id};
         if (shells.contains(key)) {
             return;
         }
         const auto mine = static_cast<std::size_t>(
-            std::ranges::count_if(shells, [viewer](const auto& entry) { return entry.first.first == viewer; }));
-        if (mine >= kMaxPerViewer || shells.size() >= kMaxShells) {
+            std::ranges::count_if(shells, [&](const auto& entry) { return entry.first.first == owner.key; }));
+        if (mine >= kMaxPerAccount || shells.size() >= kMaxShells) {
             fail(viewer, header.id, "too many shells open; close one first");
             return;
         }
@@ -596,7 +791,13 @@ struct ShellSessions::Impl {
         }
         (*shell)->viewer = viewer;
         (*shell)->id = header.id;
-        spdlog::info("shell: viewer {} ({}) opened \"{}\" as {}", viewer, hub.fingerprint_of(viewer), launch->label,
+        (*shell)->owner = owner;
+        (*shell)->name = launch->name;
+        (*shell)->bits = launch->bits;
+        (*shell)->system = launch->system;
+        (*shell)->size = console_size(header.cols, header.rows);
+        (*shell)->keep = header.keep && config.keep_minutes > 0 && !owner.single_view;
+        spdlog::info("shell: viewer {} ({}) opened \"{}\" as {}", viewer, fingerprint_of(viewer), launch->label,
                      launch->account.name);
         reply(viewer, shell_op::opened, ReplyHeader{.id = header.id});
         start(**shell);
@@ -714,7 +915,10 @@ struct ShellSessions::Impl {
         for (;;) {
             {
                 std::unique_lock lock(shell.mutex);
-                shell.window_open.wait(lock, [&] { return shell.closing || shell.sent - shell.acked < kWindow; });
+                // With no viewer the program runs on, into the history.
+                shell.window_open.wait(lock, [&] {
+                    return shell.closing || shell.viewer == 0 || shell.sent - shell.acked < kWindow;
+                });
             }
             DWORD read = 0;
             if (ReadFile(shell.output.get(), buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr) ==
@@ -722,28 +926,45 @@ struct ShellSessions::Impl {
                 read == 0) {
                 break;
             }
-            std::uint64_t offset = 0;
+            const auto            data = std::span(buffer).first(read);
+            const std::lock_guard sending(shell.send_mutex);
+            std::uint64_t         offset = 0;
+            std::uint64_t         viewer = 0;
             {
                 const std::lock_guard lock(shell.mutex);
                 if (shell.closing) {
                     continue;  // drained, not sent
                 }
+                shell.bytes_out += read;
+                shell.history.append(data);
+                viewer = shell.viewer;
+                if (viewer == 0) {
+                    continue;
+                }
                 offset = shell.sent;
                 shell.sent += read;
             }
-            reply(shell.viewer, shell_op::output, ReplyHeader{.id = shell.id, .offset = offset},
-                  std::span(buffer).first(read));
+            reply(viewer, shell_op::output, ReplyHeader{.id = shell.id, .offset = offset},
+                  data);
         }
-        bool closing = false;
+        DWORD code = 0;
+        WaitForSingleObject(shell.process.get(), 2000);
+        GetExitCodeProcess(shell.process.get(), &code);
+        // What it started ends with it, whether or not anyone is there to
+        // see it end.
+        TerminateJobObject(shell.job.get(), 1);
         {
-            const std::lock_guard lock(shell.mutex);
-            closing = shell.closing;
-        }
-        if (!closing) {
-            DWORD code = 0;
-            WaitForSingleObject(shell.process.get(), 2000);
-            GetExitCodeProcess(shell.process.get(), &code);
-            reply(shell.viewer, shell_op::exited, ReplyHeader{.id = shell.id, .code = code});
+            const std::lock_guard sending(shell.send_mutex);
+            std::uint64_t         viewer = 0;
+            {
+                const std::lock_guard lock(shell.mutex);
+                shell.ended = code;
+                viewer = shell.closing ? 0 : shell.viewer;
+                shell.reported = viewer != 0;
+            }
+            if (viewer != 0) {
+                reply(viewer, shell_op::exited, ReplyHeader{.id = shell.id, .code = code});
+            }
         }
         shell.finished.store(true);
         wake.notify_one();
@@ -752,25 +973,35 @@ struct ShellSessions::Impl {
     void log_closed(const Shell& shell) {
         const auto seconds =
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - shell.started).count();
-        spdlog::info("shell: viewer {}'s shell closed after {}s ({} bytes in, {} bytes out)", shell.viewer, seconds,
-                     shell.bytes_in, shell.sent);
+        spdlog::info("shell: {} closed after {}s ({} bytes in, {} bytes out)",
+                     shell.viewer != 0 ? std::format("viewer {}'s {}", shell.viewer, shell.name)
+                                       : std::format("a {} without a viewer", shell.name),
+                     seconds, shell.bytes_in, shell.bytes_out.load());
     }
 
-    void close_viewer(std::uint64_t viewer) {
-        for (auto it = shells.begin(); it != shells.end();) {
-            if (it->first.first == viewer) {
-                log_closed(*it->second);
-                it = shells.erase(it);
-            } else {
-                ++it;
+    // Whether there's no reason left to have it: it exited and its viewer
+    // knows, nobody came back for it, or they no longer may.
+    [[nodiscard]] bool is_over(Shell& shell) {
+        if (shell.finished.load()) {
+            const std::lock_guard lock(shell.mutex);
+            if (shell.reported || !shell.keep) {
+                return true;
             }
         }
+        if (shell.viewer == 0 &&
+            std::chrono::steady_clock::now() - shell.detached_at > std::chrono::minutes(config.keep_minutes)) {
+            return true;
+        }
+        const auto now =
+            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch());
+        // An expired share ends it with the relay unreachable too.
+        return (shell.owner.not_after.has_value() && now.count() >= *shell.owner.not_after) ||
+               (hub != nullptr && !hub->may_keep_shell(shell.owner));
     }
 
-    // Shells that exited on their own.
     void reap() {
         for (auto it = shells.begin(); it != shells.end();) {
-            if (it->second->finished.load()) {
+            if (is_over(*it->second)) {
                 log_closed(*it->second);
                 it = shells.erase(it);
             } else {
@@ -780,10 +1011,17 @@ struct ShellSessions::Impl {
     }
 };
 
-ShellSessions::ShellSessions(ShellConfig config, ViewerHub& hub)
-    : impl_(std::make_unique<Impl>(std::move(config), hub)) {}
+ShellSessions::ShellSessions(ShellConfig config) : impl_(std::make_unique<Impl>(std::move(config))) {}
 
 ShellSessions::~ShellSessions() = default;
+
+void ShellSessions::connect(ViewerHub& hub) {
+    impl_->set_hub(&hub);
+}
+
+void ShellSessions::disconnect() {
+    impl_->set_hub(nullptr);
+}
 
 void ShellSessions::handle(std::uint64_t viewer, ChannelMessage message) {
     impl_->push(Request{.viewer = viewer, .message = std::move(message)});

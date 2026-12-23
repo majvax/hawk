@@ -1499,6 +1499,38 @@ bool ViewerHub::send_metrics(std::uint64_t viewer, const ChannelMessage& message
     return true;
 }
 
+std::optional<ViewerHub::ShellOwner> ViewerHub::shell_owner(std::uint64_t viewer) {
+    auto&                 impl = *impl_;
+    const std::lock_guard lock(impl.mutex);
+    const auto            found = impl.viewers.find(viewer);
+    if (found == impl.viewers.end() || !impl.may_use_shell(found->second)) {
+        return std::nullopt;
+    }
+    const Viewer& session = found->second;
+    return ShellOwner{.key = session.viewer_key,
+                      .grant_issued = session.grant_issued,
+                      .not_after = session.not_after,
+                      .single_view = session.single_view_grant.has_value()};
+}
+
+bool ViewerHub::may_keep_shell(const ShellOwner& owner) {
+    auto&                 impl = *impl_;
+    const std::lock_guard lock(impl.mutex);
+    if (owner.grant_issued == 0) {
+        // Enrolled again by someone else meanwhile, it's nobody's.
+        return owner.key == impl.owner_key_text;
+    }
+    if (owner.grant_issued <= impl.state.get(impl.state.revoked, owner.key) ||
+        (owner.not_after.has_value() && unix_seconds() >= *owner.not_after)) {
+        return false;
+    }
+    return std::ranges::none_of(impl.viewers, [&](const auto& entry) {
+        const Viewer& viewer = entry.second;
+        return viewer.viewer_key == owner.key && viewer.grant_issued >= owner.grant_issued &&
+               !impl.may_use_shell(viewer);
+    });
+}
+
 bool ViewerHub::may_open_system_shell(std::uint64_t viewer) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);

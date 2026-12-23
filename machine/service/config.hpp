@@ -55,6 +55,8 @@ struct FilesConfig {
     std::uint64_t max_size = default_max_file_size;
 };
 
+inline constexpr std::uint32_t max_shell_keep_minutes = 7 * 24 * 60;
+
 struct ShellConfig {
     // Off unless the machine's owner turns it on.
     bool enabled = false;
@@ -63,6 +65,9 @@ struct ShellConfig {
     std::string command = "powershell.exe -NoLogo";
     // Whether the owner may open one as SYSTEM instead. Nobody else can.
     bool system = false;
+    // How long a shell goes on once its viewer is gone, for them to come
+    // back to. 0 ends it as they leave.
+    std::uint32_t keep_minutes = 8 * 60;
 };
 
 struct RelayConfig {
@@ -165,6 +170,7 @@ struct MachineConfig {
 //   enabled = false
 //   command = "powershell.exe -NoLogo"
 //   system = false       # the owner may open shells as SYSTEM
+//   keep_minutes = 480   # how long one goes on without its viewer; 0: not
 //
 //   [[relay]]
 //   url = "wss://relay.example.com/v1/ws"
