@@ -51,6 +51,22 @@ jobs:
       - run: cargo clippy --locked --all-targets -p hawk-client
       - run: cargo clippy --locked -p hawk-relay -p hawk-update -p hawk-setup
 
+  container:
+    # The relay's image builds, starts, and finds itself healthy.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t hawk-relay .
+      - run: |
+          docker run -d --name relay -e PUBLIC_URL=http://localhost:8443 -p 8443:8443 hawk-relay
+          for _ in $(seq 20); do
+            docker exec relay /usr/local/bin/hawk-relay healthcheck && break
+            sleep 1
+          done
+          docker logs relay
+          docker exec relay /usr/local/bin/hawk-relay healthcheck
+          curl -fsS http://localhost:8443/ | grep -q '<title>'
+
   app-linux:
     # The desktop app on Linux (release.yml bundles it as an AppImage).
     runs-on: ubuntu-22.04
