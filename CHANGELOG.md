@@ -28,6 +28,12 @@ Each release's section becomes its release notes (see
   shown, and plugging in, moving or resizing a screen is followed live. To
   keep the others private, set `displays.shareable = "primary"` in the
   machine's config. The relay and the machine both need this version.
+- **Choose which shell opens.** The arrow beside **New shell** picks Windows
+  PowerShell, PowerShell 7 or Command Prompt, in 64 or 32 bits, and
+  remembers it for each machine. With `shell.system = true` in the machine's
+  config, its owner can also open shells as SYSTEM, even with nobody signed
+  in. That's off by default, never available to shares, and can only be
+  turned on at the PC. Needs this version on the machine.
 - **Very large screens work.** A picture larger than hardware H.264 encoders
   take (4096 pixels a side, 4096 × 2160 in all) is scaled down to fit.
 - **Hovering over a machine's screen no longer moves its pointer.** Control

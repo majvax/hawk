@@ -265,10 +265,14 @@ File transfer is off unless the machine's
 
 A shell on the machine, running as the signed-in user, with no video at
 all: it works over a slow connection. **New shell** opens one; each is a
-tab. **Full screen** sends shortcuts like `Ctrl+W` to the shell too.
+tab. The arrow beside it chooses which shell, in 64 or 32 bits, and this
+browser remembers it for each machine. **Full screen** sends shortcuts like `Ctrl+W` to the shell too.
 
 Shells are off unless the machine's
-[config file](/docs/machine-config#shell) turns them on.
+[config file](/docs/machine-config#shell) turns them on. The same file can
+let the owner run them **as SYSTEM**, which works with nobody signed in and
+has full control of the PC. Those tabs are marked, and one never opens
+without a click.
 
 ## Config
 

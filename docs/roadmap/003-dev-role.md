@@ -30,11 +30,22 @@ whatever the relay forwards, and capture doesn't even start for it.
   tab, which can go full screen with keyboard lock, so Ctrl+W, Alt+Tab and
   Esc reach the shell (holding Esc leaves).
 * **Privilege.** This is the sharpest edge in the whole system, so the shell
-  is **not** SYSTEM. It runs as the interactive user, with that user's
+  is **not** SYSTEM by default. It runs as the interactive user, with that user's
   environment and home directory, and the service refuses to open one
-  when nobody is logged on or the token is LocalSystem. Every shell runs
+  when nobody is logged on or that user's token is LocalSystem. Every shell runs
   in a job object that kills everything it started once the shell closes:
   the tab closing, the viewer leaving, or the connection dropping.
+* **SYSTEM, for the owner.** `shell.system`, off and locked by default,
+  lets the owner role alone choose SYSTEM, for a PC with nobody signed in or
+  a broken profile. A dev share can't: existing shares would have become
+  full admin access. It runs in the service's own session, on no one's
+  desktop, and only as an installed shell found by full path in System32,
+  SysWOW64 or Program Files, never as the configured command.
+* **Choosing.** The dashboard asks what's available (`list`) and is told
+  only what would work for that viewer right then; `open` names a shell, an
+  account and 64 or 32 bits from it, never a command line. It asks once the
+  terminal is shown, since the relay logs the first message as a shell
+  being used. Either side being older falls back to the configured command.
 * **Flow control.** At most 256 KB of output is unacknowledged per shell,
   and the dashboard only acknowledges what the terminal has drawn, so a
   command printing without end can't flood the relay or the viewer.
@@ -45,6 +56,7 @@ whatever the relay forwards, and capture doesn't even start for it.
   [[shell]]
   enabled = true
   command = "powershell.exe -NoLogo"   # pwsh.exe, cmd.exe, ...
+  system = false                       # the owner may choose SYSTEM
   ```
 
 * **Accountable.** Every shell is logged with who opened it, as which user,
