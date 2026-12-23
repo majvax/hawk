@@ -24,6 +24,7 @@ import { type Identity, changePassword } from "../keys.js";
 import { ACCENT_PRESETS, DEFAULT_ACCENT, applyAccent, isAccent, loadAccent, saveAccent } from "../theme.js";
 import { Alert, ConfirmButton, Dot, Segmented, Tag, errorMessage } from "../ui.js";
 import { ActivityTable } from "./Activity.js";
+import { NetworksSection } from "./Networks.js";
 import { TwoFactorSection } from "./TwoFactor.js";
 
 const MIN_PASSWORD_LENGTH = 10; // mirrors auth::MIN_PASSWORD_LEN
@@ -62,6 +63,7 @@ export function SettingsPage({
         }}
       />
       <SessionsSection sessions={sessions} refresh={refreshSessions} />
+      <NetworksSection onChanged={refreshSessions} />
       <PasswordSection user={user} onChanged={refreshSessions} />
       <section className="section">
         <div className="section-aside">

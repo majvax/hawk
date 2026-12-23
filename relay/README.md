@@ -77,7 +77,8 @@ separately hosted dashboard, comma separated), `HAWK_WEBAUTHN_RP_ID` and
 believed about the client's address; see
 [Client addresses](../docs/004-security.md#client-addresses)),
 `HAWK_DENY_NETWORKS` and `HAWK_DASHBOARD_ALLOW_NETWORKS` (who may use the
-relay, by address; see [Address lists](../docs/004-security.md#address-lists)),
+relay, by address; accounts have lists of their own, which
+`hawk-relay clear-networks <email>` clears; see [Address lists](../docs/004-security.md#address-lists)),
 `HAWK_AUDIT_RETENTION_DAYS` (how many days the audit log keeps events,
 default 90, `0` for forever; pruned hourly), `HAWK_BACKUP_DIR`,
 `HAWK_BACKUP_INTERVAL` and `HAWK_BACKUP_KEEP` (scheduled backups, below),
