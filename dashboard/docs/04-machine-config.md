@@ -52,13 +52,14 @@ max_size = 1073741824    # bytes per file, either way; at most 64 GiB
 [[shell]]
 enabled = true
 command = "powershell.exe -NoLogo"   # or pwsh.exe, cmd.exe, ...
+system = false           # let the owner open shells as SYSTEM
 
 [[metrics]]
 enabled = true           # the Analytics and Processes tabs
 history_days = 7         # how long the machine keeps its history, 1 to 90
 
 [[locked]]               # what the Config tab may only read; see below
-keys = ["shell.enabled", "shell.command", "files.enabled", "files.drop_dir",
+keys = ["shell.enabled", "shell.command", "shell.system", "files.enabled", "files.drop_dir",
         "relay.url", "update.manifest_url", "update.public_key"]
 ```
 
@@ -86,13 +87,14 @@ it).
 
 **Locked settings** can only be changed at the machine. By default those
 are the ones that widen what the machine allows: `shell.enabled`,
-`shell.command`, `files.enabled`, `files.drop_dir`, `relay.url`,
+`shell.command`, `shell.system`, `files.enabled`, `files.drop_dir`, `relay.url`,
 `update.manifest_url`, `update.public_key` and `displays.shareable`. A
 `[[locked]]` table
 replaces that list: add `clipboard.mode` to keep the clipboard as you set
 it here, or leave `keys = []` to let the owner change everything from the
 dashboard. A name in it that isn't a setting locks everything, so a typo
-can't unlock anything.
+can't unlock anything, and a list that has `shell.enabled` or
+`shell.command` locks `shell.system` too.
 
 ## Audio
 
@@ -152,12 +154,21 @@ operation runs as the signed-in user, never as SYSTEM.
 
 Gives a terminal on the machine to the owner and to **Shell only** shares.
 
-- The shell runs **as the signed-in user**, never as SYSTEM, and only
-  while someone is signed in.
+- The viewer picks an installed shell: Windows PowerShell, PowerShell 7
+  (from its normal installer, in Program Files) or Command Prompt, in 64 or
+  32 bits. `command` is the one offered as **Machine's default**.
+- The shell runs **as the signed-in user**, and only while someone is
+  signed in, unless `system` is on.
+- **`system = true`** lets the machine's **owner**, and never a share, open
+  shells as SYSTEM instead. They work with nobody signed in, such as after a
+  restart, and have full control of the PC, so it's off by default and can
+  only be turned on at the PC unless you unlock it. `command` never runs as SYSTEM, only the
+  installed shells.
 - Closing the tab, leaving, or losing the connection ends the shell and
   everything it started.
 - Each viewer can have 2 shells open, and the machine 4.
-- Every shell is logged with who opened it and for how long. What's typed
+- Every shell is logged on the machine with who opened it, which one, as
+  which account and for how long. What's typed
   isn't.
 
 ## Metrics

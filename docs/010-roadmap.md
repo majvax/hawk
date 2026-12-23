@@ -19,6 +19,7 @@
 - [x] Machine analytics (CPU/RAM/GPU/disk/network, processes) with charts, history kept on the machine, end-to-end encrypted
 - [x] Analytics alerts (CPU, memory, disk, temperature, offline; checked in the browser), sparklines, temperatures, ending processes
 - [x] `dev` role: a shell instead of a video stream, for low bandwidth (ConPTY as the logged-on user)
+- [x] Choosing the shell, its account (the signed-in user, or SYSTEM for the owner) and 32 or 64-bit
 - [x] GUI and CLI installer (`hawk-setup`): machine, relay, app; preflight, repair, uninstall
 - [ ] Installer pre-stamped by the dashboard with relay URL, pin and enroll code; Authenticode signing
 - [x] Machine config file, schema-described and synced to the dashboard: control reads it, the owner edits it
