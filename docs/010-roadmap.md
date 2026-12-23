@@ -22,7 +22,8 @@
 - [x] GUI and CLI installer (`hawk-setup`): machine, relay, app; preflight, repair, uninstall
 - [ ] Installer pre-stamped by the dashboard with relay URL, pin and enroll code; Authenticode signing
 - [x] Machine config file, schema-described and synced to the dashboard: control reads it, the owner edits it
-- [ ] Multiple display support (per-display capture, display-aware input)
+- [x] Choosing among a machine's displays: per-display capture, display-aware input, hot-plug, `displays.shareable`
+- [ ] All displays in one picture, and rotated displays upright
 - [x] Touch input: trackpad and direct modes, pinch-zoom of the picture on the viewer's side, the phone's keyboard and a row of extra keys
 - [x] Text input as characters (`KEYEVENTF_UNICODE`), independent of the machine's keyboard layout
 - [x] Audio (WASAPI loopback, Opus) alongside the video stream
@@ -65,7 +66,7 @@ the top, and keeps the original plan.
 | 003 | [`dev` role: a shell, and nothing else](roadmap/003-dev-role.md) | built |
 | 004 | [Installer](roadmap/004-installer.md) | built, except the stamped download and code signing |
 | 005 | [Synced configuration file](roadmap/005-synced-configuration.md) | built |
-| 006 | [Multiple displays](roadmap/006-multiple-displays.md) | not built |
+| 006 | [Multiple displays](roadmap/006-multiple-displays.md) | choosing one is built; all at once and rotated ones aren't |
 | 007 | [Audio](roadmap/007-audio.md) | built |
 | 008 | [Clipboard sync and file transfer](roadmap/008-clipboard-and-files.md) | built |
 | 009 | [Remote power actions, reboot-and-reconnect and Wake-on-LAN](roadmap/009-remote-power.md) | built, except Wake-on-LAN, sleep and hibernate |
