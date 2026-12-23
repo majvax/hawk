@@ -13,8 +13,12 @@ export interface Display {
   primary: boolean;
 }
 
+// What the machine calls all of its screens in one picture.
+export const ALL_DISPLAYS = "all";
+
 export interface Displays {
   displays: Display[];
+  // One of their ids, or ALL_DISPLAYS.
   current: string;
 }
 
@@ -36,6 +40,7 @@ export function parseDisplays(event: { displays: unknown; current: unknown }): D
 
 // "Display 2" for DISPLAY2, as Windows' own settings number them.
 export function displayLabel(id: string): string {
+  if (id === ALL_DISPLAYS) return "All displays";
   const number = /^DISPLAY(\d+)$/.exec(id)?.[1];
   return number === undefined ? id : `Display ${number}`;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { type Display, displayLabel, parseDisplays, placeDisplays } from "./displays.js";
+import { ALL_DISPLAYS, type Display, displayLabel, parseDisplays, placeDisplays } from "./displays.js";
 
 const main: Display = { id: "DISPLAY1", x: 0, y: 0, width: 1920, height: 1080, primary: true };
 const side: Display = { id: "DISPLAY2", x: -1080, y: -420, width: 1080, height: 1920, primary: false };
@@ -20,6 +20,7 @@ describe("displays", () => {
   test("are numbered as Windows does", () => {
     expect(displayLabel("DISPLAY12")).toBe("Display 12");
     expect(displayLabel("Projector")).toBe("Projector");
+    expect(displayLabel(ALL_DISPLAYS)).toBe("All displays");
   });
 
   test("are drawn to scale, a screen left of the primary one included", () => {
