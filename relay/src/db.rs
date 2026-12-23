@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::account_networks::AccountNetworks;
 use crate::client_ip::Network;
+use crate::sign_in_alerts::{self, AlertView, News, Place};
 
 /// Schema migrations, applied in order. `PRAGMA user_version` records how
 /// many have run. Append new ones; never edit a released one.
@@ -242,6 +243,28 @@ const MIGRATIONS: &[&str] = &["
     -- no limit (see account_networks.rs).
     ALTER TABLE users ADD COLUMN allowed_networks TEXT;
     ALTER TABLE users ADD COLUMN denied_networks TEXT;
+", "
+    -- Alerts about sign-ins from somewhere new (see sign_in_alerts.rs): what
+    -- each account has signed in from, and the alerts nobody answered yet.
+    ALTER TABLE users ADD COLUMN sign_in_alerts INTEGER NOT NULL DEFAULT 1;
+    CREATE TABLE known_places (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind    TEXT    NOT NULL CHECK (kind IN ('network', 'browser')),
+        value   TEXT    NOT NULL,
+        PRIMARY KEY (user_id, kind, value)
+    ) WITHOUT ROWID;
+    CREATE TABLE sign_in_alerts (
+        id          INTEGER PRIMARY KEY,
+        user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        session_id  INTEGER REFERENCES sessions(id) ON DELETE SET NULL,  -- the new one, while it lasts
+        at          INTEGER NOT NULL,
+        ip          TEXT    NOT NULL,
+        user_agent  TEXT,
+        new_network TEXT,   -- as in known_places; NULL when it was known
+        new_browser TEXT
+    );
+    CREATE INDEX sign_in_alerts_user_id ON sign_in_alerts (user_id);
+    CREATE INDEX sign_in_alerts_session_id ON sign_in_alerts (session_id);
 "];
 
 #[derive(Clone)]
@@ -522,6 +545,126 @@ pub fn create_session(
     Ok(conn.last_insert_rowid())
 }
 
+/// Starts a session for someone who just signed in, and learns where from.
+/// What was new about it, and whether the account is alerted: not on its
+/// first sign-in, nor with alerts off.
+pub fn sign_in(
+    conn: &Connection,
+    token_hash: &[u8],
+    user_id: i64,
+    origin: &SessionOrigin,
+    now: i64,
+    expires_at: i64,
+    step_up_at: Option<i64>,
+) -> rusqlite::Result<(News, bool)> {
+    let tx = conn.unchecked_transaction()?;
+    // Sessions from before places were remembered count too.
+    for row in list_sessions(&tx, user_id, now)? {
+        if let Some(ip) = row.ip {
+            learn_place(&tx, user_id, &Place::from(&SessionOrigin { user_agent: row.user_agent, ip }))?;
+        }
+    }
+    let first: bool =
+        tx.query_row("SELECT NOT EXISTS (SELECT 1 FROM known_places WHERE user_id = ?1)", [user_id], |row| row.get(0))?;
+    let place = Place::from(origin);
+    let learned = learn_place(&tx, user_id, &place)?;
+    let news = if first { News::default() } else { learned };
+    let session_id = create_session(&tx, token_hash, user_id, origin, now, expires_at, step_up_at)?;
+    let alert = news.any() && sign_in_alerts_enabled(&tx, user_id)?;
+    if alert {
+        tx.execute(
+            "INSERT INTO sign_in_alerts (user_id, session_id, at, ip, user_agent, new_network, new_browser)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                user_id,
+                session_id,
+                now,
+                origin.ip,
+                origin.user_agent,
+                news.address.then_some(place.network),
+                news.browser.then_some(place.browser)
+            ],
+        )?;
+    }
+    tx.commit()?;
+    Ok((news, alert))
+}
+
+/// Remembers a place, and says what about it wasn't known.
+fn learn_place(conn: &Connection, user_id: i64, place: &Place) -> rusqlite::Result<News> {
+    let mut statement =
+        conn.prepare_cached("INSERT OR IGNORE INTO known_places (user_id, kind, value) VALUES (?1, ?2, ?3)")?;
+    let mut learn =
+        |kind: &str, value: &str| statement.execute(params![user_id, kind, value]).map(|learned| learned > 0);
+    Ok(News { address: learn("network", &place.network)?, browser: learn("browser", &place.browser)? })
+}
+
+pub fn sign_in_alerts_enabled(conn: &Connection, user_id: i64) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT sign_in_alerts FROM users WHERE id = ?1", [user_id], |row| row.get(0))
+}
+
+/// Returns false when it already was.
+pub fn set_sign_in_alerts(conn: &Connection, user_id: i64, enabled: bool) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE users SET sign_in_alerts = ?1 WHERE id = ?2 AND sign_in_alerts <> ?1",
+        params![enabled, user_id],
+    )?;
+    Ok(changed > 0)
+}
+
+/// The account's unanswered alerts, newest first, but not one about
+/// `session_id` itself.
+pub fn list_sign_in_alerts(conn: &Connection, user_id: i64, session_id: i64) -> rusqlite::Result<Vec<AlertView>> {
+    let mut statement = conn.prepare(
+        "SELECT id, at, ip, user_agent, new_network IS NOT NULL, new_browser IS NOT NULL FROM sign_in_alerts
+          WHERE user_id = ?1 AND session_id IS NOT ?2 ORDER BY id DESC",
+    )?;
+    statement
+        .query_map([user_id, session_id], |row| {
+            Ok(AlertView {
+                id: row.get(0)?,
+                at: row.get(1)?,
+                ip: row.get(2)?,
+                user_agent: row.get(3)?,
+                new_address: row.get(4)?,
+                new_browser: row.get(5)?,
+            })
+        })?
+        .collect()
+}
+
+/// Settles an alert from the session `by`. Not theirs: ends every other
+/// session and forgets what was new. Returns false if `by` has no such alert
+/// to answer.
+pub fn answer_sign_in_alert(
+    conn: &Connection,
+    user_id: i64,
+    by: i64,
+    alert_id: i64,
+    mine: bool,
+) -> rusqlite::Result<bool> {
+    let tx = conn.unchecked_transaction()?;
+    let place: Option<(Option<String>, Option<String>)> = tx
+        .query_row(
+            "DELETE FROM sign_in_alerts WHERE id = ?1 AND user_id = ?2 AND session_id IS NOT ?3
+             RETURNING new_network, new_browser",
+            [alert_id, user_id, by],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((network, browser)) = place else { return Ok(false) };
+    if !mine {
+        delete_other_sessions(&tx, user_id, by)?;
+        tx.execute(
+            "DELETE FROM known_places
+              WHERE user_id = ?1 AND ((kind = 'network' AND value = ?2) OR (kind = 'browser' AND value = ?3))",
+            params![user_id, network, browser],
+        )?;
+    }
+    tx.commit()?;
+    Ok(true)
+}
+
 /// A live session and where its account stands on second factors and
 /// email.
 pub struct SessionInfo {
@@ -793,6 +936,7 @@ pub fn purge_expired(conn: &Connection, now: i64) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM invites WHERE used_by IS NULL AND expires_at <= ?1", [now])?;
     conn.execute("DELETE FROM enrollment_codes WHERE expires_at <= ?1", [now])?;
     conn.execute("DELETE FROM email_verifications WHERE expires_at <= ?1", [now])?;
+    conn.execute("DELETE FROM sign_in_alerts WHERE at <= ?1", [now - sign_in_alerts::KEPT_SECONDS])?;
     Ok(())
 }
 

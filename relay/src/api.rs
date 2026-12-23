@@ -36,6 +36,7 @@ use crate::error::ApiError;
 use crate::mail;
 use crate::mfa::{self, Answer, Proof};
 use crate::passkeys::Ceremony;
+use crate::sign_in_alerts::{self, News};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -241,12 +242,13 @@ pub async fn login(
 
     let account = state.db.call(move |conn| db::account_flags(conn, user_id)).await?;
     if account.mfa {
-        let ticket = state.mfa_tickets.issue(user_id, session_origin(peer, &headers));
+        let ticket = state.mfa_tickets.issue(user_id);
         let passkey_rp_id = state.passkeys.rp_id().filter(|_| account.passkeys).map(str::to_owned);
         return Ok((jar, None, Json(LoginOutcome::MfaRequired { mfa_required: true, ticket, passkey_rp_id })));
     }
-    let (jar, token) = start_session(&state, jar, &headers, user_id, session_origin(peer, &headers), false).await?;
-    state.audit.record(Event::new(Kind::SignIn).by(user_id).client(&client));
+    let origin = session_origin(peer, &headers);
+    let (jar, token, news) = start_session(&state, jar, &headers, &found.user, origin, false).await?;
+    state.audit.record(Event::new(Kind::SignIn).by(user_id).client(&client).details(news.mark(Details::default())));
     Ok((jar, token, Json(LoginOutcome::SignedIn(UserView::new(&state, found.user, account)))))
 }
 
@@ -288,7 +290,7 @@ pub async fn login_mfa(
         state.audit.record(Event::new(Kind::MfaFailed).by(user_id).client(&client).details(body.answer.details()));
         return Err(mfa::wrong_answer(&body.answer));
     };
-    let redeemed = state.mfa_tickets.redeem(&body.ticket).ok_or_else(expired)?;
+    state.mfa_tickets.redeem(&body.ticket).ok_or_else(expired)?;
 
     // Disabled since the password was checked: no session.
     let (user, account, networks) = state
@@ -305,8 +307,9 @@ pub async fn login_mfa(
         state.audit.record(Event::new(Kind::SignInFailed).by(user.id).client(&client).details(details));
         return Err(account_networks::refused(address));
     }
-    let (jar, token) = start_session(&state, jar, &headers, redeemed.user_id, redeemed.origin, true).await?;
-    state.audit.record(Event::new(Kind::SignIn).by(user.id).client(&client).details(proof.details()));
+    let origin = session_origin(peer, &headers);
+    let (jar, token, news) = start_session(&state, jar, &headers, &user, origin, true).await?;
+    state.audit.record(Event::new(Kind::SignIn).by(user.id).client(&client).details(news.mark(proof.details())));
     if proof == Proof::RecoveryCode {
         mfa::notify(&state, &user.email, "Someone signed in to your account with a recovery code.");
     }
@@ -400,7 +403,7 @@ pub async fn signup(
     }
     let origin = session_origin(peer, &headers);
     state.audit.record(Event::new(Kind::SignedUp).by(user.id).client(&Client::from(&origin)));
-    let (jar, token) = start_session(&state, jar, &headers, user.id, origin, false).await?;
+    let (jar, token, _) = start_session(&state, jar, &headers, &user, origin, false).await?;
     Ok((jar, token, Json(UserView::load(&state, user).await?)))
 }
 
@@ -471,28 +474,34 @@ pub fn session_origin(peer: SocketAddr, headers: &HeaderMap) -> db::SessionOrigi
 pub type SessionToken = [(&'static str, String); 1];
 
 /// `stepped_up`: a second factor was just proved, so step-up actions don't
-/// ask again straight away.
+/// ask again straight away. Tells the account when it's from somewhere new,
+/// and says what was.
 async fn start_session(
     state: &AppState,
     jar: CookieJar,
     headers: &HeaderMap,
-    user_id: i64,
+    user: &User,
     origin: db::SessionOrigin,
     stepped_up: bool,
-) -> Result<(CookieJar, Option<SessionToken>), ApiError> {
+) -> Result<(CookieJar, Option<SessionToken>, News), ApiError> {
+    let user_id = user.id;
     let token = auth::random_token();
     let hash = auth::token_hash(&token);
     let now = auth::now();
     let expires_at = now + auth::SESSION_TTL.whole_seconds();
     let step_up_at = stepped_up.then_some(now);
-    state
+    let from = origin.clone();
+    let (news, alert) = state
         .db
-        .call(move |conn| db::create_session(conn, &hash, user_id, &origin, now, expires_at, step_up_at))
+        .call(move |conn| db::sign_in(conn, &hash, user_id, &from, now, expires_at, step_up_at))
         .await?;
-    if state.allowed_origins.of_request(headers).is_some() {
-        return Ok((jar, Some([(auth::SESSION_TOKEN_HEADER, token)])));
+    if alert {
+        mfa::notify(state, &user.email, &sign_in_alerts::describe(news, &origin));
     }
-    Ok((jar.add(auth::session_cookie(token, state.secure_cookies)), None))
+    if state.allowed_origins.of_request(headers).is_some() {
+        return Ok((jar, Some([(auth::SESSION_TOKEN_HEADER, token)]), news));
+    }
+    Ok((jar.add(auth::session_cookie(token, state.secure_cookies)), None, news))
 }
 
 #[derive(Deserialize)]

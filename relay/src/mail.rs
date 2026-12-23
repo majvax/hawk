@@ -86,12 +86,13 @@ impl Mailer {
     }
 
     /// Tells the account holder that something about their sign-in changed,
-    /// so a change they didn't make doesn't go unnoticed. No links: a
+    /// or of a sign-in from somewhere new, so one that isn't theirs doesn't
+    /// go unnoticed. No links: a
     /// notice never asks the reader to act through it.
     pub fn send_notice(&self, to: &str, what: &str) {
         self.send(
             to,
-            "Security change on your Hawk account",
+            "Security notice for your Hawk account",
             format!(
                 "{what}\n\nAccount: {to}\nServer: {base}\n\n\
                  If this was you, there's nothing to do. If it wasn't, sign in, check your sessions and \

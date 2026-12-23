@@ -131,15 +131,8 @@ pub struct LoginTickets {
 
 struct Ticket {
     user_id: i64,
-    origin: db::SessionOrigin,
     issued: Instant,
     tries: u32,
-}
-
-/// What a ticket was issued for, once it's been traded in.
-pub struct Redeemed {
-    pub user_id: i64,
-    pub origin: db::SessionOrigin,
 }
 
 impl Default for LoginTickets {
@@ -157,11 +150,11 @@ impl LoginTickets {
     }
 
     /// A new ticket's token; only its hash is kept.
-    pub fn issue(&self, user_id: i64, origin: db::SessionOrigin) -> String {
+    pub fn issue(&self, user_id: i64) -> String {
         let token = auth::random_token();
         let mut tickets = self.map();
         tickets.retain(|_, ticket| ticket.issued.elapsed() < Self::TTL);
-        tickets.insert(auth::token_hash(&token), Ticket { user_id, origin, issued: Instant::now(), tries: 0 });
+        tickets.insert(auth::token_hash(&token), Ticket { user_id, issued: Instant::now(), tries: 0 });
         token
     }
 
@@ -187,10 +180,10 @@ impl LoginTickets {
         Some(ticket.user_id)
     }
 
-    /// Spends the ticket once its code was right.
-    pub fn redeem(&self, token: &str) -> Option<Redeemed> {
+    /// Spends the ticket once its code was right: the account it was for.
+    pub fn redeem(&self, token: &str) -> Option<i64> {
         let ticket = self.map().remove(&auth::token_hash(token))?;
-        Some(Redeemed { user_id: ticket.user_id, origin: ticket.origin })
+        Some(ticket.user_id)
     }
 
     pub fn prune(&self) {
@@ -533,14 +526,10 @@ pub fn notify(state: &AppState, email: &str, what: &str) {
 mod tests {
     use super::*;
 
-    fn origin() -> db::SessionOrigin {
-        db::SessionOrigin { user_agent: None, ip: "127.0.0.1".to_owned() }
-    }
-
     #[test]
     fn tickets_allow_a_few_tries_then_go() {
         let tickets = LoginTickets::default();
-        let token = tickets.issue(7, origin());
+        let token = tickets.issue(7);
         for _ in 0..LoginTickets::MAX_TRIES {
             assert_eq!(tickets.attempt(&token), Some(7));
         }
@@ -551,9 +540,9 @@ mod tests {
     #[test]
     fn tickets_are_spent_once() {
         let tickets = LoginTickets::default();
-        let token = tickets.issue(7, origin());
+        let token = tickets.issue(7);
         assert_eq!(tickets.attempt(&token), Some(7));
-        assert_eq!(tickets.redeem(&token).map(|redeemed| redeemed.user_id), Some(7));
+        assert_eq!(tickets.redeem(&token), Some(7));
         assert!(tickets.redeem(&token).is_none());
         assert_eq!(tickets.attempt("not a ticket"), None);
     }
