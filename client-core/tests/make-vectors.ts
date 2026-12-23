@@ -123,6 +123,7 @@ const requests = [
     sealed: await session.sealConfigSet({ version: "v", changes: { a: 1 } }),
   },
   { kind: "quality", text: "auto", sealed: await session.sealQuality("auto") },
+  { kind: "display", text: "DISPLAY2", sealed: await session.sealDisplay("DISPLAY2") },
   { kind: "sas", text: "", sealed: await session.sealSas() },
   { kind: "end_process", text: '{"pid":7,"started":8}', sealed: await session.sealEndProcess({ pid: 7, started: 8 }) },
 ];

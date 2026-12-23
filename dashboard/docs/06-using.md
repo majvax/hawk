@@ -105,6 +105,25 @@ corner of the picture, each over the last second:
 The overlay doesn't take clicks, so you can control the machine through
 it. It's remembered in this browser.
 
+## Displays
+
+When the machine has more than one screen, the menu above the picture draws
+them to scale, where they sit on its desktop. With control or as the owner,
+click one to see it. The picture changes without reconnecting.
+
+- Everyone watching shares one picture, so the choice is for all of them,
+  and lasts until the stream stops. It starts on the primary display.
+- The pointer goes to the screen you're looking at. If somebody switches
+  while you're clicking, a click meant for the screen before is dropped.
+- Plugging a screen in, moving it or changing its resolution updates the
+  layout and the picture. If the screen shown is unplugged, the primary one
+  stands in until it's back.
+- The owner can keep the others private with `displays.shareable` in the
+  machine's [config](/docs/machine-config#displays).
+
+Seeing all the screens in one picture isn't possible yet, and a rotated
+screen's picture arrives on its side.
+
 ## Quality
 
 **Quality ▾** above the screen picks how the picture is encoded, with

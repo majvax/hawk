@@ -32,6 +32,9 @@ feature **off**, and the log says why
 [[stream]]
 quality = "auto"         # auto | low | balanced | high | max
 
+[[displays]]
+shareable = "all"        # all | primary
+
 [[audio]]
 enabled = true           # what the machine plays goes to its viewers
 
@@ -71,7 +74,7 @@ it).
 - The change is end-to-end encrypted. The machine checks it against the
   same rules it uses at startup and refuses it, saying why, if anything is
   wrong. Only the lines that change are rewritten; comments stay.
-- The clipboard settings and `audio.enabled` take effect **at once** (the
+- The clipboard settings, `displays.shareable` and `audio.enabled` take effect **at once** (the
   picture pauses for a moment while the machine's capture restarts), and
   so does `stream.quality`, without a pause, unless a viewer picked a
   preset for the stream that's running.
@@ -84,7 +87,8 @@ it).
 **Locked settings** can only be changed at the machine. By default those
 are the ones that widen what the machine allows: `shell.enabled`,
 `shell.command`, `files.enabled`, `files.drop_dir`, `relay.url`,
-`update.manifest_url` and `update.public_key`. A `[[locked]]` table
+`update.manifest_url`, `update.public_key` and `displays.shareable`. A
+`[[locked]]` table
 replaces that list: add `clipboard.mode` to keep the clipboard as you set
 it here, or leave `keys = []` to let the owner change everything from the
 dashboard. A name in it that isn't a setting locks everything, so a typo
@@ -167,6 +171,18 @@ default: nothing leaves the machine unless someone allowed asks for it.
   stored on the relay.
 - `enabled = false` stops the sampling and closes both tabs for everyone.
 - See [Analytics](/docs/analytics) for what's measured and who can see it.
+
+## Displays
+
+`[[displays]] shareable` is which screens viewers can see and choose from
+(see [Using a machine](/docs/using#displays)):
+
+- `all`, the default: every screen of the machine.
+- `primary`: only the one Windows calls the main display. The others are
+  never captured, and nobody is told they exist, the owner included. A
+  window moved onto the main display is seen, wherever it was before.
+
+A value it doesn't know is logged, and only the primary display is shared.
 
 ## Stream quality
 
