@@ -37,8 +37,9 @@ inline constexpr std::uint32_t default_encoder_fps = 60;
 inline constexpr std::uint32_t default_encoder_bitrate_bps = 4'000'000;
 
 struct EncoderConfig {
-    // The stream's size. Frames turned a quarter or three (see below) come in
-    // with the two swapped.
+    // The frames' size, upright. Frames turned a quarter or three (see
+    // below) come in with the two swapped. The stream has this size too,
+    // unless it's more than stream_size() allows.
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     // How far clockwise to turn every frame, 0..=3, for a rotated display.
@@ -46,6 +47,16 @@ struct EncoderConfig {
     std::uint32_t fps = default_encoder_fps;
     std::uint32_t bitrate_bps = default_encoder_bitrate_bps;
 };
+
+struct StreamSize {
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
+// What a picture of this size is streamed at: as it is when hardware H.264
+// encoders and decoders can take it at 60 frames per second (level 5.2,
+// 4096 a side), else scaled down until they can. Always even.
+[[nodiscard]] StreamSize stream_size(std::uint32_t width, std::uint32_t height);
 
 // One Annex-B (start-code-prefixed) H.264 access unit.
 struct EncodedPacket {
