@@ -21,9 +21,9 @@ dashboard, or in [dashboard/docs](dashboard/docs).
 1. **Relay**, on a Linux server with systemd and a domain pointed at it. As root, with `hawk-setup-<version>-linux-x64` (or `-arm64`) from the [releases](../../releases):
    ```sh
    chmod +x hawk-setup-*-linux-x64
-   ./hawk-setup-*-linux-x64 install relay --public-url https://relay.example.com --tls certbot --email you@example.com
+   ./hawk-setup-*-linux-x64 install relay
    ```
-   It ends by printing the relay's key pin and a one-time link to create the admin account.
+   It asks for the address, certificate, mail and updates (or takes them as options, for scripts), and ends by printing the relay's key pin and a one-time link to create the admin account.
 2. **Admin account:** open that link, sign up, and set up two-factor login.
 3. **Machine**, on the Windows PC to control. In the dashboard, *Machines → Add machine* shows the relay's address, its pin and a one-time code (valid one hour; keep the tab open until the machine appears). Run `hawk-setup-<version>-windows-x64.exe` as administrator and choose *Set up this PC*, or from an elevated terminal:
    ```powershell

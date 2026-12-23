@@ -36,6 +36,7 @@ winreg = "0.55"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 
 [build-dependencies]
 tauri-build = { version = "2", optional = true, features = [] }

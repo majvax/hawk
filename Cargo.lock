@@ -2320,6 +2320,7 @@ dependencies = [
  "hawk-update",
  "libc",
  "minisign",
+ "ratatui",
  "rcgen",
  "rustls",
  "rustls-webpki",

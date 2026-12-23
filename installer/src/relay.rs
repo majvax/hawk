@@ -43,7 +43,7 @@ fn artifact() -> String {
     hawk_update::artifact_name("relay")
 }
 
-fn is_root() -> bool {
+pub fn is_root() -> bool {
     // SAFETY: geteuid has no preconditions and can't fail.
     unsafe { libc::geteuid() == 0 }
 }
@@ -156,13 +156,64 @@ pub enum Tls {
     Certbot { email: String },
     /// Files the person already has.
     Existing { cert: PathBuf, key: PathBuf },
+    /// What an earlier install put there.
+    Keep,
 }
 
-fn cert_path() -> PathBuf {
+/// How the relay sends mail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mail {
+    /// As an earlier install has it; not at all on a new one.
+    Keep,
+    Off,
+    Server { url: String, from: String },
+}
+
+pub fn cert_path() -> PathBuf {
     tls_dir().join("cert.pem")
 }
-fn key_path() -> PathBuf {
+pub fn key_path() -> PathBuf {
     tls_dir().join("key.pem")
+}
+
+/// Whether browsers would take `cert` for `host`'s, whoever signed it.
+pub fn covers(cert: &rustls::pki_types::CertificateDer, host: &str) -> bool {
+    webpki::EndEntityCert::try_from(cert).is_ok_and(|parsed| {
+        rustls::pki_types::ServerName::try_from(host)
+            .is_ok_and(|name| parsed.verify_is_valid_for_subject_name(&name).is_ok())
+    })
+}
+
+/// When nobody said: the certificate that's there if it fits the address,
+/// so that a reinstall never trades a trusted one for a self-signed one.
+pub fn default_tls(public_url: &str) -> Tls {
+    let fits = RelayAddress::parse(public_url)
+        .is_ok_and(|address| check_certificate(&cert_path(), &key_path()).is_ok_and(|cert| covers(&cert, &address.host)));
+    if fits { Tls::Keep } else { Tls::SelfSigned }
+}
+
+/// Whether the relay could serve with these: they can be read, and the key
+/// is the certificate's. Returns the certificate.
+pub fn check_certificate(cert: &Path, key: &Path) -> Result<rustls::pki_types::CertificateDer<'static>, String> {
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    let certs = CertificateDer::pem_file_iter(cert)
+        .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+        .map_err(|error| format!("{}: {error}", cert.display()))?;
+    let first = certs.first().cloned().ok_or_else(|| format!("{}: there's no certificate in it", cert.display()))?;
+    let key_der = PrivateKeyDer::from_pem_file(key).map_err(|error| match error {
+        rustls::pki_types::pem::Error::NoItemsFound => format!("{}: there's no private key in it", key.display()),
+        error => format!("{}: {error}", key.display()),
+    })?;
+    rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(certs, key_der).map_err(
+        |error| match error {
+            rustls::Error::InconsistentKeys(_) => {
+                format!("{} isn't the key of the certificate in {}", key.display(), cert.display())
+            }
+            error => format!("the relay can't use this certificate and key: {error}"),
+        },
+    )?;
+    Ok(first)
 }
 
 fn set_up_tls(tls: &Tls, host: &str, report: &Report) -> Result<(), String> {
@@ -195,9 +246,10 @@ fn set_up_tls(tls: &Tls, host: &str, report: &Report) -> Result<(), String> {
             write_file(&key_path(), &key_pem, 0o640)?;
             report.detail(format!("Using the certificate from {}", cert.display()));
         }
+        Tls::Keep => report.detail("Keeping the certificate that's there"),
         Tls::Certbot { email } => {
-            if Command::new("certbot").arg("--version").output().is_err() {
-                return Err("certbot isn't installed (apt install certbot, or dnf install certbot)".into());
+            if !has_certbot() {
+                return Err(NO_CERTBOT.into());
             }
             // Let's Encrypt checks over port 80, now and at every renewal.
             open_firewall(80, report);
@@ -218,6 +270,12 @@ fn set_up_tls(tls: &Tls, host: &str, report: &Report) -> Result<(), String> {
     give_to_hawk_group(&cert_path(), 0o640)?;
     give_to_hawk_group(&key_path(), 0o640)?;
     Ok(())
+}
+
+pub const NO_CERTBOT: &str = "certbot isn't installed (apt install certbot, or dnf install certbot)";
+
+pub fn has_certbot() -> bool {
+    Command::new("certbot").arg("--version").output().is_ok()
 }
 
 /// certbot's deploy hook: copies a renewed certificate where the relay
@@ -344,10 +402,110 @@ pub struct InstallOptions {
     /// Other origins allowed to use the relay (the desktop app, a hosted
     /// dashboard).
     pub origins: Vec<String>,
-    pub smtp_url: Option<String>,
-    pub mail_from: Option<String>,
+    pub mail: Mail,
     pub policy: Option<String>,
     pub overrides: Overrides,
+}
+
+// ---- /etc/hawk/relay.env --------------------------------------------------------------
+
+/// The settings in an environment file, as systemd reads them: comments
+/// skipped, quotes and backslashes undone.
+fn parse_env(text: &str) -> Vec<(String, String)> {
+    let assignments = text.lines().map(str::trim).filter(|line| !line.starts_with(['#', ';']));
+    assignments
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, value)| (name.trim().to_owned(), unquote(value.trim())))
+        .collect()
+}
+
+fn unquote(value: &str) -> String {
+    let (mut out, mut quote) = (String::new(), None);
+    let mut characters = value.chars().peekable();
+    while let Some(character) = characters.next() {
+        match (character, quote) {
+            ('\\', None) => out.extend(characters.next()),
+            // Within quotes, only what needs it is escaped.
+            ('\\', Some('"')) => out.push(characters.next_if(|next| "\"\\$`".contains(*next)).unwrap_or('\\')),
+            ('"' | '\'', None) => quote = Some(character),
+            (_, Some(open)) if character == open => quote = None,
+            _ => out.push(character),
+        }
+    }
+    out
+}
+
+/// `value` so that systemd reads it back the same. Plain where it can be:
+/// people edit this file.
+fn quoted(value: &str) -> String {
+    if !value.contains(['"', '\'', '\\', '#', ';', '$', '`']) && value.trim() == value {
+        return value.to_owned();
+    }
+    let mut out = String::from("\"");
+    for character in value.chars() {
+        if matches!(character, '"' | '\\' | '$' | '`') {
+            out.push('\\');
+        }
+        out.push(character);
+    }
+    out + "\""
+}
+
+/// The file with `ours` set, `dropped` gone, and every other setting of
+/// `before` as it was: someone put those there by hand.
+fn merged_env(ours: &[(&str, String)], dropped: &[&str], before: &[(String, String)]) -> Result<String, String> {
+    let mut env = String::from(
+        "# Hawk relay settings (see the relay docs). Restart after a change:\n\
+         #   systemctl restart hawk-relay\n\
+         # HOST [::] is IPv6 and IPv4 both (a name with an AAAA record needs both).\n\
+         # HAWK_ALLOWED_ORIGINS: the desktop app, and any separately hosted dashboard.\n",
+    );
+    let kept: Vec<&(String, String)> = before
+        .iter()
+        .filter(|(name, _)| !dropped.contains(&name.as_str()) && !ours.iter().any(|(our, _)| our == name))
+        .collect();
+    let mut add = |name: &str, value: &str| {
+        if value.contains(['\n', '\r', '\0']) {
+            return Err(format!("{name} can't have a line break in it"));
+        }
+        env.push_str(&format!("{name}={}\n", quoted(value)));
+        Ok(())
+    };
+    for (name, value) in ours {
+        add(name, value)?;
+    }
+    for (name, value) in kept {
+        add(name, value)?;
+    }
+    Ok(env)
+}
+
+/// What an earlier install has, to start from in a new one.
+#[derive(Debug, Default)]
+pub struct Current {
+    pub version: Option<String>,
+    settings: Vec<(String, String)>,
+    pub policy: Option<String>,
+}
+
+impl Current {
+    pub fn read() -> Self {
+        Self {
+            version: installed_version(),
+            settings: parse_env(&fs::read_to_string(env_path()).unwrap_or_default()),
+            policy: update_path().exists().then(|| read_update_settings().policy),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn from_settings(version: &str, env: &str, policy: &str) -> Self {
+        Self { version: Some(version.into()), settings: parse_env(env), policy: Some(policy.into()) }
+    }
+
+    pub fn setting(&self, name: &str) -> Option<&str> {
+        let found = self.settings.iter().rev().find(|(known, _)| known == name)?;
+        Some(found.1.as_str()).filter(|value| !value.is_empty())
+    }
 }
 
 /// The desktop app's origins: on Windows, then macOS and Linux.
@@ -372,6 +530,13 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         && !matches!(policy.as_str(), "off" | "notify" | "auto")
     {
         return Err(format!("update policy \"{policy}\" isn't off, notify or auto"));
+    }
+    // While what's there still runs.
+    match &options.tls {
+        Tls::Existing { cert, key } => drop(check_certificate(cert, key)?),
+        Tls::Keep => drop(check_certificate(&cert_path(), &key_path())?),
+        Tls::Certbot { .. } if !has_certbot() => return Err(NO_CERTBOT.into()),
+        Tls::Certbot { .. } | Tls::SelfSigned => {}
     }
     report.ok(format!("Relay at {public_url}, listening on port {listen_port}"));
 
@@ -402,48 +567,20 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     fs::set_permissions(DATA_DIR, fs::Permissions::from_mode(0o700)).map_err(|error| error.to_string())?;
     fs::create_dir_all(CONFIG_DIR).map_err(|error| error.to_string())?;
 
-    let was_running = systemctl(&["is-active", "--quiet", UNIT]).is_ok();
+    let was_running = is_running();
     if was_running {
         systemctl(&["stop", UNIT])?;
     }
-    swap_in(&unpacked)?;
-
-    set_up_tls(&options.tls, &address.host, report)?;
-    let mut origins: Vec<String> = options.origins.clone();
-    for origin in APP_ORIGINS {
-        if !origins.iter().any(|known| known == origin) {
-            origins.push(origin.to_owned());
+    let installed = put_in_place(&options, &address, &public_url, listen_port, settings, &unpacked, report)
+        .and_then(|()| save_installed(&release.manifest.version));
+    if let Err(error) = installed {
+        // Better the relay as it was than none at all. It never ran in
+        // between, so its database is as it was too.
+        if was_running && roll_back().is_ok() && systemctl(&["start", UNIT]).is_ok() {
+            report.warn("That didn't work. The relay that was here is running again");
         }
+        return Err(error);
     }
-    let mut env = format!(
-        "# Hawk relay settings (see the relay docs). Restart after a change:\n\
-         #   systemctl restart hawk-relay\n\
-         # [::] is IPv6 and IPv4 both (a name with an AAAA record needs both).\n\
-         HOST=[::]\nPORT={listen_port}\nPUBLIC_URL={public_url}\n\
-         FRONTEND_DIST={INSTALL_DIR}/dashboard\nTLS_CERT_PATH={}\nTLS_KEY_PATH={}\n\
-         HAWK_DB_PATH={DATA_DIR}/hawk.db\nHAWK_SECRET_KEY_PATH={DATA_DIR}/secret.key\n\
-         # The desktop app, and any separately hosted dashboard.\nHAWK_ALLOWED_ORIGINS={}\n",
-        cert_path().display(),
-        key_path().display(),
-        origins.join(",")
-    );
-    if let (Some(smtp), Some(from)) = (&options.smtp_url, &options.mail_from) {
-        env.push_str(&format!("HAWK_SMTP_URL={smtp}\nHAWK_MAIL_FROM={from}\n"));
-    }
-    write_file(&env_path(), &env, 0o640)?;
-    give_to_hawk_group(&env_path(), 0o640)?;
-
-    let update_file = UpdateFile { update: settings };
-    write_file(&update_path(), &toml::to_string(&update_file).map_err(|error| error.to_string())?, 0o644)?;
-
-    write_file(&unit_path(UNIT), &relay_unit(), 0o644)?;
-    let (update_service, update_timer) = update_units();
-    write_file(&unit_path(UPDATE_UNIT), &update_service, 0o644)?;
-    write_file(&unit_path(UPDATE_TIMER), &update_timer, 0o644)?;
-    systemctl(&["daemon-reload"])?;
-    systemctl(&["enable", "--now", UNIT])?;
-    systemctl(&["enable", "--now", UPDATE_TIMER])?;
-    save_installed(&release.manifest.version)?;
     open_firewall(listen_port, report);
 
     report.step("Starting");
@@ -462,6 +599,73 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
              to it. Use --tls certbot with a domain for both.",
         );
     }
+    report.detail(format!("Manage it with: sudo {INSTALL_DIR}/hawk-relay manage"));
+    Ok(())
+}
+
+pub fn is_running() -> bool {
+    systemctl(&["is-active", "--quiet", UNIT]).is_ok()
+}
+
+/// The part of an install that's done with the relay stopped: its files,
+/// certificate, settings and units.
+fn put_in_place(
+    options: &InstallOptions,
+    address: &RelayAddress,
+    public_url: &str,
+    listen_port: u16,
+    settings: UpdateSettings,
+    unpacked: &Path,
+    report: &Report,
+) -> Result<(), String> {
+    swap_in(unpacked)?;
+
+    set_up_tls(&options.tls, &address.host, report)?;
+    let before = Current::read();
+    let mut origins: Vec<String> = options.origins.clone();
+    if origins.is_empty() {
+        let kept = before.setting("HAWK_ALLOWED_ORIGINS").unwrap_or_default();
+        origins.extend(kept.split(',').map(|origin| origin.trim().to_owned()).filter(|origin| !origin.is_empty()));
+    }
+    for origin in APP_ORIGINS {
+        if !origins.iter().any(|known| known == origin) {
+            origins.push(origin.to_owned());
+        }
+    }
+    let mut ours = vec![
+        // Set to this computer only, for a proxy in front, it stays so.
+        ("HOST", before.setting("HOST").unwrap_or("[::]").to_owned()),
+        ("PORT", listen_port.to_string()),
+        ("PUBLIC_URL", public_url.to_owned()),
+        ("FRONTEND_DIST", format!("{INSTALL_DIR}/dashboard")),
+        ("TLS_CERT_PATH", cert_path().display().to_string()),
+        ("TLS_KEY_PATH", key_path().display().to_string()),
+        ("HAWK_DB_PATH", format!("{DATA_DIR}/hawk.db")),
+        ("HAWK_SECRET_KEY_PATH", format!("{DATA_DIR}/secret.key")),
+        ("HAWK_ALLOWED_ORIGINS", origins.join(",")),
+    ];
+    let mut dropped: &[&str] = &[];
+    match &options.mail {
+        Mail::Keep => {}
+        Mail::Off => dropped = &["HAWK_SMTP_URL", "HAWK_MAIL_FROM"],
+        Mail::Server { url, from } => {
+            ours.extend([("HAWK_SMTP_URL", url.clone()), ("HAWK_MAIL_FROM", from.clone())]);
+        }
+    }
+    let env = merged_env(&ours, dropped, &before.settings)?;
+    write_file(&env_path(), &env, 0o640)?;
+    give_to_hawk_group(&env_path(), 0o640)?;
+
+    let update_file = UpdateFile { update: settings };
+    write_file(&update_path(), &toml::to_string(&update_file).map_err(|error| error.to_string())?, 0o644)?;
+
+    write_file(&unit_path(UNIT), &relay_unit(), 0o644)?;
+    let (update_service, update_timer) = update_units();
+    write_file(&unit_path(UPDATE_UNIT), &update_service, 0o644)?;
+    write_file(&unit_path(UPDATE_TIMER), &update_timer, 0o644)?;
+    systemctl(&["daemon-reload"])?;
+    systemctl(&["enable", "--now", UNIT])?;
+    systemctl(&["enable", "--now", UPDATE_TIMER])?;
     Ok(())
 }
 
@@ -470,11 +674,15 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
 fn swap_in(unpacked: &Path) -> Result<(), String> {
     let target = install_dir();
     fs::create_dir_all(&target).map_err(|error| error.to_string())?;
+    // All of them first: a rollback mustn't find one from the time before.
     for name in ["hawk-relay", "hawk-setup", "dashboard"] {
-        let destination = target.join(name);
         let old = target.join(format!("{name}.old"));
         let _ = fs::remove_dir_all(&old);
         let _ = fs::remove_file(&old);
+    }
+    for name in ["hawk-relay", "hawk-setup", "dashboard"] {
+        let destination = target.join(name);
+        let old = target.join(format!("{name}.old"));
         if destination.exists() {
             fs::rename(&destination, &old).map_err(|error| format!("setting aside {name}: {error}"))?;
         }
@@ -514,19 +722,46 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
     }
 }
 
+/// The firewall that's running here, of those this can open a port in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Firewall {
+    Ufw,
+    Firewalld,
+}
+
+impl Firewall {
+    pub fn running() -> Option<Self> {
+        if run("ufw", &["status"]).is_ok_and(|status| status.contains("Status: active")) {
+            Some(Self::Ufw)
+        } else if run("firewall-cmd", &["--state"]).is_ok() {
+            Some(Self::Firewalld)
+        } else {
+            None
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Ufw => "ufw",
+            Self::Firewalld => "firewalld",
+        }
+    }
+
+    fn open(self, rule: &str) -> Result<String, String> {
+        match self {
+            Self::Ufw => run("ufw", &["allow", rule]),
+            Self::Firewalld => run("firewall-cmd", &["--permanent", &format!("--add-port={rule}")])
+                .and_then(|_| run("firewall-cmd", &["--reload"])),
+        }
+    }
+}
+
 fn open_firewall(port: u16, report: &Report) {
     let rule = format!("{port}/tcp");
-    if run("ufw", &["status"]).is_ok_and(|status| status.contains("Status: active")) {
-        match run("ufw", &["allow", &rule]) {
-            Ok(_) => report.detail(format!("Opened {rule} in ufw")),
-            Err(error) => report.warn(error),
-        }
-    } else if run("firewall-cmd", &["--state"]).is_ok() {
-        let permanent = format!("--add-port={rule}");
-        match run("firewall-cmd", &["--permanent", &permanent]).and_then(|_| run("firewall-cmd", &["--reload"])) {
-            Ok(_) => report.detail(format!("Opened {rule} in firewalld")),
-            Err(error) => report.warn(error),
-        }
+    let Some(firewall) = Firewall::running() else { return };
+    match firewall.open(&rule) {
+        Ok(_) => report.detail(format!("Opened {rule} in {}", firewall.name())),
+        Err(error) => report.warn(error),
     }
 }
 
@@ -534,11 +769,8 @@ fn local(port: u16) -> RelayAddress {
     RelayAddress { host: "127.0.0.1".into(), port }
 }
 
-fn listen_port() -> u16 {
-    fs::read_to_string(env_path())
-        .ok()
-        .and_then(|env| env.lines().find_map(|line| line.strip_prefix("PORT=").and_then(|port| port.trim().parse().ok())))
-        .unwrap_or(443)
+pub fn listen_port() -> u16 {
+    Current::read().setting("PORT").and_then(|port| port.parse().ok()).unwrap_or(443)
 }
 
 fn wait_healthy(port: u16) -> Result<(), String> {
@@ -734,6 +966,55 @@ pub fn summary() -> Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_come_back_as_they_went() {
+        for value in ["plain", "Hawk <hawk@example.com>", "smtp://u:p\"a's$s\\w#;`@host", " spaced ", ""] {
+            let line = format!("NAME={}", quoted(value));
+            assert_eq!(parse_env(&line), [("NAME".to_owned(), value.to_owned())], "{line}");
+        }
+        assert_eq!(quoted("Hawk <hawk@example.com>"), "Hawk <hawk@example.com>");
+        let text = "# PORT=1\n; x=y\n\n PORT = 8443 \nA='b c'\nnonsense\n";
+        assert_eq!(parse_env(text), [("PORT".into(), "8443".into()), ("A".into(), "b c".into())]);
+    }
+
+    #[test]
+    fn a_reinstall_keeps_what_was_added_by_hand() {
+        let before = parse_env("PORT=443\nHAWK_BACKUP_DIR=/srv/b\nHAWK_SMTP_URL=smtp://old\nHAWK_MAIL_FROM=a@b.c\n");
+        let ours = [("PORT", "8443".to_owned())];
+        let env = merged_env(&ours, &["HAWK_SMTP_URL", "HAWK_MAIL_FROM"], &before).unwrap();
+        let after = parse_env(&env);
+        assert_eq!(after, [("PORT".into(), "8443".into()), ("HAWK_BACKUP_DIR".into(), "/srv/b".into())]);
+        // And doing it again changes nothing.
+        assert_eq!(merged_env(&ours, &[], &after).unwrap(), env);
+        // No setting can smuggle in another.
+        assert!(merged_env(&[("PUBLIC_URL", "x\nHOST=y".into())], &[], &[]).is_err());
+    }
+
+    #[test]
+    fn a_certificate_needs_its_own_key() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let folder = std::env::temp_dir().join(format!("hawk-setup-cert-test-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let write = |name: &str| {
+            let key = rcgen::KeyPair::generate().unwrap();
+            let cert = rcgen::CertificateParams::new(vec!["relay.example.com".into()]).unwrap().self_signed(&key).unwrap();
+            fs::write(folder.join(format!("{name}.crt")), cert.pem()).unwrap();
+            fs::write(folder.join(format!("{name}.key")), key.serialize_pem()).unwrap();
+        };
+        write("one");
+        write("two");
+        let check = |cert: &str, key: &str| check_certificate(&folder.join(cert), &folder.join(key));
+        assert!(check("one.crt", "one.key").is_ok());
+        let cert = check("one.crt", "one.key").unwrap();
+        assert!(covers(&cert, "relay.example.com"));
+        assert!(!covers(&cert, "example.com") && !covers(&cert, "192.0.2.1"));
+        assert!(check("one.crt", "two.key").unwrap_err().contains("isn't the key"));
+        assert!(check("one.key", "one.key").unwrap_err().contains("no certificate"));
+        assert!(check("one.crt", "one.crt").unwrap_err().contains("no private key"));
+        assert!(check("none.crt", "one.key").unwrap_err().contains("none.crt"));
+        let _ = fs::remove_dir_all(&folder);
+    }
 
     #[test]
     fn the_invite_is_found_in_either_log_format() {
