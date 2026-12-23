@@ -11,7 +11,7 @@
 // recover the account: the identity key is also stored on the relay,
 // encrypted under the password.
 
-import { activeRelay } from "./relay.js";
+import { activeRelay } from "../relay.js";
 
 // One store per relay for a standalone dashboard, which can be signed in to
 // several from the same origin; account ids are only unique per relay.

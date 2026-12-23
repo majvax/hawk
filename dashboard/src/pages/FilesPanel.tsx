@@ -1,6 +1,6 @@
 import { type JSX, useRef } from "react";
 
-import { type RemoteFile, type Transfer, memorySink, pickFileSink } from "../fileTransfers.js";
+import { type RemoteFile, type Transfer, memorySink, pickFileSink } from "../transfer/fileTransfers.js";
 import type { FileActions, FilesState } from "../useDashboard.js";
 
 export function formatBytes(bytes: number): string {

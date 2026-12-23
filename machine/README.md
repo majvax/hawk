@@ -17,7 +17,7 @@ in [Windows design choices](../docs/007-windows-design.md); the encryption is in
 [End-to-end encryption](../docs/003-encryption.md).
 
 `service/main.cpp` and `service/e2e.cpp` mirror `relay/src/protocol.rs` and
-`dashboard/src/e2e.ts`: change them together.
+`dashboard/src/security/e2e.ts`: change them together.
 
 ## Build
 

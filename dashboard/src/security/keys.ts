@@ -14,7 +14,7 @@
 // Once unlocked, the identity key is kept in this browser as a
 // non-extractable key (keystore.ts) until logout.
 
-import * as api from "./api.js";
+import * as api from "../api.js";
 import {
   aesKey,
   exportPrivateKey,

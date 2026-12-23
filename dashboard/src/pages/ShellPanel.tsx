@@ -13,9 +13,9 @@ import {
   settleChoice,
   type ShellChoice,
   type ShellChoices,
-} from "../shellChoices.js";
-import type { ShellInfo } from "../shellSessions.js";
-import { sendShiftEnter } from "../shiftEnter.js";
+} from "../shell/shellChoices.js";
+import type { ShellInfo } from "../shell/shellSessions.js";
+import { sendShiftEnter } from "../shell/shiftEnter.js";
 import type { ShellActions, ShellsState } from "../useDashboard.js";
 
 // Until the terminal has measured itself; it sends its real size at once.

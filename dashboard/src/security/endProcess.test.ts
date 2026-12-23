@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { aesDecrypt, aesEncrypt, fromBase64, toBase64 } from "./crypto.js";
-import { canEndProcesses } from "./protocol.js";
+import { canEndProcesses } from "../protocol.js";
 
 // e2e.ts reaches relay.ts, which looks at `window` as it loads.
 (globalThis as { window?: unknown }).window ??= globalThis;

@@ -7,9 +7,9 @@ import {
   formatElapsed,
   formatTime,
 } from "../api.js";
-import { createEnrollment } from "../e2e.js";
+import { createEnrollment } from "../security/e2e.js";
 import { relayHost, relayPageUrl } from "../relay.js";
-import type { Identity } from "../keys.js";
+import type { Identity } from "../security/keys.js";
 import {
   MAX_CLIPBOARD_BYTES,
   MAX_CLIPBOARD_IMAGE_BYTES,
@@ -22,23 +22,23 @@ import {
   canShell,
   canView,
 } from "../protocol.js";
-import { canReadImages, canWriteImages, formatBytes, imageProblem } from "../clipboardImages.js";
+import { canReadImages, canWriteImages, formatBytes, imageProblem } from "../transfer/clipboardImages.js";
 import { Alert, CodeBlock, CopyButton, Corners, Dot, Metric, Tag, errorMessage, useNow } from "../ui.js";
 import type { Dashboard, ViewSecurity } from "../useDashboard.js";
-import { useRemoteInput } from "../useRemoteInput.js";
-import { useTouchInput, useTouchKeyboard } from "../useTouchInput.js";
-import type { Modifier } from "../touchKeyboard.js";
-import { useStepUp } from "../stepUp.js";
-import type { AlertKind } from "../alerts.js";
-import { type Alerts, useAlerts } from "../useAlerts.js";
-import type { SparkStore } from "../sparkline.js";
+import { useRemoteInput } from "../input/useRemoteInput.js";
+import { useTouchInput, useTouchKeyboard } from "../input/useTouchInput.js";
+import type { Modifier } from "../input/touchKeyboard.js";
+import { useStepUp } from "../security/stepUp.js";
+import type { AlertKind } from "../analytics/alerts.js";
+import { type Alerts, useAlerts } from "../analytics/useAlerts.js";
+import type { SparkStore } from "../analytics/sparkline.js";
 import { ActivityTable } from "./Activity.js";
 import { AlertBadge, AlertToasts, AlertsDialog } from "./Alerts.js";
 import { AnalyticsPanel, type ProcessEnding, ProcessesPanel, Sparkline } from "./AnalyticsPanel.js";
 import { ANSWER_TIMEOUT_MS, ConfigPanel } from "./ConfigPanel.js";
 import { FilesPanel } from "./FilesPanel.js";
-import { ALL_DISPLAYS, type Displays, displayLabel, placeDisplays } from "../displays.js";
-import { QUALITY_PRESETS, describeQuality } from "../quality.js";
+import { ALL_DISPLAYS, type Displays, displayLabel, placeDisplays } from "../stream/displays.js";
+import { QUALITY_PRESETS, describeQuality } from "../stream/quality.js";
 import { KeyStorage, MachineSettings, SharingPanel } from "./MachineAccess.js";
 
 // xterm.js is most of a terminal's weight, and most visits never open one:

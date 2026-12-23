@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { MAX_TEXT_UNITS, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_SHIFT, MODIFIER_WIN } from "./protocol.js";
+import { MAX_TEXT_UNITS, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_SHIFT, MODIFIER_WIN } from "../protocol.js";
 import { chordFor, isShortcut, strokeFor, textChange, typingFor } from "./touchKeyboard.js";
 
 describe("strokeFor", () => {

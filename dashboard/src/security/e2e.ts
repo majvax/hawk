@@ -18,8 +18,8 @@
 //
 // The formats match relay/src/e2e.rs and machine/service/e2e.cpp.
 
-import type { EnrollmentCode, ShareTerms, SignedStatement } from "./api.js";
-import * as api from "./api.js";
+import type { EnrollmentCode, ShareTerms, SignedStatement } from "../api.js";
+import * as api from "../api.js";
 import {
   aesDecrypt,
   aesEncrypt,
@@ -44,7 +44,7 @@ import {
 } from "./crypto.js";
 import type { Identity } from "./keys.js";
 import { checkContact, forgetPendingEnrollment, pendingEnrollment, savePendingEnrollment } from "./keystore.js";
-import type { InputEvent, Machine, ParsedVideoFrame, PowerAction, Role } from "./protocol.js";
+import type { InputEvent, Machine, ParsedVideoFrame, PowerAction, Role } from "../protocol.js";
 
 const NO_SALT = new Uint8Array(0);
 

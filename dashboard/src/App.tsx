@@ -1,7 +1,7 @@
 import { type JSX, useCallback, useEffect, useState } from "react";
 
 import { type User, getSession, resendVerification } from "./api.js";
-import { type Identity, currentIdentity, logOut } from "./keys.js";
+import { type Identity, currentIdentity, logOut } from "./security/keys.js";
 import { AdminPage } from "./pages/Admin.js";
 import { LoginPage, RelayPage, SignupPage, UnlockPage, VerifyEmailPage } from "./pages/Auth.js";
 import { MachinesPage, formatBitrate } from "./pages/Machines.js";
@@ -9,7 +9,7 @@ import { SettingsPage } from "./pages/Settings.js";
 import { MfaSetupPage } from "./pages/TwoFactor.js";
 import { type AppUpdate, installAppUpdate, onAppUpdate } from "./desktop.js";
 import { STANDALONE, activeRelay, checkRelayProtocol, leaveRelay, relayIsTls, relayPageUrl } from "./relay.js";
-import { StepUpProvider } from "./stepUp.js";
+import { StepUpProvider } from "./security/stepUp.js";
 import { Dot, Logo, type Tone, errorMessage } from "./ui.js";
 import { type ConnectionStatus, type Dashboard, useDashboard } from "./useDashboard.js";
 

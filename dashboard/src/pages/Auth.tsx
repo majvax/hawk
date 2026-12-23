@@ -1,7 +1,7 @@
 import { type FormEvent, type JSX, type ReactNode, useEffect, useState } from "react";
 
 import { ApiError, type InviteInfo, type User, getInvite, verifyEmail } from "../api.js";
-import { type Entered, type Identity, type LoginStep, logIn, logOut, signUp, unlock } from "../keys.js";
+import { type Entered, type Identity, type LoginStep, logIn, logOut, signUp, unlock } from "../security/keys.js";
 import {
   STANDALONE,
   checkRelayProtocol,
@@ -13,7 +13,7 @@ import {
   rememberedRelays,
   useRelay,
 } from "../relay.js";
-import { CodeField, PasskeyElsewhere, PasskeyOption } from "../stepUp.js";
+import { CodeField, PasskeyElsewhere, PasskeyOption } from "../security/stepUp.js";
 import { Alert, Corners, Logo } from "../ui.js";
 
 const MIN_PASSWORD_LENGTH = 10; // mirrors auth::MIN_PASSWORD_LEN

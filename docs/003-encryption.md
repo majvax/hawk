@@ -2,7 +2,7 @@
 
 The relay carries the stream and input but can read neither, and nothing
 it says is taken on trust. Formats are in `relay/src/e2e.rs`,
-`dashboard/src/e2e.ts` and `machine/service/e2e.cpp`.
+`dashboard/src/security/e2e.ts` and `machine/service/e2e.cpp`.
 
 - **Identity keys:** every account has an ECDSA P-256 key. Its private half
   is stored on the relay encrypted under the password-derived wrapping key,

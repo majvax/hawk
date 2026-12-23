@@ -7,7 +7,7 @@ import {
   splitNalUnits,
   toAvcSample,
 } from "./fmp4.js";
-import type { ParsedVideoFrame } from "./protocol.js";
+import type { ParsedVideoFrame } from "../protocol.js";
 
 // Plays the stream through Media Source Extensions: each access unit is
 // wrapped in an MP4 fragment and fed to a <video> shown under the canvas;

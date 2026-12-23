@@ -5,7 +5,7 @@
 // connection interrupts picks up where it stopped once the view is back:
 // the machine keeps a partial upload, and a download asks for the rest.
 
-import { fromBase64, toBase64 } from "./crypto.js";
+import { fromBase64, toBase64 } from "../security/crypto.js";
 import { Sha256 } from "./sha256.js";
 
 export const FILE_OP = {

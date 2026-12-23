@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
-import type { InputEvent } from "./protocol.js";
+import type { InputEvent } from "../protocol.js";
 import { HOLD_MS, MAX_ZOOM } from "./touchGestures.js";
 
 // useTouchInput run without a DOM, as in useTouchInput.test.ts: React's

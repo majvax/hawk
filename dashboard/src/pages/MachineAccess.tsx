@@ -19,10 +19,10 @@ import {
   shareMachine,
   unshareMachine,
 } from "../api.js";
-import { fingerprint, fromBase64 } from "../crypto.js";
-import { type EnrollmentCheck, endorse, signGrant, signRevocation } from "../e2e.js";
-import type { Identity } from "../keys.js";
-import { type PinStatus, checkContact, trustContact } from "../keystore.js";
+import { fingerprint, fromBase64 } from "../security/crypto.js";
+import { type EnrollmentCheck, endorse, signGrant, signRevocation } from "../security/e2e.js";
+import type { Identity } from "../security/keys.js";
+import { type PinStatus, checkContact, trustContact } from "../security/keystore.js";
 import type { Machine } from "../protocol.js";
 import { Alert, ConfirmButton, Segmented, Tag, errorMessage } from "../ui.js";
 

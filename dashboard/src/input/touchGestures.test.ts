@@ -17,7 +17,7 @@ import {
   followPoint,
   zoomView,
 } from "./touchGestures.js";
-import { WHEEL_DELTA } from "./protocol.js";
+import { WHEEL_DELTA } from "../protocol.js";
 
 // Runs a recognizer and keeps every action it returned, in order.
 class Fingers {
