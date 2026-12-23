@@ -11,6 +11,7 @@ mod client_ip;
 mod db;
 mod error;
 mod healthcheck;
+mod logs;
 mod machines;
 mod mail;
 mod metrics;
@@ -44,7 +45,6 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, mpsc, watch};
 use tower_http::services::{ServeDir, ServeFile};
 use tracing::{error, info, warn};
-use tracing_subscriber::EnvFilter;
 
 use crate::access::{AccessLists, Refused};
 use crate::audit::AuditLog;
@@ -308,9 +308,7 @@ fn cors_layer(origins: &AllowedOrigins) -> CorsLayer {
 
 #[tokio::main]
 async fn main() -> Result<(), String> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
-        .init();
+    logs::init(logs::Format::parse(std::env::var("HAWK_LOG_FORMAT").ok().as_deref())?);
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     match std::env::args().nth(1).as_deref() {
@@ -414,7 +412,8 @@ async fn main() -> Result<(), String> {
         registry: Arc::new(Registry::new(view_ended, audit.clone())),
         db,
         limiter: Arc::new(LoginLimiter::default()),
-        secure_cookies: tls.is_some(),
+        // The TLS may be a proxy's.
+        secure_cookies: tls.is_some() || base_url.starts_with("https://"),
         relay_pin,
         shares_changed: Arc::new(Notify::new()),
         mfa_limiter: Arc::new(AccountLimiter::default()),
@@ -532,6 +531,7 @@ async fn main() -> Result<(), String> {
         ))
         .layer(axum::middleware::from_fn(metrics::track))
         .layer(cors)
+        .layer(axum::middleware::from_fn(logs::track))
         // Outermost, so everything inside sees the client's address.
         .layer(axum::middleware::from_fn_with_state(
             Arc::new(config.trusted_proxies.clone()),

@@ -144,6 +144,7 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `HAWK_METRICS_ADDR` | none | Serves `/metrics` on a listener of its own instead, e.g. `127.0.0.1:9100`, plain HTTP. With a token as well, it asks for it there. |
 | `HAWK_SERVER_ROOT` | the repository's `relay` folder | The directory the default paths above are relative to. |
 | `RUST_LOG` | `info` | Log detail, e.g. `debug`. |
+| `HAWK_LOG_FORMAT` | `text` | `json` for one JSON object per line. See [Logs](#logs). |
 
 ## TLS and the pin
 
@@ -351,15 +352,95 @@ Two things to set up:
   proxy connects from (`127.0.0.1` or `::1` on the same computer) and the
   relay takes the client's from the proxy's `X-Forwarded-For` header.
 
-The proxy has to add the address it sees to `X-Forwarded-For`. Caddy does by
-itself; nginx needs
-`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. With
-several proxies in a row, such as a CDN and then nginx, list the addresses of
+The proxy has to add the address it sees to `X-Forwarded-For`, as both
+examples below do. With several proxies in a row, such as a CDN and then nginx, list the addresses of
 all of them and set `HAWK_PROXY_HOPS` to how many there are.
 
 List only the proxies' own addresses, not a network other computers are on:
 whoever connects from a listed address can claim to be anyone. The header is
 ignored from every other address.
+
+In both examples the proxy is on the relay's computer and has the
+certificate, so the relay has none (it warns about that at startup) and
+only listens locally:
+
+```sh
+HOST=127.0.0.1
+PORT=8080
+PUBLIC_URL=https://relay.example.com
+HAWK_TRUSTED_PROXIES=127.0.0.1
+```
+
+### nginx
+
+```nginx
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 443 ssl;
+    server_name relay.example.com;
+    ssl_certificate     /etc/letsencrypt/live/relay.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/relay.example.com/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # Live video: pass it on as it comes, and leave quiet connections open.
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+    }
+}
+```
+
+With certbot, add `--reuse-key` if any machine has a pin.
+
+### Caddy
+
+```caddy
+relay.example.com {
+    tls {
+        reuse_private_keys
+    }
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Caddy gets the certificate, passes on WebSockets and adds
+`X-Forwarded-For` by itself. `reuse_private_keys` is for machines that have
+a pin: without it, each renewal comes with a new key, and they refuse it.
+
+## Logs
+
+The relay logs to its output: `journalctl -u hawk-relay` when `hawk-setup`
+installed it, `docker compose logs relay` in Docker. `RUST_LOG` sets how
+much, `info` by default.
+
+`HAWK_LOG_FORMAT=json` writes one JSON object per line instead, for a log
+collector. A line about a request says which:
+
+```json
+{"timestamp":"2026-12-23T22:08:14.210263Z","level":"ERROR","detail":"database: disk I/O error","message":"internal error","target":"hawk_relay::error","span":{"client":"203.0.113.9","id":"0f8c1c5e9d6b4b6f8a3e2d1c0b9a8f7e","method":"GET","route":"/api/sessions","user_id":3,"name":"request"}}
+```
+
+- `id` is also in the answer's `x-request-id` header, so an error someone
+  sees in their browser's network tools can be found in the log.
+- `client` is their address, `user_id` the account when they're signed in.
+  Lines about a machine or a dashboard have the request it connected with.
+- To log every request, with its status and how long it took, set
+  `RUST_LOG=info,hawk_relay::logs=debug`.
+
+No password, code or token is ever logged, so a route is logged as
+`/api/invites/{token}`, not the address itself. The one exception is the
+link that creates the admin account, on a relay that has none yet: use it
+before anyone else can read the log.
 
 ## Limit who can connect
 

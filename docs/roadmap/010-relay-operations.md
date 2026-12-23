@@ -1,6 +1,6 @@
 # Relay operations
 
-*Status: built, except structured logs, ACME and proxy recipes.*
+*Status: built, except ACME.*
 
 Running the relay on a VPS should be a documented path, not an exercise.
 It's one binary and one SQLite file, which makes this mostly packaging and
@@ -11,7 +11,9 @@ Built: a distroless image (`Dockerfile`, `compose.yaml`) with
 (database answers, not stopping); `/metrics` behind a bearer token or on a
 listener of its own, with fixed-set labels only; scheduled `VACUUM INTO`
 backups with retention; and a graceful shutdown that drains requests,
-closes sockets as going away and writes out the audit queue. See
+closes sockets as going away and writes out the audit queue; JSON logs with
+a request id on every line about one (`relay/src/logs.rs`); and nginx and
+Caddy examples. See
 `dashboard/docs/02-relay.md`. The plan as it was:
 
 * **Container image and compose file.** Multi-stage build (cargo release +

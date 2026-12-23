@@ -43,7 +43,7 @@ Accounts are invite-only; there is no open sign-up.
   and invite tokens are 32 random bytes; the database stores only their
   SHA-256.
 - Sessions: `hawk_session` cookie, `HttpOnly`, `SameSite=Strict`, `Secure`
-  under TLS, valid 30 days. Every `/api/*` route except login, signup,
+  under TLS (the relay's own, or a proxy's when `PUBLIC_URL` is https), valid 30 days. Every `/api/*` route except login, signup,
   invite lookup and email verification requires one, as does the
   `/v1/dashboard` socket, which also rejects a cross-origin `Origin`.
 - Failed logins are throttled per client IP (10 per 15 minutes). Behind a

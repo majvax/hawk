@@ -15,7 +15,7 @@ use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use tokio::sync::mpsc;
-use tracing::{debug, error, info, warn};
+use tracing::{Instrument, Span, debug, error, info, warn};
 
 use crate::AppState;
 use crate::api;
@@ -56,7 +56,8 @@ pub async fn device_socket(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
 ) -> Response {
-    ws.on_upgrade(move |socket| handle_device(socket, state, peer))
+    let request = Span::current();
+    ws.on_upgrade(move |socket| handle_device(socket, state, peer).instrument(request))
 }
 
 /// Signing happens in the machine's TPM, which can take a moment.
@@ -518,8 +519,9 @@ pub async fn dashboard_socket(
     };
     let registry = state.registry;
     let client = Client::from(&api::session_origin(peer, &headers));
+    let request = Span::current();
     ws.protocols([auth::SOCKET_PROTOCOL])
-        .on_upgrade(move |socket| handle_dashboard(socket, registry, current, client, machines))
+        .on_upgrade(move |socket| handle_dashboard(socket, registry, current, client, machines).instrument(request))
 }
 
 /// True when there's no Origin (not a browser) or it names the host the

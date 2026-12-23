@@ -561,9 +561,14 @@ fn wait_healthy(port: u16) -> Result<(), String> {
 /// The one-time admin invite the relay logs on its first start.
 fn admin_invite() -> Option<String> {
     let log = run("journalctl", &["-u", UNIT, "--no-pager", "-o", "cat", "-n", "200"]).ok()?;
+    invite_in(&log)
+}
+
+/// The newest invite link in the relay's log, text or JSON.
+fn invite_in(log: &str) -> Option<String> {
     let line = log.lines().rev().find(|line| line.contains("/invite/"))?;
     let start = line.find("https://").or_else(|| line.find("http://"))?;
-    Some(line[start..].split_whitespace().next()?.to_owned())
+    Some(line[start..].split(|c: char| c.is_whitespace() || c == '"').next()?.to_owned())
 }
 
 // ---- update ------------------------------------------------------------------------------
@@ -723,5 +728,20 @@ pub fn summary() -> Summary {
         active: systemctl(&["is-active", "--quiet", UNIT]).is_ok(),
         pin: current_pin().ok(),
         update_policy: read_update_settings().policy,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_invite_is_found_in_either_log_format() {
+        let link = "https://relay.example.com/invite/abc-_9";
+        let text = format!("WARN hawk_relay: Create the admin account at: {link}\nINFO hawk_relay: listening\n");
+        let json = format!("{{\"message\":\"Create the admin account at: {link}\",\"target\":\"hawk_relay\"}}\n");
+        assert_eq!(invite_in(&text).as_deref(), Some(link));
+        assert_eq!(invite_in(&json).as_deref(), Some(link));
+        assert_eq!(invite_in("nothing here"), None);
     }
 }
