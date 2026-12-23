@@ -10,6 +10,7 @@
 #include "win_util.hpp"
 
 #include <windows.h>
+#include <shlobj.h>
 #include <userenv.h>
 
 #include <glaze/glaze.hpp>
@@ -64,6 +65,10 @@ struct RequestHeader {
     int           cols = 0;
     int           rows = 0;
     std::uint64_t received = 0;
+    // open: one of the choices; all left out for the configured command.
+    std::optional<std::string> shell;
+    std::optional<std::string> account;
+    std::optional<int>         bits;
 };
 
 struct ReplyHeader {
@@ -73,6 +78,19 @@ struct ReplyHeader {
     std::optional<std::string>   message;
 };
 
+// One shell a viewer could open.
+struct ShellChoice {
+    std::string              id;
+    std::string              name;
+    std::vector<std::string> accounts;
+    std::vector<int>         bits;  // empty: whatever the command is
+};
+
+struct Choices {
+    std::optional<std::string> user;  // who is signed in
+    std::vector<ShellChoice>   shells;
+};
+
 }  // namespace
 
 }  // namespace hawk::service
@@ -80,7 +98,21 @@ struct ReplyHeader {
 template <>
 struct glz::meta<hawk::service::RequestHeader> {
     using T                     = hawk::service::RequestHeader;
-    static constexpr auto value = object("id", &T::id, "cols", &T::cols, "rows", &T::rows, "received", &T::received);
+    static constexpr auto value = object("id", &T::id, "cols", &T::cols, "rows", &T::rows, "received", &T::received,
+                                         "shell", &T::shell, "account", &T::account, "bits", &T::bits);
+};
+
+template <>
+struct glz::meta<hawk::service::ShellChoice> {
+    using T                     = hawk::service::ShellChoice;
+    static constexpr auto value =
+        object("id", &T::id, "name", &T::name, "accounts", &T::accounts, "bits", &T::bits);
+};
+
+template <>
+struct glz::meta<hawk::service::Choices> {
+    using T                     = hawk::service::Choices;
+    static constexpr auto value = object("user", &T::user, "shells", &T::shells);
 };
 
 template <>
@@ -106,7 +138,7 @@ namespace {
 }
 
 // "DOMAIN\\user" for a token, for the log; empty if it can't be told. Also
-// how a SYSTEM token is caught: nothing here ever runs as LocalSystem.
+// how a SYSTEM token is told from a user's, so neither passes for the other.
 struct AccountInfo {
     std::string name;
     bool        system = true;
@@ -131,6 +163,106 @@ struct AccountInfo {
     }
     return user;
 }
+
+constexpr std::string_view kConfigured = "default";
+constexpr std::string_view kAccountUser = "user";
+constexpr std::string_view kAccountSystem = "system";
+
+// The shells a viewer can choose besides the configured command.
+struct KnownShell {
+    std::string_view  id;
+    std::string_view  name;
+    std::wstring_view path;  // under the system or the Program Files folder
+    bool              in_system = true;
+    std::wstring_view arguments;
+};
+
+constexpr std::array kKnownShells{
+    KnownShell{.id = "powershell",
+               .name = "Windows PowerShell",
+               .path = L"\\WindowsPowerShell\\v1.0\\powershell.exe",
+               .arguments = L" -NoLogo"},
+    KnownShell{.id = "pwsh",
+               .name = "PowerShell 7",
+               .path = L"\\PowerShell\\7\\pwsh.exe",
+               .in_system = false,
+               .arguments = L" -NoLogo"},
+    KnownShell{.id = "cmd", .name = "Command Prompt", .path = L"\\cmd.exe", .arguments = L""},
+};
+
+[[nodiscard]] std::wstring system_directory(int bits) {
+    std::array<wchar_t, MAX_PATH> path{};
+    const auto                    size = static_cast<UINT>(path.size());
+    const UINT length = bits == 64 ? GetSystemDirectoryW(path.data(), size) : GetSystemWow64DirectoryW(path.data(), size);
+    return length > 0 && length < size ? std::wstring(path.data(), length) : std::wstring{};
+}
+
+[[nodiscard]] std::wstring program_files(int bits) {
+    PWSTR        raw = nullptr;
+    std::wstring path;
+    if (SUCCEEDED(SHGetKnownFolderPath(bits == 64 ? FOLDERID_ProgramFilesX64 : FOLDERID_ProgramFilesX86,
+                                       KF_FLAG_DEFAULT, nullptr, &raw))) {
+        path = raw;
+    }
+    CoTaskMemFree(raw);
+    return path;
+}
+
+// Where this build of it is installed; empty if it isn't.
+[[nodiscard]] std::wstring find_shell(const KnownShell& shell, int bits) {
+    std::wstring path = shell.in_system ? system_directory(bits) : program_files(bits);
+    if (path.empty()) {
+        return {};
+    }
+    path += shell.path;
+    const DWORD attributes = GetFileAttributesW(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ? path
+                                                                                                 : std::wstring{};
+}
+
+// The logged-on user's token, or empty: nobody is, or it's SYSTEM's own,
+// which must never pass for a user's.
+struct Account {
+    UniqueHandle token;
+    std::string  name;
+};
+
+[[nodiscard]] Account signed_in_user() {
+    Account account{.token = user_token(), .name = {}};
+    if (account.token) {
+        auto info = describe(account.token.get());
+        if (info.system) {
+            return {};
+        }
+        account.name = std::move(info.name);
+    }
+    return account;
+}
+
+// A copy of the service's own token, or empty if that isn't SYSTEM's.
+[[nodiscard]] Account system_account() {
+    HANDLE raw = nullptr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_DUPLICATE | TOKEN_QUERY, &raw) == FALSE) {
+        return {};
+    }
+    const UniqueHandle self(raw);
+    auto               info = describe(self.get());
+    HANDLE             copy = nullptr;
+    if (info.name.empty() || !info.system ||
+        DuplicateTokenEx(self.get(), TOKEN_ALL_ACCESS, nullptr, SecurityIdentification, TokenPrimary, &copy) == FALSE) {
+        return {};
+    }
+    return Account{.token = UniqueHandle(copy), .name = std::move(info.name)};
+}
+
+// What to start, and as whom.
+struct Launch {
+    Account      account;
+    bool         system = false;
+    std::wstring application;  // full path; empty to find it from the command line
+    std::wstring command_line;
+    std::string  label;  // for the log and errors
+};
 
 // One running shell. Its output is read on a thread of its own, which
 // pauses while the window is full; a second thread waits for the process
@@ -299,6 +431,10 @@ struct ShellSessions::Impl {
             open(viewer, header);
             return;
         }
+        if (message.op == shell_op::list) {
+            list(viewer, header.id);
+            return;
+        }
         const auto found = shells.find(key);
         if (found == shells.end()) {
             return;
@@ -343,6 +479,98 @@ struct ShellSessions::Impl {
         }
     }
 
+    // Both the config and the viewer's role have to allow it. Asked again
+    // for every shell: what the dashboard was told doesn't count.
+    [[nodiscard]] bool may_open_system(std::uint64_t viewer) { return config.system && hub.may_open_system_shell(viewer); }
+
+    void list(std::uint64_t viewer, const std::string& id) {
+        const auto user = signed_in_user();
+        Choices    choices;
+        if (user.token) {
+            choices.user = user.name;
+            choices.shells.push_back(ShellChoice{.id = std::string(kConfigured),
+                                                 .name = "Machine's default",
+                                                 .accounts = {std::string(kAccountUser)},
+                                                 .bits = {}});
+        }
+        std::vector<std::string> accounts;
+        if (user.token) {
+            accounts.emplace_back(kAccountUser);
+        }
+        if (may_open_system(viewer) && system_account().token) {
+            accounts.emplace_back(kAccountSystem);
+        }
+        for (const auto& known : kKnownShells) {
+            ShellChoice choice{
+                .id = std::string(known.id), .name = std::string(known.name), .accounts = accounts, .bits = {}};
+            for (const int bits : {64, 32}) {
+                if (!find_shell(known, bits).empty()) {
+                    choice.bits.push_back(bits);
+                }
+            }
+            if (!choice.bits.empty() && !accounts.empty()) {
+                choices.shells.push_back(std::move(choice));
+            }
+        }
+        const auto json = glz::write_json(choices).value_or("{}");
+        reply(viewer, shell_op::choices, ReplyHeader{.id = id}, std::as_bytes(std::span(json)));
+    }
+
+    // What `open` asked for, if this viewer may have it.
+    [[nodiscard]] std::expected<Launch, std::string> resolve(std::uint64_t viewer, const RequestHeader& header) {
+        Launch     launch;
+        const auto account = header.account.value_or(std::string(kAccountUser));
+        const auto wanted = header.shell.value_or(std::string(kConfigured));
+        if (account != kAccountUser && account != kAccountSystem) {
+            return std::unexpected("the machine doesn't know that account");
+        }
+        launch.system = account == kAccountSystem;
+
+        if (wanted == kConfigured) {
+            if (launch.system) {
+                return std::unexpected("the machine's default command doesn't run as SYSTEM; choose a shell");
+            }
+            auto command = to_wide(config.command);
+            if (!command.has_value()) {
+                return std::unexpected("the configured shell command isn't valid text");
+            }
+            launch.command_line = std::move(*command);
+            launch.label = config.command;
+        } else {
+            const auto* known = std::ranges::find(kKnownShells, std::string_view(wanted), &KnownShell::id);
+            if (known == kKnownShells.end()) {
+                return std::unexpected("the machine doesn't know that shell");
+            }
+            const int bits = header.bits.value_or(64);
+            if (bits != 64 && bits != 32) {
+                return std::unexpected("a shell is 64- or 32-bit");
+            }
+            launch.label = std::format("{} ({}-bit)", known->name, bits);
+            launch.application = find_shell(*known, bits);
+            if (launch.application.empty()) {
+                return std::unexpected(std::format("{} isn't installed on the machine", launch.label));
+            }
+            launch.command_line = std::format(L"\"{}\"{}", launch.application, known->arguments);
+        }
+
+        if (launch.system) {
+            if (!may_open_system(viewer)) {
+                return std::unexpected(config.system ? "only the machine's owner can open a shell as SYSTEM"
+                                                     : "the machine's config doesn't allow shells as SYSTEM");
+            }
+            launch.account = system_account();
+            if (!launch.account.token) {
+                return std::unexpected("the machine's service isn't running as SYSTEM");
+            }
+        } else {
+            launch.account = signed_in_user();
+            if (!launch.account.token) {
+                return std::unexpected("nobody is logged on to the machine");
+            }
+        }
+        return launch;
+    }
+
     void open(std::uint64_t viewer, const RequestHeader& header) {
         const auto key = std::pair{viewer, header.id};
         if (shells.contains(key)) {
@@ -355,37 +583,28 @@ struct ShellSessions::Impl {
             return;
         }
 
-        auto token = user_token();
-        if (!token) {
-            fail(viewer, header.id, "nobody is logged on to the machine");
-            return;
-        }
-        const auto user = describe(token.get());
-        if (user.system) {
-            // Never SYSTEM, whatever the token turned out to be.
-            fail(viewer, header.id, "refusing to open a shell as SYSTEM");
+        auto launch = resolve(viewer, header);
+        if (!launch.has_value()) {
+            fail(viewer, header.id, launch.error());
             return;
         }
 
-        auto shell = spawn(token.get(), header);
+        auto shell = spawn(*launch, header);
         if (!shell.has_value()) {
             fail(viewer, header.id, shell.error());
             return;
         }
         (*shell)->viewer = viewer;
         (*shell)->id = header.id;
-        spdlog::info("shell: viewer {} ({}) opened \"{}\" as {}", viewer, hub.fingerprint_of(viewer), config.command,
-                     user.name);
+        spdlog::info("shell: viewer {} ({}) opened \"{}\" as {}", viewer, hub.fingerprint_of(viewer), launch->label,
+                     launch->account.name);
         reply(viewer, shell_op::opened, ReplyHeader{.id = header.id});
         start(**shell);
         shells.emplace(key, std::move(*shell));
     }
 
-    [[nodiscard]] std::expected<std::unique_ptr<Shell>, std::string> spawn(HANDLE token, const RequestHeader& header) {
-        auto command = to_wide(config.command);
-        if (!command.has_value()) {
-            return std::unexpected("the configured shell command isn't valid text");
-        }
+    [[nodiscard]] std::expected<std::unique_ptr<Shell>, std::string> spawn(Launch& launch, const RequestHeader& header) {
+        HANDLE token = launch.account.token.get();
         auto shell = std::make_unique<Shell>();
 
         HANDLE input_read = nullptr;
@@ -424,12 +643,18 @@ struct ShellSessions::Impl {
             return std::unexpected("couldn't attach the pseudoconsole");
         }
 
-        // The user's own environment and home, as if they'd opened it.
+        // The account's own environment, and the user's home, as if they'd
+        // opened it. SYSTEM has no home worth starting in: System32, as
+        // Windows' own tools do.
         void* environment = nullptr;
         CreateEnvironmentBlock(&environment, token, FALSE);
-        std::array<wchar_t, MAX_PATH> profile{};
-        auto                          profile_size = static_cast<DWORD>(profile.size());
-        const bool has_profile = GetUserProfileDirectoryW(token, profile.data(), &profile_size) != FALSE;
+        std::wstring directory = system_directory(64);
+        if (!launch.system) {
+            std::array<wchar_t, MAX_PATH> profile{};
+            auto                          profile_size = static_cast<DWORD>(profile.size());
+            const bool has_profile = GetUserProfileDirectoryW(token, profile.data(), &profile_size) != FALSE;
+            directory = has_profile ? profile.data() : L"";
+        }
 
         shell->job.reset(CreateJobObjectW(nullptr, nullptr));
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
@@ -446,20 +671,21 @@ struct ShellSessions::Impl {
         STARTUPINFOEXW startup{};
         startup.StartupInfo.cb = sizeof(startup);
         std::wstring desktop = L"winsta0\\default";
-        startup.StartupInfo.lpDesktop = desktop.data();
+        // SYSTEM's stays in the service's session, on its own desktop.
+        startup.StartupInfo.lpDesktop = launch.system ? nullptr : desktop.data();
         startup.lpAttributeList = attributes;
         PROCESS_INFORMATION process{};
         const BOOL          created = CreateProcessAsUserW(
-            token, nullptr, command->data(), nullptr, nullptr, FALSE,
+            token, launch.application.empty() ? nullptr : launch.application.c_str(), launch.command_line.data(), nullptr, nullptr, FALSE,
             EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED, environment,
-            has_profile ? profile.data() : nullptr, &startup.StartupInfo, &process);
+            directory.empty() ? nullptr : directory.c_str(), &startup.StartupInfo, &process);
         const DWORD error = GetLastError();
         DeleteProcThreadAttributeList(attributes);
         if (environment != nullptr) {
             DestroyEnvironmentBlock(environment);
         }
         if (created == FALSE) {
-            return std::unexpected(std::format("couldn't start \"{}\" (Win32 error {})", config.command, error));
+            return std::unexpected(std::format("couldn't start \"{}\" (Win32 error {})", launch.label, error));
         }
         const UniqueHandle thread(process.hThread);
         shell->process.reset(process.hProcess);

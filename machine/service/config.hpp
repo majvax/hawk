@@ -58,8 +58,11 @@ struct FilesConfig {
 struct ShellConfig {
     // Off unless the machine's owner turns it on.
     bool enabled = false;
-    // What a shell runs, as the logged-on user (never SYSTEM).
+    // What a shell runs, as the logged-on user, when the viewer doesn't
+    // choose one of the installed shells.
     std::string command = "powershell.exe -NoLogo";
+    // Whether the owner may open one as SYSTEM instead. Nobody else can.
+    bool system = false;
 };
 
 struct RelayConfig {
@@ -161,6 +164,7 @@ struct MachineConfig {
 //   [[shell]]
 //   enabled = false
 //   command = "powershell.exe -NoLogo"
+//   system = false       # the owner may open shells as SYSTEM
 //
 //   [[relay]]
 //   url = "wss://relay.example.com/v1/ws"
@@ -220,7 +224,9 @@ struct Setting {
 [[nodiscard]] const Setting*           find_setting(std::string_view key);
 
 // Whether the dashboard may only read `key` under `config`'s [[locked]]
-// list. True for a key that isn't a setting.
+// list. True for a key that isn't a setting. A list that locks another
+// shell setting locks shell.system too, named or not: one written before
+// that setting existed can't have left it out on purpose.
 [[nodiscard]] bool is_locked(const MachineConfig& config, std::string_view key);
 
 }  // namespace hawk::service

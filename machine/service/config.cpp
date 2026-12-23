@@ -39,6 +39,7 @@ struct FilesTable {
 struct ShellTable {
     std::optional<bool>        enabled;
     std::optional<std::string> command;
+    std::optional<bool>        system;
 };
 
 struct RelayTable {
@@ -107,7 +108,7 @@ struct glz::meta<hawk::service::FilesTable> {
 template <>
 struct glz::meta<hawk::service::ShellTable> {
     using T                     = hawk::service::ShellTable;
-    static constexpr auto value = object("enabled", &T::enabled, "command", &T::command);
+    static constexpr auto value = object("enabled", &T::enabled, "command", &T::command, "system", &T::system);
 };
 
 template <>
@@ -250,6 +251,7 @@ using Checked = std::expected<T, std::string>;
         config.command = *table.command;
     }
     config.enabled = table.enabled.value_or(config.enabled);
+    config.system = table.system.value_or(config.system);
     return config;
 }
 
@@ -633,14 +635,19 @@ constexpr std::array kSettings{
             .value = [](const MachineConfig& c) -> SettingValue { return c.files.max_size; }},
     Setting{.key = "shell.enabled",
             .type = SettingType::boolean,
-            .description = "A shell for dev and owner shares, as the signed-in user.",
+            .description = "A shell for the owner and shell-only shares, as the signed-in user.",
             .locked = true,
             .value = [](const MachineConfig& c) -> SettingValue { return c.shell.enabled; }},
     Setting{.key = "shell.command",
             .type = SettingType::text,
-            .description = "What a shell runs.",
+            .description = "What a shell runs when none of the installed ones is chosen.",
             .locked = true,
             .value = [](const MachineConfig& c) -> SettingValue { return c.shell.command; }},
+    Setting{.key = "shell.system",
+            .type = SettingType::boolean,
+            .description = "Let the owner open shells as SYSTEM: full control of this PC, even with nobody signed in.",
+            .locked = true,
+            .value = [](const MachineConfig& c) -> SettingValue { return c.shell.system; }},
     Setting{.key = "metrics.enabled",
             .type = SettingType::boolean,
             .description = "Sample this PC's health and keep its history here, for the Analytics tab.",
@@ -705,7 +712,10 @@ bool is_locked(const MachineConfig& config, std::string_view key) {
     if (!config.locked.has_value()) {
         return setting->locked;
     }
-    return std::ranges::find(*config.locked, key) != config.locked->end();
+    const auto listed = [&](std::string_view name) {
+        return std::ranges::find(*config.locked, name) != config.locked->end();
+    };
+    return listed(key) || (key == "shell.system" && (listed("shell.enabled") || listed("shell.command")));
 }
 
 }  // namespace hawk::service
