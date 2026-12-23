@@ -68,6 +68,8 @@ impl Relay {
         let address = format!("https://localhost:{port}");
         let mut process = Process::new(binary)
             .env_clear()
+            // Windows has no sockets without it.
+            .envs(std::env::var_os("SystemRoot").map(|root| ("SystemRoot", root)))
             .env("HOST", "127.0.0.1")
             .env("PORT", port.to_string())
             .env("PUBLIC_URL", &address)
