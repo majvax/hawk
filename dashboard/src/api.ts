@@ -135,16 +135,19 @@ export interface KeyUpload {
 export const loginParams = (email: string) => request<LoginParams>("POST", "/api/login/params", { email });
 // A correct password on an account with a second factor gets a ticket to
 // trade for a session with a code or a passkey, rather than a session.
-// passkeyRpId is set when the account has a passkey to answer with.
-export type LoginResult = User | { mfaRequired: true; ticket: string; passkeyRpId: string | null };
+// passkeyRpId is set when the account has a passkey to answer with,
+// rememberDays when this browser can be trusted to skip this next time.
+export type LoginResult =
+  | User
+  | { mfaRequired: true; ticket: string; passkeyRpId: string | null; rememberDays?: number | null };
 // `password` is the derived auth key, or for a legacy account the password.
 export const login = (email: string, password: string) =>
   request<LoginResult>("POST", "/api/login", { email, password });
 // A second factor as sent: a code (from an authenticator app, or a recovery
 // code), or a passkey's answer (webauthn.ts) to the challenge the relay gave.
 export type FactorAnswer = { code: string } | { passkey: unknown };
-export const loginMfa = (ticket: string, answer: FactorAnswer) =>
-  request<User>("POST", "/api/login/mfa", { ticket, ...answer });
+export const loginMfa = (ticket: string, answer: FactorAnswer, remember: boolean) =>
+  request<User>("POST", "/api/login/mfa", { ticket, ...answer, remember });
 export const loginPasskeyChallenge = (ticket: string) =>
   send<RequestOptionsJson>("POST", "/api/login/mfa/passkey", { ticket });
 export const logout = () => request<void>("POST", "/api/logout").finally(() => setSessionToken(null));
@@ -242,6 +245,21 @@ export const answerSignInAlert = (id: number, mine: boolean) =>
 export const revokeSession = (id: number) => request<void>("DELETE", `/api/sessions/${id}`);
 export const revokeOtherSessions = () => request<void>("POST", "/api/sessions/revoke-others");
 
+// A browser that signs in without a second factor, and where it last did.
+export interface TrustedDevice {
+  id: number;
+  userAgent: string | null;
+  ip: string;
+  createdAt: number;
+  lastUsedAt: number;
+  expiresAt: number;
+  current: boolean; // the browser this dashboard is in
+}
+
+export const listTrustedDevices = () => request<TrustedDevice[]>("GET", "/api/account/devices");
+export const forgetTrustedDevice = (id: number) => request<void>("DELETE", `/api/account/devices/${id}`);
+export const forgetTrustedDevices = () => request<void>("DELETE", "/api/account/devices");
+
 // "Firefox on Windows" from a User-Agent string; good enough to tell
 // sessions apart, not a full parser.
 export function describeUserAgent(userAgent: string | null): string {
@@ -282,9 +300,13 @@ export const createInvite = () => request<CreatedInvite>("POST", "/api/admin/inv
 export const deleteInvite = (id: number) => request<void>("DELETE", `/api/admin/invites/${id}`);
 export const resetUserMfa = (id: number) => request<void>("POST", `/api/admin/users/${id}/reset-mfa`);
 export const clearUserNetworks = (id: number) => request<void>("DELETE", `/api/admin/users/${id}/networks`);
-export const getPolicy = () => request<{ requireMfa: boolean }>("GET", "/api/admin/policy");
-export const setPolicy = (requireMfa: boolean) =>
-  request<{ requireMfa: boolean }>("PUT", "/api/admin/policy", { requireMfa });
+export interface Policy {
+  requireMfa: boolean;
+  trustedDeviceDays?: number; // 0: browsers can't be trusted; missing from an older relay
+}
+
+export const getPolicy = () => request<Policy>("GET", "/api/admin/policy");
+export const setPolicy = (change: Partial<Policy>) => request<Policy>("PUT", "/api/admin/policy", change);
 
 export interface EnrollmentCode {
   code: string; // made in this browser; the relay only ever sees its hash

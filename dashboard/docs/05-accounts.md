@@ -76,6 +76,23 @@ the same box. Each recovery code works once; make a new set in Settings
 (**New recovery codes**) when you run low. A passkey is a second factor
 here, not a replacement for the password.
 
+### Trusting a browser
+
+Tick **Trust this browser** when it asks for your second factor, and signing
+in there takes only your password for the next 30 days (less if the admin
+says so). Only do it on a browser that's yours.
+
+- It only makes signing in easier. The
+  [sensitive actions](#confirming-sensitive-actions) below still ask.
+- The 30 days count from when you ticked it, however often you sign in.
+- **Settings → Sessions** lists your trusted browsers, up to 10. **Forget**
+  one, or all of them. Revoking a session forgets its browser too.
+- Changing your password, or adding or removing a second factor, forgets
+  them all.
+
+It isn't offered in the desktop app, or on a dashboard hosted away from the
+relay: the browser can't keep it safe from other scripts there.
+
 ### Confirming sensitive actions
 
 Some actions ask for your passkey or a fresh code if you haven't used one
@@ -107,6 +124,10 @@ to set it up (a passkey or an authenticator app) as soon as they sign in.
 They can't do anything else until they have. The admin needs it first
 before turning this on.
 
+**Browsers can be trusted for**, below it, sets how long
+[a trusted browser](#trusting-a-browser) goes without being asked, or
+**Never**. Shortening it applies to browsers already trusted.
+
 ## Email confirmation
 
 If the relay has a mail server (see
@@ -137,7 +158,7 @@ top, and the relay emails you if it has a mail server. Answer it:
 
 - **It was me**: that place is known from now on.
 - **Not me: sign out everywhere else**: ends every session but the one
-  you're in. Whoever it was has your password, so change it right away.
+  you're in, and forgets every other trusted browser. Whoever it was has your password, so change it right away.
 
 Your first sign-in is only remembered. "New" is judged loosely, to keep
 this quiet: an address close to one you've used, or an update of the same
@@ -195,7 +216,7 @@ The relay keeps a log of who did what, and from which address:
 
 What's recorded: sign-ins and failures, wrong second-factor codes and
 passkey answers, step-ups (and whether with a passkey, a code or a recovery
-code), password and two-factor changes (which kind of factor), invites, accounts disabled,
+code), password and two-factor changes (which kind of factor), browsers trusted and forgotten, invites, accounts disabled,
 machines enrolled, renamed and removed, shares granted and revoked; each
 view's start, end and length, when it took control, and the first time it
 used a shell, files or pasted a picture, with how much shell and file

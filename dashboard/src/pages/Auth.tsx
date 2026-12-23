@@ -269,7 +269,8 @@ function SecondStep({
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const { withPasskey } = step;
+  const [remember, setRemember] = useState(false);
+  const { withPasskey, rememberDays } = step;
 
   const failed = (caught: unknown): string =>
     caught instanceof ApiError && caught.status === 403 ? "this account is disabled" : errorMessage(caught);
@@ -279,7 +280,7 @@ function SecondStep({
     setBusy(true);
     setError(null);
     try {
-      onLogin(await step.finish(code));
+      onLogin(await step.finish(code, remember));
     } catch (caught) {
       setError(failed(caught));
       setBusy(false);
@@ -289,7 +290,7 @@ function SecondStep({
   const usePasskey = async (): Promise<void> => {
     if (withPasskey === null) return;
     try {
-      onLogin(await withPasskey());
+      onLogin(await withPasskey(remember));
     } catch (caught) {
       if (caught instanceof ApiError) throw new Error(failed(caught));
       throw caught;
@@ -304,6 +305,12 @@ function SecondStep({
           ? "Use your passkey, or enter the code your authenticator app shows for this server."
           : "Enter the code your authenticator app shows for this server."}
       </p>
+      {rememberDays !== null && (
+        <label className="check">
+          <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+          Trust this browser: don't ask here for {rememberDays === 1 ? "a day" : `${rememberDays} days`}
+        </label>
+      )}
       {withPasskey !== null && <PasskeyOption onUse={usePasskey} />}
       {step.passkeyElsewhere && <PasskeyElsewhere />}
       <CodeField

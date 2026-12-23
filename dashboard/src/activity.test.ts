@@ -88,5 +88,15 @@ describe("activity", () => {
     expect(describeDetails(event({ kind: "sign_in", role: null, details: { recoveryCode: true } }))).toBe(
       "with a recovery code",
     );
+    expect(describeDetails(event({ kind: "sign_in", role: null, details: { trustedDevice: true } }))).toBe(
+      "on a trusted browser",
+    );
+    const limit = (days: number): string =>
+      describeDetails(event({ kind: "mfa_policy_changed", role: null, details: { trustedDeviceDays: days } }));
+    expect([limit(0), limit(1), limit(7)]).toEqual([
+      "no trusted browsers",
+      "browsers trusted for 1 day",
+      "browsers trusted for 7 days",
+    ]);
   });
 });
