@@ -168,8 +168,8 @@ impl Kind {
     }
 }
 
-/// Where a request came from: the TCP peer (behind a reverse proxy, the
-/// proxy) and the browser's User-Agent.
+/// Where a request came from: the client's address (see crate::client_ip)
+/// and the browser's User-Agent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Client {
     pub ip: Option<String>,

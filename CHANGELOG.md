@@ -5,6 +5,13 @@ Each release's section becomes its release notes (see
 
 ## Unreleased
 
+- **Real client addresses behind a reverse proxy.** Set
+  `HAWK_TRUSTED_PROXIES` to your proxy's address and the relay reads the
+  client's from `X-Forwarded-For`, for the limit on failed sign-ins, the
+  session list and the activity log. Before, everyone behind a proxy shared
+  one address, so one person's failed sign-ins blocked them all. With
+  several proxies in a row, set `HAWK_PROXY_HOPS` too. The header is ignored
+  from anyone else, and nothing changes if neither is set.
 - **The start of native apps: `client-core/`.** A Rust library with the
   client side of Hawk and no UI: signing in, two-factor codes, the relay
   connection with its key pinned or a public certificate, and the end-to-end

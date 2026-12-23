@@ -155,7 +155,8 @@ traffic went each way; power actions, Ctrl+Alt+Del, processes ended
 Never a password, a code or a key.
 
 Events are kept 90 days unless the relay's operator sets otherwise. The
-address is the one the relay sees: behind a reverse proxy, the proxy's.
+address is the one the relay sees: behind a reverse proxy, the proxy's,
+unless the operator [named it as trusted](02-relay.md#behind-a-reverse-proxy).
 It's shown to whoever it was, the owner of the machine it was on, and the
 admin; not to the account something was done to (a shared user doesn't see
 the owner's address on the share).

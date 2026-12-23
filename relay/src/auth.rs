@@ -328,8 +328,9 @@ pub struct Throttle<K> {
     window: Duration,
 }
 
-/// Per-IP throttle on failed logins. Behind a reverse proxy every client
-/// shares the proxy's IP, so this is a coarse brake, not account lockout.
+/// Per-IP throttle on failed logins. Behind a reverse proxy that isn't in
+/// `HAWK_TRUSTED_PROXIES` every client shares the proxy's IP, so this is a
+/// coarse brake, not account lockout.
 pub type LoginLimiter = Throttle<IpAddr>;
 
 impl Default for LoginLimiter {
