@@ -1,7 +1,7 @@
 # Audit log
 
 `audit_events` records who did what, on which machine, from which address
-(the TCP peer: behind a reverse proxy, the proxy) and browser. Account
+(see [Client addresses](004-security.md#client-addresses)) and browser. Account
 events (sign-ins and failures, wrong codes, step-up, password and factor
 changes, invites, accounts disabled, the MFA policy), machine events
 (enrolled, renamed, removed, shared, unshared) and view events (started

@@ -130,6 +130,8 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `HAWK_MAIL_FROM` | none | Sender address, e.g. `Hawk <hawk@example.com>`. |
 | `FRONTEND_DIST` | `../dashboard/dist` | The built dashboard to serve. |
 | `HAWK_ALLOWED_ORIGINS` | none | Other origins that may sign in to this relay, comma separated: the desktop app (`http://tauri.localhost,tauri://localhost`) and any separately hosted dashboard. They get bearer tokens instead of the cookie. |
+| `HAWK_TRUSTED_PROXIES` | none | Reverse proxies in front of the relay, as addresses or networks (`127.0.0.1, 10.0.0.0/24`), comma separated. See [Behind a reverse proxy](#behind-a-reverse-proxy). |
+| `HAWK_PROXY_HOPS` | `1` | How many of those proxies a request goes through, one after the other. |
 | `HAWK_WEBAUTHN_RP_ID` | the host of `PUBLIC_URL` | The domain passkeys are bound to; `off` turns them off. See [Passkeys](#passkeys). |
 | `HAWK_WEBAUTHN_ORIGINS` | `PUBLIC_URL`, and the `HAWK_ALLOWED_ORIGINS` on the RP ID | The pages that may use passkeys, comma separated. |
 | `HAWK_AUDIT_RETENTION_DAYS` | `90` | How many days the activity log keeps events. `0` keeps them forever. Older ones are deleted hourly. |
@@ -334,11 +336,24 @@ pass WebSocket upgrades on `/v1/ws` (machines) and `/v1/dashboard`
 (browsers), and keep the original `Host` header: the dashboard socket is
 refused when the page's origin doesn't match it.
 
-Two catches:
+Two things to set up:
 
 - **Pinning:** machines pin the key of the certificate *they* see. When
   the proxy terminates TLS, that's the proxy's key, so put the proxy's pin
   on machines, not the relay's.
-- **Login throttling** counts failed sign-ins per client address. Behind a
-  proxy, every client shares the proxy's address, so the limit applies to
-  everyone at once.
+- **Client addresses:** the limit on failed sign-ins, the list of sessions
+  and the activity log all go by the client's address. Unless told
+  otherwise the relay only sees the proxy's, so one person's failed
+  sign-ins block everyone. Set `HAWK_TRUSTED_PROXIES` to the address the
+  proxy connects from (`127.0.0.1` or `::1` on the same computer) and the
+  relay takes the client's from the proxy's `X-Forwarded-For` header.
+
+The proxy has to add the address it sees to `X-Forwarded-For`. Caddy does by
+itself; nginx needs
+`proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`. With
+several proxies in a row, such as a CDN and then nginx, list the addresses of
+all of them and set `HAWK_PROXY_HOPS` to how many there are.
+
+List only the proxies' own addresses, not a network other computers are on:
+whoever connects from a listed address can claim to be anyone. The header is
+ignored from every other address.

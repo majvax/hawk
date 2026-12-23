@@ -1,5 +1,7 @@
 # Safe IP forwarding, allow lists and deny lists
 
+*Status: part 1 built (see [Client addresses](../004-security.md#client-addresses)); the lists aren't.*
+
 Two problems that have to be solved in this order, because the second is
 worthless without the first.
 

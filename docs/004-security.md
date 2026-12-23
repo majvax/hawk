@@ -15,3 +15,15 @@ covered in [the user docs](../dashboard/docs/08-security.md).
 * **Self-Signed Scope & Isolation:** The custom root certificate generated for `uiAccess` signing is restricted strictly to the local machine's `Root` and `TrustedPublisher` stores and must never be distributed or imported onto foreign devices.
 * **TLS Public Key Pinning (Anti-MITM):** The background service and capture helper do not rely solely on the Windows root trust store. They implement **SPKI (Subject Public Key Info) SHA-256 pinning** on outbound TLS/WSS connections to the relay server. Any connection where the server's public key hash does not match the embedded pin is immediately dropped, thwarting DNS hijacking, malicious proxies, and compromised root Certificate Authorities.
 * **Hardware-Bound Identity via TPM 2.0:** The SYSTEM service leverages the **Microsoft Platform Crypto Provider** (ncrypt) to generate an asymmetric device identity key directly inside the motherboard's physical TPM. The private key is non-exportable and never enters system RAM or disk storage. During relay connection handshakes, the service signs authentication challenges entirely within the secure cryptoprocessor, preventing device spoofing even in the event of local disk imaging or storage theft.
+
+## Client addresses
+
+Sign-in limits, sessions and the audit log go by the client's address, so a
+client mustn't be able to choose it. The relay (`relay/src/client_ip.rs`)
+uses the TCP peer's, and reads `X-Forwarded-For` only when that peer is in
+`HAWK_TRUSTED_PROXIES`. It then follows the header from the right, at most
+`HAWK_PROXY_HOPS` entries, stopping at the first address that isn't a trusted
+proxy. Counting hops alone wouldn't do: with two proxies, someone reaching
+the inner one directly could have an entry they wrote themselves believed.
+When the header is missing or malformed, the address is the last proxy's
+reached, never one the client sent. A `/0` network is refused at startup.

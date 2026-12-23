@@ -440,8 +440,8 @@ pub async fn resend_verification(
 /// Longer User-Agents are cut; they're only shown to tell sessions apart.
 const MAX_USER_AGENT_LEN: usize = 512;
 
-/// The browser and IP a sign-in came from. The IP is the TCP peer: behind a
-/// reverse proxy, that's the proxy.
+/// The browser and IP a sign-in came from. The IP is the client's, already
+/// resolved from behind any trusted proxy (see crate::client_ip).
 pub fn session_origin(peer: SocketAddr, headers: &HeaderMap) -> db::SessionOrigin {
     let user_agent = headers
         .get(header::USER_AGENT)
