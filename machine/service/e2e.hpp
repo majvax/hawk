@@ -169,6 +169,20 @@ public:
     [[nodiscard]] std::optional<ChannelMessage> shell(std::uint64_t viewer, std::string_view sealed);
     bool send_shell(std::uint64_t viewer, const ChannelMessage& message);
 
+    // Who a shell belongs to: an account, by its identity key, so that it can
+    // come back to it over another connection or from another device.
+    struct ShellOwner {
+        std::string                 key;
+        std::int64_t                grant_issued = 0;  // 0 for the machine's owner
+        std::optional<std::int64_t> not_after;         // unix seconds
+        bool                        single_view = false;
+    };
+    // Empty when that viewer is gone, refused, or not allowed shells.
+    [[nodiscard]] std::optional<ShellOwner> shell_owner(std::uint64_t viewer);
+    // Whether they may still have one while they're away: not once their
+    // share expired, was revoked, or was replaced by one without shells.
+    [[nodiscard]] bool may_keep_shell(const ShellOwner& owner);
+
     // Whether this viewer is one who could have a shell as SYSTEM: the
     // owner, never a share. The config has to allow it as well.
     [[nodiscard]] bool may_open_system_shell(std::uint64_t viewer);

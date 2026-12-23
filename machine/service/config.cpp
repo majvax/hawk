@@ -40,6 +40,7 @@ struct ShellTable {
     std::optional<bool>        enabled;
     std::optional<std::string> command;
     std::optional<bool>        system;
+    std::optional<std::uint32_t> keep_minutes;
 };
 
 struct RelayTable {
@@ -108,7 +109,8 @@ struct glz::meta<hawk::service::FilesTable> {
 template <>
 struct glz::meta<hawk::service::ShellTable> {
     using T                     = hawk::service::ShellTable;
-    static constexpr auto value = object("enabled", &T::enabled, "command", &T::command, "system", &T::system);
+    static constexpr auto value = object("enabled", &T::enabled, "command", &T::command, "system", &T::system,
+                                         "keep_minutes", &T::keep_minutes);
 };
 
 template <>
@@ -252,6 +254,10 @@ using Checked = std::expected<T, std::string>;
     }
     config.enabled = table.enabled.value_or(config.enabled);
     config.system = table.system.value_or(config.system);
+    config.keep_minutes = table.keep_minutes.value_or(config.keep_minutes);
+    if (config.keep_minutes > max_shell_keep_minutes) {
+        return std::unexpected(std::format("shell keep_minutes must be at most {}", max_shell_keep_minutes));
+    }
     return config;
 }
 
@@ -648,6 +654,13 @@ constexpr std::array kSettings{
             .description = "Let the owner open shells as SYSTEM: full control of this PC, even with nobody signed in.",
             .locked = true,
             .value = [](const MachineConfig& c) -> SettingValue { return c.shell.system; }},
+    Setting{.key = "shell.keep_minutes",
+            .type = SettingType::integer,
+            .description = "How long a shell keeps running after its viewer leaves, to come back to. 0 ends it at once.",
+            .min = 0,
+            .max = max_shell_keep_minutes,
+            .unit = "minutes",
+            .value = [](const MachineConfig& c) -> SettingValue { return std::uint64_t{c.shell.keep_minutes}; }},
     Setting{.key = "metrics.enabled",
             .type = SettingType::boolean,
             .description = "Sample this PC's health and keep its history here, for the Analytics tab.",
