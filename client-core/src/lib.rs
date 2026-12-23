@@ -12,9 +12,11 @@
 //! - [`trust`]: whether a machine's key is the one its owner vouched for.
 //! - [`session`]: one encrypted view of a machine.
 //! - [`socket`]: the live connection, and [`view`] what to do with it.
+//! - [`client`]: both of those kept up across dropped links. Apps start here.
 
 pub mod account;
 pub mod api;
+pub mod client;
 pub mod crypto;
 pub mod protocol;
 pub mod session;

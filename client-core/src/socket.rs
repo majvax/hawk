@@ -8,6 +8,7 @@ use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use reqwest::header::{AUTHORIZATION, HeaderValue};
 use tokio::net::TcpStream;
+use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
@@ -51,7 +52,10 @@ pub enum Incoming {
 }
 
 pub struct Sender(SplitSink<Stream, Message>);
-pub struct Receiver(SplitStream<Stream>);
+pub struct Receiver {
+    stream: SplitStream<Stream>,
+    heard: Instant,
+}
 
 /// Opens the socket with the API's session. The first event is a snapshot
 /// of the machines.
@@ -67,13 +71,18 @@ pub async fn connect(api: &Api) -> Result<(Sender, Receiver), SocketError> {
     let connecting = connect_async_tls_with_config(request, None, true, Some(connector));
     let (stream, _) = tokio::time::timeout(CONNECT_TIMEOUT, connecting).await.map_err(|_| SocketError::TimedOut)??;
     let (sink, stream) = stream.split();
-    Ok((Sender(sink), Receiver(stream)))
+    Ok((Sender(sink), Receiver { stream, heard: Instant::now() }))
 }
 
 impl Sender {
     pub async fn send(&mut self, command: &Command) -> Result<(), SocketError> {
         let json = serde_json::to_string(command)?;
         Ok(self.0.send(Message::Text(json.into())).await?)
+    }
+
+    /// Answered without a word: see [`Receiver::last_heard`].
+    pub(crate) async fn ping(&mut self) -> Result<(), SocketError> {
+        Ok(self.0.send(Message::Ping(Bytes::new())).await?)
     }
 
     pub async fn close(&mut self) -> Result<(), SocketError> {
@@ -87,7 +96,9 @@ impl Receiver {
     /// nothing, so it can sit in a `select!`.
     pub async fn next(&mut self) -> Result<Incoming, SocketError> {
         loop {
-            match self.0.next().await.ok_or(SocketError::Closed)?? {
+            let message = self.stream.next().await.ok_or(SocketError::Closed)??;
+            self.heard = Instant::now();
+            match message {
                 Message::Text(text) => return Ok(Incoming::Event(Box::new(serde_json::from_str(&text)?))),
                 Message::Binary(frame) => return Ok(Incoming::Frame(frame)),
                 Message::Close(_) => return Err(SocketError::Closed),
@@ -95,5 +106,10 @@ impl Receiver {
                 _ => {}
             }
         }
+    }
+
+    /// When anything last came, answers to pings included.
+    pub(crate) fn last_heard(&self) -> Instant {
+        self.heard
     }
 }
