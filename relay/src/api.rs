@@ -11,7 +11,8 @@
 //!
 //! An account with a second factor logs in in two steps: the password earns
 //! a short-lived ticket, and a code or a passkey trades it for a session (see
-//! crate::mfa and crate::passkeys).
+//! crate::mfa and crate::passkeys). A browser the account trusts skips the
+//! second (see crate::trusted_devices).
 //! With a mailer configured, a new account also has to confirm its email
 //! address before machines can be shared with it or enrolled under it.
 
@@ -37,6 +38,7 @@ use crate::mail;
 use crate::mfa::{self, Answer, Proof};
 use crate::passkeys::Ceremony;
 use crate::sign_in_alerts::{self, News};
+use crate::trusted_devices;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -175,6 +177,9 @@ pub enum LoginOutcome {
         /// The relying party ID, when the account has a passkey to answer
         /// with (and passkeys are on): the dashboard offers it first.
         passkey_rp_id: Option<String>,
+        /// For how many days this browser can be trusted, to skip this step
+        /// next time. None when it can't be.
+        remember_days: Option<i64>,
     },
 }
 
@@ -241,13 +246,22 @@ pub async fn login(
     state.limiter.record_success(ip);
 
     let account = state.db.call(move |conn| db::account_flags(conn, user_id)).await?;
+    let origin = session_origin(peer, &headers);
     if account.mfa {
+        if let Some(device) = trusted_devices::recognise(&state, user_id, &jar, &origin).await? {
+            let how = SignInWith::TrustedDevice(device);
+            let (jar, token, news) = start_session(&state, jar, &headers, &found.user, origin, how).await?;
+            let details = news.mark(Details { trusted_device: Some(true), ..Details::default() });
+            state.audit.record(Event::new(Kind::SignIn).by(user_id).client(&client).details(details));
+            return Ok((jar, token, Json(LoginOutcome::SignedIn(UserView::new(&state, found.user, account)))));
+        }
         let ticket = state.mfa_tickets.issue(user_id);
         let passkey_rp_id = state.passkeys.rp_id().filter(|_| account.passkeys).map(str::to_owned);
-        return Ok((jar, None, Json(LoginOutcome::MfaRequired { mfa_required: true, ticket, passkey_rp_id })));
+        let remember_days = trusted_devices::offered(&state, &headers).await?;
+        let outcome = LoginOutcome::MfaRequired { mfa_required: true, ticket, passkey_rp_id, remember_days };
+        return Ok((jar, None, Json(outcome)));
     }
-    let origin = session_origin(peer, &headers);
-    let (jar, token, news) = start_session(&state, jar, &headers, &found.user, origin, false).await?;
+    let (jar, token, news) = start_session(&state, jar, &headers, &found.user, origin, SignInWith::Password).await?;
     state.audit.record(Event::new(Kind::SignIn).by(user_id).client(&client).details(news.mark(Details::default())));
     Ok((jar, token, Json(LoginOutcome::SignedIn(UserView::new(&state, found.user, account)))))
 }
@@ -257,12 +271,15 @@ pub struct SecondStep {
     ticket: String,
     #[serde(flatten)]
     answer: Answer,
+    /// Trust this browser, so signing in here skips this step for a while.
+    #[serde(default)]
+    remember: bool,
 }
 
 impl SecondStep {
     #[cfg(test)]
     pub fn new(ticket: String, answer: Answer) -> Self {
-        Self { ticket, answer }
+        Self { ticket, answer, remember: false }
     }
 }
 
@@ -308,7 +325,8 @@ pub async fn login_mfa(
         return Err(account_networks::refused(address));
     }
     let origin = session_origin(peer, &headers);
-    let (jar, token, news) = start_session(&state, jar, &headers, &user, origin, true).await?;
+    let how = SignInWith::SecondFactor { remember: body.remember };
+    let (jar, token, news) = start_session(&state, jar, &headers, &user, origin, how).await?;
     state.audit.record(Event::new(Kind::SignIn).by(user.id).client(&client).details(news.mark(proof.details())));
     if proof == Proof::RecoveryCode {
         mfa::notify(&state, &user.email, "Someone signed in to your account with a recovery code.");
@@ -403,7 +421,7 @@ pub async fn signup(
     }
     let origin = session_origin(peer, &headers);
     state.audit.record(Event::new(Kind::SignedUp).by(user.id).client(&Client::from(&origin)));
-    let (jar, token, _) = start_session(&state, jar, &headers, &user, origin, false).await?;
+    let (jar, token, _) = start_session(&state, jar, &headers, &user, origin, SignInWith::Password).await?;
     Ok((jar, token, Json(UserView::load(&state, user).await?)))
 }
 
@@ -473,23 +491,33 @@ pub fn session_origin(peer: SocketAddr, headers: &HeaderMap) -> db::SessionOrigi
 /// allowed origin, which keeps it and sends it as a bearer token.
 pub type SessionToken = [(&'static str, String); 1];
 
-/// `stepped_up`: a second factor was just proved, so step-up actions don't
-/// ask again straight away. Tells the account when it's from somewhere new,
-/// and says what was.
+/// What a sign-in was let through on.
+#[derive(Clone, Copy)]
+enum SignInWith {
+    /// The password alone: the account has nothing else, or is brand new.
+    Password,
+    /// A second factor too, just now, so step-up actions don't ask again
+    /// straight away. `remember`: trust this browser from now on.
+    SecondFactor { remember: bool },
+    /// The password on this trusted browser. Step-up actions still ask.
+    TrustedDevice(i64),
+}
+
+/// Tells the account when it's from somewhere new, and says what was.
 async fn start_session(
     state: &AppState,
     jar: CookieJar,
     headers: &HeaderMap,
     user: &User,
     origin: db::SessionOrigin,
-    stepped_up: bool,
+    how: SignInWith,
 ) -> Result<(CookieJar, Option<SessionToken>, News), ApiError> {
     let user_id = user.id;
     let token = auth::random_token();
     let hash = auth::token_hash(&token);
     let now = auth::now();
     let expires_at = now + auth::SESSION_TTL.whole_seconds();
-    let step_up_at = stepped_up.then_some(now);
+    let step_up_at = matches!(how, SignInWith::SecondFactor { .. }).then_some(now);
     let from = origin.clone();
     let (news, alert) = state
         .db
@@ -501,6 +529,17 @@ async fn start_session(
     if state.allowed_origins.of_request(headers).is_some() {
         return Ok((jar, Some([(auth::SESSION_TOKEN_HEADER, token)]), news));
     }
+    let jar = match how {
+        SignInWith::Password | SignInWith::SecondFactor { remember: false } => jar,
+        SignInWith::SecondFactor { remember: true } => {
+            trusted_devices::trust(state, user_id, auth::token_hash(&token), jar, &origin).await?
+        }
+        SignInWith::TrustedDevice(device) => {
+            let hash = auth::token_hash(&token);
+            state.db.call(move |conn| db::set_session_device(conn, &hash, device)).await?;
+            jar
+        }
+    };
     Ok((jar.add(auth::session_cookie(token, state.secure_cookies)), None, news))
 }
 
@@ -736,7 +775,7 @@ pub async fn list_sessions(
     ))
 }
 
-/// Ends one of the user's other sessions. The current one ends with logout.
+/// Ends one of the user's other sessions, and stops trusting its browser. The current one ends with logout.
 pub async fn revoke_session(
     State(state): State<AppState>,
     current: CurrentUser,
@@ -754,10 +793,11 @@ pub async fn revoke_session(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Signs out everywhere else: ends every session but the current one.
+/// Signs out everywhere else: ends every session but the current one, and
+/// trusts no other browser.
 pub async fn revoke_other_sessions(State(state): State<AppState>, current: CurrentUser) -> Result<StatusCode, ApiError> {
     let (user_id, keep) = (current.user.id, current.session_id);
-    state.db.call(move |conn| db::delete_other_sessions(conn, user_id, keep)).await?;
+    state.db.call(move |conn| db::sign_out_elsewhere(conn, user_id, keep)).await?;
     state.registry.close_other_sessions(user_id, keep);
     Ok(StatusCode::NO_CONTENT)
 }

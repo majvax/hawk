@@ -26,6 +26,7 @@ use crate::db::{self, FactorKind, NewTotp};
 use crate::error::ApiError;
 use crate::passkeys::{self, Assertion, Ceremony};
 use crate::totp;
+use crate::trusted_devices;
 
 pub const MAX_LABEL_LEN: usize = 64;
 /// More factors than anyone needs; keeps the per-login check cheap.
@@ -487,32 +488,69 @@ pub async fn admin_reset(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Policy {
     require_mfa: bool,
+    /// How long a browser can be trusted to skip the second factor; 0 for
+    /// never (see crate::trusted_devices).
+    trusted_device_days: i64,
 }
 
-pub async fn get_policy(AdminUser(admin): AdminUser) -> Json<Policy> {
-    Json(Policy { require_mfa: admin.account.mfa_required })
+/// What to change; what's left out stays.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyChange {
+    #[serde(default)]
+    pub require_mfa: Option<bool>,
+    #[serde(default)]
+    pub trusted_device_days: Option<i64>,
+}
+
+pub async fn get_policy(
+    State(state): State<AppState>,
+    AdminUser(admin): AdminUser,
+) -> Result<Json<Policy>, ApiError> {
+    let trusted_device_days = state.db.call(db::trusted_device_days).await?;
+    Ok(Json(Policy { require_mfa: admin.account.mfa_required, trusted_device_days }))
 }
 
 /// Requiring a second factor confines every account without one to setting
-/// one up. The admin needs one first, or they'd be confined too.
+/// one up. The admin needs one first, or they'd be confined too. Trusting
+/// browsers for less time, or not at all, applies to those already trusted.
 pub async fn set_policy(
     State(state): State<AppState>,
     client: Client,
     SteppedUpAdmin(admin): SteppedUpAdmin,
-    Json(body): Json<Policy>,
+    Json(body): Json<PolicyChange>,
 ) -> Result<Json<Policy>, ApiError> {
-    if body.require_mfa && !admin.account.mfa {
+    if body.require_mfa == Some(true) && !admin.account.mfa {
         return Err(ApiError::Conflict("set up a second factor on your own account first".into()));
     }
-    let value = if body.require_mfa { "1" } else { "0" };
-    state.db.call(move |conn| db::set_setting(conn, "require_mfa", value)).await?;
-    let details = Details { require_mfa: Some(body.require_mfa), ..Details::default() };
+    let PolicyChange { require_mfa, trusted_device_days } = body;
+    if trusted_device_days.is_some_and(|days| !(0..=trusted_devices::MAX_DAYS).contains(&days)) {
+        let most = trusted_devices::MAX_DAYS;
+        return Err(ApiError::bad_request(format!("browsers can be trusted for 0 to {most} days")));
+    }
+    let now = auth::now();
+    let trusted_for = state
+        .db
+        .call(move |conn| {
+            if let Some(required) = require_mfa {
+                db::set_setting(conn, "require_mfa", if required { "1" } else { "0" })?;
+            }
+            if let Some(days) = trusted_device_days {
+                db::set_trusted_device_days(conn, days, now)?;
+            }
+            db::trusted_device_days(conn)
+        })
+        .await?;
+    let details = Details { require_mfa, trusted_device_days, ..Details::default() };
     state.audit.record(Event::new(Kind::MfaPolicyChanged).by(admin.user.id).client(&client).details(details));
-    Ok(Json(body))
+    Ok(Json(Policy {
+        require_mfa: require_mfa.unwrap_or(admin.account.mfa_required),
+        trusted_device_days: trusted_for,
+    }))
 }
 
 /// A security notice to the account's address, when there's a mailer.

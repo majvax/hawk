@@ -9,6 +9,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::account_networks::AccountNetworks;
 use crate::client_ip::Network;
 use crate::sign_in_alerts::{self, AlertView, News, Place};
+use crate::trusted_devices::{self, DeviceView};
 
 /// Schema migrations, applied in order. `PRAGMA user_version` records how
 /// many have run. Append new ones; never edit a released one.
@@ -265,6 +266,23 @@ const MIGRATIONS: &[&str] = &["
     );
     CREATE INDEX sign_in_alerts_user_id ON sign_in_alerts (user_id);
     CREATE INDEX sign_in_alerts_session_id ON sign_in_alerts (session_id);
+", "
+    -- Browsers that skip the second factor when signing in (see
+    -- trusted_devices.rs). Only the SHA-256 of what they hold.
+    CREATE TABLE trusted_devices (
+        id           INTEGER PRIMARY KEY,
+        user_id      INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token_hash   BLOB    NOT NULL UNIQUE,
+        user_agent   TEXT,               -- as last seen, like the address
+        ip           TEXT    NOT NULL,
+        created_at   INTEGER NOT NULL,
+        last_used_at INTEGER NOT NULL,
+        expires_at   INTEGER NOT NULL
+    );
+    CREATE INDEX trusted_devices_user_id ON trusted_devices (user_id);
+    -- The trusted browser a session was started from.
+    ALTER TABLE sessions ADD COLUMN device_id INTEGER REFERENCES trusted_devices(id) ON DELETE SET NULL;
+    CREATE INDEX sessions_device_id ON sessions (device_id) WHERE device_id IS NOT NULL;
 "];
 
 #[derive(Clone)]
@@ -516,6 +534,7 @@ pub fn set_user_disabled(conn: &Connection, user_id: i64, disabled: bool) -> rus
     let changed = tx.execute("UPDATE users SET disabled = ?1 WHERE id = ?2", params![disabled, user_id])?;
     if disabled {
         tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user_id])?;
+        forget_devices(&tx, user_id)?;
     }
     tx.commit()?;
     Ok(changed > 0)
@@ -654,6 +673,7 @@ pub fn answer_sign_in_alert(
         .optional()?;
     let Some((network, browser)) = place else { return Ok(false) };
     if !mine {
+        forget_other_devices(&tx, user_id, by)?;
         delete_other_sessions(&tx, user_id, by)?;
         tx.execute(
             "DELETE FROM known_places
@@ -797,9 +817,26 @@ pub fn list_sessions(conn: &Connection, user_id: i64, now: i64) -> rusqlite::Res
         .collect()
 }
 
-/// Returns false if `user_id` has no such session.
+/// Ends the session and stops trusting the browser it was on. Returns false
+/// if `user_id` has no such session.
 pub fn delete_user_session(conn: &Connection, user_id: i64, session_id: i64) -> rusqlite::Result<bool> {
-    Ok(conn.execute("DELETE FROM sessions WHERE id = ?1 AND user_id = ?2", params![session_id, user_id])? > 0)
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM trusted_devices
+          WHERE user_id = ?2 AND id = (SELECT device_id FROM sessions WHERE id = ?1 AND user_id = ?2)",
+        params![session_id, user_id],
+    )?;
+    let deleted = tx.execute("DELETE FROM sessions WHERE id = ?1 AND user_id = ?2", params![session_id, user_id])?;
+    tx.commit()?;
+    Ok(deleted > 0)
+}
+
+/// Ends every other session and stops trusting every other browser.
+pub fn sign_out_elsewhere(conn: &Connection, user_id: i64, keep: i64) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    forget_other_devices(&tx, user_id, keep)?;
+    delete_other_sessions(&tx, user_id, keep)?;
+    tx.commit()
 }
 
 /// Ends every session the user has except `keep`.
@@ -812,8 +849,8 @@ pub fn password_hash(conn: &Connection, user_id: i64) -> rusqlite::Result<String
     conn.query_row("SELECT password_hash FROM users WHERE id = ?1", [user_id], |row| row.get(0))
 }
 
-/// Replaces the password hash and ends every other session, in one
-/// transaction. Only replaces `old_hash`: returns false if the password
+/// Replaces the password hash, ends every other session and forgets every
+/// trusted browser, in one transaction. Only replaces `old_hash`: returns false if the password
 /// changed since it was read, so a concurrent change isn't silently undone.
 pub fn change_password(
     conn: &Connection,
@@ -835,6 +872,7 @@ pub fn change_password(
         return Ok(false);
     }
     delete_other_sessions(&tx, user_id, keep_session)?;
+    forget_devices(&tx, user_id)?;
     tx.commit()?;
     Ok(true)
 }
@@ -936,6 +974,7 @@ pub fn purge_expired(conn: &Connection, now: i64) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM invites WHERE used_by IS NULL AND expires_at <= ?1", [now])?;
     conn.execute("DELETE FROM enrollment_codes WHERE expires_at <= ?1", [now])?;
     conn.execute("DELETE FROM email_verifications WHERE expires_at <= ?1", [now])?;
+    conn.execute("DELETE FROM trusted_devices WHERE expires_at <= ?1", [now])?;
     conn.execute("DELETE FROM sign_in_alerts WHERE at <= ?1", [now - sign_in_alerts::KEPT_SECONDS])?;
     Ok(())
 }
@@ -1036,6 +1075,7 @@ pub fn add_totp_factor(
         replace_recovery_codes(&tx, user_id, recovery_hashes)?;
     }
     delete_other_sessions(&tx, user_id, keep_session)?;
+    forget_devices(&tx, user_id)?;
     tx.commit()
 }
 
@@ -1149,6 +1189,7 @@ pub fn add_passkey_factor(
         replace_recovery_codes(&tx, user_id, recovery_hashes)?;
     }
     delete_other_sessions(&tx, user_id, keep_session)?;
+    forget_devices(&tx, user_id)?;
     tx.commit()?;
     Ok(true)
 }
@@ -1181,6 +1222,7 @@ pub fn delete_factor(conn: &Connection, user_id: i64, factor_id: i64, keep_sessi
         tx.execute("DELETE FROM recovery_codes WHERE user_id = ?1", [user_id])?;
     }
     delete_other_sessions(&tx, user_id, keep_session)?;
+    forget_devices(&tx, user_id)?;
     tx.commit()?;
     Ok(true)
 }
@@ -1192,6 +1234,7 @@ pub fn reset_mfa(conn: &Connection, user_id: i64) -> rusqlite::Result<()> {
     tx.execute("DELETE FROM mfa_factors WHERE user_id = ?1", [user_id])?;
     tx.execute("DELETE FROM recovery_codes WHERE user_id = ?1", [user_id])?;
     tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user_id])?;
+    forget_devices(&tx, user_id)?;
     tx.commit()
 }
 
@@ -1267,6 +1310,141 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Resul
     conn.execute(
         "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
         params![key, value],
+    )?;
+    Ok(())
+}
+
+// ---- trusted devices ------------------------------------------------------
+
+const TRUSTED_DEVICE_DAYS: &str = "trusted_device_days";
+
+/// How long a browser stays trusted, in days; 0 when the admin turned it off.
+pub fn trusted_device_days(conn: &Connection) -> rusqlite::Result<i64> {
+    let value: Option<String> = conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", [TRUSTED_DEVICE_DAYS], |row| row.get(0))
+        .optional()?;
+    // One that doesn't parse trusts nothing.
+    Ok(value.map_or(trusted_devices::MAX_DAYS, |days| days.parse().unwrap_or(0)).clamp(0, trusted_devices::MAX_DAYS))
+}
+
+/// Shortens browsers already trusted to match; a longer time is only for
+/// new ones.
+pub fn set_trusted_device_days(conn: &Connection, days: i64, now: i64) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    set_setting(&tx, TRUSTED_DEVICE_DAYS, &days.to_string())?;
+    tx.execute("UPDATE trusted_devices SET expires_at = MIN(expires_at, created_at + ?1)", [days * 24 * 3600])?;
+    tx.execute("DELETE FROM trusted_devices WHERE expires_at <= ?1", [now])?;
+    tx.commit()
+}
+
+/// Trusts a browser from now on, in place of what it held before
+/// (`replaces`). Its id and when that ends, or None when that's turned off.
+/// Past the limit, the one used longest ago is forgotten.
+pub fn trust_device(
+    conn: &Connection,
+    user_id: i64,
+    token_hash: &[u8],
+    replaces: Option<&[u8]>,
+    origin: &SessionOrigin,
+    now: i64,
+) -> rusqlite::Result<Option<(i64, i64)>> {
+    let tx = conn.unchecked_transaction()?;
+    let days = trusted_device_days(&tx)?;
+    if days == 0 {
+        return Ok(None);
+    }
+    tx.execute("DELETE FROM trusted_devices WHERE token_hash = ?1", [replaces])?;
+    let expires_at = now + days * 24 * 3600;
+    tx.execute(
+        "INSERT INTO trusted_devices (user_id, token_hash, user_agent, ip, created_at, last_used_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5, ?6)",
+        params![user_id, token_hash, origin.user_agent, origin.ip, now, expires_at],
+    )?;
+    let id = tx.last_insert_rowid();
+    tx.execute(
+        "DELETE FROM trusted_devices WHERE id IN (
+             SELECT id FROM trusted_devices WHERE user_id = ?1
+              ORDER BY last_used_at DESC, id DESC LIMIT -1 OFFSET ?2)",
+        params![user_id, trusted_devices::MAX_DEVICES],
+    )?;
+    tx.commit()?;
+    Ok(Some((id, expires_at)))
+}
+
+/// The browser holding this token, if `user_id` still trusts it, noting
+/// where it's used from.
+pub fn use_trusted_device(
+    conn: &Connection,
+    user_id: i64,
+    token_hash: &[u8],
+    origin: &SessionOrigin,
+    now: i64,
+) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "UPDATE trusted_devices SET last_used_at = ?1, user_agent = ?2, ip = ?3
+          WHERE token_hash = ?4 AND user_id = ?5 AND expires_at > ?1 RETURNING id",
+        params![now, origin.user_agent, origin.ip, token_hash, user_id],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+/// Notes the trusted browser a session was started from.
+pub fn set_session_device(conn: &Connection, token_hash: &[u8], device_id: i64) -> rusqlite::Result<()> {
+    conn.execute("UPDATE sessions SET device_id = ?1 WHERE token_hash = ?2", params![device_id, token_hash])?;
+    Ok(())
+}
+
+/// The account's trusted browsers, last used first, as seen by a session.
+pub fn list_trusted_devices(
+    conn: &Connection,
+    user_id: i64,
+    session_id: i64,
+    now: i64,
+) -> rusqlite::Result<Vec<DeviceView>> {
+    let mut statement = conn.prepare(
+        "SELECT id, user_agent, ip, created_at, last_used_at, expires_at,
+                id IS (SELECT device_id FROM sessions WHERE id = ?2)
+           FROM trusted_devices WHERE user_id = ?1 AND expires_at > ?3
+          ORDER BY last_used_at DESC, id DESC",
+    )?;
+    statement
+        .query_map(params![user_id, session_id, now], |row| {
+            Ok(DeviceView {
+                id: row.get(0)?,
+                user_agent: row.get(1)?,
+                ip: row.get(2)?,
+                created_at: row.get(3)?,
+                last_used_at: row.get(4)?,
+                expires_at: row.get(5)?,
+                current: row.get(6)?,
+            })
+        })?
+        .collect()
+}
+
+/// Stops trusting one browser: where it was last used from, or None if
+/// `user_id` has no such one.
+pub fn forget_device(conn: &Connection, user_id: i64, device_id: i64) -> rusqlite::Result<Option<SessionOrigin>> {
+    conn.query_row(
+        "DELETE FROM trusted_devices WHERE id = ?1 AND user_id = ?2 RETURNING user_agent, ip",
+        [device_id, user_id],
+        |row| Ok(SessionOrigin { user_agent: row.get(0)?, ip: row.get(1)? }),
+    )
+    .optional()
+}
+
+/// Stops trusting every browser of the account; how many there were.
+pub fn forget_devices(conn: &Connection, user_id: i64) -> rusqlite::Result<usize> {
+    conn.execute("DELETE FROM trusted_devices WHERE user_id = ?1", [user_id])
+}
+
+/// Stops trusting every browser but the one `session_id` is on.
+fn forget_other_devices(conn: &Connection, user_id: i64, session_id: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM trusted_devices
+          WHERE user_id = ?1 AND id IS NOT (SELECT device_id FROM sessions WHERE id = ?2)",
+        [user_id, session_id],
     )?;
     Ok(())
 }
@@ -2109,6 +2287,16 @@ mod tests {
         assert_eq!(unused_recovery_codes(&conn, 1).unwrap(), 0);
     }
 
+    /// Account 1's authenticator, as stored before passkeys.
+    fn old_authenticator(conn: &Connection, counter: i64) {
+        conn.execute(
+            "INSERT INTO mfa_factors (user_id, kind, label, secret, last_counter, created_at, last_used_at)
+             VALUES (1, 'totp', 'phone', x'7365616c6564', ?1, 100, 100)",
+            [counter],
+        )
+        .unwrap();
+    }
+
     /// The rebuild that lets a factor be a passkey keeps every authenticator
     /// as it was; a credential belongs to one account only.
     #[test]
@@ -2127,8 +2315,7 @@ mod tests {
             )
             .unwrap();
         }
-        let factor = NewTotp { label: "phone", secret: b"sealed", counter: 10 };
-        add_totp_factor(&conn, 1, &factor, &[], 0, 100).unwrap();
+        old_authenticator(&conn, 10);
 
         migrate(&conn).unwrap();
         let totp = totp_factors(&conn, 1).unwrap();
@@ -2166,8 +2353,8 @@ mod tests {
         }
         conn.execute("INSERT INTO users (id, email, password_hash, created_at) VALUES (1, 'a@example.com', 'x', 0)", [])
             .unwrap();
-        let factor = NewTotp { label: "phone", secret: b"sealed", counter: 3 };
-        add_totp_factor(&conn, 1, &factor, &[b"hash".to_vec()], 0, 100).unwrap();
+        old_authenticator(&conn, 3);
+        replace_recovery_codes(&conn, 1, &[b"hash".to_vec()]).unwrap();
         let id: i64 = conn.query_row("SELECT id FROM mfa_factors", [], |row| row.get(0)).unwrap();
 
         migrate(&conn).unwrap();

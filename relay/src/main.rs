@@ -23,6 +23,7 @@ mod e2e;
 mod routes;
 mod sign_in_alerts;
 mod totp;
+mod trusted_devices;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -488,6 +489,8 @@ async fn main() -> Result<(), String> {
         .route("/api/account/networks", get(account_networks::get).put(account_networks::set))
         .route("/api/account/sign-in-alerts", get(sign_in_alerts::list).put(sign_in_alerts::set))
         .route("/api/account/sign-in-alerts/{id}", post(sign_in_alerts::answer))
+        .route("/api/account/devices", get(trusted_devices::list).delete(trusted_devices::forget_all))
+        .route("/api/account/devices/{id}", delete(trusted_devices::forget))
         .route("/api/account/mfa", get(mfa::list_factors))
         .route("/api/account/mfa/totp/setup", post(mfa::totp_setup))
         .route("/api/account/mfa/totp", post(mfa::add_totp))
