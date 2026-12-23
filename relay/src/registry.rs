@@ -563,6 +563,12 @@ impl Registry {
         self.lock().close_dashboards_where(|handle| handle.user_id == user_id && handle.session_id != keep);
     }
 
+    /// Closes the user's dashboards that are open from somewhere they may no
+    /// longer be.
+    pub fn close_dashboards_from(&self, user_id: i64, refused: impl Fn(&Client) -> bool) {
+        self.lock().close_dashboards_where(|handle| handle.user_id == user_id && refused(&handle.client));
+    }
+
     /// Account disabled: closes the user's dashboards and disconnects the
     /// machines they own.
     pub fn close_user(&self, user_id: i64) {

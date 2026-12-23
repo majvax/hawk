@@ -12,13 +12,16 @@
 //! any list set the answer is no.
 
 use std::collections::HashMap;
+use std::convert::Infallible;
+use std::hash::Hash;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::Json;
-use axum::extract::{ConnectInfo, Request, State};
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, FromRequestParts, Request, State};
+use axum::http::request::Parts;
+use axum::http::{Extensions, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
@@ -44,19 +47,53 @@ pub struct AccessLists {
 
 /// Why a request is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Refusal {
+pub enum Refusal {
     Denied,
     NotAllowed,
     Unknown,
 }
 
 impl Refusal {
-    fn reason(self) -> &'static str {
+    pub fn reason(self) -> &'static str {
         match self {
             Self::Denied => "on the deny list",
             Self::NotAllowed => "not on the allow list",
             Self::Unknown => "the proxy didn't say whose request it was",
         }
+    }
+}
+
+/// Whether `address` gets past these lists: None when it couldn't be told,
+/// which never does. An empty `allow` allows everywhere.
+pub fn judge(deny: &[Network], allow: &[Network], address: Option<IpAddr>) -> Result<(), Refusal> {
+    let address = address.ok_or(Refusal::Unknown)?.to_canonical();
+    let listed = |networks: &[Network]| networks.iter().any(|network| network.contains(address));
+    if listed(deny) {
+        return Err(Refusal::Denied);
+    }
+    if !allow.is_empty() && !listed(allow) {
+        return Err(Refusal::NotAllowed);
+    }
+    Ok(())
+}
+
+/// A request's client address, for judging by: None when a trusted proxy
+/// didn't say whose request it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Address(pub Option<IpAddr>);
+
+impl Address {
+    pub fn of(extensions: &Extensions) -> Self {
+        let peer = extensions.get::<ConnectInfo<SocketAddr>>().map(|ConnectInfo(peer)| peer.ip().to_canonical());
+        Self(peer.filter(|_| extensions.get::<Unresolved>().is_none()))
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Address {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self::of(&parts.extensions))
     }
 }
 
@@ -86,37 +123,31 @@ impl AccessLists {
         if self.is_empty() || matches!(path, "/healthz" | "/readyz") {
             return Ok(());
         }
-        let address = address.ok_or(Refusal::Unknown)?.to_canonical();
-        let listed = |networks: &[Network]| networks.iter().any(|network| network.contains(address));
-        if listed(&self.deny) {
-            return Err(Refusal::Denied);
-        }
         // Metrics have a token of their own, and are no dashboard.
         let dashboard = !matches!(path, "/v1/ws" | "/metrics");
-        if dashboard && !self.dashboard_allow.is_empty() && !listed(&self.dashboard_allow) {
-            return Err(Refusal::NotAllowed);
-        }
-        Ok(())
+        judge(&self.deny, if dashboard { &self.dashboard_allow } else { &[] }, address)
     }
 }
 
-/// The lists, and what enforcing them needs.
-pub struct Gate {
-    lists: AccessLists,
-    audit: Arc<AuditLog>,
-    reported: Mutex<HashMap<IpAddr, Instant>>,
+/// Who has been refused lately, so each is written down only now and then.
+pub struct Refused<K>(Mutex<HashMap<K, Instant>>);
+
+impl<K> Default for Refused<K> {
+    fn default() -> Self {
+        Self(Mutex::default())
+    }
 }
 
-impl Gate {
-    pub fn new(lists: AccessLists, audit: Arc<AuditLog>) -> Self {
-        Self { lists, audit, reported: Mutex::default() }
-    }
-
+impl<K: Eq + Hash> Refused<K> {
     /// Whether this refusal is to be written down.
-    fn first_report(&self, address: IpAddr, now: Instant) -> bool {
-        let mut reported = self.reported.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    pub fn first(&self, who: K) -> bool {
+        self.first_at(who, Instant::now())
+    }
+
+    fn first_at(&self, who: K, now: Instant) -> bool {
+        let mut reported = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let recent = |at: &Instant| now.duration_since(*at) < REPORT_EVERY;
-        if reported.get(&address).is_some_and(recent) {
+        if reported.get(&who).is_some_and(recent) {
             return false;
         }
         if reported.len() >= MAX_REPORTED {
@@ -125,22 +156,34 @@ impl Gate {
                 return false;
             }
         }
-        reported.insert(address, now);
+        reported.insert(who, now);
         true
+    }
+}
+
+/// The lists, and what enforcing them needs.
+pub struct Gate {
+    lists: AccessLists,
+    audit: Arc<AuditLog>,
+    reported: Refused<IpAddr>,
+}
+
+impl Gate {
+    pub fn new(lists: AccessLists, audit: Arc<AuditLog>) -> Self {
+        Self { lists, audit, reported: Refused::default() }
     }
 }
 
 /// Middleware: refuses whoever the lists keep out, before any handler runs.
 pub async fn enforce(State(gate): State<Arc<Gate>>, request: Request, next: Next) -> Response {
     let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|ConnectInfo(peer)| *peer);
-    let known = request.extensions().get::<Unresolved>().is_none();
-    let address = peer.map(|peer| peer.ip()).filter(|_| known);
+    let Address(address) = Address::of(request.extensions());
     let Err(refusal) = gate.lists.check(address, request.uri().path()) else {
         return next.run(request).await;
     };
     METRICS.address_refused();
     if let Some(peer) = peer
-        && gate.first_report(peer.ip(), Instant::now())
+        && gate.reported.first(peer.ip())
     {
         warn!(address = %peer.ip(), reason = refusal.reason(), "refused by the address lists");
         let client = Client::from(&session_origin(peer, request.headers()));
@@ -227,17 +270,17 @@ mod tests {
 
     #[test]
     fn refusals_are_written_down_once_an_hour_and_never_too_many() {
-        let gate = Gate::new(AccessLists::default(), Arc::new(AuditLog::new(1).0));
+        let refused = Refused::default();
         let start = Instant::now();
         let address = |n: usize| IpAddr::from((n as u32).to_be_bytes());
-        assert!(gate.first_report(address(0), start));
-        assert!(!gate.first_report(address(0), start + REPORT_EVERY / 2));
-        assert!(gate.first_report(address(0), start + REPORT_EVERY));
+        assert!(refused.first_at(address(0), start));
+        assert!(!refused.first_at(address(0), start + REPORT_EVERY / 2));
+        assert!(refused.first_at(address(0), start + REPORT_EVERY));
         for n in 1..MAX_REPORTED {
-            assert!(gate.first_report(address(n), start + REPORT_EVERY), "{n}");
+            assert!(refused.first_at(address(n), start + REPORT_EVERY), "{n}");
         }
-        assert!(!gate.first_report(address(MAX_REPORTED), start + REPORT_EVERY));
-        assert!(gate.first_report(address(MAX_REPORTED), start + REPORT_EVERY * 2));
+        assert!(!refused.first_at(address(MAX_REPORTED), start + REPORT_EVERY));
+        assert!(refused.first_at(address(MAX_REPORTED), start + REPORT_EVERY * 2));
     }
 
     /// Both middlewares, in main's order: the address judged is the client's.

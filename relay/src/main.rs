@@ -2,6 +2,7 @@
 //! relay routes capture commands down and video frames back up.
 
 mod access;
+mod account_networks;
 mod api;
 mod audit;
 mod auth;
@@ -22,7 +23,7 @@ mod e2e;
 mod routes;
 mod totp;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,7 +44,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 
-use crate::access::AccessLists;
+use crate::access::{AccessLists, Refused};
 use crate::audit::AuditLog;
 use crate::auth::{AccountLimiter, AllowedOrigins, LoginLimiter};
 use crate::backup::BackupConfig;
@@ -86,6 +87,9 @@ pub struct AppState {
     pub audit: Arc<AuditLog>,
     /// WebAuthn, when it's on, and the ceremonies waiting for an answer.
     pub passkeys: Arc<Passkeys>,
+    /// Sessions used from where their account doesn't allow, by account and
+    /// address: which have been written down lately.
+    pub account_refusals: Arc<Refused<(i64, Option<IpAddr>)>>,
 }
 
 struct Config {
@@ -321,6 +325,11 @@ async fn main() -> Result<(), String> {
             }
             return Ok(());
         }
+        Some("clear-networks") => {
+            let email = std::env::args().nth(2);
+            println!("{}", account_networks::clear_from_terminal(&Config::from_env()?.db_path, email.as_deref()).await?);
+            return Ok(());
+        }
         _ => {}
     }
     info!(version = env!("CARGO_PKG_VERSION"), protocol = protocol::PROTOCOL_VERSION, "hawk relay starting");
@@ -414,6 +423,7 @@ async fn main() -> Result<(), String> {
         allowed_origins: Arc::new(config.allowed_origins.clone()),
         audit,
         passkeys: Arc::new(passkeys),
+        account_refusals: Arc::default(),
     };
     spawn_cleanup(state.clone(), config.audit_retention_days);
     machines::spawn_share_clock(state.clone());
@@ -474,6 +484,7 @@ async fn main() -> Result<(), String> {
         .route("/api/account/verify-email/resend", post(api::resend_verification))
         .route("/api/account/step-up", post(mfa::step_up))
         .route("/api/account/step-up/passkey", post(passkeys::step_up_start))
+        .route("/api/account/networks", get(account_networks::get).put(account_networks::set))
         .route("/api/account/mfa", get(mfa::list_factors))
         .route("/api/account/mfa/totp/setup", post(mfa::totp_setup))
         .route("/api/account/mfa/totp", post(mfa::add_totp))
@@ -490,6 +501,7 @@ async fn main() -> Result<(), String> {
         .route("/api/admin/users", get(api::list_users))
         .route("/api/admin/users/{id}/disabled", post(api::set_user_disabled))
         .route("/api/admin/users/{id}/reset-mfa", post(mfa::admin_reset))
+        .route("/api/admin/users/{id}/networks", delete(account_networks::admin_clear))
         .route("/api/admin/policy", get(mfa::get_policy).put(mfa::set_policy))
         .route("/api/admin/invites", get(api::list_invites).post(api::create_invite))
         .route("/api/admin/invites/{id}", delete(api::delete_invite))
