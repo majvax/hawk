@@ -15,6 +15,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use hawk_client::account::Identity;
 use hawk_client::api::{Api, ApiError, Compatibility, LogIn, RelayAddress};
+use hawk_client::client::{Client, News, Settings};
 use hawk_client::crypto::{self, AesKey, counter_nonce, from_base64, hkdf, hmac, sha256, to_base64};
 use hawk_client::protocol::{Command, Event, InputEvent, Machine};
 use hawk_client::socket::{self, Incoming, Receiver};
@@ -262,6 +263,104 @@ fn totp(secret: &str) -> String {
     format!("{:06}", number % 1_000_000)
 }
 
+async fn enroll(relay: &Relay, api: &Api, owner: &Identity) -> FakeMachine {
+    let code = "0123456789ABCDEFGHJKMNPQR";
+    let owner_binding = binding(code, "hawk-enroll-owner-v1\0", owner.public_key());
+    let registered: Value = api
+        .post(
+            "/api/machines/enroll",
+            &json!({ "codeHash": to_base64(&sha256(code.as_bytes())), "ownerBinding": to_base64(&owner_binding) }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(registered["relayPin"], relay.pin.to_string());
+    FakeMachine::enroll(relay, code).await
+}
+
+async fn endorse(api: &Api, owner: &Identity, machine: &Machine) {
+    let endorsement = owner.sign(statement::machine(&machine.id, machine.public_key.as_ref().unwrap()));
+    let path = format!("/api/machines/{}/endorsement", machine.id);
+    api.submit(Method::POST, &path, &json!({ "signature": endorsement.signature })).await.unwrap();
+}
+
+/// A network between a client and the relay, to cut.
+struct Link {
+    port: u16,
+    cut: tokio::sync::watch::Sender<()>,
+}
+
+impl Link {
+    async fn to(relay: &Relay) -> Self {
+        let relay_port = relay.address.rsplit(':').next().unwrap().parse::<u16>().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (cut, _) = tokio::sync::watch::channel(());
+        let cuts = cut.clone();
+        tokio::spawn(async move {
+            while let Ok((mut client, _)) = listener.accept().await {
+                let mut cut = cuts.subscribe();
+                tokio::spawn(async move {
+                    let mut relay = AsyncTcpStream::connect(("127.0.0.1", relay_port)).await.unwrap();
+                    tokio::select! {
+                        _ = tokio::io::copy_bidirectional(&mut client, &mut relay) => {}
+                        _ = cut.changed() => {}
+                    }
+                });
+            }
+        });
+        Self { port, cut }
+    }
+}
+
+async fn news<T>(told: &mut tokio::sync::mpsc::Receiver<News>, mut wanted: impl FnMut(News) -> Option<T>) -> T {
+    soon(async {
+        loop {
+            if let Some(found) = wanted(told.recv().await.expect("the news ended")) {
+                return found;
+            }
+        }
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn a_cut_link_comes_back_with_its_view() {
+    let relay = Relay::start();
+    let link = Link::to(&relay).await;
+    let address = RelayAddress::parse(&format!("https://localhost:{}", link.port)).unwrap();
+    let api = Arc::new(Api::new(address, Some(relay.pin), None).unwrap());
+    api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
+    let mut machine = enroll(&relay, &api, &me.identity).await;
+    let owner = Identity::from_pkcs8(me.identity.to_pkcs8(), me.identity.public_key()).unwrap();
+    let (client, mut told) = Client::start(Arc::clone(&api), me.identity, Settings::default());
+    let mine = news(&mut told, |news| if let News::Machines(mut all) = news { all.pop() } else { None }).await;
+    endorse(&api, &owner, &mine).await;
+    client.watch(&machine.id);
+
+    for picture in [b"before", b"after!"] {
+        let stream_key = crypto::random();
+        let (_, keys) = machine.accept(&stream_key).await;
+        machine.send_keyframe(&stream_key, picture).await;
+        let shown = news(&mut told, |news| if let News::Frame(frame) = news { Some(frame.data) } else { None }).await;
+        assert_eq!(shown, picture);
+        client.act(|view| view.input(&InputEvent::Key { code: "KeyA".into(), down: true })).await.unwrap();
+        let sealed = from_base64(machine.hear("input").await["sealed"].as_str().unwrap()).unwrap();
+        assert!(AesKey::new(&keys[0]).decrypt(counter_nonce(1), &sealed[8..], b"hawk-input-v1").is_ok());
+
+        link.cut.send(()).unwrap();
+        news(&mut told, |news| matches!(news, News::Reconnecting { .. }).then_some(())).await;
+    }
+
+    // Signed out elsewhere while the link was down.
+    let token = api.token().unwrap().to_string();
+    let elsewhere = Api::new(RelayAddress::parse(&relay.address).unwrap(), Some(relay.pin), Some(token)).unwrap();
+    elsewhere.log_out().await.unwrap();
+    client.retry_now();
+    news(&mut told, |news| matches!(news, News::SignedOut).then_some(())).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a built relay in HAWK_RELAY_BIN"]
 async fn a_client_signs_in_and_views_a_machine() {
@@ -285,25 +384,13 @@ async fn a_client_signs_in_and_views_a_machine() {
     assert_eq!(api.session().await.unwrap().unwrap().email, EMAIL);
 
     // Enroll the machine and vouch for its key.
-    let code = "0123456789ABCDEFGHJKMNPQR";
-    let owner_binding = binding(code, "hawk-enroll-owner-v1\0", me.identity.public_key());
-    let registered: Value = api
-        .post(
-            "/api/machines/enroll",
-            &json!({ "codeHash": to_base64(&sha256(code.as_bytes())), "ownerBinding": to_base64(&owner_binding) }),
-        )
-        .await
-        .unwrap();
-    assert_eq!(registered["relayPin"], relay.pin.to_string());
-    let mut machine = FakeMachine::enroll(&relay, code).await;
+    let mut machine = enroll(&relay, &api, &me.identity).await;
 
     let (mut sender, mut receiver) = socket::connect(&api).await.unwrap();
     let Event::Snapshot { machines } = next_event(&mut receiver).await else { panic!("no snapshot first") };
     assert_eq!((machines[0].hostname.as_str(), machines[0].online), ("TEST-PC", true));
     assert_eq!(trust::check(&me.identity, &machines[0], None), Err(trust::TrustError::Unendorsed));
-    let endorsement = me.identity.sign(statement::machine(&machine.id, machines[0].public_key.as_ref().unwrap()));
-    let path = format!("/api/machines/{}/endorsement", machine.id);
-    api.submit(Method::POST, &path, &json!({ "signature": endorsement.signature })).await.unwrap();
+    endorse(&api, &me.identity, &machines[0]).await;
     let endorsed: Machine = loop {
         match next_event(&mut receiver).await {
             Event::MachineUpdated { machine } if machine.endorsement.is_some() => break *machine,
