@@ -169,6 +169,10 @@ public:
     [[nodiscard]] std::optional<ChannelMessage> shell(std::uint64_t viewer, std::string_view sealed);
     bool send_shell(std::uint64_t viewer, const ChannelMessage& message);
 
+    // Whether this viewer is one who could have a shell as SYSTEM: the
+    // owner, never a share. The config has to allow it as well.
+    [[nodiscard]] bool may_open_system_shell(std::uint64_t viewer);
+
     // The same for the metrics channel (metrics.hpp): the owner, and viewers
     // whose grant says analytics=1, while the config has metrics on.
     [[nodiscard]] std::optional<ChannelMessage> metrics(std::uint64_t viewer, std::string_view sealed);
