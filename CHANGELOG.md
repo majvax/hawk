@@ -30,6 +30,9 @@ Each release's section becomes its release notes (see
   machine's config. The relay and the machine both need this version.
 - **Very large screens work.** A picture larger than hardware H.264 encoders
   take (4096 pixels a side, 4096 × 2160 in all) is scaled down to fit.
+- **Hovering over a machine's screen no longer moves its pointer.** Control
+  starts with a click on the screen, as the page says. Before, just passing
+  over the picture, or scrolling on it, already went to the machine.
 - **Rotated screens work.** A screen turned to portrait gave a black
   picture, and one turned upside down an upside-down picture. Both are now
   shown upright, and the pointer lands where you click.
