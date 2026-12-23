@@ -73,6 +73,8 @@ pub enum Kind {
     AddressRefused,
     /// Where the account may be used from.
     NetworksChanged,
+    /// Alerts about new sign-ins, on or off (see crate::sign_in_alerts).
+    SignInAlertsChanged,
     // Machines and shares.
     MachineEnrolled,
     MachineRenamed,
@@ -95,7 +97,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -113,6 +115,7 @@ impl Kind {
         Self::MfaPolicyChanged,
         Self::AddressRefused,
         Self::NetworksChanged,
+        Self::SignInAlertsChanged,
         Self::MachineEnrolled,
         Self::MachineRenamed,
         Self::MachineRemoved,
@@ -151,6 +154,7 @@ impl Kind {
             Self::MfaPolicyChanged => "mfa_policy_changed",
             Self::AddressRefused => "address_refused",
             Self::NetworksChanged => "networks_changed",
+            Self::SignInAlertsChanged => "sign_in_alerts_changed",
             Self::MachineEnrolled => "machine_enrolled",
             Self::MachineRenamed => "machine_renamed",
             Self::MachineRemoved => "machine_removed",
@@ -248,6 +252,11 @@ pub struct Details {
     /// The admin's two-factor policy, as changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub require_mfa: Option<bool>,
+    /// A sign-in from a network, or with a browser, the account hadn't used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_address: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_browser: Option<bool>,
 }
 
 impl Details {
@@ -1146,7 +1155,7 @@ pub(crate) mod tests {
         registry.stop_view(dashboard, "m1");
 
         // A wrong code at the second step of a sign-in, and at step-up.
-        let ticket = state.mfa_tickets.issue(2, SessionOrigin { user_agent: None, ip: "198.51.100.1".into() });
+        let ticket = state.mfa_tickets.issue(2);
         let wrong = serde_json::from_value(serde_json::json!({ "ticket": ticket, "code": "123456" })).unwrap();
         let headers = axum::http::HeaderMap::new();
         let peer: SocketAddr = "198.51.100.1:5000".parse().unwrap();

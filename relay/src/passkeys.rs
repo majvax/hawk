@@ -1950,7 +1950,7 @@ mod tests {
         assert!(!session(&state, "token-1").await.needs_step_up(auth::now()));
 
         // Signing in: the password's ticket, then the passkey.
-        let ticket = state.mfa_tickets.issue(1, db::SessionOrigin { user_agent: None, ip: "127.0.0.1".into() });
+        let ticket = state.mfa_tickets.issue(1);
         let Json(request) =
             login_start(State(state.clone()), peer(), Json(TicketRequest { ticket: ticket.clone() })).await.unwrap();
         let answer = authenticator.answer(&request);
@@ -2285,7 +2285,7 @@ mod tests {
 
         // A login's challenge, answered for a step-up of a session of the
         // same account: that session has no challenge waiting.
-        let ticket = state.mfa_tickets.issue(1, db::SessionOrigin { user_agent: None, ip: "127.0.0.1".into() });
+        let ticket = state.mfa_tickets.issue(1);
         let Json(request) = login_start(State(state.clone()), peer(), Json(TicketRequest { ticket: ticket.clone() })).await.unwrap();
         let answer = authenticator.answer(&request);
         assert!(expired(check(&state, 1, Ceremony::StepUp(1), &answer).await));
@@ -2313,14 +2313,13 @@ mod tests {
         register(&state, current, &mut mine, Some("auth-key")).await.unwrap();
         let other = user(&state, 2).await;
         register(&state, other, &mut theirs, Some("auth-key")).await.unwrap();
-        let origin = || db::SessionOrigin { user_agent: None, ip: "127.0.0.1".into() };
         let post = |state: &AppState, body: serde_json::Value| {
             let second: api::SecondStep = serde_json::from_value(body).unwrap();
             api::login_mfa(State(state.clone()), peer(), Address(None), HeaderMap::new(), CookieJar::new(), Json(second))
         };
 
         // Account 2's login, answered by account 1's passkey.
-        let ticket = state.mfa_tickets.issue(2, origin());
+        let ticket = state.mfa_tickets.issue(2);
         let Json(request) = login_start(State(state.clone()), peer(), Json(TicketRequest { ticket: ticket.clone() })).await.unwrap();
         let passkey = mine.answer_json(&request);
         let refused = post(&state, json!({ "ticket": ticket, "passkey": passkey })).await;
@@ -2336,7 +2335,7 @@ mod tests {
         assert!(matches!(spent, Err(ApiError::BadRequest(_))));
 
         // A ticket that has had its tries gets no challenge.
-        let ticket = state.mfa_tickets.issue(1, origin());
+        let ticket = state.mfa_tickets.issue(1);
         for _ in 0..5 {
             let _ = post(&state, json!({ "ticket": ticket, "code": "000000" })).await;
         }
@@ -2395,7 +2394,7 @@ mod tests {
     async fn login_challenges_are_limited() {
         let (state, _events) = test_state();
         user(&state, 1).await;
-        let ticket = state.mfa_tickets.issue(1, db::SessionOrigin { user_agent: None, ip: "127.0.0.1".into() });
+        let ticket = state.mfa_tickets.issue(1);
         let asked = login_start(State(state.clone()), peer(), Json(TicketRequest { ticket: ticket.clone() })).await;
         assert!(matches!(asked, Err(ApiError::BadRequest(_))));
         let handle: Option<Vec<u8>> = state

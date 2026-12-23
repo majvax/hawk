@@ -59,6 +59,14 @@ impl Network {
         Ok(Self { base, prefix })
     }
 
+    /// The network an address is likely to move within: its /24, or for
+    /// IPv6 its /48.
+    pub fn around(address: IpAddr) -> Self {
+        let address = address.to_canonical();
+        let prefix = if address.is_ipv4() { 24 } else { 48 };
+        Self { base: mask(address, prefix), prefix }
+    }
+
     /// Comma separated, as the settings have them; empty when unset.
     pub fn parse_list(text: Option<&str>) -> Result<Vec<Self>, String> {
         text.unwrap_or_default()

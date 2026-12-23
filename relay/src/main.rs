@@ -21,6 +21,7 @@ mod quality;
 mod registry;
 mod e2e;
 mod routes;
+mod sign_in_alerts;
 mod totp;
 
 use std::net::{IpAddr, SocketAddr};
@@ -485,6 +486,8 @@ async fn main() -> Result<(), String> {
         .route("/api/account/step-up", post(mfa::step_up))
         .route("/api/account/step-up/passkey", post(passkeys::step_up_start))
         .route("/api/account/networks", get(account_networks::get).put(account_networks::set))
+        .route("/api/account/sign-in-alerts", get(sign_in_alerts::list).put(sign_in_alerts::set))
+        .route("/api/account/sign-in-alerts/{id}", post(sign_in_alerts::answer))
         .route("/api/account/mfa", get(mfa::list_factors))
         .route("/api/account/mfa/totp/setup", post(mfa::totp_setup))
         .route("/api/account/mfa/totp", post(mfa::add_totp))
