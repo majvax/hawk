@@ -326,7 +326,9 @@ struct Shell {
 
     std::mutex              mutex;
     std::condition_variable window_open;
-    std::uint64_t           viewer = 0;  // none: 0. Written by the worker alone
+    // Written by the worker alone. No number stands for nobody: the relay
+    // counts its viewers from 0.
+    std::optional<std::uint64_t> viewer;
     ShellHistory            history{kHistory};
     std::optional<DWORD>    ended;             // its exit code
     bool                    reported = false;  // and a viewer was told
@@ -491,7 +493,7 @@ struct ShellSessions::Impl {
 
     void change_hub(const HubChange& change) {
         // Another connection numbers its viewers anew.
-        release([](const Shell& shell) { return shell.viewer != 0; });
+        release([](const Shell& shell) { return shell.viewer.has_value(); });
         {
             const std::lock_guard lock(hub_mutex);
             hub = change.hub;
@@ -519,11 +521,11 @@ struct ShellSessions::Impl {
                 it = shells.erase(it);
                 continue;
             }
-            spdlog::info("shell: viewer {} left its {} running, for up to {} min", shell.viewer, shell.name,
+            spdlog::info("shell: viewer {} left its {} running, for up to {} min", *shell.viewer, shell.name,
                          config.keep_minutes);
             {
                 const std::lock_guard lock(shell.mutex);
-                shell.viewer = 0;
+                shell.viewer.reset();
                 shell.sent = shell.acked = 0;
             }
             shell.detached_at = std::chrono::steady_clock::now();
@@ -589,8 +591,8 @@ struct ShellSessions::Impl {
                 break;
             }
             case shell_op::close:
-                if (shell.viewer != 0 && shell.viewer != viewer) {
-                    reply(shell.viewer, shell_op::exited, ReplyHeader{.id = shell.id, .code = 1});
+                if (shell.viewer.has_value() && shell.viewer != viewer) {
+                    reply(*shell.viewer, shell_op::exited, ReplyHeader{.id = shell.id, .code = 1});
                 }
                 log_closed(shell);
                 shells.erase(found);  // shuts it down
@@ -627,7 +629,7 @@ struct ShellSessions::Impl {
         }
         const std::lock_guard sending(shell.send_mutex);
         std::string           missed;
-        std::uint64_t         previous = 0;
+        std::optional<std::uint64_t> previous;
         std::optional<DWORD>  ended;
         bool                  truncated = false;
         {
@@ -642,8 +644,8 @@ struct ShellSessions::Impl {
         }
         shell.owner = owner;  // a renewed share's dates, too
         shell.window_open.notify_all();
-        if (previous != 0 && previous != viewer) {
-            reply(previous, shell_op::detached, ReplyHeader{.id = shell.id});
+        if (previous.has_value() && previous != viewer) {
+            reply(*previous, shell_op::detached, ReplyHeader{.id = shell.id});
         }
         spdlog::info("shell: viewer {} ({}) came back to its {}", viewer, fingerprint_of(viewer), shell.name);
         reply(viewer, shell_op::attached,
@@ -675,7 +677,7 @@ struct ShellSessions::Impl {
                                  .name = shell->name,
                                  .account = std::string(shell->system ? kAccountSystem : kAccountUser),
                                  .bits = shell->bits,
-                                 .attached = shell->viewer != 0 && shell->viewer != viewer});
+                                 .attached = shell->viewer.has_value() && shell->viewer != viewer});
             }
         }
         if (user.token) {
@@ -917,7 +919,7 @@ struct ShellSessions::Impl {
                 std::unique_lock lock(shell.mutex);
                 // With no viewer the program runs on, into the history.
                 shell.window_open.wait(lock, [&] {
-                    return shell.closing || shell.viewer == 0 || shell.sent - shell.acked < kWindow;
+                    return shell.closing || !shell.viewer.has_value() || shell.sent - shell.acked < kWindow;
                 });
             }
             DWORD read = 0;
@@ -929,7 +931,7 @@ struct ShellSessions::Impl {
             const auto            data = std::span(buffer).first(read);
             const std::lock_guard sending(shell.send_mutex);
             std::uint64_t         offset = 0;
-            std::uint64_t         viewer = 0;
+            std::optional<std::uint64_t> viewer;
             {
                 const std::lock_guard lock(shell.mutex);
                 if (shell.closing) {
@@ -938,14 +940,13 @@ struct ShellSessions::Impl {
                 shell.bytes_out += read;
                 shell.history.append(data);
                 viewer = shell.viewer;
-                if (viewer == 0) {
+                if (!viewer.has_value()) {
                     continue;
                 }
                 offset = shell.sent;
                 shell.sent += read;
             }
-            reply(viewer, shell_op::output, ReplyHeader{.id = shell.id, .offset = offset},
-                  data);
+            reply(*viewer, shell_op::output, ReplyHeader{.id = shell.id, .offset = offset}, data);
         }
         DWORD code = 0;
         WaitForSingleObject(shell.process.get(), 2000);
@@ -955,15 +956,15 @@ struct ShellSessions::Impl {
         TerminateJobObject(shell.job.get(), 1);
         {
             const std::lock_guard sending(shell.send_mutex);
-            std::uint64_t         viewer = 0;
+            std::optional<std::uint64_t> viewer;
             {
                 const std::lock_guard lock(shell.mutex);
                 shell.ended = code;
-                viewer = shell.closing ? 0 : shell.viewer;
-                shell.reported = viewer != 0;
+                viewer = shell.closing ? std::nullopt : shell.viewer;
+                shell.reported = viewer.has_value();
             }
-            if (viewer != 0) {
-                reply(viewer, shell_op::exited, ReplyHeader{.id = shell.id, .code = code});
+            if (viewer.has_value()) {
+                reply(*viewer, shell_op::exited, ReplyHeader{.id = shell.id, .code = code});
             }
         }
         shell.finished.store(true);
@@ -974,7 +975,7 @@ struct ShellSessions::Impl {
         const auto seconds =
             std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - shell.started).count();
         spdlog::info("shell: {} closed after {}s ({} bytes in, {} bytes out)",
-                     shell.viewer != 0 ? std::format("viewer {}'s {}", shell.viewer, shell.name)
+                     shell.viewer.has_value() ? std::format("viewer {}'s {}", *shell.viewer, shell.name)
                                        : std::format("a {} without a viewer", shell.name),
                      seconds, shell.bytes_in, shell.bytes_out.load());
     }
@@ -988,7 +989,7 @@ struct ShellSessions::Impl {
                 return true;
             }
         }
-        if (shell.viewer == 0 &&
+        if (!shell.viewer.has_value() &&
             std::chrono::steady_clock::now() - shell.detached_at > std::chrono::minutes(config.keep_minutes)) {
             return true;
         }
