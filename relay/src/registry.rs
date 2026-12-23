@@ -139,6 +139,13 @@ struct Device {
     stream: Stream,
 }
 
+/// A machine that's connected, for `hawk-relay machines`.
+pub struct OnlineMachine {
+    pub owner_id: i64,
+    pub version: Option<String>,
+    pub viewers: usize,
+}
+
 /// What the machine said its stream is encoded at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StreamQuality {
@@ -1235,9 +1242,18 @@ impl Registry {
         live
     }
 
-    /// The machines online, as each one's owner and release.
-    pub fn online(&self) -> Vec<(i64, Option<String>)> {
-        self.lock().devices.values().map(|device| (device.owner_id, device.version.clone())).collect()
+    /// The machines online, by their public ids.
+    pub fn online(&self) -> HashMap<String, OnlineMachine> {
+        let inner = self.lock();
+        let online = inner.devices.iter().map(|(id, device)| {
+            let machine = OnlineMachine {
+                owner_id: device.owner_id,
+                version: device.version.clone(),
+                viewers: device.viewers.len(),
+            };
+            (id.clone(), machine)
+        });
+        online.collect()
     }
 
     /// The relay is stopping: asks every socket to close, as going away.

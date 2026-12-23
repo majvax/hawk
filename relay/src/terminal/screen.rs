@@ -1,0 +1,726 @@
+//! `hawk-relay manage`: the commands on one screen, kept up to date.
+//!
+//! It asks the relay the same questions over the same socket, so it can't
+//! see or do anything they can't. [`Screen`] holds what's shown and decides
+//! what a key does, without touching a terminal; [`run`] is the loop around
+//! it, with each question asked on a thread of its own so a slow answer (a
+//! backup) never holds up the keys.
+
+use std::io::IsTerminal;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
+
+use ratatui::crossterm::event::{self, Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Cell, Clear, Paragraph, Row, Table, TableState, Tabs, Wrap};
+use ratatui::{DefaultTerminal, Frame};
+use serde::de::DeserializeOwned;
+
+use super::{ActivityLine, MachineLine, Request, Status, UserLine};
+use crate::auth;
+
+/// How often it asks again.
+const REFRESH: Duration = Duration::from_secs(2);
+/// How long it waits for a key before looking for answers.
+const TICK: Duration = Duration::from_millis(100);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Overview,
+    Users,
+    Machines,
+    Activity,
+}
+
+impl Tab {
+    const ALL: [Self; 4] = [Self::Overview, Self::Users, Self::Machines, Self::Activity];
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
+    }
+
+    /// The one `by` further along, around the ends.
+    fn along(self, by: usize) -> Self {
+        Self::ALL[(self.index() + by) % Self::ALL.len()]
+    }
+}
+
+/// Something over the tabs, which takes the keys while it's there.
+#[derive(Debug, PartialEq, Eq)]
+enum Popup {
+    /// Done only on `y`.
+    Confirm { question: String, action: Action },
+    /// Gone at any key.
+    Message { title: &'static str, text: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Action {
+    Ask(Request),
+    Update,
+}
+
+/// What [`run`] has to do after a key.
+#[derive(Debug, PartialEq, Eq)]
+enum Effect {
+    None,
+    Quit,
+    Refresh,
+    Do(Action),
+}
+
+struct Screen {
+    tab: Tab,
+    status: Option<Status>,
+    users: Vec<UserLine>,
+    machines: Vec<MachineLine>,
+    activity: Vec<ActivityLine>,
+    /// The chosen row of each tab's table.
+    chosen: [TableState; Tab::ALL.len()],
+    popup: Option<Popup>,
+    /// What's being done, e.g. "Backing up".
+    busy: Option<&'static str>,
+    /// Why the last refresh failed; what's shown is from before.
+    lost: Option<String>,
+}
+
+fn read<T: DeserializeOwned>(value: serde_json::Value) -> Result<T, String> {
+    serde_json::from_value(value).map_err(|error| format!("the relay's answer: {error}"))
+}
+
+impl Screen {
+    fn new() -> Self {
+        Self {
+            tab: Tab::Overview,
+            status: None,
+            users: Vec::new(),
+            machines: Vec::new(),
+            activity: Vec::new(),
+            chosen: std::array::from_fn(|_| TableState::new()),
+            popup: None,
+            busy: None,
+            lost: None,
+        }
+    }
+
+    // ---- answers ---------------------------------------------------------
+
+    /// What to ask to bring this tab up to date.
+    fn questions(&self) -> Vec<Request> {
+        let mut questions = vec![Request::Status];
+        match self.tab {
+            Tab::Overview => {}
+            Tab::Users => questions.push(Request::Users),
+            Tab::Machines => questions.push(Request::Machines),
+            Tab::Activity => questions.push(Request::Activity),
+        }
+        questions
+    }
+
+    fn refreshed(&mut self, answers: Result<Vec<(Request, serde_json::Value)>, String>) {
+        let taken = answers.and_then(|answers| {
+            for (request, value) in answers {
+                match request {
+                    Request::Status => self.status = Some(read(value)?),
+                    Request::Users => self.set_users(read(value)?),
+                    Request::Machines => self.machines = read(value)?,
+                    Request::Activity => self.activity = read(value)?,
+                    _ => {}
+                }
+            }
+            Ok(())
+        });
+        self.lost = taken.err();
+        for tab in Tab::ALL {
+            let rows = self.rows(tab);
+            let chosen = &mut self.chosen[tab.index()];
+            match chosen.selected() {
+                _ if rows == 0 => chosen.select(None),
+                None => chosen.select(Some(0)),
+                Some(row) => chosen.select(Some(row.min(rows - 1))),
+            }
+        }
+    }
+
+    /// Keeps the same account chosen when the list changes under it: `d`
+    /// must not land on someone else.
+    fn set_users(&mut self, users: Vec<UserLine>) {
+        let before = self.chosen_user().map(|user| user.email.clone());
+        self.users = users;
+        if let Some(email) = before {
+            let row = self.users.iter().position(|user| user.email == email);
+            self.chosen[Tab::Users.index()].select(row);
+        }
+    }
+
+    fn done(&mut self, request: &Request, answer: Result<serde_json::Value, String>, now: i64) {
+        self.busy = None;
+        let title = match request {
+            _ if answer.is_err() => "That didn't work",
+            Request::Invite => "Invite",
+            Request::Backup => "Backed up",
+            _ => "Done",
+        };
+        let text = answer
+            .and_then(|value| super::describe(request, value, now).map_err(|error| error.to_string()))
+            .unwrap_or_else(|error| error);
+        self.popup = Some(Popup::Message { title, text });
+    }
+
+    // ---- keys ------------------------------------------------------------
+
+    fn rows(&self, tab: Tab) -> usize {
+        match tab {
+            Tab::Overview => 0,
+            Tab::Users => self.users.len(),
+            Tab::Machines => self.machines.len(),
+            Tab::Activity => self.activity.len(),
+        }
+    }
+
+    fn chosen_user(&self) -> Option<&UserLine> {
+        self.users.get(self.chosen[Tab::Users.index()].selected()?)
+    }
+
+    fn go(&mut self, tab: Tab) -> Effect {
+        self.tab = tab;
+        Effect::Refresh
+    }
+
+    /// Down by `by` rows, or up, stopping at the ends.
+    fn step(&mut self, by: isize) -> Effect {
+        let rows = self.rows(self.tab);
+        let chosen = &mut self.chosen[self.tab.index()];
+        if rows > 0 {
+            chosen.select(Some(chosen.selected().unwrap_or(0).saturating_add_signed(by).min(rows - 1)));
+        }
+        Effect::None
+    }
+
+    fn confirm(&mut self, question: String, action: Action) -> Effect {
+        self.popup = Some(Popup::Confirm { question, action });
+        Effect::None
+    }
+
+    fn act(&mut self, action: Action) -> Effect {
+        self.busy = Some(match &action {
+            Action::Ask(Request::Backup) => "Backing up",
+            Action::Update => "Updating",
+            Action::Ask(_) => "Working",
+        });
+        Effect::Do(action)
+    }
+
+    fn key(&mut self, key: KeyEvent) -> Effect {
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            return if key.code == KeyCode::Char('c') { Effect::Quit } else { Effect::None };
+        }
+        match self.popup.take() {
+            Some(Popup::Confirm { action, .. }) if key.code == KeyCode::Char('y') => return self.act(action),
+            Some(_) => return Effect::None,
+            None => {}
+        }
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => return Effect::Quit,
+            KeyCode::Tab | KeyCode::Right => return self.go(self.tab.along(1)),
+            KeyCode::BackTab | KeyCode::Left => return self.go(self.tab.along(Tab::ALL.len() - 1)),
+            KeyCode::Char(digit @ '1'..='4') => return self.go(Tab::ALL[digit as usize - '1' as usize]),
+            KeyCode::Down | KeyCode::Char('j') => return self.step(1),
+            KeyCode::Up | KeyCode::Char('k') => return self.step(-1),
+            KeyCode::PageDown => return self.step(10),
+            KeyCode::PageUp => return self.step(-10),
+            KeyCode::Home => return self.step(isize::MIN),
+            KeyCode::End => return self.step(isize::MAX),
+            _ => {}
+        }
+        // One thing at a time.
+        if self.busy.is_some() {
+            return Effect::None;
+        }
+        match key.code {
+            KeyCode::Char('i') => {
+                self.confirm("Make an invite link, for one new account?".into(), Action::Ask(Request::Invite))
+            }
+            KeyCode::Char('b') => self.act(Action::Ask(Request::Backup)),
+            KeyCode::Char('u') => self.confirm(
+                "Look for a newer release and install it? Everyone is disconnected while the relay restarts.".into(),
+                Action::Update,
+            ),
+            KeyCode::Char('d' | 't') if self.tab == Tab::Users => {
+                let Some(user) = self.chosen_user() else { return Effect::None };
+                let (email, disabled) = (user.email.clone(), user.disabled);
+                let (question, request) = match key.code {
+                    KeyCode::Char('t') => (
+                        format!(
+                            "Remove every second factor from {email}? They're signed out, and their password alone \
+                             is enough to sign in."
+                        ),
+                        Request::ResetTwoFactor { email },
+                    ),
+                    _ if disabled => {
+                        (format!("Let {email} sign in again?"), Request::SetDisabled { email, disabled: false })
+                    }
+                    _ => (
+                        format!("Disable {email}? They're signed out everywhere and can't sign in."),
+                        Request::SetDisabled { email, disabled: true },
+                    ),
+                };
+                self.confirm(question, Action::Ask(request))
+            }
+            _ => Effect::None,
+        }
+    }
+
+    // ---- drawing ---------------------------------------------------------
+
+    fn draw(&mut self, frame: &mut Frame, now: i64) {
+        let [top, body, bottom] =
+            Layout::vertical([Constraint::Length(2), Constraint::Min(3), Constraint::Length(2)]).areas(frame.area());
+        let (online, pcs, users) = self
+            .status
+            .as_ref()
+            .map_or((0, 0, 0), |status| (status.machines_online, status.machines, status.users));
+        let titles = [
+            "1 Overview".to_owned(),
+            format!("2 Users {users}"),
+            format!("3 PCs {online}/{pcs}"),
+            "4 Activity".to_owned(),
+        ];
+        let tabs = Tabs::new(titles)
+            .select(self.tab.index())
+            .highlight_style(Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD))
+            .block(Block::new().borders(Borders::BOTTOM).border_style(Style::new().fg(Color::DarkGray)));
+        frame.render_widget(tabs, top);
+
+        match self.tab {
+            _ if self.status.is_none() => {
+                let text = self.lost.as_deref().unwrap_or("Asking the relay…");
+                frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), body);
+            }
+            Tab::Overview => self.draw_overview(frame, body, now),
+            Tab::Users => self.draw_users(frame, body),
+            Tab::Machines => self.draw_machines(frame, body, now),
+            Tab::Activity => self.draw_activity(frame, body),
+        }
+        self.draw_bottom(frame, bottom);
+        self.draw_popup(frame);
+    }
+
+    fn draw_overview(&self, frame: &mut Frame, area: Rect, now: i64) {
+        let Some(status) = &self.status else { return };
+        let soon = status
+            .tls
+            .as_ref()
+            .and_then(|tls| tls.expires_at)
+            .is_some_and(|at| at - now < super::CERTIFICATE_SOON);
+        let lines = super::status_lines(status, now).into_iter().map(|(name, value)| {
+            let warn = (name == "Certificate" && soon) || (name == "Backups" && status.backups.is_none());
+            let style = if warn { Style::new().fg(Color::Yellow) } else { Style::new() };
+            Line::from(vec![Span::styled(format!("{name:<13}"), DIM), Span::styled(value, style)])
+        });
+        frame.render_widget(Paragraph::new(lines.collect::<Vec<_>>()).wrap(Wrap { trim: false }), area);
+    }
+
+    fn draw_users(&mut self, frame: &mut Frame, area: Rect) {
+        let rows = self.users.iter().map(|user| {
+            let style = if user.disabled { DIM } else { Style::new() };
+            let cells = [
+                user.email.clone(),
+                format!("{} of {}", user.machines_online, user.machines),
+                super::day(user.created_at),
+                user.notes(),
+            ];
+            Row::new(cells).style(style)
+        });
+        let widths = [Constraint::Fill(3), Constraint::Length(10), Constraint::Length(10), Constraint::Fill(3)];
+        let table = table(["Email", "PCs online", "Since", ""], widths, rows.collect());
+        frame.render_stateful_widget(table, area, &mut self.chosen[Tab::Users.index()]);
+    }
+
+    fn draw_machines(&mut self, frame: &mut Frame, area: Rect, now: i64) {
+        if self.machines.is_empty() {
+            frame.render_widget(Paragraph::new("No PCs yet."), area);
+            return;
+        }
+        let rows = self.machines.iter().map(|machine| {
+            let seen = if machine.online { Style::new().fg(Color::Green) } else { DIM };
+            let watching = if machine.viewers == 0 { String::new() } else { format!("{} watching", machine.viewers) };
+            Row::new([
+                Cell::new(machine.name.clone()),
+                Cell::new(machine.owner.clone()),
+                Cell::new(machine.seen(now)).style(seen),
+                Cell::new(machine.version.clone().unwrap_or_default()),
+                Cell::new(watching),
+            ])
+        });
+        let widths = [
+            Constraint::Fill(2),
+            Constraint::Fill(3),
+            Constraint::Length(18),
+            Constraint::Length(14),
+            Constraint::Length(12),
+        ];
+        let table = table(["PC", "Owner", "Seen", "Release", ""], widths, rows.collect());
+        frame.render_stateful_widget(table, area, &mut self.chosen[Tab::Machines.index()]);
+    }
+
+    fn draw_activity(&mut self, frame: &mut Frame, area: Rect) {
+        let rows = self.activity.iter().map(|line| {
+            Row::new([
+                super::minute(line.at),
+                line.who().to_owned(),
+                line.what(),
+                line.about(),
+                line.ip.clone().unwrap_or_default(),
+            ])
+        });
+        let widths = [
+            Constraint::Length(16),
+            Constraint::Fill(3),
+            Constraint::Length(22),
+            Constraint::Fill(3),
+            Constraint::Fill(2),
+        ];
+        let table = table(["When (UTC)", "Who", "What", "About", "From"], widths, rows.collect());
+        frame.render_stateful_widget(table, area, &mut self.chosen[Tab::Activity.index()]);
+    }
+
+    fn draw_bottom(&self, frame: &mut Frame, area: Rect) {
+        let [state, keys] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
+        // Before the first answer, the reason takes the body.
+        if let (Some(lost), Some(_)) = (&self.lost, &self.status) {
+            let text = format!("Not up to date: {lost}");
+            frame.render_widget(Paragraph::new(text).style(Style::new().fg(Color::Yellow)), state);
+        } else if let Some(busy) = self.busy {
+            frame.render_widget(Paragraph::new(format!("{busy}…")).style(Style::new().fg(Color::Cyan)), state);
+        }
+        let mut hints = vec![("←→", "tab"), ("i", "invite"), ("b", "back up"), ("u", "update")];
+        if self.tab == Tab::Users {
+            let disabled = self.chosen_user().is_some_and(|user| user.disabled);
+            hints.extend([("d", if disabled { "enable" } else { "disable" }), ("t", "reset two-factor")]);
+        }
+        hints.push(("q", "quit"));
+        let hints = hints.into_iter().flat_map(|(key, does)| {
+            [Span::styled(key, Style::new().fg(Color::Cyan)), Span::styled(format!(" {does}   "), DIM)]
+        });
+        frame.render_widget(Line::from_iter(hints), keys);
+    }
+
+    fn draw_popup(&self, frame: &mut Frame) {
+        let (title, text, hint) = match &self.popup {
+            None => return,
+            Some(Popup::Confirm { question, .. }) => ("Sure?", question, "y yes   any other key no"),
+            Some(Popup::Message { title, text }) => (*title, text, "any key to close"),
+        };
+        let width = frame.area().width.saturating_sub(4).min(90);
+        let paragraph = Paragraph::new(text.as_str()).wrap(Wrap { trim: false });
+        let lines = wrapped(text, width.saturating_sub(4));
+        let area = frame.area().centered(Constraint::Length(width), Constraint::Length(lines.saturating_add(2)));
+        let block = Block::bordered()
+            .title(format!(" {title} "))
+            .title_bottom(Line::styled(format!(" {hint} "), DIM))
+            .border_style(Style::new().fg(Color::Cyan))
+            .padding(ratatui::widgets::Padding::horizontal(1));
+        frame.render_widget(Clear, area);
+        frame.render_widget(paragraph.block(block), area);
+    }
+}
+
+const DIM: Style = Style::new().fg(Color::DarkGray);
+
+/// The most lines `text` takes at `width`, words kept whole.
+fn wrapped(text: &str, width: u16) -> u16 {
+    let width = usize::from(width.max(1));
+    let lines = text.lines().map(|line| {
+        let (mut lines, mut used) = (1, 0);
+        for word in line.split_whitespace().map(|word| word.chars().count()) {
+            if used > 0 && used + 1 + word > width {
+                lines += 1;
+                used = 0;
+            }
+            used += word + usize::from(used > 0);
+            // A word longer than the line, such as a link, is cut across several.
+            lines += (used - 1) / width;
+            used = (used - 1) % width + 1;
+        }
+        lines
+    });
+    u16::try_from(lines.sum::<usize>()).unwrap_or(u16::MAX)
+}
+
+fn table<const COLUMNS: usize>(
+    header: [&'static str; COLUMNS],
+    widths: [Constraint; COLUMNS],
+    rows: Vec<Row<'static>>,
+) -> Table<'static> {
+    Table::new(rows, widths)
+        .header(Row::new(header).style(DIM))
+        .column_spacing(2)
+        .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED))
+}
+
+// ---- the loop ------------------------------------------------------------
+
+enum Answered {
+    Refresh(Result<Vec<(Request, serde_json::Value)>, String>),
+    Action(Request, Result<serde_json::Value, String>),
+}
+
+/// Asks away from the keys. Answers come cleaned: nobody's PC is called
+/// something that moves the cursor.
+fn ask(sockets: &Arc<Vec<PathBuf>>, request: &Request) -> Result<serde_json::Value, String> {
+    super::ask(sockets, request).map(super::clean)
+}
+
+pub fn run(sockets: Vec<PathBuf>) -> Result<(), String> {
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Err("`manage` needs a terminal. In a script, use status, users, machines and the others".into());
+    }
+    // Before the screen is taken over: no relay, or not allowed.
+    super::ask(&sockets, &Request::Status)?;
+    let mut terminal = ratatui::try_init().map_err(|error| format!("the terminal: {error}"))?;
+    let ended = main_loop(&mut terminal, &Arc::new(sockets));
+    ratatui::restore();
+    ended.map_err(|error| format!("the terminal: {error}"))
+}
+
+fn main_loop(terminal: &mut DefaultTerminal, sockets: &Arc<Vec<PathBuf>>) -> std::io::Result<()> {
+    let mut screen = Screen::new();
+    let (answers, answered): (Sender<Answered>, Receiver<Answered>) = channel();
+    // One refresh at a time, and the next a while after the last came back.
+    let mut refreshing = false;
+    let mut next = Instant::now();
+    loop {
+        if !refreshing && Instant::now() >= next {
+            refreshing = true;
+            let (sockets, answers, questions) = (Arc::clone(sockets), answers.clone(), screen.questions());
+            std::thread::spawn(move || {
+                let taken = questions.into_iter().map(|request| Ok((request.clone(), ask(&sockets, &request)?)));
+                let _ = answers.send(Answered::Refresh(taken.collect()));
+            });
+        }
+        terminal.draw(|frame| screen.draw(frame, auth::now()))?;
+        let effect = if event::poll(TICK)? {
+            match event::read()? {
+                Input::Key(key) if key.kind != KeyEventKind::Release => screen.key(key),
+                _ => Effect::None,
+            }
+        } else {
+            Effect::None
+        };
+        for answer in answered.try_iter() {
+            match answer {
+                Answered::Refresh(answers) => {
+                    refreshing = false;
+                    next = Instant::now() + REFRESH;
+                    screen.refreshed(answers);
+                }
+                Answered::Action(request, answer) => {
+                    screen.done(&request, answer, auth::now());
+                    next = Instant::now();
+                }
+            }
+        }
+        match effect {
+            Effect::None => {}
+            Effect::Quit => return Ok(()),
+            Effect::Refresh => next = Instant::now(),
+            Effect::Do(Action::Update) => {
+                update(terminal)?;
+                screen.busy = None;
+                next = Instant::now();
+            }
+            Effect::Do(Action::Ask(request)) => {
+                let (sockets, answers) = (Arc::clone(sockets), answers.clone());
+                std::thread::spawn(move || {
+                    let answer = ask(&sockets, &request);
+                    let _ = answers.send(Answered::Action(request, answer));
+                });
+            }
+        }
+    }
+}
+
+/// hawk-setup prints what it does, so it gets the terminal for a while.
+fn update(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
+    ratatui::try_restore()?;
+    if let Err(error) = super::update(false) {
+        println!("{error}");
+    }
+    println!("\nPress Enter to go back.");
+    std::io::stdin().read_line(&mut String::new())?;
+    // A new one starts blank. Clearing it would ask where the cursor is,
+    // which not every terminal answers.
+    *terminal = ratatui::try_init()?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+    use serde_json::json;
+
+    use super::*;
+
+    const NOW: i64 = 1_798_000_000;
+
+    fn press(screen: &mut Screen, code: KeyCode) -> Effect {
+        screen.key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    fn status() -> serde_json::Value {
+        json!({
+            "version": "1.2.3", "protocol": 12, "startedAt": NOW - 7200, "address": "https://relay.example.com",
+            "tls": { "pin": "abc=", "expiresAt": NOW + 5 * 86400 }, "users": 2, "disabledUsers": 0,
+            "pendingInvites": 0, "machines": 3, "machinesOnline": 1, "dashboards": 1, "views": 1,
+            "databaseBytes": 4096, "backups": null, "mail": false,
+        })
+    }
+
+    fn user(email: &str, disabled: bool) -> serde_json::Value {
+        json!({ "email": email, "admin": false, "disabled": disabled, "twoFactor": true, "limitedNetworks": false,
+                "createdAt": NOW, "machines": 1, "machinesOnline": 0 })
+    }
+
+    fn with_users(users: serde_json::Value) -> Screen {
+        let mut screen = Screen::new();
+        press(&mut screen, KeyCode::Char('2'));
+        screen.refreshed(Ok(vec![(Request::Status, status()), (Request::Users, users)]));
+        screen
+    }
+
+    fn drawn(screen: &mut Screen, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| screen.draw(frame, NOW)).unwrap();
+        terminal.backend().to_string()
+    }
+
+    #[test]
+    fn moves_between_tabs_and_asks_for_what_each_shows() {
+        let mut screen = Screen::new();
+        assert_eq!(screen.questions(), [Request::Status]);
+        assert_eq!(press(&mut screen, KeyCode::Tab), Effect::Refresh);
+        assert_eq!(screen.questions(), [Request::Status, Request::Users]);
+        press(&mut screen, KeyCode::Left);
+        press(&mut screen, KeyCode::Left);
+        assert_eq!(screen.tab, Tab::Activity);
+        assert_eq!(press(&mut screen, KeyCode::Char('q')), Effect::Quit);
+        assert_eq!(screen.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Effect::Quit);
+    }
+
+    #[test]
+    fn nothing_is_done_to_an_account_without_a_yes() {
+        let mut screen = with_users(json!([user("a@b.c", false), user("bob@b.c", false)]));
+        press(&mut screen, KeyCode::Down);
+        for no in [KeyCode::Char('n'), KeyCode::Enter, KeyCode::Esc] {
+            assert_eq!(press(&mut screen, KeyCode::Char('d')), Effect::None);
+            assert_eq!(press(&mut screen, no), Effect::None);
+            assert_eq!(screen.popup, None);
+        }
+        press(&mut screen, KeyCode::Char('d'));
+        let disable = Request::SetDisabled { email: "bob@b.c".into(), disabled: true };
+        assert_eq!(press(&mut screen, KeyCode::Char('y')), Effect::Do(Action::Ask(disable)));
+        // Busy with it: nothing else starts, and the tabs still work.
+        assert_eq!(press(&mut screen, KeyCode::Char('b')), Effect::None);
+        assert_eq!(press(&mut screen, KeyCode::Char('3')), Effect::Refresh);
+    }
+
+    #[test]
+    fn the_question_and_what_is_done_name_the_same_account() {
+        let mut screen = with_users(json!([user("a@b.c", false), user("bob@b.c", true)]));
+        press(&mut screen, KeyCode::Down);
+        press(&mut screen, KeyCode::Char('d'));
+        // The list changes while the question is up, and again after.
+        screen.refreshed(Ok(vec![(Request::Users, json!([user("bob@b.c", true), user("z@b.c", false)]))]));
+        assert!(drawn(&mut screen, 80, 20).contains("Let bob@b.c sign in again?"));
+        let enable = Request::SetDisabled { email: "bob@b.c".into(), disabled: false };
+        assert_eq!(press(&mut screen, KeyCode::Char('y')), Effect::Do(Action::Ask(enable)));
+        assert_eq!(screen.chosen_user().unwrap().email, "bob@b.c");
+    }
+
+    #[test]
+    fn an_account_that_went_away_leaves_no_one_chosen_by_surprise() {
+        let mut screen = with_users(json!([user("a@b.c", false), user("bob@b.c", false)]));
+        press(&mut screen, KeyCode::End);
+        screen.refreshed(Ok(vec![(Request::Users, json!([user("a@b.c", false)]))]));
+        assert_eq!(screen.chosen_user().unwrap().email, "a@b.c");
+        screen.refreshed(Ok(vec![(Request::Users, json!([]))]));
+        assert!(screen.chosen_user().is_none());
+        assert_eq!(press(&mut screen, KeyCode::Char('d')), Effect::None);
+        assert_eq!(screen.popup, None);
+    }
+
+    #[test]
+    fn shows_each_tab() {
+        let mut screen = with_users(json!([user("bob@example.com", true)]));
+        let users = drawn(&mut screen, 90, 14);
+        for shown in ["2 Users 2", "3 PCs 1/3", "bob@example.com", "disabled", "d enable", "t reset two-factor"] {
+            assert!(users.contains(shown), "{shown:?} in\n{users}");
+        }
+
+        press(&mut screen, KeyCode::Char('3'));
+        let machine = json!([{ "name": "desk", "owner": "bob@example.com", "online": true, "lastSeenAt": null,
+                               "version": "1.2.0", "viewers": 1 }]);
+        screen.refreshed(Ok(vec![(Request::Machines, machine)]));
+        let machines = drawn(&mut screen, 90, 14);
+        for shown in ["desk", "online", "1.2.0", "1 watching"] {
+            assert!(machines.contains(shown), "{shown:?} in\n{machines}");
+        }
+
+        press(&mut screen, KeyCode::Char('1'));
+        let overview = drawn(&mut screen, 90, 20);
+        for shown in ["https://relay.example.com", "(5 days left)", "off (set HAWK_BACKUP_DIR)", "abc="] {
+            assert!(overview.contains(shown), "{shown:?} in\n{overview}");
+        }
+    }
+
+    #[test]
+    fn says_when_the_relay_stopped_answering_and_recovers() {
+        let mut screen = with_users(json!([user("bob@example.com", false)]));
+        screen.refreshed(Err("the relay isn't running".into()));
+        let text = drawn(&mut screen, 90, 14);
+        assert!(text.contains("Not up to date: the relay isn't running"), "{text}");
+        assert!(text.contains("bob@example.com"), "{text}");
+        screen.refreshed(Ok(vec![(Request::Status, status())]));
+        assert!(!drawn(&mut screen, 90, 14).contains("Not up to date"));
+    }
+
+    #[test]
+    fn an_invite_link_is_shown_whole() {
+        let url = format!("https://relay.example.com/invite/{}", "x".repeat(43));
+        let mut screen = with_users(json!([]));
+        press(&mut screen, KeyCode::Char('i'));
+        assert_eq!(press(&mut screen, KeyCode::Char('y')), Effect::Do(Action::Ask(Request::Invite)));
+        screen.done(&Request::Invite, Ok(json!({ "url": url, "expiresAt": NOW })), NOW);
+        assert!(drawn(&mut screen, 100, 20).contains(&url));
+        // Cut across lines on a narrow terminal, none of it lost.
+        let narrow = drawn(&mut screen, 40, 24);
+        assert_eq!(narrow.matches('x').count(), url.matches('x').count(), "{narrow}");
+        assert!(narrow.contains("2026"), "{narrow}");
+        press(&mut screen, KeyCode::Enter);
+        assert_eq!(screen.popup, None);
+    }
+
+    #[test]
+    fn fits_a_tiny_terminal() {
+        let mut screen = with_users(json!([user("bob@example.com", false)]));
+        press(&mut screen, KeyCode::Char('d'));
+        for (width, height) in [(1, 1), (5, 3), (20, 5), (300, 80)] {
+            drawn(&mut screen, width, height);
+        }
+    }
+
+    #[test]
+    fn counts_wrapped_lines() {
+        assert_eq!(wrapped("one two", 7), 1);
+        assert_eq!(wrapped("one two", 6), 2);
+        assert_eq!(wrapped("abcdefgh", 3), 3);
+        assert_eq!(wrapped("a\nb", 9), 2);
+        assert_eq!(wrapped("", 9), 0);
+    }
+}

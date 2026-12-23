@@ -243,11 +243,18 @@ sudo /opt/hawk/hawk-relay status
 
 In Docker: `docker compose exec relay hawk-relay status`.
 
+**`hawk-relay manage`** puts all of it on one screen that keeps itself up to
+date: an overview, the users, the PCs and what happened lately. The keys are
+at the bottom: invite someone, disable an account, reset someone's
+two-factor, back up, update. It asks before it changes anything.
+
 | Command | What it does |
 |---|---|
+| `manage` | The screen. |
 | `status` | Version, address, certificate and when it expires, pin, connections, backups. |
 | `users` | The accounts: PCs online, two-factor, disabled or not. |
-| `machines` | How many PCs each account has, how many are online, and their releases. |
+| `machines` | Every PC, whose it is, whether it's online and its release. |
+| `activity` | The last 100 things that happened. The dashboard's **Admin → Activity** has the rest. |
 | `invite` | Makes an invite link, for one new account. |
 | `disable <email>`, `enable <email>` | Signs someone out and keeps them out, or lets them back in. Not the last admin. |
 | `reset-two-factor <email>` | For someone who lost their second factor and their recovery codes. It works on the admin's account too. |
@@ -255,13 +262,12 @@ In Docker: `docker compose exec relay hawk-relay status`.
 | `backup` | Backs up the database now, into the [backups' folder](#scheduled-backups). It counts as one of those kept. |
 | `update`, `update --check` | Installs the newest release, or only looks for one. For a relay installed by hawk-setup. |
 
-`status`, `users`, `machines`, `invite` and `backup` take `--json`, for
-scripts. A command that fails says why and exits with something other
+`status`, `users`, `machines`, `activity`, `invite` and `backup` take
+`--json`, for scripts. A command that fails says why and exits with something other
 than 0.
 
 These are the Admin tab's own actions: open dashboards close at once, and
-each is in the activity log, as done by "the relay's terminal". `machines`
-only counts PCs. It doesn't name them.
+each is in the activity log, as done by "the relay's terminal".
 
 There's no password: the commands talk to the running relay through a
 file beside the database, `admin.sock`, that answers only root and the

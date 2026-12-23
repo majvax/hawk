@@ -41,8 +41,10 @@ Each release's section becomes its release notes (see
 - **nginx and Caddy examples** in Running the relay → Behind a reverse proxy.
 - Behind a proxy that does the TLS, the session cookie is now marked
   `Secure`, going by an `https` `PUBLIC_URL`.
-- **Manage the relay from its terminal.** `hawk-relay status`, `users`,
-  `machines`, `invite`, `disable`, `enable`, `reset-two-factor`, `backup` and
+- **Manage the relay from its terminal.** `hawk-relay manage` shows its
+  users, PCs, connections, certificate, backups and latest activity on one
+  screen. Or use the commands: `hawk-relay status`, `users`, `machines`,
+  `activity`, `invite`, `disable`, `enable`, `reset-two-factor`, `backup` and
   `update`, on the relay's own computer or in its container, with `--json`
   for scripts. They do what the Admin tab does and are in the activity log.
   An admin who lost their second factor and recovery codes can get back in
