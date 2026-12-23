@@ -79,6 +79,7 @@ describe("formats shared with the native client", () => {
       session.sealConfigGet(),
       session.sealConfigSet({ version: "v", changes: { a: 1 } }),
       session.sealQuality("auto"),
+      session.sealDisplay("DISPLAY2"),
       session.sealSas(),
       session.sealEndProcess({ pid: 7, started: 8 }),
     ];

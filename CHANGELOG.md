@@ -21,6 +21,12 @@ Each release's section becomes its release notes (see
   addresses your account can be used from, and it's refused from anywhere
   else, sessions included. The admin can clear a locked-out user's, and
   `hawk-relay clear-networks <email>` clears them from the terminal.
+- **Choose which screen you see.** On a machine with several, the menu above
+  the picture draws them to scale: click one and the picture switches, for
+  everyone watching, without reconnecting. The pointer lands on the screen
+  shown, and plugging in, moving or resizing a screen is followed live. To
+  keep the others private, set `displays.shareable = "primary"` in the
+  machine's config. The relay and the machine both need this version.
 - **The start of native apps: `client-core/`.** A Rust library with the
   client side of Hawk and no UI: signing in, two-factor codes, the relay
   connection with its key pinned or a public certificate, and the end-to-end

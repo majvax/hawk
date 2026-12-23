@@ -26,7 +26,7 @@ fn bytes(value: &Value) -> Vec<u8> {
     from_base64(text(value)).unwrap()
 }
 
-const REQUESTS: [Request; 15] = [
+const REQUESTS: [Request; 16] = [
     Request::Input,
     Request::Clipboard,
     Request::ClipboardImage,
@@ -40,6 +40,7 @@ const REQUESTS: [Request; 15] = [
     Request::ConfigGet,
     Request::ConfigSet,
     Request::Quality,
+    Request::Display,
     Request::Sas,
     Request::EndProcess,
 ];
