@@ -1,9 +1,10 @@
 # Safe IP forwarding, allow lists and deny lists
 
-*Status: part 1 and the relay-wide and per-account lists built (see
-[Client addresses](../004-security.md#client-addresses) and
-[Address lists](../004-security.md#address-lists)); the per-machine
-lists aren't. The relay-wide allow list doesn't cover machines.*
+*Status: built (see [Client addresses](../004-security.md#client-addresses) and
+[Address lists](../004-security.md#address-lists)), relay-wide and per account.
+The relay-wide allow list doesn't cover machines. Per-machine lists were
+dropped: a machine only knows a viewer's address from the relay, so they
+wouldn't hold against a compromised one, which was their point.*
 
 Two problems that have to be solved in this order, because the second is
 worthless without the first.
