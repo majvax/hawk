@@ -38,7 +38,8 @@ Accounts are invite-only; there is no open sign-up.
   invite lookup and email verification requires one, as does the
   `/v1/dashboard` socket, which also rejects a cross-origin `Origin`.
 - Failed logins are throttled per client IP (10 per 15 minutes). Behind a
-  reverse proxy all clients share the proxy's IP, so this is a coarse brake.
+  reverse proxy, that's only the client's own IP once the proxy is in
+  `HAWK_TRUSTED_PROXIES` (see [Client addresses](004-security.md#client-addresses)).
 
 ## Two-factor authentication
 

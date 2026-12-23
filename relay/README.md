@@ -73,6 +73,9 @@ origins that may sign in with bearer tokens: the desktop app and any
 separately hosted dashboard, comma separated), `HAWK_WEBAUTHN_RP_ID` and
 `HAWK_WEBAUTHN_ORIGINS` (where passkeys work; see
 [Passkeys](../docs/001-authentication.md#passkeys)),
+`HAWK_TRUSTED_PROXIES` and `HAWK_PROXY_HOPS` (which reverse proxies are
+believed about the client's address; see
+[Client addresses](../docs/004-security.md#client-addresses)),
 `HAWK_AUDIT_RETENTION_DAYS` (how many days the audit log keeps events,
 default 90, `0` for forever; pruned hourly), `HAWK_BACKUP_DIR`,
 `HAWK_BACKUP_INTERVAL` and `HAWK_BACKUP_KEEP` (scheduled backups, below),

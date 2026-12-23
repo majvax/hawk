@@ -5,6 +5,7 @@ mod api;
 mod audit;
 mod auth;
 mod backup;
+mod client_ip;
 mod db;
 mod error;
 mod healthcheck;
@@ -44,6 +45,7 @@ use tracing_subscriber::EnvFilter;
 use crate::audit::AuditLog;
 use crate::auth::{AccountLimiter, AllowedOrigins, LoginLimiter};
 use crate::backup::BackupConfig;
+use crate::client_ip::TrustedProxies;
 use crate::db::Db;
 use crate::mail::Mailer;
 use crate::metrics::MetricsConfig;
@@ -97,6 +99,9 @@ struct Config {
     /// and sent in emails.
     public_url: Option<String>,
     allowed_origins: AllowedOrigins,
+    /// `HAWK_TRUSTED_PROXIES` and `HAWK_PROXY_HOPS`: whose word is taken for
+    /// where a request came from.
+    trusted_proxies: TrustedProxies,
     /// How many days audit events are kept; 0 for forever.
     audit_retention_days: u32,
     /// `HAWK_WEBAUTHN_RP_ID` and `HAWK_WEBAUTHN_ORIGINS`, read once the
@@ -132,6 +137,10 @@ impl Config {
             db_path,
             public_url: std::env::var("PUBLIC_URL").ok().map(|url| url.trim_end_matches('/').to_owned()),
             allowed_origins: AllowedOrigins::parse(&std::env::var("HAWK_ALLOWED_ORIGINS").unwrap_or_default())?,
+            trusted_proxies: TrustedProxies::parse(
+                std::env::var("HAWK_TRUSTED_PROXIES").ok().as_deref(),
+                std::env::var("HAWK_PROXY_HOPS").ok().as_deref(),
+            )?,
             audit_retention_days: audit::retention_days(std::env::var("HAWK_AUDIT_RETENTION_DAYS").ok().as_deref())?,
             webauthn_rp_id: std::env::var("HAWK_WEBAUTHN_RP_ID").ok(),
             webauthn_origins: std::env::var("HAWK_WEBAUTHN_ORIGINS").ok(),
@@ -312,6 +321,13 @@ async fn main() -> Result<(), String> {
     if !config.allowed_origins.is_empty() {
         info!(origins = ?config.allowed_origins.list(), "dashboards on these origins may sign in with bearer tokens");
     }
+    if !config.trusted_proxies.is_empty() {
+        info!(
+            networks = config.trusted_proxies.len(),
+            hops = config.trusted_proxies.hops(),
+            "client addresses come from X-Forwarded-For when a trusted proxy sends it"
+        );
+    }
     let (tls, relay_pin) = match load_tls(&config)? {
         Some((tls, pin)) => {
             info!(pin = %pin, "relay certificate pin (machines check this; see install-service.ps1 -RelayPin)");
@@ -477,6 +493,11 @@ async fn main() -> Result<(), String> {
         .fallback_service(frontend)
         .layer(axum::middleware::from_fn(metrics::track))
         .layer(cors)
+        // Outermost, so everything inside sees the client's address.
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::new(config.trusted_proxies.clone()),
+            client_ip::resolve,
+        ))
         .with_state(state.clone())
         .into_make_service_with_connect_info::<SocketAddr>();
 
