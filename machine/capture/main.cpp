@@ -6,6 +6,7 @@
 #include "duplication.hpp"
 #include "encoder.hpp"
 #include "input.hpp"
+#include "screen_source.hpp"
 
 #include <objbase.h>
 #include <timeapi.h>
@@ -154,7 +155,7 @@ private:
 // `--clipboard-images`) when its config allows the clipboard, `--audio` when the machine's sound goes too
 // (plus `--audio-device <endpoint id>` when a viewer chose the device),
 // `--bitrate <bits/s> --fps <n>` for the stream's quality preset,
-// `--display <id>` for the display a viewer chose, and `--primary-only` when
+// `--display <id>` for the display a viewer chose (or `all`), and `--primary-only` when
 // the config keeps the others private.
 [[nodiscard]] std::optional<std::string> option_value(std::span<char* const> args, std::string_view option) {
     for (std::size_t i = 1; i + 1 < args.size(); ++i) {
@@ -260,8 +261,8 @@ int main(int argc, char* argv[]) {
     auto        displays = capture::list_displays(primary_only);
     std::string display = capture::pick_display(displays, chosen_display);
 
-    capture::DesktopDuplicator duplicator;
-    if (auto opened = duplicator.open(display); !opened.has_value()) {
+    capture::ScreenSource source;
+    if (auto opened = source.open(displays, display); !opened.has_value()) {
         spdlog::error("capture: failed to open desktop duplication: {}", capture::to_string(opened.error()));
         capture::close_desktop(capture_desktop);
         return EXIT_FAILURE;
@@ -271,10 +272,10 @@ int main(int argc, char* argv[]) {
 
     // Input is best-effort: a viewer who can't control the machine (or a
     // standalone run with no `--input-pipe`) just means no input channel,
-    // never a failed capture. It's closed before the duplicator so nothing
+    // never a failed capture. It's closed before the source so nothing
     // is left held down if the capture loop gives up below.
     capture::InputChannel input;
-    if (input_pipe_name.has_value() && !input.open(*input_pipe_name, duplicator.bounds(), display)) {
+    if (input_pipe_name.has_value() && !input.open(*input_pipe_name, source.bounds(), display)) {
         spdlog::warn("capture: continuing without input");
     }
 
@@ -322,7 +323,7 @@ int main(int argc, char* argv[]) {
     // Encode on a fixed frame clock at the encoder's frame rate. Desktop
     // Duplication only produces a frame when the screen changes, at up to the
     // monitor's refresh rate, so:
-    //  - frames arriving faster than the clock just refresh the duplicator's
+    //  - frames arriving faster than the clock just refresh the source's
     //    copy texture, and the newest one is encoded at the next tick;
     //  - on an idle screen the last frame (still held in that copy texture)
     //    is re-encoded each tick, which keeps the stream alive and flushes
@@ -360,17 +361,17 @@ int main(int argc, char* argv[]) {
         encoder = capture::H264Encoder();
         encoder_ready = false;
         last_frame.reset();
-        duplicator = capture::DesktopDuplicator();
+        source = capture::ScreenSource();
         duplication_lost = false;
         failed_reacquires = 0;
         const auto now = std::chrono::steady_clock::now();
         if (display_open) {
             display_lost_at = now;
         }
-        auto opened = duplicator.open(display);
+        auto opened = source.open(displays, display);
         display_open = opened.has_value();
         if (display_open) {
-            input.set_target(duplicator.bounds(), display);
+            input.set_target(source.bounds(), display);
             spdlog::info("capture: now capturing {}", display);
         } else {
             next_reacquire = now + reacquire_interval;
@@ -433,7 +434,7 @@ int main(int argc, char* argv[]) {
                 const bool switched = wanted != display;
                 const bool changed = now_there != displays;
                 displays = std::move(now_there);
-                if (switched) {
+                if (switched || (changed && display == capture::all_displays)) {
                     display = wanted;
                     open_display();
                 } else if (changed && display_open) {
@@ -462,7 +463,7 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        auto frame = duplicator.capture_frame(0);
+        auto frame = source.capture_frame();
         if (frame.has_value()) {
             last_frame = *frame;
             ++captured_count;
@@ -481,11 +482,11 @@ int main(int argc, char* argv[]) {
                 // to whatever desktop now holds input before rebuilding it;
                 // that's how the secure desktop gets captured.
                 static_cast<void>(capture::follow_input_desktop(capture_desktop));
-                if (auto reacquired = duplicator.reacquire(); reacquired.has_value()) {
+                if (auto reacquired = source.reacquire(); reacquired.has_value()) {
                     // 'recovered' is logged above once a real frame arrives.
                     // The resolution is unchanged, but the monitor may have
                     // moved on the virtual desktop while we weren't looking.
-                    input.set_target(duplicator.bounds(), display);
+                    input.set_target(source.bounds(), display);
                     failed_reacquires = 0;
                 } else if (reacquired.error().code == capture::CaptureError::Code::access_lost) {
                     // The display mode changed while the duplication was
@@ -494,7 +495,7 @@ int main(int argc, char* argv[]) {
                     open_display();
                     next_display_check = std::chrono::steady_clock::now();
                 } else if (++failed_reacquires % 8 == 0 &&
-                           capture::DesktopDuplicator().open(display).has_value()) {
+                           capture::ScreenSource().open(displays, display).has_value()) {
                     // Two seconds of that, and a new device can: this one
                     // doesn't know about displays rearranged since it was
                     // made. Tried first, to keep the last frame until then.
@@ -525,7 +526,7 @@ int main(int argc, char* argv[]) {
                                                 .quarter_turns = last_frame->quarter_turns,
                                                 .fps = encoding.fps,
                                                 .bitrate_bps = encoding.bitrate_bps};
-            if (auto opened = encoder.open(duplicator.device(), config); !opened.has_value()) {
+            if (auto opened = encoder.open(source.device(), config); !opened.has_value()) {
                 spdlog::error("capture: failed to open encoder: {}", capture::to_string(opened.error()));
                 return EXIT_FAILURE;
             }

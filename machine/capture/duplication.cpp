@@ -73,6 +73,23 @@ template <typename T>
     return nullptr;
 }
 
+// Whether the device is one of this adapter's.
+[[nodiscard]] bool is_on(ID3D11Device* device, IDXGIAdapter* adapter) {
+    IDXGIDevice* dxgi_device = nullptr;
+    if (device == nullptr || FAILED(query_interface(device, __uuidof(IDXGIDevice), &dxgi_device))) {
+        return false;
+    }
+    IDXGIAdapter*     own = nullptr;
+    DXGI_ADAPTER_DESC own_desc{};
+    DXGI_ADAPTER_DESC desc{};
+    const bool        known = SUCCEEDED(dxgi_device->GetAdapter(&own)) && SUCCEEDED(own->GetDesc(&own_desc)) &&
+                       SUCCEEDED(adapter->GetDesc(&desc));
+    release(own);
+    release(dxgi_device);
+    return known && own_desc.AdapterLuid.LowPart == desc.AdapterLuid.LowPart &&
+           own_desc.AdapterLuid.HighPart == desc.AdapterLuid.HighPart;
+}
+
 // The adapter driving this display, or null.
 [[nodiscard]] IDXGIAdapter* find_adapter(std::string_view display) {
     void* raw = nullptr;
@@ -151,7 +168,7 @@ DesktopDuplicator::~DesktopDuplicator() = default;
 DesktopDuplicator::DesktopDuplicator(DesktopDuplicator&&) noexcept = default;
 DesktopDuplicator& DesktopDuplicator::operator=(DesktopDuplicator&&) noexcept = default;
 
-std::expected<void, CaptureError> DesktopDuplicator::open(std::string_view display) {
+std::expected<void, CaptureError> DesktopDuplicator::open(std::string_view display, ID3D11Device* shared) {
     impl_->display = display;
     IDXGIAdapter* adapter = find_adapter(display);
     if (adapter == nullptr) {
@@ -171,10 +188,16 @@ std::expected<void, CaptureError> DesktopDuplicator::open(std::string_view displ
     constexpr UINT device_flags = D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 
     D3D_FEATURE_LEVEL obtained_level{};
-    HRESULT hresult =
-        D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, device_flags, feature_levels.data(),
+    HRESULT           hresult = S_OK;
+    if (is_on(shared, adapter)) {
+        shared->AddRef();
+        impl_->device = shared;
+        shared->GetImmediateContext(&impl_->context);
+    } else {
+        hresult = D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, device_flags, feature_levels.data(),
                           static_cast<UINT>(feature_levels.size()), D3D11_SDK_VERSION, &impl_->device,
                           &obtained_level, &impl_->context);
+    }
     release(adapter);
     if (FAILED(hresult)) {
         return std::unexpected(
