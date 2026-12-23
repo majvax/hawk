@@ -12,7 +12,7 @@ use crate::quality::Preset;
 /// Bumped when a message changes in a way an older dashboard or machine
 /// can't follow. Must match `PROTOCOL_VERSION` in `dashboard/src/protocol.ts`
 /// and `kProtocolVersion` in `machine/service/main.cpp`.
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// The first protocol whose machines take power actions.
 pub const POWER_PROTOCOL: u32 = 3;
@@ -47,6 +47,26 @@ pub const TEXT_INPUT_PROTOCOL: u32 = 10;
 /// its PID and when it started. (Their samples also carry temperatures,
 /// sealed like the rest, which an older dashboard ignores.)
 pub const END_PROCESS_PROTOCOL: u32 = 11;
+
+/// The first protocol whose machines list their displays and let a viewer
+/// choose which one the stream shows.
+pub const DISPLAYS_PROTOCOL: u32 = 12;
+
+/// More screens than any PC drives; and longer than any display's name.
+pub const MAX_DISPLAYS: usize = 16;
+pub const MAX_DISPLAY_ID_LEN: usize = 31;
+
+/// One of a machine's displays: its name and where it sits on the desktop,
+/// in pixels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Display {
+    pub id: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub primary: bool,
+}
 
 /// Text messages a device sends. A connection opens with a hello, the relay
 /// answers with a challenge, and the device signs it with its machine key:
@@ -167,6 +187,11 @@ pub enum DeviceMessage {
     /// whenever one of them changes. Not sealed: the relay sees roughly
     /// this from the frames' sizes anyway, and runs Auto on it.
     Quality { preset: Preset, bitrate: u32, fps: u32 },
+    /// The displays the machine shares, and the one its stream shows. Sent
+    /// when capture starts and whenever either changes. Not sealed: only
+    /// their sizes and places, and the relay can't act on it (a choice is
+    /// sealed by the viewer).
+    Displays { displays: Vec<Display>, current: String },
     /// Whether Ctrl+Alt+Del was pressed, and why not, sealed for the viewer
     /// that asked.
     Sas { viewer: u64, sealed: String },
@@ -255,6 +280,9 @@ pub enum DeviceCommand {
     /// (no fresh factor needed: it changes nothing but the picture); the
     /// machine checks the role again.
     Quality { viewer: u64, sealed: String },
+    /// A display to show, sealed by the viewer. Passed on for control; the
+    /// machine checks the role again, and that it shares that display.
+    Display { viewer: u64, sealed: String },
     /// Ctrl+Alt+Del, sealed by the viewer. Passed on for control, elevated,
     /// as input is (it's a key press); the machine checks the role again.
     Sas { viewer: u64, sealed: String },
@@ -347,6 +375,8 @@ pub const MAX_SEALED_CONFIG_REQUEST_LEN: usize = (8 + 16 * 1024 + 16_usize).div_
 pub const MAX_SEALED_CONFIG_LEN: usize = (8 + 3 + 65_535 + 16_usize).div_ceil(3) * 4;
 /// A viewer's quality preset: counter, its name, and the tag, in base64.
 pub const MAX_SEALED_QUALITY_LEN: usize = (8 + 16 + 16_usize).div_ceil(3) * 4;
+/// A viewer's choice of display: counter, its name, and the tag, in base64.
+pub const MAX_SEALED_DISPLAY_LEN: usize = (8 + MAX_DISPLAY_ID_LEN + 16_usize).div_ceil(3) * 4;
 /// A viewer's Ctrl+Alt+Del: nothing but the counter and the tag, in base64.
 pub const MAX_SEALED_SAS_LEN: usize = (8 + 16_usize).div_ceil(3) * 4;
 /// The machine's answer to it: counter, a status byte, a reason of up to
@@ -440,6 +470,9 @@ pub enum DashboardCommand {
     /// A sealed quality preset. Only passed on while viewing the machine
     /// with a control (or owner) role.
     Quality { device_id: String, sealed: String },
+    /// A sealed choice of display. Only passed on while viewing the machine
+    /// with a control (or owner) role.
+    Display { device_id: String, sealed: String },
     /// A sealed Ctrl+Alt+Del. Only passed on while viewing the machine with
     /// a control (or owner) role, elevated, like input.
     Sas { device_id: String, sealed: String },
@@ -512,6 +545,9 @@ pub struct MachineView {
     /// While online: the machine takes a quality preset from this user's
     /// role (control or owner).
     pub quality: bool,
+    /// While online: the machine lists its displays, and this user's role
+    /// (control or owner) may choose one.
+    pub displays: bool,
     /// While online: the machine presses Ctrl+Alt+Del for this user's role
     /// (control or owner).
     pub sas: bool,
@@ -582,6 +618,9 @@ pub enum DashboardEvent {
     /// What the stream this dashboard watches is encoded at (see
     /// DeviceMessage::Quality): when it starts watching, and on every change.
     Quality { device_id: String, preset: Preset, bitrate: u32, fps: u32 },
+    /// The machine's displays, and the one this dashboard is watching: when
+    /// it starts watching, and on every change.
+    Displays { device_id: String, displays: Vec<Display>, current: String },
     /// The machine's answer to this dashboard's Ctrl+Alt+Del, sealed for it.
     Sas { device_id: String, sealed: String },
     /// The machine's answer to this dashboard's process to end, sealed for it.
@@ -862,6 +901,26 @@ mod tests {
         assert_eq!(
             serde_json::to_value(event).unwrap(),
             serde_json::json!({"type":"quality","deviceId":"m1","preset":"low","bitrate":1_000_000,"fps":30})
+        );
+    }
+
+    #[test]
+    fn displays_round_trip() {
+        let command: DashboardCommand =
+            serde_json::from_str(r#"{"type":"display","deviceId":"m1","sealed":"AAAA"}"#).unwrap();
+        assert!(matches!(command, DashboardCommand::Display { .. }));
+        let list = r#"[{"id":"DISPLAY2","x":-1920,"y":0,"width":1920,"height":1080,"primary":false}]"#;
+        let message: DeviceMessage =
+            serde_json::from_str(&format!(r#"{{"type":"displays","displays":{list},"current":"DISPLAY2"}}"#)).unwrap();
+        let DeviceMessage::Displays { displays, current } = message else { panic!("{message:?}") };
+        assert_eq!(
+            serde_json::to_value(DashboardEvent::Displays { device_id: "m1".into(), displays, current }).unwrap(),
+            serde_json::json!({
+                "type": "displays",
+                "deviceId": "m1",
+                "displays": serde_json::from_str::<serde_json::Value>(list).unwrap(),
+                "current": "DISPLAY2",
+            })
         );
     }
 

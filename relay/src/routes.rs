@@ -29,11 +29,11 @@ use crate::protocol::{
     DashboardCommand, DashboardEvent, DeviceCommand, DeviceMessage, MAX_SEALED_CLIPBOARD_IMAGE_LEN,
     MAX_SEALED_CLIPBOARD_IMAGE_REPLY_LEN, MAX_SEALED_CLIPBOARD_IMAGE_REQUEST_LEN, MAX_SEALED_CLIPBOARD_LEN, MAX_SEALED_END_PROCESS_LEN,
     MAX_SEALED_END_PROCESS_REPLY_LEN, MAX_SEALED_FILE_LEN,
-    MAX_PING_NONCE_LEN, MAX_SEALED_AUDIO_LEN, MAX_SEALED_AUDIO_REQUEST_LEN, MAX_SEALED_CONFIG_LEN, MAX_SEALED_CONFIG_REQUEST_LEN, MAX_SEALED_INPUT_LEN, MAX_SEALED_METRICS_LEN, MAX_SEALED_POWER_LEN, MAX_SEALED_METRICS_REQUEST_LEN, MAX_SEALED_QUALITY_LEN, MAX_SEALED_SAS_LEN, MAX_SEALED_SAS_REPLY_LEN, MAX_SEALED_SHELL_LEN, PROTOCOL_VERSION, answer_fits, clipboard_access,
+    MAX_DISPLAY_ID_LEN, MAX_DISPLAYS, MAX_PING_NONCE_LEN, MAX_SEALED_AUDIO_LEN, MAX_SEALED_AUDIO_REQUEST_LEN, MAX_SEALED_CONFIG_LEN, MAX_SEALED_CONFIG_REQUEST_LEN, MAX_SEALED_DISPLAY_LEN, MAX_SEALED_INPUT_LEN, MAX_SEALED_METRICS_LEN, MAX_SEALED_POWER_LEN, MAX_SEALED_METRICS_REQUEST_LEN, MAX_SEALED_QUALITY_LEN, MAX_SEALED_SAS_LEN, MAX_SEALED_SAS_REPLY_LEN, MAX_SEALED_SHELL_LEN, PROTOCOL_VERSION, answer_fits, clipboard_access,
     machine_auth_message,
 };
 use crate::registry::{
-    Answer, DashboardHandle, DeviceInfo, DeviceOutbound, Outbound, RESTART_GRACE, Registry, StepUp, StreamQuality,
+    Answer, DashboardHandle, DeviceInfo, DeviceOutbound, Outbound, RESTART_GRACE, Registry, StepUp, StreamDisplays, StreamQuality,
 };
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -340,6 +340,14 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr) {
                         }
                         continue;
                     }
+                    Ok(DeviceMessage::Displays { displays, current }) => {
+                        let fits = displays.len() <= MAX_DISPLAYS
+                            && displays.iter().map(|display| &display.id).chain([&current]).all(|id| id.len() <= MAX_DISPLAY_ID_LEN);
+                        if fits {
+                            state.registry.set_displays(&machine_id, connection, StreamDisplays { displays, current });
+                        }
+                        continue;
+                    }
                     Ok(DeviceMessage::Quality { preset, bitrate, fps }) => {
                         state.registry.set_quality(&machine_id, connection, StreamQuality { preset, bitrate, fps });
                         continue;
@@ -593,6 +601,7 @@ async fn handle_dashboard(
     let mut config_budget = Budget::config();
     let mut ping_budget = Budget::ping();
     let mut quality_budget = Budget::quality();
+    let mut display_budget = Budget::display();
     let mut sas_budget = Budget::sas();
     let mut end_process_budget = Budget::end_process();
     // A dashboard can send invalid commands as fast as it moves a mouse, so
@@ -707,6 +716,12 @@ async fn handle_dashboard(
                     registry.quality(dashboard_id, &device_id, sealed);
                 }
             }
+            Ok(DashboardCommand::Display { device_id, sealed }) => {
+                // By hand, too: each has the machine start its encoder over.
+                if sealed.len() <= MAX_SEALED_DISPLAY_LEN && display_budget.take() {
+                    registry.display(dashboard_id, &device_id, sealed);
+                }
+            }
             Ok(DashboardCommand::Sas { device_id, sealed }) => {
                 // By hand: each one switches the machine to its secure desktop.
                 if sealed.len() <= MAX_SEALED_SAS_LEN && sas_budget.take() {
@@ -787,6 +802,11 @@ impl Budget {
 
     /// Quality presets from one dashboard, picked by hand.
     fn quality() -> Self {
+        Self::new(1.0, 5.0)
+    }
+
+    /// Displays from one dashboard, picked by hand.
+    fn display() -> Self {
         Self::new(1.0, 5.0)
     }
 

@@ -244,6 +244,7 @@ const AUDIO_AAD = utf8("hawk-audio-v1");
 const CONFIG_GET_AAD = utf8("hawk-config-get-v1");
 const CONFIG_SET_AAD = utf8("hawk-config-set-v1");
 const QUALITY_AAD = utf8("hawk-quality-v1");
+const DISPLAY_AAD = utf8("hawk-display-v1");
 // Ctrl+Alt+Del, and the machine's answer to it on the reply key.
 const SAS_AAD = utf8("hawk-sas-v1");
 // The first byte of that answer; must match kSasSent and kSasFailed in
@@ -547,6 +548,11 @@ export class ViewSession {
   // Picks the stream's quality preset by name (quality.ts).
   sealQuality(preset: string): Promise<string> | null {
     return this.sealRequest(utf8(preset), QUALITY_AAD);
+  }
+
+  // Picks the display the stream shows, by the machine's name for it.
+  sealDisplay(id: string): Promise<string> | null {
+    return this.sealRequest(utf8(id), DISPLAY_AAD);
   }
 
   // Presses Ctrl+Alt+Del: nothing but the counter.

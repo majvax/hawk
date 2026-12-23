@@ -7,7 +7,7 @@ use bytes::Bytes;
 use serde::Deserialize;
 
 use crate::account::Identity;
-use crate::protocol::{Answer, Command, Event, InputEvent, PowerAction, Role};
+use crate::protocol::{Answer, Command, Display, Event, InputEvent, PowerAction, Role};
 use crate::session::{Frame, Message, Reply, Request, SessionError, ViewSession};
 use crate::trust::TrustedMachine;
 
@@ -45,6 +45,8 @@ pub enum Update {
     Sas(Result<(), String>),
     ProcessEnded(ProcessEnded),
     Quality { preset: String, bitrate: u32, fps: u32 },
+    /// The machine's displays, and the one the stream shows.
+    Displays { displays: Vec<Display>, current: String },
     Pong(String),
 }
 
@@ -63,6 +65,8 @@ pub struct ProcessEnded {
 pub struct View {
     session: ViewSession,
     waiting: VecDeque<Bytes>,
+    /// The display the stream shows, once the machine has said.
+    display: Option<String>,
 }
 
 impl View {
@@ -70,7 +74,7 @@ impl View {
     pub fn start(identity: &Identity, machine: TrustedMachine) -> (Self, Command) {
         let session = ViewSession::start(identity, machine);
         let command = Command::start_view(session.machine_id(), session.join().clone());
-        (Self { session, waiting: VecDeque::new() }, command)
+        (Self { session, waiting: VecDeque::new(), display: None }, command)
     }
 
     pub fn machine_id(&self) -> &str {
@@ -102,6 +106,10 @@ impl View {
             Event::Pong { device_id, nonce } if ours(device_id) => Some(Update::Pong(nonce.clone())),
             Event::Quality { device_id, preset, bitrate, fps } if ours(device_id) => {
                 Some(Update::Quality { preset: preset.clone(), bitrate: *bitrate, fps: *fps })
+            }
+            Event::Displays { device_id, displays, current } if ours(device_id) => {
+                self.display = Some(current.clone());
+                Some(Update::Displays { displays: displays.clone(), current: current.clone() })
             }
             Event::Clipboard { device_id, sealed } if ours(device_id) => clipboard(session, sealed),
             Event::Sas { device_id, sealed } if ours(device_id) => sas(session, sealed),
@@ -157,12 +165,18 @@ impl View {
     }
 
     pub fn input(&mut self, event: &InputEvent) -> Result<Command, SessionError> {
-        let json = serde_json::to_vec(event).expect("input events are plain data");
+        let json = serde_json::to_vec(&event.aimed_at(self.display.as_deref())).expect("input events are plain data");
         self.request(Request::Input, &json)
     }
 
     pub fn power(&mut self, action: PowerAction) -> Result<Command, SessionError> {
         self.request(Request::Power, &[action as u8])
+    }
+
+    /// Shows another of the machine's displays, to everyone watching.
+    /// Answered with [`Update::Displays`]. Takes control.
+    pub fn select_display(&mut self, id: &str) -> Result<Command, SessionError> {
+        self.request(Request::Display, id.as_bytes())
     }
 
     /// Presses Ctrl+Alt+Del. Answered with [`Update::Sas`].
