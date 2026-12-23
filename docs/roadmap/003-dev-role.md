@@ -25,8 +25,8 @@ whatever the relay forwards, and capture doesn't even start for it.
 * **How:** a ConPTY (`CreatePseudoConsole`) running the configured command,
   with bytes going both ways over the viewer's end-to-end encrypted channel
   and `xterm.js` in the dashboard (loaded only when a terminal is first
-  opened). Resizes travel as their own message. Each viewer can have 2
-  shells and the machine 4. In the dashboard they're tabs in the Terminal
+  opened). Resizes travel as their own message. Each account can have
+  4 shells and the machine 8. In the dashboard they're tabs in the Terminal
   tab, which can go full screen with keyboard lock, so Ctrl+W, Alt+Tab and
   Esc reach the shell (holding Esc leaves).
 * **Privilege.** This is the sharpest edge in the whole system, so the shell
@@ -34,7 +34,7 @@ whatever the relay forwards, and capture doesn't even start for it.
   environment and home directory, and the service refuses to open one
   when nobody is logged on or that user's token is LocalSystem. Every shell runs
   in a job object that kills everything it started once the shell closes:
-  the tab closing, the viewer leaving, or the connection dropping.
+  when it's closed, or its time without a viewer runs out (see below).
 * **SYSTEM, for the owner.** `shell.system`, off and locked by default,
   lets the owner role alone choose SYSTEM, for a PC with nobody signed in or
   a broken profile. A dev share can't: existing shares would have become
@@ -46,6 +46,16 @@ whatever the relay forwards, and capture doesn't even start for it.
   account and 64 or 32 bits from it, never a command line. It asks once the
   terminal is shown, since the relay logs the first message as a shell
   being used. Either side being older falls back to the configured command.
+* **Outliving the connection.** A shell belongs to an account's identity key,
+  not to a viewer, and lives outside the relay connection, so a lost network,
+  a closed tab or a relay restarting leaves it running for `keep_minutes`.
+  The machine keeps the last 192 KB of output, cut where a terminal can
+  start reading, with the terminal modes set before that. Attaching replays
+  it at the size it was drawn for, then the terminal takes its own size,
+  which has full-screen programs redraw. One viewer at a time: attaching
+  takes it from the last. A revoked or expired share's shells end while
+  their viewer is away too. A dashboard that can't come back doesn't send
+  `keep`, and its shells end with it as before.
 * **Flow control.** At most 256 KB of output is unacknowledged per shell,
   and the dashboard only acknowledges what the terminal has drawn, so a
   command printing without end can't flood the relay or the viewer.

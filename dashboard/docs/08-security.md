@@ -38,6 +38,10 @@ have to trust with your screen.
   share, open shells as SYSTEM. The machine checks both itself, for every
   shell, and writes who opened it to its own log. The relay's activity log
   only says that a shell was used, not that it was SYSTEM's.
+- **A shell left running belongs to the account that opened it**, by its
+  identity key. Nobody else sees or reaches it, the machine's owner
+  included, and coming back takes the same fresh second factor as opening
+  one. It ends when the share does.
 - **Ending a process** (the Processes tab) is a privileged request, like
   power actions: control, shell or the owner's role, a fresh second factor
   (the relay won't pass it on without), and the machine checks the role
