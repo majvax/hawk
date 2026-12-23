@@ -1,5 +1,7 @@
 #include "duplication.hpp"
 
+#include "displays.hpp"
+
 #include <d3d11.h>
 #include <dxgi1_2.h>
 
@@ -44,6 +46,38 @@ template <typename T>
     return result;
 }
 
+// The adapter's output with this display on it, or null.
+[[nodiscard]] IDXGIOutput* find_output(IDXGIAdapter* adapter, std::string_view display) {
+    IDXGIOutput* output = nullptr;
+    for (UINT index = 0; SUCCEEDED(adapter->EnumOutputs(index, &output)); ++index) {
+        DXGI_OUTPUT_DESC desc{};
+        if (SUCCEEDED(output->GetDesc(&desc)) && display_id(desc.DeviceName) == display) {
+            return output;
+        }
+        release(output);
+    }
+    return nullptr;
+}
+
+// The adapter driving this display, or null.
+[[nodiscard]] IDXGIAdapter* find_adapter(std::string_view display) {
+    void* raw = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), &raw))) {
+        return nullptr;
+    }
+    auto*         factory = static_cast<IDXGIFactory1*>(raw);
+    IDXGIAdapter* found = nullptr;
+    for (UINT index = 0; SUCCEEDED(factory->EnumAdapters(index, &found)); ++index) {
+        if (IDXGIOutput* output = find_output(found, display); output != nullptr) {
+            release(output);
+            break;
+        }
+        release(found);
+    }
+    release(factory);
+    return found;
+}
+
 }  // namespace
 
 std::string_view to_string(CaptureError::Code code) noexcept {
@@ -80,7 +114,7 @@ struct DesktopDuplicator::Impl {
 
     std::uint32_t width = 0;
     std::uint32_t height = 0;
-    std::uint32_t output_index = 0;  // the monitor open() bound, so reacquire() hits the same one
+    std::string   display;  // the one open() bound, so reacquire() hits the same one
     DesktopBounds bounds{};
 
     Impl() = default;
@@ -102,7 +136,13 @@ DesktopDuplicator::~DesktopDuplicator() = default;
 DesktopDuplicator::DesktopDuplicator(DesktopDuplicator&&) noexcept = default;
 DesktopDuplicator& DesktopDuplicator::operator=(DesktopDuplicator&&) noexcept = default;
 
-std::expected<void, CaptureError> DesktopDuplicator::open(std::uint32_t output_index) {
+std::expected<void, CaptureError> DesktopDuplicator::open(std::string_view display) {
+    impl_->display = display;
+    IDXGIAdapter* adapter = find_adapter(display);
+    if (adapter == nullptr) {
+        return std::unexpected(make_simple_error(CaptureError::Code::no_duplication_support,
+                                                 std::format("no display \"{}\" on any adapter", display)));
+    }
     static constexpr std::array<D3D_FEATURE_LEVEL, 4> feature_levels{
         D3D_FEATURE_LEVEL_11_1,
         D3D_FEATURE_LEVEL_11_0,
@@ -117,15 +157,16 @@ std::expected<void, CaptureError> DesktopDuplicator::open(std::uint32_t output_i
 
     D3D_FEATURE_LEVEL obtained_level{};
     HRESULT hresult =
-        D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, device_flags, feature_levels.data(),
+        D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, device_flags, feature_levels.data(),
                           static_cast<UINT>(feature_levels.size()), D3D11_SDK_VERSION, &impl_->device,
                           &obtained_level, &impl_->context);
+    release(adapter);
     if (FAILED(hresult)) {
         return std::unexpected(
             make_error(CaptureError::Code::device_creation_failed, hresult, "D3D11CreateDevice"));
     }
 
-    if (auto acquired = acquire_duplication(output_index); !acquired.has_value()) {
+    if (auto acquired = acquire_duplication(); !acquired.has_value()) {
         return acquired;
     }
 
@@ -154,15 +195,14 @@ std::expected<void, CaptureError> DesktopDuplicator::open(std::uint32_t output_i
     return {};
 }
 
-// (Re)acquires the duplication interface for `output_index` on the already
+// (Re)acquires the duplication interface for the display on the already
 // created device, releasing any prior one. Everything else the duplicator
 // holds — the D3D device the encoder is bound to, the copy texture — is
 // left intact, so this is safe to call to recover a lost duplication
 // without disturbing the encoder. See reacquire().
-std::expected<void, CaptureError> DesktopDuplicator::acquire_duplication(std::uint32_t output_index) {
+std::expected<void, CaptureError> DesktopDuplicator::acquire_duplication() {
     release(impl_->duplication);
     impl_->duplication = nullptr;
-    impl_->output_index = output_index;
 
     IDXGIDevice* dxgi_device = nullptr;
     HRESULT      hresult = query_interface(impl_->device, __uuidof(IDXGIDevice), &dxgi_device);
@@ -177,11 +217,11 @@ std::expected<void, CaptureError> DesktopDuplicator::acquire_duplication(std::ui
         return std::unexpected(make_error(CaptureError::Code::device_creation_failed, hresult, "IDXGIAdapter"));
     }
 
-    IDXGIOutput* output = nullptr;
-    hresult = adapter->EnumOutputs(output_index, &output);
+    IDXGIOutput* output = find_output(adapter, impl_->display);
     release(adapter);
-    if (FAILED(hresult)) {
-        return std::unexpected(make_error(CaptureError::Code::no_duplication_support, hresult, "EnumOutputs"));
+    if (output == nullptr) {
+        return std::unexpected(make_simple_error(CaptureError::Code::no_duplication_support,
+                                                 std::format("display \"{}\" is gone", impl_->display)));
     }
 
     IDXGIOutput1* output1 = nullptr;
@@ -230,7 +270,7 @@ std::expected<void, CaptureError> DesktopDuplicator::reacquire() {
     }
     const std::uint32_t previous_width = impl_->width;
     const std::uint32_t previous_height = impl_->height;
-    if (auto acquired = acquire_duplication(impl_->output_index); !acquired.has_value()) {
+    if (auto acquired = acquire_duplication(); !acquired.has_value()) {
         return acquired;
     }
     // The copy texture and the encoder downstream are sized to the old
@@ -245,6 +285,10 @@ std::expected<void, CaptureError> DesktopDuplicator::reacquire() {
 }
 
 std::expected<Frame, CaptureError> DesktopDuplicator::capture_frame(std::uint32_t timeout_ms) {
+    if (impl_->duplication == nullptr && impl_->device != nullptr) {
+        // reacquire() failed: still lost, and still worth another try.
+        return std::unexpected(make_simple_error(CaptureError::Code::access_lost, "duplication not reacquired yet"));
+    }
     if (impl_->duplication == nullptr) {
         return std::unexpected(
             make_simple_error(CaptureError::Code::duplication_failed, "capture_frame() called before open()"));

@@ -255,33 +255,43 @@ public:
         return bounds_;
     }
 
-    void set(DesktopBounds bounds) {
+    void set(DesktopBounds bounds, std::string display) {
         const std::scoped_lock lock(mutex_);
         bounds_ = bounds;
+        display_ = std::move(display);
+    }
+
+    // Whether a pointer event aimed at `display` is for the one captured.
+    // One that doesn't say is.
+    [[nodiscard]] bool is_target(std::string_view display) const {
+        const std::scoped_lock lock(mutex_);
+        return display.empty() || display == display_;
     }
 
 private:
     mutable std::mutex mutex_;
     DesktopBounds      bounds_{};
+    std::string        display_;
 };
 
-// The encoder settings the input thread took off the pipe, until the capture
-// loop picks them up.
-class SharedEncoderRequest {
+// What the input thread took off the pipe for the capture loop (encoder
+// settings, a display), until it picks it up; the latest only.
+template <typename T>
+class SharedRequest {
 public:
-    [[nodiscard]] std::optional<EncoderRequest> take() {
+    [[nodiscard]] std::optional<T> take() {
         const std::scoped_lock lock(mutex_);
         return std::exchange(request_, std::nullopt);
     }
 
-    void set(EncoderRequest request) {
+    void set(T request) {
         const std::scoped_lock lock(mutex_);
-        request_ = request;
+        request_ = std::move(request);
     }
 
 private:
-    std::mutex                    mutex_;
-    std::optional<EncoderRequest> request_;
+    std::mutex       mutex_;
+    std::optional<T> request_;
 };
 
 // Replays input events with SendInput, remembering what it has pressed so it
@@ -297,6 +307,9 @@ public:
     Injector& operator=(Injector&&) = delete;
 
     void apply(const ipc::InputPacket& packet) {
+        if (aimed_elsewhere(packet)) {
+            return;
+        }
         switch (static_cast<ipc::InputKind>(packet.kind)) {
             case ipc::InputKind::mouse_move:
                 move(packet.x, packet.y);
@@ -341,6 +354,16 @@ public:
     }
 
 private:
+    // Somebody just switched displays, and this viewer pointed at the one
+    // before: the same spot on this one is something else. Letting go of a
+    // button always counts, or it would stay down.
+    [[nodiscard]] bool aimed_elsewhere(const ipc::InputPacket& packet) const {
+        const auto kind = static_cast<ipc::InputKind>(packet.kind);
+        const bool pointer = kind == ipc::InputKind::mouse_move || kind == ipc::InputKind::wheel ||
+                             (kind == ipc::InputKind::mouse_button && packet.down != 0);
+        return pointer && !bounds_.is_target(ipc::packet_name(packet));
+    }
+
     static void send(INPUT& input) {
         if (SendInput(1, &input, sizeof(INPUT)) != 1) {
             // UIPI blocks injection into a window of higher integrity than
@@ -592,7 +615,8 @@ struct InputChannel::Impl {
     HANDLE       io_event = nullptr;    // manual-reset; the read's OVERLAPPED event
     HANDLE       stop_event = nullptr;  // manual-reset; set by close()
     SharedBounds bounds;
-    SharedEncoderRequest encoder;
+    SharedRequest<EncoderRequest> encoder;
+    SharedRequest<std::string>    display;
     std::jthread reader;
 
     ~Impl() { close(); }
@@ -656,6 +680,10 @@ struct InputChannel::Impl {
                 encoder.set({.bitrate_bps = packet.bitrate_bps, .fps = packet.fps});
                 continue;
             }
+            if (packet.kind == static_cast<std::uint8_t>(ipc::InputKind::display)) {
+                display.set(std::string(ipc::packet_name(packet)));
+                continue;
+            }
             static_cast<void>(follow_input_desktop(input_desktop));
             injector.apply(packet);
         }
@@ -703,7 +731,7 @@ InputChannel::InputChannel() : impl_(std::make_unique<Impl>()) {}
 
 InputChannel::~InputChannel() = default;
 
-bool InputChannel::open(const std::string& pipe_name, DesktopBounds bounds) {
+bool InputChannel::open(const std::string& pipe_name, DesktopBounds bounds, std::string display) {
     // Not GENERIC_READ: that also asks for FILE_READ_EA and READ_CONTROL,
     // and hawk-service's DACL grants us only what reading actually needs
     // (see input_client_access in service/capture_host.cpp).
@@ -722,18 +750,22 @@ bool InputChannel::open(const std::string& pipe_name, DesktopBounds bounds) {
         return false;
     }
 
-    impl_->bounds.set(bounds);
+    impl_->bounds.set(bounds, std::move(display));
     impl_->reader = std::jthread([impl = impl_.get()] { impl->read_events(); });
     spdlog::info("input: listening for input from hawk-service");
     return true;
 }
 
-void InputChannel::set_bounds(DesktopBounds bounds) {
-    impl_->bounds.set(bounds);
+void InputChannel::set_target(DesktopBounds bounds, std::string display) {
+    impl_->bounds.set(bounds, std::move(display));
 }
 
 std::optional<EncoderRequest> InputChannel::take_encoder_request() {
     return impl_->encoder.take();
+}
+
+std::optional<std::string> InputChannel::take_display_request() {
+    return impl_->display.take();
 }
 
 void InputChannel::close() noexcept {

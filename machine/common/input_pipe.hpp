@@ -1,8 +1,10 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string_view>
 
 // Wire format of the local named pipe hawk-service sends input events to
 // hawk-capture over, which hawk-capture replays into the session with
@@ -40,6 +42,8 @@ enum class InputKind : std::uint8_t {
     // found in the layout of the window it goes to (Ctrl+A is Ctrl and
     // whichever key types "a" there). All pressed and let go at once.
     chord = 8,
+    // Capture the display named in `code` from now on.
+    display = 9,
 };
 
 // A chord's modifiers, as bits of InputPacket::button.
@@ -62,6 +66,14 @@ inline constexpr std::size_t max_key_code_size = 32;
 // surrogate pair is never split across packets.
 inline constexpr std::size_t max_text_units = max_key_code_size / sizeof(char16_t);
 
+// Whether `id` could name a display ("DISPLAY1"): short enough for a packet,
+// letters, digits and underscores only.
+[[nodiscard]] constexpr bool is_display_id(std::string_view id) {
+    return !id.empty() && id.size() < max_key_code_size && std::ranges::all_of(id, [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+    });
+}
+
 // One input event. Fixed size: the reader knows every packet's length up
 // front, so there's nothing to frame and nothing to allocate per event.
 struct InputPacket {
@@ -81,12 +93,21 @@ struct InputPacket {
     std::int32_t wheel_dy = 0;
     // The physical key, as `KeyboardEvent.code` ("KeyA", "ShiftLeft"),
     // NUL-terminated. key only. For text and chord, `length` UTF-16 units
-    // instead, in this machine's byte order, not terminated.
+    // instead, in this machine's byte order, not terminated. For
+    // mouse_move, mouse_button and wheel, the display the viewer was looking
+    // at, or empty for whichever is captured; for display, the one to
+    // capture. Both NUL-terminated.
     std::array<char, max_key_code_size> code{};
     // encoder only.
     std::uint32_t bitrate_bps = 0;
     std::uint32_t fps = 0;
 };
 static_assert(sizeof(InputPacket) == 72);
+
+// The name in `code`, for the kinds that have one there; never past its end.
+[[nodiscard]] constexpr std::string_view packet_name(const InputPacket& packet) {
+    const auto end = std::ranges::find(packet.code, '\0');
+    return {packet.code.data(), static_cast<std::size_t>(end - packet.code.begin())};
+}
 
 }  // namespace hawk::ipc
