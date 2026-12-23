@@ -50,6 +50,15 @@ Each release's section becomes its release notes (see
   An admin who lost their second factor and recovery codes can get back in
   this way. Only root and the relay's own user can use them. A mistyped
   command is now an error instead of starting a second relay.
+- **A guided relay install.** `hawk-setup install relay` without options asks
+  for the address, certificate, mail and updates on one screen, and checks
+  each answer against the server before anything is installed. With
+  `--public-url` it asks nothing, as before.
+- **Installing the relay again keeps what was set up.** Settings added to
+  `relay.env` by hand used to be dropped, and without `--tls` a Let's Encrypt
+  certificate was replaced by a self-signed one. Both now stay, and if the
+  install fails, for example because Let's Encrypt can't reach the server,
+  the relay that was running is started again.
 - **Choose which screen you see.** On a machine with several, the menu above
   the picture draws them to scale: click one, or **All displays** for the
   whole desktop, and the picture switches, for everyone watching, without

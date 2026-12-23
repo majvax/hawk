@@ -12,18 +12,33 @@ releases:
 
 ```sh
 chmod +x hawk-setup-*-linux-x64
+./hawk-setup-*-linux-x64 install relay
+```
+
+It asks for the address, the certificate, mail and updates, and checks each
+answer against this server: whether the name leads here, the port is free,
+the certificate and key belong together, the mail server answers. **Esc**
+goes back to change an answer, and nothing is installed before the last
+step.
+
+In a script, give the answers as options instead. With `--public-url` it
+asks nothing:
+
+```sh
 ./hawk-setup-*-linux-x64 install relay --public-url https://relay.example.com --tls certbot --email you@example.com
 ```
 
-It checks the release's signature, then:
+Either way it checks the release's signature, then:
 
 - installs the relay and dashboard in `/opt/hawk`, running as its own
   `hawk` user under systemd (`hawk-relay.service`), locked down to its
   data folder, `/var/lib/hawk`;
 - sets up TLS: `--tls certbot` gets a Let's Encrypt certificate (port 80
   must be reachable) that renews with **the same key**, `--tls
-  self-signed` makes one, and `--tls existing --cert … --key …` uses
-  yours;
+  self-signed` makes one, `--tls existing --cert … --key …` uses
+  yours, and `--tls keep` leaves the one an earlier install set up. Without
+  `--tls`, one that's there and for this address is kept, or else it makes a
+  self-signed one;
 - opens the port in ufw or firewalld if one is running;
 - prints the relay's **key pin** and the link to create the admin account.
 
@@ -39,6 +54,11 @@ Settings end up in `/etc/hawk/relay.env`; change them there and
 `systemctl restart hawk-relay`. Run `hawk-setup status` to see what's
 installed, and `hawk-setup uninstall relay` to remove it (the database,
 settings and TLS key stay unless you add `--delete-data`).
+
+Install again to change the address, certificate or mail server: it starts
+from the answers you gave, and keeps accounts, machines and the settings you
+added to `relay.env` yourself. If the new certificate can't be had, the
+relay that was running is started again as it was.
 
 A self-signed certificate is fine for machines, which pin its key, but
 browsers warn about it and the desktop app refuses it: give the relay a

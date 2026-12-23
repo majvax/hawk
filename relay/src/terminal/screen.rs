@@ -482,10 +482,19 @@ pub fn run(sockets: Vec<PathBuf>) -> Result<(), String> {
     }
     // Before the screen is taken over: no relay, or not allowed.
     super::ask(&sockets, &Request::Status)?;
-    let mut terminal = ratatui::try_init().map_err(|error| format!("the terminal: {error}"))?;
-    let ended = main_loop(&mut terminal, &Arc::new(sockets));
+    let ended = start().and_then(|mut terminal| main_loop(&mut terminal, &Arc::new(sockets)));
     ratatui::restore();
     ended.map_err(|error| format!("the terminal: {error}"))
+}
+
+/// A blank full screen. The Linux console has no second one, so there it
+/// still has what the shell printed. `Terminal::clear` would ask where the
+/// cursor is, which not every terminal answers.
+fn start() -> std::io::Result<DefaultTerminal> {
+    use ratatui::crossterm::terminal::{Clear, ClearType};
+    let terminal = ratatui::try_init()?;
+    ratatui::crossterm::execute!(std::io::stdout(), Clear(ClearType::All))?;
+    Ok(terminal)
 }
 
 fn main_loop(terminal: &mut DefaultTerminal, sockets: &Arc<Vec<PathBuf>>) -> std::io::Result<()> {
@@ -553,9 +562,7 @@ fn update(terminal: &mut DefaultTerminal) -> std::io::Result<()> {
     }
     println!("\nPress Enter to go back.");
     std::io::stdin().read_line(&mut String::new())?;
-    // A new one starts blank. Clearing it would ask where the cursor is,
-    // which not every terminal answers.
-    *terminal = ratatui::try_init()?;
+    *terminal = start()?;
     Ok(())
 }
 

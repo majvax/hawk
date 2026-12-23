@@ -24,6 +24,8 @@ mod gui;
 mod machine;
 #[cfg(unix)]
 mod relay;
+#[cfg(unix)]
+mod wizard;
 #[cfg(windows)]
 mod windows;
 
@@ -122,17 +124,20 @@ enum InstallPart {
         #[command(flatten)]
         source: SourceArgs,
     },
-    /// The relay and dashboard, as a systemd service (Linux).
+    /// The relay and dashboard, as a systemd service (Linux). Without
+    /// --public-url it asks for what it needs.
     Relay {
         /// Where people and machines reach it, e.g. https://relay.example.com.
         #[arg(long)]
-        public_url: String,
+        public_url: Option<String>,
         /// The port to listen on, when it isn't the public URL's (behind a
         /// proxy or port forward).
         #[arg(long)]
         port: Option<u16>,
-        #[arg(long, value_enum, default_value_t = TlsChoice::SelfSigned)]
-        tls: TlsChoice,
+        /// Unless told, the certificate that's there if it's for this
+        /// address, or else a self-signed one.
+        #[arg(long, value_enum)]
+        tls: Option<TlsChoice>,
         /// For --tls certbot: Let's Encrypt's contact address.
         #[arg(long)]
         email: Option<String>,
@@ -207,6 +212,8 @@ enum TlsChoice {
     SelfSigned,
     Certbot,
     Existing,
+    /// The one an earlier install left.
+    Keep,
 }
 
 #[derive(Args, Clone, Default)]
@@ -319,15 +326,36 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
             updates,
             source,
         } => {
+            let mail = smtp_url.zip(mail_from).map(|(url, from)| relay::Mail::Server { url, from });
+            let policy = updates.map(|policy| policy.as_str().to_owned());
+            let Some(public_url) = public_url else {
+                let given = wizard::Given {
+                    port,
+                    tls: tls.map(|tls| match tls {
+                        TlsChoice::SelfSigned => wizard::Certificate::SelfSigned,
+                        TlsChoice::Certbot => wizard::Certificate::LetsEncrypt,
+                        TlsChoice::Existing => wizard::Certificate::Own,
+                        TlsChoice::Keep => wizard::Certificate::Keep,
+                    }),
+                    email,
+                    cert,
+                    key,
+                    mail,
+                    policy,
+                };
+                return wizard::run(given, origins, source.overrides(), report);
+            };
             let tls = match tls {
-                TlsChoice::SelfSigned => relay::Tls::SelfSigned,
-                TlsChoice::Certbot => relay::Tls::Certbot {
+                None => relay::default_tls(&public_url),
+                Some(TlsChoice::SelfSigned) => relay::Tls::SelfSigned,
+                Some(TlsChoice::Certbot) => relay::Tls::Certbot {
                     email: email.ok_or("--tls certbot needs --email for Let's Encrypt")?,
                 },
-                TlsChoice::Existing => relay::Tls::Existing {
+                Some(TlsChoice::Existing) => relay::Tls::Existing {
                     cert: cert.ok_or("--tls existing needs --cert")?,
                     key: key.ok_or("--tls existing needs --key")?,
                 },
+                Some(TlsChoice::Keep) => relay::Tls::Keep,
             };
             relay::install(
                 relay::InstallOptions {
@@ -335,9 +363,8 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     listen_port: port,
                     tls,
                     origins,
-                    smtp_url,
-                    mail_from,
-                    policy: updates.map(|policy| policy.as_str().to_owned()),
+                    mail: mail.unwrap_or(relay::Mail::Keep),
+                    policy,
                     overrides: source.overrides(),
                 },
                 report,
