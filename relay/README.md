@@ -84,7 +84,8 @@ default 90, `0` for forever; pruned hourly), `HAWK_BACKUP_DIR`,
 `HAWK_BACKUP_INTERVAL` and `HAWK_BACKUP_KEEP` (scheduled backups, below),
 `HAWK_METRICS_TOKEN` and `HAWK_METRICS_ADDR` (metrics, below), and
 `HAWK_SERVER_ROOT` (the directory the default paths are relative to;
-defaults to this directory). `RUST_LOG` controls log verbosity.
+defaults to this directory). `RUST_LOG` controls log verbosity and
+`HAWK_LOG_FORMAT=json` makes each line a JSON object.
 `/healthz` answers 204 while the relay and its database are up,
 `/readyz` 200 (`{"status":"ok"}`) while it's also not stopping, and
 `/api/version` gives the protocol version (not the release) to dashboards

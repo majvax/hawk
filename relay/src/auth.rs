@@ -24,6 +24,7 @@ use crate::api::session_origin;
 use crate::audit::Client;
 use crate::db::{self, AccountFlags, User};
 use crate::error::ApiError;
+use crate::logs;
 
 pub const SESSION_COOKIE: &str = "hawk_session";
 pub const SESSION_TTL: time::Duration = time::Duration::days(30);
@@ -236,6 +237,7 @@ async fn load_session(parts: &Parts, state: &AppState) -> Result<CurrentUser, Ap
     let hash = token_hash(&token);
     let now = now();
     let session = state.db.call(move |conn| db::find_session(conn, &hash, now)).await?.ok_or(ApiError::Unauthorized)?;
+    logs::note_user(session.user.id);
     // From where the account doesn't allow, it's as good as signed out;
     // signing in says why.
     let address = Address::of(&parts.extensions);

@@ -33,6 +33,14 @@ Each release's section becomes its release notes (see
   changing your password or your second factors forgets them all. The admin
   can shorten the time, or turn it off, in the Admin tab. Not offered in the
   desktop app.
+- **JSON logs for the relay.** `HAWK_LOG_FORMAT=json` writes one JSON object
+  per line. In either format, a line about a request now carries its id,
+  route and client address, and the account; the id is also in the answer's
+  `x-request-id` header. Tokens and codes stay out, even with
+  `RUST_LOG=trace`, which used to log the WebSocket traffic.
+- **nginx and Caddy examples** in Running the relay → Behind a reverse proxy.
+- Behind a proxy that does the TLS, the session cookie is now marked
+  `Secure`, going by an `https` `PUBLIC_URL`.
 - **Choose which screen you see.** On a machine with several, the menu above
   the picture draws them to scale: click one, or **All displays** for the
   whole desktop, and the picture switches, for everyone watching, without
