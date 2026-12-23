@@ -210,6 +210,10 @@ public:
     // there is, and from a viewer with control (or the owner).
     [[nodiscard]] std::optional<QualityPreset> quality(std::uint64_t viewer, std::string_view sealed);
 
+    // Opens a sealed choice of display; returns its id if it's genuine, new,
+    // could be one, and from a viewer with control (or the owner).
+    [[nodiscard]] std::optional<std::string> display(std::uint64_t viewer, std::string_view sealed);
+
     // Opens a sealed Ctrl+Alt+Del: true if it's genuine, new, and from a
     // viewer with control (or the owner).
     [[nodiscard]] bool sas(std::uint64_t viewer, std::string_view sealed);
