@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
-import type { InputEvent } from "./protocol.js";
+import type { InputEvent } from "../protocol.js";
 
 // The hook's keyboard handling, run without a DOM: React's hooks are
 // stood in for (the effect runs at once, its cleanup on demand) and the

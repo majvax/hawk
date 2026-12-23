@@ -1,4 +1,4 @@
-import { WHEEL_DELTA } from "./protocol.js";
+import { WHEEL_DELTA } from "../protocol.js";
 
 // Touch gestures on the live view, worked out from pointer positions and
 // times alone: no DOM, no timers of its own, so every case can be run in a

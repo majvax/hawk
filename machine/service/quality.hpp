@@ -9,7 +9,7 @@
 // The stream's quality presets: what a viewer picks from the live view's
 // Quality menu, and the machine's default ([[stream]] quality). Mirrors
 // Preset in relay/src/quality.rs and QUALITY_PRESETS in
-// dashboard/src/quality.ts.
+// dashboard/src/stream/quality.ts.
 namespace hawk::service {
 
 enum class QualityPreset : std::uint8_t { automatic, low, balanced, high, max };

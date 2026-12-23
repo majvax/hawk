@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
-import type { InputEvent } from "./protocol.js";
+import type { InputEvent } from "../protocol.js";
 import { PADDING } from "./touchKeyboard.js";
 
 // The on-screen keyboard's text box, run without a DOM, as in

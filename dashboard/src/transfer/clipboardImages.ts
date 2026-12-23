@@ -7,7 +7,7 @@
 // ours wait behind no more than that window, so a large copy never holds up
 // input or video.
 
-import { MAX_CLIPBOARD_IMAGE_BYTES, MAX_CLIPBOARD_IMAGE_PIXELS, MAX_CLIPBOARD_IMAGE_SIDE } from "./protocol.js";
+import { MAX_CLIPBOARD_IMAGE_BYTES, MAX_CLIPBOARD_IMAGE_PIXELS, MAX_CLIPBOARD_IMAGE_SIDE } from "../protocol.js";
 
 export const IMAGE_OP = {
   hello: 1,

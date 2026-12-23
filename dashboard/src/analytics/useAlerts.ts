@@ -22,7 +22,7 @@ import {
   saveNotify,
   saveThresholds,
 } from "./alerts.js";
-import type { Dashboard } from "./useDashboard.js";
+import type { Dashboard } from "../useDashboard.js";
 
 export interface AlertToast {
   id: number;

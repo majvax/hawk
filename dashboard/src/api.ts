@@ -5,7 +5,7 @@
 
 import { type ActivityFilter, type ActivityPage, activityQuery } from "./activity.js";
 import { apiUrl, relayPageUrl, sessionToken, setSessionToken } from "./relay.js";
-import type { CreationOptionsJson, RequestOptionsJson } from "./webauthn.js";
+import type { CreationOptionsJson, RequestOptionsJson } from "./security/webauthn.js";
 
 export interface User {
   id: number;

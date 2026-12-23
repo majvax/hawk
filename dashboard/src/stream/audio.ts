@@ -11,7 +11,7 @@
 // mode (audibleStreamUs).
 
 import { MseAudio, mseSoundSupported } from "./mseAudio.js";
-import type { ParsedVideoFrame } from "./protocol.js";
+import type { ParsedVideoFrame } from "../protocol.js";
 import { BUFFERING, CLOCK_IDLE_S, type SoundMode } from "./soundMode.js";
 
 export interface SoundState {

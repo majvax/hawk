@@ -29,7 +29,7 @@ So it stays xterm.js for now. Look again when a stable release has the crash
 fixed, and at the
 [WebGL renderer](https://github.com/coder/ghostty-web/issues/155) proposed
 for it, which would go at the redraw cost. Check again then: Shift+Enter
-(`dashboard/src/shiftEnter.ts`), accents and input methods, replaying a
+(`dashboard/src/shell/shiftEnter.ts`), accents and input methods, replaying a
 shell's past, and the size of the download (0.4.0 is about 1.1 MB before
 compression).
 

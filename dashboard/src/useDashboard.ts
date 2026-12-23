@@ -11,7 +11,7 @@ import {
   ViewSession,
   checkEnrollment,
   trustMachine,
-} from "./e2e.js";
+} from "./security/e2e.js";
 import {
   FileManager,
   type FileSender,
@@ -19,20 +19,20 @@ import {
   type RemoteFile,
   type Sink,
   type Transfer,
-} from "./fileTransfers.js";
-import type { ShellChoice, ShellChoices } from "./shellChoices.js";
-import { type OutputSink, type ShellInfo, ShellManager, type ShellSender } from "./shellSessions.js";
+} from "./transfer/fileTransfers.js";
+import type { ShellChoice, ShellChoices } from "./shell/shellChoices.js";
+import { type OutputSink, type ShellInfo, ShellManager, type ShellSender } from "./shell/shellSessions.js";
 import { type ConfigState, type SettingValue, parseConfig } from "./machineConfig.js";
-import { ClipboardImageManager, type ImageSender, type PasteResult } from "./clipboardImages.js";
-import { EMPTY_METRICS, MetricsManager, type MetricsRange, type MetricsSender, type MetricsState } from "./metrics.js";
-import { SparkStore, sparkPoint } from "./sparkline.js";
-import type { Identity } from "./keys.js";
-import { MseDecoder, mseSupported } from "./mseDecoder.js";
-import { AudioPlayer, type SoundState, soundSupported } from "./audio.js";
-import type { SoundMode } from "./soundMode.js";
-import { type Displays, parseDisplays } from "./displays.js";
-import { type QualityPreset, type StreamQuality, parseQuality } from "./quality.js";
-import { DecodeClock, PingTracker, type Quality, type StreamStats, qualityDelta, summarize } from "./streamStats.js";
+import { ClipboardImageManager, type ImageSender, type PasteResult } from "./transfer/clipboardImages.js";
+import { EMPTY_METRICS, MetricsManager, type MetricsRange, type MetricsSender, type MetricsState } from "./analytics/metrics.js";
+import { SparkStore, sparkPoint } from "./analytics/sparkline.js";
+import type { Identity } from "./security/keys.js";
+import { MseDecoder, mseSupported } from "./stream/mseDecoder.js";
+import { AudioPlayer, type SoundState, soundSupported } from "./stream/audio.js";
+import type { SoundMode } from "./stream/soundMode.js";
+import { type Displays, parseDisplays } from "./stream/displays.js";
+import { type QualityPreset, type StreamQuality, parseQuality } from "./stream/quality.js";
+import { DecodeClock, PingTracker, type Quality, type StreamStats, qualityDelta, summarize } from "./stream/streamStats.js";
 import type {
   ClipboardAccess,
   DashboardCommand,
