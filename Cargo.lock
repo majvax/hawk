@@ -1947,7 +1947,7 @@ dependencies = [
 
 [[package]]
 name = "hawk-app"
-version = "1.0.0-rc.9"
+version = "1.0.0-rc.10"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -1962,7 +1962,7 @@ dependencies = [
 
 [[package]]
 name = "hawk-client"
-version = "1.0.0-rc.9"
+version = "1.0.0-rc.10"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -1985,7 +1985,7 @@ dependencies = [
 
 [[package]]
 name = "hawk-relay"
-version = "1.0.0-rc.9"
+version = "1.0.0-rc.10"
 dependencies = [
  "argon2",
  "axum",
@@ -2015,7 +2015,7 @@ dependencies = [
 
 [[package]]
 name = "hawk-setup"
-version = "1.0.0-rc.9"
+version = "1.0.0-rc.10"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -2042,7 +2042,7 @@ dependencies = [
 
 [[package]]
 name = "hawk-update"
-version = "1.0.0-rc.9"
+version = "1.0.0-rc.10"
 dependencies = [
  "minisign",
  "minisign-verify",
