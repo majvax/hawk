@@ -3,7 +3,7 @@
 `audit_events` records who did what, on which machine, from which address
 (see [Client addresses](004-security.md#client-addresses)) and browser. Account
 events (sign-ins and failures, wrong codes, step-up, password and factor
-changes, invites, accounts disabled, the MFA policy, addresses the lists refused), machine events
+changes, invites, accounts disabled, the MFA policy, addresses the lists refused, an account's networks changed), machine events
 (enrolled, renamed, removed, shared, unshared) and view events (started
 when the machine accepts, ended with its length and sealed shell/file
 bytes each way, refused, elevated mid-view; the first shell, file and

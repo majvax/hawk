@@ -29,6 +29,7 @@ export interface AdminUserRow {
   createdAt: number; // unix seconds
   mfa: boolean;
   emailVerified: boolean;
+  networks: boolean; // limits where it can be used from
 }
 
 export interface InviteInfo {
@@ -206,6 +207,18 @@ export const addPasskey = (credential: unknown, label: string) =>
 export const removeFactor = (id: number) => request<void>("DELETE", `/api/account/mfa/${id}`);
 export const regenerateRecoveryCodes = () =>
   request<{ recoveryCodes: string[] }>("POST", "/api/account/mfa/recovery-codes");
+
+// Where the account may be used from, and where this request came from
+// (null when the relay couldn't tell).
+export interface AccountNetworks {
+  allow: string[];
+  deny: string[];
+  address: string | null;
+}
+
+export const getNetworks = () => request<AccountNetworks>("GET", "/api/account/networks");
+export const setNetworks = (allow: string[], deny: string[]) =>
+  request<AccountNetworks>("PUT", "/api/account/networks", { allow, deny });
 export const revokeSession = (id: number) => request<void>("DELETE", `/api/sessions/${id}`);
 export const revokeOtherSessions = () => request<void>("POST", "/api/sessions/revoke-others");
 
@@ -248,6 +261,7 @@ export const listInvites = () => request<PendingInvite[]>("GET", "/api/admin/inv
 export const createInvite = () => request<CreatedInvite>("POST", "/api/admin/invites");
 export const deleteInvite = (id: number) => request<void>("DELETE", `/api/admin/invites/${id}`);
 export const resetUserMfa = (id: number) => request<void>("POST", `/api/admin/users/${id}/reset-mfa`);
+export const clearUserNetworks = (id: number) => request<void>("DELETE", `/api/admin/users/${id}/networks`);
 export const getPolicy = () => request<{ requireMfa: boolean }>("GET", "/api/admin/policy");
 export const setPolicy = (requireMfa: boolean) =>
   request<{ requireMfa: boolean }>("PUT", "/api/admin/policy", { requireMfa });
