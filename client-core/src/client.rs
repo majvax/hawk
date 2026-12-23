@@ -1,0 +1,444 @@
+//! The connection, kept up: it reconnects when the link drops and picks the
+//! open view up again, so an app only has to show what it's told.
+
+use std::collections::HashMap;
+use std::pin::pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep, timeout};
+
+use crate::account::Identity;
+use crate::api::{Api, Compatibility};
+use crate::crypto::random;
+use crate::protocol::{Command, Event, Machine};
+use crate::session::{Frame, SessionError};
+use crate::socket::{self, Incoming, Receiver, Sender, SocketError};
+use crate::trust;
+use crate::view::{Update, View};
+
+/// Reconnecting waits 1 s, then 2, 4 and so on up to this, give or take a
+/// quarter so that a restarted relay doesn't get everyone at once.
+const LONGEST_WAIT: Duration = Duration::from_secs(30);
+
+/// News the app hasn't taken yet. With this much waiting the socket isn't
+/// read either, and the relay slows the stream down.
+const NEWS_WAITING: usize = 64;
+
+pub struct Settings {
+    /// The key first seen for each owner, by email ([`News::OwnerSeen`]).
+    pub owners: HashMap<String, Vec<u8>>,
+    /// How often to check that a quiet link still works. One that died
+    /// without a word is noticed within twice this.
+    pub heartbeat: Duration,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { owners: HashMap::new(), heartbeat: Duration::from_secs(15) }
+    }
+}
+
+/// What an app is told, in order.
+#[derive(Debug)]
+pub enum News {
+    Connecting,
+    /// The machines follow.
+    Connected,
+    /// The link dropped or couldn't be made. An open view comes back with
+    /// it: until then its last picture is old, and what's asked of it lost.
+    Reconnecting { wait: Duration, reason: String },
+    /// All of this user's machines, by name, each time one changes.
+    Machines(Vec<Machine>),
+    /// Store this key under the owner's email, for [`Settings::owners`].
+    OwnerSeen { email: String, key: Vec<u8> },
+    /// Something about the open view. After [`Update::Ended`] it starts again
+    /// once the machine is back.
+    View(Update),
+    Frame(Frame),
+    /// The open view was turned down, by the machine or for a key that can't
+    /// be trusted. It's tried again when the machine's sharing or keys
+    /// change, or on [`Client::watch`].
+    Refused(String),
+    /// The machine being viewed isn't this user's any more.
+    Removed,
+    /// The session is over: sign in again. Nothing follows.
+    SignedOut,
+    /// The relay speaks another version, perhaps since it was updated.
+    /// Nothing follows.
+    Incompatible(Compatibility),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ActError {
+    /// Input isn't kept for later: by then it would land on something else.
+    #[error("not connected to a machine right now")]
+    NotWatching,
+    #[error(transparent)]
+    Session(#[from] SessionError),
+}
+
+type Act = Box<dyn FnOnce(&mut View) -> Result<Command, SessionError> + Send>;
+
+enum Ask {
+    Watch(Option<String>),
+    Act(Act, oneshot::Sender<Result<(), ActError>>),
+    RetryNow,
+}
+
+/// Dropping every clone closes the connection.
+#[derive(Clone)]
+pub struct Client(mpsc::UnboundedSender<Ask>);
+
+impl Client {
+    /// Connects in the background, from within a Tokio runtime. Keep taking
+    /// the news: the connection waits for it.
+    pub fn start(api: Arc<Api>, identity: Identity, settings: Settings) -> (Self, mpsc::Receiver<News>) {
+        let (asks, asked) = mpsc::unbounded_channel();
+        let (news, told) = mpsc::channel(NEWS_WAITING);
+        let connection = Connection {
+            api,
+            identity,
+            settings,
+            asked,
+            news,
+            machines: Vec::new(),
+            wanted: None,
+            view: None,
+            refused: None,
+            attempt: 0,
+        };
+        tokio::spawn(connection.run());
+        (Self(asks), told)
+    }
+
+    /// Views this machine instead of any other, now or once it's online.
+    /// Again on the same one, it's another try after [`News::Refused`].
+    pub fn watch(&self, machine: &str) {
+        self.ask(Ask::Watch(Some(machine.to_owned())));
+    }
+
+    pub fn stop(&self) {
+        self.ask(Ask::Watch(None));
+    }
+
+    /// Asks something of the open view, as in
+    /// `client.act(|view| view.paste("hello"))`. It's sent whether or not the
+    /// answer is waited for: whether it could be, not whether it arrived.
+    pub fn act(
+        &self,
+        act: impl FnOnce(&mut View) -> Result<Command, SessionError> + Send + 'static,
+    ) -> impl Future<Output = Result<(), ActError>> + Send + 'static {
+        let (done, answer) = oneshot::channel();
+        self.ask(Ask::Act(Box::new(act), done));
+        async { answer.await.unwrap_or(Err(ActError::NotWatching)) }
+    }
+
+    /// Skips the rest of the wait, say because the network is back.
+    pub fn retry_now(&self) {
+        self.ask(Ask::RetryNow);
+    }
+
+    fn ask(&self, ask: Ask) {
+        // After the end there's nobody to ask, and the news said why.
+        let _ = self.0.send(ask);
+    }
+}
+
+/// Why the connection is over for good.
+enum End {
+    /// The app let go of it.
+    Gone,
+    SignedOut,
+    Incompatible(Compatibility),
+}
+
+struct Connection {
+    api: Arc<Api>,
+    identity: Identity,
+    settings: Settings,
+    asked: mpsc::UnboundedReceiver<Ask>,
+    news: mpsc::Sender<News>,
+    machines: Vec<Machine>,
+    /// The machine to view, whether or not that's possible right now.
+    wanted: Option<String>,
+    view: Option<View>,
+    /// What the wanted machine looked like when its view was turned down.
+    refused: Option<Admission>,
+    attempt: u32,
+}
+
+/// What a machine's answer depends on. A refusal updates the machine too, so
+/// trying again on any change would go round in circles.
+type Admission = (Option<String>, Option<String>, Option<String>, crate::protocol::Role, bool, Option<i64>);
+
+fn admission(machine: &Machine) -> Admission {
+    (
+        machine.public_key.clone(),
+        machine.owner_public_key.clone(),
+        machine.endorsement.clone(),
+        machine.role,
+        machine.granted,
+        machine.access_expires_at,
+    )
+}
+
+fn wait_before(attempt: u32) -> Duration {
+    let wait = Duration::from_secs(1 << attempt.min(5)).min(LONGEST_WAIT);
+    wait.mul_f64(0.75 + f64::from(random::<1>()[0]) / 255.0 / 2.0)
+}
+
+impl Connection {
+    async fn run(mut self) {
+        let last = match self.keep_up().await {
+            End::Gone => return,
+            End::SignedOut => News::SignedOut,
+            End::Incompatible(how) => News::Incompatible(how),
+        };
+        let _ = self.tell(last).await;
+    }
+
+    async fn keep_up(&mut self) -> End {
+        loop {
+            let reason = match self.once().await {
+                Ok(reason) => reason,
+                Err(end) => return end,
+            };
+            self.view = None;
+            let wait = wait_before(self.attempt);
+            self.attempt += 1;
+            if let Err(end) = self.tell(News::Reconnecting { wait, reason }).await {
+                return end;
+            }
+            if let Err(end) = self.meanwhile(sleep(wait), true).await {
+                return end;
+            }
+        }
+    }
+
+    /// One connection, from start to finish; gives back why it was lost.
+    async fn once(&mut self) -> Result<String, End> {
+        self.tell(News::Connecting).await?;
+        let api = Arc::clone(&self.api);
+        let connecting = async move {
+            // The relay may have been updated since the last time.
+            match api.compatibility().await {
+                Ok(Compatibility::Same) => {}
+                Ok(other) => return Ok(Err(End::Incompatible(other))),
+                Err(error) => return Err(error.to_string()),
+            }
+            match socket::connect(&api).await {
+                Ok(socket) => Ok(Ok(socket)),
+                Err(SocketError::SignedOut) => Ok(Err(End::SignedOut)),
+                Err(error) => Err(error.to_string()),
+            }
+        };
+        match self.meanwhile(connecting, false).await? {
+            Some(Ok(socket)) => {
+                let (sender, receiver) = socket?;
+                self.tell(News::Connected).await?;
+                self.serve(sender, receiver).await
+            }
+            Some(Err(reason)) => Ok(reason),
+            None => unreachable!("only a wait is cut short"),
+        }
+    }
+
+    /// Runs `future` without a connection to use. None if it was cut short.
+    async fn meanwhile<T>(&mut self, future: impl Future<Output = T>, can_skip: bool) -> Result<Option<T>, End> {
+        let mut future = pin!(future);
+        loop {
+            tokio::select! {
+                done = &mut future => return Ok(Some(done)),
+                ask = self.asked.recv() => match ask.ok_or(End::Gone)? {
+                    Ask::Watch(machine) => {
+                        self.wanted = machine;
+                        self.refused = None;
+                    }
+                    Ask::Act(_, done) => drop(done.send(Err(ActError::NotWatching))),
+                    Ask::RetryNow if can_skip => return Ok(None),
+                    Ask::RetryNow => {}
+                },
+            }
+        }
+    }
+
+    async fn serve(&mut self, mut sender: Sender, mut receiver: Receiver) -> Result<String, End> {
+        let heartbeat = self.settings.heartbeat;
+        let mut beat = interval_at(Instant::now() + heartbeat, heartbeat);
+        beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut pinged = None;
+        loop {
+            let (mut commands, mut ping) = (Vec::new(), false);
+            tokio::select! {
+                // The heartbeat last: an answer that's already here counts,
+                // however long the app kept this waiting.
+                biased;
+                ask = self.asked.recv() => match ask {
+                    Some(ask) => commands = self.on_ask(ask).await?,
+                    None => {
+                        let _ = timeout(heartbeat, sender.close()).await;
+                        return Err(End::Gone);
+                    }
+                },
+                incoming = receiver.next() => match incoming {
+                    Ok(Incoming::Frame(frame)) => {
+                        if let Some(view) = &mut self.view {
+                            view.on_frame(frame);
+                        }
+                        self.tell_frames().await?;
+                    }
+                    Ok(Incoming::Event(event)) => commands = self.on_event(*event).await?,
+                    Err(error) => return Ok(error.to_string()),
+                },
+                _ = beat.tick() => {
+                    if pinged.is_some_and(|at| receiver.last_heard() < at) {
+                        return Ok("the relay stopped answering".to_owned());
+                    }
+                    pinged = Some(Instant::now());
+                    ping = true;
+                }
+            }
+            let sending = async {
+                if ping {
+                    sender.ping().await?;
+                }
+                for command in &commands {
+                    sender.send(command).await?;
+                }
+                Ok::<_, SocketError>(())
+            };
+            // On a dead link this would wait forever once its buffer is full.
+            match timeout(heartbeat, sending).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => return Ok(error.to_string()),
+                Err(_) => return Ok(SocketError::TimedOut.to_string()),
+            }
+        }
+    }
+
+    async fn on_ask(&mut self, ask: Ask) -> Result<Vec<Command>, End> {
+        match ask {
+            Ask::Watch(machine) => {
+                if machine.is_some() && self.view.as_ref().map(View::machine_id) == machine.as_deref() {
+                    return Ok(Vec::new());
+                }
+                let mut commands: Vec<Command> = self.view.take().map(View::stop).into_iter().collect();
+                self.wanted = machine;
+                self.refused = None;
+                commands.extend(self.resume().await?);
+                Ok(commands)
+            }
+            Ask::Act(act, done) => {
+                let made = match &mut self.view {
+                    Some(view) => act(view).map_err(ActError::from),
+                    None => Err(ActError::NotWatching),
+                };
+                let (command, answer) = match made {
+                    Ok(command) => (Some(command), Ok(())),
+                    Err(error) => (None, Err(error)),
+                };
+                let _ = done.send(answer);
+                Ok(command.into_iter().collect())
+            }
+            Ask::RetryNow => Ok(Vec::new()),
+        }
+    }
+
+    async fn on_event(&mut self, event: Event) -> Result<Vec<Command>, End> {
+        match event {
+            Event::Snapshot { machines } => {
+                self.attempt = 0; // the relay let us in
+                self.machines = machines;
+            }
+            Event::MachineUpdated { machine } => {
+                self.machines.retain(|known| known.id != machine.id);
+                self.machines.push(*machine);
+            }
+            Event::MachineRemoved { id } => self.machines.retain(|known| known.id != id),
+            event => return self.on_view_event(&event).await,
+        }
+        self.machines.sort_by_cached_key(|machine| (machine.name.to_lowercase(), machine.id.clone()));
+        self.tell(News::Machines(self.machines.clone())).await?;
+        Ok(self.resume().await?.into_iter().collect())
+    }
+
+    async fn on_view_event(&mut self, event: &Event) -> Result<Vec<Command>, End> {
+        let Some(view) = &mut self.view else { return Ok(Vec::new()) };
+        match view.on_event(event) {
+            Ok(None) => {}
+            Ok(Some(Update::Rejected(reason))) => {
+                self.view = None;
+                self.refuse(reason).await?;
+            }
+            Ok(Some(update)) => {
+                let accepted = matches!(update, Update::Accepted { .. });
+                if update == Update::Ended {
+                    self.view = None;
+                }
+                self.tell(News::View(update)).await?;
+                if accepted {
+                    self.tell_frames().await?; // those that came before the answer
+                }
+            }
+            // Its answer doesn't hold up.
+            Err(error) => {
+                let stop = self.view.take().map(View::stop);
+                self.refuse(error.to_string()).await?;
+                return Ok(stop.into_iter().collect());
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    /// Starts the wanted view if it isn't up and could be.
+    async fn resume(&mut self) -> Result<Option<Command>, End> {
+        let Some(wanted) = &self.wanted else { return Ok(None) };
+        let Some(machine) = self.machines.iter().find(|machine| machine.id == *wanted) else {
+            self.wanted = None;
+            self.view = None;
+            self.refused = None;
+            self.tell(News::Removed).await?;
+            return Ok(None);
+        };
+        if self.view.is_some() || !machine.online || self.refused.as_ref() == Some(&admission(machine)) {
+            return Ok(None);
+        }
+        let email = machine.owner_email.clone();
+        let mut trusted = match trust::check(&self.identity, machine, self.settings.owners.get(&email).map(Vec::as_slice)) {
+            Ok(trusted) => trusted,
+            Err(error) => {
+                self.refuse(error.to_string()).await?;
+                return Ok(None);
+            }
+        };
+        if let Some(key) = trusted.first_seen_owner.take() {
+            self.settings.owners.insert(email.clone(), key.clone());
+            self.tell(News::OwnerSeen { email, key }).await?;
+        }
+        self.refused = None;
+        let (view, join) = View::start(&self.identity, trusted);
+        self.view = Some(view);
+        Ok(Some(join))
+    }
+
+    async fn refuse(&mut self, reason: String) -> Result<(), End> {
+        self.refused = self.machines.iter().find(|machine| Some(&machine.id) == self.wanted.as_ref()).map(admission);
+        self.tell(News::Refused(reason)).await
+    }
+
+    async fn tell_frames(&mut self) -> Result<(), End> {
+        while let Some(frame) = self.view.as_mut().and_then(View::next_frame) {
+            self.tell(News::Frame(frame)).await?;
+        }
+        Ok(())
+    }
+
+    async fn tell(&self, news: News) -> Result<(), End> {
+        self.news.send(news).await.map_err(|_| End::Gone)
+    }
+}
+
+#[cfg(test)]
+mod tests;
