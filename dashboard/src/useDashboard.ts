@@ -214,6 +214,8 @@ export interface ShellActions {
   open: (cols: number, rows: number, choice: ShellChoice | null) => string | null;
   // Asks the machine what could be opened.
   requestChoices: () => void;
+  // Continues one here that's open in another tab or on another device.
+  takeOver: (id: string) => void;
   input: (id: string, text: string) => void;
   resize: (id: string, cols: number, rows: number) => void;
   close: (id: string) => void;
@@ -555,8 +557,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
     sessionRef.current = null;
     setClipboard(NO_CLIPBOARD);
     imageManagerRef.current?.attach(null);
-    // Transfers wait for the view to come back rather than fail; shells
-    // end, since the machine closes them.
+    // Transfers and shells wait for the view to come back rather than fail.
     fileManagerRef.current?.attach(null);
     shellManagerRef.current?.attach(null);
   }).current;
@@ -912,7 +913,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
       fileManagerRef.current = deviceId === null ? null : new FileManager(publishFiles);
       filesEnabledRef.current = false;
       publishFiles();
-      shellManagerRef.current?.closeAll();
+      shellManagerRef.current?.leave();
       shellManagerRef.current = deviceId === null ? null : new ShellManager(publishShells);
       shellsEnabledRef.current = false;
       publishShells();
@@ -1582,6 +1583,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   const shellActions = useRef<ShellActions>({
     open: (cols, rows, choice) => shellManagerRef.current?.open(cols, rows, choice) ?? null,
     requestChoices: () => shellManagerRef.current?.requestChoices(),
+    takeOver: (id) => shellManagerRef.current?.takeOver(id),
     input: (id, text) => shellManagerRef.current?.input(id, text),
     resize: (id, cols, rows) => shellManagerRef.current?.resize(id, cols, rows),
     close: (id) => shellManagerRef.current?.close(id),

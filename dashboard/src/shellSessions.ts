@@ -1,10 +1,12 @@
 // Shells on the machine, the dashboard's side (machine/service/shell.hpp has
 // the machine's, and the message table). Output is acknowledged once the
 // terminal has written it, which is what keeps the machine sending: it holds
-// back past 256 KB unacknowledged. A shell doesn't outlive its view: the
-// machine closes it when the viewer leaves, so a dropped connection ends it.
+// back past 256 KB unacknowledged. A shell outlives its view: the machine
+// keeps it running for a while, and it's attached to again when the view is
+// back, or from another device. On a machine too old for that, it ends with
+// the view.
 
-import { choiceName, parseChoices, type ShellChoice, type ShellChoices } from "./shellChoices.js";
+import { choiceName, parseChoices, shellName, type ShellChoice, type ShellChoices } from "./shellChoices.js";
 
 export const SHELL_OP = {
   open: 1,
@@ -13,17 +15,22 @@ export const SHELL_OP = {
   ack: 4,
   close: 5,
   list: 6,
+  attach: 7,
   opened: 17,
   output: 18,
   exited: 19,
   error: 20,
   choices: 21,
+  attached: 22,
+  detached: 23,
 } as const;
 
 // The most bytes of input in one message; a large paste goes in several.
 const INPUT_CHUNK = 16 * 1024;
 
-export type ShellState = "opening" | "open" | "exited" | "failed";
+// away: running on the machine without us. elsewhere: open in another tab or
+// on another device.
+export type ShellState = "opening" | "open" | "away" | "elsewhere" | "exited" | "failed";
 
 export interface ShellInfo {
   id: string;
@@ -34,9 +41,15 @@ export interface ShellInfo {
   message: string | null; // why it failed, or ended
 }
 
-// Where a shell's output goes: the terminal showing it. `written` is called
-// once the terminal has taken the bytes.
-export type OutputSink = (data: Uint8Array, written: () => void) => void;
+// Where a shell's output goes: the terminal showing it.
+export interface OutputSink {
+  // `written` is called once the terminal has taken the bytes.
+  write: (data: Uint8Array, written: () => void) => void;
+  // What follows is the shell's past, drawn for a terminal of this size: it
+  // starts empty, and keeps the size until `restored`.
+  restore: (cols: number, rows: number) => void;
+  restored: () => void;
+}
 
 export type ShellSender = (op: number, header: object, data?: Uint8Array) => boolean;
 
@@ -45,6 +58,9 @@ interface Shell extends ShellInfo {
   expected: number; // the offset of the next output chunk
   pending: Uint8Array[]; // output that arrived before a terminal was attached
   sink: OutputSink | null;
+  // Its past is being written: how many bytes that is, and for what size.
+  restoring: { length: number; cols: number; rows: number } | null;
+  lost: boolean; // shown as ended only because the view did
 }
 
 interface ReplyHeader {
@@ -52,6 +68,9 @@ interface ReplyHeader {
   offset?: number;
   code?: number;
   message?: string;
+  cols?: number;
+  rows?: number;
+  length?: number;
 }
 
 export class ShellManager {
@@ -59,19 +78,24 @@ export class ShellManager {
   private sender: ShellSender | null = null;
   private opened = 0;
   private choices: ShellChoices | null = null;
+  private keeps = false; // the machine keeps shells running, it said
 
   constructor(private readonly onChange: () => void) {}
 
-  // A sender while the view is secured, null once it isn't. Without a view
-  // the machine has closed every shell, so they're shown as ended.
+  // A sender while the view is secured, null once it isn't. The shells wait
+  // for the next one, if the machine keeps them; it's asked for its list
+  // then (requestChoices), and they're attached to again.
   attach(sender: ShellSender | null): void {
     this.sender = sender;
     if (sender === null) {
       this.choices = null;
       for (const shell of this.shells.values()) {
-        if (shell.state === "opening" || shell.state === "open") {
-          shell.state = "exited";
-          shell.message = "the connection to the machine dropped";
+        // Away too: it may drop again before the machine answered.
+        if (shell.state === "opening" || shell.state === "open" || shell.state === "away") {
+          shell.lost = true;
+          shell.restoring = null;
+          shell.state = this.keeps ? "away" : "exited";
+          shell.message = this.keeps ? null : "the connection to the machine dropped";
         }
       }
     }
@@ -110,27 +134,70 @@ export class ShellManager {
   open(cols: number, rows: number, choice: ShellChoice | null = null): string | null {
     if (this.sender === null) return null;
     const id = crypto.randomUUID();
+    const name = choice === null || this.choices === null ? "Shell" : choiceName(choice, this.choices);
+    this.add(id, name, choice?.account === "system", "opening");
+    const picked = choice === null ? {} : { ...choice, bits: choice.bits ?? undefined };
+    if (!this.send(SHELL_OP.open, { id, cols, rows, ...picked, keep: true })) this.shells.delete(id);
+    this.onChange();
+    return this.shells.has(id) ? id : null;
+  }
+
+  private add(id: string, name: string, system: boolean, state: ShellState): Shell {
     this.opened += 1;
-    this.shells.set(id, {
+    const shell: Shell = {
       id,
-      title: `${choice === null || this.choices === null ? "Shell" : choiceName(choice, this.choices)} ${this.opened}`,
-      system: choice?.account === "system",
-      state: "opening",
+      title: `${name} ${this.opened}`,
+      system,
+      state,
       code: null,
       message: null,
       received: 0,
       expected: 0,
       pending: [],
       sink: null,
-    });
-    const picked = choice === null ? {} : { ...choice, bits: choice.bits ?? undefined };
-    if (!this.send(SHELL_OP.open, { id, cols, rows, ...picked })) this.shells.delete(id);
-    this.onChange();
-    return this.shells.has(id) ? id : null;
+      restoring: null,
+      lost: false,
+    };
+    this.shells.set(id, shell);
+    return shell;
+  }
+
+  // Takes a shell that's open elsewhere.
+  takeOver(id: string): void {
+    if (this.shells.get(id)?.state === "elsewhere") this.send(SHELL_OP.attach, { id });
+  }
+
+  // Back to the shells the machine kept: ours, and any this account left
+  // from somewhere else.
+  private rejoin(choices: ShellChoices): void {
+    for (const running of choices.running) {
+      let shell = this.shells.get(running.id);
+      if (shell === undefined) {
+        const state = running.attached ? "elsewhere" : "away";
+        shell = this.add(running.id, shellName(running.name, running.bits), running.account === "system", state);
+        shell.lost = !running.attached;
+      }
+      if (shell.lost) {
+        shell.lost = false;
+        shell.state = "away";
+        shell.message = null;
+        this.send(SHELL_OP.attach, { id: shell.id });
+      }
+    }
+    for (const shell of this.shells.values()) {
+      if (shell.lost && shell.state === "away") {
+        shell.lost = false;
+        shell.state = "exited";
+        shell.message = "The shell ended while you were away.";
+      }
+    }
   }
 
   input(id: string, text: string): void {
-    if (this.shells.get(id)?.state !== "open") return;
+    const shell = this.shells.get(id);
+    // While its past is written, this is the terminal answering questions
+    // that were asked, and answered, back then.
+    if (shell?.state !== "open" || shell.restoring !== null) return;
     const bytes = new TextEncoder().encode(text);
     for (let offset = 0; offset < bytes.length; offset += INPUT_CHUNK) {
       this.send(SHELL_OP.input, { id }, bytes.subarray(offset, offset + INPUT_CHUNK));
@@ -138,15 +205,16 @@ export class ShellManager {
   }
 
   resize(id: string, cols: number, rows: number): void {
-    const state = this.shells.get(id)?.state;
-    if (state === "open" || state === "opening") this.send(SHELL_OP.resize, { id, cols, rows });
+    const shell = this.shells.get(id);
+    if (shell === undefined || shell.restoring !== null) return;
+    if (shell.state === "open" || shell.state === "opening") this.send(SHELL_OP.resize, { id, cols, rows });
   }
 
   // Closes it on the machine (killing what it started) and forgets it.
   close(id: string): void {
     const shell = this.shells.get(id);
     if (shell === undefined) return;
-    if (shell.state === "open" || shell.state === "opening") this.send(SHELL_OP.close, { id });
+    if (shell.state !== "exited" && shell.state !== "failed") this.send(SHELL_OP.close, { id });
     this.shells.delete(id);
     this.onChange();
   }
@@ -158,21 +226,27 @@ export class ShellManager {
     if (shell === undefined) return;
     shell.sink = sink;
     if (sink === null) return;
+    if (shell.restoring !== null) sink.restore(shell.restoring.cols, shell.restoring.rows);
     const pending = shell.pending;
     shell.pending = [];
     for (const data of pending) this.deliver(shell, data);
   }
 
-  // Everything is dropped: the view moved to another machine, or closed.
-  closeAll(): void {
-    for (const id of [...this.shells.keys()]) this.close(id);
+  // The view moved to another machine, or closed. The machine keeps the
+  // shells or not, as it's set to; only `close` ends one for good.
+  leave(): void {
+    this.shells.clear();
     this.sender = null;
   }
 
   handle(op: number, rawHeader: unknown, data: Uint8Array): void {
     if (op === SHELL_OP.choices) {
       try {
-        this.choices = parseChoices(JSON.parse(new TextDecoder().decode(data))) ?? this.choices;
+        const choices = parseChoices(JSON.parse(new TextDecoder().decode(data)));
+        if (choices === null) return;
+        this.choices = choices;
+        this.keeps = choices.keepMinutes > 0;
+        this.rejoin(choices);
       } catch {
         return; // not a list
       }
@@ -184,6 +258,19 @@ export class ShellManager {
     if (shell === undefined) return;
     if (op === SHELL_OP.opened) {
       shell.state = "open";
+    } else if (op === SHELL_OP.attached) {
+      shell.state = "open";
+      shell.lost = false;
+      shell.message = null;
+      shell.received = 0;
+      shell.expected = 0;
+      shell.pending = [];
+      shell.restoring = { length: header.length ?? 0, cols: header.cols ?? 80, rows: header.rows ?? 24 };
+      shell.sink?.restore(shell.restoring.cols, shell.restoring.rows);
+      this.checkRestored(shell);
+    } else if (op === SHELL_OP.detached) {
+      shell.state = "elsewhere";
+      shell.restoring = null;
     } else if (op === SHELL_OP.output) {
       // Anything but the next chunk would garble the screen; it can't
       // happen with an honest relay, which never reorders a queue.
@@ -202,9 +289,16 @@ export class ShellManager {
     this.onChange();
   }
 
+  private checkRestored(shell: Shell): void {
+    if (shell.restoring === null || shell.received < shell.restoring.length) return;
+    shell.restoring = null;
+    shell.sink?.restored();
+  }
+
   private deliver(shell: Shell, data: Uint8Array): void {
-    shell.sink?.(data, () => {
+    shell.sink?.write(data, () => {
       shell.received += data.length;
+      this.checkRestored(shell);
       if (shell.state === "open") this.send(SHELL_OP.ack, { id: shell.id, received: shell.received });
     });
   }

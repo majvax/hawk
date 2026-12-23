@@ -12,9 +12,23 @@ export interface ShellOption {
   bits: number[]; // empty: the machine's own command, whatever that is
 }
 
+// One of this account's shells that's still there: running, or ended with
+// nobody watching.
+export interface RunningShell {
+  id: string;
+  name: string;
+  account: ShellAccount;
+  bits: number | null;
+  attached: boolean; // open in another tab or on another device
+}
+
 export interface ShellChoices {
   user: string | null; // who is signed in on the machine
   shells: ShellOption[];
+  running: RunningShell[];
+  // How long a shell goes on without its viewer. 0: it ends with the view,
+  // as on a machine too old to say.
+  keepMinutes: number;
 }
 
 export interface ShellChoice {
@@ -36,14 +50,23 @@ function parseOption(value: unknown): ShellOption | null {
   return { id, name, accounts: known, bits: bits as number[] };
 }
 
+function parseRunning(value: unknown): RunningShell | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { id, name, account, bits, attached } = value as Record<string, unknown>;
+  if (typeof id !== "string" || typeof name !== "string" || !isAccount(account)) return null;
+  return { id, name, account, bits: typeof bits === "number" ? bits : null, attached: attached === true };
+}
+
 // The machine's list, or null for anything that isn't one.
 export function parseChoices(value: unknown): ShellChoices | null {
   if (typeof value !== "object" || value === null) return null;
-  const { user, shells } = value as Record<string, unknown>;
+  const { user, shells, running, keep_minutes: keep } = value as Record<string, unknown>;
   if (!Array.isArray(shells)) return null;
   return {
     user: typeof user === "string" ? user : null,
     shells: shells.map(parseOption).filter((option) => option !== null),
+    running: Array.isArray(running) ? running.map(parseRunning).filter((shell) => shell !== null) : [],
+    keepMinutes: typeof keep === "number" ? keep : 0,
   };
 }
 
@@ -71,8 +94,17 @@ export function automaticChoice(wanted: ShellChoice | null, choices: ShellChoice
 
 // "Command Prompt (32-bit)"; the usual 64 goes without saying.
 export function choiceName(choice: ShellChoice, choices: ShellChoices): string {
-  const name = choices.shells.find(({ id }) => id === choice.shell)?.name ?? choice.shell;
-  return choice.bits === 32 ? `${name} (32-bit)` : name;
+  return shellName(choices.shells.find(({ id }) => id === choice.shell)?.name ?? choice.shell, choice.bits);
+}
+
+export function shellName(name: string, bits: number | null): string {
+  return bits === 32 ? `${name} (32-bit)` : name;
+}
+
+// "8 hours", "90 minutes".
+export function describeMinutes(minutes: number): string {
+  const [count, unit] = minutes % 60 === 0 ? [minutes / 60, "hour"] : [minutes, "minute"];
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
 const STORAGE_PREFIX = "hawk.shell.";
