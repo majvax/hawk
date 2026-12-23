@@ -3,7 +3,8 @@
 //! here: with a pin, the pin is what the machine trusts (and what this
 //! compares), and without one the service checks the chain itself.
 
-use std::net::{TcpStream, ToSocketAddrs};
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -33,8 +34,12 @@ impl RelayAddress {
         if authority.is_empty() {
             return Err(format!("\"{text}\" isn't a relay address like relay.example.com or https://relay.example.com"));
         }
+        if authority.parse::<std::net::Ipv6Addr>().is_ok() {
+            return Ok(Self { host: authority.to_owned(), port: 443 });
+        }
         let (host, port) = match authority.rsplit_once(':') {
-            Some((host, port)) if !host.ends_with(']') || port.parse::<u16>().is_ok() => {
+            // An IPv6 address without a port ends in its bracket.
+            Some((host, port)) if !authority.ends_with(']') => {
                 (host, port.parse::<u16>().map_err(|_| format!("\"{port}\" isn't a port"))?)
             }
             _ => (authority, 443),
@@ -54,7 +59,8 @@ impl RelayAddress {
     }
 
     pub fn display(&self) -> String {
-        if self.port == 443 { self.host.clone() } else { format!("{}:{}", self.host, self.port) }
+        let host = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
+        if self.port == 443 { host } else { format!("{host}:{}", self.port) }
     }
 }
 
@@ -129,8 +135,34 @@ pub fn relay_pin(address: &RelayAddress) -> Result<String, String> {
 /// certificate: for checking a relay this machine just started.
 #[cfg_attr(not(unix), allow(dead_code))]
 pub fn http_status(address: &RelayAddress, path: &str) -> Result<u16, String> {
-    use std::io::{Read, Write};
     let (mut stream, _) = connect(address)?;
+    status_of(&mut stream, address, path)
+}
+
+/// The same without TLS: a relay that leaves it to a proxy.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn plain_http_status(address: &RelayAddress, path: &str) -> Result<u16, String> {
+    let mut stream = open(address, &resolve(address)?)?;
+    status_of(&mut stream, address, path)
+}
+
+/// The key pin of the proxy at `address`, if it passes requests on to a
+/// relay. Asked on this server first, where the proxy most likely is: not
+/// every router lets a server reach its own public address.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub fn proxied_pin(address: &RelayAddress) -> Result<String, String> {
+    let here = vec![([127, 0, 0, 1], address.port).into()];
+    let ask = |targets: &[SocketAddr]| {
+        let (mut stream, pin) = connect_to(address, targets)?;
+        match status_of(&mut stream, address, "/healthz")? {
+            204 => Ok(pin),
+            status => Err(format!("{} answers, but not with the relay (status {status})", address.display())),
+        }
+    };
+    ask(&here).or_else(|_| ask(&resolve(address)?))
+}
+
+fn status_of(stream: &mut (impl Read + Write), address: &RelayAddress, path: &str) -> Result<u16, String> {
     let request = format!("GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", address.display());
     stream.write_all(request.as_bytes()).map_err(|error| error.to_string())?;
     let mut head = [0u8; 64];
@@ -142,6 +174,18 @@ pub fn http_status(address: &RelayAddress, path: &str) -> Result<u16, String> {
 type TlsStream = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
 
 fn connect(address: &RelayAddress) -> Result<(TlsStream, String), String> {
+    connect_to(address, &resolve(address)?)
+}
+
+fn resolve(address: &RelayAddress) -> Result<Vec<SocketAddr>, String> {
+    (address.host.as_str(), address.port)
+        .to_socket_addrs()
+        .map(Iterator::collect)
+        .map_err(|error| format!("can't find {}: {error}", address.display()))
+}
+
+/// A TLS connection for `address`, to whichever of `targets` answers.
+fn connect_to(address: &RelayAddress, targets: &[SocketAddr]) -> Result<(TlsStream, String), String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let recorder = Arc::new(Recorder {
         leaf: Mutex::new(None),
@@ -157,14 +201,22 @@ fn connect(address: &RelayAddress) -> Result<(TlsStream, String), String> {
     let mut connection =
         rustls::ClientConnection::new(Arc::new(config), name).map_err(|error| error.to_string())?;
 
-    let targets: Vec<_> = (address.host.as_str(), address.port)
-        .to_socket_addrs()
-        .map_err(|error| format!("can't find {}: {error}", address.display()))?
-        .collect();
+    let mut socket = open(address, targets)?;
+    while connection.is_handshaking() {
+        connection
+            .complete_io(&mut socket)
+            .map_err(|error| format!("{} didn't complete a TLS handshake: {error}", address.display()))?;
+    }
+    let leaf = recorder.leaf.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+    let pin = spki_pin(&leaf.ok_or("the relay sent no certificate")?)?;
+    Ok((rustls::StreamOwned::new(connection, socket), pin))
+}
+
+fn open(address: &RelayAddress, targets: &[SocketAddr]) -> Result<TcpStream, String> {
     // Every address in turn, as the service does: a name with an IPv6
     // address that drops packets mustn't hide a working IPv4 one.
     let mut failures = Vec::new();
-    let mut socket = targets
+    let socket = targets
         .iter()
         .find_map(|target| match TcpStream::connect_timeout(target, Duration::from_secs(5)) {
             Ok(socket) => Some(socket),
@@ -182,14 +234,7 @@ fn connect(address: &RelayAddress) -> Result<(TlsStream, String), String> {
         })?;
     socket.set_read_timeout(Some(Duration::from_secs(10))).map_err(|error| error.to_string())?;
     socket.set_write_timeout(Some(Duration::from_secs(10))).map_err(|error| error.to_string())?;
-    while connection.is_handshaking() {
-        connection
-            .complete_io(&mut socket)
-            .map_err(|error| format!("{} didn't complete a TLS handshake: {error}", address.display()))?;
-    }
-    let leaf = recorder.leaf.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
-    let pin = spki_pin(&leaf.ok_or("the relay sent no certificate")?)?;
-    Ok((rustls::StreamOwned::new(connection, socket), pin))
+    Ok(socket)
 }
 
 #[cfg(test)]
@@ -205,6 +250,11 @@ mod tests {
         assert_eq!(port.socket_url(), "wss://10.0.0.5:8080/v1/ws");
         assert_eq!(RelayAddress::parse("wss://relay.example.com/v1/ws").unwrap().port, 443);
         assert_eq!(RelayAddress::parse("[::1]:8080").unwrap().socket_url(), "wss://[::1]:8080/v1/ws");
+        for typed in ["2001:db8::1", "[2001:db8::1]", "https://[2001:db8::1]/"] {
+            let address = RelayAddress::parse(typed).unwrap();
+            assert_eq!((address.host.as_str(), address.port), ("2001:db8::1", 443), "{typed}");
+            assert_eq!(address.display(), "[2001:db8::1]");
+        }
         assert!(RelayAddress::parse("http://relay.example.com").is_err());
         assert!(RelayAddress::parse("").is_err());
     }

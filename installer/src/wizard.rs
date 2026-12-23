@@ -23,6 +23,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Padding, Paragraph, Wrap};
 
 use crate::probe::RelayAddress;
+use crate::proxy;
 use crate::relay::{self, Current, Firewall, InstallOptions, Mail, Tls};
 use crate::release::Overrides;
 use crate::report::Report;
@@ -44,6 +45,8 @@ pub enum Certificate {
     LetsEncrypt,
     SelfSigned,
     Own,
+    /// A proxy on this server has it.
+    Proxy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,7 +106,7 @@ impl Field {
     fn example(self) -> &'static str {
         match self {
             Self::Address => "relay.example.com",
-            Self::Port => "the address's own",
+            Self::Port => "optional",
             Self::Email => "you@example.com, for Let's Encrypt",
             Self::Cert => "/path/to/fullchain.pem",
             Self::Key => "/path/to/privkey.pem",
@@ -173,18 +176,20 @@ enum Verdict {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Check {
     verdict: Verdict,
+    /// It's that another program, likely a proxy, has the address's port.
+    fronted: bool,
     text: String,
 }
 
 impl Check {
     fn ok(text: impl Into<String>) -> Self {
-        Self { verdict: Verdict::Ok, text: text.into() }
+        Self { verdict: Verdict::Ok, fronted: false, text: text.into() }
     }
     fn warn(text: impl Into<String>) -> Self {
-        Self { verdict: Verdict::Warn, text: text.into() }
+        Self { verdict: Verdict::Warn, fronted: false, text: text.into() }
     }
     fn stop(text: impl Into<String>) -> Self {
-        Self { verdict: Verdict::Stop, text: text.into() }
+        Self { verdict: Verdict::Stop, fronted: false, text: text.into() }
     }
 }
 
@@ -192,13 +197,24 @@ impl Check {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Answers {
     address: RelayAddress,
-    port: u16,
+    /// The port typed, if any.
+    port: Option<u16>,
     certificate: Certificate,
     email: String,
     cert: PathBuf,
     key: PathBuf,
     mail: Option<(String, String)>,
     updates: &'static str,
+}
+
+impl Answers {
+    fn listen_port(&self) -> u16 {
+        listen_port(&self.address, self.port, self.certificate)
+    }
+}
+
+fn listen_port(address: &RelayAddress, typed: Option<u16>, certificate: Certificate) -> u16 {
+    typed.unwrap_or(if certificate == Certificate::Proxy { relay::PROXIED_PORT } else { address.port })
 }
 
 /// What [`run`] has to do after a key.
@@ -223,6 +239,9 @@ struct Wizard {
     /// There's a certificate to keep.
     has_certificate: bool,
     firewall: Option<&'static str>,
+    /// How to get the certificate was settled before, or suggested once:
+    /// what's found on the server no longer changes it.
+    settled: bool,
     /// What the checks said about each step, last time.
     checks: [Vec<Check>; Step::ALL.len()],
     checking: bool,
@@ -233,16 +252,23 @@ struct Wizard {
 
 impl Wizard {
     fn new(given: Given, current: &Current, has_certificate: bool, firewall: Option<&'static str>) -> Self {
+        let settled = given.tls.is_some() || current.is_proxied();
+        let certificate = given.tls.unwrap_or(match has_certificate {
+            _ if current.is_proxied() => Certificate::Proxy,
+            true => Certificate::Keep,
+            false => Certificate::LetsEncrypt,
+        });
         let mut wizard = Self {
             step: Step::Address,
             focus: 0,
             fields: Default::default(),
-            certificate: given.tls.unwrap_or(if has_certificate { Certificate::Keep } else { Certificate::LetsEncrypt }),
+            certificate,
             mail: false,
             updates: UPDATES[0],
             installed: current.version.clone(),
             has_certificate,
             firewall,
+            settled,
             checks: Default::default(),
             checking: false,
             warned: false,
@@ -250,10 +276,11 @@ impl Wizard {
         };
         let address = current.setting("PUBLIC_URL").and_then(|url| RelayAddress::parse(url).ok());
         if let Some(address) = &address {
-            wizard.set(Field::Address, &shown(address));
+            wizard.set(Field::Address, &address.display());
         }
-        let port = given.port.or_else(|| current.setting("PORT")?.parse().ok());
-        if let Some(port) = port.filter(|port| address.as_ref().is_none_or(|address| address.port != *port)) {
+        // Only when it isn't what it'd be anyway.
+        let usual = if current.is_proxied() { Some(relay::PROXIED_PORT) } else { address.as_ref().map(|it| it.port) };
+        if let Some(port) = given.port.or(current.port().filter(|port| Some(*port) != usual)) {
             wizard.set(Field::Port, &port.to_string());
         }
         wizard.set(Field::Email, &given.email.unwrap_or_default());
@@ -295,14 +322,20 @@ impl Wizard {
         match self.step {
             Step::Address => items.extend([Item::Field(Field::Address), Item::Field(Field::Port)]),
             Step::Certificate => {
-                let choices = [Certificate::Keep, Certificate::LetsEncrypt, Certificate::SelfSigned, Certificate::Own];
+                let choices = [
+                    Certificate::Keep,
+                    Certificate::LetsEncrypt,
+                    Certificate::Proxy,
+                    Certificate::SelfSigned,
+                    Certificate::Own,
+                ];
                 for choice in choices.into_iter().filter(|choice| *choice != Certificate::Keep || self.has_certificate) {
                     items.push(Item::Certificate(choice));
                     match choice {
                         _ if choice != self.certificate => {}
                         Certificate::LetsEncrypt => items.push(Item::Field(Field::Email)),
                         Certificate::Own => items.extend([Item::Field(Field::Cert), Item::Field(Field::Key)]),
-                        Certificate::Keep | Certificate::SelfSigned => {}
+                        Certificate::Keep | Certificate::SelfSigned | Certificate::Proxy => {}
                     }
                 }
             }
@@ -375,7 +408,7 @@ impl Wizard {
         }
     }
 
-    fn address(&self) -> Result<(RelayAddress, u16), String> {
+    fn address(&self) -> Result<(RelayAddress, Option<u16>), String> {
         let typed = self.value(Field::Address);
         if typed.is_empty() {
             return Err("Where will people reach this relay? A name like relay.example.com, or an IP address".into());
@@ -390,8 +423,10 @@ impl Wizard {
         }
         let port = self.value(Field::Port);
         let port = match port.as_str() {
-            "" => address.port,
-            port => port.parse().ok().filter(|port| *port != 0).ok_or_else(|| format!("\"{port}\" isn't a port"))?,
+            "" => None,
+            port => {
+                Some(port.parse().ok().filter(|port| *port != 0).ok_or_else(|| format!("\"{port}\" isn't a port"))?)
+            }
         };
         Ok((address, port))
     }
@@ -413,6 +448,10 @@ impl Wizard {
     /// The checks of the step on screen came back.
     fn checked(&mut self, step: Step, checks: Vec<Check>) {
         self.checking = false;
+        if checks.iter().any(|check| check.fronted) && !self.settled {
+            self.certificate = Certificate::Proxy;
+            self.settled = true;
+        }
         let worst = checks.iter().map(|check| check.verdict).max_by_key(|verdict| *verdict as u8);
         self.checks[step.index()] = checks;
         match worst {
@@ -605,6 +644,7 @@ impl Wizard {
         match item {
             Item::Certificate(Certificate::Keep) => "Keep the certificate that's there",
             Item::Certificate(Certificate::LetsEncrypt) => "Let's Encrypt, free and renewed for you",
+            Item::Certificate(Certificate::Proxy) => "Behind nginx, Caddy or another proxy, which has it",
             Item::Certificate(Certificate::SelfSigned) => "Self-signed: browsers warn, and the desktop app refuses it",
             Item::Certificate(Certificate::Own) => "I have my own files",
             Item::Mail(false) => "No mail",
@@ -620,14 +660,17 @@ impl Wizard {
     fn answer(&self, step: Step) -> String {
         match step {
             Step::Address => match self.address() {
-                Ok((address, port)) if port != address.port => format!("{}, listening on {port}", shown(&address)),
-                Ok((address, _)) => shown(&address),
+                Ok((address, Some(port))) if port != address.port => {
+                    format!("{}, listening on {port}", address.display())
+                }
+                Ok((address, _)) => address.display(),
                 Err(_) => String::new(),
             },
             Step::Certificate => match self.certificate {
                 Certificate::Keep => "the one that's there".into(),
                 Certificate::LetsEncrypt => format!("Let's Encrypt ({})", self.value(Field::Email)),
                 Certificate::SelfSigned => "self-signed".into(),
+                Certificate::Proxy => "the proxy's".into(),
                 Certificate::Own => self.value(Field::Cert),
             },
             Step::Mail if self.mail => {
@@ -651,8 +694,11 @@ impl Wizard {
             }
             None => lines.push("Installs in /opt/hawk, with its data in /var/lib/hawk.".into()),
         }
-        if let Some(firewall) = self.firewall {
-            let port = self.address().map(|(_, port)| port).unwrap_or_default();
+        let port = self.address().map(|(address, typed)| listen_port(&address, typed, self.certificate));
+        let port = port.unwrap_or_default();
+        if self.certificate == Certificate::Proxy {
+            lines.push(format!("Listens on port {port} for the proxy, and shows what to add to the proxy's settings."));
+        } else if let Some(firewall) = self.firewall {
             let also = if self.certificate == Certificate::LetsEncrypt { " and 80" } else { "" };
             lines.push(format!("Opens port {port}{also} in {firewall}."));
         }
@@ -668,6 +714,8 @@ impl Wizard {
         steps
             .iter()
             .flat_map(|step| &self.checks[step.index()])
+            // Settled in the next step: the relay goes behind it.
+            .filter(|check| self.step != Step::Review || !check.fronted)
             .map(|check| {
                 let (mark, color) = match check.verdict {
                     Verdict::Ok => ("ok", Color::Green),
@@ -693,11 +741,6 @@ fn rows(width: usize, area: u16) -> u16 {
     if width <= usize::from(area) { 1 } else { u16::try_from(width.div_ceil(usable)).unwrap_or(u16::MAX) }
 }
 
-fn shown(address: &RelayAddress) -> String {
-    let host = if address.host.contains(':') { format!("[{}]", address.host) } else { address.host.clone() };
-    if address.port == 443 { host } else { format!("{host}:{}", address.port) }
-}
-
 fn is_email(text: &str) -> bool {
     text.split_once('@').is_some_and(|(name, host)| !name.is_empty() && host.contains('.'))
         && !text.contains(char::is_whitespace)
@@ -717,7 +760,7 @@ fn without_password(url: &str) -> String {
 
 fn check(step: Step, answers: &Answers) -> Vec<Check> {
     match step {
-        Step::Address => vec![check_name(&answers.address), check_port(answers.port)],
+        Step::Address => vec![check_name(&answers.address), check_first_port(answers)],
         Step::Certificate => check_certificate(answers),
         Step::Mail => answers.mail.as_ref().and_then(|(url, _)| check_mail(url)).into_iter().collect(),
         Step::Updates | Step::Review => Vec::new(),
@@ -781,16 +824,42 @@ fn check_port(port: u16) -> Check {
     } else if relay::is_running() && relay::listen_port() == port {
         Check::ok(format!("Port {port} is the relay's that's here now"))
     } else {
-        Check::stop(format!(
-            "Another program is listening on port {port}, perhaps a web server. Stop it, or give the relay another \
-             port and have that program pass requests on to it"
-        ))
+        Check::stop(format!("{} is listening on port {port}. Stop it, or give the relay another port", who(port)))
     }
+}
+
+fn who(port: u16) -> String {
+    proxy::listener(port).unwrap_or_else(|| "Another program".into())
+}
+
+/// The port, before it's known who has the certificate.
+fn check_first_port(answers: &Answers) -> Check {
+    let check = check_port(answers.listen_port());
+    let own = answers.port.is_none() && answers.certificate != Certificate::Proxy;
+    if check.verdict != Verdict::Stop || !own {
+        return check;
+    }
+    let port = answers.address.port;
+    let check = Check::warn(format!(
+        "{} is listening on port {port}. The relay can go behind it, if it's a proxy like nginx or Caddy: that's \
+         chosen for you in the next step. Otherwise, stop it first",
+        who(port)
+    ));
+    Check { fronted: true, ..check }
 }
 
 fn check_certificate(answers: &Answers) -> Vec<Check> {
     let host = &answers.address.host;
+    let port = check_port(answers.listen_port());
+    if answers.certificate == Certificate::Proxy {
+        return vec![port, check_proxy(answers)];
+    }
+    // The first step only looked at it, or was about another choice.
+    if port.verdict == Verdict::Stop {
+        return vec![port];
+    }
     match answers.certificate {
+        Certificate::Proxy => Vec::new(),
         Certificate::SelfSigned => Vec::new(),
         Certificate::LetsEncrypt => {
             if host.parse::<IpAddr>().is_ok() || !host.contains('.') {
@@ -801,8 +870,11 @@ fn check_certificate(answers: &Answers) -> Vec<Check> {
             }
             vec![if in_use(80) {
                 Check::warn(
-                    "Another program is listening on port 80, which Let's Encrypt checks this server through, now and \
-                     at each renewal. It has to be free then",
+                    format!(
+                        "{} is listening on port 80, which Let's Encrypt checks this server through, now and at each \
+                         renewal. It has to be free then",
+                        who(80)
+                    )
                 )
             } else {
                 Check::ok("Port 80 is free. Let's Encrypt must be able to reach it from the internet")
@@ -810,6 +882,26 @@ fn check_certificate(answers: &Answers) -> Vec<Check> {
         }
         Certificate::Own => files(&answers.cert, &answers.key, host),
         Certificate::Keep => files(&relay::cert_path(), &relay::key_path(), host),
+    }
+}
+
+fn check_proxy(answers: &Answers) -> Check {
+    let public = answers.address.port;
+    if answers.listen_port() == public {
+        return Check::stop(format!("The proxy needs port {public} itself: give the relay another one"));
+    }
+    match proxy::listener(public) {
+        Some(program) if proxy::in_a_container(&program) => Check::warn(format!(
+            "What's on port {public} seems to run in a container, which can't reach this server's 127.0.0.1. Unless it \
+             uses the host's network, change HOST and HAWK_TRUSTED_PROXIES in /etc/hawk/relay.env after the install"
+        )),
+        // The relay's, until this install moves it out of the way.
+        Some(program) if program == "hawk-relay" => {
+            Check::ok(format!("The relay leaves port {public} to the proxy: start it after the install"))
+        }
+        Some(program) => Check::ok(format!("{program} is on port {public}. You'll get the lines to add to it")),
+        None if in_use(public) => Check::ok(format!("Something is on port {public}, for the relay to go behind")),
+        None => Check::warn(format!("Nothing is listening on port {public} yet: start the proxy after the install")),
     }
 }
 
@@ -874,12 +966,13 @@ pub fn run(given: Given, origins: Vec<String>, overrides: Overrides, report: &Re
 
 fn install_options(answers: Answers, origins: Vec<String>, overrides: Overrides) -> InstallOptions {
     InstallOptions {
-        public_url: format!("https://{}", shown(&answers.address)),
-        listen_port: Some(answers.port),
+        public_url: format!("https://{}", answers.address.display()),
+        listen_port: Some(answers.listen_port()),
         tls: match answers.certificate {
             Certificate::Keep => Tls::Keep,
             Certificate::LetsEncrypt => Tls::Certbot { email: answers.email },
             Certificate::SelfSigned => Tls::SelfSigned,
+            Certificate::Proxy => Tls::Proxy,
             Certificate::Own => Tls::Existing { cert: answers.cert, key: answers.key },
         },
         origins,
@@ -1037,9 +1130,11 @@ mod tests {
     fn the_arrows_choose_and_show_what_the_choice_needs() {
         let mut wizard = new();
         wizard.go(Step::Certificate);
-        assert_eq!(wizard.items().len(), 4);
+        assert_eq!(wizard.items().len(), 5);
         press(&mut wizard, KeyCode::Down);
         assert_eq!(wizard.items()[wizard.focus], Item::Field(Field::Email));
+        press(&mut wizard, KeyCode::Down);
+        assert_eq!(wizard.certificate, Certificate::Proxy);
         press(&mut wizard, KeyCode::Down);
         assert_eq!(wizard.certificate, Certificate::SelfSigned);
         press(&mut wizard, KeyCode::Down);
@@ -1061,6 +1156,7 @@ mod tests {
         next(&mut wizard);
         press(&mut wizard, KeyCode::Down);
         press(&mut wizard, KeyCode::Down);
+        press(&mut wizard, KeyCode::Down);
         next(&mut wizard);
         press(&mut wizard, KeyCode::Esc);
         assert_eq!((wizard.step, wizard.certificate), (Step::Certificate, Certificate::SelfSigned));
@@ -1077,7 +1173,7 @@ mod tests {
     #[test]
     fn a_reinstall_starts_from_what_is_there() {
         let folder = "HAWK_SMTP_URL=smtp://u:secret@mail.example.com:587\nHAWK_MAIL_FROM=h@example.com\n\
-                      PUBLIC_URL=https://relay.example.com\nPORT=8443\n";
+                      PUBLIC_URL=https://relay.example.com\nPORT=8443\nTLS_CERT_PATH=/c\n";
         let current = Current::from_settings("1.0.0", folder, "auto");
         let mut wizard = Wizard::new(nothing_given(), &current, true, Some("ufw"));
         assert_eq!(wizard.certificate, Certificate::Keep);
@@ -1093,6 +1189,43 @@ mod tests {
         assert!(!text.contains("secret"), "{text}");
         let Effect::Install(answers) = press(&mut wizard, KeyCode::Enter) else { panic!() };
         assert_eq!(answers.mail.unwrap().0, "smtp://u:secret@mail.example.com:587");
+    }
+
+    #[test]
+    fn a_proxy_on_the_port_is_suggested_once() {
+        let mut wizard = new();
+        type_in(&mut wizard, "relay.example.com");
+        press(&mut wizard, KeyCode::Enter);
+        wizard.checked(Step::Address, vec![Check { fronted: true, ..Check::warn("nginx") }]);
+        press(&mut wizard, KeyCode::Enter);
+        assert_eq!((wizard.step, wizard.certificate), (Step::Certificate, Certificate::Proxy));
+        next(&mut wizard);
+        next(&mut wizard);
+        next(&mut wizard);
+        let text = drawn(&wizard, 100, 24);
+        assert!(text.contains("Listens on port 8080 for the proxy") && !text.contains("nginx"), "{text}");
+        let Effect::Install(answers) = press(&mut wizard, KeyCode::Enter) else { panic!() };
+        let options = install_options(*answers, Vec::new(), Overrides::default());
+        assert_eq!((options.tls, options.listen_port), (Tls::Proxy, Some(8080)));
+
+        // Another choice made since stands.
+        wizard.certificate = Certificate::Own;
+        wizard.go(Step::Address);
+        press(&mut wizard, KeyCode::Enter);
+        wizard.checked(Step::Address, vec![Check { fronted: true, ..Check::warn("nginx") }]);
+        assert_eq!(wizard.certificate, Certificate::Own);
+    }
+
+    #[test]
+    fn a_reinstall_stays_behind_its_proxy() {
+        let env = "HOST=127.0.0.1\nPORT=8080\nPUBLIC_URL=https://relay.example.com\n";
+        let mut wizard =
+            Wizard::new(nothing_given(), &Current::from_settings("1.0.0", env, "notify"), true, Some("ufw"));
+        assert_eq!((wizard.certificate, wizard.value(Field::Port).as_str()), (Certificate::Proxy, ""));
+        // Going without it, the relay takes the address's own port again.
+        assert_eq!(wizard.answers().unwrap().listen_port(), 8080);
+        wizard.certificate = Certificate::Keep;
+        assert_eq!(wizard.answers().unwrap().listen_port(), 443);
     }
 
     #[test]
@@ -1147,6 +1280,24 @@ mod tests {
         let taken = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = taken.local_addr().unwrap().port();
         assert_eq!(check_port(port).verdict, Verdict::Stop);
+        let mut answers = Answers {
+            address: RelayAddress::parse(&format!("127.0.0.1:{port}")).unwrap(),
+            port: None,
+            certificate: Certificate::LetsEncrypt,
+            email: String::new(),
+            cert: PathBuf::new(),
+            key: PathBuf::new(),
+            mail: None,
+            updates: "off",
+        };
+        // Something has the address's port: maybe a proxy. But not to
+        // serve on, nor for both.
+        assert!(check_first_port(&answers).fronted);
+        assert_eq!(check(Step::Certificate, &answers)[0].verdict, Verdict::Stop);
+        answers.port = Some(port);
+        assert!(!check_first_port(&answers).fronted);
+        answers.certificate = Certificate::Proxy;
+        assert_eq!(check_proxy(&answers).verdict, Verdict::Stop);
         assert_eq!(check_mail(&format!("smtp://u:p@127.0.0.1:{port}?tls=required")).unwrap().verdict, Verdict::Ok);
         drop(taken);
         assert_eq!(check_port(port).verdict, Verdict::Ok);
