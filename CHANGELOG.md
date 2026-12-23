@@ -26,6 +26,13 @@ Each release's section becomes its release notes (see
   so, and the relay emails you if it has a mail server. Say it was you, or
   sign out everywhere else in one click. Turn it off under Settings →
   Sessions. Behind a reverse proxy, set `HAWK_TRUSTED_PROXIES` first.
+- **Trust a browser.** With two-factor on, tick **Trust this browser** when
+  signing in and it isn't asked for a code again for 30 days. Only signing in
+  is easier: taking control, opening a shell and other sensitive actions
+  still ask. See and forget trusted browsers under Settings → Sessions;
+  changing your password or your second factors forgets them all. The admin
+  can shorten the time, or turn it off, in the Admin tab. Not offered in the
+  desktop app.
 - **Choose which screen you see.** On a machine with several, the menu above
   the picture draws them to scale: click one, or **All displays** for the
   whole desktop, and the picture switches, for everyone watching, without

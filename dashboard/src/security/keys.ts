@@ -112,8 +112,10 @@ export type LoginStep =
   | { kind: "entered"; entered: Entered }
   | {
       kind: "code";
-      finish: (code: string) => Promise<Entered>;
-      withPasskey: (() => Promise<Entered>) | null;
+      // `remember`: trust this browser, so it isn't asked next time.
+      finish: (code: string, remember: boolean) => Promise<Entered>;
+      withPasskey: ((remember: boolean) => Promise<Entered>) | null;
+      rememberDays: number | null; // for how long it can be; null if it can't
       // The account has a passkey, but not one this page can use (the
       // desktop app, a dashboard outside the relay's domain).
       passkeyElsewhere: boolean;
@@ -134,13 +136,14 @@ export async function logIn(email: string, password: string): Promise<LoginStep>
   const usable = passkeysUsable(passkeyRpId);
   return {
     kind: "code",
-    finish: async (code) => enter(await api.loginMfa(ticket, { code })),
+    finish: async (code, remember) => enter(await api.loginMfa(ticket, { code }, remember)),
     withPasskey: usable
-      ? async () => {
+      ? async (remember) => {
           const passkey = await getPasskey(await api.loginPasskeyChallenge(ticket));
-          return enter(await api.loginMfa(ticket, { passkey }));
+          return enter(await api.loginMfa(ticket, { passkey }, remember));
         }
       : null,
+    rememberDays: result.rememberDays ?? null,
     passkeyElsewhere: passkeyRpId !== null && !usable,
   };
 }

@@ -1,5 +1,7 @@
 # Trusted devices
 
+*Status: built. See [Authentication](../001-authentication.md#two-factor-authentication).*
+
 MFA at every single login is the thing that makes people choose the weakest
 factor they can. So: after a successful MFA, the browser can be remembered.
 
@@ -22,5 +24,9 @@ factor they can. So: after a successful MFA, the browser can be remembered.
   seen and last used; revoke one or all. Changing the password, enrolling
   or removing a factor, or an admin disabling the account revokes every
   trusted device immediately — the same way those already end sessions.
-* Capped per account (around ten), unused ones expire early, and the admin
-  can shorten the window or switch the feature off entirely for everyone.
+* Capped per account (ten), and the admin can shorten the window or switch
+  the feature off entirely for everyone. The window is fixed from the day a
+  browser is trusted, so unused ones don't need to expire earlier.
+* Only on the relay's own origin. A dashboard elsewhere (the desktop app)
+  gets no cookies, and would have to keep the token where scripts can read
+  it.

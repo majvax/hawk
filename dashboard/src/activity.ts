@@ -22,6 +22,8 @@ export interface ActivityDetails {
   requireMfa?: boolean;
   newAddress?: boolean; // a sign-in from a network the account hadn't used
   newBrowser?: boolean;
+  trustedDevice?: boolean; // a trusted browser stood in for the second factor
+  trustedDeviceDays?: number; // the admin's limit, as changed; 0 for never
 }
 
 export interface ActivityEvent {
@@ -84,6 +86,8 @@ const LABELS: Record<string, [Exclude<Category, "all">, string]> = {
   address_refused: ["account", "Address refused"],
   networks_changed: ["account", "Allowed networks changed"],
   sign_in_alerts_changed: ["account", "Sign-in alerts changed"],
+  device_trusted: ["account", "Browser trusted"],
+  device_forgotten: ["account", "Trusted browser forgotten"],
   machine_enrolled: ["machines", "Machine enrolled"],
   machine_renamed: ["machines", "Machine renamed"],
   machine_removed: ["machines", "Machine removed"],
@@ -179,10 +183,15 @@ export function describeDetails(event: ActivityEvent): string {
   for (const [bytes, label] of traffic) if (bytes !== undefined) parts.push(`${label} ${formatBytes(bytes)}`);
   if (details.elevated === false) parts.push("not elevated");
   if (details.recoveryCode === true) parts.push("with a recovery code");
+  if (details.trustedDevice === true) parts.push("on a trusted browser");
   if (details.newAddress === true || details.newBrowser === true) parts.push(`from ${newInSignIn(details)}`);
   if (details.singleView === true) parts.push("one viewing");
   if (details.analytics === true) parts.push("with analytics");
   if (details.requireMfa !== undefined) parts.push(details.requireMfa ? "required" : "optional");
+  if (details.trustedDeviceDays !== undefined) {
+    const days = details.trustedDeviceDays;
+    parts.push(days === 0 ? "no trusted browsers" : `browsers trusted for ${days} ${days === 1 ? "day" : "days"}`);
+  }
   return parts.join(" · ");
 }
 

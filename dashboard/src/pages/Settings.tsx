@@ -26,6 +26,7 @@ import { Alert, ConfirmButton, Dot, Segmented, Tag, errorMessage } from "../ui.j
 import { ActivityTable } from "./Activity.js";
 import { NetworksSection } from "./Networks.js";
 import { SignInAlertsSetting } from "./SignIns.js";
+import { TrustedDevices } from "./TrustedDevices.js";
 import { TwoFactorSection } from "./TwoFactor.js";
 
 const MIN_PASSWORD_LENGTH = 10; // mirrors auth::MIN_PASSWORD_LEN
@@ -446,7 +447,7 @@ function SessionsSection({
     <section className="section">
       <div className="section-aside">
         <h2>Sessions</h2>
-        <p>Every browser signed in to this account. Revoke any you don't recognise.</p>
+        <p>Every browser signed in to this account. Revoke any you don't recognise: it's no longer trusted either.</p>
       </div>
       <div className="section-main">
         {error !== null && <Alert>{error}</Alert>}
@@ -494,6 +495,7 @@ function SessionsSection({
             Sign out everywhere else
           </ConfirmButton>
         </div>
+        <TrustedDevices sessions={sessions} />
         <SignInAlertsSetting />
       </div>
     </section>

@@ -4,6 +4,7 @@ import {
   type AdminUserRow,
   type CreatedInvite,
   type PendingInvite,
+  type Policy,
   type User,
   clearUserNetworks,
   createInvite,
@@ -18,21 +19,29 @@ import {
   setUserDisabled,
 } from "../api.js";
 import { ActivityTable } from "./Activity.js";
-import { Alert, CodeBlock, ConfirmButton, Dot, Metric, Tag, errorMessage } from "../ui.js";
+import { Alert, CodeBlock, ConfirmButton, Dot, Metric, Segmented, Tag, errorMessage } from "../ui.js";
+
+// In days; 0 turns it off. The relay takes any number up to 30.
+const TRUST_CHOICES: readonly (readonly [string, string])[] = [
+  ["0", "Never"],
+  ["1", "1 day"],
+  ["7", "7 days"],
+  ["30", "30 days"],
+];
 
 export function AdminPage({ me }: { me: User }): JSX.Element {
   const [users, setUsers] = useState<AdminUserRow[] | null>(null);
   const [invites, setInvites] = useState<PendingInvite[] | null>(null);
   const [created, setCreated] = useState<CreatedInvite | null>(null);
-  const [requireMfa, setRequireMfa] = useState<boolean | null>(null);
+  const [policy, setPolicyShown] = useState<Policy | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
-      const [nextUsers, nextInvites, policy] = await Promise.all([listUsers(), listInvites(), getPolicy()]);
+      const [nextUsers, nextInvites, nextPolicy] = await Promise.all([listUsers(), listInvites(), getPolicy()]);
       setUsers(nextUsers);
       setInvites(nextInvites);
-      setRequireMfa(policy.requireMfa);
+      setPolicyShown(nextPolicy);
     } catch (caught) {
       setError(errorMessage(caught, "failed to load"));
     }
@@ -149,22 +158,36 @@ export function AdminPage({ me }: { me: User }): JSX.Element {
           <h2>Two-factor policy</h2>
           <p>
             Required, an account without a second factor can only set one up after signing in. Turn it on once your
-            own account has one.
+            own account has one. A trusted browser signs in without it; shortening that applies to those already
+            trusted.
           </p>
         </div>
         <div className="section-main">
           <label className="cell" style={{ gap: 8 }}>
             <input
               type="checkbox"
-              checked={requireMfa ?? false}
-              disabled={requireMfa === null}
+              checked={policy?.requireMfa ?? false}
+              disabled={policy === null}
               onChange={(e) => {
-                const next = e.target.checked;
-                void run(async () => setRequireMfa((await setPolicy(next)).requireMfa))();
+                const requireMfa = e.target.checked;
+                void run(async () => setPolicyShown(await setPolicy({ requireMfa })))();
               }}
             />
             Require two-factor authentication for every account
           </label>
+          {policy?.trustedDeviceDays !== undefined && (
+            <div className="field" style={{ alignItems: "flex-start" }}>
+              <span className="label">Browsers can be trusted for</span>
+              <Segmented
+                label="Browsers can be trusted for"
+                options={TRUST_CHOICES}
+                value={String(policy.trustedDeviceDays)}
+                onChange={(days) =>
+                  void run(async () => setPolicyShown(await setPolicy({ trustedDeviceDays: Number(days) })))()
+                }
+              />
+            </div>
+          )}
         </div>
       </section>
 

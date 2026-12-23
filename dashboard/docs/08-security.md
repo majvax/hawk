@@ -70,6 +70,8 @@ The relay is the one gate in front of your machines. Use a long password,
 your recovery codes safe. Check **Settings → Sessions** now and then for
 browsers you don't recognize; the dashboard also tells you about
 [sign-ins from somewhere new](/docs/accounts#sign-ins-from-somewhere-new).
+Only [trust a browser](/docs/accounts#trusting-a-browser) that nobody else
+uses: on it, your password is enough to sign in.
 
 Prefer a **passkey** to an authenticator app where you can. A code can be
 typed into a look-alike page and passed on within its 30 seconds; a
