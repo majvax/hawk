@@ -24,6 +24,7 @@ export interface ActivityDetails {
   newBrowser?: boolean;
   trustedDevice?: boolean; // a trusted browser stood in for the second factor
   trustedDeviceDays?: number; // the admin's limit, as changed; 0 for never
+  terminal?: boolean; // done with one of the relay's own commands
 }
 
 export interface ActivityEvent {
@@ -83,6 +84,7 @@ const LABELS: Record<string, [Exclude<Category, "all">, string]> = {
   invite_created: ["account", "Invite created"],
   invite_revoked: ["account", "Invite revoked"],
   mfa_policy_changed: ["account", "Two-factor policy changed"],
+  backup_taken: ["account", "Backup taken"],
   address_refused: ["account", "Address refused"],
   networks_changed: ["account", "Allowed networks changed"],
   sign_in_alerts_changed: ["account", "Sign-in alerts changed"],
@@ -161,6 +163,11 @@ export function formatDuration(seconds: number): string {
   if (hours > 0) return `${hours}h ${String(minutes).padStart(2, "0")}m`;
   if (minutes > 0) return `${minutes}m ${String(rest).padStart(2, "0")}s`;
   return `${rest}s`;
+}
+
+// Who did it, or null for an account that doesn't exist.
+export function eventActor(event: ActivityEvent): string | null {
+  return event.userEmail ?? (event.details.terminal === true ? "the relay's terminal" : null);
 }
 
 // The particulars of an event in a few words, for its Details column.

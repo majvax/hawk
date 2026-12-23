@@ -107,6 +107,7 @@ link to create the admin account is in `docker compose logs relay`.
 | `/var/lib/hawk` | Volume: the database and `secret.key`. |
 | `/var/lib/hawk-backups` | Where compose points `HAWK_BACKUP_DIR`, on a volume of its own. |
 | `/etc/hawk/tls/cert.pem`, `key.pem` | Mount them read-only. Without them the relay serves plain HTTP, for a proxy in front that terminates TLS. |
+| Commands | `docker compose exec relay hawk-relay status`, and [the others](#manage-it-from-the-terminal). |
 | Health check | `hawk-relay healthcheck`, which asks the relay for `/healthz`. |
 
 Every [environment variable](#environment-variables) works as usual;
@@ -140,6 +141,7 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `HAWK_BACKUP_DIR` | none (off) | Where to write scheduled backups of the database. See [Backups](#backups). |
 | `HAWK_BACKUP_INTERVAL` | `24` | Hours between backups. |
 | `HAWK_BACKUP_KEEP` | `7` | How many backups to keep; older ones are deleted. |
+| `HAWK_ADMIN_SOCKET` | `admin.sock` beside the database | The file the [terminal commands](#manage-it-from-the-terminal) reach the relay through; `off` for none. |
 | `HAWK_METRICS_TOKEN` | none | Turns on `/metrics` for requests with `Authorization: Bearer <token>`. At least 16 characters. See [Metrics](#metrics). |
 | `HAWK_METRICS_ADDR` | none | Serves `/metrics` on a listener of its own instead, e.g. `127.0.0.1:9100`, plain HTTP. With a token as well, it asks for it there. |
 | `HAWK_SERVER_ROOT` | the repository's `relay` folder | The directory the default paths above are relative to. |
@@ -230,6 +232,42 @@ nothing is sent and email addresses are taken as given.
 
 Mail is sent in the background. If it doesn't arrive, look for
 `mail: sending failed` in the relay's log.
+
+## Manage it from the terminal
+
+On the relay's own computer, as root:
+
+```sh
+sudo /opt/hawk/hawk-relay status
+```
+
+In Docker: `docker compose exec relay hawk-relay status`.
+
+| Command | What it does |
+|---|---|
+| `status` | Version, address, certificate and when it expires, pin, connections, backups. |
+| `users` | The accounts: PCs online, two-factor, disabled or not. |
+| `machines` | How many PCs each account has, how many are online, and their releases. |
+| `invite` | Makes an invite link, for one new account. |
+| `disable <email>`, `enable <email>` | Signs someone out and keeps them out, or lets them back in. Not the last admin. |
+| `reset-two-factor <email>` | For someone who lost their second factor and their recovery codes. It works on the admin's account too. |
+| `clear-networks <email>` | Lifts an account's [limits on where it can be used from](05-accounts.md#limit-where-your-account-works). |
+| `backup` | Backs up the database now, into the [backups' folder](#scheduled-backups). It counts as one of those kept. |
+| `update`, `update --check` | Installs the newest release, or only looks for one. For a relay installed by hawk-setup. |
+
+`status`, `users`, `machines`, `invite` and `backup` take `--json`, for
+scripts. A command that fails says why and exits with something other
+than 0.
+
+These are the Admin tab's own actions: open dashboards close at once, and
+each is in the activity log, as done by "the relay's terminal". `machines`
+only counts PCs. It doesn't name them.
+
+There's no password: the commands talk to the running relay through a
+file beside the database, `admin.sock`, that answers only root and the
+relay's own user. If the relay's data is somewhere else than
+`/var/lib/hawk`, give its path with `--socket`. `HAWK_ADMIN_SOCKET` moves
+it, and `HAWK_ADMIN_SOCKET=off` does without.
 
 ## Backups
 

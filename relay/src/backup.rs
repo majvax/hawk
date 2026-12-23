@@ -13,6 +13,7 @@
 //! to be kept as well, apart.
 
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
@@ -147,9 +148,14 @@ fn create_private(path: &Path) -> std::io::Result<()> {
     options.open(path).map(drop)
 }
 
+/// One at a time: each clears up after interrupted ones, and would take
+/// another still being written for one of those.
+static RUNNING: Mutex<()> = Mutex::new(());
+
 /// Takes one backup of the database at `source` into `dir`, named for
 /// `now`, then prunes to `keep`. Blocking: run it on the blocking pool.
 pub fn run_once(source: &Path, dir: &Path, keep: usize, now: OffsetDateTime) -> Result<PathBuf, String> {
+    let _running = RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     create_dir(dir).map_err(|error| format!("creating {}: {error}", dir.display()))?;
     // Left by a backup the relay was stopped in the middle of.
     if let Ok(entries) = std::fs::read_dir(dir) {
@@ -213,7 +219,7 @@ pub fn run_once(source: &Path, dir: &Path, keep: usize, now: OffsetDateTime) -> 
 }
 
 /// When the newest backup in `dir` was taken, by its name.
-fn newest(dir: &Path) -> Option<OffsetDateTime> {
+pub fn newest(dir: &Path) -> Option<OffsetDateTime> {
     backups(dir).ok().and_then(|found| found.last().map(|(at, _)| *at))
 }
 
@@ -239,6 +245,26 @@ fn due_in(dir: &Path, interval: Duration, now: OffsetDateTime) -> Duration {
     interval.saturating_sub(since.unsigned_abs())
 }
 
+/// Takes a backup now, and says so in the metrics and the log.
+pub async fn take(config: &BackupConfig, source: &Path) -> Result<PathBuf, String> {
+    let (source, dir, keep) = (source.to_owned(), config.dir.clone(), config.keep);
+    let now = OffsetDateTime::now_utc();
+    let taken = tokio::task::spawn_blocking(move || run_once(&source, &dir, keep, now))
+        .await
+        .unwrap_or_else(|error| Err(format!("the backup task failed: {error}")));
+    match &taken {
+        Ok(path) => {
+            METRICS.backup_succeeded(now.unix_timestamp());
+            info!(path = %path.display(), "backup: written");
+        }
+        Err(error) => {
+            METRICS.backup_failed();
+            error!(%error, "backup: failed");
+        }
+    }
+    taken
+}
+
 /// Takes a backup whenever one is due, for as long as the relay runs.
 pub fn spawn(config: BackupConfig, source: PathBuf) {
     start_metrics(&METRICS, &config.dir);
@@ -246,22 +272,9 @@ pub fn spawn(config: BackupConfig, source: PathBuf) {
         let mut wait = due_in(&config.dir, config.interval, OffsetDateTime::now_utc());
         loop {
             tokio::time::sleep(wait).await;
-            let (source, dir, keep) = (source.clone(), config.dir.clone(), config.keep);
-            let now = OffsetDateTime::now_utc();
-            let taken = tokio::task::spawn_blocking(move || run_once(&source, &dir, keep, now))
-                .await
-                .unwrap_or_else(|error| Err(format!("the backup task failed: {error}")));
-            wait = match taken {
-                Ok(path) => {
-                    METRICS.backup_succeeded(now.unix_timestamp());
-                    info!(path = %path.display(), "backup: written");
-                    config.interval
-                }
-                Err(error) => {
-                    METRICS.backup_failed();
-                    error!(%error, "backup: failed");
-                    RETRY_AFTER.min(config.interval)
-                }
+            wait = match take(&config, &source).await {
+                Ok(_) => config.interval,
+                Err(_) => RETRY_AFTER.min(config.interval),
             };
         }
     });

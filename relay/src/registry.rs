@@ -1235,6 +1235,11 @@ impl Registry {
         live
     }
 
+    /// The machines online, as each one's owner and release.
+    pub fn online(&self) -> Vec<(i64, Option<String>)> {
+        self.lock().devices.values().map(|device| (device.owner_id, device.version.clone())).collect()
+    }
+
     /// The relay is stopping: asks every socket to close, as going away.
     /// Each one's task then cleans up as it would on any disconnect.
     /// Machines reconnect straight away, dashboards on their backoff.

@@ -27,6 +27,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
+use crate::admin::{self, Actor, NewInvite};
 use crate::access::Address;
 use crate::account_networks;
 use crate::audit::{Client, Details, Event, Kind};
@@ -847,19 +848,8 @@ pub async fn set_user_disabled(
     Path(user_id): Path<i64>,
     Json(body): Json<SetDisabled>,
 ) -> Result<StatusCode, ApiError> {
-    if user_id == admin.user.id {
-        return Err(ApiError::bad_request("you can't disable your own account"));
-    }
-    let disabled = body.disabled;
-    let found = state.db.call(move |conn| db::set_user_disabled(conn, user_id, disabled)).await?;
-    if !found {
-        return Err(ApiError::NotFound);
-    }
-    if disabled {
-        state.registry.close_user(user_id);
-    }
-    let kind = if disabled { Kind::UserDisabled } else { Kind::UserEnabled };
-    state.audit.record(Event::new(kind).by(admin.user.id).about(user_id).client(&client));
+    let actor = Actor::Admin { user_id: admin.user.id, client: &client };
+    admin::set_user_disabled(&state, actor, user_id, body.disabled).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -897,14 +887,8 @@ pub async fn create_invite(
     client: Client,
     SteppedUpAdmin(admin): SteppedUpAdmin,
 ) -> Result<Json<CreatedInvite>, ApiError> {
-    let token = auth::random_token();
-    let hash = auth::token_hash(&token);
-    let now = auth::now();
-    let expires_at = now + auth::INVITE_TTL.whole_seconds();
-    let admin_id = admin.user.id;
-    let id = state.db.call(move |conn| db::create_invite(conn, &hash, Some(admin_id), false, now, expires_at)).await?;
-    let details = Details { expires_at: Some(expires_at), ..Details::default() };
-    state.audit.record(Event::new(Kind::InviteCreated).by(admin_id).client(&client).details(details));
+    let actor = Actor::Admin { user_id: admin.user.id, client: &client };
+    let NewInvite { id, token, expires_at } = admin::create_invite(&state, actor).await?;
     Ok(Json(CreatedInvite { id, token, expires_at }))
 }
 

@@ -1,6 +1,6 @@
 import { type JSX, useCallback, useEffect, useRef, useState } from "react";
 
-import { type ActivityEvent, type ActivityPage, type Category, CATEGORIES, describeDetails, eventLabel } from "../activity.js";
+import { type ActivityEvent, type ActivityPage, type Category, CATEGORIES, describeDetails, eventActor, eventLabel } from "../activity.js";
 import { describeUserAgent, formatAgo, formatTime, listActivity, listAllActivity } from "../api.js";
 import { Alert, errorMessage, useNow } from "../ui.js";
 
@@ -139,7 +139,7 @@ export function ActivityTable({
                   {formatAgo(event.at, now)}
                 </td>
                 <td>
-                  <span className="truncate">{event.userEmail ?? <span className="faint">unknown account</span>}</span>
+                  <span className="truncate">{eventActor(event) ?? <span className="faint">unknown account</span>}</span>
                 </td>
                 {showMachine && (
                   <td className={event.machineName === null ? "faint" : undefined}>

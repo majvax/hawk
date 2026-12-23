@@ -113,6 +113,13 @@ before they sign in.
   come from fixed sets only (role, route template, status class), so
   nothing identifying is exposed and the series stay bounded. Sign-in
   counters are taken from the audit events as they're recorded.
+- **Commands** (`terminal.rs`, `hawk-relay --help`) ask the running relay
+  over a Unix socket, `admin.sock` beside the database
+  (`HAWK_ADMIN_SOCKET`, or `off`): one line of JSON each way. The socket is
+  `0600`, and the relay asks the kernel for the peer's uid and answers only
+  root and its own. The actions are the Admin tab's, from `admin.rs`, and
+  are audited with `terminal: true` and no account. `clear-networks` opens
+  the database itself, so it also works with the relay stopped. Unix only.
 - **Shutdown** on SIGTERM/SIGINT (Ctrl+C on Windows): listeners stop
   accepting and drain for up to 5 s, `/readyz` turns 503, every machine
   and dashboard socket is closed with 1001 (2 s for them to go, then

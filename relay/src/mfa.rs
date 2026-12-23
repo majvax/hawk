@@ -19,6 +19,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
+use crate::admin::{self, Actor};
 use crate::api;
 use crate::audit::{Client, Details, Event, Kind};
 use crate::auth::{self, AdminUser, SessionUser, SteppedUp, SteppedUpAdmin};
@@ -458,33 +459,14 @@ pub async fn regenerate_recovery_codes(
     Ok(Json(RecoveryCodes { recovery_codes: codes }))
 }
 
-/// For a user who has lost every factor and every recovery code: removes
-/// them all and ends the user's sessions, so they sign in with the password
-/// alone and set up again.
 pub async fn admin_reset(
     State(state): State<AppState>,
     client: Client,
     SteppedUpAdmin(admin): SteppedUpAdmin,
     Path(user_id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    if user_id == admin.user.id {
-        return Err(ApiError::bad_request("manage your own second factors in Settings"));
-    }
-    let email = state
-        .db
-        .call(move |conn| {
-            let email = db::user_email(conn, user_id)?;
-            if email.is_some() {
-                db::reset_mfa(conn, user_id)?;
-            }
-            Ok(email)
-        })
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    state.registry.close_other_sessions(user_id, -1);
-    state.registry.set_mfa(user_id, false);
-    state.audit.record(Event::new(Kind::MfaReset).by(admin.user.id).about(user_id).client(&client));
-    notify(&state, &email, "The server's admin removed every second factor from your account.");
+    let actor = Actor::Admin { user_id: admin.user.id, client: &client };
+    admin::reset_mfa(&state, actor, user_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -20,6 +20,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
+use crate::admin::Actor;
 use crate::access::{Address, Refusal, judge};
 use crate::audit::{Client, Details, Event, Kind};
 use crate::auth::{self, CurrentUser, SteppedUp, SteppedUpAdmin};
@@ -176,7 +177,7 @@ pub async fn clear_from_terminal(db_path: &FilePath, email: Option<&str>) -> Res
         .call(move |conn| {
             let Some(found) = db::find_user_by_email(conn, &lookup)? else { return Ok(false) };
             db::set_account_networks(conn, found.user.id, &AccountNetworks::default())?;
-            db::insert_audit_events(conn, &[Event::new(Kind::NetworksChanged).about(found.user.id)])?;
+            db::insert_audit_events(conn, &[Actor::Terminal.event(Kind::NetworksChanged, Details::default()).about(found.user.id)])?;
             Ok(true)
         })
         .await

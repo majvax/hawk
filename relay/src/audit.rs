@@ -69,6 +69,8 @@ pub enum Kind {
     InviteCreated,
     InviteRevoked,
     MfaPolicyChanged,
+    /// By hand; scheduled ones are only in the log.
+    BackupTaken,
     /// Kept out by the address lists (see crate::access).
     AddressRefused,
     /// Where the account may be used from.
@@ -101,7 +103,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 38] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -117,6 +119,7 @@ impl Kind {
         Self::InviteCreated,
         Self::InviteRevoked,
         Self::MfaPolicyChanged,
+        Self::BackupTaken,
         Self::AddressRefused,
         Self::NetworksChanged,
         Self::SignInAlertsChanged,
@@ -158,6 +161,7 @@ impl Kind {
             Self::InviteCreated => "invite_created",
             Self::InviteRevoked => "invite_revoked",
             Self::MfaPolicyChanged => "mfa_policy_changed",
+            Self::BackupTaken => "backup_taken",
             Self::AddressRefused => "address_refused",
             Self::NetworksChanged => "networks_changed",
             Self::SignInAlertsChanged => "sign_in_alerts_changed",
@@ -271,6 +275,10 @@ pub struct Details {
     /// How long the admin lets browsers be trusted, as changed; 0 for never.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trusted_device_days: Option<i64>,
+    /// Done with one of the relay's own commands (see crate::terminal), by
+    /// whoever runs it: there's no account to name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<bool>,
 }
 
 impl Details {
