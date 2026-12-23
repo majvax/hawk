@@ -29,6 +29,7 @@ import type { Identity } from "./keys.js";
 import { MseDecoder, mseSupported } from "./mseDecoder.js";
 import { AudioPlayer, type SoundState, soundSupported } from "./audio.js";
 import type { SoundMode } from "./soundMode.js";
+import { type Displays, parseDisplays } from "./displays.js";
 import { type QualityPreset, type StreamQuality, parseQuality } from "./quality.js";
 import { DecodeClock, PingTracker, type Quality, type StreamStats, qualityDelta, summarize } from "./streamStats.js";
 import type {
@@ -305,6 +306,9 @@ export interface Dashboard {
   // What the open view's stream is encoded at, as the machine last said;
   // null before it has (or from a machine too old to say).
   streamQuality: StreamQuality | null;
+  // The machine's screens and the one the stream shows; null until it says.
+  displays: Displays | null;
+  selectDisplay: (id: string) => boolean;
   // Picks the stream's preset for everyone watching. The relay drops it
   // unless this view has control, and the machine checks the role again.
   // False when there's no secured view with control to send it to.
@@ -467,6 +471,13 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   const audioChainRef = useRef<Promise<void>>(Promise.resolve());
   const [audioDevices, setAudioDevices] = useState<AudioDevicesState | null>(null);
   const [streamQuality, setStreamQuality] = useState<StreamQuality | null>(null);
+  const [displays, setDisplaysState] = useState<Displays | null>(null);
+  // For sendInput, which can't wait for a render.
+  const displayRef = useRef<string | null>(null);
+  const setDisplays = useCallback((next: Displays | null): void => {
+    displayRef.current = next?.current ?? null;
+    setDisplaysState(next);
+  }, []);
   const [sasResult, setSasResult] = useState<SasResult | null>(null);
   const sasIdRef = useRef(0);
   const [endProcessResult, setEndProcessResult] = useState<EndProcessResult | null>(null);
@@ -903,11 +914,12 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
       setMetrics(EMPTY_METRICS);
       setAudioDevices(null);
       setStreamQuality(null);
+      setDisplays(null);
       setSasResult(null);
       setEndProcessResult(null);
       setConfig(null);
     },
-    [publishFiles, publishShells, sparks],
+    [publishFiles, publishShells, setDisplays, sparks],
   );
 
   // The same for the shell channel.
@@ -1192,6 +1204,9 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
         }
         case "quality":
           if (viewing === payload.deviceId) setStreamQuality(parseQuality(payload));
+          break;
+        case "displays":
+          if (viewing === payload.deviceId) setDisplays(parseDisplays(payload));
           break;
         case "sas": {
           const session = sessionRef.current;
@@ -1488,7 +1503,9 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
       const deviceId = streamingRef.current;
       const session = sessionRef.current;
       if (deviceId === null || session === null || (session.role !== "owner" && session.role !== "control")) return;
-      const sealed = session.sealInput(event);
+      const pointer = event.kind === "mouse_move" || event.kind === "mouse_button" || event.kind === "wheel";
+      const display = displayRef.current;
+      const sealed = session.sealInput(pointer && display !== null ? { ...event, display } : event);
       if (sealed === null) return;
       inputChainRef.current = inputChainRef.current
         .then(() => sealed)
@@ -1610,7 +1627,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   // chain: it's numbered from the same counter.
   const sendSealed = useCallback(
     (
-      type: "audio_devices" | "audio_select" | "config_get" | "config_set" | "quality" | "sas" | "end_process",
+      type: "audio_devices" | "audio_select" | "config_get" | "config_set" | "quality" | "display" | "sas" | "end_process",
       seal: (session: ViewSession) => Promise<string> | null,
     ): boolean => {
       const deviceId = streamingRef.current;
@@ -1649,6 +1666,14 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
       const role = sessionRef.current?.role;
       if (role !== "owner" && role !== "control") return false;
       return sendSealed("quality", (session) => session.sealQuality(preset));
+    },
+    [sendSealed],
+  );
+  const selectDisplay = useCallback(
+    (id: string): boolean => {
+      const role = sessionRef.current?.role;
+      if (role !== "owner" && role !== "control") return false;
+      return sendSealed("display", (session) => session.sealDisplay(id));
     },
     [sendSealed],
   );
@@ -1716,6 +1741,8 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
     unlockSound,
     streamQuality,
     setQuality,
+    displays,
+    selectDisplay,
     sendSas,
     sasResult,
     clearSasResult,

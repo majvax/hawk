@@ -7,7 +7,7 @@ use crate::statement::Signed;
 
 /// Bumped with relay/src/protocol.rs when a message changes in a way the
 /// other side can't follow.
-pub const PROTOCOL_VERSION: u32 = 11;
+pub const PROTOCOL_VERSION: u32 = 12;
 
 /// What a user may do with a machine. Not a ladder: dev gets a shell and
 /// files, but neither the screen nor input.
@@ -92,6 +92,9 @@ pub struct Machine {
     pub config: bool,
     #[serde(default)]
     pub quality: bool,
+    /// Lists its displays, and takes this user's choice of one.
+    #[serde(default)]
+    pub displays: bool,
     #[serde(default)]
     pub sas: bool,
     /// Types `text` events as characters, whatever its keyboard layout.
@@ -163,9 +166,23 @@ pub enum Event {
     Pong { device_id: String, nonce: String },
     /// What the stream is encoded at: bits per second, frames per second.
     Quality { device_id: String, preset: String, bitrate: u32, fps: u32 },
+    /// The machine's displays, and the one the stream shows.
+    Displays { device_id: String, displays: Vec<Display>, current: String },
     /// Something a newer relay says that this client doesn't know.
     #[serde(other)]
     Unknown,
+}
+
+/// One of a machine's displays: where it sits on the desktop, in pixels.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Display {
+    pub id: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub primary: bool,
 }
 
 /// A message to the relay.
@@ -254,7 +271,22 @@ pub enum InputEvent {
     Chord { text: String, modifiers: u32 },
 }
 
+/// An event as it's sent: a pointer one with the display it was aimed at, so
+/// the machine can drop it when somebody has just switched to another.
+#[derive(Serialize)]
+pub(crate) struct AimedInput<'a> {
+    #[serde(flatten)]
+    event: &'a InputEvent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    display: Option<&'a str>,
+}
+
 impl InputEvent {
+    pub(crate) fn aimed_at<'a>(&'a self, display: Option<&'a str>) -> AimedInput<'a> {
+        let pointer = matches!(self, Self::MouseMove { .. } | Self::MouseButton { .. } | Self::Wheel { .. });
+        AimedInput { event: self, display: display.filter(|_| pointer) }
+    }
+
     /// `text` as events to send in turn, each short enough. Control
     /// characters are left out: Enter and Tab are keys.
     pub fn text(text: &str) -> Vec<Self> {

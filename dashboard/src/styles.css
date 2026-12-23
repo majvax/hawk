@@ -1648,6 +1648,35 @@ select {
   border-top: 0;
 }
 
+/* The machine's screens to scale. Specific enough to undo the menu's own
+   full-width buttons. */
+.display-picker {
+  position: relative;
+  flex: none;
+  margin: 4px 12px 10px;
+}
+
+.display-picker > button[role="menuitemradio"] {
+  position: absolute;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  background: var(--void);
+  color: var(--fg-2);
+  text-align: center;
+}
+
+.display-picker > button[role="menuitemradio"]:hover {
+  border-color: var(--fg-2);
+}
+
+.display-picker > button[aria-checked="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .stage-menu-hint {
   color: var(--fg-3);
 }

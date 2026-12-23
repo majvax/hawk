@@ -131,6 +131,16 @@ fn frames_open() {
 }
 
 #[test]
+fn pointer_input_names_its_display() {
+    let json = |event: &InputEvent, display| serde_json::to_string(&event.aimed_at(display)).unwrap();
+    let wheel = InputEvent::Wheel { dx: 0, dy: -120 };
+    assert_eq!(json(&wheel, None), serde_json::to_string(&wheel).unwrap());
+    assert_eq!(json(&wheel, Some("DISPLAY2")), r#"{"kind":"wheel","dx":0,"dy":-120,"display":"DISPLAY2"}"#);
+    let key = InputEvent::Key { code: "KeyA".into(), down: true };
+    assert_eq!(json(&key, Some("DISPLAY2")), serde_json::to_string(&key).unwrap());
+}
+
+#[test]
 fn everything_sent_is_sealed_as_the_dashboard_does() {
     let vectors = vectors();
     let view = &vectors["view"];
