@@ -26,6 +26,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
+use crate::access::Address;
+use crate::account_networks;
 use crate::audit::{Client, Details, Event, Kind};
 use crate::auth::{self, AdminUser, CurrentUser, SessionUser, SteppedUp, SteppedUpAdmin};
 use crate::db::{self, AccountFlags, NewCredentials, SignupError, User};
@@ -178,6 +180,7 @@ pub enum LoginOutcome {
 pub async fn login(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    address: Address,
     headers: HeaderMap,
     jar: CookieJar,
     Json(body): Json<Credentials>,
@@ -228,9 +231,14 @@ pub async fn login(
         failed(known, "account disabled");
         return Err(ApiError::Forbidden);
     }
+    let user_id = found.user.id;
+    let networks = state.db.call(move |conn| db::account_networks(conn, user_id)).await?;
+    if networks.check(address).is_err() {
+        failed(known, "address not allowed by the account");
+        return Err(account_networks::refused(address));
+    }
     state.limiter.record_success(ip);
 
-    let user_id = found.user.id;
     let account = state.db.call(move |conn| db::account_flags(conn, user_id)).await?;
     if account.mfa {
         let ticket = state.mfa_tickets.issue(user_id, session_origin(peer, &headers));
@@ -262,6 +270,7 @@ impl SecondStep {
 pub async fn login_mfa(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    address: Address,
     headers: HeaderMap,
     jar: CookieJar,
     Json(body): Json<SecondStep>,
@@ -282,14 +291,20 @@ pub async fn login_mfa(
     let redeemed = state.mfa_tickets.redeem(&body.ticket).ok_or_else(expired)?;
 
     // Disabled since the password was checked: no session.
-    let (user, account) = state
+    let (user, account, networks) = state
         .db
         .call(move |conn| {
             let Some(user) = db::active_user(conn, user_id)? else { return Ok(None) };
-            Ok(Some((user, db::account_flags(conn, user_id)?)))
+            Ok(Some((user, db::account_flags(conn, user_id)?, db::account_networks(conn, user_id)?)))
         })
         .await?
         .ok_or(ApiError::Forbidden)?;
+    // The ticket may have been carried somewhere else.
+    if networks.check(address).is_err() {
+        let details = Details::reason("address not allowed by the account");
+        state.audit.record(Event::new(Kind::SignInFailed).by(user.id).client(&client).details(details));
+        return Err(account_networks::refused(address));
+    }
     let (jar, token) = start_session(&state, jar, &headers, redeemed.user_id, redeemed.origin, true).await?;
     state.audit.record(Event::new(Kind::SignIn).by(user.id).client(&client).details(proof.details()));
     if proof == Proof::RecoveryCode {
@@ -748,6 +763,8 @@ pub struct AdminUserView {
     created_at: i64,
     mfa: bool,
     email_verified: bool,
+    /// The account limits where it can be used from.
+    networks: bool,
 }
 
 pub async fn list_users(State(state): State<AppState>, _admin: AdminUser) -> Result<Json<Vec<AdminUserView>>, ApiError> {
@@ -762,6 +779,7 @@ pub async fn list_users(State(state): State<AppState>, _admin: AdminUser) -> Res
                 disabled: row.disabled,
                 created_at: row.created_at,
                 mfa: row.mfa,
+                networks: row.networks,
                 email_verified: row.email_verified || state.mailer.is_none(),
             })
             .collect(),

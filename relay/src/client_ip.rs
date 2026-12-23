@@ -75,6 +75,14 @@ impl Network {
     }
 }
 
+/// As [`Network::parse`] reads it: a single address without its prefix.
+impl std::fmt::Display for Network {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let whole = if self.base.is_ipv4() { 32 } else { 128 };
+        if self.prefix == whole { write!(f, "{}", self.base) } else { write!(f, "{}/{}", self.base, self.prefix) }
+    }
+}
+
 /// The address with every bit past the prefix cleared.
 fn mask(address: IpAddr, prefix: u8) -> IpAddr {
     let prefix = u32::from(prefix);
@@ -236,6 +244,10 @@ mod tests {
         assert!(!six.contains(ip("2001:db9::1")));
         assert!(Network::parse("0.0.0.0/0").unwrap().contains(ip("203.0.113.9")));
         assert!(Network::parse("::/0").unwrap().contains(ip("2001:db8::1")));
+
+        for text in ["10.0.0.0/8", "10.0.0.1", "2001:db8::/32", "::1", "0.0.0.0/0"] {
+            assert_eq!(Network::parse(text).unwrap().to_string(), text);
+        }
 
         for bad in ["", "proxy", "10.0.0.0/33", "::/129", "10.0.0.0/", "10.0.0.0/-1", "10.0.0/8", "::ffff:10.0.0.0/104"] {
             assert!(Network::parse(bad).is_err(), "{bad}");

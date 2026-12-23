@@ -2,14 +2,14 @@
 
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use argon2::Argon2;
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{PasswordHasher, PasswordVerifier};
-use axum::extract::{FromRequestParts, OptionalFromRequestParts};
+use axum::extract::{ConnectInfo, FromRequestParts, OptionalFromRequestParts};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, header};
 use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
@@ -18,6 +18,10 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use sha2::{Digest, Sha256};
 
 use crate::AppState;
+use crate::access::Address;
+use crate::account_networks;
+use crate::api::session_origin;
+use crate::audit::Client;
 use crate::db::{self, AccountFlags, User};
 use crate::error::ApiError;
 
@@ -218,6 +222,18 @@ async fn load_session(parts: &Parts, state: &AppState) -> Result<CurrentUser, Ap
     let hash = token_hash(&token);
     let now = now();
     let session = state.db.call(move |conn| db::find_session(conn, &hash, now)).await?.ok_or(ApiError::Unauthorized)?;
+    // From where the account doesn't allow, it's as good as signed out;
+    // signing in says why.
+    let address = Address::of(&parts.extensions);
+    if let Err(refusal) = session.networks.check(address) {
+        let client = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ConnectInfo(peer)| Client::from(&session_origin(*peer, &parts.headers)))
+            .unwrap_or_default();
+        account_networks::record_refusal(state, session.user.id, address, &client, refusal);
+        return Err(ApiError::Unauthorized);
+    }
     Ok(CurrentUser { user: session.user, session_id: session.id, step_up_at: session.step_up_at, account: session.account })
 }
 
