@@ -4,16 +4,20 @@
 // back past 256 KB unacknowledged. A shell doesn't outlive its view: the
 // machine closes it when the viewer leaves, so a dropped connection ends it.
 
+import { choiceName, parseChoices, type ShellChoice, type ShellChoices } from "./shellChoices.js";
+
 export const SHELL_OP = {
   open: 1,
   input: 2,
   resize: 3,
   ack: 4,
   close: 5,
+  list: 6,
   opened: 17,
   output: 18,
   exited: 19,
   error: 20,
+  choices: 21,
 } as const;
 
 // The most bytes of input in one message; a large paste goes in several.
@@ -24,6 +28,7 @@ export type ShellState = "opening" | "open" | "exited" | "failed";
 export interface ShellInfo {
   id: string;
   title: string;
+  system: boolean; // runs as SYSTEM, not the signed-in user
   state: ShellState;
   code: number | null; // the exit code, once exited
   message: string | null; // why it failed, or ended
@@ -53,6 +58,7 @@ export class ShellManager {
   private readonly shells = new Map<string, Shell>();
   private sender: ShellSender | null = null;
   private opened = 0;
+  private choices: ShellChoices | null = null;
 
   constructor(private readonly onChange: () => void) {}
 
@@ -61,6 +67,7 @@ export class ShellManager {
   attach(sender: ShellSender | null): void {
     this.sender = sender;
     if (sender === null) {
+      this.choices = null;
       for (const shell of this.shells.values()) {
         if (shell.state === "opening" || shell.state === "open") {
           shell.state = "exited";
@@ -75,18 +82,39 @@ export class ShellManager {
     return this.sender !== null;
   }
 
+  // What the machine offers; null until it answers, which one that's too
+  // old to have a choice never does.
+  get offered(): ShellChoices | null {
+    return this.choices;
+  }
+
+  // Asks for it again: people sign in and out. Only once the terminal is
+  // shown, since the relay logs the first message as a shell being used.
+  requestChoices(): void {
+    this.send(SHELL_OP.list, { id: "list" });
+  }
+
   snapshot(): ShellInfo[] {
-    return [...this.shells.values()].map(({ id, title, state, code, message }) => ({ id, title, state, code, message }));
+    return [...this.shells.values()].map(({ id, title, system, state, code, message }) => ({
+      id,
+      title,
+      system,
+      state,
+      code,
+      message,
+    }));
   }
 
   // Opens a shell of `cols` x `rows`; returns its id, or null with no view.
-  open(cols: number, rows: number): string | null {
+  // With no `choice`, it's the machine's own command.
+  open(cols: number, rows: number, choice: ShellChoice | null = null): string | null {
     if (this.sender === null) return null;
     const id = crypto.randomUUID();
     this.opened += 1;
     this.shells.set(id, {
       id,
-      title: `Shell ${this.opened}`,
+      title: `${choice === null || this.choices === null ? "Shell" : choiceName(choice, this.choices)} ${this.opened}`,
+      system: choice?.account === "system",
       state: "opening",
       code: null,
       message: null,
@@ -95,7 +123,8 @@ export class ShellManager {
       pending: [],
       sink: null,
     });
-    if (!this.send(SHELL_OP.open, { id, cols, rows })) this.shells.delete(id);
+    const picked = choice === null ? {} : { ...choice, bits: choice.bits ?? undefined };
+    if (!this.send(SHELL_OP.open, { id, cols, rows, ...picked })) this.shells.delete(id);
     this.onChange();
     return this.shells.has(id) ? id : null;
   }
@@ -141,6 +170,15 @@ export class ShellManager {
   }
 
   handle(op: number, rawHeader: unknown, data: Uint8Array): void {
+    if (op === SHELL_OP.choices) {
+      try {
+        this.choices = parseChoices(JSON.parse(new TextDecoder().decode(data))) ?? this.choices;
+      } catch {
+        return; // not a list
+      }
+      this.onChange();
+      return;
+    }
     const header = (typeof rawHeader === "object" && rawHeader !== null ? rawHeader : {}) as ReplyHeader;
     const shell = this.shells.get(header.id ?? "");
     if (shell === undefined) return;

@@ -20,6 +20,7 @@ import {
   type Sink,
   type Transfer,
 } from "./fileTransfers.js";
+import type { ShellChoice, ShellChoices } from "./shellChoices.js";
 import { type OutputSink, type ShellInfo, ShellManager, type ShellSender } from "./shellSessions.js";
 import { type ConfigState, type SettingValue, parseConfig } from "./machineConfig.js";
 import { ClipboardImageManager, type ImageSender, type PasteResult } from "./clipboardImages.js";
@@ -194,9 +195,11 @@ export interface ShellsState {
   // Whether the machine lets this viewer open shells.
   enabled: boolean;
   shells: ShellInfo[];
+  // What could be opened; null until the machine says, if it ever does.
+  choices: ShellChoices | null;
 }
 
-const NO_SHELLS: ShellsState = { enabled: false, shells: [] };
+const NO_SHELLS: ShellsState = { enabled: false, shells: [], choices: null };
 
 export interface MetricsActions {
   // A tab showing live numbers opened (true) or closed (false).
@@ -207,7 +210,10 @@ export interface MetricsActions {
 
 export interface ShellActions {
   // Returns the new shell's id, or null when there's no view to open it on.
-  open: (cols: number, rows: number) => string | null;
+  // No choice: the machine's own command.
+  open: (cols: number, rows: number, choice: ShellChoice | null) => string | null;
+  // Asks the machine what could be opened.
+  requestChoices: () => void;
   input: (id: string, text: string) => void;
   resize: (id: string, cols: number, rows: number) => void;
   close: (id: string) => void;
@@ -489,7 +495,11 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   configRef.current = config;
   const publishShells = useRef((): void => {
     const manager = shellManagerRef.current;
-    setShells(manager === null ? NO_SHELLS : { enabled: shellsEnabledRef.current, shells: manager.snapshot() });
+    setShells(
+      manager === null
+        ? NO_SHELLS
+        : { enabled: shellsEnabledRef.current, shells: manager.snapshot(), choices: manager.offered },
+    );
   }).current;
   // Progress arrives per chunk; the panel is redrawn at most once a frame.
   const publishFiles = useRef((): void => {
@@ -1570,7 +1580,8 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   }).current;
 
   const shellActions = useRef<ShellActions>({
-    open: (cols, rows) => shellManagerRef.current?.open(cols, rows) ?? null,
+    open: (cols, rows, choice) => shellManagerRef.current?.open(cols, rows, choice) ?? null,
+    requestChoices: () => shellManagerRef.current?.requestChoices(),
     input: (id, text) => shellManagerRef.current?.input(id, text),
     resize: (id, cols, rows) => shellManagerRef.current?.resize(id, cols, rows),
     close: (id) => shellManagerRef.current?.close(id),

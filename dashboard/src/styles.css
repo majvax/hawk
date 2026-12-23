@@ -1504,6 +1504,31 @@ select {
   color: var(--fg);
 }
 
+.shell-tab .tag {
+  margin-left: 6px;
+}
+
+.shell-new {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+}
+
+.shell-new .btn + .btn {
+  margin-left: -1px;
+  padding: 0 7px;
+}
+
+/* Over the terminal, whatever its height. */
+.shell-menu {
+  max-width: 80vw;
+  max-height: 60vh;
+}
+
+.shell-menu-warning {
+  color: var(--warn);
+}
+
 .shell-status {
   padding: 6px 10px;
   color: var(--fg-2);
