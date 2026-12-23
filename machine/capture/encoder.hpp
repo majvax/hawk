@@ -37,8 +37,12 @@ inline constexpr std::uint32_t default_encoder_fps = 60;
 inline constexpr std::uint32_t default_encoder_bitrate_bps = 4'000'000;
 
 struct EncoderConfig {
+    // The stream's size. Frames turned a quarter or three (see below) come in
+    // with the two swapped.
     std::uint32_t width = 0;
     std::uint32_t height = 0;
+    // How far clockwise to turn every frame, 0..=3, for a rotated display.
+    std::uint32_t quarter_turns = 0;
     std::uint32_t fps = default_encoder_fps;
     std::uint32_t bitrate_bps = default_encoder_bitrate_bps;
 };
@@ -75,7 +79,7 @@ public:
     [[nodiscard]] std::expected<void, EncoderError> open(ID3D11Device* device, const EncoderConfig& config);
 
     // Submits one BGRA8 GPU texture, sized to match the EncoderConfig given
-    // to open(), for encoding, and returns every access unit the encoder has
+    // to open() before it's turned, for encoding, and returns every access unit the encoder has
     // finished so far. Output lags input, so the result is often empty and
     // the packets may belong to earlier frames (see EncodedPacket::timestamp).
     // The frame itself may be dropped if the encoder isn't ready for input.

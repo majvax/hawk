@@ -522,6 +522,7 @@ int main(int argc, char* argv[]) {
         if (!encoder_ready) {
             const capture::EncoderConfig config{.width = last_frame->width,
                                                 .height = last_frame->height,
+                                                .quarter_turns = last_frame->quarter_turns,
                                                 .fps = encoding.fps,
                                                 .bitrate_bps = encoding.bitrate_bps};
             if (auto opened = encoder.open(duplicator.device(), config); !opened.has_value()) {
@@ -529,8 +530,8 @@ int main(int argc, char* argv[]) {
                 return EXIT_FAILURE;
             }
             encoder_ready = true;
-            spdlog::info("capture: hardware H.264 encoder ready ({}x{}, {} kbps, {} fps)", last_frame->width,
-                         last_frame->height, encoding.bitrate_bps / 1000, encoding.fps);
+            spdlog::info("capture: hardware H.264 encoder ready ({}x{}, turned {}°, {} kbps, {} fps)", last_frame->width,
+                         last_frame->height, last_frame->quarter_turns * 90, encoding.bitrate_bps / 1000, encoding.fps);
         }
 
         const auto now = std::chrono::steady_clock::now();

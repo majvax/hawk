@@ -27,6 +27,9 @@ Each release's section becomes its release notes (see
   shown, and plugging in, moving or resizing a screen is followed live. To
   keep the others private, set `displays.shareable = "primary"` in the
   machine's config. The relay and the machine both need this version.
+- **Rotated screens work.** A screen turned to portrait gave a black
+  picture, and one turned upside down an upside-down picture. Both are now
+  shown upright, and the pointer lands where you click.
 - **The start of native apps: `client-core/`.** A Rust library with the
   client side of Hawk and no UI: signing in, two-factor codes, the relay
   connection with its key pinned or a public certificate, and the end-to-end
