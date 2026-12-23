@@ -75,6 +75,10 @@ pub enum Kind {
     NetworksChanged,
     /// Alerts about new sign-ins, on or off (see crate::sign_in_alerts).
     SignInAlertsChanged,
+    /// A browser that skips the second factor from now on, or no longer
+    /// does (see crate::trusted_devices).
+    DeviceTrusted,
+    DeviceForgotten,
     // Machines and shares.
     MachineEnrolled,
     MachineRenamed,
@@ -97,7 +101,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 37] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -116,6 +120,8 @@ impl Kind {
         Self::AddressRefused,
         Self::NetworksChanged,
         Self::SignInAlertsChanged,
+        Self::DeviceTrusted,
+        Self::DeviceForgotten,
         Self::MachineEnrolled,
         Self::MachineRenamed,
         Self::MachineRemoved,
@@ -155,6 +161,8 @@ impl Kind {
             Self::AddressRefused => "address_refused",
             Self::NetworksChanged => "networks_changed",
             Self::SignInAlertsChanged => "sign_in_alerts_changed",
+            Self::DeviceTrusted => "device_trusted",
+            Self::DeviceForgotten => "device_forgotten",
             Self::MachineEnrolled => "machine_enrolled",
             Self::MachineRenamed => "machine_renamed",
             Self::MachineRemoved => "machine_removed",
@@ -257,6 +265,12 @@ pub struct Details {
     pub new_address: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_browser: Option<bool>,
+    /// A trusted browser stood in for the second factor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted_device: Option<bool>,
+    /// How long the admin lets browsers be trusted, as changed; 0 for never.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trusted_device_days: Option<i64>,
 }
 
 impl Details {

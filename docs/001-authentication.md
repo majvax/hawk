@@ -1,7 +1,7 @@
 # Authentication
 
 Accounts on the relay, signing in, and proving it's you. The relay's side is in
-`relay/src/auth.rs`, `mfa.rs`, `totp.rs`, `passkeys.rs` and `mail.rs`.
+`relay/src/auth.rs`, `mfa.rs`, `trusted_devices.rs`, `totp.rs`, `passkeys.rs` and `mail.rs`.
 
 ## Accounts
 
@@ -87,6 +87,22 @@ Accounts are invite-only; there is no open sign-up.
   trades it for the session. Wrong codes and refused passkey answers count
   against the client IP and against the account (10 per 15 minutes
   wherever they come from), and against the ticket's tries.
+- **Trusted browsers:** the second step can also ask to trust the browser
+  (`"remember": true`), which gets a `hawk_device` cookie: 32 random bytes,
+  only their SHA-256 stored (`trusted_devices`), `HttpOnly`,
+  `SameSite=Strict`, `Secure` under TLS, and only sent to `/api/login`. At
+  the next login it stands in for the second factor of that account, after
+  the password, and that session doesn't count as stepped up. It lasts 30
+  days from when it was given, not from its last use; the admin can shorten
+  that or turn it off (`trustedDeviceDays` in `/api/admin/policy`), for
+  browsers already trusted too. Address and browser are kept to be looked
+  at, never checked. At most 10 per account, the least recently used making
+  room. Changing the password, adding or removing a factor, the admin's
+  reset and disabling the account forget them all. A session remembers its
+  browser (`sessions.device_id`): revoking the session forgets it, and
+  signing out everywhere else forgets all the others.
+  `GET`/`DELETE /api/account/devices` lists or forgets them. Never offered to
+  a dashboard on another origin, which gets no cookies.
 - **Step-up:** some actions need a factor proved in the last 5 minutes,
   checked by the relay on each request: enrolling, renaming, endorsing and
   removing a machine, sharing and unsharing, changing the password, adding
@@ -116,7 +132,9 @@ Accounts are invite-only; there is no open sign-up.
   after signing in, and keeps anyone from removing their last one.
 - **Audit:** `mfa_added` and `mfa_removed` say which kind of factor and
   its name; `step_up`, `sign_in` and `mfa_failed` say whether it was a
-  passkey, a code or a recovery code.
+  passkey, a code or a recovery code, and `sign_in` whether a trusted
+  browser stood in for it. `device_trusted` and `device_forgotten` say when
+  one was added or removed.
 - Security notices (a factor added or removed, new recovery codes, a
   recovery-code sign-in, a password change, a reset by the admin) go to the
   account's email address when a mailer is configured.

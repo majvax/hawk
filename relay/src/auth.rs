@@ -88,6 +88,20 @@ pub fn session_cookie(token: String, secure: bool) -> Cookie<'static> {
         .build()
 }
 
+/// What makes a browser a trusted one (crate::trusted_devices). Only sent
+/// to the sign-in routes: nothing else has a use for it.
+pub const DEVICE_COOKIE: &str = "hawk_device";
+
+pub fn device_cookie(token: String, lasts: time::Duration, secure: bool) -> Cookie<'static> {
+    Cookie::build((DEVICE_COOKIE, token))
+        .path("/api/login")
+        .http_only(true)
+        .secure(secure)
+        .same_site(SameSite::Strict)
+        .max_age(lasts)
+        .build()
+}
+
 pub fn removal_cookie() -> Cookie<'static> {
     Cookie::build(SESSION_COOKIE).path("/").build()
 }
