@@ -7,6 +7,7 @@ import { type JSX, useEffect, useRef, useState } from "react";
 import {
   automaticChoice,
   choiceName,
+  describeMinutes,
   loadChoice,
   saveChoice,
   settleChoice,
@@ -35,7 +36,7 @@ const keyboardLock = (): KeyboardLock | undefined => (navigator as Navigator & {
 // scrollback survives switching tabs.
 function TerminalView({ id, actions, shown }: { id: string; actions: ShellActions; shown: boolean }): JSX.Element {
   const hostRef = useRef<HTMLDivElement>(null);
-  const terminalRef = useRef<{ terminal: Terminal; fit: FitAddon } | null>(null);
+  const terminalRef = useRef<{ terminal: Terminal; fit: () => void } | null>(null);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -47,20 +48,35 @@ function TerminalView({ id, actions, shown }: { id: string; actions: ShellAction
       scrollback: 5000,
       theme: { background: "#050606" },
     });
-    const fit = new FitAddon();
-    terminal.loadAddon(fit);
+    const addon = new FitAddon();
+    terminal.loadAddon(addon);
     terminal.open(host);
+    // Hidden, the panel has no size. And while a shell's past is written,
+    // the terminal keeps the size that was drawn for.
+    let restoring = false;
+    const fit = (): void => {
+      if (!restoring && host.offsetWidth > 0 && host.offsetHeight > 0) addon.fit();
+    };
     terminalRef.current = { terminal, fit };
 
     const typed = terminal.onData((text) => actions.input(id, text));
     const resized = terminal.onResize(({ cols, rows }) => actions.resize(id, cols, rows));
     // Output is acknowledged once xterm has written it, which is what lets
     // the machine send more.
-    actions.setSink(id, (data, written) => terminal.write(data, written));
-    // Follows the panel's size, full screen included. Hidden, it has none.
-    const observer = new ResizeObserver(() => {
-      if (host.offsetWidth > 0 && host.offsetHeight > 0) fit.fit();
+    actions.setSink(id, {
+      write: (data, written) => terminal.write(data, written),
+      restore: (cols, rows) => {
+        restoring = true;
+        terminal.reset();
+        terminal.resize(cols, rows);
+      },
+      restored: () => {
+        restoring = false;
+        fit();
+      },
     });
+    // Follows the panel's size, full screen included.
+    const observer = new ResizeObserver(fit);
     observer.observe(host);
 
     return () => {
@@ -77,7 +93,7 @@ function TerminalView({ id, actions, shown }: { id: string; actions: ShellAction
   useEffect(() => {
     const current = terminalRef.current;
     if (!shown || current === null) return;
-    current.fit.fit();
+    current.fit();
     actions.resize(id, current.terminal.cols, current.terminal.rows);
     current.terminal.focus();
   }, [shown, id, actions]);
@@ -88,6 +104,8 @@ function TerminalView({ id, actions, shown }: { id: string; actions: ShellAction
 function tabLabel(shell: ShellInfo): string {
   if (shell.state === "opening") return `${shell.title} (starting)`;
   if (shell.state === "failed") return `${shell.title} (failed)`;
+  if (shell.state === "away") return `${shell.title} (reconnecting)`;
+  if (shell.state === "elsewhere") return `${shell.title} (elsewhere)`;
   if (shell.state === "exited") return `${shell.title} (ended)`;
   return shell.title;
 }
@@ -132,6 +150,11 @@ function ShellMenu({
       )}
       {choice.account === "system" && (
         <div className="stage-menu-label shell-menu-warning">SYSTEM has full control of this PC.</div>
+      )}
+      {choices.keepMinutes > 0 && (
+        <div className="stage-menu-label shell-menu-note">
+          Shells keep running for {describeMinutes(choices.keepMinutes)} after you leave. Close ends one.
+        </div>
       )}
     </div>
   );
@@ -321,7 +344,14 @@ export function ShellPanel({
           )}
         </div>
         {active !== null && (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={() => actions.close(active.id)}>
+          <button
+            type="button"
+            className="btn btn-sm btn-ghost"
+            title={active.state === "open" ? "Ends the shell and what it's running" : undefined}
+            // Without the machine it would only look closed.
+            disabled={active.state === "away" && !connected}
+            onClick={() => actions.close(active.id)}
+          >
             Close
           </button>
         )}
@@ -329,7 +359,18 @@ export function ShellPanel({
           {fullscreen ? "Exit full screen" : "Full screen"}
         </button>
       </div>
-      {active !== null && active.state !== "open" && active.state !== "opening" && (
+      {active?.state === "away" && (
+        <div className="shell-status">The connection dropped. The shell is still running, and comes back with it.</div>
+      )}
+      {active?.state === "elsewhere" && (
+        <div className="shell-status">
+          This shell is open in another tab or on another device.{" "}
+          <button type="button" className="btn btn-sm" disabled={!connected} onClick={() => actions.takeOver(active.id)}>
+            Continue here
+          </button>
+        </div>
+      )}
+      {active !== null && (active.state === "exited" || active.state === "failed") && (
         <div className="shell-status">
           {active.message ?? `The shell exited${active.code !== null ? ` with code ${active.code}` : ""}.`}
         </div>

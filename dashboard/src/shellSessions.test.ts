@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
-import { automaticChoice, choiceName, parseChoices, settleChoice, type ShellChoices } from "./shellChoices.js";
-import { SHELL_OP, ShellManager } from "./shellSessions.js";
+import { automaticChoice, choiceName, describeMinutes, parseChoices, settleChoice, type ShellChoices } from "./shellChoices.js";
+import { type OutputSink, SHELL_OP, ShellManager } from "./shellSessions.js";
 
 const both: ShellChoices = {
   user: "PC\\ana",
@@ -10,21 +10,26 @@ const both: ShellChoices = {
     { id: "powershell", name: "Windows PowerShell", accounts: ["user", "system"], bits: [64, 32] },
     { id: "cmd", name: "Command Prompt", accounts: ["user", "system"], bits: [64, 32] },
   ],
+  running: [],
+  keepMinutes: 480,
 };
 // Nobody is signed in, and the owner may use SYSTEM.
 const signedOut: ShellChoices = {
   user: null,
   shells: [{ id: "cmd", name: "Command Prompt", accounts: ["system"], bits: [64, 32] }],
+  running: [],
+  keepMinutes: 480,
 };
 
 describe("shell choices", () => {
   test("the machine's list is checked", () => {
-    expect(parseChoices(both)).toEqual(both);
+    expect(parseChoices({ ...both, keep_minutes: 480 })).toEqual(both);
+    expect(parseChoices({ user: null, shells: [] })).toEqual({ user: null, shells: [], running: [], keepMinutes: 0 });
     expect(parseChoices({ shells: "cmd" })).toBeNull();
     expect(parseChoices(null)).toBeNull();
     // What a newer machine may add is left out, not misread.
     const odd = { id: "x", name: "X", accounts: ["guest"], bits: [64] };
-    expect(parseChoices({ user: "u", shells: [odd, { id: "y" }] })).toEqual({ user: "u", shells: [] });
+    expect(parseChoices({ user: "u", shells: [odd, { id: "y" }] })).toMatchObject({ user: "u", shells: [] });
   });
 
   test("the last pick is kept while the machine offers it", () => {
@@ -32,7 +37,7 @@ describe("shell choices", () => {
     expect(settleChoice(pick, both)).toEqual(pick);
     expect(settleChoice({ ...pick, shell: "pwsh" }, both)).toEqual({ shell: "default", account: "user", bits: null });
     expect(settleChoice(null, both)).toEqual({ shell: "default", account: "user", bits: null });
-    expect(settleChoice(null, { user: null, shells: [] })).toBeNull();
+    expect(settleChoice(null, { ...signedOut, shells: [] })).toBeNull();
   });
 
   test("with nobody signed in, SYSTEM is all there is", () => {
@@ -61,8 +66,138 @@ describe("shell sessions", () => {
     });
     return { sent, manager };
   };
-  const answer = (manager: ShellManager, choices: unknown): void =>
-    manager.handle(SHELL_OP.choices, { id: "list" }, new TextEncoder().encode(JSON.stringify(choices)));
+  const answer = (manager: ShellManager, choices: ShellChoices): void => {
+    const { keepMinutes, ...rest } = choices;
+    const text = JSON.stringify({ ...rest, keep_minutes: keepMinutes });
+    manager.handle(SHELL_OP.choices, { id: "list" }, new TextEncoder().encode(text));
+  };
+  const none = new Uint8Array();
+  const kept = (id: string, attached = false): ShellChoices => ({
+    ...both,
+    running: [{ id, name: "Command Prompt", account: "user", bits: 64, attached }],
+  });
+  // An open shell on a machine that keeps them.
+  const opened = () => {
+    const { sent, manager } = setup();
+    answer(manager, both);
+    const id = manager.open(80, 24, { shell: "cmd", account: "user", bits: 64 }) ?? "";
+    manager.handle(SHELL_OP.opened, { id }, none);
+    const resent: { op: number; header: Record<string, unknown> }[] = [];
+    const reconnect = (): void => {
+      manager.attach(null);
+      manager.attach((op, header) => {
+        resent.push({ op, header: header as Record<string, unknown> });
+        return true;
+      });
+    };
+    return { sent, resent, manager, id, reconnect };
+  };
+  const recorder = () => {
+    const calls: string[] = [];
+    const finish: (() => void)[] = [];
+    const sink: OutputSink = {
+      write: (data, written) => {
+        calls.push(new TextDecoder().decode(data));
+        finish.push(written);
+      },
+      restore: (cols, rows) => calls.push(`restore ${cols}x${rows}`),
+      restored: () => calls.push("restored"),
+    };
+    return { calls, finish, sink };
+  };
+
+  test("a dropped connection leaves it running, and it's attached to again", () => {
+    const { resent, manager, id, reconnect } = opened();
+    reconnect();
+    expect(manager.snapshot()[0]?.state).toBe("away");
+    expect(resent).toEqual([]);
+    // The machine may still count the old connection as having it.
+    answer(manager, kept(id, true));
+    expect(resent).toEqual([{ op: SHELL_OP.attach, header: { id } }]);
+    manager.handle(SHELL_OP.attached, { id, cols: 80, rows: 24, length: 0 }, none);
+    expect(manager.snapshot()).toMatchObject([{ id, state: "open", title: "Command Prompt 1" }]);
+    // Asked again later, it isn't attached to twice.
+    answer(manager, kept(id));
+    expect(resent.length).toBe(1);
+  });
+
+  test("dropping again before the machine answered loses nothing", () => {
+    const { resent, manager, id, reconnect } = opened();
+    reconnect();
+    answer(manager, kept(id));
+    reconnect();
+    answer(manager, kept(id));
+    expect(resent.filter(({ op }) => op === SHELL_OP.attach).length).toBe(2);
+  });
+
+  test("one that isn't there any more has ended", () => {
+    const { manager, reconnect } = opened();
+    reconnect();
+    answer(manager, both);
+    expect(manager.snapshot()[0]?.state).toBe("exited");
+  });
+
+  test("a machine that doesn't keep them ends them with the view", () => {
+    const { manager } = setup();
+    const id = manager.open(80, 24) ?? "";
+    manager.handle(SHELL_OP.opened, { id }, none);
+    manager.attach(null);
+    expect(manager.snapshot()[0]).toMatchObject({ state: "exited", message: "the connection to the machine dropped" });
+  });
+
+  test("the past is written at its own size, and nothing is typed meanwhile", () => {
+    const { resent, manager, id, reconnect } = opened();
+    const { calls, finish, sink } = recorder();
+    manager.setSink(id, sink);
+    reconnect();
+    answer(manager, kept(id));
+    manager.handle(SHELL_OP.attached, { id, cols: 100, rows: 30, length: 4 }, none);
+    manager.handle(SHELL_OP.output, { id, offset: 0 }, new TextEncoder().encode("past"));
+    manager.input(id, "\x1b[?1;2c"); // the terminal answering a question from back then
+    manager.resize(id, 100, 30);
+    expect(resent.map(({ op }) => op)).toEqual([SHELL_OP.attach]);
+    finish[0]?.();
+    expect(calls).toEqual(["restore 100x30", "past", "restored"]);
+    manager.input(id, "x");
+    expect(resent.map(({ op }) => op)).toEqual([SHELL_OP.attach, SHELL_OP.ack, SHELL_OP.input]);
+  });
+
+  test("shells left from another device appear, past included", () => {
+    const { sent, manager } = setup();
+    answer(manager, kept("phone"));
+    expect(sent).toEqual([{ op: SHELL_OP.attach, header: { id: "phone" } }]);
+    manager.handle(SHELL_OP.attached, { id: "phone", cols: 40, rows: 20, length: 2 }, none);
+    manager.handle(SHELL_OP.output, { id: "phone", offset: 0 }, new TextEncoder().encode("hi"));
+    const { calls, sink } = recorder(); // the terminal mounts later
+    manager.setSink("phone", sink);
+    expect(calls).toEqual(["restore 40x20", "hi"]);
+  });
+
+  test("one that's open elsewhere is taken only when asked", () => {
+    const { sent, manager } = setup();
+    answer(manager, kept("tab", true));
+    expect(sent).toEqual([]);
+    expect(manager.snapshot()[0]?.state).toBe("elsewhere");
+    manager.takeOver("tab");
+    expect(sent).toEqual([{ op: SHELL_OP.attach, header: { id: "tab" } }]);
+    manager.handle(SHELL_OP.attached, { id: "tab", cols: 80, rows: 24, length: 0 }, none);
+    manager.handle(SHELL_OP.detached, { id: "tab" }, none);
+    expect(manager.snapshot()[0]?.state).toBe("elsewhere");
+  });
+
+  test("leaving doesn't end them; closing does", () => {
+    const { sent, manager, id } = opened();
+    manager.close(id);
+    expect(sent.at(-1)).toEqual({ op: SHELL_OP.close, header: { id } });
+    const other = opened();
+    const before = other.sent.length;
+    other.manager.leave();
+    expect(other.sent.length).toBe(before);
+  });
+
+  test("times are said plainly", () => {
+    expect([480, 60, 90, 1].map(describeMinutes)).toEqual(["8 hours", "1 hour", "90 minutes", "1 minute"]);
+  });
 
   test("connecting alone asks nothing: the relay would log a shell as used", () => {
     expect(setup().sent).toEqual([]);
@@ -82,6 +217,7 @@ describe("shell sessions", () => {
     const { manager } = setup();
     answer(manager, both);
     manager.handle(SHELL_OP.choices, { id: "list" }, new TextEncoder().encode("{"));
+    manager.handle(SHELL_OP.choices, { id: "list" }, new TextEncoder().encode("{}"));
     expect(manager.offered).toEqual(both);
   });
 
@@ -96,7 +232,7 @@ describe("shell sessions", () => {
   test("without one, the request is what older machines take", () => {
     const { sent, manager } = setup();
     const id = manager.open(80, 24);
-    expect(sent).toEqual([{ op: SHELL_OP.open, header: { id, cols: 80, rows: 24 } }]);
+    expect(sent).toEqual([{ op: SHELL_OP.open, header: { id, cols: 80, rows: 24, keep: true } }]);
     expect(manager.snapshot()[0]).toMatchObject({ title: "Shell 1", system: false });
   });
 });
