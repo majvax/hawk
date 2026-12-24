@@ -388,9 +388,13 @@ struct AuthenticatorSelection {
     user_verification: &'static str,
 }
 
-/// credProtect: an authenticator that can verify its user (a PIN,
-/// biometrics) won't use the passkey without; not enforced, as many
-/// authenticators don't know the extension.
+/// credProtect: without verifying its user (a PIN, biometrics), an
+/// authenticator only uses the passkey for someone who names it, as the
+/// relay does after the password. Not enforced, as many authenticators don't
+/// know the extension. The stricter "userVerificationRequired" is refused by
+/// Chromium unless verification is required of every key, even those that
+/// can't; the relay sees to that itself, for keys that did it when they were
+/// made ([`verify_assertion`]).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CreationExtensions {
@@ -1015,7 +1019,7 @@ pub async fn register_start(
             attestation: "none",
             extensions: CreationExtensions {
                 cred_props: true,
-                credential_protection_policy: "userVerificationRequired",
+                credential_protection_policy: "userVerificationOptionalWithCredentialIDList",
                 enforce_credential_protection_policy: false,
             },
         },
@@ -1991,7 +1995,12 @@ mod tests {
         assert_eq!(algs, [json!(-7), json!(-8), json!(-257)]);
         assert_eq!(public_key["attestation"], "none");
         assert_eq!(public_key["timeout"], 120_000);
+        // Chromium takes this pair, and refuses "userVerificationRequired" with it.
         assert_eq!(public_key["authenticatorSelection"]["userVerification"], "preferred");
+        assert_eq!(
+            public_key["extensions"]["credentialProtectionPolicy"],
+            "userVerificationOptionalWithCredentialIDList"
+        );
         assert_eq!(public_key["excludeCredentials"][0]["id"], b64(&authenticator.credential_id));
 
         // The same authenticator again is turned away at the end too.
