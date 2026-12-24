@@ -177,6 +177,14 @@ jobs:
           workspaces: ". -> app/build/rust"
       - run: flutter pub get --enforce-lockfile
       - run: flutter build windows --release
+      - name: It needs no Visual C++ runtime
+        shell: bash
+        run: |
+          cd build/windows/x64/runner/Release
+          if grep -liE 'msvcp140|vcruntime140' *.exe *.dll; then
+            echo "These need the Visual C++ runtime, which a PC may not have" >&2
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: hawk-native-windows-x64

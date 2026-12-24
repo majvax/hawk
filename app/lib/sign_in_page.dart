@@ -130,6 +130,9 @@ class _SignInPageState extends State<SignInPage> {
     bool autofocus = false,
   }) {
     return Padding(
+      // The code's field takes the place of the relay's: without a key it
+      // would be the same one to Flutter, which only focuses a new one.
+      key: ObjectKey(controller),
       padding: const EdgeInsets.only(bottom: 16),
       child: TextField(
         controller: controller,
