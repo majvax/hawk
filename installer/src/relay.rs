@@ -37,6 +37,10 @@ fn tls_dir() -> PathBuf {
 fn env_path() -> PathBuf {
     Path::new(CONFIG_DIR).join("relay.env")
 }
+/// Who hosts the domain's DNS, and the keys to it.
+fn dns_path() -> PathBuf {
+    Path::new(CONFIG_DIR).join("dns.toml")
+}
 fn update_path() -> PathBuf {
     Path::new(CONFIG_DIR).join("update.toml")
 }
@@ -80,12 +84,12 @@ fn hawk_ids() -> Result<(u32, u32), String> {
     Ok((uid, gid))
 }
 
-/// Readable by root and the hawk group only.
 /// The key a relay that gets its own certificate serves with.
 fn automatic_key_path() -> PathBuf {
     Path::new(DATA_DIR).join("acme/key.pem")
 }
 
+/// Readable by root and the hawk group only.
 fn give_to_hawk_group(path: &Path, mode: u32) -> Result<(), String> {
     let (_, gid) = hawk_ids()?;
     chown(path, Some(0), Some(gid)).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -160,7 +164,7 @@ pub enum Tls {
     /// Made here; machines pin it, browsers warn until it's accepted.
     SelfSigned,
     /// The relay gets and renews one itself, from Let's Encrypt.
-    Automatic { email: Option<String> },
+    Automatic { email: Option<String>, check: NameCheck },
     /// Let's Encrypt through certbot, renewing with the same key.
     Certbot { email: String },
     /// Files the person already has.
@@ -170,6 +174,46 @@ pub enum Tls {
     /// None of its own: a proxy on this server has the certificate and
     /// passes requests on.
     Proxy,
+}
+
+/// How Let's Encrypt is shown that the name is the relay's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NameCheck {
+    /// It connects to the relay.
+    Port443,
+    /// The relay puts a record in the domain's DNS, with this settings file.
+    Dns(DnsFile),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum DnsFile {
+    /// The one the relay has now.
+    Keep,
+    From(PathBuf),
+    Text(String),
+}
+
+/// Never the keys in it.
+impl std::fmt::Debug for DnsFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Keep => f.write_str("Keep"),
+            Self::From(path) => write!(f, "From({})", path.display()),
+            Self::Text(_) => f.write_str("Text(…)"),
+        }
+    }
+}
+
+impl NameCheck {
+    /// From `--dns`, a file or `off`. When it isn't there: as it is now.
+    pub fn from_option(dns: Option<PathBuf>, current: &Current) -> Self {
+        match dns {
+            Some(off) if off.as_os_str() == "off" => Self::Port443,
+            Some(path) => Self::Dns(DnsFile::From(path)),
+            None if current.uses_dns() => Self::Dns(DnsFile::Keep),
+            None => Self::Port443,
+        }
+    }
 }
 
 /// Where the relay listens for a proxy, unless told.
@@ -202,14 +246,17 @@ pub fn covers(cert: &rustls::pki_types::CertificateDer, host: &str) -> bool {
 }
 
 /// Whether Let's Encrypt can give `address` a certificate: it's a public
-/// name, reached on port 443, where it's checked.
-pub fn check_automatic(address: &RelayAddress) -> Result<(), String> {
+/// name, reached on port 443 if that's where it's checked.
+pub fn check_automatic(address: &RelayAddress, check: &NameCheck) -> Result<(), String> {
     let RelayAddress { host, port } = address;
     if host.parse::<IpAddr>().is_ok() || !host.contains('.') {
         return Err(format!("Let's Encrypt needs a public name, and {host} isn't one"));
     }
-    if *port != 443 {
-        return Err(format!("Let's Encrypt checks the name on port 443, and the address has {port}"));
+    if *port != 443 && *check == NameCheck::Port443 {
+        return Err(format!(
+            "Let's Encrypt checks the name on port 443, and the address has {port}. Through the domain's DNS (--dns), \
+             any port will do"
+        ));
     }
     Ok(())
 }
@@ -218,11 +265,12 @@ pub fn check_automatic(address: &RelayAddress) -> Result<(), String> {
 /// certificate that fits the address stays, so that a reinstall never
 /// trades a trusted one for a self-signed one.
 pub fn default_tls(public_url: &str) -> Tls {
-    if Current::read().is_proxied() {
+    let current = Current::read();
+    if current.is_proxied() {
         return Tls::Proxy;
     }
-    if Current::read().is_automatic() {
-        return Tls::Automatic { email: None };
+    if current.is_automatic() {
+        return Tls::Automatic { email: None, check: NameCheck::from_option(None, &current) };
     }
     let fits = RelayAddress::parse(public_url)
         .is_ok_and(|address| check_certificate(&cert_path(), &key_path()).is_ok_and(|cert| covers(&cert, &address.host)));
@@ -588,6 +636,11 @@ impl Current {
         self.setting("HAWK_ACME") == Some("on")
     }
 
+    /// And to prove the name is its own through the domain's DNS.
+    pub fn uses_dns(&self) -> bool {
+        self.is_automatic() && self.setting("HAWK_ACME_DNS").is_some()
+    }
+
     pub fn port(&self) -> Option<u16> {
         self.setting("PORT")?.parse().ok()
     }
@@ -634,7 +687,7 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
             return Err("the relay gets its own certificate: --tls letsencrypt keeps it that way".into());
         }
         Tls::Keep => drop(check_certificate(&cert_path(), &key_path())?),
-        Tls::Automatic { .. } => check_automatic(&address)?,
+        Tls::Automatic { check, .. } => check_automatic(&address, check)?,
         Tls::Certbot { .. } if !has_certbot() => return Err(NO_CERTBOT.into()),
         Tls::Certbot { .. } | Tls::SelfSigned | Tls::Proxy => {}
     }
@@ -656,6 +709,12 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         }
     }
 
+    // A mistake in it would stop the new relay from starting.
+    let dns = match &options.tls {
+        Tls::Automatic { check: NameCheck::Dns(file), .. } => check_dns_file(file, &unpacked, report)?,
+        _ => None,
+    };
+
     report.step(format!("Installing Hawk relay {}", release.manifest.version));
     if run("id", &["-u", USER]).is_err() {
         report.detail(format!("Creating the {USER} system user"));
@@ -671,7 +730,7 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     if was_running {
         systemctl(&["stop", UNIT])?;
     }
-    let installed = put_in_place(&options, &address, &public_url, listen_port, settings, &unpacked, report)
+    let installed = put_in_place(&options, &address, &public_url, listen_port, settings, dns.as_deref(), &unpacked, report)
         .and_then(|()| save_installed(&release.manifest.version));
     if let Err(error) = installed {
         // Better the relay as it was than none at all. It never ran in
@@ -692,8 +751,8 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         let pin = current_pin()?;
         report.ok(format!("TLS key pin (machines check this): {pin}"));
     }
-    if matches!(options.tls, Tls::Automatic { .. }) {
-        wait_for_certificate(&address, report);
+    if let Tls::Automatic { check, .. } = &options.tls {
+        wait_for_certificate(&address, check, report);
     }
     match admin_invite() {
         Some(link) => report.ok(format!("Create the admin account (link works once, for 7 days): {link}")),
@@ -715,7 +774,7 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
 
 /// The relay asks for its first certificate as it starts. Without one it
 /// runs all the same and keeps trying, so this only says how it went.
-fn wait_for_certificate(address: &RelayAddress, report: &Report) {
+fn wait_for_certificate(address: &RelayAddress, check: &NameCheck, report: &Report) {
     #[derive(Deserialize)]
     struct Status {
         tls: Option<Served>,
@@ -726,9 +785,14 @@ fn wait_for_certificate(address: &RelayAddress, report: &Report) {
         expires_at: Option<i64>,
         error: Option<String>,
     }
-    report.detail(format!("Waiting for Let's Encrypt to check {} over port 443", address.host));
+    let (how, patience) = match check {
+        NameCheck::Port443 => ("over port 443", 120),
+        // A provider takes its time to publish a record.
+        NameCheck::Dns(_) => ("through its DNS, which can take a few minutes", 5 * 60),
+    };
+    report.detail(format!("Waiting for Let's Encrypt to check {} {how}", address.host));
     let relay = install_dir().join("hawk-relay").display().to_string();
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let deadline = Instant::now() + Duration::from_secs(patience);
     let mut why = "it's taking long".to_owned();
     while Instant::now() < deadline {
         let status = run(&relay, &["status", "--json"]).ok();
@@ -784,14 +848,44 @@ pub fn is_running() -> bool {
     systemctl(&["is-active", "--quiet", UNIT]).is_ok()
 }
 
+/// Has the new relay read the DNS settings, while the old one still runs.
+/// Returns what to write, unless they stay as they are.
+fn check_dns_file(file: &DnsFile, unpacked: &Path, report: &Report) -> Result<Option<String>, String> {
+    let (text, name) = match file {
+        DnsFile::Keep => return Ok(None),
+        DnsFile::From(path) => {
+            let text = fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+            (text, path.display().to_string())
+        }
+        DnsFile::Text(text) => (text.clone(), "the DNS settings".to_owned()),
+    };
+    // Beside the release, where only root can look.
+    let copy = unpacked.join("dns.toml");
+    write_file(&copy, &text, 0o600)?;
+    let relay = unpacked.join("hawk-relay");
+    fs::set_permissions(&relay, fs::Permissions::from_mode(0o755)).map_err(|error| error.to_string())?;
+    // Where programs can't run from the temporary folder, the relay's own
+    // log has to say it.
+    let Ok(checked) = Command::new(&relay).arg("check-dns-file").arg(&copy).output() else { return Ok(Some(text)) };
+    if !checked.status.success() {
+        let said = String::from_utf8_lossy(&checked.stderr);
+        let said = said.trim().trim_start_matches("Error: ").trim_matches('"');
+        return Err(said.replace(&copy.display().to_string(), &name).replace("\\\"", "\""));
+    }
+    report.ok(format!("DNS records through {}", String::from_utf8_lossy(&checked.stdout).trim()));
+    Ok(Some(text))
+}
+
 /// The part of an install that's done with the relay stopped: its files,
 /// certificate, settings and units.
+#[allow(clippy::too_many_arguments)]
 fn put_in_place(
     options: &InstallOptions,
     address: &RelayAddress,
     public_url: &str,
     listen_port: u16,
     settings: UpdateSettings,
+    dns: Option<&str>,
     unpacked: &Path,
     report: &Report,
 ) -> Result<(), String> {
@@ -836,7 +930,17 @@ fn put_in_place(
             dropped.push("HAWK_TRUSTED_PROXIES");
         }
     }
-    if let Tls::Automatic { email } = &options.tls {
+    if let Some(dns) = dns {
+        write_file(&dns_path(), dns, 0o600)?;
+        give_to_hawk_group(&dns_path(), 0o640)?;
+        ours.push(("HAWK_ACME_DNS", dns_path().display().to_string()));
+    } else if !matches!(options.tls, Tls::Automatic { check: NameCheck::Dns(_), .. }) {
+        dropped.push("HAWK_ACME_DNS");
+        if before.uses_dns() && dns_path().exists() {
+            report.detail(format!("{} isn't used any more: delete it, there are keys in it", dns_path().display()));
+        }
+    }
+    if let Tls::Automatic { email, .. } = &options.tls {
         ours.push(("HAWK_ACME", "on".to_owned()));
         if let Some(email) = email {
             ours.push(("HAWK_ACME_EMAIL", email.clone()));
@@ -1203,6 +1307,23 @@ mod tests {
         assert_eq!(merged_env(&ours, &[], &after).unwrap(), env);
         // No setting can smuggle in another.
         assert!(merged_env(&[("PUBLIC_URL", "x\nHOST=y".into())], &[], &[]).is_err());
+    }
+
+    #[test]
+    fn the_name_is_checked_as_before_unless_told() {
+        let at = |env: &str| Current::from_settings("1.0.0", env, "notify");
+        let with_dns = at("HAWK_ACME=on\nHAWK_ACME_DNS=/etc/hawk/dns.toml\n");
+        assert_eq!(NameCheck::from_option(None, &with_dns), NameCheck::Dns(DnsFile::Keep));
+        assert_eq!(NameCheck::from_option(Some("off".into()), &with_dns), NameCheck::Port443);
+        assert_eq!(NameCheck::from_option(None, &at("HAWK_ACME=on\n")), NameCheck::Port443);
+        assert!(!at("HAWK_ACME_DNS=/etc/hawk/dns.toml\n").uses_dns());
+        let from = NameCheck::from_option(Some("/root/dns.toml".into()), &at(""));
+        assert_eq!(from, NameCheck::Dns(DnsFile::From("/root/dns.toml".into())));
+        let address = |text: &str| RelayAddress::parse(text).unwrap();
+        assert!(check_automatic(&address("relay.example.com:8443"), &from).is_ok());
+        assert!(check_automatic(&address("relay.example.com:8443"), &NameCheck::Port443).is_err());
+        assert!(check_automatic(&address("192.0.2.1"), &from).is_err());
+        assert!(!format!("{:?}", DnsFile::Text("api_token = \"hunter2\"".into())).contains("hunter2"));
     }
 
     #[test]

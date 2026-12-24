@@ -70,6 +70,11 @@ Each release's section becomes its release notes (see
   keeps its key when it's installed again that way. Until the first one
   comes, a self-signed certificate is served, and `hawk-relay status` says
   what's wrong. Works in Docker too.
+- **Certificates for relays the internet can't reach.** With the keys to the
+  domain's DNS, the relay proves the name is its own there instead of on
+  port 443. OVH and Cloudflare are built in; others work through acme.sh's
+  scripts or a program of your own. The guided install asks for the keys
+  (`--tls letsencrypt --dns FILE` in a script).
 - **A docs page on certificates**: which way to get one, and how.
 - **Installing the relay again keeps what was set up.** Settings added to
   `relay.env` by hand used to be dropped, and without `--tls` a Let's Encrypt

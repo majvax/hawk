@@ -34,7 +34,8 @@ Either way it checks the release's signature, then:
   `hawk` user under systemd (`hawk-relay.service`), locked down to its
   data folder, `/var/lib/hawk`;
 - sets up [the certificate](/docs/certificates): with `--tls letsencrypt`
-  the relay gets one and renews it by itself, over port 443, `--tls
+  the relay gets one and renews it by itself, over port 443 or, with
+  `--dns`, through your domain's DNS; `--tls
   self-signed` makes one, `--tls proxy` leaves it to
   [nginx or Caddy](#behind-a-reverse-proxy), `--tls existing --cert … --key …` uses
   yours, and `--tls keep` leaves the one an earlier install set up. Without
@@ -147,7 +148,7 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `PUBLIC_URL` | the listen address | The address people reach the dashboard at. Used in the links the relay logs and emails. Set it in production. |
 | `TLS_CERT_PATH` | `certs/dev-cert.pem` | TLS certificate (PEM). |
 | `TLS_KEY_PATH` | `certs/dev-key.pem` | TLS private key (PEM). |
-| `HAWK_ACME`, `HAWK_ACME_EMAIL`, `HAWK_ACME_DIRECTORY`, `HAWK_ACME_CA_FILE` | off | A certificate from Let's Encrypt, instead of those files. See [Certificates](/docs/certificates#built-in). |
+| `HAWK_ACME`, `HAWK_ACME_EMAIL`, `HAWK_ACME_DNS`, `HAWK_ACME_DIRECTORY`, `HAWK_ACME_CA_FILE` | off | A certificate from Let's Encrypt, instead of those files. See [Certificates](/docs/certificates#built-in). |
 | `HAWK_DB_PATH` | `data/hawk.db` | The SQLite database. |
 | `HAWK_SECRET_KEY_PATH` | `secret.key` beside the database | The key two-factor secrets are encrypted with. |
 | `HAWK_SMTP_URL` | none | Mail server, to send verification links and security notices. See [Email](#email). |
