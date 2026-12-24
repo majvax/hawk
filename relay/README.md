@@ -117,6 +117,10 @@ before they sign in.
   over TLS-ALPN-01 on the relay's own port, swapped in while it runs, always
   with the same key. The key, certificate and account are in `acme/` beside
   the database.
+- **Certificates through DNS** (`dns/`, `HAWK_ACME_DNS`): for a relay the
+  authority can't reach. OVH and Cloudflare are built in, and `script.rs` runs
+  acme.sh's scripts or a program of the admin's. To build in another, add a
+  file with `add` and `remove`, and an entry in `Settings`.
 - **Commands** (`terminal.rs`, `hawk-relay --help`) ask the running relay
   over a Unix socket, `admin.sock` beside the database
   (`HAWK_ADMIN_SOCKET`, or `off`): one line of JSON each way. The socket is

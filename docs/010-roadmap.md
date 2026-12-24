@@ -74,7 +74,7 @@ the top, and keeps the original plan.
 | 007 | [Audio](roadmap/007-audio.md) | built |
 | 008 | [Clipboard sync and file transfer](roadmap/008-clipboard-and-files.md) | built |
 | 009 | [Remote power actions, reboot-and-reconnect and Wake-on-LAN](roadmap/009-remote-power.md) | built, except Wake-on-LAN, sleep and hibernate |
-| 010 | [Relay operations](roadmap/010-relay-operations.md) | built, except certificates through DNS |
+| 010 | [Relay operations](roadmap/010-relay-operations.md) | built |
 | 011 | [Trusted devices](roadmap/011-trusted-devices.md) | built |
 | 012 | [Native dashboard app](roadmap/012-native-app.md) | built, except full keyboard capture and keys in the OS keychain |
 | 013 | [Documentation and about pages](roadmap/013-documentation-and-about.md) | first pass of `/docs` built; `/about` not built |

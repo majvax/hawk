@@ -4,7 +4,8 @@
 //! The authority checks the name over the port the relay already serves
 //! (TLS-ALPN-01, RFC 8737): it connects to port 443 asking for the protocol
 //! `acme-tls/1`, and is shown a certificate only this relay could have made.
-//! No port 80, and no other program.
+//! No port 80, and no other program. Or, for a relay it can't reach, through
+//! a record in the domain's DNS ([`crate::dns`], `HAWK_ACME_DNS`).
 //!
 //! Machines pin the key, so there's one, made once (or taken over from the
 //! certificate files used before) and kept through every renewal. Until the
@@ -30,12 +31,14 @@ use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use tracing::{error, info, warn};
 
-use crate::auth;
+use crate::{auth, dns};
 
 /// What a validating authority asks for instead of HTTP.
 const ACME_PROTOCOL: &[u8] = b"acme-tls/1";
 /// One attempt, from the account to the certificate.
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// With a DNS record, there's also the wait until it's published.
+const DNS_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(10 * 60 + dns::lookup::PATIENCE.as_secs());
 /// After each failure in a row. Let's Encrypt allows five failed checks of a
 /// name an hour; the first hour has four.
 const RETRY_AFTER: [Duration; 6] = [
@@ -58,6 +61,8 @@ pub struct AcmeConfig {
     /// What to trust for the authority's own certificate, instead of the
     /// system's: for one inside a company.
     pub ca_file: Option<PathBuf>,
+    /// To prove the name is ours in its DNS rather than on port 443.
+    pub dns: Option<dns::Settings>,
     pub folder: PathBuf,
 }
 
@@ -68,6 +73,7 @@ impl AcmeConfig {
         email: Option<&str>,
         directory: Option<&str>,
         ca_file: Option<PathBuf>,
+        dns: Option<&Path>,
         public_url: Option<&str>,
         folder: PathBuf,
     ) -> Result<Option<Self>, String> {
@@ -82,8 +88,14 @@ impl AcmeConfig {
             Some(url::Host::Domain(domain)) if domain.contains('.') => domain.trim_end_matches('.').to_owned(),
             _ => return Err("HAWK_ACME needs a public name in PUBLIC_URL, like https://relay.example.com".into()),
         };
-        if url.scheme() != "https" || url.port_or_known_default() != Some(443) {
-            return Err("HAWK_ACME needs an https PUBLIC_URL without a port: the name is checked on port 443".into());
+        let dns = dns.filter(|path| !path.as_os_str().is_empty()).map(dns::Settings::read).transpose()?;
+        if url.scheme() != "https" {
+            return Err("HAWK_ACME needs an https PUBLIC_URL".into());
+        }
+        if dns.is_none() && url.port_or_known_default() != Some(443) {
+            return Err("HAWK_ACME needs a PUBLIC_URL without a port: the name is checked on port 443. With \
+                        HAWK_ACME_DNS it's checked through its DNS instead"
+                .into());
         }
         let email = email.map(str::trim).filter(|email| !email.is_empty());
         if email.is_some_and(|email| !email.contains('@') || email.contains(char::is_whitespace)) {
@@ -95,7 +107,7 @@ impl AcmeConfig {
             Some(url) if url.starts_with("https://") => url.to_owned(),
             Some(_) => return Err("HAWK_ACME_DIRECTORY is an https address, or staging".into()),
         };
-        Ok(Some(Self { domain, email: email.map(str::to_owned), directory, ca_file, folder }))
+        Ok(Some(Self { domain, email: email.map(str::to_owned), directory, ca_file, dns, folder }))
     }
 
     fn key_path(&self) -> PathBuf {
@@ -106,6 +118,14 @@ impl AcmeConfig {
     }
     fn account_path(&self) -> PathBuf {
         self.folder.join("account.json")
+    }
+    /// For the scripts of a DNS provider, while they're needed.
+    fn scratch_path(&self) -> PathBuf {
+        self.folder.join("scratch")
+    }
+
+    fn how(&self) -> &'static str {
+        if self.dns.is_some() { "through its DNS" } else { "over port 443" }
     }
 
     /// The pin of the key this relay serves with, for the health check, a
@@ -132,6 +152,8 @@ pub struct Certificates {
     serving: RwLock<Arc<CertifiedKey>>,
     /// Shown to the authority, while it's checking.
     challenge: RwLock<Option<Arc<CertifiedKey>>>,
+    /// In the domain's DNS, while it's checking.
+    record: Mutex<Option<dns::Record>>,
     progress: Mutex<Progress>,
     /// When to renew, unix time. None: now.
     renew_at: Mutex<Option<i64>>,
@@ -162,6 +184,8 @@ impl Certificates {
     /// file the relay used until now, whose pin machines may have.
     pub fn open(config: AcmeConfig, before: Option<&Path>) -> Result<Self, String> {
         make_folder(&config.folder)?;
+        // From an attempt that was cut short: scripts note keys there.
+        let _ = std::fs::remove_dir_all(config.scratch_path());
         let key_path = config.key_path();
         let key = if key_path.exists() {
             read_key(&key_path)?
@@ -197,6 +221,7 @@ impl Certificates {
             key,
             serving: RwLock::new(serving),
             challenge: RwLock::new(None),
+            record: Mutex::new(None),
             progress: Mutex::new(Progress { expires_at, ..Progress::default() }),
             renew_at: Mutex::new(renew_at),
         })
@@ -234,8 +259,10 @@ impl Certificates {
                     continue;
                 }
                 info!(domain = %self.config.domain, authority = %self.config.directory, "asking for a certificate");
-                let attempt = tokio::time::timeout(ATTEMPT_TIMEOUT, self.obtain()).await;
+                let timeout = if self.config.dns.is_some() { DNS_ATTEMPT_TIMEOUT } else { ATTEMPT_TIMEOUT };
+                let attempt = tokio::time::timeout(timeout, self.obtain()).await;
                 *locked!(self.challenge.write()) = None;
+                self.remove_record().await;
                 let result = attempt.unwrap_or_else(|_| Err("the authority took too long".into()));
                 let Err(error) = result else {
                     failures = 0;
@@ -277,18 +304,25 @@ impl Certificates {
             if authorization.status == AuthorizationStatus::Valid {
                 continue;
             }
+            let kind = if self.config.dns.is_some() { ChallengeType::Dns01 } else { ChallengeType::TlsAlpn01 };
             let mut challenge = authorization
-                .challenge(ChallengeType::TlsAlpn01)
-                .ok_or("the authority doesn't check names over port 443 (tls-alpn-01)")?;
-            let proof = challenge_certificate(&self.config.domain, challenge.key_authorization().digest().as_ref())?;
-            *locked!(self.challenge.write()) = Some(proof);
+                .challenge(kind)
+                .ok_or_else(|| format!("the authority doesn't check names {}", self.config.how()))?;
+            let proof = challenge.key_authorization();
+            match &self.config.dns {
+                Some(dns) => self.publish(dns, &proof.dns_value()).await?,
+                None => {
+                    let certificate = challenge_certificate(&self.config.domain, proof.digest().as_ref())?;
+                    *locked!(self.challenge.write()) = Some(certificate);
+                }
+            }
             challenge.set_ready().await.map_err(|error| error.to_string())?;
         }
 
         let patience = RetryPolicy::new().timeout(Duration::from_secs(90));
         match order.poll_ready(&patience).await {
             Ok(OrderStatus::Ready | OrderStatus::Valid) => {}
-            Ok(_) | Err(instant_acme::Error::Api(_)) => return Err(why_refused(&mut order, &self.config.domain).await),
+            Ok(_) | Err(instant_acme::Error::Api(_)) => return Err(why_refused(&mut order, &self.config).await),
             Err(error) => return Err(error.to_string()),
         }
 
@@ -308,6 +342,31 @@ impl Certificates {
         let days = (issued.expires_at - auth::now()) / (24 * 3600);
         info!(domain = %self.config.domain, days, "there's a new certificate, with the same key");
         Ok(())
+    }
+
+    /// Puts the proof in the domain's DNS, and waits until it's there for
+    /// everyone.
+    async fn publish(&self, dns: &dns::Settings, proof: &str) -> Result<(), String> {
+        let name = format!("_acme-challenge.{}", self.config.domain);
+        let scratch = self.config.scratch_path();
+        make_folder(&scratch)?;
+        info!(name, provider = dns.name(), "adding a DNS record");
+        let record = dns.add(&name, proof, &scratch).await?;
+        *locked!(self.record.lock()) = Some(record);
+        dns::lookup::wait_until_seen(&name, proof).await;
+        Ok(())
+    }
+
+    /// However the attempt ended. One left behind does no harm.
+    async fn remove_record(&self) {
+        let Some(dns) = &self.config.dns else { return };
+        let record = locked!(self.record.lock()).take();
+        if let Some(record) = record
+            && let Err(error) = dns.remove(&record, &self.config.scratch_path()).await
+        {
+            warn!(name = record.name, %error, "the DNS record couldn't be removed, it can be deleted by hand");
+        }
+        let _ = std::fs::remove_dir_all(self.config.scratch_path());
     }
 
     async fn account(&self) -> Result<Account, String> {
@@ -334,7 +393,7 @@ impl Certificates {
 
 /// "HTTP request failure" says little; what's under it says "connection
 /// refused".
-fn with_causes(error: &dyn std::error::Error) -> String {
+pub fn with_causes(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut cause = error.source();
     while let Some(next) = cause {
@@ -348,17 +407,18 @@ fn with_causes(error: &dyn std::error::Error) -> String {
 }
 
 /// What the authority found when it checked the name.
-async fn why_refused(order: &mut instant_acme::Order, domain: &str) -> String {
+async fn why_refused(order: &mut instant_acme::Order, config: &AcmeConfig) -> String {
+    let (domain, how) = (&config.domain, config.how());
     let mut authorizations = order.authorizations();
     while let Some(authorization) = authorizations.next().await {
         let Ok(mut authorization) = authorization else { continue };
         let Ok(state) = authorization.refresh().await else { continue };
         if let Some(problem) = state.challenges.iter().find_map(|challenge| challenge.error.as_ref()) {
             let detail = problem.detail.as_deref().unwrap_or("no reason given");
-            return format!("{domain} couldn't be checked over port 443: {detail}");
+            return format!("{domain} couldn't be checked {how}: {detail}");
         }
     }
-    format!("{domain} couldn't be checked over port 443")
+    format!("{domain} couldn't be checked {how}")
 }
 
 /// How long until `at`; None when it's past or unset.
@@ -506,7 +566,7 @@ mod tests {
     const DAY: i64 = 24 * 3600;
 
     fn parse(on: &str, url: Option<&str>) -> Result<Option<AcmeConfig>, String> {
-        AcmeConfig::parse(Some(on), None, None, None, url, "/nowhere".into())
+        AcmeConfig::parse(Some(on), None, None, None, None, url, "/nowhere".into())
     }
 
     /// A folder of its own, gone when dropped.
@@ -563,11 +623,27 @@ mod tests {
             assert!(parse(on, url).is_err(), "{on} {url:?}");
         }
         let with = |email, directory| {
-            AcmeConfig::parse(Some("on"), email, directory, None, Some("https://relay.example.com"), "/n".into())
+            AcmeConfig::parse(Some("on"), email, directory, None, None, Some("https://relay.example.com"), "/n".into())
         };
         assert!(with(Some("you"), None).is_err());
         assert!(with(None, Some("http://ca")).is_err());
         assert!(with(None, Some("staging")).unwrap().unwrap().directory.contains("staging"));
+    }
+
+    /// Through DNS, nobody has to reach the relay: any port will do.
+    #[test]
+    fn dns_needs_no_port_443() {
+        let folder = Folder::new("dns");
+        let file = folder.0.join("dns.toml");
+        std::fs::write(&file, "provider = \"cloudflare\"\napi_token = \"t\"").unwrap();
+        let parse = |url: &str| AcmeConfig::parse(Some("on"), None, None, None, Some(&file), Some(url), "/n".into());
+        assert_eq!(parse("https://relay.example.com:8443").unwrap().unwrap().how(), "through its DNS");
+        assert!(parse("https://192.0.2.1").is_err());
+        std::fs::remove_file(&file).unwrap();
+        assert!(parse("https://relay.example.com").unwrap_err().contains("dns.toml"));
+        // Off, it isn't even read.
+        let off = AcmeConfig::parse(None, None, None, None, Some(&file), None, "/n".into());
+        assert_eq!(off, Ok(None));
     }
 
     #[test]

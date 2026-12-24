@@ -1,6 +1,6 @@
 # Relay operations
 
-*Status: built, except certificates through DNS.*
+*Status: built.*
 
 Running the relay on a VPS should be a documented path, not an exercise.
 It's one binary and one SQLite file, which makes this mostly packaging and
@@ -16,7 +16,8 @@ a request id on every line about one (`relay/src/logs.rs`); nginx and Caddy
 examples; and commands to manage it (`hawk-relay manage`, `status`, `users`, `invite`
 and so on) over a local socket; a guided install
 (`installer/src/wizard.rs`); and certificates from Let's Encrypt over port
-443, with a key that stays (`relay/src/acme.rs`). See
+443 or through the domain's DNS (`relay/src/dns/`), with a key that stays
+(`relay/src/acme.rs`). See
 `dashboard/docs/02-relay.md`. The plan as it was:
 
 * **Container image and compose file.** Multi-stage build (cargo release +

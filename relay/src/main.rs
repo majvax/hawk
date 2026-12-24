@@ -11,6 +11,7 @@ mod auth;
 mod backup;
 mod client_ip;
 mod db;
+mod dns;
 mod error;
 mod healthcheck;
 mod logs;
@@ -172,6 +173,7 @@ impl Config {
             std::env::var("HAWK_ACME_EMAIL").ok().as_deref(),
             std::env::var("HAWK_ACME_DIRECTORY").ok().as_deref(),
             std::env::var_os("HAWK_ACME_CA_FILE").map(PathBuf::from),
+            std::env::var_os("HAWK_ACME_DNS").map(PathBuf::from).as_deref(),
             public_url.as_deref(),
             beside_db("acme"),
         )?;
@@ -385,6 +387,12 @@ async fn main() -> Result<(), String> {
                 eprintln!("unhealthy: {error}");
                 std::process::exit(1);
             }
+            return Ok(());
+        }
+        // For hawk-setup, before it stops the relay that's running.
+        Some("check-dns-file") => {
+            let file = std::env::args_os().nth(2).ok_or("which file?")?;
+            println!("{}", dns::Settings::read(std::path::Path::new(&file))?.name());
             return Ok(());
         }
         Some("clear-networks") => {

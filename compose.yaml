@@ -21,6 +21,9 @@ services:
       # A certificate from Let's Encrypt, renewed by itself. Port 443 has to
       # be open to the internet. See dashboard/docs/12-certificates.md.
       # HAWK_ACME: "on"
+      # Or, if it can't be: with the keys to your domain's DNS (OVH,
+      # Cloudflare), in a file mounted below.
+      # HAWK_ACME_DNS: /etc/hawk/dns.toml
       HAWK_BACKUP_DIR: /var/lib/hawk-backups
       HAWK_BACKUP_INTERVAL: "24"   # hours
       HAWK_BACKUP_KEEP: "7"
@@ -32,6 +35,7 @@ services:
       - hawk-data:/var/lib/hawk
       - hawk-backups:/var/lib/hawk-backups
       - ./tls:/etc/hawk/tls:ro
+      # - ./dns.toml:/etc/hawk/dns.toml:ro
     read_only: true
     tmpfs:
       - /tmp

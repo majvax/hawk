@@ -24,7 +24,7 @@ use ratatui::widgets::{Block, Padding, Paragraph, Wrap};
 
 use crate::probe::RelayAddress;
 use crate::proxy;
-use crate::relay::{self, Current, Firewall, InstallOptions, Mail, Tls};
+use crate::relay::{self, Current, DnsFile, Firewall, InstallOptions, Mail, NameCheck, Tls};
 use crate::release::Overrides;
 use crate::report::Report;
 
@@ -33,6 +33,8 @@ pub struct Given {
     pub port: Option<u16>,
     pub tls: Option<Certificate>,
     pub email: Option<String>,
+    /// The file with the keys to the domain's DNS.
+    pub dns: Option<PathBuf>,
     pub cert: Option<PathBuf>,
     pub key: Option<PathBuf>,
     pub mail: Option<Mail>,
@@ -43,10 +45,23 @@ pub struct Given {
 pub enum Certificate {
     Keep,
     LetsEncrypt,
+    /// Let's Encrypt too, checking the name in the domain's DNS.
+    Dns,
     SelfSigned,
     Own,
     /// A proxy on this server has it.
     Proxy,
+}
+
+/// Who hosts the domain's DNS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Provider {
+    /// As the installed relay has it.
+    Keep,
+    Ovh,
+    Cloudflare,
+    /// Any other, in a file they wrote.
+    File,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +96,12 @@ enum Field {
     Address,
     Port,
     Email,
+    OvhEndpoint,
+    OvhKey,
+    OvhSecret,
+    OvhConsumer,
+    CloudflareToken,
+    DnsFile,
     Cert,
     Key,
     SmtpUrl,
@@ -88,13 +109,19 @@ enum Field {
 }
 
 impl Field {
-    const COUNT: usize = 7;
+    const COUNT: usize = 13;
 
     fn label(self) -> &'static str {
         match self {
             Self::Address => "Address",
             Self::Port => "Port to listen on",
             Self::Email => "Email",
+            Self::OvhEndpoint => "API",
+            Self::OvhKey => "Application key",
+            Self::OvhSecret => "Application secret",
+            Self::OvhConsumer => "Consumer key",
+            Self::CloudflareToken => "API token",
+            Self::DnsFile => "Settings file",
             Self::Cert => "Certificate file",
             Self::Key => "Key file",
             Self::SmtpUrl => "Mail server",
@@ -108,11 +135,23 @@ impl Field {
             Self::Address => "relay.example.com",
             Self::Port => "optional",
             Self::Email => "optional, for Let's Encrypt to reach you",
+            Self::OvhEndpoint => "ovh-eu, ovh-ca or ovh-us",
+            Self::OvhKey => "from eu.api.ovh.com/createToken",
+            Self::OvhSecret | Self::OvhConsumer => "from the same page",
+            Self::CloudflareToken => "with the right to edit the zone's DNS",
+            Self::DnsFile => "/path/to/dns.toml, see the docs on certificates",
             Self::Cert => "/path/to/fullchain.pem",
             Self::Key => "/path/to/privkey.pem",
             Self::SmtpUrl => "smtp://user:password@smtp.example.com:587?tls=required",
             Self::MailFrom => "Hawk <hawk@example.com>",
         }
+    }
+}
+
+impl Field {
+    /// Shown only while it's being typed.
+    fn is_secret(self) -> bool {
+        matches!(self, Self::OvhKey | Self::OvhSecret | Self::OvhConsumer | Self::CloudflareToken)
     }
 }
 
@@ -157,6 +196,7 @@ impl Text {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
     Certificate(Certificate),
+    Provider(Provider),
     Mail(bool),
     Updates(&'static str),
     Field(Field),
@@ -201,6 +241,8 @@ struct Answers {
     port: Option<u16>,
     certificate: Certificate,
     email: String,
+    /// With [`Certificate::Dns`].
+    dns: DnsFile,
     cert: PathBuf,
     key: PathBuf,
     mail: Option<(String, String)>,
@@ -232,8 +274,11 @@ struct Wizard {
     focus: usize,
     fields: [Text; Field::COUNT],
     certificate: Certificate,
+    provider: Provider,
     mail: bool,
     updates: &'static str,
+    /// There are DNS settings to keep.
+    has_dns: bool,
     /// An installed relay's release: this is a reinstall.
     installed: Option<String>,
     /// There's a certificate to keep.
@@ -255,6 +300,7 @@ impl Wizard {
         let settled = given.tls.is_some() || current.is_proxied() || current.is_automatic();
         let certificate = given.tls.unwrap_or(match has_certificate {
             _ if current.is_proxied() => Certificate::Proxy,
+            _ if current.uses_dns() => Certificate::Dns,
             _ if current.is_automatic() => Certificate::LetsEncrypt,
             true => Certificate::Keep,
             false => Certificate::LetsEncrypt,
@@ -264,6 +310,12 @@ impl Wizard {
             focus: 0,
             fields: Default::default(),
             certificate,
+            provider: match given.dns {
+                Some(_) => Provider::File,
+                None if current.uses_dns() => Provider::Keep,
+                None => Provider::Ovh,
+            },
+            has_dns: current.uses_dns(),
             mail: false,
             updates: UPDATES[0],
             installed: current.version.clone(),
@@ -288,6 +340,8 @@ impl Wizard {
         let email = given.email.or_else(|| current.setting("HAWK_ACME_EMAIL").map(str::to_owned));
         wizard.set(Field::Email, &email.unwrap_or_default());
         let path = |path: Option<PathBuf>| path.map(|path| path.display().to_string()).unwrap_or_default();
+        wizard.set(Field::OvhEndpoint, "ovh-eu");
+        wizard.set(Field::DnsFile, &path(given.dns));
         wizard.set(Field::Cert, &path(given.cert));
         wizard.set(Field::Key, &path(given.key));
         let mail = match given.mail {
@@ -328,6 +382,7 @@ impl Wizard {
                 let choices = [
                     Certificate::Keep,
                     Certificate::LetsEncrypt,
+                    Certificate::Dns,
                     Certificate::Proxy,
                     Certificate::SelfSigned,
                     Certificate::Own,
@@ -337,6 +392,7 @@ impl Wizard {
                     match choice {
                         _ if choice != self.certificate => {}
                         Certificate::LetsEncrypt => items.push(Item::Field(Field::Email)),
+                        Certificate::Dns => self.add_dns_items(&mut items),
                         Certificate::Own => items.extend([Item::Field(Field::Cert), Item::Field(Field::Key)]),
                         Certificate::Keep | Certificate::SelfSigned | Certificate::Proxy => {}
                     }
@@ -354,8 +410,53 @@ impl Wizard {
         items
     }
 
+    fn add_dns_items(&self, items: &mut Vec<Item>) {
+        items.push(Item::Field(Field::Email));
+        let providers = [Provider::Keep, Provider::Ovh, Provider::Cloudflare, Provider::File];
+        for provider in providers.into_iter().filter(|provider| *provider != Provider::Keep || self.has_dns) {
+            items.push(Item::Provider(provider));
+            if provider == self.provider {
+                items.extend(self.dns_fields().iter().map(|field| Item::Field(*field)));
+            }
+        }
+    }
+
+    /// What the chosen provider needs.
+    fn dns_fields(&self) -> &'static [Field] {
+        match self.provider {
+            Provider::Keep => &[],
+            Provider::Ovh => &[Field::OvhEndpoint, Field::OvhKey, Field::OvhSecret, Field::OvhConsumer],
+            Provider::Cloudflare => &[Field::CloudflareToken],
+            Provider::File => &[Field::DnsFile],
+        }
+    }
+
+    /// The settings file, as the relay reads it.
+    fn dns(&self) -> DnsFile {
+        let written = |provider: &str, fields: &[(&str, Field)]| {
+            let mut table = toml::Table::from_iter([("provider".to_owned(), provider.into())]);
+            table.extend(fields.iter().map(|(name, field)| ((*name).to_owned(), self.value(*field).into())));
+            DnsFile::Text(table.to_string())
+        };
+        match self.provider {
+            Provider::Keep => DnsFile::Keep,
+            Provider::File => DnsFile::From(self.value(Field::DnsFile).into()),
+            Provider::Cloudflare => written("cloudflare", &[("api_token", Field::CloudflareToken)]),
+            Provider::Ovh => written(
+                "ovh",
+                &[
+                    ("endpoint", Field::OvhEndpoint),
+                    ("application_key", Field::OvhKey),
+                    ("application_secret", Field::OvhSecret),
+                    ("consumer_key", Field::OvhConsumer),
+                ],
+            ),
+        }
+    }
+
     fn is_chosen(&self, item: Item) -> bool {
         match item {
+            Item::Provider(provider) => provider == self.provider,
             Item::Certificate(choice) => choice == self.certificate,
             Item::Mail(on) => on == self.mail,
             Item::Updates(policy) => policy == self.updates,
@@ -367,6 +468,7 @@ impl Wizard {
     fn focus_on(&mut self, item: Item) {
         match item {
             Item::Certificate(choice) => self.certificate = choice,
+            Item::Provider(provider) => self.provider = provider,
             Item::Mail(on) => self.mail = on,
             Item::Updates(policy) => self.updates = policy,
             Item::Field(_) => {}
@@ -389,8 +491,14 @@ impl Wizard {
         match self.step {
             Step::Address => self.address().err(),
             Step::Certificate => match self.certificate {
-                Certificate::LetsEncrypt if !empty(Field::Email) && !is_email(&self.value(Field::Email)) => {
+                Certificate::LetsEncrypt | Certificate::Dns
+                    if !empty(Field::Email) && !is_email(&self.value(Field::Email)) =>
+                {
                     Some("That isn't an email address. It can stay empty".into())
+                }
+                Certificate::Dns => {
+                    let field = self.dns_fields().iter().find(|field| empty(**field))?;
+                    Some(format!("\"{}\" is still empty", field.label()))
                 }
                 Certificate::Own if empty(Field::Cert) || empty(Field::Key) => {
                     Some("Say where the certificate and its key are".into())
@@ -441,6 +549,7 @@ impl Wizard {
             port,
             certificate: self.certificate,
             email: self.value(Field::Email),
+            dns: self.dns(),
             cert: self.value(Field::Cert).into(),
             key: self.value(Field::Key).into(),
             mail: self.mail.then(|| (self.value(Field::SmtpUrl), self.value(Field::MailFrom))),
@@ -611,7 +720,9 @@ impl Wizard {
             let Item::Field(field) = item else {
                 let mark = if self.is_chosen(item) { "●" } else { "○" };
                 let style = if focused { ACCENT } else { Style::new() };
-                lines.push(Line::styled(format!("    {mark} {}", self.describe(item)), style));
+                // A choice within a choice.
+                let indent = if matches!(item, Item::Provider(_)) { INDENT } else { INDENT - 2 };
+                lines.push(Line::styled(format!("{:indent$}{mark} {}", "", self.describe(item)), style));
                 continue;
             };
             let text = &self.fields[field as usize];
@@ -626,6 +737,8 @@ impl Wizard {
                 // Scrolled so the cursor shows.
                 let from = text.cursor.saturating_sub(room);
                 Span::raw(text.typed.iter().skip(from).take(room).collect::<String>())
+            } else if field.is_secret() {
+                Span::raw("•••")
             } else if field == Field::SmtpUrl {
                 Span::raw(without_password(&self.value(field)))
             } else {
@@ -647,6 +760,11 @@ impl Wizard {
         match item {
             Item::Certificate(Certificate::Keep) => "Keep the certificate that's there",
             Item::Certificate(Certificate::LetsEncrypt) => "Let's Encrypt, free and renewed for you",
+            Item::Certificate(Certificate::Dns) => "Let's Encrypt through your DNS, if the internet can't reach the relay",
+            Item::Provider(Provider::Keep) => "With the keys that are there",
+            Item::Provider(Provider::Ovh) => "OVH",
+            Item::Provider(Provider::Cloudflare) => "Cloudflare",
+            Item::Provider(Provider::File) => "Another provider, with a settings file",
             Item::Certificate(Certificate::Proxy) => "Behind nginx, Caddy or another proxy, which has it",
             Item::Certificate(Certificate::SelfSigned) => "Self-signed: browsers warn, and the desktop app refuses it",
             Item::Certificate(Certificate::Own) => "I have my own files",
@@ -672,6 +790,12 @@ impl Wizard {
             Step::Certificate => match self.certificate {
                 Certificate::Keep => "the one that's there".into(),
                 Certificate::LetsEncrypt => "Let's Encrypt".into(),
+                Certificate::Dns => match self.provider {
+                    Provider::Keep => "Let's Encrypt through DNS, as it is".into(),
+                    Provider::Ovh => "Let's Encrypt, through OVH".into(),
+                    Provider::Cloudflare => "Let's Encrypt, through Cloudflare".into(),
+                    Provider::File => format!("Let's Encrypt, with {}", self.value(Field::DnsFile)),
+                },
                 Certificate::SelfSigned => "self-signed".into(),
                 Certificate::Proxy => "the proxy's".into(),
                 Certificate::Own => self.value(Field::Cert),
@@ -861,13 +985,36 @@ fn check_certificate(answers: &Answers) -> Vec<Check> {
     match answers.certificate {
         Certificate::Proxy => Vec::new(),
         Certificate::SelfSigned => Vec::new(),
-        Certificate::LetsEncrypt => vec![match relay::check_automatic(&answers.address) {
+        Certificate::Dns => check_dns(answers),
+        Certificate::LetsEncrypt => vec![match relay::check_automatic(&answers.address, &NameCheck::Port443) {
             Err(error) => Check::stop(error),
             Ok(()) => Check::ok(format!("Let's Encrypt will check {host} on port 443, from the internet")),
         }],
         Certificate::Own => files(&answers.cert, &answers.key, host),
         Certificate::Keep => files(&relay::cert_path(), &relay::key_path(), host),
     }
+}
+
+/// The keys themselves are tried by the relay: that takes a real record.
+fn check_dns(answers: &Answers) -> Vec<Check> {
+    if let Err(error) = relay::check_automatic(&answers.address, &NameCheck::Dns(answers.dns.clone())) {
+        return vec![Check::stop(error)];
+    }
+    if let DnsFile::From(path) = &answers.dns {
+        let read = std::fs::read_to_string(path).map_err(|error| error.to_string());
+        let read = read.and_then(|text| text.parse::<toml::Table>().map_err(|error| error.message().to_owned()));
+        match read {
+            Err(error) => return vec![Check::stop(format!("{}: {error}", path.display()))],
+            Ok(table) if !table.contains_key("provider") => {
+                return vec![Check::stop(format!("{} doesn't say which provider", path.display()))];
+            }
+            Ok(_) => {}
+        }
+    }
+    vec![Check::ok(format!(
+        "Let's Encrypt will look in the DNS of {}. The relay itself doesn't have to be reached from the internet",
+        answers.address.host
+    ))]
 }
 
 fn check_proxy(answers: &Answers) -> Check {
@@ -955,7 +1102,13 @@ fn install_options(answers: Answers, origins: Vec<String>, overrides: Overrides)
         listen_port: Some(answers.listen_port()),
         tls: match answers.certificate {
             Certificate::Keep => Tls::Keep,
-            Certificate::LetsEncrypt => Tls::Automatic { email: Some(answers.email).filter(|email| !email.is_empty()) },
+            Certificate::LetsEncrypt | Certificate::Dns => Tls::Automatic {
+                email: Some(answers.email).filter(|email| !email.is_empty()),
+                check: match answers.certificate {
+                    Certificate::Dns => NameCheck::Dns(answers.dns),
+                    _ => NameCheck::Port443,
+                },
+            },
             Certificate::SelfSigned => Tls::SelfSigned,
             Certificate::Proxy => Tls::Proxy,
             Certificate::Own => Tls::Existing { cert: answers.cert, key: answers.key },
@@ -1013,7 +1166,7 @@ mod tests {
     use super::*;
 
     fn nothing_given() -> Given {
-        Given { port: None, tls: None, email: None, cert: None, key: None, mail: None, policy: None }
+        Given { port: None, tls: None, email: None, dns: None, cert: None, key: None, mail: None, policy: None }
     }
 
     fn new() -> Wizard {
@@ -1059,7 +1212,10 @@ mod tests {
         let options = install_options(*answers, Vec::new(), Overrides::default());
         assert_eq!(options.public_url, "https://relay.example.com");
         assert_eq!(options.listen_port, Some(443));
-        assert_eq!(options.tls, Tls::Automatic { email: Some("you@example.com".into()) });
+        assert_eq!(
+            options.tls,
+            Tls::Automatic { email: Some("you@example.com".into()), check: NameCheck::Port443 }
+        );
         assert_eq!(options.mail, Mail::Off);
         assert_eq!(options.policy.as_deref(), Some("notify"));
     }
@@ -1115,9 +1271,16 @@ mod tests {
     fn the_arrows_choose_and_show_what_the_choice_needs() {
         let mut wizard = new();
         wizard.go(Step::Certificate);
-        assert_eq!(wizard.items().len(), 5);
+        assert_eq!(wizard.items().len(), 6);
         press(&mut wizard, KeyCode::Down);
         assert_eq!(wizard.items()[wizard.focus], Item::Field(Field::Email));
+        // DNS, its email, OVH and its four fields, Cloudflare and its token,
+        // a file and its path, and out of it again.
+        for _ in 0..11 {
+            press(&mut wizard, KeyCode::Down);
+            assert_eq!(wizard.certificate, Certificate::Dns);
+        }
+        assert_eq!((wizard.provider, wizard.items()[wizard.focus]), (Provider::File, Item::Field(Field::DnsFile)));
         press(&mut wizard, KeyCode::Down);
         assert_eq!(wizard.certificate, Certificate::Proxy);
         press(&mut wizard, KeyCode::Down);
@@ -1128,7 +1291,7 @@ mod tests {
         press(&mut wizard, KeyCode::Down);
         press(&mut wizard, KeyCode::Down);
         assert_eq!(wizard.items()[wizard.focus], Item::Field(Field::Key));
-        for _ in 0..9 {
+        for _ in 0..25 {
             press(&mut wizard, KeyCode::Up);
         }
         assert_eq!((wizard.certificate, wizard.focus), (Certificate::LetsEncrypt, 0));
@@ -1139,9 +1302,7 @@ mod tests {
         let mut wizard = new();
         type_in(&mut wizard, "relay.example.com:8443");
         next(&mut wizard);
-        press(&mut wizard, KeyCode::Down);
-        press(&mut wizard, KeyCode::Down);
-        press(&mut wizard, KeyCode::Down);
+        wizard.focus_on(Item::Certificate(Certificate::SelfSigned));
         next(&mut wizard);
         press(&mut wizard, KeyCode::Esc);
         assert_eq!((wizard.step, wizard.certificate), (Step::Certificate, Certificate::SelfSigned));
@@ -1199,6 +1360,57 @@ mod tests {
         press(&mut wizard, KeyCode::Enter);
         wizard.checked(Step::Address, vec![Check { fronted: true, ..Check::warn("nginx") }]);
         assert_eq!(wizard.certificate, Certificate::Own);
+    }
+
+    #[test]
+    fn dns_keys_are_asked_for_and_written() {
+        let mut wizard = new();
+        type_in(&mut wizard, "relay.example.com:8443");
+        next(&mut wizard);
+        wizard.focus_on(Item::Certificate(Certificate::Dns));
+        // Enter goes to each that's missing; the API is filled in.
+        for typed in ["app-key", "a\"secret\\", "consumer"] {
+            assert_eq!(press(&mut wizard, KeyCode::Enter), Effect::None);
+            type_in(&mut wizard, typed);
+        }
+        next(&mut wizard);
+        let shown = drawn(&wizard, 100, 30);
+        assert!(shown.contains("Let's Encrypt, through OVH") && !shown.contains("app-key"), "{shown}");
+        press(&mut wizard, KeyCode::Esc);
+        let shown = drawn(&wizard, 100, 30);
+        assert!(shown.contains("•••") && !shown.contains("consumer"), "{shown}");
+
+        let options = install_options(wizard.answers().unwrap(), Vec::new(), Overrides::default());
+        let Tls::Automatic { check: NameCheck::Dns(DnsFile::Text(text)), .. } = options.tls else { panic!() };
+        let table: toml::Table = text.parse().unwrap();
+        for (name, value) in [
+            ("provider", "ovh"),
+            ("endpoint", "ovh-eu"),
+            ("application_key", "app-key"),
+            ("application_secret", "a\"secret\\"),
+            ("consumer_key", "consumer"),
+        ] {
+            assert_eq!(table[name].as_str(), Some(value));
+        }
+        assert_eq!(table.len(), 5);
+
+        // Skipping back over an empty one isn't a way past it.
+        wizard.set(Field::OvhKey, "");
+        wizard.focus_on(Item::Field(Field::OvhConsumer));
+        assert_eq!(press(&mut wizard, KeyCode::Enter), Effect::None);
+        assert!(drawn(&wizard, 100, 30).contains("\"Application key\" is still empty"));
+    }
+
+    #[test]
+    fn a_reinstall_keeps_its_dns_keys() {
+        let env = "PORT=443\nPUBLIC_URL=https://relay.example.com\nTLS_CERT_PATH=/c\nHAWK_ACME=on\n\
+                   HAWK_ACME_DNS=/etc/hawk/dns.toml\n";
+        let mut wizard = Wizard::new(nothing_given(), &Current::from_settings("1.0.0", env, "notify"), true, None);
+        assert_eq!((wizard.certificate, wizard.provider), (Certificate::Dns, Provider::Keep));
+        next(&mut wizard);
+        next(&mut wizard);
+        let options = install_options(wizard.answers().unwrap(), Vec::new(), Overrides::default());
+        assert_eq!(options.tls, Tls::Automatic { email: None, check: NameCheck::Dns(DnsFile::Keep) });
     }
 
     #[test]
@@ -1270,6 +1482,7 @@ mod tests {
             port: None,
             certificate: Certificate::LetsEncrypt,
             email: String::new(),
+            dns: DnsFile::Keep,
             cert: PathBuf::new(),
             key: PathBuf::new(),
             mail: None,

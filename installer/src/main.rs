@@ -143,6 +143,11 @@ enum InstallPart {
         /// Let's Encrypt's contact address. Only --tls certbot needs one.
         #[arg(long)]
         email: Option<String>,
+        /// With --tls letsencrypt, for a relay the internet can't reach: a
+        /// file with the keys to the domain's DNS, where the name is then
+        /// checked. `off` goes back to checking on port 443.
+        #[arg(long, value_name = "FILE")]
+        dns: Option<PathBuf>,
         /// For --tls existing.
         #[arg(long)]
         cert: Option<PathBuf>,
@@ -325,6 +330,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
             port,
             tls,
             email,
+            dns,
             cert,
             key,
             origins,
@@ -335,17 +341,27 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
         } => {
             let mail = smtp_url.zip(mail_from).map(|(url, from)| relay::Mail::Server { url, from });
             let policy = updates.map(|policy| policy.as_str().to_owned());
+            if dns.is_some() && !matches!(tls, None | Some(TlsChoice::Letsencrypt)) {
+                return Err("--dns goes with --tls letsencrypt".into());
+            }
+            let tls = tls.or(dns.is_some().then_some(TlsChoice::Letsencrypt));
+            let check = relay::NameCheck::from_option(dns, &relay::Current::read());
             let Some(public_url) = public_url else {
                 let given = wizard::Given {
                     port,
                     tls: tls.map(|tls| match tls {
                         TlsChoice::SelfSigned => wizard::Certificate::SelfSigned,
+                        TlsChoice::Letsencrypt if check != relay::NameCheck::Port443 => wizard::Certificate::Dns,
                         TlsChoice::Letsencrypt | TlsChoice::Certbot => wizard::Certificate::LetsEncrypt,
                         TlsChoice::Existing => wizard::Certificate::Own,
                         TlsChoice::Keep => wizard::Certificate::Keep,
                         TlsChoice::Proxy => wizard::Certificate::Proxy,
                     }),
                     email,
+                    dns: match check {
+                        relay::NameCheck::Dns(relay::DnsFile::From(path)) => Some(path),
+                        _ => None,
+                    },
                     cert,
                     key,
                     mail,
@@ -356,7 +372,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
             let tls = match tls {
                 None => relay::default_tls(&public_url),
                 Some(TlsChoice::SelfSigned) => relay::Tls::SelfSigned,
-                Some(TlsChoice::Letsencrypt) => relay::Tls::Automatic { email },
+                Some(TlsChoice::Letsencrypt) => relay::Tls::Automatic { email, check },
                 Some(TlsChoice::Certbot) => relay::Tls::Certbot {
                     email: email.ok_or("--tls certbot needs --email for Let's Encrypt")?,
                 },
