@@ -103,7 +103,7 @@ pub fn update_settings(document: &DocumentMut) -> UpdateSettings {
 /// relay, update settings, and the off-by-default features spelled out so
 /// they're easy to find.
 pub const NEW_CONFIG: &str = r#"# Hawk machine settings. Changes take effect when the service restarts
-# (Services > Hawk Remote Service > Restart, or `hawk-setup repair machine`).
+# (`Restart-Service HawkService` in an elevated PowerShell).
 # Only administrators of this PC can change this file: nothing on the relay
 # can widen what it allows.
 
