@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::{mpsc, oneshot};
-use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep, timeout};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 
 use crate::account::Identity;
 use crate::api::{Api, Compatibility};
@@ -32,11 +32,14 @@ pub struct Settings {
     /// How often to check that a quiet link still works. One that died
     /// without a word is noticed within twice this.
     pub heartbeat: Duration,
+    /// The same while a view is open: until it's noticed, the last picture
+    /// looks like a live one.
+    pub view_heartbeat: Duration,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { owners: HashMap::new(), heartbeat: Duration::from_secs(15) }
+        Self { owners: HashMap::new(), heartbeat: Duration::from_secs(15), view_heartbeat: Duration::from_secs(5) }
     }
 }
 
@@ -266,10 +269,10 @@ impl Connection {
 
     async fn serve(&mut self, mut sender: Sender, mut receiver: Receiver) -> Result<String, End> {
         let heartbeat = self.settings.heartbeat;
-        let mut beat = interval_at(Instant::now() + heartbeat, heartbeat);
-        beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let mut checked = Instant::now();
         let mut pinged = None;
         loop {
+            let every = if self.view.is_some() { self.settings.view_heartbeat } else { heartbeat };
             let (mut commands, mut ping) = (Vec::new(), false);
             tokio::select! {
                 // The heartbeat last: an answer that's already here counts,
@@ -292,11 +295,12 @@ impl Connection {
                     Ok(Incoming::Event(event)) => commands = self.on_event(*event).await?,
                     Err(error) => return Ok(error.to_string()),
                 },
-                _ = beat.tick() => {
+                () = sleep_until(checked + every) => {
+                    checked = Instant::now();
                     if pinged.is_some_and(|at| receiver.last_heard() < at) {
                         return Ok("the relay stopped answering".to_owned());
                     }
-                    pinged = Some(Instant::now());
+                    pinged = Some(checked);
                     ping = true;
                 }
             }
