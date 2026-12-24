@@ -5,6 +5,10 @@ Each release's section becomes its release notes (see
 
 ## Unreleased
 
+- **Passkeys can be made in Edge and Chrome.** They refused what the relay
+  asked for ("Requested protection policy is inconsistent…"), whatever the
+  security key or device. Update the relay; the dashboard and passkeys made
+  before are unchanged.
 - **Real client addresses behind a reverse proxy.** Set
   `HAWK_TRUSTED_PROXIES` to your proxy's address and the relay reads the
   client's from `X-Forwarded-For`, for the limit on failed sign-ins, the
