@@ -1,6 +1,12 @@
 # Project-level configuration.
 cmake_minimum_required(VERSION 3.14)
+# For CMAKE_MSVC_RUNTIME_LIBRARY below. It only counts before project().
+cmake_policy(SET CMP0091 NEW)
 project(hawk LANGUAGES CXX)
+
+# The Visual C++ runtime is linked in: the app runs on PCs that may not have it
+# installed. The Rust side does the same (.cargo/config.toml).
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
