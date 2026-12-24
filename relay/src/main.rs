@@ -354,6 +354,18 @@ fn cors_layer(origins: &AllowedOrigins) -> CorsLayer {
         .max_age(Duration::from_secs(60 * 60))
 }
 
+/// The commands there are without the Unix socket (crate::terminal).
+#[cfg(not(unix))]
+const USAGE: &str = "\
+hawk-relay                      run the relay
+
+  clear-networks <email>        lift an account's limits on where it can be used from
+  --version                     the version
+  healthcheck                   exit 0 if the relay answers, 1 if not
+
+Managing a running relay from its terminal (status, users, invite and the rest) isn't
+available on this system: use the dashboard's Admin tab.";
+
 #[tokio::main]
 async fn main() -> Result<(), String> {
     // The commands first: what they print is for whoever asked, without
@@ -373,6 +385,11 @@ async fn main() -> Result<(), String> {
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     match std::env::args().nth(1).as_deref() {
+        #[cfg(not(unix))]
+        Some("help" | "--help" | "-h") => {
+            println!("{USAGE}");
+            return Ok(());
+        }
         Some("--version") => {
             println!("hawk-relay {} (protocol {})", env!("CARGO_PKG_VERSION"), protocol::PROTOCOL_VERSION);
             return Ok(());
