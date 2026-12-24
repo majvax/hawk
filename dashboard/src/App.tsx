@@ -229,7 +229,12 @@ function Console({
       </main>
       {tab === "settings" && (
         <main className="view">
-          <SettingsPage user={user} identity={identity} onAccountChanged={onAccountChanged} />
+          <SettingsPage
+            user={user}
+            identity={identity}
+            signedOutOthers={signIns.signedOut}
+            onAccountChanged={onAccountChanged}
+          />
         </main>
       )}
       {tab === "admin" && user.isAdmin && (

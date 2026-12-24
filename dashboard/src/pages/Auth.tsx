@@ -22,6 +22,14 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "something went wrong";
 }
 
+// Why signing in was refused. The relay only says "not allowed" for a
+// disabled account; its other refusals (the account's allowed networks) say
+// why themselves.
+function signInError(error: unknown): string {
+  const disabled = error instanceof ApiError && error.status === 403 && error.message === "not allowed";
+  return disabled ? "this account is disabled" : errorMessage(error);
+}
+
 // Every signed-out screen: the mark large on the left, the form on the
 // right (stacked on a narrow screen).
 function AuthFrame({
@@ -79,7 +87,7 @@ export function LoginPage({ onLogin }: { onLogin: (entered: Entered) => void }):
       if (step.kind === "entered") onLogin(step.entered);
       else setSecond(step);
     } catch (caught) {
-      setError(caught instanceof ApiError && caught.status === 403 ? "this account is disabled" : errorMessage(caught));
+      setError(signInError(caught));
     } finally {
       setBusy(false);
     }
@@ -272,9 +280,6 @@ function SecondStep({
   const [remember, setRemember] = useState(false);
   const { withPasskey, rememberDays } = step;
 
-  const failed = (caught: unknown): string =>
-    caught instanceof ApiError && caught.status === 403 ? "this account is disabled" : errorMessage(caught);
-
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     setBusy(true);
@@ -282,7 +287,7 @@ function SecondStep({
     try {
       onLogin(await step.finish(code, remember));
     } catch (caught) {
-      setError(failed(caught));
+      setError(signInError(caught));
       setBusy(false);
     }
   };
@@ -292,7 +297,7 @@ function SecondStep({
     try {
       onLogin(await withPasskey(remember));
     } catch (caught) {
-      if (caught instanceof ApiError) throw new Error(failed(caught));
+      if (caught instanceof ApiError) throw new Error(signInError(caught));
       throw caught;
     }
   };

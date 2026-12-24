@@ -36,10 +36,12 @@ const MIN_PASSWORD_LENGTH = 10; // mirrors auth::MIN_PASSWORD_LEN
 export function SettingsPage({
   user,
   identity,
+  signedOutOthers,
   onAccountChanged,
 }: {
   user: User;
   identity: Identity;
+  signedOutOthers: boolean; // just now, from the banner about a new sign-in
   onAccountChanged: () => void;
 }): JSX.Element {
   const [sessions, setSessions] = useState<Session[] | null>(null);
@@ -47,6 +49,10 @@ export function SettingsPage({
   const refreshSessions = useCallback(async (): Promise<void> => {
     setSessions(await listSessions());
   }, []);
+
+  useEffect(() => {
+    if (signedOutOthers) void refreshSessions().catch(() => {});
+  }, [signedOutOthers, refreshSessions]);
 
   return (
     <div className="page">

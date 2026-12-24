@@ -30,6 +30,10 @@ Each release's section becomes its release notes (see
   so, and the relay emails you if it has a mail server. Say it was you, or
   sign out everywhere else in one click. Turn it off under Settings →
   Sessions. Behind a reverse proxy, set `HAWK_TRUSTED_PROXIES` first.
+- **Signing in from a network your account doesn't allow says so**, with the
+  address, instead of "this account is disabled".
+- **Settings' list of sessions follows "Not me: sign out everywhere else"**
+  when it's open, instead of still showing the ones just signed out.
 - **Trust a browser.** With two-factor on, tick **Trust this browser** when
   signing in and it isn't asked for a code again for 30 days. Only signing in
   is easier: taking control, opening a shell and other sensitive actions
