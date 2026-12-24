@@ -265,9 +265,12 @@ async fn a_client_signs_in_and_views_a_machine() {
     let relay = Relay::start();
 
     // Neither an unknown certificate nor another key's pin is let through.
-    for pin in [None, Pin::parse(&to_base64(&[1; 32]))] {
-        assert!(matches!(relay.api(pin).compatibility().await, Err(ApiError::Network(_))));
-    }
+    // They are told apart from a relay that is not there.
+    assert!(matches!(relay.api(None).compatibility().await, Err(ApiError::Untrusted(_))));
+    let other = Pin::parse(&to_base64(&[1; 32]));
+    assert!(matches!(relay.api(other).compatibility().await, Err(ApiError::WrongPin)));
+    let nowhere = Api::new(RelayAddress::parse("https://localhost:1").unwrap(), other, None).unwrap();
+    assert!(matches!(nowhere.compatibility().await, Err(ApiError::Network(_))));
 
     let api = relay.api(Some(relay.pin));
     assert_eq!(api.compatibility().await.unwrap(), Compatibility::Same);

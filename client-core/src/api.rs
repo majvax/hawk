@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use reqwest::header::SET_COOKIE;
 use reqwest::{Method, Response, StatusCode};
-use rustls::ClientConfig;
+use rustls::{CertificateError, ClientConfig};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -24,6 +24,9 @@ use crate::protocol::PROTOCOL_VERSION;
 use crate::tls::{self, Pin};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// Long enough for the requests of one sign-in to share a connection. One
+/// from before the link was lost would be waited on for all of `TIMEOUT`.
+const KEEP_IDLE: Duration = Duration::from_secs(5);
 const SESSION_COOKIE: &str = "hawk_session=";
 
 #[derive(Debug, thiserror::Error)]
@@ -31,7 +34,12 @@ pub enum ApiError {
     #[error("\"{0}\" isn't a relay address like relay.example.com")]
     BadAddress(String),
     #[error("can't reach the relay: {0}")]
-    Network(#[from] reqwest::Error),
+    Network(#[source] reqwest::Error),
+    #[error("the relay's key isn't the one this pin is for: check the pin, and don't go on if it's right")]
+    WrongPin,
+    /// Without a pin.
+    #[error("the relay's certificate can't be trusted ({0}): if it's self-signed, the relay's pin is needed")]
+    Untrusted(String),
     /// The relay said no; `step_up` when it wants a second factor proved
     /// again first ([`Api::step_up`]), `mfa_setup` when its admin requires
     /// one and this account has none.
@@ -43,6 +51,30 @@ pub enum ApiError {
     LegacyAccount,
     #[error("the encryption key couldn't be opened with this password")]
     LockedKey,
+}
+
+impl From<reqwest::Error> for ApiError {
+    fn from(error: reqwest::Error) -> Self {
+        match certificate_error(&error) {
+            // Only a pin's verifier says this (crate::tls).
+            Some(CertificateError::ApplicationVerificationFailure) => Self::WrongPin,
+            Some(CertificateError::UnknownIssuer) => Self::Untrusted("no public authority signed it".to_owned()),
+            Some(other) => Self::Untrusted(other.to_string()),
+            None => Self::Network(error),
+        }
+    }
+}
+
+/// What's wrong with the certificate, if that's why a request failed. It's
+/// deep inside, and an `io::Error` doesn't give what it wraps as its source.
+fn certificate_error<'a>(error: &'a (dyn std::error::Error + 'static)) -> Option<&'a CertificateError> {
+    if let Some(rustls::Error::InvalidCertificate(why)) = error.downcast_ref() {
+        return Some(why);
+    }
+    match error.downcast_ref::<std::io::Error>().and_then(std::io::Error::get_ref) {
+        Some(wrapped) => certificate_error(wrapped),
+        None => error.source().and_then(certificate_error),
+    }
 }
 
 /// Where a relay is: scheme, host and port.
@@ -178,6 +210,7 @@ impl Api {
             // The relay never redirects, and what's sent isn't for anyone else.
             .redirect(reqwest::redirect::Policy::none())
             .timeout(TIMEOUT)
+            .pool_idle_timeout(KEEP_IDLE)
             .build()?;
         Ok(Self { relay, tls, client, token: Mutex::new(token.map(Zeroizing::new)) })
     }

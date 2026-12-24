@@ -28,6 +28,13 @@ async fn soon<T>(future: impl Future<Output = T>) -> T {
 
 impl Relay {
     async fn start() -> (Self, Client, mpsc::Receiver<News>, Value) {
+        Self::start_with(HEARTBEAT, HEARTBEAT).await
+    }
+
+    async fn start_with(
+        heartbeat: Duration,
+        view_heartbeat: Duration,
+    ) -> (Self, Client, mpsc::Receiver<News>, Value) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let api = Api::new(RelayAddress::parse(&address).unwrap(), None, Some("token".into())).unwrap();
@@ -38,7 +45,7 @@ impl Relay {
             "publicKey": key, "ownerPublicKey": to_base64(me.public_key()),
             "endorsement": me.sign(statement::machine("m1", &key)).signature,
         });
-        let settings = Settings { heartbeat: HEARTBEAT, ..Settings::default() };
+        let settings = Settings { heartbeat, view_heartbeat, ..Settings::default() };
         let (client, news) = Client::start(Arc::new(api), me, settings);
         (Self { listener, protocol: PROTOCOL_VERSION, signed_in: true }, client, news, machine)
     }
@@ -137,6 +144,15 @@ async fn a_dropped_link_comes_back_with_its_view() {
 async fn a_link_that_died_silently_is_noticed() {
     let (relay, _client, mut told, machine) = Relay::start().await;
     let _unread = relay.socket_with(&machine).await;
+    assert_eq!(news(&mut told, reconnecting).await, "the relay stopped answering");
+}
+
+#[tokio::test]
+async fn a_dead_link_is_noticed_sooner_with_a_view_open() {
+    let (relay, client, mut told, machine) = Relay::start_with(Duration::from_secs(60), HEARTBEAT).await;
+    let _unread = relay.socket_with(&machine).await;
+    assert!(timeout(HEARTBEAT * 4, news(&mut told, reconnecting)).await.is_err());
+    client.watch("m1");
     assert_eq!(news(&mut told, reconnecting).await, "the relay stopped answering");
 }
 
