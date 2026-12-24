@@ -22,6 +22,11 @@ use crate::view::{Update, View};
 /// quarter so that a restarted relay doesn't get everyone at once.
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 
+/// How long the relay gets to answer when connecting. A try made while the
+/// link was down can hang even once it's back, so the next shouldn't wait for
+/// long; but later ones get twice this, then more, for a link that's slow.
+const FIRST_ANSWER: Duration = Duration::from_secs(8);
+
 /// News the app hasn't taken yet. With this much waiting the socket isn't
 /// read either, and the relay slows the stream down.
 const NEWS_WAITING: usize = 64;
@@ -149,6 +154,11 @@ impl Client {
     }
 }
 
+/// `attempt` counts from 1 after a connection that worked.
+fn answer_within(attempt: u32) -> Duration {
+    FIRST_ANSWER * (1 << attempt.saturating_sub(1).min(2))
+}
+
 /// Why the connection is over for good.
 enum End {
     /// The app let go of it.
@@ -224,12 +234,14 @@ impl Connection {
     async fn once(&mut self) -> Result<String, End> {
         self.tell(News::Connecting).await?;
         let api = Arc::clone(&self.api);
+        let patience = answer_within(self.attempt);
         let connecting = async move {
             // The relay may have been updated since the last time.
-            match api.compatibility().await {
-                Ok(Compatibility::Same) => {}
-                Ok(other) => return Ok(Err(End::Incompatible(other))),
-                Err(error) => return Err(error.to_string()),
+            match timeout(patience, api.compatibility()).await {
+                Ok(Ok(Compatibility::Same)) => {}
+                Ok(Ok(other)) => return Ok(Err(End::Incompatible(other))),
+                Ok(Err(error)) => return Err(error.to_string()),
+                Err(_) => return Err(SocketError::TimedOut.to_string()),
             }
             match socket::connect(&api).await {
                 Ok(socket) => Ok(Ok(socket)),

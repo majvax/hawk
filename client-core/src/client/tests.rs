@@ -245,6 +245,26 @@ async fn letting_go_closes_it() {
     soon(async { while !matches!(socket.next().await, None | Some(Ok(Message::Close(_)))) {} }).await;
 }
 
+#[tokio::test]
+async fn a_try_that_hangs_is_given_up() {
+    let (relay, _client, mut told, _) = Relay::start().await;
+    // Taken, and never answered: as when the link drops right after.
+    let _hanging = soon(relay.listener.accept()).await.unwrap();
+    let reason = timeout(FIRST_ANSWER + Duration::from_secs(2), async {
+        loop {
+            if let Some(reason) = reconnecting(told.recv().await.unwrap()) {
+                return reason;
+            }
+        }
+    });
+    assert_eq!(reason.await.unwrap(), "the relay didn't answer in time");
+}
+
+#[test]
+fn slow_links_get_more_time() {
+    assert_eq!([0, 1, 2, 3, 200].map(answer_within), [1, 1, 2, 4, 4].map(|times| FIRST_ANSWER * times));
+}
+
 #[test]
 fn waits_grow_to_a_limit() {
     for (attempt, seconds) in [(0, 1.0), (1, 2.0), (4, 16.0), (5, 30.0), (200, 30.0)] {

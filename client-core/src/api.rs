@@ -38,8 +38,8 @@ pub enum ApiError {
     #[error("the relay's key isn't the one this pin is for: check the pin, and don't go on if it's right")]
     WrongPin,
     /// Without a pin.
-    #[error("the relay's certificate can't be trusted ({0}): if it's self-signed, the relay's pin is needed")]
-    Untrusted(String),
+    #[error("the relay's certificate can't be trusted: {0}. If it's self-signed, enter the relay's pin")]
+    Untrusted(&'static str),
     /// The relay said no; `step_up` when it wants a second factor proved
     /// again first ([`Api::step_up`]), `mfa_setup` when its admin requires
     /// one and this account has none.
@@ -55,13 +55,18 @@ pub enum ApiError {
 
 impl From<reqwest::Error> for ApiError {
     fn from(error: reqwest::Error) -> Self {
-        match certificate_error(&error) {
+        use CertificateError as Certificate;
+        let Some(why) = certificate_error(&error) else { return Self::Network(error) };
+        Self::Untrusted(match why {
             // Only a pin's verifier says this (crate::tls).
-            Some(CertificateError::ApplicationVerificationFailure) => Self::WrongPin,
-            Some(CertificateError::UnknownIssuer) => Self::Untrusted("no public authority signed it".to_owned()),
-            Some(other) => Self::Untrusted(other.to_string()),
-            None => Self::Network(error),
-        }
+            Certificate::ApplicationVerificationFailure => return Self::WrongPin,
+            Certificate::NotValidForName | Certificate::NotValidForNameContext { .. } => "it's for another address",
+            Certificate::Expired | Certificate::ExpiredContext { .. } => "it has expired",
+            Certificate::NotValidYet | Certificate::NotValidYetContext { .. } => {
+                "it isn't valid yet, or this device's clock is wrong"
+            }
+            _ => "no public authority vouches for it",
+        })
     }
 }
 
