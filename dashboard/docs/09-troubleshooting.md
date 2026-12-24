@@ -118,6 +118,9 @@ app.
 
 ## Browser warns about the certificate
 
+When the relay gets its certificate from Let's Encrypt, `hawk-relay status`
+says why there's none yet. See [Certificates](/docs/certificates#until-it-works).
+
 The relay uses a self-signed certificate. Import `certs/dev-cert.pem` into
 this computer's trusted roots, or give the relay a certificate from a real
 CA.

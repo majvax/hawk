@@ -1,6 +1,7 @@
 # An example: the relay in a container, with its database and backups on
-# volumes of their own. Copy it, set PUBLIC_URL, put the TLS certificate
-# and key in ./tls (cert.pem, key.pem, readable by uid 65532), then:
+# volumes of their own. Copy it, set PUBLIC_URL, and either turn on HAWK_ACME
+# or put your certificate and key in ./tls (cert.pem, key.pem, readable by
+# uid 65532), then:
 #
 #   docker compose up -d --build
 #   docker compose logs relay    # the link to create the admin account
@@ -17,6 +18,9 @@ services:
       # - "127.0.0.1:9100:9100"
     environment:
       PUBLIC_URL: https://relay.example.com
+      # A certificate from Let's Encrypt, renewed by itself. Port 443 has to
+      # be open to the internet. See dashboard/docs/12-certificates.md.
+      # HAWK_ACME: "on"
       HAWK_BACKUP_DIR: /var/lib/hawk-backups
       HAWK_BACKUP_INTERVAL: "24"   # hours
       HAWK_BACKUP_KEEP: "7"

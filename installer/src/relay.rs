@@ -81,6 +81,11 @@ fn hawk_ids() -> Result<(u32, u32), String> {
 }
 
 /// Readable by root and the hawk group only.
+/// The key a relay that gets its own certificate serves with.
+fn automatic_key_path() -> PathBuf {
+    Path::new(DATA_DIR).join("acme/key.pem")
+}
+
 fn give_to_hawk_group(path: &Path, mode: u32) -> Result<(), String> {
     let (_, gid) = hawk_ids()?;
     chown(path, Some(0), Some(gid)).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -154,6 +159,8 @@ fn source(overrides: &Overrides, settings: &UpdateSettings) -> Result<crate::rel
 pub enum Tls {
     /// Made here; machines pin it, browsers warn until it's accepted.
     SelfSigned,
+    /// The relay gets and renews one itself, from Let's Encrypt.
+    Automatic { email: Option<String> },
     /// Let's Encrypt through certbot, renewing with the same key.
     Certbot { email: String },
     /// Files the person already has.
@@ -194,12 +201,28 @@ pub fn covers(cert: &rustls::pki_types::CertificateDer, host: &str) -> bool {
     })
 }
 
+/// Whether Let's Encrypt can give `address` a certificate: it's a public
+/// name, reached on port 443, where it's checked.
+pub fn check_automatic(address: &RelayAddress) -> Result<(), String> {
+    let RelayAddress { host, port } = address;
+    if host.parse::<IpAddr>().is_ok() || !host.contains('.') {
+        return Err(format!("Let's Encrypt needs a public name, and {host} isn't one"));
+    }
+    if *port != 443 {
+        return Err(format!("Let's Encrypt checks the name on port 443, and the address has {port}"));
+    }
+    Ok(())
+}
+
 /// When nobody said: as it is now. A proxy stays in front, and a
 /// certificate that fits the address stays, so that a reinstall never
 /// trades a trusted one for a self-signed one.
 pub fn default_tls(public_url: &str) -> Tls {
     if Current::read().is_proxied() {
         return Tls::Proxy;
+    }
+    if Current::read().is_automatic() {
+        return Tls::Automatic { email: None };
     }
     let fits = RelayAddress::parse(public_url)
         .is_ok_and(|address| check_certificate(&cert_path(), &key_path()).is_ok_and(|cert| covers(&cert, &address.host)));
@@ -230,10 +253,26 @@ pub fn check_certificate(cert: &Path, key: &Path) -> Result<rustls::pki_types::C
     Ok(first)
 }
 
-fn set_up_tls(tls: &Tls, host: &str, report: &Report) -> Result<(), String> {
+fn set_up_tls(tls: &Tls, host: &str, before: &Current, report: &Report) -> Result<(), String> {
     fs::create_dir_all(tls_dir()).map_err(|error| error.to_string())?;
     give_to_hawk_group(&tls_dir(), 0o750)?;
+    // The key machines may have pinned goes along, from the relay's own
+    // folder to the files and back.
+    let automatic_key = automatic_key_path();
     match tls {
+        Tls::Automatic { .. } if !before.is_automatic() && !before.is_proxied() && key_path().exists() => {
+            // The relay takes it over from there when it has none.
+            let _ = fs::remove_file(automatic_key.with_file_name("cert.pem"));
+            let _ = fs::remove_file(&automatic_key);
+        }
+        Tls::SelfSigned | Tls::Certbot { .. } if before.is_automatic() && automatic_key.exists() => {
+            let key = fs::read_to_string(&automatic_key).map_err(|error| error.to_string())?;
+            write_file(&key_path(), &key, 0o640)?;
+        }
+        _ => {}
+    }
+    match tls {
+        Tls::Automatic { .. } => return Ok(()),
         Tls::SelfSigned => {
             // An existing key is kept, so machines that pinned it still connect.
             let key = match fs::read_to_string(key_path()) {
@@ -309,11 +348,19 @@ pub fn deploy_certbot(lineage: &Path) -> Result<(), String> {
 }
 
 pub fn deploy_hook() -> Result<(), String> {
+    let current = Current::read();
+    if current.is_automatic() || current.is_proxied() {
+        // certbot still renews one from before, that nothing uses.
+        return Ok(());
+    }
     let lineage = std::env::var_os("RENEWED_LINEAGE").ok_or("RENEWED_LINEAGE isn't set: certbot runs this")?;
     deploy_certbot(Path::new(&lineage))
 }
 
 fn current_pin() -> Result<String, String> {
+    if Current::read().is_automatic() {
+        return automatic_pin();
+    }
     use rustls::pki_types::CertificateDer;
     use rustls::pki_types::pem::PemObject;
     let cert = CertificateDer::pem_file_iter(cert_path())
@@ -322,6 +369,19 @@ fn current_pin() -> Result<String, String> {
         .ok_or("no certificate")?
         .map_err(|error| error.to_string())?;
     probe::spki_pin(&cert)
+}
+
+/// The pin of a relay that gets its own certificate: its key's, whatever
+/// certificate it has now.
+fn automatic_pin() -> Result<String, String> {
+    use base64::Engine;
+    use rcgen::PublicKeyData;
+    use sha2::Digest;
+    let path = automatic_key_path();
+    let pem = fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let key = rcgen::KeyPair::from_pem(&pem).map_err(|error| format!("{}: {error}", path.display()))?;
+    let digest = sha2::Sha256::digest(key.subject_public_key_info());
+    Ok(base64::engine::general_purpose::STANDARD.encode(digest))
 }
 
 // ---- units -------------------------------------------------------------------------------
@@ -523,6 +583,11 @@ impl Current {
         self.setting("PUBLIC_URL").is_some() && self.setting("TLS_CERT_PATH").is_none()
     }
 
+    /// Installed to get its own certificate.
+    pub fn is_automatic(&self) -> bool {
+        self.setting("HAWK_ACME") == Some("on")
+    }
+
     pub fn port(&self) -> Option<u16> {
         self.setting("PORT")?.parse().ok()
     }
@@ -565,7 +630,11 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     // While what's there still runs.
     match &options.tls {
         Tls::Existing { cert, key } => drop(check_certificate(cert, key)?),
+        Tls::Keep if Current::read().is_automatic() => {
+            return Err("the relay gets its own certificate: --tls letsencrypt keeps it that way".into());
+        }
         Tls::Keep => drop(check_certificate(&cert_path(), &key_path())?),
+        Tls::Automatic { .. } => check_automatic(&address)?,
         Tls::Certbot { .. } if !has_certbot() => return Err(NO_CERTBOT.into()),
         Tls::Certbot { .. } | Tls::SelfSigned | Tls::Proxy => {}
     }
@@ -623,6 +692,9 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         let pin = current_pin()?;
         report.ok(format!("TLS key pin (machines check this): {pin}"));
     }
+    if matches!(options.tls, Tls::Automatic { .. }) {
+        wait_for_certificate(&address, report);
+    }
     match admin_invite() {
         Some(link) => report.ok(format!("Create the admin account (link works once, for 7 days): {link}")),
         None if was_running => report.detail("Existing accounts were kept"),
@@ -631,7 +703,7 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     if options.tls == Tls::SelfSigned {
         report.warn(
             "The certificate is self-signed: browsers warn until it's accepted, and the desktop app can't connect \
-             to it. Use --tls certbot with a domain for both.",
+             to it. Use --tls letsencrypt with a domain for both.",
         );
     }
     report.detail(format!("Manage it with: sudo {INSTALL_DIR}/hawk-relay manage"));
@@ -639,6 +711,49 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         explain_proxy(&address, listen_port, report);
     }
     Ok(())
+}
+
+/// The relay asks for its first certificate as it starts. Without one it
+/// runs all the same and keeps trying, so this only says how it went.
+fn wait_for_certificate(address: &RelayAddress, report: &Report) {
+    #[derive(Deserialize)]
+    struct Status {
+        tls: Option<Served>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Served {
+        expires_at: Option<i64>,
+        error: Option<String>,
+    }
+    report.detail(format!("Waiting for Let's Encrypt to check {} over port 443", address.host));
+    let relay = install_dir().join("hawk-relay").display().to_string();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let mut why = "it's taking long".to_owned();
+    while Instant::now() < deadline {
+        let status = run(&relay, &["status", "--json"]).ok();
+        let served = status.and_then(|json| serde_json::from_str::<Status>(&json).ok()).and_then(|status| status.tls);
+        match served {
+            Some(Served { error: Some(error), .. }) => {
+                why = error;
+                break;
+            }
+            Some(Served { expires_at: Some(_), .. }) => {
+                report.ok("The certificate is there. The relay renews it by itself, with the same key");
+                let old = Path::new("/etc/letsencrypt/renewal").join(format!("{}.conf", address.host));
+                if old.exists() {
+                    report.detail(format!("certbot's isn't used any more: certbot delete --cert-name {}", address.host));
+                }
+                return;
+            }
+            _ => std::thread::sleep(Duration::from_millis(500)),
+        }
+    }
+    report.warn(format!("No certificate yet: {why}"));
+    report.warn(format!(
+        "Until there's one, the relay uses a self-signed one, which browsers warn about. It keeps trying by itself: \
+         sudo {INSTALL_DIR}/hawk-relay status says how it goes"
+    ));
 }
 
 /// Whether the proxy already does its part, or else what to tell it.
@@ -682,8 +797,8 @@ fn put_in_place(
 ) -> Result<(), String> {
     swap_in(unpacked)?;
 
-    set_up_tls(&options.tls, &address.host, report)?;
     let before = Current::read();
+    set_up_tls(&options.tls, &address.host, &before, report)?;
     let mut origins: Vec<String> = options.origins.clone();
     if origins.is_empty() {
         let kept = before.setting("HAWK_ALLOWED_ORIGINS").unwrap_or_default();
@@ -720,6 +835,14 @@ fn put_in_place(
         if before.is_proxied() && before.setting("HAWK_TRUSTED_PROXIES") == Some(LOCAL_PROXY) {
             dropped.push("HAWK_TRUSTED_PROXIES");
         }
+    }
+    if let Tls::Automatic { email } = &options.tls {
+        ours.push(("HAWK_ACME", "on".to_owned()));
+        if let Some(email) = email {
+            ours.push(("HAWK_ACME_EMAIL", email.clone()));
+        }
+    } else {
+        dropped.extend(["HAWK_ACME", "HAWK_ACME_EMAIL"]);
     }
     match &options.mail {
         Mail::Keep => {}

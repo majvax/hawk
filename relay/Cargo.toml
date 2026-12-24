@@ -14,8 +14,10 @@ base64 = "0.23.1"
 bytes = "1.12.1"
 futures-util = "0.3.34"
 getrandom = "0.4.3"
+instant-acme = { version = "0.8.6", default-features = false, features = ["hyper-rustls", "ring"] }
 lettre = { version = "0.11.23", default-features = false, features = ["builder", "smtp-transport", "pool", "hostname", "tokio1-rustls-tls"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
 ring = "0.17"
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12", "logging"] }

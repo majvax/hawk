@@ -4,8 +4,8 @@
 //!
 //! It reads the same environment as the relay, so it knows the port and
 //! whether to speak TLS. The certificate isn't judged by a CA (it may well
-//! be self-signed): the relay must present the key in its own
-//! TLS_CERT_PATH, the same pin machines check.
+//! be self-signed): the relay must present its own key, the same pin
+//! machines check.
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
@@ -15,7 +15,6 @@ use std::time::Duration;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature};
 use rustls::{DigitallySignedStruct, SignatureScheme};
-use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, ServerName, UnixTime};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -92,17 +91,16 @@ trait ReadWrite: Read + Write {}
 impl<T: Read + Write> ReadWrite for T {}
 
 /// One check: Ok when `/healthz` answered 204.
-pub fn check(listen: SocketAddr, tls_cert: Option<&std::path::Path>) -> Result<(), String> {
+pub fn check(listen: SocketAddr, pin: Option<String>) -> Result<(), String> {
     let address = target(listen);
     let socket = TcpStream::connect_timeout(&address, TIMEOUT).map_err(|error| format!("{address}: {error}"))?;
     socket.set_read_timeout(Some(TIMEOUT)).map_err(|error| error.to_string())?;
     socket.set_write_timeout(Some(TIMEOUT)).map_err(|error| error.to_string())?;
-    let code = match tls_cert {
+    let code = match pin {
         None => request(&mut { socket }, address)?,
-        Some(path) => {
-            let cert = CertificateDer::from_pem_file(path).map_err(|error| format!("reading {}: {error}", path.display()))?;
+        Some(pin) => {
             let provider = Arc::new(rustls::crypto::ring::default_provider());
-            let verifier = OwnKey { pin: crate::spki_pin(&cert)?, algorithms: provider.signature_verification_algorithms };
+            let verifier = OwnKey { pin, algorithms: provider.signature_verification_algorithms };
             let config = rustls::ClientConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()
                 .map_err(|error| error.to_string())?

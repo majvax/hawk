@@ -107,7 +107,7 @@ impl Field {
         match self {
             Self::Address => "relay.example.com",
             Self::Port => "optional",
-            Self::Email => "you@example.com, for Let's Encrypt",
+            Self::Email => "optional, for Let's Encrypt to reach you",
             Self::Cert => "/path/to/fullchain.pem",
             Self::Key => "/path/to/privkey.pem",
             Self::SmtpUrl => "smtp://user:password@smtp.example.com:587?tls=required",
@@ -252,9 +252,10 @@ struct Wizard {
 
 impl Wizard {
     fn new(given: Given, current: &Current, has_certificate: bool, firewall: Option<&'static str>) -> Self {
-        let settled = given.tls.is_some() || current.is_proxied();
+        let settled = given.tls.is_some() || current.is_proxied() || current.is_automatic();
         let certificate = given.tls.unwrap_or(match has_certificate {
             _ if current.is_proxied() => Certificate::Proxy,
+            _ if current.is_automatic() => Certificate::LetsEncrypt,
             true => Certificate::Keep,
             false => Certificate::LetsEncrypt,
         });
@@ -266,7 +267,8 @@ impl Wizard {
             mail: false,
             updates: UPDATES[0],
             installed: current.version.clone(),
-            has_certificate,
+            // Its own isn't files that could be kept.
+            has_certificate: has_certificate && !current.is_automatic(),
             firewall,
             settled,
             checks: Default::default(),
@@ -283,7 +285,8 @@ impl Wizard {
         if let Some(port) = given.port.or(current.port().filter(|port| Some(*port) != usual)) {
             wizard.set(Field::Port, &port.to_string());
         }
-        wizard.set(Field::Email, &given.email.unwrap_or_default());
+        let email = given.email.or_else(|| current.setting("HAWK_ACME_EMAIL").map(str::to_owned));
+        wizard.set(Field::Email, &email.unwrap_or_default());
         let path = |path: Option<PathBuf>| path.map(|path| path.display().to_string()).unwrap_or_default();
         wizard.set(Field::Cert, &path(given.cert));
         wizard.set(Field::Key, &path(given.key));
@@ -386,8 +389,8 @@ impl Wizard {
         match self.step {
             Step::Address => self.address().err(),
             Step::Certificate => match self.certificate {
-                Certificate::LetsEncrypt if !is_email(&self.value(Field::Email)) => {
-                    Some("Let's Encrypt needs an email address, to warn you if a renewal fails".into())
+                Certificate::LetsEncrypt if !empty(Field::Email) && !is_email(&self.value(Field::Email)) => {
+                    Some("That isn't an email address. It can stay empty".into())
                 }
                 Certificate::Own if empty(Field::Cert) || empty(Field::Key) => {
                     Some("Say where the certificate and its key are".into())
@@ -511,7 +514,7 @@ impl Wizard {
     fn enter(&mut self, items: &[Item]) -> Effect {
         // First to a field that still has to be filled in.
         let missing = items.iter().enumerate().skip(self.focus + 1).find(|(_, item)| {
-            matches!(item, Item::Field(field) if *field != Field::Port && self.value(*field).is_empty())
+            matches!(item, Item::Field(field) if !matches!(field, Field::Port | Field::Email) && self.value(*field).is_empty())
         });
         if let Some((focus, _)) = missing {
             self.focus = focus;
@@ -668,7 +671,7 @@ impl Wizard {
             },
             Step::Certificate => match self.certificate {
                 Certificate::Keep => "the one that's there".into(),
-                Certificate::LetsEncrypt => format!("Let's Encrypt ({})", self.value(Field::Email)),
+                Certificate::LetsEncrypt => "Let's Encrypt".into(),
                 Certificate::SelfSigned => "self-signed".into(),
                 Certificate::Proxy => "the proxy's".into(),
                 Certificate::Own => self.value(Field::Cert),
@@ -688,7 +691,7 @@ impl Wizard {
             Some(version) => {
                 lines.push(format!("Installs the newest release over {version}, and restarts the relay."));
                 lines.push("Accounts, PCs and other settings stay.".into());
-                if matches!(self.certificate, Certificate::LetsEncrypt | Certificate::Own) {
+                if self.certificate == Certificate::Own {
                     lines.push("If the certificate comes with a new key, PCs that check a pin need the new one.".into());
                 }
             }
@@ -699,8 +702,7 @@ impl Wizard {
         if self.certificate == Certificate::Proxy {
             lines.push(format!("Listens on port {port} for the proxy, and shows what to add to the proxy's settings."));
         } else if let Some(firewall) = self.firewall {
-            let also = if self.certificate == Certificate::LetsEncrypt { " and 80" } else { "" };
-            lines.push(format!("Opens port {port}{also} in {firewall}."));
+            lines.push(format!("Opens port {port} in {firewall}."));
         }
         lines
     }
@@ -744,8 +746,6 @@ fn rows(width: usize, area: u16) -> u16 {
 fn is_email(text: &str) -> bool {
     text.split_once('@').is_some_and(|(name, host)| !name.is_empty() && host.contains('.'))
         && !text.contains(char::is_whitespace)
-        // certbot would take it for an option.
-        && !text.starts_with('-')
 }
 
 /// `smtp://user:•••@host`.
@@ -861,25 +861,10 @@ fn check_certificate(answers: &Answers) -> Vec<Check> {
     match answers.certificate {
         Certificate::Proxy => Vec::new(),
         Certificate::SelfSigned => Vec::new(),
-        Certificate::LetsEncrypt => {
-            if host.parse::<IpAddr>().is_ok() || !host.contains('.') {
-                return vec![Check::stop(format!("Let's Encrypt needs a public name, and {host} isn't one"))];
-            }
-            if !relay::has_certbot() {
-                return vec![Check::stop(format!("{}. Then press Enter again", relay::NO_CERTBOT))];
-            }
-            vec![if in_use(80) {
-                Check::warn(
-                    format!(
-                        "{} is listening on port 80, which Let's Encrypt checks this server through, now and at each \
-                         renewal. It has to be free then",
-                        who(80)
-                    )
-                )
-            } else {
-                Check::ok("Port 80 is free. Let's Encrypt must be able to reach it from the internet")
-            }]
-        }
+        Certificate::LetsEncrypt => vec![match relay::check_automatic(&answers.address) {
+            Err(error) => Check::stop(error),
+            Ok(()) => Check::ok(format!("Let's Encrypt will check {host} on port 443, from the internet")),
+        }],
         Certificate::Own => files(&answers.cert, &answers.key, host),
         Certificate::Keep => files(&relay::cert_path(), &relay::key_path(), host),
     }
@@ -970,7 +955,7 @@ fn install_options(answers: Answers, origins: Vec<String>, overrides: Overrides)
         listen_port: Some(answers.listen_port()),
         tls: match answers.certificate {
             Certificate::Keep => Tls::Keep,
-            Certificate::LetsEncrypt => Tls::Certbot { email: answers.email },
+            Certificate::LetsEncrypt => Tls::Automatic { email: Some(answers.email).filter(|email| !email.is_empty()) },
             Certificate::SelfSigned => Tls::SelfSigned,
             Certificate::Proxy => Tls::Proxy,
             Certificate::Own => Tls::Existing { cert: answers.cert, key: answers.key },
@@ -1063,8 +1048,8 @@ mod tests {
         type_in(&mut wizard, "relay.example.com");
         next(&mut wizard);
         assert_eq!(wizard.step, Step::Certificate);
-        // Let's Encrypt is chosen, and Enter goes to the email it needs.
-        assert_eq!(press(&mut wizard, KeyCode::Enter), Effect::None);
+        // Let's Encrypt is chosen; the email is optional.
+        press(&mut wizard, KeyCode::Down);
         type_in(&mut wizard, "you@example.com");
         next(&mut wizard);
         next(&mut wizard);
@@ -1074,7 +1059,7 @@ mod tests {
         let options = install_options(*answers, Vec::new(), Overrides::default());
         assert_eq!(options.public_url, "https://relay.example.com");
         assert_eq!(options.listen_port, Some(443));
-        assert_eq!(options.tls, Tls::Certbot { email: "you@example.com".into() });
+        assert_eq!(options.tls, Tls::Automatic { email: Some("you@example.com".into()) });
         assert_eq!(options.mail, Mail::Off);
         assert_eq!(options.policy.as_deref(), Some("notify"));
     }
@@ -1098,7 +1083,7 @@ mod tests {
         assert_eq!(press(&mut wizard, KeyCode::Enter), Effect::None);
         assert_eq!(wizard.step, Step::Address);
 
-        for email in ["you", "you@host", "-x@example.com", "a b@example.com"] {
+        for email in ["you", "you@host", "a b@example.com"] {
             assert!(!is_email(email), "{email}");
         }
     }

@@ -25,7 +25,7 @@ In a script, give the answers as options instead. With `--public-url` it
 asks nothing:
 
 ```sh
-./hawk-setup-*-linux-x64 install relay --public-url https://relay.example.com --tls certbot --email you@example.com
+./hawk-setup-*-linux-x64 install relay --public-url https://relay.example.com --tls letsencrypt
 ```
 
 Either way it checks the release's signature, then:
@@ -33,8 +33,8 @@ Either way it checks the release's signature, then:
 - installs the relay and dashboard in `/opt/hawk`, running as its own
   `hawk` user under systemd (`hawk-relay.service`), locked down to its
   data folder, `/var/lib/hawk`;
-- sets up TLS: `--tls certbot` gets a Let's Encrypt certificate (port 80
-  must be reachable) that renews with **the same key**, `--tls
+- sets up [the certificate](/docs/certificates): with `--tls letsencrypt`
+  the relay gets one and renews it by itself, over port 443, `--tls
   self-signed` makes one, `--tls proxy` leaves it to
   [nginx or Caddy](#behind-a-reverse-proxy), `--tls existing --cert … --key …` uses
   yours, and `--tls keep` leaves the one an earlier install set up. Without
@@ -118,16 +118,17 @@ non-root user (uid 65532). From the repository's root:
 docker build -t hawk-relay .
 ```
 
-Or start from `compose.yaml` there: set `PUBLIC_URL`, put the
-certificate and key in `./tls`, and `docker compose up -d --build`. The
+Or start from `compose.yaml` there: set `PUBLIC_URL`, and either
+`HAWK_ACME: "on"` for [a certificate from Let's Encrypt](/docs/certificates)
+or your own certificate and key in `./tls`. Then `docker compose up -d --build`. The
 link to create the admin account is in `docker compose logs relay`.
 
 | In the image | |
 |---|---|
 | Port | `8443` (`PORT`); map it to 443 on the host. |
-| `/var/lib/hawk` | Volume: the database and `secret.key`. |
+| `/var/lib/hawk` | Volume: the database, `secret.key`, and the Let's Encrypt certificate and its key. |
 | `/var/lib/hawk-backups` | Where compose points `HAWK_BACKUP_DIR`, on a volume of its own. |
-| `/etc/hawk/tls/cert.pem`, `key.pem` | Mount them read-only. Without them the relay serves plain HTTP, for a proxy in front that terminates TLS. |
+| `/etc/hawk/tls/cert.pem`, `key.pem` | Mount them read-only. Without them, or `HAWK_ACME`, the relay serves plain HTTP, for a proxy in front that terminates TLS. |
 | Commands | `docker compose exec relay hawk-relay status`, and [the others](#manage-it-from-the-terminal). |
 | Health check | `hawk-relay healthcheck`, which asks the relay for `/healthz`. |
 
@@ -146,6 +147,7 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `PUBLIC_URL` | the listen address | The address people reach the dashboard at. Used in the links the relay logs and emails. Set it in production. |
 | `TLS_CERT_PATH` | `certs/dev-cert.pem` | TLS certificate (PEM). |
 | `TLS_KEY_PATH` | `certs/dev-key.pem` | TLS private key (PEM). |
+| `HAWK_ACME`, `HAWK_ACME_EMAIL`, `HAWK_ACME_DIRECTORY`, `HAWK_ACME_CA_FILE` | off | A certificate from Let's Encrypt, instead of those files. See [Certificates](/docs/certificates#built-in). |
 | `HAWK_DB_PATH` | `data/hawk.db` | The SQLite database. |
 | `HAWK_SECRET_KEY_PATH` | `secret.key` beside the database | The key two-factor secrets are encrypted with. |
 | `HAWK_SMTP_URL` | none | Mail server, to send verification links and security notices. See [Email](#email). |
@@ -177,7 +179,8 @@ local test, but machines always connect with `wss://`, so **a machine
 can't connect to a relay without TLS**.
 
 - **On the internet:** use a certificate from a real CA for a domain
-  pointed at the server, e.g. Let's Encrypt.
+  pointed at the server. The relay can get one from Let's Encrypt by
+  itself. See [Certificates](/docs/certificates) for every way.
 - **On a LAN:** `relay/scripts/generate-dev-cert.sh` (or `hawk-setup install relay --tls
   self-signed`) makes a self-signed one. Machines given its pin accept
   it as it is. Browsers have to trust it: import its certificate into
@@ -190,7 +193,8 @@ its system trusts, so a rogue CA or an intercepting proxy can't pose as
 your relay.
 
 Because the pin is the key, not the certificate, **renewing is fine as
-long as the key stays the same** (with certbot: `--reuse-key`).
+long as the key stays the same**. The relay keeps it when it renews its
+own certificate (with certbot: `--reuse-key`).
 `generate-dev-cert.sh` also reuses the existing key. To move to a new key:
 
 1. Add the new pin on every machine first, alongside the old one:
@@ -308,7 +312,8 @@ A database restored without its key still works, but no one's
 authenticator app does: the admin has to reset two-factor for every
 account, and everyone sets it up again.
 
-Keep the TLS key too. A new key means a new pin, and every machine
+Keep the TLS key too: `/etc/hawk/tls/key.pem`, or `acme/key.pem` beside the
+database when the relay gets its own certificate. A new key means a new pin, and every machine
 refuses it until you update the pin on it.
 
 ### Scheduled backups

@@ -3,6 +3,7 @@
 
 mod access;
 mod account_networks;
+mod acme;
 mod admin;
 mod api;
 mod audit;
@@ -50,6 +51,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tracing::{error, info, warn};
 
 use crate::access::{AccessLists, Refused};
+use crate::acme::AcmeConfig;
 use crate::audit::AuditLog;
 use crate::auth::{AccountLimiter, AllowedOrigins, LoginLimiter};
 use crate::backup::BackupConfig;
@@ -102,6 +104,8 @@ struct Config {
     frontend_dist: PathBuf,
     tls_cert: PathBuf,
     tls_key: PathBuf,
+    /// `HAWK_ACME` and the rest; None when the certificate comes from files.
+    acme: Option<AcmeConfig>,
     db_path: PathBuf,
     /// The relay's own secret (seals TOTP seeds). Back it up with the
     /// database: without it, every authenticator has to be set up again.
@@ -161,15 +165,25 @@ impl Config {
         let addr = format!("{host}:{port}").parse().map_err(|error| format!("invalid HOST/PORT: {error}"))?;
         let path_or = |var: &str, default: PathBuf| std::env::var_os(var).map(PathBuf::from).unwrap_or(default);
         let db_path = db_path_from_env();
-        let beside_db = db_path.parent().map_or_else(|| PathBuf::from("secret.key"), |dir| dir.join("secret.key"));
+        let beside_db = |name: &str| db_path.parent().map_or_else(|| PathBuf::from(name), |dir| dir.join(name));
+        let public_url = std::env::var("PUBLIC_URL").ok().map(|url| url.trim_end_matches('/').to_owned());
+        let acme = AcmeConfig::parse(
+            std::env::var("HAWK_ACME").ok().as_deref(),
+            std::env::var("HAWK_ACME_EMAIL").ok().as_deref(),
+            std::env::var("HAWK_ACME_DIRECTORY").ok().as_deref(),
+            std::env::var_os("HAWK_ACME_CA_FILE").map(PathBuf::from),
+            public_url.as_deref(),
+            beside_db("acme"),
+        )?;
         Ok(Self {
+            acme,
             addr,
             frontend_dist: path_or("FRONTEND_DIST", root.join("../dashboard/dist")),
             tls_cert: path_or("TLS_CERT_PATH", root.join("certs/dev-cert.pem")),
             tls_key: path_or("TLS_KEY_PATH", root.join("certs/dev-key.pem")),
-            secret_key_path: path_or("HAWK_SECRET_KEY_PATH", beside_db),
+            secret_key_path: path_or("HAWK_SECRET_KEY_PATH", beside_db("secret.key")),
             db_path,
-            public_url: std::env::var("PUBLIC_URL").ok().map(|url| url.trim_end_matches('/').to_owned()),
+            public_url,
             allowed_origins: AllowedOrigins::parse(&std::env::var("HAWK_ALLOWED_ORIGINS").unwrap_or_default())?,
             trusted_proxies: TrustedProxies::parse(
                 std::env::var("HAWK_TRUSTED_PROXIES").ok().as_deref(),
@@ -363,8 +377,11 @@ async fn main() -> Result<(), String> {
         }
         Some("healthcheck") => {
             let config = Config::from_env()?;
-            let tls = (config.tls_cert.exists() && config.tls_key.exists()).then_some(config.tls_cert.as_path());
-            if let Err(error) = healthcheck::check(config.addr, tls) {
+            let pin = match &config.acme {
+                Some(acme) => acme.pin().map(Some),
+                None => load_tls(&config).map(|tls| tls.map(|(_, pin)| pin)),
+            };
+            if let Err(error) = pin.and_then(|pin| healthcheck::check(config.addr, pin)) {
                 eprintln!("unhealthy: {error}");
                 std::process::exit(1);
             }
@@ -402,7 +419,15 @@ async fn main() -> Result<(), String> {
             "address lists are on (networks in each; 0 allowed means anyone not denied)"
         );
     }
-    let (tls, relay_pin) = match load_tls(&config)? {
+    let certificates = match &config.acme {
+        Some(acme) => Some(Arc::new(acme::Certificates::open(acme.clone(), Some(&config.tls_key))?)),
+        None => None,
+    };
+    let served = match &certificates {
+        Some(certificates) => Some((certificates.server_config(), certificates.pin().to_owned())),
+        None => load_tls(&config)?,
+    };
+    let (tls, relay_pin) = match served {
         Some((tls, pin)) => {
             info!(pin = %pin, "relay certificate pin (machines check this; see install-service.ps1 -RelayPin)");
             (Some(tls), Some(pin))
@@ -494,7 +519,10 @@ async fn main() -> Result<(), String> {
             state: state.clone(),
             base_url: base_url.clone(),
             started_at: auth::now(),
-            cert_expires_at: cert_expires_at(&config.tls_cert),
+            certificate: match &certificates {
+                Some(certificates) => terminal::Certificate::Automatic(Arc::clone(certificates)),
+                None => terminal::Certificate::File(cert_expires_at(&config.tls_cert)),
+            },
             db_path: config.db_path.clone(),
             backup: config.backup.clone(),
         };
@@ -609,6 +637,9 @@ async fn main() -> Result<(), String> {
     let served = match tls {
         Some(tls) => {
             info!("relay listening at https://{}", config.addr);
+            if let Some(certificates) = certificates {
+                certificates.spawn();
+            }
             let tls = axum_server::tls_rustls::RustlsConfig::from_config(Arc::new(tls));
             let handle = axum_server::Handle::new();
             let draining = handle.clone();
@@ -622,7 +653,7 @@ async fn main() -> Result<(), String> {
         None => {
             warn!(
                 "no TLS cert/key found: serving plain http/ws. Run relay/scripts/generate-dev-cert.sh for a local \
-                 dev cert, or set TLS_CERT_PATH/TLS_KEY_PATH. Never expose this beyond localhost without TLS."
+                 dev cert, or set HAWK_ACME=on or TLS_CERT_PATH/TLS_KEY_PATH. Never expose this beyond localhost without TLS."
             );
             info!("relay listening at http://{}", config.addr);
             let listener = tokio::net::TcpListener::bind(config.addr).await.map_err(|error| error.to_string())?;
