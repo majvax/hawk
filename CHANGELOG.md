@@ -33,6 +33,10 @@ Each release's section becomes its release notes (see
   changing your password or your second factors forgets them all. The admin
   can shorten the time, or turn it off, in the Admin tab. Not offered in the
   desktop app.
+- **`hawk-setup status` works without an administrator on Windows**, as do
+  `--help` and `--version`. Windows took the program for an installer because
+  of its name, and refused to start it. Installing, updating and uninstalling
+  still need one, and say so in a terminal that isn't elevated.
 - **JSON logs for the relay.** `HAWK_LOG_FORMAT=json` writes one JSON object
   per line. In either format, a line about a request now carries its id,
   route and client address, and the account; the id is also in the answer's

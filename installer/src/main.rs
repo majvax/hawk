@@ -461,10 +461,14 @@ fn status(json: bool) -> Result<(), String> {
             if let Some(status) = &machine.status {
                 println!("  status    {}", machine::describe(status));
             }
-            println!("  relay     {}", machine.relay.as_deref().unwrap_or("not set"));
-            println!("  updates   {}", machine.update_policy.as_deref().unwrap_or("notify"));
-            println!("  files     {}", if machine.files { "on" } else { "off" });
-            println!("  shell     {}", if machine.shell { "on" } else { "off" });
+            if machine.settings_read || windows::is_admin() {
+                println!("  relay     {}", machine.relay.as_deref().unwrap_or("not set"));
+                println!("  updates   {}", machine.update_policy.as_deref().unwrap_or("notify"));
+                println!("  files     {}", if machine.files { "on" } else { "off" });
+                println!("  shell     {}", if machine.shell { "on" } else { "off" });
+            } else {
+                println!("  settings  run this as an administrator to see them");
+            }
         } else if let Some(service) = &machine.service {
             println!("  service   {service}, registered by an earlier install (install-service.ps1)");
             println!("            run hawk-setup install machine --relay <address> to take it over");
