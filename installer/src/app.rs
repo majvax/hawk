@@ -49,6 +49,9 @@ pub fn install(overrides: &Overrides, report: &Report) -> Result<(), String> {
 }
 
 pub fn uninstall(report: &Report) -> Result<(), String> {
+    if !crate::windows::is_admin() {
+        return Err("run hawk-setup as an administrator".into());
+    }
     let Some(entry) = uninstall_entry() else {
         report.ok("The app isn't installed");
         return Ok(());

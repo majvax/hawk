@@ -119,6 +119,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked -p hawk-update -p hawk-setup -p hawk-client
       - run: cargo build --locked -p hawk-setup --features gui
+      # Without this in its manifest, Windows takes a program called "setup" for
+      # an installer and won't start it without an administrator.
+      - name: hawk-setup starts without an administrator
+        run: |
+          if (-not (Select-String -Path target/debug/hawk-setup.exe -Pattern 'level="asInvoker"' -SimpleMatch -Quiet)) {
+            throw "hawk-setup.exe has no asInvoker manifest"
+          }
       - run: cargo build --locked -p hawk-app
 
   native-android:

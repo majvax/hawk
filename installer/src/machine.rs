@@ -901,6 +901,9 @@ pub fn installed_version() -> Option<String> {
 }
 
 pub fn update(check_only: bool, overrides: &Overrides, report: &Report) -> Result<UpdateOutcome, String> {
+    if !windows::is_admin() {
+        return Err("run hawk-setup as an administrator".into());
+    }
     let current = installed_version().ok_or("the machine isn't installed")?;
     let _lock = UpdateLock::take()?;
     let config = read_config()?;
@@ -1090,6 +1093,8 @@ pub struct Summary {
     pub version: Option<String>,
     pub service: Option<String>,
     pub status: Option<ServiceStatus>,
+    /// Whether the settings below could be read: that takes an administrator.
+    pub settings_read: bool,
     pub relay: Option<String>,
     pub update_policy: Option<String>,
     pub files: bool,
@@ -1103,6 +1108,7 @@ pub fn summary() -> Summary {
         version: installed_version(),
         service: service_state().map(|state| format!("{state:?}").to_lowercase()),
         status: service_status(),
+        settings_read: config.is_some(),
         relay: config.as_ref().and_then(machine_config::relay_url),
         update_policy: config.as_ref().map(|config| machine_config::update_settings(config).policy.unwrap_or("notify".into())),
         files: config.as_ref().is_some_and(|config| machine_config::enabled(config, "files")),
