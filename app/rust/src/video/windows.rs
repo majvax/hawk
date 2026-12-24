@@ -418,11 +418,12 @@ mod tests {
         }
     }
 
-    /// The whole way to the texture Flutter opens, colours included. It runs
+    /// The whole way to the texture Flutter opens, colours included, from the
+    /// last picture: half a second in, nothing that moves is where it looks. It runs
     /// in Wine too, with DXVK's d3d11.dll and dxgi.dll, but fails there on the
     /// colours alone: DXVK 3.2 doesn't expand the range of the chroma.
     ///
-    ///   ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=60 -t 1 -c:v libx264 -profile:v main \
+    ///   ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=60 -t 0.5 -c:v libx264 -profile:v main \
     ///     -pix_fmt yuv420p -tune zerolatency -colorspace bt709 -vf scale=out_color_matrix=bt709 \
     ///     -x264-params aud=1 bars.h264
     #[test]
