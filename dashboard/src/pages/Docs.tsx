@@ -14,6 +14,7 @@ import security from "../../docs/08-security.md";
 import troubleshooting from "../../docs/09-troubleshooting.md";
 import updates from "../../docs/10-updates.md";
 import analytics from "../../docs/11-analytics.md";
+import certificates from "../../docs/12-certificates.md";
 import { Logo } from "../ui.js";
 
 type Doc = typeof start;
@@ -22,6 +23,7 @@ type Doc = typeof start;
 const PAGES: { slug: string; doc: Doc }[] = [
   { slug: "", doc: start },
   { slug: "relay", doc: relay },
+  { slug: "certificates", doc: certificates },
   { slug: "machine", doc: machine },
   { slug: "machine-config", doc: machineConfig },
   { slug: "accounts", doc: accounts },

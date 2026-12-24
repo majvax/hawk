@@ -63,6 +63,14 @@ Each release's section becomes its release notes (see
   for broken at its next update and rolled back.
 - **IPv6 addresses for a relay**, such as `https://[2001:db8::1]`, are
   accepted by `hawk-setup` without a port.
+- **The relay gets its own certificate.** With `HAWK_ACME=on` it asks Let's
+  Encrypt for one over port 443 and renews it, without certbot, port 80 or a
+  restart, and with the same key, so pins stay valid. The guided install
+  uses it (`--tls letsencrypt` in a script), and a relay that used certbot
+  keeps its key when it's installed again that way. Until the first one
+  comes, a self-signed certificate is served, and `hawk-relay status` says
+  what's wrong. Works in Docker too.
+- **A docs page on certificates**: which way to get one, and how.
 - **Installing the relay again keeps what was set up.** Settings added to
   `relay.env` by hand used to be dropped, and without `--tls` a Let's Encrypt
   certificate was replaced by a self-signed one. Both now stay, and if the

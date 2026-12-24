@@ -140,7 +140,7 @@ enum InstallPart {
         /// address, or else a self-signed one.
         #[arg(long, value_enum)]
         tls: Option<TlsChoice>,
-        /// For --tls certbot: Let's Encrypt's contact address.
+        /// Let's Encrypt's contact address. Only --tls certbot needs one.
         #[arg(long)]
         email: Option<String>,
         /// For --tls existing.
@@ -212,6 +212,9 @@ impl Switch {
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum TlsChoice {
     SelfSigned,
+    /// The relay gets it from Let's Encrypt and renews it, over port 443.
+    Letsencrypt,
+    /// The same through certbot, over port 80.
     Certbot,
     Existing,
     /// The one an earlier install left.
@@ -337,7 +340,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     port,
                     tls: tls.map(|tls| match tls {
                         TlsChoice::SelfSigned => wizard::Certificate::SelfSigned,
-                        TlsChoice::Certbot => wizard::Certificate::LetsEncrypt,
+                        TlsChoice::Letsencrypt | TlsChoice::Certbot => wizard::Certificate::LetsEncrypt,
                         TlsChoice::Existing => wizard::Certificate::Own,
                         TlsChoice::Keep => wizard::Certificate::Keep,
                         TlsChoice::Proxy => wizard::Certificate::Proxy,
@@ -353,6 +356,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
             let tls = match tls {
                 None => relay::default_tls(&public_url),
                 Some(TlsChoice::SelfSigned) => relay::Tls::SelfSigned,
+                Some(TlsChoice::Letsencrypt) => relay::Tls::Automatic { email },
                 Some(TlsChoice::Certbot) => relay::Tls::Certbot {
                     email: email.ok_or("--tls certbot needs --email for Let's Encrypt")?,
                 },

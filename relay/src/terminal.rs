@@ -27,6 +27,7 @@ use time::OffsetDateTime;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tracing::{info, warn};
 
+use crate::acme::{Certificates, Progress};
 use crate::admin::{self, Actor};
 use crate::audit::{Details, Kind};
 use crate::backup::{self, BackupConfig};
@@ -123,8 +124,17 @@ struct Status {
 #[serde(rename_all = "camelCase")]
 struct Tls {
     pin: String,
-    /// None when the certificate's dates can't be read.
+    /// None when the certificate's dates can't be read, or it's the
+    /// self-signed one of a relay still waiting for its first.
     expires_at: Option<i64>,
+    /// The relay gets its certificate itself.
+    #[serde(default)]
+    automatic: bool,
+    /// Why there's no (new) certificate, and when it's tried again.
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(default)]
+    next_try: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -191,12 +201,33 @@ struct Written {
 
 // ---- the relay's side ----------------------------------------------------
 
+/// Where the relay's certificate comes from.
+pub enum Certificate {
+    /// Files, read at startup: when it expires.
+    File(Option<i64>),
+    Automatic(Arc<Certificates>),
+}
+
+impl Certificate {
+    fn status(&self, pin: String) -> Tls {
+        match self {
+            Self::File(expires_at) => {
+                Tls { pin, expires_at: *expires_at, automatic: false, error: None, next_try: None }
+            }
+            Self::Automatic(certificates) => {
+                let Progress { expires_at, error, next_try } = certificates.progress();
+                Tls { pin, expires_at, automatic: true, error, next_try }
+            }
+        }
+    }
+}
+
 /// What the answers need beyond the state every handler shares.
 pub struct Relay {
     pub state: AppState,
     pub base_url: String,
     pub started_at: i64,
-    pub cert_expires_at: Option<i64>,
+    pub certificate: Certificate,
     pub db_path: PathBuf,
     pub backup: Option<BackupConfig>,
 }
@@ -386,7 +417,7 @@ async fn status(relay: &Relay) -> Result<Status, ApiError> {
         protocol: protocol::PROTOCOL_VERSION,
         started_at: relay.started_at,
         address: relay.base_url.clone(),
-        tls: relay.state.relay_pin.clone().map(|pin| Tls { pin, expires_at: relay.cert_expires_at }),
+        tls: relay.state.relay_pin.clone().map(|pin| relay.certificate.status(pin)),
         disabled_users: users.iter().filter(|user| user.disabled).count(),
         users: users.len(),
         pending_invites: invites,
@@ -698,12 +729,19 @@ fn size(bytes: i64) -> String {
 
 /// The status as named lines, for the command and for the screen.
 fn status_lines(status: &Status, now: i64) -> Vec<(&'static str, String)> {
-    let certificate = match &status.tls {
+    let mut certificate = match &status.tls {
         None => "none: plain HTTP, for a proxy in front".to_owned(),
+        Some(Tls { expires_at: None, automatic: true, .. }) => "self-signed, until there's one".to_owned(),
         Some(Tls { expires_at: None, .. }) => "in use".to_owned(),
         Some(Tls { expires_at: Some(at), .. }) if *at <= now => format!("EXPIRED on {}", day(*at)),
         Some(Tls { expires_at: Some(at), .. }) => format!("until {} ({} left)", day(*at), span(at - now)),
     };
+    if let Some(Tls { error: Some(error), next_try, .. }) = &status.tls {
+        certificate += &format!(". {}", printable(error));
+        if let Some(at) = next_try {
+            certificate += &format!(". Trying again in {}", span((at - now).max(0)));
+        }
+    }
     let backups = match &status.backups {
         None => "off (set HAWK_BACKUP_DIR)".to_owned(),
         Some(backups) => {
@@ -887,7 +925,7 @@ mod tests {
             state,
             base_url: "https://relay.example.com".into(),
             started_at: 0,
-            cert_expires_at: None,
+            certificate: Certificate::File(None),
             db_path: PathBuf::new(),
             backup: None,
         };
@@ -1123,7 +1161,7 @@ mod tests {
             protocol: 9,
             started_at: 0,
             address: "https://relay.example.com".into(),
-            tls: Some(Tls { pin: "abc=".into(), expires_at: Some(40 * day) }),
+            tls: Some(Tls { pin: "abc=".into(), expires_at: Some(40 * day), automatic: false, error: None, next_try: None }),
             users: 3,
             disabled_users: 1,
             pending_invites: 1,
@@ -1146,7 +1184,13 @@ mod tests {
         ] {
             assert!(text.lines().any(|found| found == line), "{line:?} in\n{text}");
         }
-        status.tls = Some(Tls { pin: "abc=".into(), expires_at: Some(10 * day) });
+        status.tls = Some(Tls {
+            pin: "abc=".into(),
+            expires_at: Some(10 * day),
+            automatic: true,
+            error: None,
+            next_try: None,
+        });
         assert!(describe_status(&status, 10 * day).contains("EXPIRED"));
         assert_eq!([span(-5), span(60), span(3 * 3600)], ["under a minute", "1 minute", "3 hours"]);
     }
