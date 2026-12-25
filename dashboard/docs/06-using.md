@@ -272,6 +272,9 @@ File transfer is off unless the machine's
 
 ## Terminal
 
+What follows is about Windows PCs. On Linux, shells are always those of the
+user the agent runs as; see [Linux computers](/docs/machine#linux-computers).
+
 A shell on the machine, running as the signed-in user, with no video at
 all: it works over a slow connection. **New shell** opens one; each is a
 tab. The arrow beside it chooses which shell, in 64 or 32 bits, and this

@@ -10,6 +10,11 @@ Each release's section becomes its release notes (see
   to `hawk-setup.exe` and the setup window offers to use it, naming the relay
   first; in a script, `--setup-file FILE`. Your browser makes the file, so
   the relay still never sees the code.
+- **A terminal on Linux computers.** Run the new `hawk-agent` on one and it's
+  in your machines, with its shells in the dashboard, encrypted end to end as
+  on Windows. It runs as your own user, not root. No screen, files or
+  analytics yet. Update the relay first. See
+  [Linux computers](/docs/machine#linux-computers).
 - **Passkeys can be made in Edge and Chrome.** They refused what the relay
   asked for ("Requested protection policy is inconsistent…"), whatever the
   security key or device. Update the relay; the dashboard and passkeys made

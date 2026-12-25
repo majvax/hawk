@@ -1,5 +1,11 @@
 # Non-Windows hosts
 
+**Started:** a Linux computer can be a machine with a terminal and nothing
+else, through [`hawk-agent`](../../agent/README.md). A machine now lists what
+it has in its hello (`features`), and the relay and dashboard leave out the
+rest, so the screen, input, files and analytics can be added one at a time.
+What follows is about the screen, which is still open.
+
 The relay, the dashboard, the protocol, the account and sharing model and
 the TPM-backed identity are all platform-neutral; everything
 Windows-specific is on the capture side, and it is *deeply* specific — DXGI

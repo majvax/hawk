@@ -94,5 +94,5 @@ attached, which is why it isn't in the list above yet.
 | 017 | [WebRTC or WebTransport for the stream](roadmap/017-webrtc-or-webtransport.md) | open |
 | 018 | [Quality controls](roadmap/018-quality-controls.md) | first part built |
 | 019 | [Touch and mobile input](roadmap/019-touch-and-mobile-input.md) | built for the browser |
-| 020 | [Non-Windows hosts](roadmap/020-non-windows-hosts.md) | open |
+| 020 | [Non-Windows hosts](roadmap/020-non-windows-hosts.md) | started: a terminal on Linux |
 | 021 | [ghostty-web for the terminal](roadmap/021-ghostty-web-terminal.md) | measured; xterm.js kept for now |

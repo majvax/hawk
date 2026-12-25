@@ -114,6 +114,15 @@ export interface Machine {
   // While online: the machine ends a process for this user's role
   // (control, dev or owner).
   endProcess?: boolean;
+  // What the machine has, online or not; absent or null for everything, as
+  // every Windows machine does. A Linux one lists only "shell".
+  features?: string[] | null;
+}
+
+export type Feature = "screen" | "shell" | "files" | "metrics" | "config";
+
+export function hasFeature(machine: Machine, feature: Feature): boolean {
+  return machine.features == null || machine.features.includes(feature);
 }
 
 // What a viewer with control can ask the machine to do with itself.

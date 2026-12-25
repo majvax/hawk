@@ -14,6 +14,7 @@ import type { Identity } from "../security/keys.js";
 import {
   MAX_CLIPBOARD_BYTES,
   MAX_CLIPBOARD_IMAGE_BYTES,
+  type Feature,
   type Machine,
   type PowerAction,
   type Role,
@@ -22,6 +23,7 @@ import {
   canFiles,
   canShell,
   canView,
+  hasFeature,
 } from "../protocol.js";
 import { canReadImages, canWriteImages, formatBytes, imageProblem } from "../transfer/clipboardImages.js";
 import { Alert, CodeBlock, CopyButton, Corners, Dot, Metric, Tag, errorMessage, useNow } from "../ui.js";
@@ -60,9 +62,9 @@ export function formatBitrate(kbps: number): string {
 
 // The same three things hawk-setup's window asks for, as one command for
 // a script or a terminal.
-function installCommand(enrollment: EnrollmentCode): string {
+function installCommand(enrollment: EnrollmentCode, program = "hawk-setup install machine"): string {
   const pin = enrollment.relayPin === null ? "" : ` --pin ${enrollment.relayPin}`;
-  return `hawk-setup install machine --relay ${relayHost()}${pin} --code ${enrollment.code}`;
+  return `${program} --relay ${relayHost()}${pin} --code ${enrollment.code}`;
 }
 
 // "up 02:14:07" while online, "seen 4m ago" otherwise.
@@ -538,7 +540,7 @@ function Overview({
           <div className="block">
             <h2>No machines yet</h2>
             <p className="prose">
-              Add a Windows PC by enrolling it with a one-time code, or ask someone on this server to share one of
+              Add a PC by enrolling it with a one-time code, or ask someone on this server to share one of
               theirs with your account.
             </p>
             <div>
@@ -663,6 +665,8 @@ function Enrollment({ enrollment, onDone }: { enrollment: EnrollmentCode; onDone
             Or from an elevated terminal, for a script or a PC without a screen:
           </span>
           <CodeBlock value={installCommand(enrollment)} />
+          <span className="field-hint">On Linux, for a terminal on it (no screen yet), as your own user:</span>
+          <CodeBlock value={installCommand(enrollment, "hawk-agent enroll")} />
           {enrollment.relayPin !== null && (
             <span className="field-hint">
               The pin makes the machine accept only this relay's TLS key, even from a certificate it would otherwise
@@ -1749,18 +1753,21 @@ type DetailTab =
   | "sharing"
   | "machine";
 
-// The tabs a machine's user gets: only what they can use. A dev share has
+// The tabs a machine's user gets: only what it has and they can use. A dev share has
 // no screen, so it starts on the terminal; analytics is the owner's, or a
 // share's the owner allowed it for; control reads the config, and only the
 // owner changes it.
 function tabsFor(machine: Machine): [DetailTab, string][] {
   const { role } = machine;
   const tabs: [DetailTab, string][] = [];
-  if (canView(role)) tabs.push(["screen", "Screen"]);
-  if (canShell(role)) tabs.push(["terminal", "Terminal"]);
-  if (canFiles(role)) tabs.push(["files", "Files"]);
-  if (role === "owner" || machine.analytics === true) tabs.push(["analytics", "Analytics"], ["processes", "Processes"]);
-  if (roleCanControl(role)) tabs.push(["config", "Config"]);
+  const has = (feature: Feature): boolean => hasFeature(machine, feature);
+  if (canView(role) && has("screen")) tabs.push(["screen", "Screen"]);
+  if (canShell(role) && has("shell")) tabs.push(["terminal", "Terminal"]);
+  if (canFiles(role) && has("files")) tabs.push(["files", "Files"]);
+  if ((role === "owner" || machine.analytics === true) && has("metrics")) {
+    tabs.push(["analytics", "Analytics"], ["processes", "Processes"]);
+  }
+  if (roleCanControl(role) && has("config")) tabs.push(["config", "Config"]);
   // The owner sees everyone's doings here; a share, only its own.
   tabs.push(["activity", "Activity"]);
   if (role === "owner") tabs.push(["sharing", "Sharing"], ["machine", "Machine"]);

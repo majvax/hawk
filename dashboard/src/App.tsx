@@ -10,6 +10,7 @@ import { SignInBanner, useSignInAlerts } from "./pages/SignIns.js";
 import { MfaSetupPage } from "./pages/TwoFactor.js";
 import { type AppUpdate, installAppUpdate, onAppUpdate } from "./desktop.js";
 import { STANDALONE, activeRelay, checkRelayProtocol, leaveRelay, relayIsTls, relayPageUrl } from "./relay.js";
+import { hasFeature } from "./protocol.js";
 import { StepUpProvider } from "./security/stepUp.js";
 import { Dot, Logo, type Tone, errorMessage } from "./ui.js";
 import { type ConnectionStatus, type Dashboard, useDashboard } from "./useDashboard.js";
@@ -311,7 +312,7 @@ function StatusBar({ dashboard }: { dashboard: Dashboard }): JSX.Element {
           {viewing.name}
         </span>
       )}
-      {viewing !== undefined && stats !== null && (
+      {viewing !== undefined && hasFeature(viewing, "screen") && stats !== null && (
         <span className="wide">
           {stats.fps} fps · {formatBitrate(stats.kbps)}
         </span>
