@@ -16,7 +16,7 @@ void mock.module("react", () => ({
   },
 }));
 
-const { isSasShortcut, useRemoteInput } = await import("./useRemoteInput.js");
+const { isSasShortcut, useRemoteInput, wheelUnits } = await import("./useRemoteInput.js");
 
 const keys = { ctrlKey: false, altKey: false, shiftKey: false, metaKey: false };
 
@@ -31,6 +31,35 @@ describe("isSasShortcut", () => {
     expect(isSasShortcut({ ...keys, code: "End", altKey: true })).toBe(false);
     expect(isSasShortcut({ ...keys, code: "End", ctrlKey: true, altKey: true, shiftKey: true })).toBe(false);
     expect(isSasShortcut({ ...keys, code: "Delete", ctrlKey: true, altKey: true })).toBe(false);
+  });
+});
+
+describe("wheelUnits", () => {
+  // Measured in Chromium 159 on Linux, one notch down each.
+  test("a notch is 120 at any zoom", () => {
+    expect(wheelUnits(120, 0, -120, 1)).toBe(120);
+    expect(wheelUnits(80, 0, -80, 1.5)).toBe(120);
+    expect(wheelUnits(179.11, 0, -179, 0.67)).toBe(120);
+    expect(wheelUnits(-80, 0, 80, 1.5)).toBe(-120);
+  });
+
+  test("a notch is 120 whatever the lines per notch, or a side bar's width", () => {
+    expect(wheelUnits(33.33, 0, -120, 1)).toBe(120);
+    expect(wheelUnits(166.67, 0, -120, 1.26)).toBe(120);
+    expect(wheelUnits(200, 0, -240, 1)).toBe(240);
+  });
+
+  test("lines, pages and browsers without wheelDelta", () => {
+    expect(wheelUnits(3, 1, 0, 1)).toBe(120);
+    expect(wheelUnits(-1, 2, 0, 1)).toBe(-120);
+    expect(wheelUnits(100, 0, 0, 1)).toBe(120);
+  });
+
+  test("a touchpad's pixels aren't taken for notches", () => {
+    expect(wheelUnits(40, 0, -120, 1)).toBe(48);
+    expect(wheelUnits(5, 0, -15, 1)).toBe(6);
+    expect(wheelUnits(10, 0, -10, 1)).toBe(10);
+    expect(wheelUnits(0, 0, 0, 1)).toBe(0);
   });
 });
 
@@ -269,6 +298,19 @@ describe("mouse and touch", () => {
     canvas.fire("blur");
     canvas.fire("wheel", event(0));
     expect(sent).toHaveLength(5);
+  });
+
+  test("the wheel turns where the pointer is, not where it last was sent", () => {
+    const { canvas, sent } = rig(false);
+    Object.assign(canvas, { getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }) });
+    canvas.focus();
+    const event = { pointerType: "mouse", clientX: 50, clientY: 25, buttons: 0, preventDefault: () => {} };
+    canvas.fire("pointermove", event);
+    canvas.fire("wheel", { ...event, deltaX: 0, deltaY: 100, deltaMode: 0, wheelDeltaX: 0, wheelDeltaY: -120 });
+    expect(sent).toEqual([
+      { kind: "mouse_move", x: 0.5, y: 0.25 },
+      { kind: "wheel", dx: 0, dy: -120 },
+    ]);
   });
 
   // Fingers are useTouchInput's; the mouse still goes through here.

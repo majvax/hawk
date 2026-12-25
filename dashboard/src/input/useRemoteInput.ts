@@ -15,9 +15,6 @@ const BUTTON_BITS: ReadonlyArray<readonly [MouseButton, number]> = [
 // idea and the relay drops it anyway.
 const KEY_CODE = /^[A-Za-z0-9]{1,31}$/;
 
-// Wheel deltas reach us in whatever unit the browser feels like. A notch is
-// about 100 pixels in Chrome and Firefox, three lines where lines are used,
-// and a page is near enough one notch for scrolling to feel right.
 // How long the V of a Ctrl+V waits after the text it pastes. The text and
 // the keystroke reach the machine down different pipes, so without the wait
 // the paste can beat the text and paste what was there before.
@@ -26,9 +23,36 @@ const PASTE_KEY_DELAY_MS = 200;
 // sending the keystroke on its own.
 const PASTE_EVENT_WAIT_MS = 250;
 
-function wheelUnits(delta: number, mode: number): number {
-  const notches = mode === 1 ? delta / 3 : mode === 2 ? delta : delta / 100;
+// Two values this close, as a share of a notch, are the same one rounded.
+const NOTCH_SLACK = 0.1;
+
+// How far the wheel turned along one axis, in WHEEL_DELTA units, with the
+// sign `delta` has. A notch has to come out as a whole WHEEL_DELTA: Windows
+// programs may ignore anything less, or wait for the rest of it.
+//
+// `delta` alone doesn't say what a notch is: in pixels it depends on the
+// browser, the system's lines per notch and the page's zoom. `wheelDelta`
+// (old, but in every browser) is 120 a notch, divided by the zoom in Chrome.
+// Some touchpads report it as three times the pixels instead, and there the
+// pixels are the better measure: about 100 to a notch.
+export function wheelUnits(delta: number, mode: number, wheelDelta: number, zoom: number): number {
+  const touchpad = mode === 0 && Math.abs(Math.abs(wheelDelta) - 3 * Math.abs(delta)) <= 1;
+  if (!touchpad && wheelDelta !== 0 && wheelDelta % WHEEL_DELTA === 0) return -wheelDelta;
+  let notches: number;
+  if (mode === 1) notches = delta / 3;
+  else if (mode === 2) notches = delta;
+  else if (touchpad || wheelDelta === 0) notches = delta / 100;
+  else notches = (-wheelDelta * zoom) / WHEEL_DELTA;
+  const whole = Math.round(notches);
+  if (whole !== 0 && Math.abs(notches - whole) <= NOTCH_SLACK) notches = whole;
   return Math.round(notches * WHEEL_DELTA);
+}
+
+// The page's zoom, near enough: the window's width doesn't change with it,
+// the page's does. 1 where the browser gives nothing sensible.
+function pageZoom(): number {
+  const zoom = window.outerWidth / window.innerWidth;
+  return zoom >= 0.2 && zoom <= 6 ? zoom : 1;
 }
 
 export interface RemoteInput {
@@ -199,10 +223,17 @@ export function useRemoteInput(
     const onWheel = (event: WheelEvent): void => {
       if (!focused) return; // the page scrolls
       event.preventDefault(); // don't scroll the dashboard behind the screen
+      // Read before the deltas: Firefox answers in pixels otherwise.
+      const mode = event.deltaMode;
+      const { wheelDeltaX = 0, wheelDeltaY = 0 } = event as WheelEvent & { wheelDeltaX?: number; wheelDeltaY?: number };
+      const zoom = pageZoom();
+      const dx = wheelUnits(event.deltaX, mode, wheelDeltaX, zoom);
       // Windows counts a wheel up, the browser counts it down.
-      const dx = wheelUnits(event.deltaX, event.deltaMode);
-      const dy = -wheelUnits(event.deltaY, event.deltaMode);
-      if (dx !== 0 || dy !== 0) send({ kind: "wheel", dx, dy });
+      const dy = 0 - wheelUnits(event.deltaY, mode, wheelDeltaY, zoom);
+      if (dx === 0 && dy === 0) return;
+      // It turns whatever is under the pointer, so that has to be there.
+      flushMove();
+      send({ kind: "wheel", dx, dy });
     };
 
     // A Ctrl+V waiting for its paste event, and the V taps still to come.
