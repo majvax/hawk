@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use bytes::Bytes;
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{SinkExt, Stream, StreamExt};
 use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use tokio::sync::mpsc;
 use tracing::{Instrument, Span, debug, error, info, warn};
@@ -62,6 +62,13 @@ pub async fn device_socket(
 
 /// Signing happens in the machine's TPM, which can take a moment.
 const PROOF_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How often a connected machine is pinged, and how long one may then stay
+/// silent. A PC that goes to sleep or loses its network says nothing, and a
+/// connection nobody writes to never fails, so it would show as online for
+/// good.
+const MACHINE_PING_EVERY: Duration = Duration::from_secs(20);
+const MACHINE_SILENCE: Duration = Duration::from_secs(60);
 
 /// An HMAC-SHA256.
 const BINDING_LEN: usize = 32;
@@ -146,6 +153,28 @@ async fn next_device_message(stream: &mut DeviceStream, limit: Duration) -> Opti
         Ok(Some(Ok(Message::Text(text)))) => serde_json::from_str(&text).ok(),
         _ => None,
     }
+}
+
+/// The machine's next message; None once it's gone, or has been silent for
+/// [`MACHINE_SILENCE`]. Only a machine that has answered a ping
+/// (`answers_pings`) is given up on: silence says nothing about one that
+/// never does.
+async fn next_from_machine<E>(
+    stream: &mut (impl Stream<Item = Result<Message, E>> + Unpin),
+    answers_pings: &mut bool,
+) -> Option<Message> {
+    let next = if *answers_pings {
+        let Ok(next) = tokio::time::timeout(MACHINE_SILENCE, stream.next()).await else {
+            info!("relay: a machine stopped answering");
+            return None;
+        };
+        next
+    } else {
+        stream.next().await
+    };
+    let message = next?.ok()?;
+    *answers_pings |= matches!(message, Message::Pong(_));
+    Some(message)
 }
 
 async fn send_command(sink: &mut DeviceSink, command: &DeviceCommand) -> bool {
@@ -294,7 +323,19 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr) {
     }
 
     let writer = tokio::spawn(async move {
-        while let Some(message) = outbound_rx.recv().await {
+        let mut pings = tokio::time::interval(MACHINE_PING_EVERY);
+        pings.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let message = tokio::select! {
+                message = outbound_rx.recv() => message,
+                _ = pings.tick() => {
+                    if sink.send(Message::Ping(Bytes::new())).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+            };
+            let Some(message) = message else { break };
             match message {
                 DeviceOutbound::Command(command) => {
                     let Ok(json) = serde_json::to_string(&command) else { continue };
@@ -313,7 +354,8 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr) {
 
     let mut clipboard_budgets = HashMap::new();
     let mut image_reply_budgets = HashMap::new();
-    while let Some(Ok(message)) = stream.next().await {
+    let mut answers_pings = false;
+    while let Some(message) = next_from_machine(&mut stream, &mut answers_pings).await {
         match message {
             Message::Binary(frame) => {
                 METRICS.received(Peer::Machine, frame.len());
@@ -878,6 +920,40 @@ fn close(code: u16, reason: &'static str) -> Message {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A PC that went to sleep is given up on; one that keeps answering, or
+    /// that never answered a ping at all, isn't.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_machine_is_given_up_on() {
+        let (messages, inbox) = mpsc::unbounded_channel::<Result<Message, ()>>();
+        let mut stream = Box::pin(futures_util::stream::unfold(inbox, |mut inbox| async {
+            inbox.recv().await.map(|message| (message, inbox))
+        }));
+        let nearly = MACHINE_SILENCE - Duration::from_secs(1);
+        let mut answers = false;
+
+        // Silent from the start: maybe it can't answer. Waited for.
+        let waited = tokio::time::timeout(nearly * 10, next_from_machine(&mut stream, &mut answers)).await;
+        assert!(waited.is_err() && !answers);
+
+        messages.send(Ok(Message::Pong(Bytes::new()))).unwrap();
+        assert!(matches!(next_from_machine(&mut stream, &mut answers).await, Some(Message::Pong(_))));
+        assert!(answers);
+
+        // Anything it says counts, as long as it keeps coming.
+        for _ in 0..3 {
+            let sender = messages.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(nearly).await;
+                sender.send(Ok(Message::Binary(Bytes::new()))).unwrap();
+            });
+            assert!(next_from_machine(&mut stream, &mut answers).await.is_some());
+        }
+
+        let since = tokio::time::Instant::now();
+        assert!(next_from_machine(&mut stream, &mut answers).await.is_none());
+        assert_eq!(since.elapsed(), MACHINE_SILENCE);
+    }
 
     /// The largest picture goes through at once, sealed, chunk by chunk;
     /// a second straight after waits for the budget to refill.
