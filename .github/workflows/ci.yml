@@ -37,7 +37,7 @@ jobs:
 
   linux:
     # The relay, the update client, hawk-setup's Linux side, and the native
-    # client's core against the relay just built.
+    # client's core and the Linux agent against the relay just built.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -48,7 +48,11 @@ jobs:
       - run: cargo test --locked -p hawk-client -- --include-ignored
         env:
           HAWK_RELAY_BIN: target/debug/hawk-relay
-      - run: cargo clippy --locked --all-targets -p hawk-client -p hawk-bridge
+      # The Linux agent, with shells opened through that relay.
+      - run: cargo test --locked -p hawk-agent -- --include-ignored
+        env:
+          HAWK_RELAY_BIN: target/debug/hawk-relay
+      - run: cargo clippy --locked --all-targets -p hawk-client -p hawk-bridge -p hawk-agent
       - run: cargo clippy --locked -p hawk-relay -p hawk-update -p hawk-setup
 
   container:

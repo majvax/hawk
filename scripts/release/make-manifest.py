@@ -39,6 +39,8 @@ ARTIFACTS = {
     "relay-linux-arm64": "hawk-relay-{v}-linux-arm64.tar.gz",
     "setup-linux-x64": "hawk-setup-{v}-linux-x64",
     "setup-linux-arm64": "hawk-setup-{v}-linux-arm64",
+    "agent-linux-x64": "hawk-agent-{v}-linux-x64",
+    "agent-linux-arm64": "hawk-agent-{v}-linux-arm64",
     "dashboard": "hawk-dashboard-{v}.tar.gz",
 }
 # The app's updater platforms (Tauri's names) -> their artifact. Keep in

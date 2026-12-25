@@ -2226,6 +2226,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "hawk-agent"
+version = "1.0.0-rc.11"
+dependencies = [
+ "clap",
+ "futures-util",
+ "hawk-client",
+ "reqwest",
+ "ring",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "hawk-app"
 version = "1.0.0-rc.11"
 dependencies = [
