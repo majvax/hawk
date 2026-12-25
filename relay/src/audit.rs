@@ -877,6 +877,7 @@ pub(crate) mod tests {
             enroll_code_hash: None,
             enroll_binding: None,
             grant: None,
+            features: None,
         }
     }
 

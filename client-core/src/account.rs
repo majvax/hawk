@@ -100,9 +100,16 @@ impl Identity {
     /// # Panics
     /// If the operating system has no random numbers to give.
     pub fn sign(&self, statement: String) -> Signed {
-        let signature =
-            self.key.sign(&SystemRandom::new(), statement.as_bytes()).expect("OS random number generator unavailable");
-        Signed { statement, signature: to_base64(signature.as_ref()) }
+        let signature = self.sign_bytes(statement.as_bytes());
+        Signed { statement, signature }
+    }
+
+    /// The signature alone, in base64.
+    ///
+    /// # Panics
+    /// If the operating system has no random numbers to give.
+    pub fn sign_bytes(&self, message: &[u8]) -> String {
+        to_base64(self.key.sign(&SystemRandom::new(), message).expect("OS random number generator unavailable").as_ref())
     }
 }
 

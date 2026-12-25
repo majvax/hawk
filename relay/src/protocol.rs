@@ -14,6 +14,21 @@ use crate::quality::Preset;
 /// and `kProtocolVersion` in `machine/service/main.cpp`.
 pub const PROTOCOL_VERSION: u32 = 12;
 
+/// What a machine can have. One that lists none in its hello has them all,
+/// as every Windows machine does; `agent/` lists only the shell.
+pub mod feature {
+    pub const SCREEN: &str = "screen";
+}
+
+/// A hello's features as they're stored: the ones that could be names, with
+/// spaces between.
+pub fn features_text(features: &[String]) -> String {
+    let named = |feature: &&str| {
+        (1..=24).contains(&feature.len()) && feature.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+    };
+    features.iter().map(String::as_str).filter(named).take(16).collect::<Vec<_>>().join(" ")
+}
+
 /// The first protocol whose machines take power actions.
 pub const POWER_PROTOCOL: u32 = 3;
 
@@ -115,6 +130,9 @@ pub enum DeviceMessage {
         sleep: bool,
         #[serde(default)]
         hibernate: bool,
+        /// What the machine has ("shell"...); absent for everything.
+        #[serde(default)]
+        features: Option<Vec<String>>,
     },
     /// The release the machine's updater found and is waiting to install
     /// (the machine's config says to ask first), or None once there's none.
@@ -565,10 +583,14 @@ pub struct MachineView {
     /// While online: the machine ends a process for this user's role
     /// (control, dev or owner).
     pub end_process: bool,
+    /// What the machine has ("screen", "shell"...), online or not; None for
+    /// everything.
+    pub features: Option<Vec<String>>,
 }
 
 /// Messages pushed to connected dashboards.
 #[derive(Debug, Clone, Serialize)]
+#[allow(clippy::large_enum_variant)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum DashboardEvent {
     Snapshot { machines: Vec<MachineView> },

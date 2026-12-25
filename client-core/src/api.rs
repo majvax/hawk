@@ -116,6 +116,11 @@ impl RelayAddress {
         format!("{}/v1/dashboard", self.origin().replacen("http", "ws", 1))
     }
 
+    /// Where machines connect.
+    pub fn machine_socket(&self) -> String {
+        format!("{}/v1/ws", self.origin().replacen("http", "ws", 1))
+    }
+
     fn origin(&self) -> &str {
         self.0.as_str().trim_end_matches('/')
     }

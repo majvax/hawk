@@ -22,7 +22,7 @@ use crate::db::{MachineRow, Role, Signed};
 use crate::metrics::{self, METRICS};
 use crate::protocol::{
     AUDIO_DEVICES_PROTOCOL, CONFIG_PROTOCOL, DashboardEvent, DeviceCommand, END_PROCESS_PROTOCOL, IMAGE_CLIPBOARD_PROTOCOL, MachineView,
-    DISPLAYS_PROTOCOL, Display, PING_PROTOCOL, POWER_PROTOCOL, QUALITY_PROTOCOL, SAS_PROTOCOL, SignedView, TEXT_INPUT_PROTOCOL, is_audio, is_keyframe, timestamp_us,
+    DISPLAYS_PROTOCOL, Display, PING_PROTOCOL, POWER_PROTOCOL, QUALITY_PROTOCOL, SAS_PROTOCOL, SignedView, TEXT_INPUT_PROTOCOL, feature, is_audio, is_keyframe, timestamp_us,
 };
 use crate::quality::{Meter, Preset, RateController, TICK_US};
 
@@ -299,6 +299,10 @@ impl Inner {
             text: row.role.can_control() && device.is_some_and(|device| device.protocol >= TEXT_INPUT_PROTOCOL),
             end_process: row.role.can_end_processes()
                 && device.is_some_and(|device| device.protocol >= END_PROCESS_PROTOCOL),
+            features: row
+                .features
+                .as_ref()
+                .map(|features| features.split_whitespace().map(str::to_owned).collect()),
         }
     }
 
@@ -653,7 +657,7 @@ impl Registry {
         let Some(dashboard) = inner.dashboards.get(&dashboard_id) else { return false };
         let Some(row) = dashboard.access.get(machine_id) else { return false };
         let grant = row.grant.as_ref().map(SignedView::from);
-        let video = row.role.can_view();
+        let video = row.role.can_view() && row.has(feature::SCREEN);
         let elevated = dashboard.handle.step_up.allows(auth::now());
         let viewer = Viewer {
             frames: dashboard.handle.frames.clone(),
@@ -708,6 +712,16 @@ impl Registry {
         }
         inner.publish(machine_id);
         true
+    }
+
+    /// What a machine that's about to be added says it has, for the
+    /// dashboards already open.
+    pub fn set_features(&self, machine_id: &str, features: Option<&str>) {
+        for dashboard in self.lock().dashboards.values_mut() {
+            if let Some(row) = dashboard.access.get_mut(machine_id) {
+                row.features = features.map(str::to_owned);
+            }
+        }
     }
 
     /// Lets this dashboard's view of the machine pass on input, files and
@@ -1342,6 +1356,7 @@ mod tests {
             enroll_binding: None,
             grant: (role != Role::Owner)
                 .then(|| Signed { statement: "hawk-grant-v1".to_owned(), signature: vec![1, 2, 3] }),
+            features: None,
         }
     }
 
@@ -1397,6 +1412,22 @@ mod tests {
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::StartCapture { .. })));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerJoin { .. })));
         (registry, dashboard, device_rx, events_rx)
+    }
+
+    /// A machine without a screen isn't asked to capture one, and says what
+    /// it has whether or not it's online.
+    #[test]
+    fn a_machine_without_a_screen_is_never_captured() {
+        let registry = Registry::default();
+        let (handle, mut events) = handle(1);
+        let dashboard = registry.add_dashboard(handle, vec![row(Role::Owner)]);
+        assert_eq!(last_view(&mut events).unwrap().features, None);
+        registry.set_features(MACHINE, Some("shell"));
+        let (outbound, mut device_rx) = mpsc::unbounded_channel();
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: 2, ..DeviceInfo::default() }, outbound);
+        assert_eq!(last_view(&mut events).unwrap().features, Some(vec!["shell".to_owned()]));
+        assert!(registry.start_view(dashboard, MACHINE, join()));
+        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerJoin { .. })));
     }
 
     /// The counts the metrics see; stopping asks every socket to go away
