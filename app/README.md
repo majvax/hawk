@@ -4,7 +4,6 @@ The app that's to take the place of the [Tauri one](../desktop-app/README.md),
 in Flutter, for Android, Windows and Linux (see
 [issue #3](https://github.com/majvax/hawk/issues/3)). It isn't released yet.
 It signs in, lists your machines, shows one's screen and lets you control it.
-On Linux it can't show a screen yet.
 
 ![The machines on a phone, and one of them in a wide window](screenshot.png)
 
@@ -15,12 +14,15 @@ On Linux it can't show a screen yet.
 | `test/` | Every screen, against a pretend relay |
 | `lib/src/rust/`, `rust/src/frb_generated.rs` | Made by flutter_rust_bridge from `rust/src/api.rs` |
 | `rust/` | `hawk-bridge`: [client-core](../client-core/README.md) for Dart, and the video decoders |
-| `android/`, `windows/`, `linux/` | Each platform's shell. The first two give the decoder a texture |
+| `android/`, `windows/`, `linux/` | Each platform's shell, which gives the decoder a texture |
 
 Video never goes through Dart. Frames go from the socket to the graphics
 card's decoder in Rust (`rust/src/video/`): MediaCodec onto a Surface on
 Android, Media Foundation into a shared Direct3D texture on Windows. Flutter
 only draws the texture.
+
+On Linux it's the system's FFmpeg (4 to 9), on the processor for now, and
+Flutter copies the pixels. Without FFmpeg, the app says to install it.
 
 ## Build
 
@@ -60,6 +62,19 @@ In a wide window:
 None is the whole delay, from the PC's screen to this one. To compare that
 with the Tauri app, run a millisecond clock on the PC, and film its screen
 and the app's together.
+
+On Linux it was measured in December 2026, from a pretend PC sending a picture
+to the compositor showing it, relay included: 1080p60 at 12 Mbit/s, on an
+i7-1360P with a 60 Hz output, about 140 pictures each.
+
+| | Median | 95% within |
+|---|---|---|
+| This app | 21-22 ms | 38-41 ms |
+| The Tauri app (WebKitGTK) | 95-102 ms | 111-116 ms |
+| The web dashboard in Chromium | 17 ms | 28-30 ms |
+
+On Windows the Tauri app runs on Chromium's engine, so expect it to be nearer
+the last line there. That's still to measure.
 
 ## Not there yet
 

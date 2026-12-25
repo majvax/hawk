@@ -20,6 +20,9 @@ tokio = { version = "1.53.2", features = ["macros", "rt", "sync", "time"] }
 jni-sys = "0.3"
 ndk = { version = "0.9", default-features = false, features = ["media"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.8"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
     "Win32_Foundation",

@@ -101,8 +101,9 @@ class _MachinesPageState extends State<MachinesPage> {
       _ when wide => Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(width: 296, child: _rail(wide: true)),
-          Expanded(child: selected == null ? _overview() : _pane(selected, wide: true)),
+          // Tab goes through the list, then the machine, not across them.
+          SizedBox(width: 296, child: FocusTraversalGroup(child: _rail(wide: true))),
+          Expanded(child: FocusTraversalGroup(child: selected == null ? _overview() : _pane(selected, wide: true))),
         ],
       ),
       null => _rail(wide: false),
