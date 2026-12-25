@@ -3,14 +3,18 @@
 The app that's to take the place of the [Tauri one](../desktop-app/README.md),
 in Flutter, for Android, Windows and Linux (see
 [issue #3](https://github.com/majvax/hawk/issues/3)). It isn't released yet.
-It signs in, lists your machines, shows one's screen and lets you control it.
+It signs in, lists your machines, shows one's screen and lets you control it,
+and opens terminals on it.
 
 ![The machines on a phone, and one of them in a wide window](screenshot.png)
+
+<img src="terminal.png" width="300" alt="A terminal on a phone, with a row of extra keys above its keyboard">
 
 | | |
 |---|---|
 | `lib/` | The screens, in Dart |
 | `lib/theme.dart`, `lib/widgets.dart` | The web dashboard's design (`dashboard/src/styles.css`): change them together |
+| `lib/shells.dart` | The terminal's shells, as in `dashboard/src/shell/`: change them together |
 | `test/` | Every screen, against a pretend relay |
 | `lib/src/rust/`, `rust/src/frb_generated.rs` | Made by flutter_rust_bridge from `rust/src/api.rs` |
 | `rust/` | `hawk-bridge`: [client-core](../client-core/README.md) for Dart, and the video decoders |
@@ -23,6 +27,16 @@ only draws the texture.
 
 On Linux it's the system's FFmpeg (4 to 9), on the processor for now, and
 Flutter copies the pixels. Without FFmpeg, the app says to install it.
+
+## The terminal
+
+The same shells as in the dashboard: they go on for a while after you leave,
+and one started on the PC can be continued on the phone. On a phone, a row
+above the keyboard has the keys it lacks; Ctrl and Alt there are for the next
+key only.
+
+It's drawn by [xterm_plus](https://pub.dev/packages/xterm_plus), which sees all
+that's typed. So its version is pinned: read what changed before moving it.
 
 ## Build
 

@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hawk/machines_page.dart';
 import 'package:hawk/main.dart';
+import 'package:hawk/shells.dart';
 import 'package:hawk/src/rust/api.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -94,7 +97,7 @@ void main() {
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
     expect(find.textContaining('on this system yet'), findsOneWidget);
-    expect(client.calls, isEmpty);
+    expect(client.calls, ['watch Living room PC without its screen']);
     await picture(tester, 'view-unsupported');
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
@@ -107,6 +110,8 @@ void main() {
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
+    // Terminal, then Connect.
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
@@ -152,7 +157,7 @@ void main() {
 
     const stats = Stats(received: 60, shown: 60, kbps: 8200, decodeMs: 1.2, roundTripMs: 24);
     client.events
-      ..add(const AppEvent.watching(canControl: true))
+      ..add(const AppEvent.watching(canControl: true, canShell: true))
       ..add(const AppEvent.stats(stats: stats));
     await tester.pumpAndSettle();
     expect(find.text('LIVE'), findsOneWidget);
@@ -162,7 +167,7 @@ void main() {
     await tester.pumpAndSettle();
     await picture(tester, 'code-phone');
     await tester.enterText(find.byType(TextField).last, '123456');
-    await tester.tap(find.text('TAKE CONTROL').last);
+    await tester.tap(find.text('CONFIRM'));
     await tester.pumpAndSettle();
     expect(client.calls.last, 'code 123456');
 
@@ -177,4 +182,147 @@ void main() {
     await tester.pumpAndSettle();
     expect(client.calls.last, 'stop');
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  void say(FakeClient client, int op, Map<String, Object?> header, [String data = '']) =>
+      client.events.add(AppEvent.shell(op: op, header: jsonEncode(header), data: utf8.encode(data)));
+
+  /// Its terminal, open and confirmed, with two shells to choose from.
+  Future<(FakeClient, String)> openTerminal(WidgetTester tester, Size size, String name) async {
+    final client = await open(tester, size, few);
+    await tester.tap(find.text(name).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('TERMINAL'));
+    await tester.pumpAndSettle();
+    client.events
+      ..add(const AppEvent.elevated(elevated: false))
+      ..add(const AppEvent.watching(canControl: true, canShell: true));
+    await tester.pumpAndSettle();
+    expect(client.shell, isEmpty);
+    await tester.tap(find.text('CONFIRM'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '123456');
+    await tester.tap(find.text('CONFIRM').last);
+    await tester.pumpAndSettle();
+    expect(client.calls.last, 'code 123456');
+    client.events.add(const AppEvent.elevated(elevated: true));
+    // Not pumpAndSettle: a cursor blinks from here on.
+    await tester.pump();
+    const offer = {
+      'user': 'you',
+      'shells': [
+        {
+          'id': 'bash',
+          'name': 'bash',
+          'accounts': ['user'],
+          'bits': <int>[],
+        },
+        {
+          'id': 'fish',
+          'name': 'fish',
+          'accounts': ['user', 'system'],
+          'bits': <int>[],
+        },
+      ],
+      'keep_minutes': 480,
+    };
+    say(client, ShellOp.choices, {'id': 'list'}, jsonEncode(offer));
+    await tester.pump();
+    await tester.pump();
+    final shell = client.shell.firstWhere((message) => message.$1 == ShellOp.open).$2['id']! as String;
+    say(client, ShellOp.opened, {'id': shell});
+    say(client, ShellOp.output, {'id': shell, 'offset': 0}, '\x1b[1;32myou@example\x1b[0m:\x1b[1;34m~\x1b[0m\$ ');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    return (client, shell);
+  }
+
+  testWidgets('a terminal on a phone, with the keys it lacks', (tester) async {
+    final (client, _) = await openTerminal(tester, phone, 'linux-box');
+    expect(client.calls.first, 'watch linux-box without its screen');
+    expect(find.text('bash 1'), findsOneWidget);
+    // It said how big it really is.
+    final size = client.shell.lastWhere((message) => message.$1 == ShellOp.resize).$2;
+    expect(size['cols'], inInclusiveRange(40, 60));
+    await picture(tester, 'terminal-phone');
+
+    client.shell.clear();
+    await tester.tap(find.text('Ctrl'));
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('Up'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(client.shell.single.$3, '\x1b[1;5A');
+
+    client.events.add(const AppEvent.reconnecting(reason: 'gone'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('bash 1 (reconnecting)'), findsOneWidget);
+    await picture(tester, 'terminal-dropped-phone');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a terminal on a desktop: typing, and another shell', (tester) async {
+    final (client, shell) = await openTerminal(tester, desktop, 'linux-box');
+    client.shell.clear();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    expect(client.shell.single.$3, '\x1b[A');
+    say(client, ShellOp.exited, {'id': shell, 'code': 3});
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('The shell exited with code 3.'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('New shell').first);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.tap(find.text('fish'));
+    await tester.pump();
+    await tester.tap(find.text('SYSTEM'));
+    await tester.pump();
+    expect(find.textContaining('full control of this PC'), findsOneWidget);
+    await picture(tester, 'new-shell-desktop');
+    client.shell.clear();
+    await tester.tap(find.text('OPEN'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    final (op, header, _) = client.shell.first;
+    expect((op, header['shell'], header['account']), (ShellOp.open, 'fish', 'system'));
+    await picture(tester, 'terminal-desktop');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('nothing to confirm: the shell opens at once, again after a drop too', (tester) async {
+    final client = await open(tester, phone, few);
+    await tester.tap(find.text('linux-box').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('TERMINAL'));
+    await tester.pumpAndSettle();
+    // The relay says so before the machine answers.
+    void accept() => client.events
+      ..add(const AppEvent.elevated(elevated: true))
+      ..add(const AppEvent.watching(canControl: true, canShell: true));
+    accept();
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('CONFIRM'), findsNothing);
+    expect(client.shell.single.$1, ShellOp.list);
+    client.events.add(const AppEvent.reconnecting(reason: 'gone'));
+    await tester.pump();
+    accept();
+    await tester.pump();
+    await tester.pump();
+    expect(client.shell.map((message) => message.$1), [ShellOp.list, ShellOp.list]);
+    client.events.add(const AppEvent.offline());
+    await tester.pumpAndSettle();
+  }, variant: both);
+
+  testWidgets('shells turned off on the machine', (tester) async {
+    final client = await open(tester, phone, few);
+    await tester.tap(find.text('linux-box').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('TERMINAL'));
+    await tester.pumpAndSettle();
+    client.events
+      ..add(const AppEvent.elevated(elevated: true))
+      ..add(const AppEvent.watching(canControl: true, canShell: false));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('doesn\'t allow shells'), findsOneWidget);
+    expect(client.shell, isEmpty);
+  }, variant: both);
 }
