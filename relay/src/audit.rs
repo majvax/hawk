@@ -1135,7 +1135,7 @@ pub(crate) mod tests {
         // A view with every sealed channel used.
         let registry = &state.registry;
         let (outbound, _device_rx) = mpsc::unbounded_channel();
-        registry.add_device("m1", 1, DeviceInfo { version: None, protocol: PROTOCOL_VERSION }, outbound);
+        registry.add_device("m1", 1, DeviceInfo { version: None, protocol: PROTOCOL_VERSION, ..DeviceInfo::default() }, outbound);
         let (dashboard_events, _dashboard_rx) = mpsc::unbounded_channel();
         let (frames, _frames_rx) = mpsc::channel(1);
         let (bulk, _bulk_rx) = mpsc::channel(8);
@@ -1411,7 +1411,7 @@ pub(crate) mod tests {
             let (state, mut events) = test_state();
             let registry = &state.registry;
             let (outbound, _device_rx) = mpsc::unbounded_channel();
-            let connection = registry.add_device("m1", 1, DeviceInfo { version: None, protocol: PROTOCOL_VERSION }, outbound);
+            let connection = registry.add_device("m1", 1, DeviceInfo { version: None, protocol: PROTOCOL_VERSION, ..DeviceInfo::default() }, outbound);
             let (dashboard_events, _dashboard_rx) = mpsc::unbounded_channel();
             let (frames, _frames_rx) = mpsc::channel(1);
             let (bulk, _bulk_rx) = mpsc::channel(8);
@@ -1445,7 +1445,7 @@ pub(crate) mod tests {
                 }
                 End::DeviceReplaced => {
                     let (outbound, _rx) = mpsc::unbounded_channel();
-                    registry.add_device("m1", 1, DeviceInfo { version: None, protocol: PROTOCOL_VERSION }, outbound);
+                    registry.add_device("m1", 1, DeviceInfo { version: None, protocol: PROTOCOL_VERSION, ..DeviceInfo::default() }, outbound);
                     registry.remove_device("m1", connection, 0); // the old one's late goodbye
                     registry.remove_dashboard(dashboard);
                 }
@@ -1483,7 +1483,7 @@ pub(crate) mod tests {
         let (state, mut events) = test_state();
         let registry = &state.registry;
         let (outbound, _device_rx) = mpsc::unbounded_channel();
-        registry.add_device("m1", 1, DeviceInfo { version: None, protocol: PROTOCOL_VERSION }, outbound);
+        registry.add_device("m1", 1, DeviceInfo { version: None, protocol: PROTOCOL_VERSION, ..DeviceInfo::default() }, outbound);
         let (dashboard_events, _dashboard_rx) = mpsc::unbounded_channel();
         let (frames, _frames_rx) = mpsc::channel(1);
         let (bulk, _bulk_rx) = mpsc::channel(8);

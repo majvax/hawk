@@ -94,6 +94,7 @@ target_link_libraries(hawk-service PRIVATE
     winhttp
     advapi32
     wtsapi32
+    powrprof
     userenv
     shell32
     ole32

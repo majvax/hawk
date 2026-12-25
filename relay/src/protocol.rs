@@ -110,6 +110,11 @@ pub enum DeviceMessage {
         /// The protocol the machine speaks; absent from one older than it.
         #[serde(default)]
         protocol: Option<u32>,
+        /// Whether the PC can be put to sleep, and hibernated.
+        #[serde(default)]
+        sleep: bool,
+        #[serde(default)]
+        hibernate: bool,
     },
     /// The release the machine's updater found and is waiting to install
     /// (the machine's config says to ask first), or None once there's none.
@@ -258,7 +263,7 @@ pub enum DeviceCommand {
     /// A metrics-channel request sealed by the viewer. Only passed on for
     /// the owner and shares with analytics.
     Metrics { viewer: u64, sealed: String },
-    /// A power action (lock, sign out, restart, shut down) sealed by the
+    /// A power action (lock, sign out, restart, shut down, sleep, hibernate) sealed by the
     /// viewer. Only passed on for control, elevated; the machine checks the
     /// role again before acting on it.
     Power { viewer: u64, sealed: String },
@@ -534,6 +539,9 @@ pub struct MachineView {
     /// While online: the machine takes power actions, and this user's role
     /// may ask for them.
     pub power: bool,
+    /// While online: power actions this PC can also do, for this user's role.
+    pub sleep: bool,
+    pub hibernate: bool,
     /// While online: the machine lists its output devices, and lets
     /// control choose one.
     pub audio_devices: bool,

@@ -3,6 +3,7 @@
 #include "win_util.hpp"
 
 #include <windows.h>
+#include <powrprof.h>
 #include <reason.h>
 #include <wtsapi32.h>
 
@@ -38,7 +39,22 @@ constexpr DWORD kNoConsoleSession = 0xFFFFFFFF;
     return {};
 }
 
+[[nodiscard]] std::expected<void, std::string> suspend(bool hibernate) {
+    if (!win::enable_privilege(SE_SHUTDOWN_NAME)) {
+        return std::unexpected(std::format("can't enable SeShutdownPrivilege (error {})", GetLastError()));
+    }
+    // Wake timers and wake-on-LAN stay on: they may be the only way back.
+    if (SetSuspendState(hibernate ? TRUE : FALSE, FALSE, FALSE) == FALSE) {
+        return std::unexpected(std::format("SetSuspendState failed (error {})", GetLastError()));
+    }
+    return {};
+}
+
 }  // namespace
+
+SleepStates sleep_states() noexcept {
+    return {.sleep = IsPwrSuspendAllowed() != FALSE, .hibernate = IsPwrHibernateAllowed() != FALSE};
+}
 
 std::optional<PowerAction> to_power_action(std::uint8_t value) noexcept {
     switch (value) {
@@ -46,6 +62,8 @@ std::optional<PowerAction> to_power_action(std::uint8_t value) noexcept {
         case static_cast<std::uint8_t>(PowerAction::sign_out):
         case static_cast<std::uint8_t>(PowerAction::restart):
         case static_cast<std::uint8_t>(PowerAction::shut_down):
+        case static_cast<std::uint8_t>(PowerAction::sleep):
+        case static_cast<std::uint8_t>(PowerAction::hibernate):
             return static_cast<PowerAction>(value);
         default:
             return std::nullopt;
@@ -62,6 +80,10 @@ std::string_view to_string(PowerAction action) noexcept {
             return "restart";
         case PowerAction::shut_down:
             return "shut down";
+        case PowerAction::sleep:
+            return "sleep";
+        case PowerAction::hibernate:
+            return "hibernate";
     }
     return "unknown";
 }
@@ -95,6 +117,10 @@ std::expected<void, std::string> perform(PowerAction action) {
             return shut_down(true);
         case PowerAction::shut_down:
             return shut_down(false);
+        case PowerAction::sleep:
+            return suspend(false);
+        case PowerAction::hibernate:
+            return suspend(true);
     }
     return std::unexpected(std::string("unknown power action"));
 }

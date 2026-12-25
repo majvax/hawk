@@ -88,6 +88,9 @@ struct HelloMessage {
     std::optional<std::string> binding;      // base64 HMAC of public_key under the code
     std::string                version{internal::version::full_version};
     std::uint32_t              protocol = kProtocolVersion;
+    // What the Power menu may offer besides restart and shut down.
+    bool                       sleep = false;
+    bool                       hibernate = false;
 };
 
 // The update this machine's updater is holding for the owner, if any.
@@ -190,7 +193,8 @@ struct glz::meta<HelloMessage> {
     static constexpr auto value =
         object("type", &T::type, "machine_id", &T::machine_id, "machine", &T::machine, "enroll_code_hash",
                &T::enroll_code_hash, "public_key", &T::public_key, "key_storage", &T::key_storage, "binding",
-               &T::binding, "version", &T::version, "protocol", &T::protocol);
+               &T::binding, "version", &T::version, "protocol", &T::protocol, "sleep", &T::sleep,
+               "hibernate", &T::hibernate);
 };
 
 template <>
@@ -282,6 +286,9 @@ struct ServiceContext {
     // running on a different thread, can call close() to cancel a blocked
     // receive() immediately on stop/shutdown rather than waiting on it.
     std::atomic<net::WebSocketClient*> active_client{nullptr};
+
+    // The PC is going to sleep, or hasn't said it's awake again.
+    std::atomic<bool> suspended{false};
 };
 
 void InitLogging() {
@@ -402,6 +409,7 @@ bool DiscardFailedEnrollment(std::expected<Session, SessionProblem>& session) {
     auto name_length = static_cast<DWORD>(name_buffer.size());
     GetComputerNameA(name_buffer.data(), &name_length);
 
+    const auto   states = svc::sleep_states();
     HelloMessage hello{
         .machine_id = std::string(name_buffer.data(), name_length),
         .machine = session.machine_id,
@@ -409,6 +417,8 @@ bool DiscardFailedEnrollment(std::expected<Session, SessionProblem>& session) {
         .public_key = std::nullopt,
         .key_storage = std::nullopt,
         .binding = std::nullopt,
+        .sleep = states.sleep,
+        .hibernate = states.hibernate,
     };
     if (session.enroll_code.has_value()) {
         auto public_key = session.key.public_key();
@@ -1156,6 +1166,14 @@ void SleepUnlessStopped(const std::stop_token& stop_token, std::chrono::seconds 
     }
 }
 
+// While the PC goes to sleep: a connection made now would be dead when it
+// wakes. A minute at most, should Windows never say it's awake.
+void WaitWhileSuspended(const std::stop_token& stop_token, const std::atomic<bool>& suspended) {
+    for (int waited = 0; waited < 240 && suspended.load() && !stop_token.stop_requested(); ++waited) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    }
+}
+
 void SendUpdateStatus(net::WebSocketClient& client, const std::optional<std::string>& available) {
     if (auto json = glz::write_json(UpdateStatusMessage{.available = available}); json.has_value()) {
         static_cast<void>(client.send_text(*json));
@@ -1163,7 +1181,7 @@ void SendUpdateStatus(net::WebSocketClient& client, const std::optional<std::str
 }
 
 void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClient*>& active_client,
-               svc::MachineConfig& config, svc::Updater& updater) {
+               const std::atomic<bool>& suspended, svc::MachineConfig& config, svc::Updater& updater) {
     net::WebSocketClient client;
     // Declared after `client` so it's destroyed (stopped) first: its reader
     // thread sends through `client`.
@@ -1207,6 +1225,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
             warned_unpinned = true;
         }
 
+        WaitWhileSuspended(stop_token, suspended);
         WriteStatus("connecting", relay_url);
         if (auto connected = client.connect(relay_url, options); !connected.has_value()) {
             DiscardFailedEnrollment(session);  // a fresh key is made next attempt
@@ -1320,7 +1339,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
     spdlog::info("relay: loop stopped");
 }
 
-DWORD WINAPI ServiceCtrlHandlerEx(DWORD ctrl, [[maybe_unused]] DWORD event_type,
+DWORD WINAPI ServiceCtrlHandlerEx(DWORD ctrl, DWORD event_type,
                                    [[maybe_unused]] LPVOID event_data, LPVOID context) {
     auto* service = static_cast<ServiceContext*>(context);
 
@@ -1333,6 +1352,19 @@ DWORD WINAPI ServiceCtrlHandlerEx(DWORD ctrl, [[maybe_unused]] DWORD event_type,
             client->close();
         }
         SetEvent(service->stop_event);
+    } else if (ctrl == SERVICE_CONTROL_POWEREVENT && event_type == PBT_APMSUSPEND) {
+        // Asleep, the PC can't say it's gone, and awake again, its old
+        // connection is dead without either end knowing. End it now: the
+        // dashboards show the PC as offline, and it connects anew.
+        spdlog::info("service: the PC is going to sleep");
+        service->suspended.store(true);
+        if (net::WebSocketClient* client = service->active_client.load(); client != nullptr) {
+            client->close();
+        }
+    } else if (ctrl == SERVICE_CONTROL_POWEREVENT &&
+               (event_type == PBT_APMRESUMEAUTOMATIC || event_type == PBT_APMRESUMESUSPEND)) {
+        spdlog::info("service: the PC is awake");
+        service->suspended.store(false);
     }
     return NO_ERROR;
 }
@@ -1366,7 +1398,7 @@ void WINAPI ServiceMain([[maybe_unused]] DWORD argc, [[maybe_unused]] LPWSTR* ar
 
     ServiceContext service;
     service.status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
-    service.status.dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN;
+    service.status.dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_POWEREVENT;
     service.status.dwCurrentState = SERVICE_START_PENDING;
 
     // kServiceName's view is constructed directly from a string literal, whose
@@ -1390,7 +1422,7 @@ void WINAPI ServiceMain([[maybe_unused]] DWORD argc, [[maybe_unused]] LPWSTR* ar
     });
 
     std::jthread relay_thread([&service, &config, &updater] {
-        RelayLoop(service.stop_source.get_token(), service.active_client, config, updater);
+        RelayLoop(service.stop_source.get_token(), service.active_client, service.suspended, config, updater);
     });
 
     WaitForSingleObject(service.stop_event, INFINITE);

@@ -133,6 +133,11 @@ async fn play(machine: &mut FakeMachine, pictures: &[(bool, Vec<u8>)]) {
                             println!("{}", String::from_utf8_lossy(&viewer.open_input(&message)));
                         }
                     }
+                    "power" => {
+                        if let Some(viewer) = viewers.get(&viewer) {
+                            println!("power action {:?}", viewer.open(&message, b"hawk-power-v1"));
+                        }
+                    }
                     "ping" => machine.say(json!({ "type": "pong", "viewer": viewer, "nonce": message["nonce"] })).await,
                     _ => {}
                 }
