@@ -1,8 +1,11 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'machines_page.dart';
 import 'main.dart';
 import 'src/rust/api.dart';
+import 'theme.dart';
+import 'widgets.dart';
 
 /// Relay, email and password, then a code if the account wants one. Nothing
 /// is kept: a prototype has no keychain yet.
@@ -64,55 +67,154 @@ class _SignInPageState extends State<SignInPage> {
   }
 
   Future<bool> _acceptsNoEncryption() async {
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('This relay isn\'t encrypted'),
-        content: const Text('Anyone on the way to it can take over your session. Only go on for a test relay.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Go on')),
-        ],
-      ),
+    final accepted = await ask<bool>(
+      context,
+      title: 'This relay isn\'t encrypted',
+      body: const Text('Anyone on the way to it can take over your session. Only go on for a test relay.'),
+      actions: [
+        HawkButton('Cancel', look: Look.ghost, onPressed: () => Navigator.pop(context, false)),
+        HawkButton('Go on', onPressed: () => Navigator.pop(context, true)),
+      ],
     );
     return accepted ?? false;
   }
 
   void _enter(Client client) {
     if (!mounted) return;
-    Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => MachinesPage(client: client)));
+    TextInput.finishAutofillContext();
+    final page = MachinesPage(client: client, account: _email.text.trim());
+    Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => page));
   }
+
+  // --- Layout ----------------------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
-    final code = _waitingForCode != null;
     return Scaffold(
-      appBar: AppBar(title: const Text('Hawk')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: ListView(
-            shrinkWrap: true,
-            padding: const EdgeInsets.all(24),
+      body: LayoutBuilder(
+        builder: (context, constraints) => constraints.maxWidth >= Hawk.wide ? _sideBySide() : _stacked(),
+      ),
+    );
+  }
+
+  Widget _sideBySide() => Row(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Expanded(
+        flex: 23,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          spacing: 36,
+          children: [Logo(size: 280), Wordmark(size: 34, spacing: 0.42)],
+        ),
+      ),
+      Expanded(
+        flex: 20,
+        child: DecoratedBox(
+          decoration: const BoxDecoration(
+            color: Hawk.rail,
+            border: Border(left: Hawk.hairline),
+          ),
+          child: Center(
+            child: SingleChildScrollView(padding: const EdgeInsets.all(32), child: _panel()),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _stacked() => ColoredBox(
+    color: Hawk.rail,
+    child: ListView(
+      padding: EdgeInsets.zero,
+      children: [
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            color: Hawk.base,
+            border: Border(bottom: Hawk.hairline),
+          ),
+          child: SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 32),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                spacing: 18,
+                children: [Logo(size: 64), Wordmark(size: 22)],
+              ),
+            ),
+          ),
+        ),
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 32),
+            child: Center(child: _panel()),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _panel() {
+    final code = _waitingForCode != null;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 360),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(24, 28, 24, 22),
+        decoration: BoxDecoration(
+          color: Hawk.base,
+          border: Border.all(color: Hawk.line),
+        ),
+        child: AutofillGroup(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 16,
             children: [
+              Container(
+                padding: const EdgeInsets.only(bottom: 14),
+                decoration: const BoxDecoration(border: Border(bottom: Hawk.hairline)),
+                child: Text(code ? 'Confirm it\'s you' : 'Sign in', style: Theme.of(context).textTheme.titleLarge),
+              ),
               if (code)
-                _field(_code, 'Code from your authenticator app', autofocus: true)
+                _field(
+                  _code,
+                  'Code from your authenticator app',
+                  keyboard: TextInputType.number,
+                  autofill: AutofillHints.oneTimeCode,
+                  autofocus: true,
+                  last: true,
+                )
               else ...[
-                _field(_relay, 'Relay', hint: 'relay.example.com', keyboard: TextInputType.url),
-                _field(_pin, 'Relay\'s pin (only if self-signed)'),
-                _field(_email, 'Email', keyboard: TextInputType.emailAddress),
-                _field(_password, 'Password', secret: true),
-              ],
-              if (_message != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: Text(_message!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                _field(
+                  _relay,
+                  'Relay address',
+                  hint: 'relay.example.com',
+                  keyboard: TextInputType.url,
+                  // On a phone, the keyboard would come up over the page.
+                  autofocus: !Hawk.isTouch(context),
                 ),
-              FilledButton(onPressed: _busy ? null : _submit, child: Text(_busy ? 'Signing in…' : 'Sign in')),
+                _field(_pin, 'Relay pin', hint: 'only if it\'s self-signed'),
+                _field(_email, 'Email', keyboard: TextInputType.emailAddress, autofill: AutofillHints.username),
+                _field(_password, 'Password', autofill: AutofillHints.password, secret: true, last: true),
+              ],
+              if (_message != null) ErrorNote(_message!),
+              HawkButton(_busy ? 'Unlocking…' : 'Log in', look: Look.primary, onPressed: _busy ? null : _submit),
               if (code)
-                TextButton(
+                HawkButton(
+                  'Back',
+                  look: Look.ghost,
                   onPressed: _busy ? null : () => setState(() => _waitingForCode = null),
-                  child: const Text('Back'),
+                )
+              else
+                Container(
+                  padding: const EdgeInsets.only(top: 12),
+                  decoration: const BoxDecoration(border: Border(top: Hawk.hairline)),
+                  child: Text(
+                    'Accounts are by invitation only. Your password never leaves this device: it unlocks the key '
+                    'your screen is encrypted with.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
             ],
           ),
@@ -126,24 +228,22 @@ class _SignInPageState extends State<SignInPage> {
     String label, {
     String? hint,
     TextInputType? keyboard,
+    String? autofill,
     bool secret = false,
     bool autofocus = false,
-  }) {
-    return Padding(
-      // The code's field takes the place of the relay's: without a key it
-      // would be the same one to Flutter, which only focuses a new one.
-      key: ObjectKey(controller),
-      padding: const EdgeInsets.only(bottom: 16),
-      child: TextField(
-        controller: controller,
-        autofocus: autofocus,
-        autocorrect: false,
-        enableSuggestions: false,
-        obscureText: secret,
-        keyboardType: keyboard,
-        decoration: InputDecoration(labelText: label, hintText: hint, border: const OutlineInputBorder()),
-        onSubmitted: (_) => _submit(),
-      ),
-    );
-  }
+    bool last = false,
+  }) => Field(
+    // The code's field takes the place of the relay's: without a key it
+    // would be the same one to Flutter, which only focuses a new one.
+    key: ObjectKey(controller),
+    label: label,
+    controller: controller,
+    onSubmitted: _submit,
+    hint: hint,
+    keyboard: keyboard,
+    autofill: autofill,
+    secret: secret,
+    autofocus: autofocus,
+    last: last,
+  );
 }

@@ -1,27 +1,31 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'sign_in_page.dart';
 import 'src/rust/frb_generated.dart';
+import 'theme.dart';
+import 'widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(const ['IBM Plex'], await rootBundle.loadString('fonts/LICENSE.txt'));
+  });
   await RustLib.init();
   runApp(const HawkApp());
 }
 
 class HawkApp extends StatelessWidget {
-  const HawkApp({super.key});
+  const HawkApp({super.key, this.home = const SignInPage()});
+
+  final Widget home;
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Hawk',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFE8A33D), brightness: Brightness.dark),
-      ),
-      home: const SignInPage(),
-    );
-  }
+  Widget build(BuildContext context) => AnnotatedRegion(
+    value: systemBars,
+    child: MaterialApp(title: 'Hawk', debugShowCheckedModeBanner: false, theme: hawkTheme(), home: home),
+  );
 }
 
 /// What a failure from the Rust side says, without the wrapping.

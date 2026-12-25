@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'key_codes.dart';
 import 'main.dart';
 import 'src/rust/api.dart';
+import 'theme.dart';
+import 'widgets.dart';
 
 /// One PC's screen, with touch or the mouse as its pointer.
 class ViewPage extends StatefulWidget {
@@ -74,6 +76,9 @@ class _ViewPageState extends State<ViewPage> {
       setState(() => _texture = texture);
     } on PlatformException catch (error) {
       if (mounted) setState(() => _notice = 'This device can\'t show the video: ${error.message}');
+      return;
+    } on MissingPluginException {
+      if (mounted) setState(() => _notice = 'The app can\'t show a screen on this system yet.');
       return;
     }
     widget.client.watch(machine: widget.machine.id);
@@ -230,39 +235,113 @@ class _ViewPageState extends State<ViewPage> {
     final controlling = _canControl && _elevated;
     final notice = _notice ?? _videoFailure;
     return Scaffold(
-      backgroundColor: Colors.black,
-      appBar: AppBar(
-        title: Text(widget.machine.name),
-        actions: [
-          if (_canControl && !_elevated)
-            TextButton.icon(onPressed: _unlock, icon: const Icon(Icons.lock), label: const Text('Unlock control')),
-          if (controlling) ...[
-            IconButton(onPressed: () => _press('Escape'), icon: const Text('Esc'), tooltip: 'Escape'),
-            IconButton(onPressed: () => _press('MetaLeft'), icon: const Icon(Icons.window), tooltip: 'Windows key'),
-            IconButton(onPressed: _toggleKeyboard, icon: const Icon(Icons.keyboard), tooltip: 'Keyboard'),
-          ],
-        ],
-      ),
+      backgroundColor: Hawk.rail,
       body: SafeArea(
-        child: Stack(
+        child: Column(
           children: [
-            Center(
-              child: AspectRatio(aspectRatio: _size.aspectRatio, child: controlling ? _controlled() : _picture()),
-            ),
-            if (_stats != null) Positioned(left: 8, bottom: 8, child: _numbers(_stats!)),
-            if (notice != null)
-              Center(
-                child: Card(
-                  child: Padding(padding: const EdgeInsets.all(16), child: Text(notice)),
+            _bar(controlling: controlling),
+            Expanded(
+              child: ColoredBox(
+                color: Colors.black,
+                child: Stack(
+                  children: [
+                    Center(
+                      child: AspectRatio(
+                        aspectRatio: _size.aspectRatio,
+                        child: controlling ? _controlled() : _picture(),
+                      ),
+                    ),
+                    if (notice != null) Center(child: _note(notice)),
+                    // Off the screen, for the on-screen keyboard to type into.
+                    Positioned(left: -200, width: 100, child: _typingField()),
+                  ],
                 ),
               ),
-            // Off the screen, for the on-screen keyboard to type into.
-            Positioned(left: -200, width: 100, child: _typingField()),
+            ),
           ],
         ),
       ),
     );
   }
+
+  /// Above the picture rather than over it: its corners are where the
+  /// machine's own menus are.
+  Widget _bar({required bool controlling}) {
+    final wide = MediaQuery.sizeOf(context).width >= Hawk.wide;
+    const strong = TextStyle(fontSize: 10, fontWeight: FontWeight.w600, letterSpacing: 1.2, color: Hawk.fg);
+    Widget button(String text, String tooltip, VoidCallback onTap, {IconData? icon}) => Tooltip(
+      message: tooltip,
+      child: BarCell(
+        end: true,
+        padding: 12,
+        onTap: onTap,
+        child: icon == null ? Label(text, style: strong) : Icon(icon, size: 18, semanticLabel: tooltip),
+      ),
+    );
+    final live = _notice == null && _stats != null;
+    return Bar(
+      height: Hawk.isTouch(context) ? 48 : 34,
+      edge: controlling ? Hawk.accent : Hawk.line,
+      children: [
+        Tooltip(
+          message: 'Disconnect',
+          child: BarCell(
+            padding: 12,
+            onTap: () => Navigator.maybePop(context),
+            child: const Icon(Icons.arrow_back, size: 18, semanticLabel: 'Disconnect'),
+          ),
+        ),
+        if (live)
+          BarCell(
+            color: controlling ? Hawk.accent : null,
+            child: Label(
+              controlling ? 'Control' : 'Live',
+              style: strong.copyWith(color: controlling ? Hawk.base : Hawk.accent),
+            ),
+          ),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text.rich(
+                TextSpan(
+                  text: widget.machine.name,
+                  children: [
+                    if (_stats case final stats? when wide)
+                      TextSpan(
+                        text: '    ${_numbers(stats)}',
+                        style: const TextStyle(color: Hawk.fg2),
+                      ),
+                  ],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Hawk.mono.copyWith(fontSize: 11.5),
+              ),
+            ),
+          ),
+        ),
+        if (_canControl && !_elevated)
+          button('Take control', 'Confirm it\'s you, then use its mouse and keyboard', _unlock),
+        if (controlling) ...[
+          button('Esc', 'Escape', () => _press('Escape')),
+          button('', 'Windows key', () => _press('MetaLeft'), icon: Icons.window),
+          button('', 'Keyboard', _toggleKeyboard, icon: Icons.keyboard),
+        ],
+      ],
+    );
+  }
+
+  Widget _note(String text) => Container(
+    margin: const EdgeInsets.all(16),
+    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    decoration: BoxDecoration(
+      color: Hawk.rail,
+      border: Border.all(color: Hawk.lineStrong),
+    ),
+    child: Text(text, textAlign: TextAlign.center),
+  );
 
   Widget _picture() =>
       _texture == null ? const SizedBox() : Texture(textureId: _texture!, filterQuality: FilterQuality.medium);
@@ -322,20 +401,12 @@ class _ViewPageState extends State<ViewPage> {
     );
   }
 
-  Widget _numbers(Stats stats) {
-    final trip = stats.roundTripMs;
-    return DecoratedBox(
-      decoration: const BoxDecoration(color: Colors.black54),
-      child: Padding(
-        padding: const EdgeInsets.all(4),
-        child: Text(
-          '${stats.shown} of ${stats.received} fps · ${stats.kbps} kbit/s · decode ${stats.decodeMs.toStringAsFixed(1)} ms'
-          '${trip == null ? '' : ' · round trip ${trip.toStringAsFixed(1)} ms'}',
-          style: const TextStyle(fontSize: 11, color: Colors.white),
-        ),
-      ),
-    );
-  }
+  String _numbers(Stats stats) => [
+    '${stats.shown}/${stats.received} fps',
+    '${(stats.kbps / 1000).toStringAsFixed(1)} Mbit/s',
+    'decode ${stats.decodeMs.toStringAsFixed(1)} ms',
+    if (stats.roundTripMs case final trip?) 'round trip ${trip.toStringAsFixed(0)} ms',
+  ].join('  ');
 }
 
 class _CodeDialog extends StatefulWidget {
@@ -357,19 +428,20 @@ class _CodeDialogState extends State<_CodeDialog> {
   void _submit() => Navigator.pop(context, _code.text.trim());
 
   @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Confirm it\'s you'),
-      content: TextField(
-        controller: _code,
-        autofocus: true,
-        decoration: const InputDecoration(labelText: 'Code from your authenticator app'),
-        onSubmitted: (_) => _submit(),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        TextButton(onPressed: _submit, child: const Text('Unlock')),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => HawkDialog(
+    title: 'Confirm it\'s you',
+    body: Field(
+      label: 'Code from your authenticator app',
+      controller: _code,
+      keyboard: TextInputType.number,
+      autofill: AutofillHints.oneTimeCode,
+      autofocus: true,
+      last: true,
+      onSubmitted: _submit,
+    ),
+    actions: [
+      HawkButton('Cancel', look: Look.ghost, onPressed: () => Navigator.pop(context)),
+      HawkButton('Take control', look: Look.primary, onPressed: _submit),
+    ],
+  );
 }
