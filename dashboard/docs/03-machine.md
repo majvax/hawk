@@ -26,6 +26,8 @@ Press **Save the setup file** and put the file in the same folder as
 Until the code is used or expires, whoever has the file can add a machine to
 your account, so don't leave it anywhere shared. It's useless afterwards.
 
+![Add a machine in the dashboard: the code, Save the setup file, and the same values to copy](images/add-machine.png)
+
 The code is made in your browser, and the relay only ever sees its hash.
 **Leave this browser tab open** until the machine shows up: this browser
 uses the code to check the machine's key, and vouches for it on its own.
@@ -37,6 +39,8 @@ the PC with that relay, named on the button. **Check that it's yours**:
 whoever made the file will be able to see and control the PC. Without a
 file, choose **Set up this PC** and enter the relay's address, its key pin
 and the code. On a PC that already has Hawk, the file isn't offered.
+
+![hawk-setup offering to set up the PC with relay.example.com, from the file next to it](images/setup-window.png)
 
 It then checks everything before it changes anything:
 

@@ -2366,6 +2366,13 @@ a.btn {
   color: var(--fg-3);
 }
 
+.docs-content img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--line-strong);
+}
+
 .docs-content p,
 .docs-content ul,
 .docs-content ol,
