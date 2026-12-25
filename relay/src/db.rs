@@ -283,6 +283,9 @@ const MIGRATIONS: &[&str] = &["
     -- The trusted browser a session was started from.
     ALTER TABLE sessions ADD COLUMN device_id INTEGER REFERENCES trusted_devices(id) ON DELETE SET NULL;
     CREATE INDEX sessions_device_id ON sessions (device_id) WHERE device_id IS NOT NULL;
+", "
+    -- What the machine has, space-separated ('screen', 'shell', ...); NULL for all of it.
+    ALTER TABLE machines ADD COLUMN features TEXT;
 "];
 
 #[derive(Clone)]
@@ -1600,6 +1603,15 @@ pub struct MachineRow {
     pub enroll_binding: Option<Vec<u8>>,
     /// Shares only: what the owner signed for this user.
     pub grant: Option<Signed>,
+    /// What the machine has, as it said when it last connected
+    /// ([`crate::protocol::feature`]), space-separated; None for everything.
+    pub features: Option<String>,
+}
+
+impl MachineRow {
+    pub fn has(&self, feature: &str) -> bool {
+        self.features.as_ref().is_none_or(|features| features.split(' ').any(|had| had == feature))
+    }
 }
 
 /// The machine behind an authenticated device connection.
@@ -1695,6 +1707,7 @@ pub struct NewMachine<'a> {
     pub key_storage: &'a str,
     /// The machine's key, MACed with the enrollment code.
     pub binding: &'a [u8],
+    pub features: Option<&'a str>,
 }
 
 /// Consumes an enrollment code and registers the machine under the code's
@@ -1712,8 +1725,8 @@ pub fn enroll_machine(
     tx.execute(
         "INSERT INTO machines
              (public_id, owner_id, name, hostname, key_fingerprint, public_key, key_storage, created_at, last_seen_at,
-              enroll_code_hash, enroll_binding)
-         VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9)",
+              enroll_code_hash, enroll_binding, features)
+         VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9, ?10)",
         params![
             machine.public_id,
             owner.owner_id,
@@ -1723,7 +1736,8 @@ pub fn enroll_machine(
             machine.key_storage,
             now,
             machine.code_hash,
-            machine.binding
+            machine.binding,
+            machine.features
         ],
     )?;
     tx.commit()?;
@@ -1770,11 +1784,18 @@ pub fn machine_key(conn: &Connection, public_id: &str) -> rusqlite::Result<Optio
     .optional()
 }
 
-/// Records a successful connection: current hostname, and seen now.
-pub fn record_connect(conn: &Connection, public_id: &str, hostname: &str, now: i64) -> rusqlite::Result<()> {
+/// Records a successful connection: current hostname and features, and seen
+/// now.
+pub fn record_connect(
+    conn: &Connection,
+    public_id: &str,
+    hostname: &str,
+    features: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<()> {
     conn.execute(
-        "UPDATE machines SET hostname = ?1, last_seen_at = ?2 WHERE public_id = ?3",
-        params![hostname, now, public_id],
+        "UPDATE machines SET hostname = ?1, features = ?2, last_seen_at = ?3 WHERE public_id = ?4",
+        params![hostname, features, now, public_id],
     )?;
     Ok(())
 }
@@ -1803,6 +1824,7 @@ fn machine_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MachineRow> {
         enroll_binding: row.get(14)?,
         grant: signed_from(row.get(15)?, row.get(16)?),
         analytics: row.get(17)?,
+        features: row.get(18)?,
     })
 }
 
@@ -1812,13 +1834,14 @@ fn machine_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MachineRow> {
 pub fn accessible_machines(conn: &Connection, user_id: i64, now: i64) -> rusqlite::Result<Vec<MachineRow>> {
     let mut statement = conn.prepare(
         "SELECT m.public_id, m.owner_id, o.email, m.name, m.hostname, m.last_seen_at, m.key_storage, 'owner',
-                NULL, 0, m.public_key, o.public_key, m.endorsement, m.enroll_code_hash, m.enroll_binding, NULL, NULL, 1
+                NULL, 0, m.public_key, o.public_key, m.endorsement, m.enroll_code_hash, m.enroll_binding, NULL, NULL, 1,
+                m.features
            FROM machines m JOIN users o ON o.id = m.owner_id
           WHERE m.owner_id = ?1
          UNION ALL
          SELECT m.public_id, m.owner_id, o.email, m.name, m.hostname, m.last_seen_at, m.key_storage, s.role,
                 s.expires_at, s.single_view, m.public_key, o.public_key, m.endorsement, NULL, NULL,
-                s.grant_statement, s.grant_signature, s.analytics
+                s.grant_statement, s.grant_signature, s.analytics, m.features
            FROM machine_shares s
            JOIN machines m ON m.id = s.machine_id
            JOIN users o ON o.id = m.owner_id
