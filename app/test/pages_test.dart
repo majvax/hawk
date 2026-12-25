@@ -98,6 +98,21 @@ void main() {
     await picture(tester, 'view-unsupported');
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  testWidgets('the keyboard goes from the chosen machine to its Connect', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMessageHandler('hawk/video', (_) async => null);
+    await open(tester, desktop, [machine('Living room PC')]);
+    // Log out, the overview, the machine.
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('on this system yet'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('a machine without a screen offers none', (tester) async {
     await open(tester, phone, few);
     await tester.tap(find.text('linux-box').first);

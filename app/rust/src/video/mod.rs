@@ -18,11 +18,16 @@ mod windows;
 #[cfg(windows)]
 use windows as platform;
 
-#[cfg(not(any(windows, target_os = "android")))]
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux as platform;
+
+#[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
 mod none;
 #[cfg(any(target_os = "android", test))]
 mod pace;
-#[cfg(not(any(windows, target_os = "android")))]
+#[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
 use none as platform;
 
 /// Pictures waiting for the decoder. More than this and it isn't keeping up:
@@ -90,13 +95,13 @@ impl Progress {
     }
 
     /// Decoding stopped for good, or keeps failing.
-    #[cfg_attr(not(any(windows, target_os = "android")), expect(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "android", target_os = "linux")), expect(dead_code))]
     pub fn failed(&self, error: impl std::fmt::Display) {
         log::error!("the video decoder failed: {error}");
         self.with(|counts| counts.failure = Some(error.to_string()));
     }
 
-    #[cfg_attr(not(any(windows, target_os = "android")), expect(dead_code))]
+    #[cfg_attr(not(any(windows, target_os = "android", target_os = "linux")), expect(dead_code))]
     pub fn size(&self, width: u32, height: u32) {
         self.with(|counts| {
             counts.size_is_new |= counts.size != Some((width, height));
