@@ -260,7 +260,14 @@ const END_PROCESS_FAILED = 2;
 const CONFIG_AAD = utf8("hawk-config-v1");
 // The byte a sealed power request carries; must match PowerAction in
 // machine/service/power.hpp.
-const POWER_ACTIONS: Record<PowerAction, number> = { lock: 1, sign_out: 2, restart: 3, shut_down: 4 };
+const POWER_ACTIONS: Record<PowerAction, number> = {
+  lock: 1,
+  sign_out: 2,
+  restart: 3,
+  shut_down: 4,
+  sleep: 5,
+  hibernate: 6,
+};
 
 // The machine's answer to a process to end.
 export interface EndProcessAnswer {

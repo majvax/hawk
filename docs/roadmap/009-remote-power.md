@@ -1,13 +1,16 @@
 # Remote power actions, reboot-and-reconnect and Wake-on-LAN
 
-*Status: built, except Wake-on-LAN, sleep and hibernate.*
+*Status: built, except Wake-on-LAN.*
 
-Built: lock, sign out, restart and shut down from the live view's **Power
+Built: lock, sign out, sleep, hibernate, restart and shut down from the live view's **Power
 ▾** menu, sealed end to end like input. The relay holds a machine that
 announced a restart as *restarting* for up to ten minutes. hawk-capture
 runs at the sign-in screen when nobody is signed in, and the service
 relaunches it whenever the console moves to another session. Still to
-come: sleep, hibernate and Wake-on-LAN. Lock is a disconnect of the
+come: Wake-on-LAN. The machine says in its hello whether it can sleep and
+hibernate (a PC with Modern Standby can't be put to sleep), and ends its
+connection before any sleep, so it's offline at once and connects anew when
+it wakes. Lock is a disconnect of the
 console session (`WTSDisconnectSession`), which the service can do
 without going through the helper. The original plan:
 

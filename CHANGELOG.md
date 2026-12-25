@@ -18,6 +18,9 @@ Each release's section becomes its release notes (see
   a scaled display in the native app, one notch reached the PC as less than
   one, which some Windows programs ignore; on Linux it was more than one. It
   also turns what's under the pointer, even right after moving there.
+- **Sleep and hibernate** in the Power menu, on PCs that can. Nothing in Hawk
+  can wake a PC yet, so they ask for a second click. Update the relay and
+  the machine.
 - **A PC that went to sleep or lost its network shows as offline**, within a
   minute, instead of staying online in the list. Update the relay.
 - **Real client addresses behind a reverse proxy.** Set
