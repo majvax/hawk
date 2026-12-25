@@ -15,6 +15,8 @@ mod machine_config;
 mod probe;
 mod release;
 mod report;
+#[cfg_attr(not(all(windows, feature = "gui")), allow(dead_code))]
+mod setup_file;
 
 #[cfg(windows)]
 mod app;
@@ -106,6 +108,10 @@ enum InstallPart {
         /// One-time enrollment code from the dashboard (Machines > Add machine).
         #[arg(long)]
         code: Option<String>,
+        /// The file the dashboard saves with the code, instead of --relay,
+        /// --pin and --code.
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["relay", "pins", "code"])]
+        setup_file: Option<PathBuf>,
         /// What the machine may do about updates on its own.
         #[arg(long, value_enum)]
         updates: Option<Policy>,
@@ -308,20 +314,35 @@ fn unsupported(what: &str) -> String {
 fn install(part: InstallPart, report: &Report) -> Result<(), String> {
     match part {
         #[cfg(windows)]
-        InstallPart::Machine { relay, pins, code, updates, files, shell, wait, unsigned_from, source } => machine::install(
-            machine::InstallOptions {
-                relay,
-                pins,
-                code,
-                policy: updates.map(|policy| policy.as_str().to_owned()),
-                files: files.map(Switch::is_on),
-                shell: shell.map(Switch::is_on),
-                overrides: source.overrides(),
-                unsigned_from,
-                wait: std::time::Duration::from_secs(wait),
-            },
-            report,
-        ),
+        InstallPart::Machine { relay, pins, code, setup_file, updates, files, shell, wait, unsigned_from, source } => {
+            let (relay, pins, code) = match setup_file {
+                None => (relay, pins, code),
+                Some(path) => {
+                    let file = setup_file::SetupFile::read(&path)?;
+                    if file.expired(setup_file::now()) {
+                        return Err(format!(
+                            "the code in {} has expired: make a new one in the dashboard (Machines > Add machine)",
+                            path.display()
+                        ));
+                    }
+                    (Some(file.relay), file.pin.into_iter().collect(), Some(file.code))
+                }
+            };
+            machine::install(
+                machine::InstallOptions {
+                    relay,
+                    pins,
+                    code,
+                    policy: updates.map(|policy| policy.as_str().to_owned()),
+                    files: files.map(Switch::is_on),
+                    shell: shell.map(Switch::is_on),
+                    overrides: source.overrides(),
+                    unsigned_from,
+                    wait: std::time::Duration::from_secs(wait),
+                },
+                report,
+            )
+        }
         #[cfg(windows)]
         InstallPart::App { source } => app::install(&source.overrides(), report),
         #[cfg(unix)]

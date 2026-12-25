@@ -11,6 +11,7 @@ use tauri::{AppHandle, Emitter};
 use crate::machine;
 use crate::release::Overrides;
 use crate::report::{Kind, Report, Sink};
+use crate::setup_file;
 use crate::windows;
 
 struct Events(AppHandle);
@@ -34,6 +35,8 @@ struct Status {
     status_text: Option<String>,
     app: Option<String>,
     feed_configured: bool,
+    /// Files from the dashboard, in the folder this was started from.
+    setup_files: setup_file::Found,
 }
 
 #[tauri::command]
@@ -46,6 +49,10 @@ fn status() -> Status {
         status_text,
         app: crate::app::installed_version(),
         feed_configured: hawk_update::DEFAULT_FEED_URL.is_some() && hawk_update::DEFAULT_PUBLIC_KEY.is_some(),
+        setup_files: std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|folder| setup_file::find(folder, setup_file::now())))
+            .unwrap_or_default(),
     }
 }
 
