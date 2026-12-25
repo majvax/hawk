@@ -22,7 +22,8 @@
 - [x] Choosing the shell, its account (the signed-in user, or SYSTEM for the owner) and 32 or 64-bit
 - [x] Shells that outlive the connection, continued from any device of the same account
 - [x] GUI and CLI installer (`hawk-setup`): machine, relay, app; preflight, repair, uninstall
-- [ ] Installer pre-stamped by the dashboard with relay URL, pin and enroll code; Authenticode signing
+- [x] Setup file from the dashboard with the relay URL, pin and enroll code, found by the installer beside itself
+- [ ] Authenticode signing
 - [x] Machine config file, schema-described and synced to the dashboard: control reads it, the owner edits it
 - [x] Choosing among a machine's displays: per-display capture, display-aware input, hot-plug, `displays.shareable`
 - [x] Rotated displays upright
@@ -68,7 +69,7 @@ the top, and keeps the original plan.
 | 001 | [Safe IP forwarding, allow lists and deny lists](roadmap/001-ip-forwarding-and-lists.md) | built, without per-machine lists |
 | 002 | [Machine analytics](roadmap/002-machine-analytics.md) | built: history on the machine, not the relay |
 | 003 | [`dev` role: a shell, and nothing else](roadmap/003-dev-role.md) | built |
-| 004 | [Installer](roadmap/004-installer.md) | built, except the stamped download and code signing |
+| 004 | [Installer](roadmap/004-installer.md) | built, except code signing |
 | 005 | [Synced configuration file](roadmap/005-synced-configuration.md) | built |
 | 006 | [Multiple displays](roadmap/006-multiple-displays.md) | built, except different screens for different viewers |
 | 007 | [Audio](roadmap/007-audio.md) | built |

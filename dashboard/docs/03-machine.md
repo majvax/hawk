@@ -21,15 +21,24 @@ installs.
 In the dashboard: **Machines → Add machine**. It shows a one-time code,
 valid for an hour, with your relay's address and key pin.
 
+Press **Save the setup file** and put the file in the same folder as
+`hawk-setup.exe` on the PC: it holds all three, so there's nothing to copy.
+Until the code is used or expires, whoever has the file can add a machine to
+your account, so don't leave it anywhere shared. It's useless afterwards.
+
 The code is made in your browser, and the relay only ever sees its hash.
 **Leave this browser tab open** until the machine shows up: this browser
 uses the code to check the machine's key, and vouches for it on its own.
 
 ## 3. Install the service
 
-Run `hawk-setup.exe` and choose **Set up this PC**. It asks for the
-relay's address, its key pin and the code, then checks everything before
-it changes anything:
+Run `hawk-setup.exe`. If the setup file is next to it, it offers to set up
+the PC with that relay, named on the button. **Check that it's yours**:
+whoever made the file will be able to see and control the PC. Without a
+file, choose **Set up this PC** and enter the relay's address, its key pin
+and the code. On a PC that already has Hawk, the file isn't offered.
+
+It then checks everything before it changes anything:
 
 - that it's running as an administrator, on Windows 10 1809 or later;
 - whether there's a TPM for the machine's key;
@@ -65,6 +74,7 @@ hawk-setup install machine --relay relay.example.com --pin wqsPIpg8...xW0= --cod
 | `--relay` | The relay's address, as the dashboard shows it. |
 | `--pin` | The relay's TLS key pin. Repeat it to also accept the next key ahead of a change. Without one the machine checks only the certificate, which has to be from a CA it trusts. |
 | `--code` | The one-time code. Needed the first time, or to enroll again after removing the machine. |
+| `--setup-file` | The file the dashboard saves, instead of the three above. |
 | `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
 | `--files` | `on` or `off`: file transfer into and out of one folder. Off on a new machine; left out, a repair keeps what's set. |
 | `--shell` | `on` or `off`: a shell for dev and owner shares. Off on a new machine; left out, a repair keeps what's set. |

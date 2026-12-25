@@ -9,6 +9,7 @@ import {
 } from "../api.js";
 import { createEnrollment } from "../security/e2e.js";
 import { relayHost, relayPageUrl } from "../relay.js";
+import { saveSetupFile } from "../setupFile.js";
 import type { Identity } from "../security/keys.js";
 import {
   MAX_CLIPBOARD_BYTES,
@@ -633,9 +634,16 @@ function Enrollment({ enrollment, onDone }: { enrollment: EnrollmentCode; onDone
         </li>
         <li>
           <span>
-            On the PC, run <span className="mono">hawk-setup.exe</span> from the release and enter the relay's address
-            and key pin. The code never reaches the relay: it lets your machine and this browser check each other's
-            keys.
+            On the PC, put this file in the same folder as <span className="mono">hawk-setup.exe</span> from the
+            release, and run it: the values below are filled in. Until the code is used or expires, whoever has the
+            file can add a machine to your account.
+          </span>
+          <button type="button" className="btn btn-primary" onClick={() => saveSetupFile(enrollment, relayHost())}>
+            Save the setup file
+          </button>
+          <span className="field-hint">
+            Or enter them yourself. The code never reaches the relay: it lets your machine and this browser check each
+            other's keys.
           </span>
           <dl className="enroll-values">
             <dt>Relay</dt>

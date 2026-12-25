@@ -5,6 +5,11 @@ Each release's section becomes its release notes (see
 
 ## Unreleased
 
+- **Add a machine without copying anything.** *Add machine* saves a setup
+  file with the relay's address, its pin and the one-time code. Put it next
+  to `hawk-setup.exe` and the setup window offers to use it, naming the relay
+  first; in a script, `--setup-file FILE`. Your browser makes the file, so
+  the relay still never sees the code.
 - **Passkeys can be made in Edge and Chrome.** They refused what the relay
   asked for ("Requested protection policy is inconsistent…"), whatever the
   security key or device. Update the relay; the dashboard and passkeys made
