@@ -106,6 +106,16 @@ pub struct Machine {
     pub text: bool,
     #[serde(default)]
     pub end_process: bool,
+    /// What it has at all. None says everything, as every Windows machine.
+    #[serde(default)]
+    pub features: Option<Vec<String>>,
+}
+
+impl Machine {
+    /// Whether there's a screen to watch.
+    pub fn has_screen(&self) -> bool {
+        self.features.as_ref().is_none_or(|features| features.iter().any(|feature| feature == "screen"))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]

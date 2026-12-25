@@ -17,11 +17,25 @@ use crate::view::{self, Screen};
 pub struct Machine {
     pub id: String,
     pub name: String,
+    pub hostname: String,
     pub owner: String,
     pub role: String,
     pub online: bool,
-    /// Whether this account's role watches the screen (dev doesn't).
+    /// On its way back from a restart it announced.
+    pub restarting: bool,
+    /// Whether there's a screen, and this account's role watches it (dev
+    /// doesn't).
     pub can_view: bool,
+    pub has_screen: bool,
+    pub version: Option<String>,
+    /// Unix seconds.
+    pub last_seen: Option<i64>,
+    /// Unix seconds, when a temporary share ends.
+    pub access_ends: Option<i64>,
+    /// The share is used up by one viewing.
+    pub single_view: bool,
+    /// Who is watching; only the owner is told.
+    pub watching: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
