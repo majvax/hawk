@@ -83,10 +83,10 @@ class _MachinesPageState extends State<MachinesPage> {
     _leave(null);
   }
 
-  void _watch(Machine machine) => Navigator.push(
+  void _watch(Machine machine, {bool terminal = false}) => Navigator.push(
     context,
     MaterialPageRoute<void>(
-      builder: (_) => ViewPage(client: widget.client, machine: machine, events: _events.stream),
+      builder: (_) => ViewPage(client: widget.client, machine: machine, events: _events.stream, terminal: terminal),
     ),
   );
 
@@ -295,6 +295,15 @@ class _MachinesPageState extends State<MachinesPage> {
                   ],
                 ),
               ),
+              if (machine.canShell)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: HawkButton(
+                    'Terminal',
+                    look: machine.canView ? Look.plain : Look.accent,
+                    onPressed: machine.online ? () => _watch(machine, terminal: true) : null,
+                  ),
+                ),
               if (machine.canView)
                 HawkButton('Connect', look: Look.accent, onPressed: machine.online ? () => _watch(machine) : null),
             ],
@@ -320,10 +329,9 @@ class _MachinesPageState extends State<MachinesPage> {
   }
 
   String _hint(Machine machine) => switch (machine) {
-    Machine(canView: false) =>
-      '${machine.hasScreen ? 'Your access doesn\'t include the screen' : 'This machine has a terminal and no screen'}. '
-          'Terminals aren\'t in the app yet: open this one from the web dashboard.',
     Machine(online: false) => 'It connects by itself once it\'s on and has a network.',
+    Machine(hasScreen: false) => 'This machine has a terminal and no screen.',
+    Machine(canView: false) => 'Your access is to its terminal, not its screen.',
     _ => 'Files, sharing and this machine\'s settings are still in the web dashboard.',
   };
 

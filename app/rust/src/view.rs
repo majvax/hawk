@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use hawk_client::api::Compatibility;
 use hawk_client::client::{Client as Connection, News};
 use hawk_client::protocol::{self, Command};
-use hawk_client::session::SessionError;
+use hawk_client::session::{Reply, SessionError};
 use hawk_client::view::{Update, View};
 use tokio::sync::mpsc::Receiver;
 use tokio::time::MissedTickBehavior;
@@ -57,6 +57,7 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
             hostname: machine.hostname.clone(),
             restarting: machine.restarting,
             has_screen: machine.has_screen(),
+            can_shell: machine.role.can_open_shells() && machine.has_shell(),
             version: machine.version.clone(),
             last_seen: machine.last_seen_at,
             access_ends: machine.access_expires_at,
@@ -125,9 +126,15 @@ fn on_news(news: News, screen: &Mutex<Screen>) -> Option<AppEvent> {
             }
             None
         }
-        News::View(Update::Accepted { role, .. }) => {
+        News::View(Update::Accepted { role, answer }) => {
             screen.video = screen.wanted.then(Video::start);
-            Some(AppEvent::Watching { can_control: role.can_control() })
+            Some(AppEvent::Watching {
+                can_control: role.can_control(),
+                can_shell: role.can_open_shells() && answer.shell,
+            })
+        }
+        News::View(Update::Message(Reply::Shell, message)) => {
+            Some(AppEvent::Shell { op: message.op, header: message.header.to_string(), data: message.data })
         }
         News::View(Update::Elevated(elevated)) => Some(AppEvent::Elevated { elevated }),
         News::View(Update::Ended) => {

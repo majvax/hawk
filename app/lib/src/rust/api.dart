@@ -44,6 +44,13 @@ abstract class Client implements RustOpaqueInterface {
   /// `events` until [`AppEvent::SignedOut`] or [`Client::log_out`].
   Stream<AppEvent> run();
 
+  /// To the machine's shells, as [`AppEvent::Shell`] is from them.
+  void sendShell({
+    required int op,
+    required String header,
+    required List<int> data,
+  });
+
   /// Proves the second factor again, then asks for input to get through.
   Future<void> stepUp({required String code});
 
@@ -54,7 +61,8 @@ abstract class Client implements RustOpaqueInterface {
 
   void typeText({required String text});
 
-  void watch({required String machine});
+  /// Without `screen`, only for the shells: its pictures aren't decoded.
+  void watch({required String machine, required bool screen});
 }
 
 @freezed
@@ -64,9 +72,11 @@ sealed class AppEvent with _$AppEvent {
   const factory AppEvent.machines({required List<Machine> machines}) =
       AppEvent_Machines;
 
-  /// The machine let us in.
-  const factory AppEvent.watching({required bool canControl}) =
-      AppEvent_Watching;
+  /// The machine let us in. `can_shell` is off too if its config says so.
+  const factory AppEvent.watching({
+    required bool canControl,
+    required bool canShell,
+  }) = AppEvent_Watching;
 
   /// Whether input gets through; if not, ask for a code and step up.
   const factory AppEvent.elevated({required bool elevated}) = AppEvent_Elevated;
@@ -75,6 +85,14 @@ sealed class AppEvent with _$AppEvent {
   const factory AppEvent.videoSize({required int width, required int height}) =
       AppEvent_VideoSize;
   const factory AppEvent.stats({required Stats stats}) = AppEvent_Stats;
+
+  /// From the machine's shells: an op, a JSON header and bytes, as in
+  /// machine/service/shell.hpp.
+  const factory AppEvent.shell({
+    required int op,
+    required String header,
+    required Uint8List data,
+  }) = AppEvent_Shell;
 
   /// This device can't show the video, and why.
   const factory AppEvent.videoFailed({required String reason}) =
@@ -113,6 +131,9 @@ class Machine {
   /// doesn't).
   final bool canView;
   final bool hasScreen;
+
+  /// Whether it can have shells, and this account's role opens them.
+  final bool canShell;
   final String? version;
 
   /// Unix seconds.
@@ -137,6 +158,7 @@ class Machine {
     required this.restarting,
     required this.canView,
     required this.hasScreen,
+    required this.canShell,
     this.version,
     this.lastSeen,
     this.accessEnds,
@@ -155,6 +177,7 @@ class Machine {
       restarting.hashCode ^
       canView.hashCode ^
       hasScreen.hashCode ^
+      canShell.hashCode ^
       version.hashCode ^
       lastSeen.hashCode ^
       accessEnds.hashCode ^
@@ -175,6 +198,7 @@ class Machine {
           restarting == other.restarting &&
           canView == other.canView &&
           hasScreen == other.hasScreen &&
+          canShell == other.canShell &&
           version == other.version &&
           lastSeen == other.lastSeen &&
           accessEnds == other.accessEnds &&

@@ -7,17 +7,23 @@ import 'package:material_ui/material_ui.dart';
 
 import 'key_codes.dart';
 import 'main.dart';
+import 'shells.dart';
 import 'src/rust/api.dart';
+import 'terminal_pane.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// One PC's screen, with touch or the mouse as its pointer.
+/// One machine: its screen, with touch or the mouse as its pointer, and its
+/// terminal.
 class ViewPage extends StatefulWidget {
-  const ViewPage({super.key, required this.client, required this.machine, required this.events});
+  const ViewPage({super.key, required this.client, required this.machine, required this.events, this.terminal = false});
 
   final Client client;
   final Machine machine;
   final Stream<AppEvent> events;
+
+  /// Starts on the terminal.
+  final bool terminal;
 
   @override
   State<ViewPage> createState() => _ViewPageState();
@@ -42,6 +48,13 @@ class _ViewPageState extends State<ViewPage> {
   Stats? _stats;
   String? _notice;
 
+  /// Why the screen can't show at all, on this device.
+  String? _noScreen;
+  late final _shells = Shells(widget.client);
+  late bool _terminal = widget.terminal || !widget.machine.canView;
+  bool _watching = false;
+  bool _canShell = false;
+
   /// Until pictures show again: decoding is tried again by itself.
   String? _videoFailure;
   bool _canControl = false;
@@ -62,6 +75,7 @@ class _ViewPageState extends State<ViewPage> {
   void dispose() {
     unawaited(_events.cancel());
     _releaseAll();
+    _shells.dispose();
     widget.client.stop();
     _screenFocus.dispose();
     _typingFocus.dispose();
@@ -70,29 +84,48 @@ class _ViewPageState extends State<ViewPage> {
   }
 
   Future<void> _start() async {
+    if (widget.machine.canView) await _prepareScreen();
+    if (!mounted || (_texture == null && !widget.machine.canShell)) return;
+    widget.client.watch(machine: widget.machine.id, screen: _texture != null);
+  }
+
+  Future<void> _prepareScreen() async {
     try {
       final texture = await _video.invokeMethod<int>('texture');
       if (!mounted) return;
       setState(() => _texture = texture);
     } on PlatformException catch (error) {
-      if (mounted) setState(() => _notice = 'This device can\'t show the video: ${error.message}');
-      return;
+      if (mounted) setState(() => _noScreen = 'This device can\'t show the video: ${error.message}');
     } on MissingPluginException {
-      if (mounted) setState(() => _notice = 'The app can\'t show a screen on this system yet.');
-      return;
+      if (mounted) setState(() => _noScreen = 'The app can\'t show a screen on this system yet.');
     }
-    widget.client.watch(machine: widget.machine.id);
+  }
+
+  void _connectShells() => _shells.connected = _watching && _canShell && _elevated;
+
+  void _switch() {
+    _releaseAll();
+    _typingFocus.unfocus();
+    setState(() => _terminal = !_terminal);
   }
 
   void _onEvent(AppEvent event) {
     switch (event) {
-      case AppEvent_Watching(:final canControl):
+      case AppEvent_Watching(:final canControl, :final canShell):
         setState(() {
           _canControl = canControl;
+          _canShell = canShell;
           _notice = null;
+          _watching = true;
+          _connectShells();
         });
       case AppEvent_Elevated(:final elevated):
-        setState(() => _elevated = elevated);
+        setState(() {
+          _elevated = elevated;
+          _connectShells();
+        });
+      case AppEvent_Shell(:final op, :final header, :final data):
+        _shells.handle(op, header, data);
       case AppEvent_VideoSize(:final width, :final height):
         setState(() => _size = Size(width.toDouble(), height.toDouble()));
         unawaited(_video.invokeMethod<void>('resize', {'width': width, 'height': height}));
@@ -104,11 +137,11 @@ class _ViewPageState extends State<ViewPage> {
       case AppEvent_VideoFailed(:final reason):
         setState(() => _videoFailure = 'This device can\'t show the video: $reason');
       case AppEvent_Offline():
-        setState(() => _notice = _offline);
+        _stopped(_offline);
       case AppEvent_Refused(:final reason):
-        setState(() => _notice = reason);
+        _stopped(reason);
       case AppEvent_Reconnecting():
-        setState(() => _notice = _reconnecting);
+        _stopped(_reconnecting);
       case AppEvent_Machines(:final machines):
         // Connected again, but there may be nothing to come back to.
         final online = machines.any((machine) => machine.id == widget.machine.id && machine.online);
@@ -117,6 +150,14 @@ class _ViewPageState extends State<ViewPage> {
         break;
     }
   }
+
+  void _stopped(String notice) => setState(() {
+    _notice = notice;
+    // The next view says again whether it's confirmed, before or after it's
+    // let in.
+    _watching = _elevated = false;
+    _connectShells();
+  });
 
   // --- Pointer ---------------------------------------------------------------
 
@@ -233,31 +274,33 @@ class _ViewPageState extends State<ViewPage> {
   @override
   Widget build(BuildContext context) {
     final controlling = _canControl && _elevated;
-    final notice = _notice ?? _videoFailure;
+    final notice = _notice ?? _noScreen ?? _videoFailure;
     return Scaffold(
       backgroundColor: Hawk.rail,
       body: SafeArea(
         child: Column(
           children: [
             _bar(controlling: controlling),
-            Expanded(
-              child: ColoredBox(
-                color: Colors.black,
-                child: Stack(
-                  children: [
-                    Center(
-                      child: AspectRatio(
-                        aspectRatio: _size.aspectRatio,
-                        child: controlling ? _controlled() : _picture(),
+            if (_terminal) Expanded(child: _shell()),
+            if (!_terminal)
+              Expanded(
+                child: ColoredBox(
+                  color: Colors.black,
+                  child: Stack(
+                    children: [
+                      Center(
+                        child: AspectRatio(
+                          aspectRatio: _size.aspectRatio,
+                          child: controlling ? _controlled() : _picture(),
+                        ),
                       ),
-                    ),
-                    if (notice != null) Center(child: _note(notice)),
-                    // Off the screen, for the on-screen keyboard to type into.
-                    Positioned(left: -200, width: 100, child: _typingField()),
-                  ],
+                      if (notice != null) Center(child: _note(notice)),
+                      // Off the screen, for the on-screen keyboard to type into.
+                      Positioned(left: -200, width: 100, child: _typingField()),
+                    ],
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       ),
@@ -278,10 +321,11 @@ class _ViewPageState extends State<ViewPage> {
         child: icon == null ? Label(text, style: strong) : Icon(icon, size: 18, semanticLabel: tooltip),
       ),
     );
-    final live = _notice == null && _stats != null;
+    final live = _notice == null && (_terminal ? _shells.connected : _stats != null);
+    final driving = controlling && !_terminal;
     return Bar(
       height: Hawk.isTouch(context) ? 48 : 34,
-      edge: controlling ? Hawk.accent : Hawk.line,
+      edge: driving ? Hawk.accent : Hawk.line,
       children: [
         Tooltip(
           message: 'Disconnect',
@@ -293,10 +337,10 @@ class _ViewPageState extends State<ViewPage> {
         ),
         if (live)
           BarCell(
-            color: controlling ? Hawk.accent : null,
+            color: driving ? Hawk.accent : null,
             child: Label(
-              controlling ? 'Control' : 'Live',
-              style: strong.copyWith(color: controlling ? Hawk.base : Hawk.accent),
+              driving ? 'Control' : 'Live',
+              style: strong.copyWith(color: driving ? Hawk.base : Hawk.accent),
             ),
           ),
         Expanded(
@@ -308,7 +352,7 @@ class _ViewPageState extends State<ViewPage> {
                 TextSpan(
                   text: widget.machine.name,
                   children: [
-                    if (_stats case final stats? when wide)
+                    if (_stats case final stats? when wide && !_terminal)
                       TextSpan(
                         text: '    ${_numbers(stats)}',
                         style: const TextStyle(color: Hawk.fg2),
@@ -322,13 +366,66 @@ class _ViewPageState extends State<ViewPage> {
             ),
           ),
         ),
-        if (_canControl && !_elevated)
+        if (_canControl && !_elevated && !_terminal)
           button('Take control', 'Confirm it\'s you, then use its mouse and keyboard', _unlock),
-        if (controlling) ...[
+        if (driving) ...[
           button('Esc', 'Escape', () => _press('Escape')),
           button('', 'Windows key', () => _press('MetaLeft'), icon: Icons.window),
           button('', 'Keyboard', _toggleKeyboard, icon: Icons.keyboard),
         ],
+        if (widget.machine.canView && widget.machine.canShell)
+          _terminal
+              ? button('', 'Screen', _switch, icon: Icons.desktop_windows_outlined)
+              : button('', 'Terminal', _switch, icon: Icons.terminal),
+      ],
+    );
+  }
+
+  Widget _shell() {
+    final notice = _notice;
+    final blocked = switch (null) {
+      _ when !_watching => null,
+      _ when !_canShell => 'This machine doesn\'t allow shells. Its owner can turn them on in its config.',
+      _ when !_elevated => 'Opening a shell needs a fresh code from your authenticator.',
+      _ => null,
+    };
+    if (blocked != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 14,
+            children: [
+              Text(
+                blocked,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Hawk.fg2),
+              ),
+              if (_canShell) HawkButton('Confirm', look: Look.accent, onPressed: _unlock),
+            ],
+          ),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (notice != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: const BoxDecoration(
+              color: Hawk.rail,
+              border: Border(bottom: Hawk.hairline),
+            ),
+            child: Text(notice),
+          ),
+        Expanded(
+          child: ColoredBox(
+            color: const Color(0xFF050606),
+            child: TerminalPane(shells: _shells, machine: widget.machine.id),
+          ),
+        ),
       ],
     );
   }
@@ -441,7 +538,7 @@ class _CodeDialogState extends State<_CodeDialog> {
     ),
     actions: [
       HawkButton('Cancel', look: Look.ghost, onPressed: () => Navigator.pop(context)),
-      HawkButton('Take control', look: Look.primary, onPressed: _submit),
+      HawkButton('Confirm', look: Look.primary, onPressed: _submit),
     ],
   );
 }

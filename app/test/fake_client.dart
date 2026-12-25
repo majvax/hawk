@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:hawk/src/rust/api.dart';
 
@@ -24,7 +25,15 @@ class FakeClient implements Client {
   Stream<AppEvent> run() => events.stream;
 
   @override
-  void watch({required String machine}) => calls.add('watch $machine');
+  void watch({required String machine, required bool screen}) =>
+      calls.add('watch $machine${screen ? '' : ' without its screen'}');
+
+  /// The messages to the machine's shells, taken out as they're read.
+  final shell = <(int, Map<String, Object?>, String)>[];
+
+  @override
+  void sendShell({required int op, required String header, required List<int> data}) =>
+      shell.add((op, jsonDecode(header) as Map<String, Object?>, utf8.decode(data)));
 
   @override
   void stop() => calls.add('stop');
@@ -58,6 +67,7 @@ Machine machine(
   restarting: false,
   canView: hasScreen && role != 'dev',
   hasScreen: hasScreen,
+  canShell: role == 'owner' || role == 'dev',
   version: '1.0.0',
   lastSeen: online ? null : 1766600000,
   singleView: false,

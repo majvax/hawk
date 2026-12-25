@@ -114,7 +114,17 @@ pub struct Machine {
 impl Machine {
     /// Whether there's a screen to watch.
     pub fn has_screen(&self) -> bool {
-        self.features.as_ref().is_none_or(|features| features.iter().any(|feature| feature == "screen"))
+        self.has("screen")
+    }
+
+    /// Whether it can have shells. Its config may still say no, which its
+    /// [`Answer`] tells.
+    pub fn has_shell(&self) -> bool {
+        self.has("shell")
+    }
+
+    fn has(&self, wanted: &str) -> bool {
+        self.features.as_ref().is_none_or(|features| features.iter().any(|feature| feature == wanted))
     }
 }
 

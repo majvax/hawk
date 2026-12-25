@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1577595093;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1408646303;
 
 // Section: executor
 
@@ -557,6 +557,62 @@ fn wire__crate__api__Client_run_impl(
         },
     )
 }
+fn wire__crate__api__Client_send_shell_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Client_send_shell",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>,
+            >>::sse_decode(&mut deserializer);
+            let api_op = <u8>::sse_decode(&mut deserializer);
+            let api_header = <String>::sse_decode(&mut deserializer);
+            let api_data = <Vec<u8>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                (move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::Client::send_shell(
+                        &*api_that_guard,
+                        api_op,
+                        api_header,
+                        api_data,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })(),
+            )
+        },
+    )
+}
 fn wire__crate__api__Client_step_up_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -786,6 +842,7 @@ fn wire__crate__api__Client_watch_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>,
             >>::sse_decode(&mut deserializer);
             let api_machine = <String>::sse_decode(&mut deserializer);
+            let api_screen = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let mut api_that_guard = None;
@@ -803,7 +860,7 @@ fn wire__crate__api__Client_watch_impl(
                 }
                 let api_that_guard = api_that_guard.unwrap();
                 let output_ok = Ok::<_, ()>({
-                    crate::api::Client::watch(&*api_that_guard, api_machine);
+                    crate::api::Client::watch(&*api_that_guard, api_machine, api_screen);
                 })?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -940,8 +997,10 @@ impl SseDecode for crate::api::AppEvent {
             }
             1 => {
                 let mut var_canControl = <bool>::sse_decode(deserializer);
+                let mut var_canShell = <bool>::sse_decode(deserializer);
                 return crate::api::AppEvent::Watching {
                     can_control: var_canControl,
+                    can_shell: var_canShell,
                 };
             }
             2 => {
@@ -963,24 +1022,34 @@ impl SseDecode for crate::api::AppEvent {
                 return crate::api::AppEvent::Stats { stats: var_stats };
             }
             5 => {
+                let mut var_op = <u8>::sse_decode(deserializer);
+                let mut var_header = <String>::sse_decode(deserializer);
+                let mut var_data = <Vec<u8>>::sse_decode(deserializer);
+                return crate::api::AppEvent::Shell {
+                    op: var_op,
+                    header: var_header,
+                    data: var_data,
+                };
+            }
+            6 => {
                 let mut var_reason = <String>::sse_decode(deserializer);
                 return crate::api::AppEvent::VideoFailed { reason: var_reason };
             }
-            6 => {
+            7 => {
                 return crate::api::AppEvent::Offline;
             }
-            7 => {
+            8 => {
                 let mut var_reason = <String>::sse_decode(deserializer);
                 return crate::api::AppEvent::Refused { reason: var_reason };
             }
-            8 => {
+            9 => {
                 return crate::api::AppEvent::Connected;
             }
-            9 => {
+            10 => {
                 let mut var_reason = <String>::sse_decode(deserializer);
                 return crate::api::AppEvent::Reconnecting { reason: var_reason };
             }
-            10 => {
+            11 => {
                 let mut var_reason = <String>::sse_decode(deserializer);
                 return crate::api::AppEvent::SignedOut { reason: var_reason };
             }
@@ -1067,6 +1136,7 @@ impl SseDecode for crate::api::Machine {
         let mut var_restarting = <bool>::sse_decode(deserializer);
         let mut var_canView = <bool>::sse_decode(deserializer);
         let mut var_hasScreen = <bool>::sse_decode(deserializer);
+        let mut var_canShell = <bool>::sse_decode(deserializer);
         let mut var_version = <Option<String>>::sse_decode(deserializer);
         let mut var_lastSeen = <Option<i64>>::sse_decode(deserializer);
         let mut var_accessEnds = <Option<i64>>::sse_decode(deserializer);
@@ -1082,6 +1152,7 @@ impl SseDecode for crate::api::Machine {
             restarting: var_restarting,
             can_view: var_canView,
             has_screen: var_hasScreen,
+            can_shell: var_canShell,
             version: var_version,
             last_seen: var_lastSeen,
             access_ends: var_accessEnds,
@@ -1205,9 +1276,9 @@ fn pde_ffi_dispatcher_primary_impl(
         4 => wire__crate__api__Client_log_in_impl(port, ptr, rust_vec_len, data_len),
         5 => wire__crate__api__Client_log_out_impl(port, ptr, rust_vec_len, data_len),
         10 => wire__crate__api__Client_run_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__Client_step_up_impl(port, ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__stats_default_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__Client_step_up_impl(port, ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__stats_default_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1226,10 +1297,11 @@ fn pde_ffi_dispatcher_sync_impl(
         7 => wire__crate__api__Client_press_button_impl(ptr, rust_vec_len, data_len),
         8 => wire__crate__api__Client_press_key_impl(ptr, rust_vec_len, data_len),
         9 => wire__crate__api__Client_retry_now_impl(ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__Client_stop_impl(ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__Client_turn_wheel_impl(ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__Client_type_text_impl(ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__Client_watch_impl(ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__Client_send_shell_impl(ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__Client_stop_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__Client_turn_wheel_impl(ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__Client_type_text_impl(ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__Client_watch_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1258,9 +1330,15 @@ impl flutter_rust_bridge::IntoDart for crate::api::AppEvent {
             crate::api::AppEvent::Machines { machines } => {
                 [0.into_dart(), machines.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::AppEvent::Watching { can_control } => {
-                [1.into_dart(), can_control.into_into_dart().into_dart()].into_dart()
-            }
+            crate::api::AppEvent::Watching {
+                can_control,
+                can_shell,
+            } => [
+                1.into_dart(),
+                can_control.into_into_dart().into_dart(),
+                can_shell.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             crate::api::AppEvent::Elevated { elevated } => {
                 [2.into_dart(), elevated.into_into_dart().into_dart()].into_dart()
             }
@@ -1273,19 +1351,26 @@ impl flutter_rust_bridge::IntoDart for crate::api::AppEvent {
             crate::api::AppEvent::Stats { stats } => {
                 [4.into_dart(), stats.into_into_dart().into_dart()].into_dart()
             }
+            crate::api::AppEvent::Shell { op, header, data } => [
+                5.into_dart(),
+                op.into_into_dart().into_dart(),
+                header.into_into_dart().into_dart(),
+                data.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             crate::api::AppEvent::VideoFailed { reason } => {
-                [5.into_dart(), reason.into_into_dart().into_dart()].into_dart()
+                [6.into_dart(), reason.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::AppEvent::Offline => [6.into_dart()].into_dart(),
+            crate::api::AppEvent::Offline => [7.into_dart()].into_dart(),
             crate::api::AppEvent::Refused { reason } => {
-                [7.into_dart(), reason.into_into_dart().into_dart()].into_dart()
+                [8.into_dart(), reason.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::AppEvent::Connected => [8.into_dart()].into_dart(),
+            crate::api::AppEvent::Connected => [9.into_dart()].into_dart(),
             crate::api::AppEvent::Reconnecting { reason } => {
-                [9.into_dart(), reason.into_into_dart().into_dart()].into_dart()
+                [10.into_dart(), reason.into_into_dart().into_dart()].into_dart()
             }
             crate::api::AppEvent::SignedOut { reason } => {
-                [10.into_dart(), reason.into_into_dart().into_dart()].into_dart()
+                [11.into_dart(), reason.into_into_dart().into_dart()].into_dart()
             }
             _ => {
                 unimplemented!("");
@@ -1312,6 +1397,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Machine {
             self.restarting.into_into_dart().into_dart(),
             self.can_view.into_into_dart().into_dart(),
             self.has_screen.into_into_dart().into_dart(),
+            self.can_shell.into_into_dart().into_dart(),
             self.version.into_into_dart().into_dart(),
             self.last_seen.into_into_dart().into_dart(),
             self.access_ends.into_into_dart().into_dart(),
@@ -1409,9 +1495,13 @@ impl SseEncode for crate::api::AppEvent {
                 <i32>::sse_encode(0, serializer);
                 <Vec<crate::api::Machine>>::sse_encode(machines, serializer);
             }
-            crate::api::AppEvent::Watching { can_control } => {
+            crate::api::AppEvent::Watching {
+                can_control,
+                can_shell,
+            } => {
                 <i32>::sse_encode(1, serializer);
                 <bool>::sse_encode(can_control, serializer);
+                <bool>::sse_encode(can_shell, serializer);
             }
             crate::api::AppEvent::Elevated { elevated } => {
                 <i32>::sse_encode(2, serializer);
@@ -1426,26 +1516,32 @@ impl SseEncode for crate::api::AppEvent {
                 <i32>::sse_encode(4, serializer);
                 <crate::api::Stats>::sse_encode(stats, serializer);
             }
-            crate::api::AppEvent::VideoFailed { reason } => {
+            crate::api::AppEvent::Shell { op, header, data } => {
                 <i32>::sse_encode(5, serializer);
+                <u8>::sse_encode(op, serializer);
+                <String>::sse_encode(header, serializer);
+                <Vec<u8>>::sse_encode(data, serializer);
+            }
+            crate::api::AppEvent::VideoFailed { reason } => {
+                <i32>::sse_encode(6, serializer);
                 <String>::sse_encode(reason, serializer);
             }
             crate::api::AppEvent::Offline => {
-                <i32>::sse_encode(6, serializer);
+                <i32>::sse_encode(7, serializer);
             }
             crate::api::AppEvent::Refused { reason } => {
-                <i32>::sse_encode(7, serializer);
+                <i32>::sse_encode(8, serializer);
                 <String>::sse_encode(reason, serializer);
             }
             crate::api::AppEvent::Connected => {
-                <i32>::sse_encode(8, serializer);
+                <i32>::sse_encode(9, serializer);
             }
             crate::api::AppEvent::Reconnecting { reason } => {
-                <i32>::sse_encode(9, serializer);
+                <i32>::sse_encode(10, serializer);
                 <String>::sse_encode(reason, serializer);
             }
             crate::api::AppEvent::SignedOut { reason } => {
-                <i32>::sse_encode(10, serializer);
+                <i32>::sse_encode(11, serializer);
                 <String>::sse_encode(reason, serializer);
             }
             _ => {
@@ -1525,6 +1621,7 @@ impl SseEncode for crate::api::Machine {
         <bool>::sse_encode(self.restarting, serializer);
         <bool>::sse_encode(self.can_view, serializer);
         <bool>::sse_encode(self.has_screen, serializer);
+        <bool>::sse_encode(self.can_shell, serializer);
         <Option<String>>::sse_encode(self.version, serializer);
         <Option<i64>>::sse_encode(self.last_seen, serializer);
         <Option<i64>>::sse_encode(self.access_ends, serializer);

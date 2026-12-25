@@ -8,6 +8,7 @@ use hawk_client::account::Identity;
 use hawk_client::api::{Api, LogIn, PendingLogIn, RelayAddress};
 use hawk_client::client::{Client as Connection, Settings};
 use hawk_client::protocol::{self, Command, InputEvent};
+use hawk_client::session::Request;
 use hawk_client::tls::Pin;
 
 use crate::frb_generated::StreamSink;
@@ -27,6 +28,8 @@ pub struct Machine {
     /// doesn't).
     pub can_view: bool,
     pub has_screen: bool,
+    /// Whether it can have shells, and this account's role opens them.
+    pub can_shell: bool,
     pub version: Option<String>,
     /// Unix seconds.
     pub last_seen: Option<i64>,
@@ -41,13 +44,16 @@ pub struct Machine {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppEvent {
     Machines { machines: Vec<Machine> },
-    /// The machine let us in.
-    Watching { can_control: bool },
+    /// The machine let us in. `can_shell` is off too if its config says so.
+    Watching { can_control: bool, can_shell: bool },
     /// Whether input gets through; if not, ask for a code and step up.
     Elevated { elevated: bool },
     /// The picture's size, once it's known or when it changes.
     VideoSize { width: u32, height: u32 },
     Stats { stats: Stats },
+    /// From the machine's shells: an op, a JSON header and bytes, as in
+    /// machine/service/shell.hpp.
+    Shell { op: u8, header: String, data: Vec<u8> },
     /// This device can't show the video, and why.
     VideoFailed { reason: String },
     /// The PC being viewed went offline. Its view starts again by itself.
@@ -164,9 +170,10 @@ impl Client {
         }
     }
 
+    /// Without `screen`, only for the shells: its pictures aren't decoded.
     #[frb(sync)]
-    pub fn watch(&self, machine: String) {
-        *lock(&self.screen) = Screen { wanted: true, video: None };
+    pub fn watch(&self, machine: String, screen: bool) {
+        *lock(&self.screen) = Screen { wanted: screen, video: None };
         if let Some(connection) = lock(&self.connection).as_ref() {
             connection.watch(&machine);
         }
@@ -222,6 +229,14 @@ impl Client {
         for event in InputEvent::text(&text) {
             self.input(event);
         }
+    }
+
+    /// To the machine's shells, as [`AppEvent::Shell`] is from them.
+    #[frb(sync)]
+    pub fn send_shell(&self, op: u8, header: String, data: Vec<u8>) -> Result<()> {
+        let header: serde_json::Value = serde_json::from_str(&header)?;
+        view::act(&self.connection, move |view| view.message(Request::Shell, op, &header, &data));
+        Ok(())
     }
 
     /// Proves the second factor again, then asks for input to get through.
