@@ -53,7 +53,15 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
             owner: machine.owner_email.clone(),
             role: format!("{:?}", machine.role).to_lowercase(),
             online: machine.online,
-            can_view: machine.role.can_view(),
+            can_view: machine.role.can_view() && machine.has_screen(),
+            hostname: machine.hostname.clone(),
+            restarting: machine.restarting,
+            has_screen: machine.has_screen(),
+            version: machine.version.clone(),
+            last_seen: machine.last_seen_at,
+            access_ends: machine.access_expires_at,
+            single_view: machine.single_view,
+            watching: machine.viewers.clone(),
         })
         .collect();
     machines.sort_by_key(|machine| (!machine.online, machine.name.to_lowercase()));

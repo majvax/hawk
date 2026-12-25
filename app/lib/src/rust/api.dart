@@ -101,30 +101,65 @@ sealed class AppEvent with _$AppEvent {
 class Machine {
   final String id;
   final String name;
+  final String hostname;
   final String owner;
   final String role;
   final bool online;
 
-  /// Whether this account's role watches the screen (dev doesn't).
+  /// On its way back from a restart it announced.
+  final bool restarting;
+
+  /// Whether there's a screen, and this account's role watches it (dev
+  /// doesn't).
   final bool canView;
+  final bool hasScreen;
+  final String? version;
+
+  /// Unix seconds.
+  final PlatformInt64? lastSeen;
+
+  /// Unix seconds, when a temporary share ends.
+  final PlatformInt64? accessEnds;
+
+  /// The share is used up by one viewing.
+  final bool singleView;
+
+  /// Who is watching; only the owner is told.
+  final List<String>? watching;
 
   const Machine({
     required this.id,
     required this.name,
+    required this.hostname,
     required this.owner,
     required this.role,
     required this.online,
+    required this.restarting,
     required this.canView,
+    required this.hasScreen,
+    this.version,
+    this.lastSeen,
+    this.accessEnds,
+    required this.singleView,
+    this.watching,
   });
 
   @override
   int get hashCode =>
       id.hashCode ^
       name.hashCode ^
+      hostname.hashCode ^
       owner.hashCode ^
       role.hashCode ^
       online.hashCode ^
-      canView.hashCode;
+      restarting.hashCode ^
+      canView.hashCode ^
+      hasScreen.hashCode ^
+      version.hashCode ^
+      lastSeen.hashCode ^
+      accessEnds.hashCode ^
+      singleView.hashCode ^
+      watching.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -133,10 +168,18 @@ class Machine {
           runtimeType == other.runtimeType &&
           id == other.id &&
           name == other.name &&
+          hostname == other.hostname &&
           owner == other.owner &&
           role == other.role &&
           online == other.online &&
-          canView == other.canView;
+          restarting == other.restarting &&
+          canView == other.canView &&
+          hasScreen == other.hasScreen &&
+          version == other.version &&
+          lastSeen == other.lastSeen &&
+          accessEnds == other.accessEnds &&
+          singleView == other.singleView &&
+          watching == other.watching;
 }
 
 enum MouseButton { left, right, middle }
