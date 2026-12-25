@@ -9,6 +9,10 @@ Each release's section becomes its release notes (see
   asked for ("Requested protection policy is inconsistent…"), whatever the
   security key or device. Update the relay; the dashboard and passkeys made
   before are unchanged.
+- **The mouse wheel turns by whole notches.** With the page zoomed in, or on
+  a scaled display in the native app, one notch reached the PC as less than
+  one, which some Windows programs ignore; on Linux it was more than one. It
+  also turns what's under the pointer, even right after moving there.
 - **Real client addresses behind a reverse proxy.** Set
   `HAWK_TRUSTED_PROXIES` to your proxy's address and the relay reads the
   client's from `X-Forwarded-For`, for the limit on failed sign-ins, the
