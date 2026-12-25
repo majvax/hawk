@@ -19,6 +19,8 @@ the screen.
 
 The screen starts streaming as soon as you open it.
 
+![A machine open on its Screen tab: its state, the tabs, and the live picture with its toolbar](images/live-view.png)
+
 To use the mouse and keyboard, **click the screen**. Click outside it,
 or press **Release**, to take them back. If the button says **Confirm to
 control**, enter a code from your authenticator first (see
