@@ -36,6 +36,14 @@
   min-width: 0;
 }
 
+/* Not in capitals like the button: the name is what's being agreed to, and
+   lookalike letters have to stay apart. */
+.setup-relay {
+  text-transform: none;
+  letter-spacing: 0;
+  overflow-wrap: anywhere;
+}
+
 .setup-actions {
   display: flex;
   justify-content: flex-end;

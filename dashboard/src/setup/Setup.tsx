@@ -31,6 +31,7 @@ interface Status {
   status_text: string | null;
   app: string | null;
   feed_configured: boolean;
+  setup_files: { usable: SetupFile[]; expired: boolean };
 }
 
 interface Check {
@@ -38,6 +39,14 @@ interface Check {
   ok: boolean;
   warning: boolean;
   detail: string;
+}
+
+// What the dashboard saved under Add machine (installer/src/setup_file.rs).
+interface SetupFile {
+  relay: string;
+  pin: string | null;
+  code: string;
+  expires_at: number;
 }
 
 type LineKind = "step" | "detail" | "ok" | "warn";
@@ -51,7 +60,7 @@ type Policy = "notify" | "auto" | "off";
 
 type Screen =
   | { kind: "home" }
-  | { kind: "machine" }
+  | { kind: "machine"; from: SetupFile | null }
   | { kind: "working"; title: string }
   | { kind: "done"; title: string; ok: boolean; message: string };
 
@@ -120,6 +129,7 @@ export function Setup(): JSX.Element {
     body = (
       <MachineForm
         status={status}
+        from={screen.from}
         onCancel={() => setScreen({ kind: "home" })}
         onInstall={(form) =>
           void work(
@@ -154,7 +164,7 @@ export function Setup(): JSX.Element {
       </Panel>
     );
   } else {
-    body = <Home status={status} onSetUp={() => setScreen({ kind: "machine" })} work={work} />;
+    body = <Home status={status} onSetUp={(from) => setScreen({ kind: "machine", from })} work={work} />;
   }
 
   return (
@@ -187,10 +197,10 @@ function Home({
   work,
 }: {
   status: Status;
-  onSetUp: () => void;
+  onSetUp: (from: SetupFile | null) => void;
   work: (title: string, command: Promise<unknown>, success: string) => Promise<void>;
 }): JSX.Element {
-  const { machine } = status;
+  const { machine, setup_files: files } = status;
   const [available, setAvailable] = useState<string | null | undefined>(undefined);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
@@ -249,7 +259,7 @@ function Home({
             </button>
           )}
           {checkError !== null && <Alert>{checkError}</Alert>}
-          <button type="button" className="btn btn-block" onClick={onSetUp}>
+          <button type="button" className="btn btn-block" onClick={() => onSetUp(null)}>
             Change relay, features or enroll again
           </button>
           <div className="setup-remove">
@@ -276,12 +286,43 @@ function Home({
         </>
       ) : (
         <>
-          <p className="prose">
-            Make this PC reachable from your relay. You'll need its address, its key pin and an enrollment code, all
-            shown in your dashboard under <span className="mono">Machines → Add machine</span>.
-          </p>
-          <button type="button" className="btn btn-primary btn-block" onClick={onSetUp}>
-            Set up this PC
+          {files.usable.length === 0 ? (
+            <>
+              <p className="prose">
+                Make this PC reachable from your relay. In your dashboard, under{" "}
+                <span className="mono">Machines → Add machine</span>, save the setup file next to this program and open
+                it again, or copy the values shown there.
+              </p>
+              {files.expired && (
+                <Alert>The setup file next to this program has expired. Make a new one in your dashboard.</Alert>
+              )}
+            </>
+          ) : (
+            <>
+              <p className="prose">
+                {files.usable.length === 1
+                  ? "There's a setup file from a dashboard next to this program. Use it only if you know its relay: "
+                  : "There are setup files for several relays next to this program. Use one only if you know its relay: "}
+                <strong>whoever made the file will be able to see and control this PC.</strong>
+              </p>
+              {files.usable.map((file) => (
+                <button
+                  key={`${file.relay} ${file.pin ?? ""}`}
+                  type="button"
+                  className="btn btn-primary btn-block"
+                  onClick={() => onSetUp(file)}
+                >
+                  Set up with <span className="mono setup-relay">{file.relay}</span>
+                </button>
+              ))}
+            </>
+          )}
+          <button
+            type="button"
+            className={files.usable.length === 0 ? "btn btn-primary btn-block" : "btn btn-block"}
+            onClick={() => onSetUp(null)}
+          >
+            {files.usable.length === 0 ? "Set up this PC" : "Enter the values myself"}
           </button>
         </>
       )}
@@ -323,17 +364,19 @@ interface Form {
 
 function MachineForm({
   status,
+  from,
   onCancel,
   onInstall,
 }: {
   status: Status;
+  from: SetupFile | null;
   onCancel: () => void;
   onInstall: (form: Form) => void;
 }): JSX.Element {
   const [form, setForm] = useState<Form>({
-    relay: relayFromUrl(status.machine.relay),
-    pin: "",
-    code: "",
+    relay: from?.relay ?? relayFromUrl(status.machine.relay),
+    pin: from?.pin ?? "",
+    code: from?.code ?? "",
     policy: (status.machine.update_policy as Policy | null) ?? "notify",
     // What the config says now: off on a new machine.
     files: status.machine.files,
