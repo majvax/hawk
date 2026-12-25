@@ -23,7 +23,7 @@ import { fingerprint, fromBase64 } from "../security/crypto.js";
 import { type EnrollmentCheck, endorse, signGrant, signRevocation } from "../security/e2e.js";
 import type { Identity } from "../security/keys.js";
 import { type PinStatus, checkContact, trustContact } from "../security/keystore.js";
-import type { Machine } from "../protocol.js";
+import { type Machine, hasFeature } from "../protocol.js";
 import { Alert, ConfirmButton, Segmented, Tag, errorMessage } from "../ui.js";
 
 // dev: a shell (and files, where the machine allows them), no screen.
@@ -103,9 +103,11 @@ async function signShare(
 }
 
 export function SharingPanel({ machine, identity }: { machine: Machine; identity: Identity }): JSX.Element {
+  // A machine without a screen has nothing to view or control.
+  const roles = SHARE_ROLES.filter(([id]) => id === "dev" || hasFeature(machine, "screen"));
   const [shares, setShares] = useState<Share[] | null>(null);
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<Share["role"]>("view");
+  const [role, setRole] = useState<Share["role"]>(roles[0]?.[0] ?? "dev");
   const [duration, setDuration] = useState<Duration>("forever");
   const [until, setUntil] = useState("");
   const [startLater, setStartLater] = useState(false);
@@ -272,7 +274,7 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
                     <Segmented
                       small
                       label={`Access for ${share.email}`}
-                      options={SHARE_ROLES}
+                      options={roles}
                       value={share.role}
                       onChange={(next) => void reshare(share, { ...terms(share), role: next })}
                     />
@@ -325,7 +327,7 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
           </label>
           <div className="field" style={{ flex: "none", minWidth: 0 }}>
             <span className="label faint">Access</span>
-            <Segmented label="Access" options={SHARE_ROLES} value={role} onChange={setRole} />
+            <Segmented label="Access" options={roles} value={role} onChange={setRole} />
           </div>
           <label className="field" style={{ flex: "none", minWidth: 170 }}>
             <span className="label faint">For how long</span>
@@ -369,10 +371,12 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
             <input type="checkbox" checked={singleView} onChange={(e) => setSingleView(e.target.checked)} />
             One viewing only
           </label>
-          <label className="check" title="CPU, memory, disks, network, GPU and the process list">
-            <input type="checkbox" checked={analytics} onChange={(e) => setAnalytics(e.target.checked)} />
-            Analytics
-          </label>
+          {hasFeature(machine, "metrics") && (
+            <label className="check" title="CPU, memory, disks, network, GPU and the process list">
+              <input type="checkbox" checked={analytics} onChange={(e) => setAnalytics(e.target.checked)} />
+              Analytics
+            </label>
+          )}
           <button type="submit" className="btn btn-primary" style={{ marginLeft: 8 }}>
             Share
           </button>

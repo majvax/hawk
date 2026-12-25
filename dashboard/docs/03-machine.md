@@ -1,5 +1,7 @@
 # Adding a machine
 
+For a Linux computer, see [Linux computers](#linux-computers).
+
 Each Windows PC you want to reach runs `hawk-service`, a Windows service
 that starts at boot. When someone watches, it launches `hawk-capture`
 into the signed-in user's session, which captures the screen and replays
@@ -100,6 +102,52 @@ or closed the tab), nobody can watch it until you check its key yourself:
 
 If the dashboard says the key doesn't match the code you made, don't
 trust it: remove the machine and enroll it again with a new code.
+
+## Linux computers
+
+On Linux you get a **terminal**: no screen, mouse, files or analytics yet.
+It runs one program, `hawk-agent`, as your own user.
+
+![A Linux computer's terminal in the dashboard, with a few commands run](images/linux-terminal.png)
+
+1. Download `hawk-agent-<version>-linux-x64` (or `arm64`) from the releases
+   and put it where your programs are:
+
+   ```sh
+   install -Dm755 hawk-agent-*-linux-x64 ~/.local/bin/hawk-agent
+   ```
+
+2. In the dashboard, **Machines → Add machine**, and run the Linux command it
+   shows, as the user whose shells you want:
+
+   ```sh
+   hawk-agent enroll --relay relay.example.com --pin wqsPIpg8...xW0= --code 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J
+   ```
+
+3. Try it with `hawk-agent run`, or have it start by itself:
+
+   ```sh
+   mkdir -p ~/.config/systemd/user
+   hawk-agent unit > ~/.config/systemd/user/hawk-agent.service
+   systemctl --user enable --now hawk-agent
+   loginctl enable-linger    # also while you're not signed in
+   ```
+
+- **Shells are your user's**, with your login shell and its history. They go
+  on for 8 hours without anyone watching (`hawk-agent run --keep MINUTES`),
+  and end with the agent, so also when it restarts.
+- **Sharing** offers only *Shell only*: whoever you share it with is you, on
+  that computer.
+- **As root** it refuses to run, unless you add `--allow-root`: every shell
+  would be a root shell.
+- **Its key** is in `~/.local/state/hawk-agent`, which only your user can
+  read. It isn't kept in a TPM, so the dashboard shows *Software*.
+- **Verify it** with `hawk-agent fingerprint`, if the dashboard asks.
+- **It doesn't update itself** yet: replace the file, and restart it with
+  `systemctl --user restart hawk-agent`.
+- **Remove it** in the dashboard, then
+  `systemctl --user disable --now hawk-agent` and delete the program, the
+  service file and that folder.
 
 ## Where things are on the PC
 
