@@ -1,11 +1,23 @@
 # Installer
 
-*Status: built, except the stamped download and code signing.*
+*Status: built, except code signing.*
 
 `hawk-setup` (see [its README](../../installer/README.md)) is built: GUI and silent CLI,
 preflight, live enrollment, update, uninstall with the TPM key. Still to
-come: the dashboard handing out a copy already stamped with the relay URL,
-pin and code, and Authenticode signing. The original plan:
+come: Authenticode signing.
+
+Instead of a stamped copy of the installer, the dashboard saves a small
+file with the relay URL, pin and code, which hawk-setup finds beside itself
+(`installer/src/setup_file.rs`):
+
+* Stamping the exe would break its code signature.
+* The relay would have to do it, or put the values in the file's name, and
+  the relay must never see the code. The owner's browser makes the file.
+* Any web page can drop a file into Downloads, and whoever made the code
+  controls the PC. So a file that was found is only offered, by its relay's
+  name, never used on its own, and not offered on a PC that's already set up.
+
+The original plan:
 
 `install-service.ps1` with a pasted enrollment code is a developer's
 install. The replacement: a signed, single-file GUI installer the dashboard
