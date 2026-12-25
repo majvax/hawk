@@ -61,7 +61,7 @@ impl FakeMachine {
             .say(json!({
                 "type": "hello", "machine_id": hostname, "enroll_code_hash": to_base64(&sha256(code.as_bytes())),
                 "public_key": to_base64(&public), "key_storage": "software",
-                "binding": to_base64(&binding(code, "hawk-enroll-machine-v1\0", &public)), "protocol": 11,
+                "binding": to_base64(&binding(code, "hawk-enroll-machine-v1\0", &public)), "protocol": 11, "sleep": true, "hibernate": true,
             }))
             .await;
         let nonce = from_base64(machine.hear("challenge").await["nonce"].as_str().unwrap()).unwrap();
@@ -158,9 +158,14 @@ impl FakeMachine {
 impl Viewer {
     /// The input event in an `input` message.
     pub fn open_input(&self, message: &Value) -> Vec<u8> {
+        self.open(message, b"hawk-input-v1")
+    }
+
+    /// Any of this viewer's sealed requests, by what it was sealed as.
+    pub fn open(&self, message: &Value, kind: &[u8]) -> Vec<u8> {
         let sealed = from_base64(message["sealed"].as_str().unwrap()).unwrap();
         let (counter, sealed) = sealed.split_first_chunk::<8>().unwrap();
         let nonce = counter_nonce(u64::from_be_bytes(*counter));
-        AesKey::new(&self.keys[0]).decrypt(nonce, sealed, b"hawk-input-v1").unwrap()
+        AesKey::new(&self.keys[0]).decrypt(nonce, sealed, kind).unwrap()
     }
 }

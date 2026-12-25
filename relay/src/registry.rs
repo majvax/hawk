@@ -134,6 +134,8 @@ struct Device {
     update_available: Option<String>,
     /// The protocol the machine said it speaks in its hello.
     protocol: u32,
+    sleep: bool,
+    hibernate: bool,
     /// What the relay's clock measures frames' arrival from.
     epoch: Instant,
     stream: Stream,
@@ -200,6 +202,9 @@ pub struct DeviceInfo {
     pub version: Option<String>,
     /// The protocol it speaks; 0 for one older than the field.
     pub protocol: u32,
+    /// Whether it can be put to sleep, and hibernated.
+    pub sleep: bool,
+    pub hibernate: bool,
 }
 
 /// How long a machine that said it's restarting shows as such before it's
@@ -283,6 +288,8 @@ impl Inner {
                 .and_then(|device| device.update_available.clone()),
             restarting: self.restarting.get(&row.public_id).is_some_and(|until| *until > auth::now()),
             power: row.role.can_control() && device.is_some_and(|device| device.protocol >= POWER_PROTOCOL),
+            sleep: row.role.can_control() && device.is_some_and(|device| device.sleep),
+            hibernate: row.role.can_control() && device.is_some_and(|device| device.hibernate),
             audio_devices: device.is_some_and(|device| device.protocol >= AUDIO_DEVICES_PROTOCOL),
             ping: device.is_some_and(|device| device.protocol >= PING_PROTOCOL),
             config: row.role.can_control() && device.is_some_and(|device| device.protocol >= CONFIG_PROTOCOL),
@@ -437,6 +444,8 @@ impl Registry {
             version: info.version,
             update_available: None,
             protocol: info.protocol,
+            sleep: info.sleep,
+            hibernate: info.hibernate,
             epoch: Instant::now(),
             stream: Stream::default(),
         };
@@ -1383,7 +1392,7 @@ mod tests {
         let (handle, events_rx) = handle(user_id);
         let dashboard = registry.add_dashboard(handle, vec![row(role)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(dashboard, MACHINE, join()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::StartCapture { .. })));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerJoin { .. })));
@@ -1458,7 +1467,7 @@ mod tests {
         handle.step_up = StepUp { mfa: true, at: None };
         let dashboard = registry.add_dashboard(handle, vec![row(Role::Owner)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL, ..DeviceInfo::default() }, outbound);
         let mut kinds = || {
             let mut kinds = Vec::new();
             while let Ok(event) = recorded.try_recv() {
@@ -1487,7 +1496,7 @@ mod tests {
         handle.step_up = StepUp { mfa: true, at: None };
         let dashboard = registry.add_dashboard(handle, vec![row(Role::Owner)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(dashboard, MACHINE, join()));
         assert_eq!(next_elevation(&mut events), Some(false));
         while next(&mut device_rx).is_some() {}
@@ -1537,7 +1546,7 @@ mod tests {
         let (owner, _events) = handle(1);
         let dashboard = registry.add_dashboard(owner, vec![row(Role::Owner)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL, ..DeviceInfo::default() }, outbound);
         registry.elevate(dashboard, MACHINE);
         assert!(!registry.config_get(dashboard, MACHINE, "sealed".to_owned()));
         assert!(!registry.config_set(dashboard, MACHINE, "sealed".to_owned()));
@@ -1561,7 +1570,7 @@ mod tests {
         let (shared, _events) = handle(2);
         let dashboard = registry.add_dashboard(shared, vec![row(Role::Dev)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(dashboard, MACHINE, join()));
         registry.elevate(dashboard, MACHINE);
         while next(&mut device_rx).is_some() {}
@@ -1581,7 +1590,7 @@ mod tests {
         let (owner, _events) = handle(1);
         let dashboard = registry.add_dashboard(owner, vec![row(Role::Owner)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL - 1 }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL - 1, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(dashboard, MACHINE, join()));
         registry.elevate(dashboard, MACHINE);
         while next(&mut device_rx).is_some() {}
@@ -1600,12 +1609,12 @@ mod tests {
         let (owner, mut events) = handle(1);
         registry.add_dashboard(owner, vec![row(Role::Owner)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
-        let info = DeviceInfo { version: None, protocol: PING_PROTOCOL };
+        let info = DeviceInfo { version: None, protocol: PING_PROTOCOL, ..DeviceInfo::default() };
         let connection = registry.add_device(MACHINE, 1, info, outbound);
         assert!(last_view(&mut events).is_some_and(|view| !view.config));
         registry.remove_device(MACHINE, connection, auth::now());
         let (outbound, _device_rx) = mpsc::unbounded_channel();
-        let info = DeviceInfo { version: None, protocol: CONFIG_PROTOCOL };
+        let info = DeviceInfo { version: None, protocol: CONFIG_PROTOCOL, ..DeviceInfo::default() };
         registry.add_device(MACHINE, 1, info, outbound);
         assert!(last_view(&mut events).is_some_and(|view| view.config));
 
@@ -1613,7 +1622,7 @@ mod tests {
         let (shared, mut events) = handle(2);
         registry.add_dashboard(shared, vec![row(Role::View)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(last_view(&mut events).is_some_and(|view| !view.config));
     }
 
@@ -1654,7 +1663,7 @@ mod tests {
             let (user, mut events) = handle(1);
             registry.add_dashboard(user, vec![row(role)]);
             let (outbound, _device_rx) = mpsc::unbounded_channel();
-            registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol }, outbound);
+            registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol, ..DeviceInfo::default() }, outbound);
             assert_eq!(last_view(&mut events).map(|view| view.text), Some(offered), "{role:?} on {protocol}");
         }
     }
@@ -1668,7 +1677,7 @@ mod tests {
         owner.step_up = StepUp { mfa: true, at: None };
         let dashboard = registry.add_dashboard(owner, vec![row(Role::Owner)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(last_view(&mut events).is_some_and(|view| view.sas));
         assert!(!registry.sas(dashboard, MACHINE, "sealed".to_owned()), "not watching");
         assert!(registry.start_view(dashboard, MACHINE, join()));
@@ -1685,7 +1694,7 @@ mod tests {
         let (handle, mut events) = handle(2);
         let dashboard = registry.add_dashboard(handle, vec![row(Role::View)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(last_view(&mut events).is_some_and(|view| !view.sas));
         assert!(registry.start_view(dashboard, MACHINE, join()));
         while next(&mut device_rx).is_some() {}
@@ -1733,7 +1742,7 @@ mod tests {
         let (control, mut control_events) = handle(2);
         let control = registry.add_dashboard(control, vec![row(Role::Control)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(owner, MACHINE, join()));
         assert!(registry.start_view(control, MACHINE, join()));
         while next(&mut device_rx).is_some() {}
@@ -1754,7 +1763,7 @@ mod tests {
         let (dev, mut events) = handle(2);
         let dev = registry.add_dashboard(dev, vec![row(Role::Dev)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(last_view(&mut events).is_some_and(|view| !view.sas));
         registry.start_view(dev, MACHINE, join());
         while next(&mut device_rx).is_some() {}
@@ -1765,7 +1774,7 @@ mod tests {
         let (control, _events) = handle(2);
         let control = registry.add_dashboard(control, vec![row(Role::Control)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(control, MACHINE, join()));
         assert!(registry.sas(control, MACHINE, "sealed".to_owned()));
         registry.stop_view(control, MACHINE);
@@ -1785,7 +1794,7 @@ mod tests {
         owner.step_up = StepUp { mfa: true, at: None };
         let dashboard = registry.add_dashboard(owner, vec![row(Role::Owner)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: END_PROCESS_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: END_PROCESS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(last_view(&mut events).is_some_and(|view| view.end_process));
         assert!(!registry.end_process(dashboard, MACHINE, "sealed".to_owned()), "not watching");
         assert!(registry.start_view(dashboard, MACHINE, join()));
@@ -1813,7 +1822,7 @@ mod tests {
             let (user, mut events) = handle(if role == Role::Owner { 1 } else { 2 });
             let dashboard = registry.add_dashboard(user, vec![row(role)]);
             let (outbound, mut device_rx) = mpsc::unbounded_channel();
-            registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: END_PROCESS_PROTOCOL }, outbound);
+            registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: END_PROCESS_PROTOCOL, ..DeviceInfo::default() }, outbound);
             assert_eq!(last_view(&mut events).map(|view| view.end_process), Some(allowed), "{role:?}");
             assert!(registry.start_view(dashboard, MACHINE, join()));
             while next(&mut device_rx).is_some() {}
@@ -1830,7 +1839,7 @@ mod tests {
         control.step_up = StepUp { mfa: true, at: Some(auth::now() - STEP_UP_WINDOW - 1) };
         let dashboard = registry.add_dashboard(control, vec![row(Role::Control)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: END_PROCESS_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: END_PROCESS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(dashboard, MACHINE, join()));
         registry.elevate(dashboard, MACHINE);
         while next(&mut device_rx).is_some() {}
@@ -1911,7 +1920,7 @@ mod tests {
         let (handle, mut events) = handle(2);
         let dashboard = registry.add_dashboard(handle, vec![row(Role::View)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: POWER_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: POWER_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(last_view(&mut events).is_some_and(|view| !view.ping));
         assert!(registry.start_view(dashboard, MACHINE, join()));
         while next(&mut device_rx).is_some() {}
@@ -1926,12 +1935,12 @@ mod tests {
         let (handle, mut events) = handle(1);
         registry.add_dashboard(handle, vec![row(Role::View)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
-        let info = DeviceInfo { version: None, protocol: POWER_PROTOCOL };
+        let info = DeviceInfo { version: None, protocol: POWER_PROTOCOL, ..DeviceInfo::default() };
         let connection = registry.add_device(MACHINE, 1, info, outbound);
         assert!(last_view(&mut events).is_some_and(|view| !view.audio_devices));
         registry.remove_device(MACHINE, connection, auth::now());
         let (outbound, _device_rx) = mpsc::unbounded_channel();
-        let info = DeviceInfo { version: None, protocol: AUDIO_DEVICES_PROTOCOL };
+        let info = DeviceInfo { version: None, protocol: AUDIO_DEVICES_PROTOCOL, ..DeviceInfo::default() };
         registry.add_device(MACHINE, 1, info, outbound);
         assert!(last_view(&mut events).is_some_and(|view| view.audio_devices));
     }
@@ -1957,7 +1966,7 @@ mod tests {
         let (handle, mut events) = handle(1);
         registry.add_dashboard(handle, vec![row(Role::Owner)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
-        let info = DeviceInfo { version: None, protocol: POWER_PROTOCOL };
+        let info = DeviceInfo { version: None, protocol: POWER_PROTOCOL, ..DeviceInfo::default() };
         let connection = registry.add_device(MACHINE, 1, info.clone(), outbound);
         assert!(last_view(&mut events).is_some_and(|view| view.power && !view.restarting));
 
@@ -1973,6 +1982,24 @@ mod tests {
         let (outbound, _device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, info, outbound);
         assert!(last_view(&mut events).is_some_and(|view| view.online && !view.restarting));
+    }
+
+    /// Only what the machine says it can do, and only to who may ask for it.
+    #[test]
+    fn sleep_is_offered_where_it_works() {
+        let offered = |role, sleep, hibernate| {
+            let registry = Registry::default();
+            let (handle, mut events) = handle(1);
+            registry.add_dashboard(handle, vec![row(role)]);
+            let (outbound, _device_rx) = mpsc::unbounded_channel();
+            let info = DeviceInfo { version: None, protocol: POWER_PROTOCOL, sleep, hibernate };
+            registry.add_device(MACHINE, 1, info, outbound);
+            last_view(&mut events).map(|view| (view.sleep, view.hibernate))
+        };
+        assert_eq!(offered(Role::Owner, true, false), Some((true, false)));
+        assert_eq!(offered(Role::Control, false, true), Some((false, true)));
+        assert_eq!(offered(Role::View, true, true), Some((false, false)));
+        assert_eq!(offered(Role::Dev, true, true), Some((false, false)));
     }
 
     /// A shut down isn't a restart: the machine is just offline after it.
@@ -2132,7 +2159,7 @@ mod tests {
         owner.step_up = StepUp { mfa: true, at: None };
         let dashboard = registry.add_dashboard(owner, vec![row(Role::Control)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: IMAGE_CLIPBOARD_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: IMAGE_CLIPBOARD_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(!registry.clipboard_image_put(dashboard, MACHINE, "sealed".to_owned()), "not watching");
         assert!(registry.start_view(dashboard, MACHINE, join()));
         while next(&mut device_rx).is_some() {}
@@ -2177,7 +2204,7 @@ mod tests {
         let (other_handle, mut other_events) = self::handle(3);
         let other = registry.add_dashboard(other_handle, vec![row(Role::Control)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: IMAGE_CLIPBOARD_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: IMAGE_CLIPBOARD_PROTOCOL, ..DeviceInfo::default() }, outbound);
         let chunk = |sealed: &str| DashboardEvent::ClipboardImage { device_id: MACHINE.to_owned(), sealed: sealed.to_owned() };
         assert!(!registry.forward_bulk(MACHINE, dashboard, chunk("early")), "not watching");
         assert!(registry.start_view(dashboard, MACHINE, join()));
@@ -2236,7 +2263,7 @@ mod tests {
         };
         let dashboard = registry.add_dashboard(handle, vec![row(Role::Control)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: IMAGE_CLIPBOARD_PROTOCOL }, outbound);
+        registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: IMAGE_CLIPBOARD_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(dashboard, MACHINE, join()));
         while events_rx.try_recv().is_ok() {}
         let chunk =
@@ -2365,7 +2392,7 @@ mod tests {
         let dashboard = registry.add_dashboard(handle, vec![row(role)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         let connection =
-            registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: QUALITY_PROTOCOL }, outbound);
+            registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: QUALITY_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(dashboard, MACHINE, join()));
         while next(&mut device_rx).is_some() {}
         (registry, dashboard, connection, device_rx, events)
@@ -2449,7 +2476,7 @@ mod tests {
         let (viewer, mut events) = handle(2);
         let viewer = registry.add_dashboard(viewer, vec![row(Role::View)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        let info = DeviceInfo { version: None, protocol: DISPLAYS_PROTOCOL };
+        let info = DeviceInfo { version: None, protocol: DISPLAYS_PROTOCOL, ..DeviceInfo::default() };
         let connection = registry.add_device(MACHINE, 1, info, outbound);
         assert!(registry.start_view(viewer, MACHINE, join()));
         registry.set_displays(MACHINE, connection, shown("DISPLAY1"));

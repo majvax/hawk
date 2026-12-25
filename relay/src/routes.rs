@@ -201,6 +201,8 @@ async fn authenticate_device(
         binding,
         version,
         protocol,
+        sleep,
+        hibernate,
     }) = next_device_message(stream, HELLO_TIMEOUT).await
     else {
         return Err(Refusal::Malformed);
@@ -210,7 +212,7 @@ async fn authenticate_device(
     }
     let hostname: String = hostname.chars().take(255).collect();
     let version = version.map(|version| version.chars().take(32).collect::<String>());
-    let info = DeviceInfo { version, protocol: protocol.unwrap_or(0) };
+    let info = DeviceInfo { version, protocol: protocol.unwrap_or(0), sleep, hibernate };
     let claim =
         resolve_claim(state, HelloClaim { machine, enroll_code_hash, public_key, key_storage, binding }).await?;
 
@@ -1026,7 +1028,7 @@ mod tests {
             };
             let dashboard = registry.add_dashboard(handle, vec![row]);
             let (outbound, _device_rx) = mpsc::unbounded_channel();
-            registry.add_device("m1", 1, DeviceInfo { version: None, protocol: IMAGE_CLIPBOARD_PROTOCOL }, outbound);
+            registry.add_device("m1", 1, DeviceInfo { version: None, protocol: IMAGE_CLIPBOARD_PROTOCOL, ..DeviceInfo::default() }, outbound);
             assert!(registry.start_view(
                 dashboard,
                 "m1",

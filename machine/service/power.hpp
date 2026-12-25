@@ -18,6 +18,8 @@ enum class PowerAction : std::uint8_t {
     sign_out = 2,
     restart = 3,
     shut_down = 4,
+    sleep = 5,
+    hibernate = 6,
 };
 
 [[nodiscard]] std::optional<PowerAction> to_power_action(std::uint8_t value) noexcept;
@@ -28,9 +30,20 @@ enum class PowerAction : std::uint8_t {
     return action == PowerAction::restart || action == PowerAction::shut_down;
 }
 
+// Which of the two this PC can do. No sleep on one with Modern Standby, which
+// turns itself down and has no such state to be put in; no hibernation where
+// it's turned off or the firmware lacks it.
+struct SleepStates {
+    bool sleep = false;
+    bool hibernate = false;
+};
+[[nodiscard]] SleepStates sleep_states() noexcept;
+
 // Carries the action out. Restart and shut down close every app, saved or
 // not, and return as soon as Windows has started on it. Lock and sign out
-// act on whoever is signed in to the console, and fail when nobody is.
+// act on whoever is signed in to the console, and fail when nobody is. Sleep
+// and hibernate keep every app as it is, and only return once the PC is awake
+// again.
 [[nodiscard]] std::expected<void, std::string> perform(PowerAction action);
 
 }  // namespace hawk::service

@@ -85,6 +85,10 @@ pub struct Machine {
     #[serde(default)]
     pub power: bool,
     #[serde(default)]
+    pub sleep: bool,
+    #[serde(default)]
+    pub hibernate: bool,
+    #[serde(default)]
     pub audio_devices: bool,
     #[serde(default)]
     pub ping: bool,
@@ -315,6 +319,9 @@ pub enum PowerAction {
     SignOut = 2,
     Restart = 3,
     ShutDown = 4,
+    /// For a machine that says it can ([`Machine::sleep`]).
+    Sleep = 5,
+    Hibernate = 6,
 }
 
 #[cfg(test)]
