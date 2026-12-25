@@ -46,7 +46,7 @@ Releases aren't signed with a Windows code-signing certificate, so SmartScreen w
 | [desktop-app/](desktop-app/README.md) | The dashboard in a native window | Rust, Tauri |
 | [agent/](agent/README.md) | `hawk-agent`, what runs on a Linux machine: a terminal, no screen yet | Rust |
 | [client-core/](client-core/README.md) | The client side without a UI, for the native apps | Rust |
-| [app/](app/README.md) | The native app, a prototype for now: Android and Windows | Dart (Flutter), Rust |
+| [app/](app/README.md) | The native app, not released yet: Android, Windows and Linux | Dart (Flutter), Rust |
 | [installer/](installer/README.md) | `hawk-setup`, both command line and window | Rust, Tauri |
 | [updater/](updater/README.md) | The signed-update library | Rust |
 | [scripts/](scripts/README.md) | Versioning, release tooling, running a build as the service | Python, PowerShell |
