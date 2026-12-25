@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -147,8 +148,11 @@ class _ViewPageState extends State<ViewPage> {
 
   void _onScroll(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
-    // About a notch per 100 pixels, as the web dashboard counts.
-    widget.client.turnWheel(x: event.scrollDelta.dx / 100, y: -event.scrollDelta.dy / 100);
+    // The machine needs whole notches: Windows programs may ignore less. On
+    // Windows, Flutter makes one 100 physical pixels (at the usual three
+    // lines), then divides by the display's scale; on Android it's 64 logical.
+    final notch = defaultTargetPlatform == TargetPlatform.windows ? 100 / View.of(context).devicePixelRatio : 64.0;
+    widget.client.turnWheel(x: event.scrollDelta.dx / notch, y: -event.scrollDelta.dy / notch);
   }
 
   // --- Keyboard --------------------------------------------------------------
