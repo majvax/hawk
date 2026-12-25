@@ -1,0 +1,11 @@
+[Unit]
+Description=Hawk agent: shells for this computer's owner
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart="@PROGRAM@" run
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

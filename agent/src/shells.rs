@@ -1,0 +1,543 @@
+//! The shells, the machine's side of dashboard/src/shell/shellSessions.ts.
+//! The messages, and what they mean, are in machine/service/shell.hpp.
+//!
+//! A shell belongs to an account, not a connection: it goes on without its
+//! viewer for a while, and the same account can come back to it.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::json;
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+use tokio::time::Instant;
+
+use crate::access::{Access, Admission};
+use crate::history::History;
+use crate::hub::Message;
+use crate::pty::{self, CHUNK, Program, Pty};
+
+mod op {
+    pub const OPEN: u8 = 1;
+    pub const INPUT: u8 = 2;
+    pub const RESIZE: u8 = 3;
+    pub const ACK: u8 = 4;
+    pub const CLOSE: u8 = 5;
+    pub const LIST: u8 = 6;
+    pub const ATTACH: u8 = 7;
+    pub const OPENED: u8 = 17;
+    pub const OUTPUT: u8 = 18;
+    pub const EXITED: u8 = 19;
+    pub const ERROR: u8 = 20;
+    pub const CHOICES: u8 = 21;
+    pub const ATTACHED: u8 = 22;
+    pub const DETACHED: u8 = 23;
+}
+
+/// Output sent and not yet acknowledged, after which a program waits.
+const WINDOW: u64 = 256 * 1024;
+/// Kept for a viewer coming back. Under the window, so it goes out at once.
+const HISTORY: usize = 192 * 1024;
+const MAX_PER_ACCOUNT: usize = 4;
+const MAX_SHELLS: usize = 8;
+const MAX_SIZE: (u16, u16) = (1000, 500);
+/// The user's login shell, as the dashboard asks for it.
+const LOGIN: &str = "default";
+/// The ones in /etc/shells worth offering; it also lists things that aren't
+/// for sitting in front of. Not `sh`, unless it's the login shell: where it's
+/// bash, it cuts the user's bash history down to its own limit of 500 lines.
+const KNOWN: [&str; 12] =
+    ["bash", "zsh", "fish", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh"];
+
+/// To a viewer.
+pub type Reply = (u64, Message);
+
+/// An account and the id its dashboard gave the shell.
+type Key = (String, String);
+
+#[derive(Debug)]
+pub struct Event {
+    key: Key,
+    /// Which shell, of all that ever had this key.
+    serial: u64,
+    what: pty::Event,
+}
+
+/// The user the agent runs as: every shell is theirs.
+#[derive(Debug, Clone)]
+pub struct User {
+    pub name: String,
+    pub home: PathBuf,
+    /// By the id the dashboard asks for.
+    shells: BTreeMap<String, PathBuf>,
+}
+
+struct Shell {
+    serial: u64,
+    name: String,
+    owner: Admission,
+    viewer: Option<u64>,
+    /// Goes on without a viewer.
+    keep: bool,
+    pty: Pty,
+    history: History,
+    sent: u64,
+    acked: u64,
+    ended: Option<i32>,
+    /// A viewer knows that it ended.
+    reported: bool,
+    left_at: Instant,
+}
+
+pub struct Shells {
+    user: User,
+    keep: Duration,
+    shells: HashMap<Key, Shell>,
+    serial: u64,
+    tasks: JoinSet<()>,
+    tell: mpsc::Sender<Event>,
+    events: mpsc::Receiver<Event>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Header {
+    id: String,
+    cols: i64,
+    rows: i64,
+    shell: Option<String>,
+    account: Option<String>,
+    keep: bool,
+    received: u64,
+}
+
+impl Header {
+    fn size(&self) -> (u16, u16) {
+        let fit = |value: i64, most: u16| u16::try_from(value.clamp(1, most.into())).unwrap_or(most);
+        (fit(self.cols, MAX_SIZE.0), fit(self.rows, MAX_SIZE.1))
+    }
+}
+
+fn message(op: u8, header: &serde_json::Value, data: &[u8]) -> Message {
+    Message { op, header: header.to_string().into_bytes(), data: data.to_vec() }
+}
+
+impl User {
+    /// From /etc/passwd; from the environment for an account that's
+    /// elsewhere (LDAP), where a login set the same things.
+    pub fn current() -> Result<Self, String> {
+        let id = rustix::process::geteuid().as_raw().to_string();
+        let accounts = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+        let entry = accounts.lines().map(|line| line.split(':').collect::<Vec<_>>()).find(|entry| entry.get(2) == Some(&id.as_str()));
+        let known = |at: usize, variable: &str| {
+            let entry = entry.as_ref().and_then(|entry| entry.get(at)).map(|value| (*value).to_owned());
+            entry.or_else(|| std::env::var(variable).ok()).filter(|value| !value.is_empty())
+        };
+        let name = known(0, "USER").ok_or("this user has no name")?;
+        let home = known(5, "HOME").map(PathBuf::from).filter(|home| home.is_dir()).unwrap_or_else(|| "/".into());
+        let login = known(6, "SHELL").unwrap_or_else(|| "/bin/sh".to_owned());
+        let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+        Ok(Self { name, home, shells: offered(Path::new(&login), &listed, Path::is_file) })
+    }
+}
+
+fn base_name(path: &Path) -> String {
+    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+fn offered(login: &Path, listed: &str, exists: impl Fn(&Path) -> bool) -> BTreeMap<String, PathBuf> {
+    let mut shells = BTreeMap::new();
+    let mut name = base_name(login);
+    // An account that isn't to be logged in to has one of these.
+    if matches!(name.as_str(), "nologin" | "false") || !exists(login) {
+        name.clear();
+    } else {
+        shells.insert(LOGIN.to_owned(), login.to_owned());
+    }
+    for path in listed.lines().map(str::trim).filter(|line| line.starts_with('/')).map(Path::new) {
+        let other = base_name(path);
+        if other != name && KNOWN.contains(&other.as_str()) && exists(path) {
+            shells.entry(other).or_insert_with(|| path.to_owned());
+        }
+    }
+    shells
+}
+
+impl Shells {
+    pub fn new(user: User, keep: Duration) -> Self {
+        let (tell, events) = mpsc::channel(32);
+        Self { user, keep, shells: HashMap::new(), serial: 0, tasks: JoinSet::new(), tell, events }
+    }
+
+    /// For [`Self::on_event`]. Dropping the future loses nothing.
+    pub async fn next_event(&mut self) -> Event {
+        self.events.recv().await.expect("this end keeps a sender")
+    }
+
+    pub fn on_event(&mut self, event: Event) -> Option<Reply> {
+        let shell = self.shells.get_mut(&event.key).filter(|shell| shell.serial == event.serial)?;
+        let id = &event.key.1;
+        match event.what {
+            pty::Event::Output(data) => {
+                shell.history.append(&data);
+                let viewer = shell.viewer?;
+                let offset = shell.sent;
+                shell.sent += data.len() as u64;
+                shell.set_flow();
+                Some((viewer, message(op::OUTPUT, &json!({ "id": id, "offset": offset }), &data)))
+            }
+            pty::Event::Exited(code) => {
+                shell.ended = Some(code);
+                shell.reported = shell.viewer.is_some();
+                shell.viewer.map(|viewer| (viewer, message(op::EXITED, &json!({ "id": id, "code": code }), &[])))
+            }
+        }
+    }
+
+    /// What a viewer asked, and what to answer.
+    pub fn handle(&mut self, viewer: u64, who: &Admission, asked: Message) -> Vec<Reply> {
+        let Ok(header) = serde_json::from_slice::<Header>(&asked.header) else { return Vec::new() };
+        let valid = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+        if !(1..=40).contains(&header.id.len()) || !header.id.bytes().all(valid) {
+            return Vec::new();
+        }
+        let id = header.id.clone();
+        let failed = |text: &str| {
+            tracing::info!("viewer {viewer}: {text}");
+            vec![(viewer, message(op::ERROR, &json!({ "id": id, "message": text }), &[]))]
+        };
+        match asked.op {
+            op::LIST => return vec![(viewer, message(op::CHOICES, &json!({ "id": id }), &self.choices(viewer, who)))],
+            op::OPEN => {
+                return match self.open(viewer, who, &header) {
+                    Ok(true) => vec![(viewer, message(op::OPENED, &json!({ "id": id }), &[]))],
+                    Ok(false) => Vec::new(),
+                    Err(error) => failed(&error),
+                };
+            }
+            _ => {}
+        }
+        let key = (who.key.clone(), header.id.clone());
+        let Some(shell) = self.shells.get_mut(&key) else {
+            return if asked.op == op::ATTACH { failed("that shell has ended") } else { Vec::new() };
+        };
+        match asked.op {
+            op::ATTACH => return shell.attach(viewer, who, &header.id),
+            // Another viewer of the same account may have it: closing it is
+            // still this one's to ask, and nothing else.
+            op::CLOSE => {
+                let shell = self.shells.remove(&key).expect("it was just there");
+                tracing::info!("viewer {viewer} closed a {}", shell.name);
+                let other = shell.viewer.filter(|other| *other != viewer);
+                return other.map(|other| (other, message(op::EXITED, &json!({ "id": id, "code": 1 }), &[]))).into_iter().collect();
+            }
+            _ if shell.viewer != Some(viewer) => {}
+            op::INPUT if asked.data.len() <= CHUNK => shell.pty.input(asked.data),
+            op::RESIZE => shell.pty.resize(header.size()),
+            op::ACK => {
+                shell.acked = header.received.clamp(shell.acked, shell.sent);
+                shell.set_flow();
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn choices(&self, viewer: u64, who: &Admission) -> Vec<u8> {
+        let running: Vec<_> = self
+            .shells
+            .iter()
+            .filter(|((owner, _), _)| *owner == who.key)
+            .map(|((_, id), shell)| {
+                json!({ "id": id, "name": shell.name, "account": "user", "bits": null,
+                        "attached": shell.viewer.is_some_and(|other| other != viewer) })
+            })
+            .collect();
+        let mut shells: Vec<_> = self.user.shells.iter().collect();
+        shells.sort_by_key(|(id, _)| *id != LOGIN); // it goes first
+        let shells: Vec<_> = shells
+            .into_iter()
+            .map(|(id, path)| json!({ "id": id, "name": base_name(path), "accounts": ["user"], "bits": [] }))
+            .collect();
+        let keep = self.keep.as_secs() / 60;
+        json!({ "user": self.user.name, "shells": shells, "running": running, "keep_minutes": keep })
+            .to_string()
+            .into_bytes()
+    }
+
+    /// False if it's open already.
+    fn open(&mut self, viewer: u64, who: &Admission, header: &Header) -> Result<bool, String> {
+        let key = (who.key.clone(), header.id.clone());
+        if self.shells.contains_key(&key) {
+            return Ok(false);
+        }
+        let mine = self.shells.keys().filter(|(owner, _)| *owner == who.key).count();
+        if mine >= MAX_PER_ACCOUNT || self.shells.len() >= MAX_SHELLS {
+            return Err("too many shells open; close one first".to_owned());
+        }
+        if header.account.as_deref().is_some_and(|account| account != "user") {
+            return Err(format!("this machine only opens shells as {}", self.user.name));
+        }
+        // One of ours by name, never a path or a command.
+        let wanted = header.shell.as_deref().unwrap_or(LOGIN);
+        let path = self.user.shells.get(wanted).ok_or("the machine doesn't have that shell")?;
+        let program = Program { path: path.clone(), home: self.user.home.clone() };
+        self.serial += 1;
+        let (serial, tell, told) = (self.serial, self.tell.clone(), key.clone());
+        let pty = Pty::start(&program, header.size(), &mut self.tasks, move |what| {
+            let (tell, event) = (tell.clone(), Event { key: told.clone(), serial, what });
+            async move {
+                let _ = tell.send(event).await;
+            }
+        })
+        .map_err(|error| format!("couldn't start {}: {error}", path.display()))?;
+        let name = base_name(path);
+        tracing::info!("viewer {viewer} opened a {name}");
+        let shell = Shell {
+            serial,
+            name,
+            owner: who.clone(),
+            viewer: Some(viewer),
+            keep: header.keep && !self.keep.is_zero() && who.single_view.is_none(),
+            pty,
+            history: History::new(HISTORY),
+            sent: 0,
+            acked: 0,
+            ended: None,
+            reported: false,
+            left_at: Instant::now(),
+        };
+        self.shells.insert(key, shell);
+        Ok(true)
+    }
+
+    /// This viewer is gone: its shells go on without it, or end.
+    pub fn drop_viewer(&mut self, viewer: u64) {
+        self.release(|shell| shell.viewer == Some(viewer));
+    }
+
+    /// The connection is gone, and its viewers with it.
+    pub fn drop_viewers(&mut self) {
+        self.release(|shell| shell.viewer.is_some());
+    }
+
+    fn release(&mut self, whose: impl Fn(&Shell) -> bool) {
+        self.shells.retain(|_, shell| {
+            if !whose(shell) {
+                return true;
+            }
+            shell.viewer = None;
+            shell.left_at = Instant::now();
+            shell.set_flow();
+            shell.keep
+        });
+    }
+
+    /// Ends the ones there's no reason left to have: it exited and its
+    /// viewer knows, nobody came back for it, or they no longer may.
+    pub fn reap(&mut self, access: &Access, now: i64) {
+        while self.tasks.try_join_next().is_some() {}
+        let keep = self.keep;
+        self.shells.retain(|_, shell| {
+            let told = shell.ended.is_some() && (shell.reported || !shell.keep);
+            let forgotten = shell.viewer.is_none() && shell.left_at.elapsed() > keep;
+            !told && !forgotten && access.ended(&shell.owner, now).is_none()
+        });
+    }
+
+    /// Ends them all, and waits until they have.
+    pub async fn close(mut self) {
+        self.shells.clear();
+        self.events.close();
+        let ended = async { while self.tasks.join_next().await.is_some() {} };
+        let _ = tokio::time::timeout(Duration::from_secs(4), ended).await;
+    }
+}
+
+impl Shell {
+    /// With no viewer the program runs on, into the history.
+    fn set_flow(&self) {
+        self.pty.flow(self.viewer.is_none() || self.sent - self.acked < WINDOW);
+    }
+
+    /// Gives it to this viewer, with what it missed.
+    fn attach(&mut self, viewer: u64, who: &Admission, id: &str) -> Vec<Reply> {
+        let mut replies = Vec::new();
+        if let Some(previous) = self.viewer.replace(viewer).filter(|previous| *previous != viewer) {
+            replies.push((previous, message(op::DETACHED, &json!({ "id": id }), &[])));
+        }
+        self.owner = who.clone(); // a renewed share's dates, too
+        let (missed, truncated) = self.history.replay();
+        (self.sent, self.acked) = (missed.len() as u64, 0);
+        self.set_flow();
+        tracing::info!("viewer {viewer} came back to a {}", self.name);
+        let (columns, rows) = self.pty.size();
+        let header = json!({ "id": id, "cols": columns, "rows": rows, "length": missed.len() });
+        replies.push((viewer, message(op::ATTACHED, &header, &[])));
+        for (n, chunk) in missed.chunks(CHUNK).enumerate() {
+            replies.push((viewer, message(op::OUTPUT, &json!({ "id": id, "offset": n * CHUNK }), chunk)));
+        }
+        if let Some(code) = self.ended {
+            self.reported = true;
+            replies.push((viewer, message(op::EXITED, &json!({ "id": id, "code": code }), &[])));
+        } else if truncated {
+            self.pty.redraw();
+        }
+        replies
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    fn who(key: &str) -> Admission {
+        Admission { key: key.into(), role: "owner", issued: 0, not_after: None, single_view: None }
+    }
+
+    fn shells(keep: u64) -> Shells {
+        let user = User {
+            name: "me".into(),
+            // Nothing can be written there, a shell's history included.
+            home: "/proc".into(),
+            shells: [(LOGIN.to_owned(), PathBuf::from("/bin/sh"))].into(),
+        };
+        Shells::new(user, Duration::from_secs(keep))
+    }
+
+    fn ask(shells: &mut Shells, viewer: u64, op: u8, header: Value, data: &[u8]) -> Vec<(u64, u8, Value, Vec<u8>)> {
+        let replies = shells.handle(viewer, &who("me"), message(op, &header, data));
+        replies.into_iter().map(|(to, m)| (to, m.op, serde_json::from_slice(&m.header).unwrap(), m.data)).collect()
+    }
+
+    fn open(shells: &mut Shells, viewer: u64, id: &str) {
+        let header = json!({ "id": id, "cols": 80, "rows": 24, "keep": true });
+        assert_eq!(ask(shells, viewer, op::OPEN, header, &[])[0].1, op::OPENED);
+    }
+
+    /// Everything until `wanted` shows up in the output, or it exits.
+    async fn until(shells: &mut Shells, wanted: &str) -> (String, Option<i64>) {
+        let mut seen = String::new();
+        let reading = async {
+            loop {
+                let event = shells.next_event().await;
+                let Some((_, reply)) = shells.on_event(event) else { continue };
+                let header: Value = serde_json::from_slice(&reply.header).unwrap();
+                if reply.op == op::EXITED {
+                    return header["code"].as_i64();
+                }
+                seen.push_str(&String::from_utf8_lossy(&reply.data));
+                if seen.contains(wanted) {
+                    return None;
+                }
+            }
+        };
+        let code = tokio::time::timeout(Duration::from_secs(10), reading).await.expect("nothing for 10 seconds");
+        (seen, code)
+    }
+
+    #[tokio::test]
+    async fn a_shell_runs_on_a_terminal_of_the_right_size_and_says_how_it_ended() {
+        let mut shells = shells(60);
+        open(&mut shells, 1, "a");
+        ask(&mut shells, 1, op::RESIZE, json!({ "id": "a", "cols": 101, "rows": 33 }), &[]);
+        ask(&mut shells, 1, op::INPUT, json!({ "id": "a" }), b"stty size; tty; echo $TERM $HOME; exit 7\n");
+        let (seen, code) = until(&mut shells, "never").await;
+        assert!(seen.contains("33 101") && seen.contains("/dev/pts/") && seen.contains("xterm-256color /proc"), "{seen}");
+        assert_eq!(code, Some(7));
+        shells.reap(&Access::default(), 0);
+        assert!(shells.shells.is_empty());
+    }
+
+    #[tokio::test]
+    async fn it_goes_on_without_its_viewer_and_is_only_its_accounts() {
+        let mut shells = shells(60);
+        open(&mut shells, 1, "a");
+        ask(&mut shells, 1, op::INPUT, json!({ "id": "a" }), b"echo be$((1))fore\n");
+        until(&mut shells, "be1fore").await;
+        shells.drop_viewers();
+        shells.reap(&Access::default(), 0);
+
+        // Someone else can't find it, whatever they call it.
+        let attach = message(op::ATTACH, &json!({ "id": "a" }), &[]);
+        let other = shells.handle(5, &who("other"), attach);
+        assert_eq!(other[0].1.op, op::ERROR);
+        let listed: Value = serde_json::from_slice(&shells.choices(5, &who("other"))).unwrap();
+        assert_eq!(listed["running"], json!([]));
+
+        let back = ask(&mut shells, 2, op::ATTACH, json!({ "id": "a" }), &[]);
+        assert_eq!(back[0].1, op::ATTACHED);
+        assert!(String::from_utf8_lossy(&back[1].3).contains("be1fore"));
+        // From a second tab: the first one is told, and can't type any more.
+        let taken = ask(&mut shells, 3, op::ATTACH, json!({ "id": "a" }), &[]);
+        assert_eq!((taken[0].0, taken[0].1), (2, op::DETACHED));
+        ask(&mut shells, 2, op::INPUT, json!({ "id": "a" }), b"echo intr$((1))uder\n");
+        ask(&mut shells, 3, op::INPUT, json!({ "id": "a" }), b"echo af$((1))ter\n");
+        assert!(!until(&mut shells, "af1ter").await.0.contains("intr1uder"));
+    }
+
+    #[tokio::test]
+    async fn output_waits_for_the_viewer() {
+        let mut shells = shells(60);
+        open(&mut shells, 1, "a");
+        ask(&mut shells, 1, op::INPUT, json!({ "id": "a" }), b"yes\n");
+        let flood = async {
+            loop {
+                let event = shells.next_event().await;
+                shells.on_event(event);
+            }
+        };
+        assert!(tokio::time::timeout(Duration::from_secs(1), flood).await.is_err());
+        let sent = shells.shells.values().next().unwrap().sent;
+        // A few chunks were on their way when it stopped.
+        assert!((WINDOW..WINDOW + 40 * CHUNK as u64).contains(&sent), "{sent}");
+        ask(&mut shells, 1, op::ACK, json!({ "id": "a", "received": sent }), &[]);
+        let event = tokio::time::timeout(Duration::from_secs(5), shells.next_event()).await.unwrap();
+        assert!(shells.on_event(event).is_some());
+        // Closing it doesn't wait for anyone to read the rest.
+        let closing = Instant::now();
+        shells.close().await;
+        assert!(closing.elapsed() < Duration::from_secs(3));
+    }
+
+    #[tokio::test]
+    async fn closing_ends_the_program_even_one_that_ignores_it() {
+        let mut shells = shells(60);
+        open(&mut shells, 1, "a");
+        ask(&mut shells, 1, op::INPUT, json!({ "id": "a" }), b"trap '' HUP; echo pid=$$.read$((1))y\n");
+        let (seen, _) = until(&mut shells, "read1y").await;
+        let pid = seen.rsplit("pid=").next().unwrap().split('.').next().unwrap().to_owned();
+        assert!(Path::new("/proc").join(&pid).exists());
+        ask(&mut shells, 1, op::CLOSE, json!({ "id": "a" }), &[]);
+        shells.close().await;
+        assert!(!Path::new("/proc").join(&pid).exists());
+    }
+
+    #[tokio::test]
+    async fn only_what_is_offered_opens_and_not_without_end() {
+        let mut shells = shells(0);
+        for bad in [json!({ "id": "a", "shell": "/bin/sh" }), json!({ "id": "a", "account": "system" })] {
+            assert_eq!(ask(&mut shells, 1, op::OPEN, bad, &[])[0].1, op::ERROR);
+        }
+        assert!(ask(&mut shells, 1, op::OPEN, json!({ "id": "../a" }), &[]).is_empty());
+        for id in ["a", "b", "c", "d"] {
+            open(&mut shells, 1, id);
+        }
+        assert_eq!(ask(&mut shells, 1, op::OPEN, json!({ "id": "e" }), &[])[0].1, op::ERROR);
+        shells.drop_viewer(1);
+        assert!(shells.shells.is_empty(), "nothing is kept with keep at 0");
+    }
+
+    #[test]
+    fn the_login_shell_goes_first_and_the_rest_are_shells() {
+        let listed = "# comment\n/bin/sh\n/bin/bash\n/usr/bin/bash\n/usr/bin/git-shell\n/bin/zsh\n";
+        let names = |login: &str| {
+            offered(Path::new(login), listed, |path| path != Path::new("/bin/zsh")).into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(names("/usr/bin/bash"), [(LOGIN.into(), "/usr/bin/bash".into())]);
+        assert_eq!(names("/usr/sbin/nologin"), [("bash".into(), "/bin/bash".into())]);
+    }
+}

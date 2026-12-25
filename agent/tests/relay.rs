@@ -1,0 +1,237 @@
+//! The real agent and a real relay, with the apps' own code as the viewer:
+//! enrolling, a shell, coming back to it, and being cut off.
+//!
+//!   cargo build -p hawk-relay
+//!   HAWK_RELAY_BIN=target/debug/hawk-relay cargo test -p hawk-agent -- --ignored
+#![cfg(unix)]
+
+use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::process::{Child, Command as Process, Stdio};
+use std::time::Duration;
+
+use hawk_client::account::Identity;
+use hawk_client::api::{Api, LogIn, RelayAddress};
+use hawk_client::crypto::{hkdf, hmac, sha256, to_base64};
+use hawk_client::protocol::{Command, Event, Machine};
+use hawk_client::session::{Message, Reply, Request};
+use hawk_client::socket::{self, Incoming, Receiver, Sender};
+use hawk_client::view::{Update, View};
+use hawk_client::{statement, trust};
+use reqwest::Method;
+use serde_json::{Value, json};
+
+const CODE: &str = "0123456789ABCDEFGHJKMNPQR";
+const EMAIL: &str = "owner@example.com";
+const PASSWORD: &str = "a long enough password";
+
+/// Everything the test started, stopped and cleaned up when it's over.
+struct World {
+    folder: PathBuf,
+    address: String,
+    relay: Child,
+    agent: Option<Child>,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        for process in self.agent.iter_mut().chain([&mut self.relay]) {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+impl World {
+    /// A relay, and the invite for its first account.
+    fn start() -> (Self, String) {
+        let binary = std::env::var("HAWK_RELAY_BIN").expect("set HAWK_RELAY_BIN to a built hawk-relay");
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let folder = std::env::temp_dir().join(format!("hawk-agent-relay-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let address = format!("http://localhost:{port}");
+        let mut relay = Process::new(PathBuf::from("..").join(binary))
+            .env_clear()
+            .env("HOST", "127.0.0.1")
+            .env("PORT", port.to_string())
+            .env("PUBLIC_URL", &address)
+            .env("HAWK_SERVER_ROOT", &folder)
+            .env("HAWK_DB_PATH", folder.join("hawk.db"))
+            .env("NO_COLOR", "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(relay.stdout.take().unwrap()).lines();
+        let invite = lines
+            .by_ref()
+            .map_while(Result::ok)
+            .find_map(|line| line.split_once("/invite/").map(|(_, token)| token.trim().to_owned()))
+            .expect("the relay prints an invite for its first account");
+        std::thread::spawn(move || lines.for_each(drop));
+        for _ in 0..100 {
+            if std::net::TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        (Self { folder, address, relay, agent: None }, invite)
+    }
+
+    fn agent(&self, arguments: &[&str]) -> Process {
+        let mut agent = Process::new(env!("CARGO_BIN_EXE_hawk-agent"));
+        agent.arg("--state").arg(self.folder.join("agent")).args(arguments);
+        agent
+    }
+
+    /// CI's containers are root. The shell is the real user's, in their home:
+    /// what's typed here mustn't end up in their history.
+    fn run_agent(&mut self) {
+        self.agent = Some(self.agent(&["run", "--allow-root"]).env("HISTFILE", "/dev/null").spawn().unwrap());
+    }
+}
+
+async fn soon<T>(future: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(15), future).await.expect("nothing came within 15 seconds")
+}
+
+async fn event<T>(receiver: &mut Receiver, wanted: impl Fn(Event) -> Option<T>) -> T {
+    soon(async {
+        loop {
+            if let Incoming::Event(event) = receiver.next().await.unwrap()
+                && let Some(found) = wanted(*event)
+            {
+                return found;
+            }
+        }
+    })
+    .await
+}
+
+struct Viewer {
+    sender: Sender,
+    receiver: Receiver,
+    view: View,
+}
+
+impl Viewer {
+    async fn connect(api: &Api, me: &Identity) -> Self {
+        let (mut sender, mut receiver) = socket::connect(api).await.unwrap();
+        let machine = event(&mut receiver, |event| match event {
+            Event::Snapshot { mut machines } => machines.pop().filter(|machine| machine.online),
+            Event::MachineUpdated { machine } if machine.online => Some(*machine),
+            _ => None,
+        })
+        .await;
+        let (view, join) = View::start(me, trust::check(me, &machine, None).unwrap());
+        sender.send(&join).await.unwrap();
+        sender.send(&Command::elevate(&machine.id)).await.unwrap();
+        let mut viewer = Self { sender, receiver, view };
+        let Update::Accepted { answer, .. } = viewer.update(|update| matches!(update, Update::Accepted { .. })).await
+        else {
+            unreachable!()
+        };
+        assert!(answer.shell && !answer.files && answer.wrapped_key.is_empty());
+        viewer
+    }
+
+    async fn update(&mut self, wanted: impl Fn(&Update) -> bool) -> Update {
+        soon(async {
+            loop {
+                if let Incoming::Event(event) = self.receiver.next().await.unwrap()
+                    && let Some(update) = self.view.on_event(&event).unwrap().filter(&wanted)
+                {
+                    return update;
+                }
+            }
+        })
+        .await
+    }
+
+    async fn ask(&mut self, op: u8, header: Value, data: &[u8]) {
+        let command = self.view.message(Request::Shell, op, &header, data).unwrap();
+        self.sender.send(&command).await.unwrap();
+    }
+
+    async fn shell(&mut self) -> Message {
+        let Update::Message(_, message) =
+            self.update(|update| matches!(update, Update::Message(Reply::Shell, _))).await
+        else {
+            unreachable!()
+        };
+        message
+    }
+
+    async fn output(&mut self, wanted: &str) {
+        let mut seen = String::new();
+        while !seen.contains(wanted) {
+            let message = self.shell().await;
+            assert_eq!(message.op, 18, "{message:?} after {seen}");
+            seen.push_str(&String::from_utf8_lossy(&message.data));
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn a_shell_through_a_real_relay() {
+    let (mut world, invite) = World::start();
+    let api = Api::new(RelayAddress::parse(&world.address).unwrap(), None, None).unwrap();
+    api.sign_up(&invite, EMAIL, PASSWORD).await.unwrap();
+    let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
+    let me = me.identity;
+
+    // The owner's half of enrolling, as the dashboard does it.
+    let key = hkdf::<32>(CODE.as_bytes(), &[], "hawk-enroll-v1");
+    let binding = hmac(key.as_slice(), &[b"hawk-enroll-owner-v1\0".as_slice(), me.public_key()].concat());
+    let body = json!({ "codeHash": to_base64(&sha256(CODE.as_bytes())), "ownerBinding": to_base64(&binding) });
+    let _: Value = api.post("/api/machines/enroll", &body).await.unwrap();
+
+    let enroll = |code: &str| {
+        let relay = world.address.clone();
+        world.agent(&["enroll", "--relay", &relay, "--code", code, "--allow-root"]).output().unwrap()
+    };
+    let wrong = enroll("not-the-code");
+    assert!(!wrong.status.success() && String::from_utf8_lossy(&wrong.stderr).contains("refused the code"));
+    // Typed by hand: in lower case, in groups, with an O for the zero.
+    let enrolled = enroll("o1234-56789-abcde-fghjk-mnpqr");
+    assert!(enrolled.status.success(), "{}", String::from_utf8_lossy(&enrolled.stderr));
+    let shown = world.agent(&["fingerprint"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&enrolled.stdout).contains(String::from_utf8_lossy(&shown.stdout).trim()));
+    world.run_agent();
+
+    let (_, mut receiver) = socket::connect(&api).await.unwrap();
+    let machine: Machine = event(&mut receiver, |event| match event {
+        Event::Snapshot { mut machines } => machines.pop(),
+        _ => None,
+    })
+    .await;
+    let endorsement = me.sign(statement::machine(&machine.id, machine.public_key.as_ref().unwrap()));
+    let path = format!("/api/machines/{}/endorsement", machine.id);
+    api.submit(Method::POST, &path, &json!({ "signature": endorsement.signature })).await.unwrap();
+
+    let mut viewer = Viewer::connect(&api, &me).await;
+    viewer.ask(1, json!({ "id": "a", "cols": 80, "rows": 24, "keep": true }), &[]).await;
+    assert_eq!(viewer.shell().await.op, 17);
+    viewer.ask(2, json!({ "id": "a" }), b"echo it-w$((1))rks\n").await;
+    viewer.output("it-w1rks").await;
+
+    // The viewer drops, and the shell is there when they're back.
+    drop(viewer);
+    let mut viewer = Viewer::connect(&api, &me).await;
+    viewer.ask(6, json!({ "id": "list" }), &[]).await;
+    let listed: Value = serde_json::from_slice(&viewer.shell().await.data).unwrap();
+    assert_eq!(listed["running"][0]["id"], "a");
+    viewer.ask(7, json!({ "id": "a" }), &[]).await;
+    assert_eq!(viewer.shell().await.op, 22);
+    viewer.output("it-w1rks").await;
+    viewer.ask(2, json!({ "id": "a" }), b"exit 3\n").await;
+    loop {
+        let message = viewer.shell().await;
+        if message.op == 19 {
+            assert_eq!(message.header["code"], 3);
+            break;
+        }
+    }
+}

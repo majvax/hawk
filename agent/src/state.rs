@@ -1,0 +1,217 @@
+//! What the agent keeps between runs, in a folder only its user can read:
+//! which machine it is and its key (`machine.json`), and what the owner's
+//! signatures have said so far (`access.json`).
+
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+use hawk_client::account::Identity;
+use hawk_client::api::RelayAddress;
+use hawk_client::crypto::{from_base64, to_base64};
+use hawk_client::tls::Pin;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+const MACHINE: &str = "machine.json";
+const ACCESS: &str = "access.json";
+const LOCK: &str = "lock";
+
+/// An enrolled machine.
+pub struct Machine {
+    pub relay: RelayAddress,
+    pub pin: Option<Pin>,
+    /// The relay's name for it.
+    pub id: String,
+    pub key: Identity,
+    /// The owner's identity key, base64, pinned when it enrolled.
+    pub owner_key: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    relay: String,
+    pin: Option<String>,
+    id: String,
+    private_key: String,
+    public_key: String,
+    owner_key: String,
+}
+
+pub struct Folder {
+    path: PathBuf,
+    /// Held for as long as the agent runs: two of them would keep taking the
+    /// relay's connection from each other.
+    _lock: File,
+}
+
+/// `$STATE_DIRECTORY` under a systemd unit that has one, else the usual
+/// place in the user's home.
+pub fn default_path() -> Result<PathBuf, String> {
+    let from = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
+    from("STATE_DIRECTORY")
+        .or_else(|| from("XDG_STATE_HOME").map(|state| state.join("hawk-agent")))
+        .or_else(|| from("HOME").map(|home| home.join(".local/state/hawk-agent")))
+        .ok_or_else(|| "no HOME to keep the machine's key in; say where with --state".to_owned())
+}
+
+impl Folder {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let failed = |error: std::io::Error| format!("{}: {error}", path.display());
+        DirBuilder::new().recursive(true).mode(0o700).create(path).map_err(failed)?;
+        let folder = fs::metadata(path).map_err(failed)?;
+        // Whoever can write here decides who gets a shell.
+        if folder.uid() != rustix::process::geteuid().as_raw() || folder.mode() & 0o022 != 0 {
+            return Err(format!("{}: it has to be this user's, and writable by nobody else", path.display()));
+        }
+        let lock = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(path.join(LOCK))
+            .map_err(failed)?;
+        match lock.try_lock() {
+            Ok(()) => Ok(Self { path: path.to_owned(), _lock: lock }),
+            Err(TryLockError::WouldBlock) => Err("hawk-agent is already running here; stop it first".to_owned()),
+            Err(TryLockError::Error(error)) => Err(failed(error)),
+        }
+    }
+
+    pub fn machine(&self) -> Result<Option<Machine>, String> {
+        Self::peek(&self.path)
+    }
+
+    /// The machine kept at `path`, whether or not the agent is running.
+    pub fn peek(path: &Path) -> Result<Option<Machine>, String> {
+        let path = path.join(MACHINE);
+        let Some(stored) = read::<Stored>(&path)? else { return Ok(None) };
+        let read = || {
+            let public_key = from_base64(&stored.public_key).ok()?;
+            Some(Machine {
+                relay: RelayAddress::parse(&stored.relay).ok()?,
+                pin: match &stored.pin {
+                    Some(pin) => Some(Pin::parse(pin)?),
+                    None => None,
+                },
+                id: stored.id.clone(),
+                key: Identity::from_pkcs8(&from_base64(&stored.private_key).ok()?, &public_key).ok()?,
+                owner_key: stored.owner_key.clone(),
+            })
+        };
+        read().map(Some).ok_or_else(|| format!("{} is damaged; enroll again", path.display()))
+    }
+
+    /// Becomes `machine`, and forgets what the last one's owner said.
+    pub fn enroll(&self, machine: &Machine) -> Result<(), String> {
+        match fs::remove_file(self.path.join(ACCESS)) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(format!("{ACCESS}: {error}")),
+            _ => {}
+        }
+        self.write(
+            MACHINE,
+            &Stored {
+                relay: machine.relay.to_string(),
+                pin: machine.pin.map(|pin| pin.to_string()),
+                id: machine.id.clone(),
+                private_key: to_base64(machine.key.to_pkcs8()),
+                public_key: to_base64(machine.key.public_key()),
+                owner_key: machine.owner_key.clone(),
+            },
+        )
+    }
+
+    /// Nothing yet is fine. Something unreadable isn't: it could be hiding
+    /// that a share was revoked.
+    pub fn access<T: DeserializeOwned + Default>(&self) -> Result<T, String> {
+        Ok(read(&self.path.join(ACCESS))?.unwrap_or_default())
+    }
+
+    pub fn save_access(&self, access: &impl Serialize) -> Result<(), String> {
+        self.write(ACCESS, access)
+    }
+
+    /// Whole or not at all, whatever happens meanwhile.
+    fn write(&self, name: &str, value: &impl Serialize) -> Result<(), String> {
+        let (path, temporary) = (self.path.join(name), self.path.join(format!("{name}.tmp")));
+        let json = serde_json::to_vec_pretty(value).expect("the state is plain data");
+        let written = || {
+            let mut file =
+                OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&temporary)?;
+            file.write_all(&json)?;
+            file.sync_all()?;
+            fs::rename(&temporary, &path)
+        };
+        written().map_err(|error| format!("{}: {error}", path.display()))
+    }
+}
+
+fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
+    match fs::read(path) {
+        Ok(json) => serde_json::from_slice(&json).map(Some).map_err(|error| format!("{}: {error}", path.display())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("{}: {error}", path.display())),
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A folder of its own for a test, gone with it.
+    pub struct Scratch(pub PathBuf);
+
+    impl Scratch {
+        pub fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("hawk-agent-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn the_machine_comes_back_as_it_was_and_only_for_its_user() {
+        let scratch = Scratch::new("state");
+        let folder = Folder::open(&scratch.0).unwrap();
+        assert!(folder.machine().unwrap().is_none());
+        folder.save_access(&vec![1]).unwrap();
+        let machine = Machine {
+            relay: RelayAddress::parse("relay.example.com:8443").unwrap(),
+            pin: Pin::parse(&to_base64(&[7; 32])),
+            id: "m1".into(),
+            key: Identity::generate(),
+            owner_key: "owner".into(),
+        };
+        folder.enroll(&machine).unwrap();
+        let back = folder.machine().unwrap().unwrap();
+        assert_eq!((back.relay, back.pin, back.id), (machine.relay, machine.pin, machine.id));
+        assert_eq!(back.key.public_key(), machine.key.public_key());
+        // Another owner's revocations mean nothing now.
+        assert_eq!(folder.access::<Vec<u8>>().unwrap(), Vec::<u8>::new());
+        let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
+        assert_eq!((mode(&scratch.0), mode(&scratch.0.join(MACHINE))), (0o700, 0o600));
+
+        assert!(Folder::open(&scratch.0).is_err_and(|error| error.contains("already running")));
+        drop(folder);
+        fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(Folder::open(&scratch.0).is_err());
+    }
+
+    #[test]
+    fn a_damaged_file_is_not_taken_for_an_empty_one() {
+        let scratch = Scratch::new("damaged");
+        let folder = Folder::open(&scratch.0).unwrap();
+        fs::write(scratch.0.join(ACCESS), "{").unwrap();
+        fs::write(scratch.0.join(MACHINE), "{}").unwrap();
+        assert!(folder.access::<Vec<u8>>().is_err());
+        assert!(folder.machine().is_err());
+    }
+}
