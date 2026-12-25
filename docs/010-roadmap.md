@@ -41,7 +41,8 @@
 - [x] File transfer into and out of one drop folder, resumable and hash-checked, off unless the machine's config turns it on
 - [x] Remote power actions (lock, sign out, restart, shut down), reboot-and-reconnect, remote sign-in at the sign-in screen
 - [x] Ctrl+Alt+Del from the live view (`SendSAS` from the service), including at a sign-in screen that asks for it
-- [ ] Wake-on-LAN via a LAN peer, sleep and hibernate
+- [x] Sleep and hibernate, where the PC can
+- [ ] Wake-on-LAN via a LAN peer
 - [x] Relay operations: container image, health endpoints, metrics, scheduled backups, graceful shutdown
 - [x] Structured JSON logs with request ids, reverse-proxy examples (nginx, Caddy)
 - [ ] Relay operations follow-up: ACME built in
@@ -74,7 +75,7 @@ the top, and keeps the original plan.
 | 006 | [Multiple displays](roadmap/006-multiple-displays.md) | built, except different screens for different viewers |
 | 007 | [Audio](roadmap/007-audio.md) | built |
 | 008 | [Clipboard sync and file transfer](roadmap/008-clipboard-and-files.md) | built |
-| 009 | [Remote power actions, reboot-and-reconnect and Wake-on-LAN](roadmap/009-remote-power.md) | built, except Wake-on-LAN, sleep and hibernate |
+| 009 | [Remote power actions, reboot-and-reconnect and Wake-on-LAN](roadmap/009-remote-power.md) | built, except Wake-on-LAN |
 | 010 | [Relay operations](roadmap/010-relay-operations.md) | built |
 | 011 | [Trusted devices](roadmap/011-trusted-devices.md) | built |
 | 012 | [Native dashboard app](roadmap/012-native-app.md) | built, except full keyboard capture and keys in the OS keychain |

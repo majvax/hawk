@@ -88,6 +88,9 @@ export interface Machine {
   // While online: the machine takes power actions, and this user's role
   // may ask for them.
   power?: boolean;
+  // While online: power actions this PC can also do.
+  sleep?: boolean;
+  hibernate?: boolean;
   // While online: the machine lists its output devices (and lets control
   // choose one).
   audioDevices?: boolean;
@@ -114,7 +117,7 @@ export interface Machine {
 }
 
 // What a viewer with control can ask the machine to do with itself.
-export type PowerAction = "lock" | "sign_out" | "restart" | "shut_down";
+export type PowerAction = "lock" | "sign_out" | "restart" | "shut_down" | "sleep" | "hibernate";
 
 export type DashboardEvent =
   | { type: "snapshot"; machines: Machine[] }

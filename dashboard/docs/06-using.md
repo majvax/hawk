@@ -133,12 +133,12 @@ all, is scaled down to fit; so is a single screen that large.
 
 ## Quality
 
-**Quality ▾** above the screen picks how the picture is encoded, with
-control or as the owner (no code needed: it changes nothing but the
-picture). Everyone watching shares one stream, so the choice is for all of
-them, and lasts until the stream stops; then the machine's own default
-(`stream.quality` in its [config](/docs/machine-config#stream-quality))
-applies again.
+**Quality**, under **More ▾** above the screen, picks how the picture is
+encoded, with control or as the owner (no code needed: it changes nothing
+but the picture). Everyone watching shares one stream, so the choice is for
+all of them, and lasts until the stream stops; then the machine's own
+default (`stream.quality` in its
+[config](/docs/machine-config#stream-quality)) applies again.
 
 - **Auto** follows the connection: the relay watches how long the
   machine's frames take to reach it and how many are waiting for each
@@ -163,11 +163,11 @@ back until you click the page. A quiet machine sends no sound at all.
 
 Picture and sound each play as soon as they arrive, which is what
 controlling the machine wants, so they can be a little apart. For
-watching something, turn on **Sync to sound** under **Sound ▾**: the
+watching something, turn on **Sync to sound** under **More ▾**: the
 sound gets a slightly deeper buffer and the picture waits for it, at the
 cost of a little delay. It's remembered in this browser.
 
-**Sound ▾** also lists the machine's output devices. With control (or as
+**More ▾** also lists the machine's output devices. With control (or as
 the owner) you can choose which one you hear, after confirming it's you;
 the picture pauses for a moment while the machine switches. It changes
 what everyone watching hears, and goes back to the default when the
@@ -206,22 +206,29 @@ machine older than this dashboard has no button until it's updated.
 
 ## Power
 
-**Power ▾** above the screen (needs control, and a fresh code):
+Under **More ▾**, above the screen (needs control, and a fresh code):
+
+![The Power part of the More menu, from Send Ctrl+Alt+Del to Shut down, asking for a second click on Sleep](images/power-menu.png)
 
 - **Lock** puts the sign-in screen up. The session and its apps wait
   behind it.
 - **Sign out** ends the session that's signed in.
+- **Sleep** and **Hibernate** keep every app open. The PC then can't be
+  reached until someone wakes it: Hawk can't do that yet, so use them only
+  if somebody can get to it, or it wakes on its own. Each is shown only if
+  the PC can do it. Many recent laptops have no Sleep to be put in, and
+  hibernation is often off (`powercfg /hibernate on` turns it on).
 - **Restart** restarts the machine. It shows as **Restarting** until it's
   back, then the view comes back by itself at the sign-in screen.
 - **Shut down** turns it off. It stays off until someone turns it on.
 
 Sign out, Restart and Shut down close every app, **saved or not**, so
-they ask for a second click. A machine older than this dashboard has no
-Power menu until it's updated.
+they ask for a second click, as Sleep and Hibernate do. A machine older
+than this dashboard has no Power menu until it's updated.
 
 ## Clipboard
 
-**Clipboard ▾** under the screen:
+Under **More ▾**, above the screen:
 
 - **Paste my clipboard to the machine** sends text or a picture from your
   computer to the machine's clipboard (needs control). Then press `Ctrl+V`

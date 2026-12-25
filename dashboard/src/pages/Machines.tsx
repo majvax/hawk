@@ -706,7 +706,8 @@ function byteSize(text: string): number {
 
 const formatSize = formatBytes;
 
-// The Power menu. Anything that closes apps asks for a second click.
+// The Power menu. Anything that closes apps, or that the PC may not come back
+// from by itself, asks for a second click.
 const POWER_ITEMS: { action: PowerAction; label: string; warning: string | null; sent: (name: string) => string }[] = [
   {
     action: "lock",
@@ -719,6 +720,18 @@ const POWER_ITEMS: { action: PowerAction; label: string; warning: string | null;
     label: "Sign out",
     warning: "Signs out whoever is using it; unsaved work is lost.",
     sent: (name) => `Signing out of ${name}. The view stays, at its sign-in screen.`,
+  },
+  {
+    action: "sleep",
+    label: "Sleep",
+    warning: "It can't be reached until someone wakes it.",
+    sent: (name) => `Putting ${name} to sleep. Its apps stay open; it comes back online once it's woken.`,
+  },
+  {
+    action: "hibernate",
+    label: "Hibernate",
+    warning: "It can't be reached until someone turns it on.",
+    sent: (name) => `Hibernating ${name}. Its apps stay open; it comes back online once it's turned on.`,
   },
   {
     action: "restart",
@@ -1476,7 +1489,9 @@ function Viewer({
               </button>
             )}
             {canPower &&
-              POWER_ITEMS.map((item) => (
+              POWER_ITEMS.filter(
+                ({ action }) => (action !== "sleep" && action !== "hibernate") || viewing[action] === true,
+              ).map((item) => (
                 <button
                   key={item.action}
                   type="button"
