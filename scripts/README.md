@@ -15,6 +15,7 @@ Windows machine you are capturing, not the relay host.
 | `install-service.ps1` | Registers `hawk-service.exe` as the `HawkService` Windows service (LocalSystem, auto-start) and starts it. |
 | `uninstall-service.ps1` | Stops and removes the service. |
 | `run-as-system.ps1` | Runs any executable once as `NT AUTHORITY\SYSTEM` for ad-hoc debugging. |
+| `test-drop.ps1` | Drops files with `hawk-capture` on the desktop, a folder and programs, as CI does. It takes over the mouse, and needs no administrator. |
 
 ## Typical flow
 

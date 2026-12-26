@@ -3,6 +3,7 @@
 #include "common/capture_pipe.hpp"
 #include "desktop.hpp"
 #include "displays.hpp"
+#include "drop.hpp"
 #include "duplication.hpp"
 #include "encoder.hpp"
 #include "input.hpp"
@@ -227,6 +228,9 @@ void init_logging(bool launched_by_service) {
 // stats.
 int main(int argc, char* argv[]) {
     const auto args = std::span(argv, static_cast<std::size_t>(argc));
+    if (const auto dropped = capture::run_drop(args); dropped.has_value()) {
+        return *dropped;
+    }
     const auto pipe_name = option_value(args, "--pipe");
     const auto input_pipe_name = option_value(args, "--input-pipe");
     const auto clipboard_pipe_name = option_value(args, "--clipboard-pipe");

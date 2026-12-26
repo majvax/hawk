@@ -603,6 +603,10 @@ void ReportDisplays(net::WebSocketClient& client, std::string_view json) {
     }
 }
 
+[[nodiscard]] bool OnlyPrimaryShared(const Connection& connection) {
+    return connection.config.displays.shareable == svc::ShareableDisplays::primary;
+}
+
 // Launches hawk-capture in the console session (the sign-in screen when
 // nobody is signed in) and forwards every
 // packet it produces to the relay, sealed for the machine's viewers. With
@@ -632,8 +636,7 @@ void StartCapture(Connection& connection) {
                                       .bitrate_bps = encoding.bitrate_bps,
                                       .fps = encoding.fps,
                                       .display = connection.display_choice,
-                                      .primary_only = connection.config.displays.shareable ==
-                                                      svc::ShareableDisplays::primary};
+                                      .primary_only = OnlyPrimaryShared(connection)};
     auto on_clipboard = [&hub, images = connection.images.get()](ipc::ClipboardKind kind, std::string_view payload) {
         if (!ipc::is_image(kind)) {
             hub.deliver_clipboard(payload, kind == ipc::ClipboardKind::changed);
@@ -774,6 +777,9 @@ void ApplyConfig(Connection& connection, const svc::MachineConfig& saved) {
         connection.auto_bitrate = svc::level(svc::QualityPreset::automatic).bitrate_bps;
     }
     connection.hub->set_clipboard(config.clipboard);
+    if (connection.files != nullptr) {
+        connection.files->set_primary_only(OnlyPrimaryShared(connection));
+    }
     connection.capture_audio = connection.relay_audio && config.audio.enabled;
     if (restart_capture && connection.capture.is_running()) {
         connection.capture.stop();
@@ -908,6 +914,7 @@ void OpenViewerHub(Connection& connection) {
         });
     if (connection.config.files.enabled) {
         connection.files = std::make_unique<svc::FileTransfers>(connection.config.files, *connection.hub);
+        connection.files->set_primary_only(OnlyPrimaryShared(connection));
     }
     // Whatever the config says now: the owner can turn pictures on live.
     connection.images = std::make_unique<svc::ClipboardImages>(*connection.hub);
