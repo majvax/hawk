@@ -1,6 +1,7 @@
 //! The functions and types Dart sees (flutter_rust_bridge reads this file).
 
 use std::collections::HashMap;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, anyhow};
@@ -59,6 +60,8 @@ pub enum AppEvent {
     Shell { op: u8, header: String, data: Vec<u8> },
     /// This device can't show the video, and why.
     VideoFailed { reason: String },
+    /// This device can't play the sound, and why. The video goes on.
+    SoundFailed { reason: String },
     /// The PC being viewed went offline. Its view starts again by itself.
     Offline,
     /// The view was turned down, and why.
@@ -85,6 +88,8 @@ pub struct Stats {
     pub decode_ms: f64,
     /// To the machine and back, through the relay.
     pub round_trip_ms: Option<f64>,
+    /// Sound received and not heard yet. None while the PC is quiet.
+    pub sound_ms: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,7 +232,7 @@ impl Client {
     /// Without `screen`, only for the shells: its pictures aren't decoded.
     #[frb(sync)]
     pub fn watch(&self, machine: String, screen: bool) {
-        *lock(&self.screen) = Screen { wanted: screen, video: None };
+        lock(&self.screen).reset(screen);
         if let Some(connection) = lock(&self.connection).as_ref() {
             connection.watch(&machine);
         }
@@ -238,8 +243,13 @@ impl Client {
         if let Some(connection) = lock(&self.connection).as_ref() {
             connection.stop();
         }
-        // The decoder's thread ends with it.
-        *lock(&self.screen) = Screen::default();
+        lock(&self.screen).reset(false);
+    }
+
+    /// The PC's sound, in this view and the next ones.
+    #[frb(sync)]
+    pub fn mute(&self, muted: bool) {
+        lock(&self.screen).muted.store(muted, Ordering::Relaxed);
     }
 
     fn input(&self, event: InputEvent) {

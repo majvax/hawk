@@ -1,7 +1,8 @@
-//! From the connection's news to the app's events, with the video on its way
-//! to the decoder.
+//! From the connection's news to the app's events, with the video and sound on
+//! their way to the decoders.
 
-use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hawk_client::api::Compatibility;
@@ -14,6 +15,7 @@ use tokio::sync::mpsc::Receiver;
 use tokio::time::MissedTickBehavior;
 
 use crate::api::{AppEvent, Machine, lock};
+use crate::sound::Sound;
 use crate::video::{Picture, Video};
 
 /// What the app shows of the open view.
@@ -22,6 +24,20 @@ pub struct Screen {
     /// An answer to a view the app has left since doesn't start a decoder.
     pub wanted: bool,
     pub video: Option<Video>,
+    pub sound: Option<Sound>,
+    /// Stays from one view to the next.
+    pub muted: Arc<AtomicBool>,
+}
+
+impl Screen {
+    /// Lets go of what the last view had. The decoders' threads end with it.
+    pub fn reset(&mut self, wanted: bool) {
+        *self = Self { wanted, muted: self.muted.clone(), ..Self::default() };
+    }
+
+    fn stop(&mut self) {
+        (self.video, self.sound) = (None, None);
+    }
 }
 
 /// Why this relay can't be used, if so.
@@ -105,23 +121,28 @@ pub async fn run(
     }
 }
 
-/// How the video did in the last second. Nothing while there is none.
+/// How the video and sound did in the last second. Nothing while there is none.
 fn progress(screen: &Mutex<Screen>, round_trip: Option<Duration>) -> Vec<AppEvent> {
     let screen = lock(screen);
     let Some(video) = &screen.video else { return Vec::new() };
     let mut stats = video.take_stats();
     stats.round_trip_ms = round_trip.map(|time| time.as_secs_f64() * 1000.0);
+    stats.sound_ms = screen.sound.as_ref().and_then(Sound::waiting).map(|time| time.as_secs_f64() * 1000.0);
     let size = video.take_new_size().map(|(width, height)| AppEvent::VideoSize { width, height });
     let failure = video.take_failure().map(|reason| AppEvent::VideoFailed { reason });
-    [Some(AppEvent::Stats { stats }), size, failure].into_iter().flatten().collect()
+    let no_sound = screen.sound.as_ref().and_then(Sound::take_failure).map(|reason| AppEvent::SoundFailed { reason });
+    [Some(AppEvent::Stats { stats }), size, failure, no_sound].into_iter().flatten().collect()
 }
 
 fn on_news(news: News, screen: &Mutex<Screen>) -> Option<AppEvent> {
     let mut screen = lock(screen);
     match news {
         News::Frame(frame) => {
-            // No sound in the prototype.
-            if let Some(video) = screen.video.as_mut().filter(|_| !frame.audio) {
+            if frame.audio {
+                if let Some(sound) = &screen.sound {
+                    sound.push(frame.data);
+                }
+            } else if let Some(video) = &mut screen.video {
                 let (keyframe, timestamp) = (frame.keyframe, frame.timestamp);
                 video.push(Picture { keyframe, timestamp, data: frame.data, received: Instant::now() });
             }
@@ -129,6 +150,7 @@ fn on_news(news: News, screen: &Mutex<Screen>) -> Option<AppEvent> {
         }
         News::View(Update::Accepted { role, answer }) => {
             screen.video = screen.wanted.then(Video::start);
+            screen.sound = screen.wanted.then(|| Sound::start(screen.muted.clone()));
             Some(AppEvent::Watching {
                 can_control: role.can_control(),
                 can_shell: role.can_open_shells() && answer.shell,
@@ -139,19 +161,19 @@ fn on_news(news: News, screen: &Mutex<Screen>) -> Option<AppEvent> {
         }
         News::View(Update::Elevated(elevated)) => Some(AppEvent::Elevated { elevated }),
         News::View(Update::Ended) => {
-            screen.video = None;
+            screen.stop();
             Some(AppEvent::Offline)
         }
         News::Refused(reason) => {
-            screen.video = None;
+            screen.stop();
             Some(AppEvent::Refused { reason })
         }
         News::Removed => {
-            screen.video = None;
+            screen.stop();
             Some(AppEvent::Refused { reason: "this PC isn't yours to view any more".into() })
         }
         News::Reconnecting { reason, .. } => {
-            screen.video = None;
+            screen.stop();
             Some(AppEvent::Reconnecting { reason })
         }
         News::Connected => Some(AppEvent::Connected),

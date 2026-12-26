@@ -30,6 +30,17 @@ void main() {
     expect(next.shell('m3'), null);
   });
 
+  test('the sound stays off once turned off', () async {
+    final vault = FakeVault();
+    final first = Kept(vault);
+    expect(first.muted, false);
+    first.muted = true;
+    await first.signedOut(byThem: true);
+    final next = Kept(vault);
+    await next.load();
+    expect(next.muted, true);
+  });
+
   test('what couldn\'t be read at the start isn\'t lost', () async {
     final vault = FakeVault(
       jsonEncode({

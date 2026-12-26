@@ -64,6 +64,12 @@ class FakeClient implements Client {
   void sendShell({required int op, required String header, required List<int> data}) =>
       shell.add((op, jsonDecode(header) as Map<String, Object?>, utf8.decode(data)));
 
+  /// Whether the PC's sound is to be heard.
+  bool? sound;
+
+  @override
+  void mute({required bool muted}) => sound = !muted;
+
   @override
   void stop() => calls.add('stop');
 

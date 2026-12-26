@@ -260,6 +260,46 @@ void main() {
     expect(client.calls.last, 'stop');
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('the sound: on, until it\'s turned off', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('hawk/video'),
+      (call) async => call.method == 'texture' ? 1 : null,
+    );
+    final client = await open(tester, phone, few);
+    Future<void> connect() async {
+      await tester.tap(find.text('CONNECT'));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.text('Living room PC'));
+    await tester.pumpAndSettle();
+    await connect();
+    expect(client.sound, true);
+
+    // In the background a phone is silent, and a computer isn't.
+    void go(List<AppLifecycleState> states) => states.forEach(tester.binding.handleAppLifecycleStateChanged);
+    go([AppLifecycleState.inactive, AppLifecycleState.hidden]);
+    expect(client.sound, debugDefaultTargetPlatformOverride == TargetPlatform.linux);
+    go([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+    expect(client.sound, true);
+
+    client.events.add(const AppEvent.soundFailed(reason: 'no speakers'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('no speakers'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsLabel('Sound on').first);
+    await tester.pumpAndSettle();
+    expect(client.sound, false);
+    await tester.tap(find.bySemanticsLabel('Disconnect').first);
+    await tester.pumpAndSettle();
+    client.sound = null;
+    await connect();
+    expect(client.sound, false);
+    expect(find.bySemanticsLabel('Sound off'), findsWidgets);
+    go([AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]);
+    expect(client.sound, false);
+  }, variant: both);
+
   void say(FakeClient client, int op, Map<String, Object?> header, [String data = '']) =>
       client.events.add(AppEvent.shell(op: op, header: jsonEncode(header), data: utf8.encode(data)));
 
