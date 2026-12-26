@@ -47,6 +47,8 @@ pub struct Machine {
     pub can_hibernate: bool,
     pub can_press_sas: bool,
     pub version: Option<String>,
+    /// The version it's ready to install; only the owner is told.
+    pub update: Option<String>,
     /// Whether its health can be shared.
     pub has_metrics: bool,
     /// Whether this account may read it, or the config, or end processes.
@@ -510,6 +512,14 @@ impl Client {
     pub fn retry_now(&self) {
         if let Some(connection) = lock(&self.connection).as_ref() {
             connection.retry_now();
+        }
+    }
+
+    /// Has it install [`Machine::update`], then restart its service.
+    #[frb(sync)]
+    pub fn install_update(&self, machine: String) {
+        if let Some(connection) = lock(&self.connection).as_ref() {
+            connection.install_update(&machine);
         }
     }
 

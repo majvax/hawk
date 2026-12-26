@@ -112,6 +112,17 @@ class Sample {
       processes = _whole(json['processes']),
       cpuTemperature = json['cpu_temp'] is num ? _number(json['cpu_temp']) : null;
 
+  /// Null if it makes no sense.
+  static Sample? parse(String data) {
+    try {
+      return Sample(jsonDecode(data) as Json);
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    }
+  }
+
   /// Unix seconds.
   final int at;
   final double cpu;

@@ -4,8 +4,10 @@ import 'package:material_ui/material_ui.dart';
 
 import 'account.dart';
 import 'activity.dart';
-import 'admin_page.dart';
 import 'add_machine.dart';
+import 'admin_page.dart';
+import 'alert_watch.dart';
+import 'alerts.dart';
 import 'banners.dart';
 import 'controls.dart';
 import 'enrollment.dart';
@@ -80,11 +82,23 @@ class _MachinesPageState extends State<MachinesPage> {
   bool _adding = false;
   final _checks = <String, KeyCheck>{};
 
+  final _alerts = AlertWatch();
+  late final _toasts = OverlayEntry(
+    builder: (_) => AlertToasts(alerts: _alerts, onOpen: () => _viewing ? null : _open),
+  );
+
+  /// The update each machine was told to install.
+  final _installing = <String, String>{};
+
   @override
   void initState() {
     super.initState();
     _connect();
     unawaited(_meet());
+    _alerts.addListener(_onAlerts);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Overlay.of(context).insert(_toasts);
+    });
     _lifecycle = AppLifecycleListener(onResume: widget.client.retryNow);
   }
 
@@ -94,7 +108,28 @@ class _MachinesPageState extends State<MachinesPage> {
     unawaited(_connection?.cancel());
     unawaited(_events.close());
     _connected.dispose();
+    if (_toasts.mounted) _toasts.remove();
+    _toasts.dispose();
+    _alerts.dispose();
     super.dispose();
+  }
+
+  void _onAlerts() => setState(() {});
+
+  void _open(Machine machine) => setState(() {
+    _page = _Page.machines;
+    _selected = machine.id;
+  });
+
+  Future<void> _setAlerts(Machine machine) async {
+    final dialog = AlertsDialog(machine: machine, rules: _alerts.rules(machine.id));
+    final rules = await showDialog<Rules>(context: context, builder: (_) => dialog);
+    if (rules != null && mounted) _alerts.setRules(machine.id, rules);
+  }
+
+  void _install(Machine machine, String update) {
+    widget.client.installUpdate(machine: machine.id);
+    setState(() => _installing[machine.id] = update);
   }
 
   Future<void> _meet() async {
@@ -130,6 +165,7 @@ class _MachinesPageState extends State<MachinesPage> {
         default:
           break;
       }
+      _alerts.onEvent(event);
       _events.add(event);
     });
   }
@@ -223,8 +259,15 @@ class _MachinesPageState extends State<MachinesPage> {
     setState(() => _viewing = true);
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;
+    _alerts.watched = machine.id;
     final page = MaterialPageRoute<void>(
-      builder: (_) => ViewPage(client: widget.client, machine: machine, events: _events.stream, pane: pane),
+      builder: (_) => ViewPage(
+        client: widget.client,
+        machine: machine,
+        events: _events.stream,
+        pane: pane,
+        sampling: _alerts.rules(machine.id).needSamples,
+      ),
     );
     unawaited(Navigator.push(context, page));
     await page.completed;
@@ -246,6 +289,7 @@ class _MachinesPageState extends State<MachinesPage> {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= Hawk.wide;
     final selected = _machine(_selected);
+    if (!_viewing) _alerts.watched = selected?.id;
     // On a phone the machine takes the list's place, and Back brings it back.
     final setup = _account?.mfaSetupRequired ?? false;
     final admin = _account?.isAdmin ?? false;
@@ -547,6 +591,11 @@ class _MachinesPageState extends State<MachinesPage> {
                   ],
                 ),
               ),
+              if (wide)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Row(spacing: 10, children: _alertsOf(machine)),
+                ),
               if (machine.canShell)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
@@ -561,6 +610,19 @@ class _MachinesPageState extends State<MachinesPage> {
             ],
           ),
         ),
+        if (!wide || machine.update != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (machine.update case final update?) _updateButton(machine, update),
+                if (!wide) ..._alertsOf(machine),
+              ],
+            ),
+          ),
         MetricStrip([
           (label: 'Status', value: _status(machine), dot: _tone(machine)),
           if (!machine.online)
@@ -595,6 +657,7 @@ class _MachinesPageState extends State<MachinesPage> {
               machine: machine,
               events: _events.stream,
               tab: live,
+              sampling: _alerts.rules(machine.id).needSamples,
             ),
             _Tab.activity => ActivityList(client: widget.client, machine: machine.id),
             _Tab.sharing => SharingPanel(client: widget.client, machine: machine),
@@ -603,6 +666,24 @@ class _MachinesPageState extends State<MachinesPage> {
           },
         ),
       ],
+    );
+  }
+
+  List<Widget> _alertsOf(Machine machine) => [
+    if (_alerts.active(machine.id) case final firing when firing.isNotEmpty) AlertTag(firing),
+    HawkButton('Alerts', small: true, onPressed: () => _setAlerts(machine)),
+  ];
+
+  Widget _updateButton(Machine machine, String update) {
+    final installing = _installing[machine.id] == update;
+    return Tooltip(
+      message: 'The machine checks the release\'s signature before installing it, then restarts its service',
+      child: HawkButton(
+        installing ? 'Installing…' : 'Update to $update',
+        look: Look.accent,
+        small: true,
+        onPressed: installing || !machine.online ? null : () => _install(machine, update),
+      ),
     );
   }
 
@@ -625,7 +706,8 @@ class _MachinesPageState extends State<MachinesPage> {
     _ => 'Offline',
   };
 
-  Tag? _tag(Machine machine) => switch (machine) {
+  Widget? _tag(Machine machine) => switch (machine) {
+    _ when _alerts.active(machine.id).isNotEmpty => AlertTag(_alerts.active(machine.id)),
     Machine(role: 'owner', keyStorage: null) => const Tag('Re-enroll', tone: Hawk.err),
     Machine(publicKey: _?, verified: false) => const Tag('Unverified', tone: Hawk.warn),
     Machine(watching: [_, ...] && final watching) => Tag('${watching.length} watching'),
@@ -657,7 +739,7 @@ class _RailItem extends StatelessWidget {
   final Color tone;
   final bool selected;
   final bool dimmed;
-  final Tag? tag;
+  final Widget? tag;
   final VoidCallback onTap;
 
   @override

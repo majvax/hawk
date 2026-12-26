@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'alerts.dart';
 import 'shells.dart';
 import 'src/rust/api.dart' as rust;
 
@@ -35,8 +36,8 @@ class SystemVault implements Vault {
 
 /// The session, so that nobody signs in each time; what to fill in when they
 /// do; the keys of other people's PCs; the codes made to add one's own; the
-/// last shell picked on each; whether
-/// their sound is on; and how fingers drive them.
+/// last shell picked on each; what to warn about; whether their sound is on; and
+/// how fingers drive them.
 ///
 /// Changes show at once, and are stored after. The futures say how that went.
 class Kept {
@@ -96,7 +97,12 @@ class Kept {
 
   /// [byThem], little is left for whoever uses the app next.
   Future<void> signedOut({bool byThem = false}) {
-    _all = {..._all, 'session': null, if (byThem) 'email': null, if (byThem) 'shells': null};
+    _all = {
+      ..._all,
+      'session': null,
+      if (byThem) 'email': null,
+      if (byThem) ...{'shells': null, 'alerts': null},
+    };
     return _store();
   }
 
@@ -177,6 +183,15 @@ class Kept {
   bool? get trackpad => _all['trackpad'] as bool?;
   set trackpad(bool? trackpad) {
     _all['trackpad'] = trackpad;
+    // It's only a convenience.
+    _store().ignore();
+  }
+
+  /// What to warn about on this machine.
+  Rules alerts(String machine) => Rules.parse(_map(_all, 'alerts')[machine]);
+
+  void setAlerts(String machine, Rules rules) {
+    _all['alerts'] = {..._map(_all, 'alerts'), machine: rules.toJson()};
     // It's only a convenience.
     _store().ignore();
   }

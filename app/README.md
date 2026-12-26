@@ -19,6 +19,7 @@ files.
 | `lib/files_pane.dart`, `lib/local_files.dart` | The drop folder and its transfers, as in `dashboard/src/pages/FilesPanel.tsx`; the system's file dialogs |
 | `lib/activity.dart`, `lib/sharing.dart`, `lib/machine_settings.dart` | A machine's tabs, as in `dashboard/src/activity.ts` and `dashboard/src/pages/MachineAccess.tsx`: change them together |
 | `lib/live_tabs.dart`, `lib/metrics.dart`, `lib/machine_config.dart` | Those that need a connection, as in `dashboard/src/analytics/` and `dashboard/src/machineConfig.ts`: change them together |
+| `lib/alerts.dart`, `lib/alert_watch.dart` | What's worth a warning, as in `dashboard/src/analytics/alerts.ts` and `useAlerts.ts`: change them together |
 | `lib/add_machine.dart`, `lib/enrollment.dart` | Adding a PC, as in `dashboard/src/pages/Machines.tsx` and `dashboard/src/setupFile.ts`: change them together |
 | `lib/admin_page.dart` | The relay's accounts, for its admin, as in `dashboard/src/pages/Admin.tsx`: change them together |
 | `lib/settings_page.dart`, `lib/two_factor.dart`, `lib/banners.dart` | The account, as in `dashboard/src/pages/Settings.tsx`, `TwoFactor.tsx` and `SignIns.tsx`: change them together |
@@ -82,6 +83,18 @@ nothing is signed until you've compared fingerprints with them and confirmed it.
 The relay asks for a fresh two-factor code before it changes any of this, if you have two-factor on.
 
 <img src="activity.png" width="300" alt="A PC's activity on a phone: a view that ended, how long it took and how much was downloaded">
+
+## Alerts and updates
+
+<img src="alerts.png" width="600" alt="Setting what to be warned about, and a warning that the processor is busy">
+
+*Alerts* on a machine's page sets what's worth a warning: a busy processor, memory or a disk nearly full, too hot, or
+offline. They're checked while the app is open. Offline is checked for every machine; the rest only for the one you're
+connected to, or whose Analytics, Processes or Config you have open, since only you can read its numbers. The rules are
+this device's own, and logging out forgets them. They don't show as the system's notifications yet.
+
+When one of your PCs has an update ready, its page has *Update to* and the version. The PC checks the release's
+signature, installs it and restarts its service.
 
 ## Settings
 
@@ -294,5 +307,5 @@ the last line there. That's still to measure.
 
 ## Not there yet
 
-No pictures on the clipboard. Adding a PC, warnings about its health, and your account's settings are still in the web
-dashboard.
+Still only in the web dashboard: pictures on the clipboard, choosing which of the PC's sound outputs to hear, full
+screen, the table of machines in the overview, alerts as notifications, making an account from an invite, and passkeys.

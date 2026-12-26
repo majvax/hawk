@@ -92,6 +92,7 @@ type Act = Box<dyn FnOnce(&mut View) -> Result<Command, SessionError> + Send>;
 enum Ask {
     Watch(Option<String>),
     Act(Act, oneshot::Sender<Result<(), ActError>>),
+    InstallUpdate(String),
     RetryNow,
     Trust(String, Vec<u8>),
 }
@@ -142,6 +143,12 @@ impl Client {
         let (done, answer) = oneshot::channel();
         self.ask(Ask::Act(Box::new(act), done));
         async { answer.await.unwrap_or(Err(ActError::NotWatching)) }
+    }
+
+    /// Has one of this user's own machines install [`Machine::update_available`].
+    /// It needs no view. Without a connection it's lost.
+    pub fn install_update(&self, machine: &str) {
+        self.ask(Ask::InstallUpdate(machine.to_owned()));
     }
 
     /// Goes by this key for that owner from now on, as with
@@ -280,7 +287,7 @@ impl Connection {
                     }
                     Ask::Act(_, done) => drop(done.send(Err(ActError::NotWatching))),
                     Ask::RetryNow if can_skip => return Ok(None),
-                    Ask::RetryNow => {}
+                    Ask::RetryNow | Ask::InstallUpdate(_) => {}
                     Ask::Trust(email, key) => {
                         self.settings.owners.insert(email, key);
                         self.refused = None;
@@ -369,6 +376,7 @@ impl Connection {
                 let _ = done.send(answer);
                 Ok(command.into_iter().collect())
             }
+            Ask::InstallUpdate(machine) => Ok(vec![Command::install_update(&machine)]),
             Ask::RetryNow => Ok(Vec::new()),
             Ask::Trust(email, key) => {
                 self.settings.owners.insert(email, key);

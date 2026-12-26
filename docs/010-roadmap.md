@@ -17,7 +17,7 @@
 - [x] Relay-wide IP allow/deny lists (`HAWK_DENY_NETWORKS`, `HAWK_DASHBOARD_ALLOW_NETWORKS`)
 - [x] Per-account IP allow/deny lists, in Settings
 - [x] Machine analytics (CPU/RAM/GPU/disk/network, processes) with charts, history kept on the machine, end-to-end encrypted
-- [x] Analytics alerts (CPU, memory, disk, temperature, offline; checked in the browser), sparklines, temperatures, ending processes
+- [x] Analytics alerts (CPU, memory, disk, temperature, offline; checked in the browser or the native app), sparklines, temperatures, ending processes
 - [x] `dev` role: a shell instead of a video stream, for low bandwidth (ConPTY as the logged-on user)
 - [x] Choosing the shell, its account (the signed-in user, or SYSTEM for the owner) and 32 or 64-bit
 - [x] Shells that outlive the connection, continued from any device of the same account
