@@ -95,7 +95,7 @@ class Select<T> extends StatelessWidget {
   final String label;
   final List<Choice<T>> options;
   final T value;
-  final ValueChanged<T> onChanged;
+  final ValueChanged<T>? onChanged;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -113,7 +113,7 @@ class Select<T> extends StatelessWidget {
           iconSize: 18,
           style: const TextStyle(fontFamily: Hawk.sans, fontSize: 13, color: Hawk.fg),
           items: [for (final (option, name) in options) DropdownMenuItem(value: option, child: Text(name))],
-          onChanged: (option) => onChanged(option as T),
+          onChanged: onChanged == null ? null : (option) => onChanged!(option as T),
         ),
       ),
     ),
@@ -121,15 +121,19 @@ class Select<T> extends StatelessWidget {
 }
 
 class Check extends StatelessWidget {
-  const Check(this.text, {super.key, required this.value, required this.onChanged});
+  const Check(this.text, {super.key, required this.value, required this.onChanged, this.label});
 
   final String text;
+
+  /// What it's about, if the text doesn't say.
+  final String? label;
   final bool value;
   final ValueChanged<bool>? onChanged;
 
   @override
   Widget build(BuildContext context) => Semantics(
     checked: value,
+    label: label,
     child: InkWell(
       onTap: onChanged == null ? null : () => onChanged!(!value),
       child: SizedBox(
@@ -150,6 +154,48 @@ class Check extends StatelessWidget {
             Text(text),
           ],
         ),
+      ),
+    ),
+  );
+}
+
+/// A line to type in, without its name above.
+class Entry extends StatelessWidget {
+  const Entry({
+    super.key,
+    required this.controller,
+    required this.label,
+    this.hint,
+    this.keyboard,
+    this.onChanged,
+    this.enabled = true,
+  });
+
+  final TextEditingController controller;
+  final String label;
+  final String? hint;
+  final TextInputType? keyboard;
+  final ValueChanged<String>? onChanged;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: label,
+    child: SizedBox(
+      height: Hawk.controlHeight(context),
+      child: TextField(
+        controller: controller,
+        enabled: enabled,
+        autocorrect: false,
+        enableSuggestions: false,
+        keyboardType: keyboard,
+        cursorWidth: 1,
+        style: Hawk.mono.copyWith(color: enabled ? Hawk.fg : Hawk.fg2),
+        decoration: InputDecoration(
+          hintText: hint,
+          contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: Hawk.isTouch(context) ? 13 : 8),
+        ),
+        onChanged: onChanged,
       ),
     ),
   );

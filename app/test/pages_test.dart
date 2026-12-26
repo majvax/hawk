@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hawk/chart.dart';
 import 'package:hawk/kept.dart';
 import 'package:hawk/machines_page.dart';
 import 'package:hawk/local_files.dart';
@@ -10,6 +12,7 @@ import 'package:hawk/main.dart';
 import 'package:hawk/shells.dart';
 import 'package:hawk/src/rust/api.dart';
 import 'package:hawk/touch_view.dart';
+import 'package:hawk/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'fake_client.dart';
@@ -236,7 +239,7 @@ void main() {
 
     const stats = Stats(received: 60, shown: 60, kbps: 8200, decodeMs: 1.2, roundTripMs: 24);
     client.events
-      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true))
+      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true))
       ..add(const AppEvent.stats(stats: stats));
     await tester.pumpAndSettle();
     expect(find.text('LIVE'), findsOneWidget);
@@ -270,7 +273,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
-    client.events.add(const AppEvent.watching(canControl: true, canShell: false, clipboard: false, files: false));
+    client.events.add(
+      const AppEvent.watching(canControl: true, canShell: false, clipboard: false, files: false, metrics: true),
+    );
     await tester.pumpAndSettle();
     var screen = tester.getRect(find.byType(TouchView));
     final middle = screen.center;
@@ -450,7 +455,7 @@ void main() {
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
     client.events
-      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true))
+      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true))
       ..add(const AppEvent.elevated(elevated: true));
     await tester.pumpAndSettle();
     client.calls.clear();
@@ -512,7 +517,7 @@ void main() {
 
     // Watching only, on a PC that keeps its clipboard to itself.
     client.events
-      ..add(const AppEvent.watching(canControl: false, canShell: false, clipboard: false, files: false))
+      ..add(const AppEvent.watching(canControl: false, canShell: false, clipboard: false, files: false, metrics: true))
       ..add(const AppEvent.elevated(elevated: false));
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel('More'), findsNothing);
@@ -534,7 +539,7 @@ void main() {
     const side = PcDisplay(id: 'DISPLAY2', x: -1080, y: -300, width: 1080, height: 1920, primary: false);
     Future<void> show(List<PcDisplay> displays, {bool canControl = true, String current = 'DISPLAY1'}) async {
       client.events
-        ..add(AppEvent.watching(canControl: canControl, canShell: false, clipboard: true, files: false))
+        ..add(AppEvent.watching(canControl: canControl, canShell: false, clipboard: true, files: false, metrics: true))
         ..add(AppEvent.displays(displays: displays, current: current));
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('More').first);
@@ -592,7 +597,7 @@ void main() {
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
     client.events
-      ..add(const AppEvent.watching(canControl: true, canShell: false, clipboard: true, files: false))
+      ..add(const AppEvent.watching(canControl: true, canShell: false, clipboard: true, files: false, metrics: true))
       ..add(const AppEvent.quality(preset: 'auto', bitrate: 4000000, fps: 60));
     await tester.pumpAndSettle();
     Future<void> choose(List<String> what) async {
@@ -801,6 +806,282 @@ void main() {
     await press(tester, 'NOT NOW');
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  const watching = AppEvent.watching(canControl: true, canShell: true, clipboard: false, files: false, metrics: true);
+
+  Map<String, Object?> sample(int at, double load) => {
+    't': at * 1000,
+    'cpu': load,
+    'cores': [for (var core = 0; core < 16; core++) (load + core * 23) % 100],
+    'mem_total': 32 * 1073741824,
+    'mem_used': (11 + load / 20) * 1073741824,
+    'commit_used': 18 * 1073741824,
+    'commit_limit': 40 * 1073741824,
+    'gpus': [
+      {
+        'name': 'Example GPU',
+        'util': load / 2,
+        'dedicated_used': 3 * 1073741824,
+        'dedicated_total': 12 * 1073741824,
+        'temp': 54,
+      },
+    ],
+    'net_rx': load * 40000,
+    'net_tx': load * 9000,
+    'adapters': [
+      {'name': 'Ethernet', 'rx': 1, 'tx': 1},
+    ],
+    'disk_read': load * 120000,
+    'disk_write': load * 70000,
+    'volumes': [
+      {'name': 'C:', 'label': 'System', 'total': 512 * 1073741824, 'free': 60 * 1073741824},
+      {'name': 'D:', 'label': '', 'total': 2048 * 1073741824, 'free': 1400 * 1073741824},
+    ],
+    'uptime': 273840,
+    'processes': 214,
+  };
+  double load(int at) => 31 + 9 * sin(at / 37) + 5 * sin(at / 11) + 6 * sin(at * at * 1.0);
+
+  Map<String, Object?> history(String range, int step, int count) {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final times = [for (var point = count; point > 0; point--) now - point * step];
+    List<double> of(double by) => [for (final time in times) load(time ~/ step) * by];
+    return {
+      'range': range,
+      'step': step,
+      't': times,
+      'cpu': of(1),
+      'mem': [for (final time in times) (11 + load(time ~/ step) / 20) * 1073741824],
+      'gpu': of(.5),
+      'rx': of(40000),
+      'tx': of(9000),
+      'read': of(120000),
+      'write': of(70000),
+    };
+  }
+
+  void sendMetrics(FakeClient client, int op, Object data) =>
+      client.events.add(AppEvent.metrics(op: op, data: jsonEncode(data)));
+
+  void sendHealth(FakeClient client) {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    sendMetrics(client, 17, {
+      'hostname': 'living-room-pc',
+      'os': 'Windows 11 Pro',
+      'cpu': {'name': 'Example 8-Core Processor', 'cores': 8, 'threads': 16},
+      'ranges': ['5m', '1h', '24h', '7d'],
+    });
+    sendMetrics(client, 19, history('5m', 1, 300));
+    sendMetrics(client, 18, sample(now, load(now)));
+  }
+
+  for (final (name, size, platform) in [
+    ('phone', phone, TargetPlatform.android),
+    ('desktop', desktop, TargetPlatform.linux),
+  ]) {
+    testWidgets('a machine\'s health on a $name', (tester) async {
+      final client = await open(tester, size, few);
+      await press(tester, 'Living room PC');
+      await press(tester, 'ANALYTICS');
+      expect(client.calls.last, 'watch Living room PC without its screen');
+      client.events.add(watching);
+      await tester.pumpAndSettle();
+      expect(client.calls, containsAllInOrder(['metrics 1', 'metrics 3 5m']));
+      expect(find.textContaining('first numbers'), findsOneWidget);
+      sendHealth(client);
+      await tester.pumpAndSettle();
+      expect(find.text('3d 4h'), findsOneWidget);
+      expect(find.textContaining('of 12.0 GB VRAM'), findsOneWidget);
+      expect(find.text('54 °C'), findsWidgets);
+      await picture(tester, 'analytics-$name');
+
+      // The chart tells what was where it's touched.
+      final chart = find.byType(TimeChart).first;
+      await tester.ensureVisible(chart);
+      await tester.pumpAndSettle();
+      await tester.tapAt(tester.getCenter(chart));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: chart, matching: find.textContaining('%')), findsOneWidget);
+      await picture(tester, 'chart-$name');
+
+      // Further back, asked for again while it's shown.
+      client.calls.clear();
+      await press(tester, '24 h');
+      expect(client.calls, ['metrics 3 24h']);
+      sendMetrics(client, 19, history('24h', 60, 1440));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(minutes: 1));
+      expect(client.calls, ['metrics 3 24h', 'metrics 3 24h']);
+
+      // Its own view ends before the screen's begins, and comes back after.
+      client.calls.clear();
+      await tester.dragFrom(tester.getCenter(find.byType(HawkApp)), const Offset(0, 5000));
+      await tester.pumpAndSettle();
+      await press(tester, 'CONNECT');
+      expect(client.calls.where((call) => call == 'stop' || call.startsWith('watch')), [
+        'stop',
+        isNot(contains('without')),
+      ]);
+      client.calls.clear();
+      await tester.tap(find.byIcon(Icons.arrow_back).last);
+      await tester.pumpAndSettle();
+      expect(client.calls.where((call) => call == 'stop' || call.startsWith('watch')), [
+        'stop',
+        'watch Living room PC without its screen',
+      ]);
+    }, variant: TargetPlatformVariant.only(platform));
+
+    testWidgets('a machine\'s processes on a $name', (tester) async {
+      final client = await open(tester, size, few);
+      await press(tester, 'Living room PC');
+      await press(tester, 'PROCESSES');
+      client.events.add(watching);
+      client.events.add(const AppEvent.elevated(elevated: false));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      expect(client.calls, contains('metrics 4'));
+      expect(client.calls, isNot(contains('metrics 1')));
+      const names = ['Editor.exe', 'browser.exe', 'System', 'player.exe', 'svchost.exe', 'explorer.exe', 'game.exe'];
+      sendMetrics(client, 20, {
+        't': 0,
+        'processes': [
+          for (final (index, name) in names.indexed)
+            {
+              'pid': name == 'System' ? 4 : 1200 + index * 8,
+              'name': name,
+              'user': index.isEven ? 'you' : 'SYSTEM',
+              'cpu': (index * 5) % 13 + .4,
+              'memory': (index * 377 % 900 + 40) * 1048576,
+              'threads': 12 + index,
+              'started': 1000 + index,
+            },
+        ],
+      });
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('7 processes'), findsOneWidget);
+      double top(String name) => tester.getTopLeft(find.text(name)).dy;
+      expect(top('game.exe'), greaterThan(top('browser.exe')), reason: 'by CPU');
+
+      // Not without a code.
+      await tester.tap(find.text('END').first);
+      await tester.pump();
+      expect(find.byType(HawkDialog), findsNothing);
+      client.events.add(const AppEvent.elevated(elevated: true));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('CONFIRM'), findsNothing);
+      await tester.tap(find.text('NAME'));
+      await tester.pump();
+      expect(top('browser.exe'), lessThan(top('Editor.exe')));
+      await picture(tester, 'processes-$name');
+      await tester.enterText(find.byType(TextField), 'edit');
+      await tester.pump();
+      expect(find.textContaining('1 of 7 processes'), findsOneWidget);
+      await tester.tap(find.text('END'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('End Editor.exe?'), findsOneWidget);
+      await tester.tap(find.text('END PROCESS'));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(client.calls, contains('end 1200 1000'));
+      client.events.add(const AppEvent.processEnded(pid: 1200, name: 'Editor.exe'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Ended Editor.exe (PID 1200).'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(platform));
+
+    testWidgets('a machine\'s config on a $name', (tester) async {
+      final client = await open(tester, size, few);
+      await press(tester, 'Living room PC');
+      await press(tester, 'CONFIG');
+      client.events.add(watching);
+      client.events.add(const AppEvent.elevated(elevated: true));
+      await tester.pump();
+      await tester.pump();
+      expect(client.calls.last, 'config');
+      expect(find.text('Loading the config…'), findsOneWidget);
+      void answer({String version = 'v1', int days = 90, bool saved = false, String error = ''}) => client.events.add(
+        AppEvent.config(
+          config: jsonEncode({
+            'version': version,
+            'writable': true,
+            'saved': saved,
+            'error': error,
+            'settings': [
+              {
+                'key': 'clipboard.mode',
+                'type': 'choice',
+                'description': 'Whether viewers share its clipboard.',
+                'choices': ['off', 'pull', 'sync'],
+                'apply': 'live',
+                'locked': false,
+                'value': 'pull',
+                'default': 'pull',
+              },
+              {
+                'key': 'metrics.history_days',
+                'type': 'integer',
+                'description': 'How long it keeps its history.',
+                'min': 1,
+                'max': 365,
+                'unit': 'days',
+                'apply': 'restart',
+                'locked': false,
+                'value': days,
+                'default': 90,
+              },
+              {
+                'key': 'shell.enabled',
+                'type': 'boolean',
+                'description': 'Whether it opens shells.',
+                'apply': 'live',
+                'locked': true,
+                'value': true,
+                'default': false,
+              },
+            ],
+          }),
+        ),
+      );
+      answer();
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '400');
+      await tester.pumpAndSettle();
+      expect(find.text('A whole number from 1 to 365.'), findsOneWidget);
+      await press(tester, 'SAVE');
+      expect(client.calls.last, 'config');
+      await tester.enterText(find.byType(TextField), '30');
+      await tester.pumpAndSettle();
+      await picture(tester, 'config-$name');
+      await press(tester, 'SAVE');
+      expect(client.calls.last, 'config {"version":"v1","changes":{"metrics.history_days":30}}');
+      // Refused, what was typed stays.
+      answer(error: 'the file changed');
+      await tester.pumpAndSettle();
+      expect(find.text('the file changed'), findsOneWidget);
+      expect(find.text('30'), findsOneWidget);
+      await press(tester, 'SAVE');
+      answer(version: 'v2', days: 30, saved: true);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Saved on the machine. What'), findsOneWidget);
+      expect(find.text('CHANGED'), findsNothing);
+      // One the machine never answers.
+      await tester.enterText(find.byType(TextField), '31');
+      await tester.pumpAndSettle();
+      await press(tester, 'SAVE');
+      await tester.pump(const Duration(seconds: 11));
+      expect(find.textContaining('No answer from the machine'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(platform));
+  }
+
+  testWidgets('a share for one viewing isn\'t used up by looking at the tab', (tester) async {
+    final client = await open(tester, desktop, [machine('Studio', role: 'control', singleView: true)]);
+    await press(tester, 'Studio');
+    await press(tester, 'ANALYTICS');
+    expect(client.calls.where((call) => call.startsWith('watch')), isEmpty);
+    await press(tester, 'CONNECT');
+    client.calls.clear();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('the tabs of a machine fit a phone', (tester) async {
     final client = await open(tester, phone, [machine('Living room PC', verified: false)]);
     client.answers['GET $shares'] = [share('friend', expiresAt: 4000000000)];
@@ -859,7 +1140,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
-    client.events.add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true));
+    client.events.add(
+      const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true),
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('More').first);
     await tester.pumpAndSettle();
@@ -1011,7 +1294,9 @@ void main() {
     client.calls.clear();
     await drop(['early.txt']);
     expect(find.text('The PC isn\'t connected right now.'), findsOneWidget);
-    client.events.add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true));
+    client.events.add(
+      const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true),
+    );
     await tester.pumpAndSettle(const Duration(seconds: 5));
 
     // It takes a code first.
@@ -1097,7 +1382,7 @@ void main() {
     await tester.pumpAndSettle();
     client.events
       ..add(const AppEvent.elevated(elevated: false))
-      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true));
+      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true));
     await tester.pumpAndSettle();
     expect(client.shell, isEmpty);
     await tester.tap(find.text('CONFIRM'));
@@ -1198,7 +1483,7 @@ void main() {
     // The relay says so before the machine answers.
     void accept() => client.events
       ..add(const AppEvent.elevated(elevated: true))
-      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true));
+      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true));
     accept();
     await tester.pump();
     await tester.pump();
@@ -1222,7 +1507,7 @@ void main() {
     await tester.pumpAndSettle();
     client.events
       ..add(const AppEvent.elevated(elevated: true))
-      ..add(const AppEvent.watching(canControl: true, canShell: false, clipboard: true, files: true));
+      ..add(const AppEvent.watching(canControl: true, canShell: false, clipboard: true, files: true, metrics: true));
     await tester.pumpAndSettle();
     expect(find.textContaining('doesn\'t allow shells'), findsOneWidget);
     expect(client.shell, isEmpty);

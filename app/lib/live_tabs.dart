@@ -1,0 +1,287 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'analytics_pane.dart';
+import 'config_pane.dart';
+import 'machine_config.dart';
+import 'main.dart';
+import 'metrics.dart';
+import 'processes_pane.dart';
+import 'relay.dart';
+import 'src/rust/api.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+enum LiveTab { analytics, processes, config }
+
+/// What the machine itself tells: its health, its processes and its config.
+/// They come over a view of it, as in the dashboard, only without the picture.
+/// One view serves all three, for as long as this is on the page.
+class LiveTabs extends StatefulWidget {
+  const LiveTabs({super.key, required this.client, required this.machine, required this.events, required this.tab});
+
+  final Client client;
+  final Machine machine;
+  final Stream<AppEvent> events;
+  final LiveTab tab;
+
+  @override
+  State<LiveTabs> createState() => _LiveTabsState();
+}
+
+class _LiveTabsState extends State<LiveTabs> {
+  /// The relay drops what it won't pass on without a word, and a machine can go
+  /// away before it answers.
+  static const _patience = Duration(seconds: 10);
+
+  late final StreamSubscription<AppEvent> _events;
+  Metrics _metrics = Metrics();
+  MachineConfig? _config;
+  bool _asked = false;
+  bool _watching = false;
+  bool _elevated = false;
+  bool _allowed = false;
+
+  /// The machine sends its numbers.
+  bool _subscribed = false;
+  String? _notice;
+  String? _note;
+
+  /// Run while the machine's answer is waited for.
+  Timer? _reading;
+  Timer? _saving;
+  Timer? _ending;
+
+  Client get _client => widget.client;
+  Machine get _machine => widget.machine;
+
+  @override
+  void initState() {
+    super.initState();
+    _events = widget.events.listen(_onEvent);
+    // A share for one viewing is used up by this: only if they say so.
+    if (_machine.online && !_machine.singleView) _connect();
+  }
+
+  @override
+  void didUpdateWidget(LiveTabs old) {
+    super.didUpdateWidget(old);
+    if (_machine.online && !_asked && !_machine.singleView) _connect();
+    if (old.tab != widget.tab) {
+      _note = null;
+      _follow();
+    }
+  }
+
+  @override
+  void dispose() {
+    _reading?.cancel();
+    _saving?.cancel();
+    _ending?.cancel();
+    unawaited(_events.cancel());
+    if (_asked) _client.stop();
+    super.dispose();
+  }
+
+  void _connect() {
+    _asked = true;
+    _notice = null;
+    _client.watch(machine: _machine.id, screen: false);
+  }
+
+  /// Asks for what the shown tab needs.
+  void _follow() {
+    final live = _watching && _allowed && widget.tab == LiveTab.analytics;
+    if (live != _subscribed) {
+      _subscribed = live;
+      _client.askMetrics(op: live ? MetricsOp.subscribe : MetricsOp.unsubscribe);
+      if (live) _askHistory(HistoryRange.last5m);
+    }
+    if (_watching && widget.tab == LiveTab.config) _readConfig();
+  }
+
+  void _askHistory(HistoryRange range) {
+    if (_watching) _client.askMetrics(op: MetricsOp.history, range: range.id);
+  }
+
+  void _readConfig() {
+    _client.readConfig();
+    _reading?.cancel();
+    _reading = Timer(_patience, () => setState(() {}));
+  }
+
+  void _saveConfig(Map<String, Object?> changes) {
+    _client.changeConfig(change: jsonEncode({'version': _config!.version, 'changes': changes}));
+    setState(() {
+      _note = null;
+      _saving = _waiting();
+    });
+  }
+
+  void _end(Process process) {
+    _client.endProcess(pid: process.pid, started: process.started);
+    setState(() {
+      _note = 'Ending ${process.name.isEmpty ? 'PID ${process.pid}' : process.name}…';
+      _ending = _waiting();
+    });
+  }
+
+  Timer _waiting() => Timer(_patience, () => setState(() => _note = 'No answer from the machine. Try again.'));
+
+  static bool _runs(Timer? timer) => timer?.isActive ?? false;
+
+  void _onEvent(AppEvent event) {
+    switch (event) {
+      case AppEvent_Watching(:final metrics):
+        setState(() {
+          _watching = true;
+          _subscribed = false;
+          _allowed = metrics;
+          _metrics = Metrics();
+          _notice = null;
+          _follow();
+        });
+      case AppEvent_Elevated(:final elevated):
+        setState(() => _elevated = elevated);
+      case AppEvent_Metrics(:final op, :final data):
+        setState(() => _metrics.handle(op, data));
+      case AppEvent_Config(:final config):
+        final parsed = MachineConfig.parse(config);
+        if (parsed == null) return;
+        _reading?.cancel();
+        _saving?.cancel();
+        setState(() {
+          _config = parsed;
+          _note = null;
+        });
+      case AppEvent_ProcessEnded(:final pid, :final name, :final failure):
+        _ending?.cancel();
+        final process = '${name.isEmpty ? 'The process' : name} (PID $pid)';
+        setState(() => _note = failure == null ? 'Ended $process.' : '$process wasn\'t ended: $failure.');
+        // So that it goes from the list at once.
+        _askProcesses();
+      case AppEvent_Offline():
+        _stopped('The machine is offline.');
+      case AppEvent_Reconnecting():
+        _stopped('Lost the relay. Reconnecting…');
+      case AppEvent_Refused(:final reason):
+        _stopped(reason);
+      default:
+        break;
+    }
+  }
+
+  void _askProcesses() {
+    if (_watching && _allowed) _client.askMetrics(op: MetricsOp.processes);
+  }
+
+  void _stopped(String notice) => setState(() {
+    _notice = notice;
+    _watching = _elevated = _subscribed = false;
+    _config = null;
+    _reading?.cancel();
+    _saving?.cancel();
+    _ending?.cancel();
+  });
+
+  Future<void> _unlock() async {
+    final code = await showDialog<String>(context: context, builder: (_) => const CodeDialog());
+    if (code == null) return;
+    try {
+      await _client.stepUp(code: code);
+    } catch (error) {
+      if (mounted) setState(() => _note = describe(error));
+    }
+  }
+
+  // --- Layout ----------------------------------------------------------------
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_watching) {
+      if (!_machine.online && _notice == null) return _line('The machine is offline.');
+      if (!_asked) {
+        return _line(
+          'Your access is for one viewing, and connecting for this uses it.',
+          action: HawkButton('Connect', look: Look.accent, onPressed: () => setState(_connect)),
+        );
+      }
+      return _line(_notice ?? 'Connecting…');
+    }
+    if (widget.tab == LiveTab.config) return _configTab();
+    if (!_allowed) {
+      return _line(
+        'This machine doesn\'t share its analytics with you: its config has them off, or your share doesn\'t include '
+        'them.',
+      );
+    }
+    if (widget.tab == LiveTab.analytics) return AnalyticsPane(metrics: _metrics, onAsk: _askHistory);
+    final canEnd = _machine.canEndProcesses;
+    return _under(
+      canEnd && !_elevated ? 'Ending a process' : null,
+      ProcessesPane(
+        metrics: _metrics,
+        canEnd: canEnd,
+        note: _note,
+        onAsk: _askProcesses,
+        onEnd: _elevated && !_runs(_ending) ? _end : null,
+      ),
+    );
+  }
+
+  Widget _configTab() {
+    final config = _config;
+    if (config == null) {
+      return _runs(_reading)
+          ? _line('Loading the config…')
+          : _line(
+              'No answer from the machine.',
+              action: HawkButton('Try again', onPressed: () => setState(_readConfig)),
+            );
+    }
+    final owner = _machine.role == 'owner';
+    return _under(
+      owner && !_elevated ? 'Changing the config' : null,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_note case final note?) Padding(padding: const EdgeInsets.only(bottom: 16), child: ErrorNote(note)),
+          ConfigPane(
+            config: config,
+            editable: owner && _elevated && config.writable,
+            saving: _runs(_saving),
+            onSave: _saveConfig,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Below the way to confirm [what] with a code, if that needs one still.
+  Widget _under(String? what, Widget child) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      if (what != null)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 16),
+          child: _line(
+            '$what needs a fresh code from your authenticator.',
+            action: HawkButton('Confirm', look: Look.accent, onPressed: _unlock),
+          ),
+        ),
+      child,
+    ],
+  );
+
+  Widget _line(String text, {Widget? action}) => Wrap(
+    spacing: 12,
+    runSpacing: 10,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Text(text, style: const TextStyle(color: Hawk.fg2)),
+      ?action,
+    ],
+  );
+}

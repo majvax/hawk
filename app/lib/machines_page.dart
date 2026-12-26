@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'activity.dart';
 import 'controls.dart';
 import 'format.dart';
+import 'live_tabs.dart';
 import 'kept.dart';
 import 'machine_settings.dart';
 import 'main.dart';
@@ -15,7 +16,19 @@ import 'theme.dart';
 import 'view_page.dart';
 import 'widgets.dart';
 
-enum _Tab { activity, sharing, machine }
+enum _Tab {
+  analytics('Analytics', LiveTab.analytics),
+  processes('Processes', LiveTab.processes),
+  config('Config', LiveTab.config),
+  activity('Activity'),
+  sharing('Sharing'),
+  machine('Machine');
+
+  const _Tab(this.label, [this.live]);
+
+  final String label;
+  final LiveTab? live;
+}
 
 /// The account's machines. Keeps the connection for the view page too.
 class MachinesPage extends StatefulWidget {
@@ -38,6 +51,7 @@ class _MachinesPageState extends State<MachinesPage> {
   List<Machine> _machines = const [];
   String? _selected;
   _Tab _tab = _Tab.activity;
+  bool _viewing = false;
 
   @override
   void initState() {
@@ -97,12 +111,29 @@ class _MachinesPageState extends State<MachinesPage> {
     _leave(null);
   }
 
-  void _watch(Machine machine, {Pane pane = Pane.screen}) => Navigator.push(
-    context,
-    MaterialPageRoute<void>(
+  /// There's one view at a time: a tab lets go of its own first, and takes it
+  /// again once the page is gone.
+  Future<void> _watch(Machine machine, {Pane pane = Pane.screen}) async {
+    if (_viewing) return;
+    setState(() => _viewing = true);
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    final page = MaterialPageRoute<void>(
       builder: (_) => ViewPage(client: widget.client, machine: machine, events: _events.stream, pane: pane),
-    ),
-  );
+    );
+    unawaited(Navigator.push(context, page));
+    await page.completed;
+    if (!mounted) return;
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) setState(() => _viewing = false);
+  }
+
+  static List<_Tab> _tabs(Machine machine) => [
+    if (machine.canSeeMetrics) ...[_Tab.analytics, _Tab.processes],
+    if (machine.canSeeConfig) _Tab.config,
+    _Tab.activity,
+    if (machine.role == 'owner') ...[_Tab.sharing, _Tab.machine],
+  ];
 
   // --- Layout ----------------------------------------------------------------
 
@@ -281,6 +312,8 @@ class _MachinesPageState extends State<MachinesPage> {
   Widget _pane(Machine machine, {required bool wide}) {
     final watching = machine.watching;
     final ends = machine.accessEnds;
+    final tabs = _tabs(machine);
+    final tab = tabs.contains(_tab) ? _tab : _Tab.activity;
     return ListView(
       padding: EdgeInsets.zero,
       children: [
@@ -340,20 +373,28 @@ class _MachinesPageState extends State<MachinesPage> {
             padding: const EdgeInsets.all(14),
             child: Text(hint, style: const TextStyle(color: Hawk.fg2, height: 1.5)),
           ),
-        if (machine.role == 'owner')
+        if (tabs.length > 1)
           HawkTabs(
-            tabs: const [(_Tab.activity, 'Activity'), (_Tab.sharing, 'Sharing'), (_Tab.machine, 'Machine')],
-            selected: _tab,
+            tabs: [for (final tab in tabs) (tab, tab.label)],
+            selected: tab,
             onSelect: (tab) => setState(() => _tab = tab),
           ),
         Padding(
           // Each machine's own.
           key: ValueKey(machine.id),
           padding: const EdgeInsets.all(14),
-          child: switch (machine.role == 'owner' ? _tab : _Tab.activity) {
+          child: switch (tab) {
+            // They share one view.
+            _Tab(live: final live?) when !_viewing => LiveTabs(
+              client: widget.client,
+              machine: machine,
+              events: _events.stream,
+              tab: live,
+            ),
             _Tab.activity => ActivityList(client: widget.client, machine: machine.id),
             _Tab.sharing => SharingPanel(client: widget.client, machine: machine),
             _Tab.machine => MachineSettings(client: widget.client, machine: machine),
+            _ => const SizedBox(),
           },
         ),
       ],

@@ -15,6 +15,7 @@ use hawk_client::protocol::{self, Command, InputEvent};
 use hawk_client::session::Request;
 use hawk_client::statement;
 use hawk_client::tls::Pin;
+use serde_json::json;
 
 use crate::files::Files;
 use crate::frb_generated::StreamSink;
@@ -47,6 +48,10 @@ pub struct Machine {
     pub version: Option<String>,
     /// Whether its health can be shared.
     pub has_metrics: bool,
+    /// Whether this account may read it, or the config, or end processes.
+    pub can_see_metrics: bool,
+    pub can_see_config: bool,
+    pub can_end_processes: bool,
     /// Base64: what [`Client::sign_machine`] vouches for.
     pub public_key: Option<String>,
     /// Whether its owner vouched for that key. Nobody can watch it before.
@@ -70,7 +75,8 @@ pub enum AppEvent {
     /// The machine let us in. `can_shell` is off too if its config says so.
     /// So is `files`. `clipboard` is whether its clipboard is shared with us
     /// at all.
-    Watching { can_control: bool, can_shell: bool, clipboard: bool, files: bool },
+    /// `metrics` is whether we may read how it's doing.
+    Watching { can_control: bool, can_shell: bool, clipboard: bool, files: bool, metrics: bool },
     /// Whether input gets through; if not, ask for a code and step up.
     Elevated { elevated: bool },
     /// The picture's size, once it's known or when it changes.
@@ -83,6 +89,13 @@ pub enum AppEvent {
     Quality { preset: String, bitrate: u32, fps: u32 },
     /// Ctrl+Alt+Del was pressed, or why not.
     Sas { failure: Option<String> },
+    /// How the machine is doing, as JSON, by the ops of
+    /// machine/service/metrics.hpp.
+    Metrics { op: u8, data: String },
+    /// Its config, as JSON: asked for, or as it is after a change.
+    Config { config: String },
+    /// Whether [`Client::end_process`] did, and if not why.
+    ProcessEnded { pid: i64, name: String, failure: Option<String> },
     Stats { stats: Stats },
     /// From the machine's shells: an op, a JSON header and bytes, as in
     /// machine/service/shell.hpp.
@@ -560,6 +573,34 @@ impl Client {
                 PowerAction::ShutDown => protocol::PowerAction::ShutDown,
             })
         });
+    }
+
+    /// Asks how the machine is doing. Answered with [`AppEvent::Metrics`].
+    #[frb(sync)]
+    pub fn ask_metrics(&self, op: u8, range: Option<String>) {
+        let header = range.map_or(json!({}), |range| json!({ "range": range }));
+        view::act(&self.connection, move |view| view.message(Request::Metrics, op, &header, &[]));
+    }
+
+    /// Answered with [`AppEvent::Config`].
+    #[frb(sync)]
+    pub fn read_config(&self) {
+        view::act(&self.connection, |view| view.request(Request::ConfigGet, &[]));
+    }
+
+    /// Changes it: JSON with the `version` it was made against and the
+    /// `changes`. Answered the same.
+    #[frb(sync)]
+    pub fn change_config(&self, change: String) {
+        view::act(&self.connection, move |view| view.request(Request::ConfigSet, change.as_bytes()));
+    }
+
+    /// `started` tells it from another that got its number since. Answered
+    /// with [`AppEvent::ProcessEnded`].
+    #[frb(sync)]
+    pub fn end_process(&self, pid: i64, started: i64) {
+        let target = json!({ "pid": pid, "started": started }).to_string();
+        view::act(&self.connection, move |view| view.request(Request::EndProcess, target.as_bytes()));
     }
 
     /// Presses Ctrl+Alt+Del. Answered with [`AppEvent::Sas`].

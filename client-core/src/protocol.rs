@@ -131,6 +131,11 @@ impl Machine {
         self.has("metrics")
     }
 
+    /// Whether it sends its config. An older one doesn't.
+    pub fn has_config(&self) -> bool {
+        self.config && self.has("config")
+    }
+
     pub fn has_files(&self) -> bool {
         self.has("files")
     }

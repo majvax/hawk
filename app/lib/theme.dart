@@ -17,6 +17,9 @@ abstract final class Hawk {
 
   /// What's live or taking input, and nothing else.
   static const accent = Color(0xFF00D5DF);
+
+  /// Beside the accent in a chart.
+  static const second = Color(0xFFA78BFA);
   static const ok = Color(0xFF10B981);
   static const warn = Color(0xFFF59E0B);
   static const err = Color(0xFFEF4444);
