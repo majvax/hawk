@@ -423,7 +423,8 @@ class HawkDialog extends StatelessWidget {
           spacing: 16,
           children: [
             Text(title, style: Theme.of(context).textTheme.titleMedium),
-            body,
+            // A phone on its side has little room.
+            Flexible(child: SingleChildScrollView(child: body)),
             Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: actions),
           ],
         ),

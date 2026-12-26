@@ -261,6 +261,10 @@ fn displays(current: &str) -> Value {
     json!({ "type": "displays", "displays": displays, "current": current })
 }
 
+fn quality(preset: &str) -> Value {
+    json!({ "type": "quality", "preset": preset, "bitrate": 8_000_000, "fps": FPS })
+}
+
 async fn play(
     machine: &mut FakeMachine,
     pictures: &[(bool, Vec<u8>)],
@@ -305,6 +309,7 @@ async fn play(
                         let accepted = machine.accept(&message).await;
                         println!("viewer {} is watching", accepted.id);
                         machine.say(displays(&display)).await;
+                        machine.say(quality("auto")).await;
                         viewers.insert(accepted.id, accepted);
                     }
                     "viewer_left" => {
@@ -345,6 +350,13 @@ async fn play(
                         println!("shows {display}");
                         machine.say(displays(&display)).await;
                     }
+                    "quality" => {
+                        let Some(viewer) = viewers.get(&viewer) else { continue };
+                        let preset = String::from_utf8_lossy(&viewer.open(&message, b"hawk-quality-v1")).into_owned();
+                        println!("quality {preset}");
+                        machine.say(quality(&preset)).await;
+                    }
+                    "sas" => println!("Ctrl+Alt+Del"),
                     "power" => {
                         if let Some(viewer) = viewers.get(&viewer) {
                             println!("power action {:?}", viewer.open(&message, b"hawk-power-v1"));

@@ -39,6 +39,21 @@ and changes what everyone watching sees.
 
 <img src="displays.png" width="300" alt="Two displays to pick from: a tall one on the left, and the wide one being shown">
 
+## Quality
+
+*Quality* in the More menu sets what the stream is encoded at: Auto, which
+follows the connection, or a fixed one from Low to Max. It needs control, and
+changes for everyone watching.
+
+## Power
+
+*Power* in the More menu locks the PC, signs out, restarts it, shuts it down or
+puts it to sleep, where it can, and presses Ctrl+Alt+Del. It needs control, and
+what closes apps or leaves the PC off asks first. With a keyboard,
+**Ctrl+Alt+End** presses Ctrl+Alt+Del on the PC.
+
+<img src="power.png" width="300" alt="The power menu: Send Ctrl+Alt+Del, Lock, Sign out, Sleep, Restart, Shut down">
+
 ## Sound
 
 The PC's sound plays with its screen, unless you turn it off with the button in

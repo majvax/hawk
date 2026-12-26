@@ -450,6 +450,95 @@ void main() {
     expect(client.calls.last, 'show all');
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('the quality and the power', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('hawk/video'),
+      (call) async => call.method == 'texture' ? 1 : null,
+    );
+    final client = await open(tester, phone, few);
+    await tester.tap(find.text('Living room PC'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONNECT'));
+    await tester.pumpAndSettle();
+    client.events
+      ..add(const AppEvent.watching(canControl: true, canShell: false, clipboard: true, files: false))
+      ..add(const AppEvent.quality(preset: 'auto', bitrate: 4000000, fps: 60));
+    await tester.pumpAndSettle();
+    Future<void> choose(List<String> what) async {
+      await tester.tap(find.bySemanticsLabel('More').first);
+      await tester.pumpAndSettle();
+      for (final text in what) {
+        await tester.tap(find.text(text).last);
+        await tester.pumpAndSettle();
+      }
+    }
+
+    // Quality changes no more than what's seen; power asks for a code first.
+    await choose(['Quality']);
+    await picture(tester, 'quality-phone');
+    await tester.tap(find.text('BALANCED'));
+    await tester.pumpAndSettle();
+    expect(client.calls.last, 'quality balanced');
+    await choose([]);
+    expect(find.text('Power'), findsNothing);
+    await tester.tapAt(const Offset(10, 500));
+    await tester.pumpAndSettle();
+
+    client.events.add(const AppEvent.elevated(elevated: true));
+    await tester.pumpAndSettle();
+    await choose(['Power']);
+    await picture(tester, 'power-phone');
+    expect(find.text('SLEEP'), findsOneWidget);
+    expect(find.text('HIBERNATE'), findsNothing);
+    // On its side, the last of them is a scroll away.
+    tester.view.physicalSize = Size(phone.height, phone.width) * tester.view.devicePixelRatio;
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('SHUT DOWN'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(find.text('SHUT DOWN')).bottom, lessThan(phone.width));
+    tester.view.physicalSize = phone * tester.view.devicePixelRatio;
+    await tester.pumpAndSettle();
+    // Nothing is lost by locking it.
+    await tester.tap(find.text('LOCK'));
+    await tester.pumpAndSettle();
+    expect(client.calls.last, 'power lock');
+    expect(find.textContaining('Locked Living room PC'), findsOneWidget);
+
+    await choose(['Power', 'RESTART']);
+    expect(client.calls.last, 'power lock');
+    expect(find.text('Restart Living room PC?'), findsOneWidget);
+    await picture(tester, 'restart-phone');
+    await tester.tap(find.text('CANCEL'));
+    await tester.pumpAndSettle();
+    expect(client.calls.last, 'power lock');
+    await choose(['Power', 'RESTART', 'RESTART']);
+    expect(client.calls.last, 'power restart');
+
+    await choose(['Power', 'SEND CTRL+ALT+DEL']);
+    expect(client.calls.last, 'Ctrl+Alt+Del');
+    client.events.add(const AppEvent.sas(failure: 'A policy of Windows forbids it.'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ctrl+Alt+Del wasn\'t pressed. A policy of Windows forbids it.'), findsOneWidget);
+    // Or from a keyboard, where the PC gets no End.
+    client.calls.clear();
+    Focus.of(tester.element(find.byType(Texture))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.end);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(client.calls.where((call) => call == 'Ctrl+Alt+Del'), hasLength(1));
+    expect(client.calls.where((call) => call.contains('End')), isEmpty);
+    client.events.add(const AppEvent.sas());
+    await tester.pumpAndSettle();
+    // Without an answer, it says so.
+    await choose(['Power', 'SEND CTRL+ALT+DEL']);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(find.text('The PC didn\'t answer Ctrl+Alt+Del.'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('files, both ways', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('hawk/video'),

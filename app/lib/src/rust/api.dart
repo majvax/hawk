@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `files`, `input`, `lock`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -68,10 +68,15 @@ abstract class Client implements RustOpaqueInterface {
     required double y,
   });
 
+  void power({required PowerAction action});
+
   void pressButton({required MouseButton button, required bool down});
 
   /// `code` names the physical key, as `KeyboardEvent.code` does.
   void pressKey({required String code, required bool down});
+
+  /// Presses Ctrl+Alt+Del. Answered with [`AppEvent::Sas`].
+  void pressSas();
 
   /// Answered with [`AppEvent::Clipboard`].
   void readClipboard();
@@ -100,6 +105,10 @@ abstract class Client implements RustOpaqueInterface {
   /// Shows that display to everyone watching. Answered with
   /// [`AppEvent::Displays`].
   void selectDisplay({required String id});
+
+  /// Encodes the stream at that preset, for everyone watching. Answered with
+  /// [`AppEvent::Quality`].
+  void selectQuality({required String preset});
 
   /// To the machine's shells, as [`AppEvent::Shell`] is from them.
   void sendShell({
@@ -161,6 +170,17 @@ sealed class AppEvent with _$AppEvent {
     required List<PcDisplay> displays,
     required String current,
   }) = AppEvent_Displays;
+
+  /// What the stream is encoded at: a preset, bits per second and frames per
+  /// second. Not told by an older machine.
+  const factory AppEvent.quality({
+    required String preset,
+    required int bitrate,
+    required int fps,
+  }) = AppEvent_Quality;
+
+  /// Ctrl+Alt+Del was pressed, or why not.
+  const factory AppEvent.sas({String? failure}) = AppEvent_Sas;
   const factory AppEvent.stats({required Stats stats}) = AppEvent_Stats;
 
   /// From the machine's shells: an op, a JSON header and bytes, as in
@@ -290,6 +310,12 @@ class Machine {
 
   /// Whether it can have shells, and this account's role opens them.
   final bool canShell;
+
+  /// Whether it takes these, and this account's role may ask.
+  final bool canPower;
+  final bool canSleep;
+  final bool canHibernate;
+  final bool canPressSas;
   final String? version;
 
   /// Unix seconds.
@@ -316,6 +342,10 @@ class Machine {
     required this.hasScreen,
     required this.canSendFiles,
     required this.canShell,
+    required this.canPower,
+    required this.canSleep,
+    required this.canHibernate,
+    required this.canPressSas,
     this.version,
     this.lastSeen,
     this.accessEnds,
@@ -336,6 +366,10 @@ class Machine {
       hasScreen.hashCode ^
       canSendFiles.hashCode ^
       canShell.hashCode ^
+      canPower.hashCode ^
+      canSleep.hashCode ^
+      canHibernate.hashCode ^
+      canPressSas.hashCode ^
       version.hashCode ^
       lastSeen.hashCode ^
       accessEnds.hashCode ^
@@ -358,6 +392,10 @@ class Machine {
           hasScreen == other.hasScreen &&
           canSendFiles == other.canSendFiles &&
           canShell == other.canShell &&
+          canPower == other.canPower &&
+          canSleep == other.canSleep &&
+          canHibernate == other.canHibernate &&
+          canPressSas == other.canPressSas &&
           version == other.version &&
           lastSeen == other.lastSeen &&
           accessEnds == other.accessEnds &&
@@ -417,6 +455,8 @@ sealed class Placed with _$Placed {
   /// Why not: it's in the drop folder.
   const factory Placed.not(String field0) = Placed_Not;
 }
+
+enum PowerAction { lock, signOut, sleep, hibernate, restart, shutDown }
 
 class RemoteFile {
   final String name;

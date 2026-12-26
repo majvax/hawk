@@ -92,6 +92,10 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
             has_screen: machine.has_screen(),
             can_send_files: machine.role.can_use_files() && machine.has_files(),
             can_shell: machine.role.can_open_shells() && machine.has_shell(),
+            can_power: machine.role.can_control() && machine.power,
+            can_sleep: machine.sleep,
+            can_hibernate: machine.hibernate,
+            can_press_sas: machine.role.can_control() && machine.sas,
             version: machine.version.clone(),
             last_seen: machine.last_seen_at,
             access_ends: machine.access_expires_at,
@@ -199,6 +203,8 @@ fn on_news(news: News, screen: &Mutex<Screen>, start_files: impl FnOnce() -> Fil
             Some(AppEvent::Shell { op: message.op, header: message.header.to_string(), data: message.data })
         }
         News::View(Update::Clipboard { text, pushed }) => Some(AppEvent::Clipboard { text, pushed }),
+        News::View(Update::Quality { preset, bitrate, fps }) => Some(AppEvent::Quality { preset, bitrate, fps }),
+        News::View(Update::Sas(pressed)) => Some(AppEvent::Sas { failure: pressed.err() }),
         News::View(Update::Displays { displays, current }) => {
             let display = |display: protocol::Display| {
                 let (width, height) = (i32::try_from(display.width).ok()?, i32::try_from(display.height).ok()?);

@@ -37,6 +37,11 @@ pub struct Machine {
     pub can_send_files: bool,
     /// Whether it can have shells, and this account's role opens them.
     pub can_shell: bool,
+    /// Whether it takes these, and this account's role may ask.
+    pub can_power: bool,
+    pub can_sleep: bool,
+    pub can_hibernate: bool,
+    pub can_press_sas: bool,
     pub version: Option<String>,
     /// Unix seconds.
     pub last_seen: Option<i64>,
@@ -62,6 +67,11 @@ pub enum AppEvent {
     /// The machine's displays, and the one it shows, or `all` for every one in
     /// one picture. Not told by an older one.
     Displays { displays: Vec<PcDisplay>, current: String },
+    /// What the stream is encoded at: a preset, bits per second and frames per
+    /// second. Not told by an older machine.
+    Quality { preset: String, bitrate: u32, fps: u32 },
+    /// Ctrl+Alt+Del was pressed, or why not.
+    Sas { failure: Option<String> },
     Stats { stats: Stats },
     /// From the machine's shells: an op, a JSON header and bytes, as in
     /// machine/service/shell.hpp.
@@ -185,6 +195,16 @@ pub enum LocalFile {
     Path(String),
     /// Android's: open, and no longer the caller's to close.
     Descriptor(i32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PowerAction {
+    Lock,
+    SignOut,
+    Sleep,
+    Hibernate,
+    Restart,
+    ShutDown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -407,6 +427,33 @@ impl Client {
     #[frb(sync)]
     pub fn select_display(&self, id: String) {
         view::act(&self.connection, move |view| view.select_display(&id));
+    }
+
+    /// Encodes the stream at that preset, for everyone watching. Answered with
+    /// [`AppEvent::Quality`].
+    #[frb(sync)]
+    pub fn select_quality(&self, preset: String) {
+        view::act(&self.connection, move |view| view.request(Request::Quality, preset.as_bytes()));
+    }
+
+    #[frb(sync)]
+    pub fn power(&self, action: PowerAction) {
+        view::act(&self.connection, move |view| {
+            view.power(match action {
+                PowerAction::Lock => protocol::PowerAction::Lock,
+                PowerAction::SignOut => protocol::PowerAction::SignOut,
+                PowerAction::Sleep => protocol::PowerAction::Sleep,
+                PowerAction::Hibernate => protocol::PowerAction::Hibernate,
+                PowerAction::Restart => protocol::PowerAction::Restart,
+                PowerAction::ShutDown => protocol::PowerAction::ShutDown,
+            })
+        });
+    }
+
+    /// Presses Ctrl+Alt+Del. Answered with [`AppEvent::Sas`].
+    #[frb(sync)]
+    pub fn press_sas(&self) {
+        view::act(&self.connection, |view| view.send_sas());
     }
 
     /// The machine's drop folder, again. Answered, as all about files, with
