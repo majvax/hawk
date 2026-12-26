@@ -29,7 +29,7 @@ photograph phone 2340,1080 "#phone"
 
 nice -n 15 "${BLENDER:-blender}" -b --factory-startup -P film.py -- \
   --cut "$cut" --screens "$work/screens" --out "$work/$cut" \
-  --samples "${SAMPLES:-32}" --threads "${THREADS:-$(($(nproc) * 3 / 4))}" | grep --line-buffered "^frame"
+  --samples "${SAMPLES:-32}" --threads "${THREADS:-$(($(nproc) * 3 / 4))}" | { grep --line-buffered "^frame" || true; }  # none if all are there
 
 # What's bright glows, twice: a tight halo and a wide one. Then a breath of
 # grain, without which the dark parts would come out in bands.
