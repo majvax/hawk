@@ -111,8 +111,69 @@ encrypted like the rest.
 
 ## Alerts
 
-**Alerts** at the top of a machine's page warns you when it's busy, full,
-hot or gone:
+A machine can tell you when it's busy, full, hot or gone, whether or not
+anyone is looking. That takes two steps.
+
+**1. Say how to tell you**, under **Alerts** in **Settings**:
+
+| | What it needs |
+|---|---|
+| **Email** | A server that [sends email](/docs/relay#email). It goes to your account's own address. |
+| **ntfy** | The address of a topic, for [ntfy](https://ntfy.sh)'s app on your phone. Whoever knows the topic can read it: choose a name nobody would guess. |
+| **Discord**, **Slack** | The address of a webhook, made in the channel's or the app's settings. |
+| **Webhook** | Any `https://` address. It gets a `POST` with JSON, below. |
+
+**Send a test** tells you at once whether it works.
+
+**2. Say what's worth telling**, on the machine's **Alerts** tab:
+
+<img src="images/alerts.png" alt="A machine's Alerts tab: offline for five minutes tells the phone, so does the processor over 90% for a minute, a full drive tells everyone, and what happened lately" />
+
+- **Offline** for a number of minutes. The server notices this one, so it can
+  be set while the machine is off;
+- **CPU**, **Memory** or **Temperature** (CPU or any graphics card) over a
+  limit for a number of seconds;
+- **A drive's free space** under a percentage.
+
+Each one goes by the ways you tick, and the tab lists the last hundred things
+that happened. Only the machine's owner has this tab. The machine has to be up
+to date, and online to change anything but **Offline**. One that loses its
+connection keeps the last twenty alerts and sends them once it's back.
+
+An alert is over once the number is back past the line by a margin (10 points
+of CPU, 5 of memory, 2 of free space, 5 °C) for 10 seconds, so a number
+hovering at the line doesn't keep telling you. Near the ends of the scale the
+margin stops at 0% or 100%: CPU over 1% is over at 0%, free space under 99% at
+100% free. You're told that too, unless you turn it off. At most 40 messages
+an hour go out for one account.
+
+**Who reads them:** unlike the numbers themselves, an alert isn't end-to-end
+encrypted. The server passes it on, and so does the service you chose. Tick a
+way under **Without details** and it only says that the machine needs
+attention, and the server isn't told more either. **Offline** is always said
+in full: the server knows that anyway.
+
+A webhook gets this, `event` being `alert`, `over` or `test`:
+
+```json
+{
+  "event": "alert",
+  "machine": { "id": "…", "name": "Build server" },
+  "message": "Build server: / has 6% free (under 10%)",
+  "details": "/ has 6% free (under 10%)",
+  "at": "2026-12-27T09:12:00Z"
+}
+```
+
+`machine` is null for a test, `details` without details. Redirects aren't
+followed, and an address that doesn't answer is tried twice more within
+minutes.
+
+### In the browser
+
+**Set up**, at the bottom of that tab, has your browser warn you as well, on
+the page. On a machine shared with you it's **Alerts** at the top. The same
+rules can be set there:
 
 - **CPU** over a percentage for a number of seconds;
 - **Memory** over a percentage;
@@ -128,7 +189,7 @@ past the line by a margin (10 points of CPU, 5 of memory, 2 of free space,
 warning. Near the ends of the scale the margin stops at 0% or 100%: CPU
 over 1% clears at 0%, free space under 99% at 100% free.
 
-Alerts are checked **by your browser, while the dashboard is open**: the
+These are checked **by your browser, while the dashboard is open**: the
 numbers are end-to-end encrypted, so the relay can't watch them for you.
 CPU, memory, disk and temperature are checked while you're connected to
 the machine; offline, for every machine in your list. They're kept in this
