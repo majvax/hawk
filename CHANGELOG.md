@@ -5,6 +5,9 @@ Each release's section becomes its release notes (see
 
 ## Unreleased
 
+- **Files go where you drop them.** Drop files on a PC's screen and they land
+  on its desktop, in the open folder or in the program you let go over, instead
+  of always in the drop folder. It needs control. Update the machine.
 - **Add a machine without copying anything.** *Add machine* saves a setup
   file with the relay's address, its pin and the one-time code. Put it next
   to `hawk-setup.exe` and the setup window offers to use it, naming the relay

@@ -183,7 +183,7 @@ const NO_FILES: FilesState = { enabled: false, listing: null, listingError: null
 
 export interface FileActions {
   list: () => void;
-  upload: (files: File[]) => void;
+  upload: (files: File[], place?: { x: number; y: number }) => void;
   download: (file: RemoteFile, sink: Sink) => void;
   cancel: (id: string) => void;
   retry: (id: string) => void;
@@ -1571,8 +1571,11 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
 
   const fileActions = useRef<FileActions>({
     list: () => fileManagerRef.current?.list(),
-    upload: (picked) => {
-      for (const file of picked) fileManagerRef.current?.upload(file);
+    upload: (picked, place) => {
+      fileManagerRef.current?.upload(
+        picked,
+        place === undefined ? null : { ...place, display: displayRef.current ?? "" },
+      );
     },
     download: (file, sink) => fileManagerRef.current?.download(file, sink),
     cancel: (id) => fileManagerRef.current?.cancel(id),

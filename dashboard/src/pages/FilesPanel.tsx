@@ -32,6 +32,9 @@ function TransferRow({ transfer, actions }: { transfer: Transfer; actions: FileA
   if (transfer.state === "moving") status = `${percent}%`;
   if (transfer.state === "done" && transfer.direction === "up" && transfer.savedAs !== null) {
     status = transfer.savedAs === transfer.name ? "Saved" : `Saved as ${transfer.savedAs}`;
+    if (transfer.placed === "waiting") status = "Dropping";
+    else if (transfer.placed === "there") status = "Dropped where you let go";
+    else if (transfer.placed !== null) status = `In this folder: ${transfer.placed.not}`;
   }
   if (transfer.state === "failed" && transfer.message !== null) status = transfer.message;
   return (

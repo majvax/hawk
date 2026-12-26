@@ -15,6 +15,8 @@ export const FILE_OP = {
   fetch: 4,
   ack: 5,
   cancel: 6,
+  aim: 7,
+  drop: 8,
   listing: 17,
   accepted: 18,
   progress: 19,
@@ -22,6 +24,7 @@ export const FILE_OP = {
   meta: 21,
   data: 22,
   error: 23,
+  dropped: 24,
 } as const;
 
 const CHUNK_SIZE = 64 * 1024;
@@ -39,6 +42,9 @@ export interface RemoteFile {
 export interface Listing {
   dir: string;
   files: RemoteFile[];
+  // Whether files can go where they're let go on the screen. Not said by
+  // machines from before that.
+  places?: boolean;
 }
 
 export type TransferState =
@@ -63,6 +69,24 @@ export interface Transfer {
   // was downloaded so far had to be thrown away.
   retryable: boolean;
   savedAs: string | null; // up: the name the machine gave it
+  // For one let go on the screen: whether it got there, or why it's in the
+  // drop folder instead.
+  placed: "waiting" | "there" | { not: string } | null;
+}
+
+// Where on the screen files were let go, as with the mouse: fractions of
+// the picture of that display.
+export interface Place {
+  x: number;
+  y: number;
+  display: string;
+}
+
+// Uploads let go together at one place.
+interface Group {
+  id: string;
+  uploads: string[];
+  dropping: boolean; // all there: the machine is dropping them
 }
 
 // Where a download is written: a file the viewer picked (streamed to disk),
@@ -115,6 +139,7 @@ export class FileManager {
   listingError: string | null = null;
   private readonly transfers = new Map<string, Active>();
   private sender: FileSender | null = null;
+  private groups: Group[] = [];
 
   constructor(private readonly onChange: () => void) {}
 
@@ -127,7 +152,11 @@ export class FileManager {
         transfer.state = "interrupted";
       }
     }
-    if (sender !== null) {
+    if (sender === null) {
+      // The machine forgets where they were let go.
+      for (const group of this.groups) this.settle(group, { not: "the connection dropped meanwhile" });
+      this.groups = [];
+    } else {
       for (const transfer of this.transfers.values()) {
         if (transfer.state === "interrupted") transfer.state = "queued";
       }
@@ -143,7 +172,7 @@ export class FileManager {
 
   snapshot(): Transfer[] {
     return [...this.transfers.values()].map(
-      ({ id, direction, name, size, moved, state, message, retryable, savedAs }): Transfer => ({
+      ({ id, direction, name, size, moved, state, message, retryable, savedAs, placed }): Transfer => ({
         id,
         direction,
         name,
@@ -153,11 +182,28 @@ export class FileManager {
         message,
         retryable,
         savedAs,
+        placed,
       }),
     );
   }
 
-  upload(file: File): void {
+  // At `place`, they go there once they're all on the machine; to be called
+  // when they're let go. Otherwise they stay in the drop folder.
+  upload(files: File[], place: Place | null = null): void {
+    const uploads = files.map((file) => this.add(file));
+    if (place !== null && this.listing?.places === true && uploads.length > 0) {
+      const id = crypto.randomUUID();
+      if (this.send(FILE_OP.aim, { id, ...place })) {
+        const group: Group = { id, uploads, dropping: false };
+        this.groups.push(group);
+        this.settle(group, "waiting");
+      }
+    }
+    this.schedule();
+    this.onChange();
+  }
+
+  private add(file: File): string {
     const id = crypto.randomUUID();
     this.transfers.set(id, {
       id,
@@ -169,13 +215,35 @@ export class FileManager {
       message: null,
       retryable: true,
       savedAs: null,
+      placed: null,
       file,
       sha256: null,
       next: 0,
       reading: false,
     });
-    this.schedule();
-    this.onChange();
+    return id;
+  }
+
+  private settle(group: Group, placed: Transfer["placed"]): void {
+    for (const id of group.uploads) {
+      const upload = this.transfers.get(id);
+      if (upload !== undefined) {
+        upload.placed = upload.state === "failed" || upload.state === "cancelled" ? null : placed;
+      }
+    }
+  }
+
+  // Has the machine drop those that are all there, together.
+  private dropArrived(): void {
+    this.groups = this.groups.filter((group) => {
+      if (group.dropping) return true;
+      const uploads = group.uploads.flatMap((id) => this.transfers.get(id) ?? []);
+      if (!uploads.every(({ state }) => state === "done" || state === "failed" || state === "cancelled")) return true;
+      const names = uploads.flatMap(({ state, savedAs }) => (state === "done" && savedAs !== null ? [savedAs] : []));
+      this.send(FILE_OP.drop, { id: group.id, names });
+      group.dropping = true;
+      return names.length > 0; // the machine doesn't answer about none
+    });
   }
 
   download(file: RemoteFile, sink: Sink): void {
@@ -190,6 +258,7 @@ export class FileManager {
       message: null,
       retryable: true,
       savedAs: null,
+      placed: null,
       sink,
       hash: new Sha256(),
       sha256: null,
@@ -235,6 +304,7 @@ export class FileManager {
       if (transfer.direction === "down" && transfer.state !== "done") transfer.sink.abort();
     }
     this.transfers.clear();
+    this.groups = [];
     this.sender = null;
   }
 
@@ -248,6 +318,14 @@ export class FileManager {
     const header = (typeof rawHeader === "object" && rawHeader !== null ? rawHeader : {}) as ReplyHeader;
     if (op === FILE_OP.error && (header.id === undefined || header.id === "")) {
       this.listingError = header.message ?? "the machine couldn't list its files";
+      this.onChange();
+      return;
+    }
+    const group = this.groups.find(({ id }) => id === header.id);
+    if (group !== undefined) {
+      this.groups = this.groups.filter((other) => other !== group);
+      this.settle(group, op === FILE_OP.dropped ? "there" : { not: header.message ?? "the machine refused" });
+      this.list(); // they may have left the folder
       this.onChange();
       return;
     }
@@ -280,6 +358,7 @@ export class FileManager {
   // Starts queued transfers while there are free slots.
   private schedule(): void {
     if (this.sender === null) return;
+    this.dropArrived();
     for (const direction of ["up", "down"] as const) {
       const busy = [...this.transfers.values()].filter(
         (transfer) =>

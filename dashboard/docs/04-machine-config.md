@@ -136,7 +136,9 @@ pictures stay text-only.
 
 File transfer goes through **one folder**, never an arbitrary path:
 uploads land in it, and only its contents can be downloaded. Every file
-operation runs as the signed-in user, never as SYSTEM.
+operation runs as the signed-in user, never as SYSTEM. Files dropped on the
+screen by someone with control are then dragged from there to where they let
+go, which they could also do with the mouse.
 
 - `drop_dir` must be an absolute path, and may use the user's environment
   variables. Write it as a literal string with single quotes, or double
