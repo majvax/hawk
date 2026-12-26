@@ -10,10 +10,13 @@
 //! - `hub`: the viewers here now, and the encryption with each.
 //! - `shells`, `pty`, `history`: the shells.
 //! - `metrics`: how busy the computer is, and has been.
+//! - `alerts`: when that's worth telling somebody.
 //! - `relay`: the connection.
 
 #[cfg(target_os = "linux")]
 mod access;
+#[cfg(target_os = "linux")]
+mod alerts;
 #[cfg(target_os = "linux")]
 mod history;
 #[cfg(target_os = "linux")]

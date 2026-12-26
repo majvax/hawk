@@ -377,6 +377,9 @@ impl Agent {
         let (lists, mut listed) = unbounded_channel();
         let mut views = Views::new(screen, self.metrics.is_some(), lists);
         let mut samples = self.metrics.as_ref().map(|metrics| metrics.samples.clone());
+        let mut noticed = self.metrics.as_ref().map(|metrics| metrics.noticed.clone());
+        // What happened while the relay couldn't be reached.
+        self.tell_alerts(&mut link).await?;
         let mut pinged = Instant::now();
         let mut tick = interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -396,6 +399,7 @@ impl Agent {
                     let to_all: Vec<Reply> = views.counting.iter().map(|viewer| (*viewer, sample.clone())).collect();
                     send(&mut link, &mut views.hub, Channel::Metrics, to_all).await?;
                 }
+                () = next_notice(&mut noticed) => self.tell_alerts(&mut link).await?,
                 _ = tick.tick() => {
                     self.turn_away(&mut views, &mut link).await?;
                     views.attend();
@@ -520,7 +524,8 @@ impl Agent {
                     metrics::op::UNSUBSCRIBE => drop(views.counting.remove(&viewer)),
                     _ => {}
                 }
-                let answers = self.metrics.as_ref().map(|metrics| metrics.answer(viewer, &asked, &views.lists));
+                let owner = hub.admission(viewer).is_some_and(|who| who.role == "owner");
+                let answers = self.metrics.as_ref().map(|metrics| metrics.answer(viewer, owner, &asked, &views.lists));
                 let answers = answers.into_iter().flatten().map(|answer| (viewer, answer));
                 send(link, hub, Channel::Metrics, answers).await
             }
@@ -547,6 +552,18 @@ impl Agent {
     }
 
     /// Whether the owner's signatures still allow them here, right now.
+    /// Has the relay pass on every alert it hasn't had.
+    async fn tell_alerts(&self, link: &mut Link) -> Result<(), Ended> {
+        let Some(metrics) = &self.metrics else { return Ok(()) };
+        while let Some(notice) = metrics.notice() {
+            let mut message = json!(notice);
+            message["type"] = json!("alert");
+            link.say(&message).await?;
+            metrics.told();
+        }
+        Ok(())
+    }
+
     fn still_in(&self, hub: &Hub, viewer: u64) -> bool {
         hub.admission(viewer).is_some_and(|who| self.access.ended(who, unix_seconds()).is_none())
     }
@@ -603,6 +620,15 @@ async fn on_screen(event: Event, views: &mut Views, link: &mut Link) -> Result<(
             Ok(())
         }
     }
+}
+
+async fn next_notice(noticed: &mut Option<watch::Receiver<()>>) {
+    if let Some(noticed) = noticed
+        && noticed.changed().await.is_ok()
+    {
+        return;
+    }
+    std::future::pending().await
 }
 
 /// The next one, for as long as there are any.

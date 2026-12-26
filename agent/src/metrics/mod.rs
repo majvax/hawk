@@ -10,7 +10,7 @@ use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustix::process::{Pid, PidfdFlags, Signal};
@@ -21,6 +21,7 @@ use tokio::sync::{mpsc::UnboundedSender, watch};
 pub use read::Info;
 use read::{Reader, Sample};
 
+use crate::alerts::{Alerts, Notice, Rules};
 use crate::hub::Message;
 
 /// The channel's ops, theirs and ours.
@@ -29,11 +30,14 @@ pub mod op {
     pub const UNSUBSCRIBE: u8 = 2;
     pub const HISTORY: u8 = 3;
     pub const PROCESSES: u8 = 4;
+    pub const ALERTS: u8 = 5;
+    pub const SET_ALERTS: u8 = 6;
     pub const INFO: u8 = 17;
     pub const SAMPLE: u8 = 18;
     pub const HISTORY_DATA: u8 = 19;
     pub const PROCESS_LIST: u8 = 20;
     pub const ERROR: u8 = 23;
+    pub const ALERTS_NOW: u8 = 24;
 }
 
 const EVERY: Duration = Duration::from_secs(1);
@@ -245,6 +249,9 @@ pub struct Metrics {
     /// The newest sample, as it goes out.
     pub samples: watch::Receiver<Vec<u8>>,
     wanted: mpsc::Sender<(u64, Lists)>,
+    alerts: Arc<Mutex<Alerts>>,
+    /// Changes when there's an alert for the relay.
+    pub noticed: watch::Receiver<()>,
 }
 
 #[derive(Deserialize)]
@@ -254,13 +261,17 @@ struct Wanted {
 
 impl Metrics {
     /// Starts sampling; the history goes to `file`.
-    pub fn start(file: PathBuf, days: u32) -> Self {
+    pub fn start(file: PathBuf, alerts: PathBuf, days: u32) -> Self {
         let mut reader = Reader::new();
         let info = reader.info(days, ranges(days).map(|range| range.name).collect());
         let store = Arc::new(Mutex::new(Store::open(file, days)));
         let (sender, samples) = watch::channel(Vec::new());
         let (wanted, lists) = mpsc::channel::<(u64, Lists)>();
         let kept = store.clone();
+        let alerts = Arc::new(Mutex::new(Alerts::open(alerts)));
+        let watched = alerts.clone();
+        let (notice, noticed) = watch::channel(());
+        let started = Instant::now();
         std::thread::spawn(move || {
             let mut next = Instant::now() + EVERY;
             loop {
@@ -272,6 +283,12 @@ impl Metrics {
                     Err(RecvTimeoutError::Timeout) => {
                         let sample = reader.sample();
                         kept.lock().unwrap_or_else(PoisonError::into_inner).push(Point::of(&sample));
+                        let clock = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+                        let mut alerts = watched.lock().unwrap_or_else(PoisonError::into_inner);
+                        if alerts.look(&sample.reading(), clock, sample.t) {
+                            notice.send_replace(());
+                        }
+                        drop(alerts);
                         sender.send_replace(serde_json::to_vec(&sample).expect("plain data"));
                         // After a sleep, on from now rather than catching up.
                         next = (next + EVERY).max(Instant::now());
@@ -280,11 +297,24 @@ impl Metrics {
                 }
             }
         });
-        Self { info, store, samples, wanted }
+        Self { info, store, samples, wanted, alerts, noticed }
+    }
+
+    fn alerts(&self) -> MutexGuard<'_, Alerts> {
+        self.alerts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The oldest alert the relay hasn't had, until [`Self::told`].
+    pub fn notice(&self) -> Option<Notice> {
+        self.alerts().waiting()
+    }
+
+    pub fn told(&self) {
+        self.alerts().told();
     }
 
     /// Answers a viewer; a list of processes comes to `lists` instead.
-    pub fn answer(&self, viewer: u64, asked: &Message, lists: &Lists) -> Vec<Message> {
+    pub fn answer(&self, viewer: u64, owner: bool, asked: &Message, lists: &Lists) -> Vec<Message> {
         match asked.op {
             op::SUBSCRIBE => {
                 let mut answers = vec![message(op::INFO, &self.info)];
@@ -299,10 +329,16 @@ impl Metrics {
                 let store = self.store.lock().unwrap_or_else(PoisonError::into_inner);
                 match range.ok().and_then(|range| store.history(&range, unix_millis() / 1000)) {
                     Some(history) => vec![message(op::HISTORY_DATA, &history)],
-                    None => {
-                        let header = json!({ "message": "this machine doesn't keep that much history" });
-                        vec![Message { op: op::ERROR, header: header.to_string().into_bytes(), data: Vec::new() }]
-                    }
+                    None => vec![refused("this machine doesn't keep that much history")],
+                }
+            }
+            op::ALERTS => vec![message(op::ALERTS_NOW, &self.alerts().shown())],
+            op::SET_ALERTS if !owner => vec![refused("only its owner sets this machine's alerts")],
+            op::SET_ALERTS => {
+                let mut alerts = self.alerts();
+                match serde_json::from_slice::<Rules>(&asked.data).map_err(|_| "unreadable alerts").and_then(|rules| alerts.set(rules)) {
+                    Ok(()) => vec![message(op::ALERTS_NOW, &alerts.shown())],
+                    Err(why) => vec![refused(why)],
                 }
             }
             op::PROCESSES => {
@@ -316,6 +352,10 @@ impl Metrics {
 
 fn message(op: u8, body: &impl Serialize) -> Message {
     Message { op, header: b"{}".to_vec(), data: serde_json::to_vec(body).expect("plain data") }
+}
+
+fn refused(why: &str) -> Message {
+    Message { op: op::ERROR, header: json!({ "message": why }).to_string().into_bytes(), data: Vec::new() }
 }
 
 pub fn sampled(sample: &[u8]) -> Message {

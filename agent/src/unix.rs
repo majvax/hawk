@@ -165,7 +165,7 @@ fn start(cli: Cli) -> Result<(), String> {
                 let on = |kind| signal(kind).map_err(|error| error.to_string());
                 let (mut terminate, mut interrupt) = (on(SignalKind::terminate())?, on(SignalKind::interrupt())?);
                 let there = watch_for_screen(!no_screen).await;
-                let metrics = (history_days > 0).then(|| Metrics::start(folder.metrics(), history_days));
+                let metrics = (history_days > 0).then(|| Metrics::start(folder.metrics(), folder.alerts(), history_days));
                 let shells = Shells::new(user, Duration::from_secs(keep * 60));
                 let agent = Agent::new(folder, machine, shells, there, metrics)?;
                 agent

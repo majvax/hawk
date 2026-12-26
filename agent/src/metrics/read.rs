@@ -8,6 +8,7 @@ use std::time::Instant;
 use serde::Serialize;
 
 use super::unix_millis;
+use crate::alerts::Reading;
 
 const SECTOR: u64 = 512;
 
@@ -20,6 +21,8 @@ pub struct Info {
     pub gpus: Vec<GpuInfo>,
     pub history_days: u32,
     pub ranges: Vec<&'static str>,
+    /// It can be told what's worth an alert (crate::alerts).
+    pub alerts: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -56,6 +59,22 @@ pub struct Sample {
     pub processes: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu_temp: Option<f64>,
+}
+
+impl Sample {
+    /// What the alerts look at.
+    pub fn reading(&self) -> Reading {
+        let percent = |part: u64, all: u64| part as f64 / all as f64 * 100.0;
+        let drives = self.volumes.iter().filter(|volume| volume.total > 0);
+        let free = drives.map(|volume| (volume.name.clone(), percent(volume.free, volume.total)));
+        let temperatures = self.cpu_temp.into_iter().chain(self.gpus.iter().filter_map(|gpu| gpu.temp));
+        Reading {
+            cpu: self.cpu,
+            memory: if self.mem_total > 0 { percent(self.mem_used, self.mem_total) } else { 0.0 },
+            disk: free.min_by(|a, b| a.1.total_cmp(&b.1)),
+            temperature: temperatures.filter(|celsius| celsius.is_finite()).reduce(f64::max),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -358,6 +377,7 @@ impl Reader {
             gpus: self.cards.iter().map(gpu).collect(),
             history_days,
             ranges,
+            alerts: true,
         }
     }
 
