@@ -99,6 +99,12 @@ export function relayPageUrl(path: string): string {
   return (base() === "" ? window.location.origin : base()) + path;
 }
 
+// A page of the docs: "/docs" or "/docs/machine".
+export function docsUrl(path: string): string {
+  const own = import.meta.env.VITE_HAWK_DOCS;
+  return own === undefined ? relayPageUrl(path) : own + path.replace(/^\/docs/, "");
+}
+
 // For the status bar and the sign-in screen.
 export function relayHost(): string {
   if (activeRelay() === null) return "no relay yet";

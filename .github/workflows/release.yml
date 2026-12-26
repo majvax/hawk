@@ -48,6 +48,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: bun run build
+      - run: bun run build:website
       - run: bun run build:app
       - name: Standalone dashboard, for static hosting
         run: tar -C dist-app -czf "hawk-dashboard-${{ needs.prepare.outputs.version }}.tar.gz" .
@@ -55,6 +56,10 @@ jobs:
         with:
           name: dashboard-dist
           path: dashboard/dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: website-dist
+          path: dashboard/dist-website
       - uses: actions/upload-artifact@v4
         with:
           name: release-dashboard
@@ -89,11 +94,15 @@ jobs:
         with:
           name: dashboard-dist
           path: package/dashboard
+      - uses: actions/download-artifact@v4
+        with:
+          name: website-dist
+          path: package/website
       - name: Package
         run: |
           cp target/${{ matrix.target }}/release/hawk-relay target/${{ matrix.target }}/release/hawk-setup package/
           mkdir out
-          tar -C package -czf "out/hawk-relay-$VERSION-linux-${{ matrix.arch }}.tar.gz" hawk-relay hawk-setup dashboard
+          tar -C package -czf "out/hawk-relay-$VERSION-linux-${{ matrix.arch }}.tar.gz" hawk-relay hawk-setup dashboard website
           cp package/hawk-setup "out/hawk-setup-$VERSION-linux-${{ matrix.arch }}"
           cp target/${{ matrix.target }}/release/hawk-agent "out/hawk-agent-$VERSION-linux-${{ matrix.arch }}"
       - uses: actions/upload-artifact@v4

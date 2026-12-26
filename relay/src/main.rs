@@ -13,6 +13,7 @@ mod client_ip;
 mod db;
 mod dns;
 mod error;
+mod frontend;
 mod healthcheck;
 mod logs;
 mod machine_alerts;
@@ -49,7 +50,6 @@ use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, mpsc, watch};
-use tower_http::services::{ServeDir, ServeFile};
 use tracing::{error, info, warn};
 
 use crate::access::{AccessLists, Refused};
@@ -105,7 +105,10 @@ pub struct AppState {
 
 struct Config {
     addr: SocketAddr,
+    /// `HAWK_FRONTEND`: which pages are served, and where they are.
+    frontend: frontend::Choice,
     frontend_dist: PathBuf,
+    website_dist: PathBuf,
     tls_cert: PathBuf,
     tls_key: PathBuf,
     /// `HAWK_ACME` and the rest; None when the certificate comes from files.
@@ -183,7 +186,9 @@ impl Config {
         Ok(Self {
             acme,
             addr,
+            frontend: frontend::Choice::parse(std::env::var("HAWK_FRONTEND").ok().as_deref())?,
             frontend_dist: path_or("FRONTEND_DIST", root.join("../dashboard/dist")),
+            website_dist: path_or("WEBSITE_DIST", root.join("../dashboard/dist-website")),
             tls_cert: path_or("TLS_CERT_PATH", root.join("certs/dev-cert.pem")),
             tls_key: path_or("TLS_KEY_PATH", root.join("certs/dev-key.pem")),
             secret_key_path: path_or("HAWK_SECRET_KEY_PATH", beside_db("secret.key")),
@@ -336,13 +341,15 @@ struct VersionInfo {
     /// What dashboards and machines speak. A dashboard compares it with its
     /// own and says plainly which side needs updating.
     protocol: u32,
+    /// It serves the dashboard: the website then has a link to it.
+    dashboard: bool,
 }
 
 /// Public, so a dashboard can check it before anyone signs in. The release
 /// itself isn't given out: an exact version on a public page helps nobody
 /// but someone looking for a known bug.
-async fn version() -> Json<VersionInfo> {
-    Json(VersionInfo { protocol: protocol::PROTOCOL_VERSION })
+async fn version(dashboard: bool) -> Json<VersionInfo> {
+    Json(VersionInfo { protocol: protocol::PROTOCOL_VERSION, dashboard })
 }
 
 /// CORS for the allowed origins: bearer tokens only, never cookies, so
@@ -584,13 +591,13 @@ async fn main() -> Result<(), String> {
         info!("metrics at /metrics, for requests with HAWK_METRICS_TOKEN as a bearer token");
     }
 
-    let frontend = ServeDir::new(&config.frontend_dist)
-        .fallback(ServeFile::new(config.frontend_dist.join("index.html")));
+    let frontend = frontend::Frontend::new(config.frontend, &config.frontend_dist, &config.website_dist);
+    let has_dashboard = frontend.has_dashboard();
     let cors = cors_layer(&config.allowed_origins);
     let mut router = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        .route("/api/version", get(version))
+        .route("/api/version", get(move || version(has_dashboard)))
         .route("/api/session", get(api::session))
         .route("/api/login", post(api::login))
         .route("/api/login/params", post(api::login_params))
@@ -650,8 +657,8 @@ async fn main() -> Result<(), String> {
     if metrics_config.enabled() && metrics_config.addr.is_none() {
         router = router.route("/metrics", metrics_route(&metrics_config));
     }
-    let app = router
-        .fallback_service(frontend)
+    let app = frontend
+        .serve(router)
         // Inside the metrics and CORS, so refusals are counted and a
         // dashboard on another origin can read why.
         .layer(axum::middleware::from_fn_with_state(

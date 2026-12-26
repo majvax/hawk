@@ -448,14 +448,19 @@ pub struct VerifyEmail {
 /// Opens a verification link. Needs no session: the link may well be
 /// opened on another device than the one that signed up.
 pub async fn verify_email(State(state): State<AppState>, Json(body): Json<VerifyEmail>) -> Result<StatusCode, ApiError> {
-    let hash = auth::token_hash(&body.token);
+    confirm_email(&state, &body.token).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn confirm_email(state: &AppState, token: &str) -> Result<(), ApiError> {
+    let hash = auth::token_hash(token);
     let now = auth::now();
     state
         .db
         .call(move |conn| db::redeem_email_verification(conn, &hash, now))
         .await?
         .ok_or_else(|| ApiError::bad_request("this link has expired or was already used"))?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 /// Sends another verification link, at most once a minute.

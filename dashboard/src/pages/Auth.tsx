@@ -5,11 +5,11 @@ import { type Entered, type Identity, type LoginStep, logIn, logOut, signUp, unl
 import {
   STANDALONE,
   checkRelayProtocol,
+  docsUrl,
   forgetRelay,
   leaveRelay,
   normalizeRelay,
   relayHost,
-  relayPageUrl,
   rememberedRelays,
   useRelay,
 } from "../relay.js";
@@ -139,7 +139,7 @@ export function LoginPage({ onLogin }: { onLogin: (entered: Entered) => void }):
       <p className="auth-foot">
         Accounts are by invitation only. Ask this server's admin for an invite link. Your password never leaves this
         browser: it unlocks the key your screen is encrypted with. Setting up? Read the{" "}
-        <a href={relayPageUrl("/docs")} target={STANDALONE ? "_blank" : undefined} rel="noopener">
+        <a href={docsUrl("/docs")} target={STANDALONE ? "_blank" : undefined} rel="noopener">
           docs
         </a>
         .

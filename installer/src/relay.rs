@@ -514,6 +514,70 @@ fn unit_path(name: &str) -> PathBuf {
     Path::new("/etc/systemd/system").join(name)
 }
 
+// ---- its pages --------------------------------------------------------------------------
+
+/// The pages installed with the relay, which it serves: `HAWK_FRONTEND`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Frontend {
+    pub dashboard: bool,
+    pub website: bool,
+}
+
+impl Frontend {
+    pub const DASHBOARD: Self = Self { dashboard: true, website: false };
+    pub const WEBSITE: Self = Self { dashboard: false, website: true };
+    pub const BOTH: Self = Self { dashboard: true, website: true };
+    pub const NONE: Self = Self { dashboard: false, website: false };
+
+    /// As the relay reads it.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let text = text.trim();
+        let mut pages = Self::NONE;
+        if text == "none" {
+            return Ok(pages);
+        }
+        for part in text.split(',').map(str::trim) {
+            match part {
+                "dashboard" => pages.dashboard = true,
+                "website" => pages.website = true,
+                _ => return Err(format!("\"{part}\" isn't dashboard, website or none")),
+            }
+        }
+        Ok(pages)
+    }
+
+    /// What a relay with these settings has. One from before there was a
+    /// choice has the dashboard.
+    pub fn of(current: &Current) -> Self {
+        current.setting("HAWK_FRONTEND").and_then(|text| Self::parse(text).ok()).unwrap_or(Self::DASHBOARD)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match (self.dashboard, self.website) {
+            (true, true) => "dashboard,website",
+            (true, false) => "dashboard",
+            (false, true) => "website",
+            (false, false) => "none",
+        }
+    }
+
+    /// Their folders, in a release and in /opt/hawk.
+    fn folders(self) -> impl Iterator<Item = &'static str> {
+        [("dashboard", self.dashboard), ("website", self.website)].into_iter().filter(|(_, has)| *has).map(|(name, _)| name)
+    }
+
+    /// That an unpacked release has them all.
+    fn check(self, unpacked: &Path) -> Result<(), String> {
+        let pages = self.folders().map(|folder| format!("{folder}/index.html"));
+        let missing = PROGRAMS.map(str::to_owned).into_iter().chain(pages).find(|needed| !unpacked.join(needed).exists());
+        missing.map_or(Ok(()), |missing| Err(format!("the release is missing {missing}")))
+    }
+}
+
+const PROGRAMS: [&str; 2] = ["hawk-relay", "hawk-setup"];
+/// Everything of a release that can be in /opt/hawk.
+const PARTS: [&str; 4] = ["hawk-relay", "hawk-setup", "dashboard", "website"];
+
 // ---- install --------------------------------------------------------------------------
 
 pub struct InstallOptions {
@@ -528,6 +592,8 @@ pub struct InstallOptions {
     pub origins: Vec<String>,
     pub mail: Mail,
     pub policy: Option<String>,
+    /// None leaves it as it is, or the dashboard on a new relay.
+    pub frontend: Option<Frontend>,
     pub overrides: Overrides,
 }
 
@@ -703,11 +769,8 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     let archive = release.fetch(&artifact(), &staging.0, report)?;
     let unpacked = staging.0.join("relay");
     crate::archive::extract(&archive, &unpacked)?;
-    for needed in ["hawk-relay", "hawk-setup", "dashboard/index.html"] {
-        if !unpacked.join(needed).exists() {
-            return Err(format!("the release is missing {needed}"));
-        }
-    }
+    let frontend = options.frontend.unwrap_or_else(|| Frontend::of(&Current::read()));
+    frontend.check(&unpacked)?;
 
     // A mistake in it would stop the new relay from starting.
     let dns = match &options.tls {
@@ -730,7 +793,7 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     if was_running {
         systemctl(&["stop", UNIT])?;
     }
-    let installed = put_in_place(&options, &address, &public_url, listen_port, settings, dns.as_deref(), &unpacked, report)
+    let installed = put_in_place(&options, &address, &public_url, listen_port, settings, dns.as_deref(), frontend, &unpacked, report)
         .and_then(|()| save_installed(&release.manifest.version));
     if let Err(error) = installed {
         // Better the relay as it was than none at all. It never ran in
@@ -755,7 +818,12 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         wait_for_certificate(&address, check, report);
     }
     match admin_invite() {
-        Some(link) => report.ok(format!("Create the admin account (link works once, for 7 days): {link}")),
+        Some(link) => {
+            report.ok(format!("Create the admin account (link works once, for 7 days): {link}"));
+            if !frontend.dashboard {
+                report.detail("There's no dashboard on this relay: paste that link in the Hawk app");
+            }
+        }
         None if was_running => report.detail("Existing accounts were kept"),
         None => report.warn("No admin invite in the log yet: see journalctl -u hawk-relay"),
     }
@@ -886,10 +954,11 @@ fn put_in_place(
     listen_port: u16,
     settings: UpdateSettings,
     dns: Option<&str>,
+    frontend: Frontend,
     unpacked: &Path,
     report: &Report,
 ) -> Result<(), String> {
-    swap_in(unpacked)?;
+    swap_in(unpacked, frontend)?;
 
     let before = Current::read();
     set_up_tls(&options.tls, &address.host, &before, report)?;
@@ -911,7 +980,9 @@ fn put_in_place(
         ("HOST", host.unwrap_or(if behind_proxy { "127.0.0.1" } else { "[::]" }).to_owned()),
         ("PORT", listen_port.to_string()),
         ("PUBLIC_URL", public_url.to_owned()),
+        ("HAWK_FRONTEND", frontend.as_str().to_owned()),
         ("FRONTEND_DIST", format!("{INSTALL_DIR}/dashboard")),
+        ("WEBSITE_DIST", format!("{INSTALL_DIR}/website")),
         ("HAWK_DB_PATH", format!("{DATA_DIR}/hawk.db")),
         ("HAWK_SECRET_KEY_PATH", format!("{DATA_DIR}/secret.key")),
         ("HAWK_ALLOWED_ORIGINS", origins.join(",")),
@@ -973,25 +1044,30 @@ fn put_in_place(
 }
 
 /// Puts the release's files in /opt/hawk, keeping the previous ones as
-/// `.old` for a rollback.
-fn swap_in(unpacked: &Path) -> Result<(), String> {
-    let target = install_dir();
-    fs::create_dir_all(&target).map_err(|error| error.to_string())?;
+/// `.old` for a rollback. Pages that weren't asked for go.
+fn swap_in(unpacked: &Path, frontend: Frontend) -> Result<(), String> {
+    swap(unpacked, &install_dir(), frontend)
+}
+
+fn swap(unpacked: &Path, target: &Path, frontend: Frontend) -> Result<(), String> {
+    fs::create_dir_all(target).map_err(|error| error.to_string())?;
     // All of them first: a rollback mustn't find one from the time before.
-    for name in ["hawk-relay", "hawk-setup", "dashboard"] {
+    for name in PARTS {
         let old = target.join(format!("{name}.old"));
         let _ = fs::remove_dir_all(&old);
         let _ = fs::remove_file(&old);
     }
-    for name in ["hawk-relay", "hawk-setup", "dashboard"] {
+    for name in PARTS {
         let destination = target.join(name);
         let old = target.join(format!("{name}.old"));
         if destination.exists() {
             fs::rename(&destination, &old).map_err(|error| format!("setting aside {name}: {error}"))?;
         }
-        copy_tree(&unpacked.join(name), &destination)?;
+        if PROGRAMS.contains(&name) || frontend.folders().any(|folder| folder == name) {
+            copy_tree(&unpacked.join(name), &destination)?;
+        }
     }
-    for binary in ["hawk-relay", "hawk-setup"] {
+    for binary in PROGRAMS {
         fs::set_permissions(target.join(binary), fs::Permissions::from_mode(0o755)).map_err(|error| error.to_string())?;
     }
     Ok(())
@@ -999,7 +1075,7 @@ fn swap_in(unpacked: &Path) -> Result<(), String> {
 
 fn roll_back() -> Result<(), String> {
     let target = install_dir();
-    for name in ["hawk-relay", "hawk-setup", "dashboard"] {
+    for name in PARTS {
         let old = target.join(format!("{name}.old"));
         if old.exists() {
             let destination = target.join(name);
@@ -1148,11 +1224,13 @@ pub fn update(check_only: bool, scheduled: bool, overrides: &Overrides, report: 
     let archive = release.fetch(&artifact(), &staging.0, report)?;
     let unpacked = staging.0.join("relay");
     crate::archive::extract(&archive, &unpacked)?;
+    let frontend = Frontend::of(&Current::read());
+    frontend.check(&unpacked)?;
 
     report.step(format!("Updating {current} to {available}"));
     systemctl(&["stop", UNIT])?;
     let backup = back_up_database(&current, report)?;
-    swap_in(&unpacked)?;
+    swap_in(&unpacked, frontend)?;
     systemctl(&["start", UNIT])?;
     if let Err(error) = wait_healthy() {
         report.warn(format!("The new version didn't come up: {error}"));
@@ -1263,6 +1341,8 @@ pub struct Summary {
     /// The key machines see: the proxy's when there's one.
     pub pin: Option<String>,
     pub update_policy: String,
+    /// The pages it serves, as in `HAWK_FRONTEND`.
+    pub frontend: &'static str,
 }
 
 pub fn summary() -> Summary {
@@ -1278,6 +1358,7 @@ pub fn summary() -> Summary {
             _ => current_pin().ok(),
         },
         update_policy: read_update_settings().policy,
+        frontend: Frontend::of(&current).as_str(),
     }
 }
 
@@ -1307,6 +1388,46 @@ mod tests {
         assert_eq!(merged_env(&ours, &[], &after).unwrap(), env);
         // No setting can smuggle in another.
         assert!(merged_env(&[("PUBLIC_URL", "x\nHOST=y".into())], &[], &[]).is_err());
+    }
+
+    #[test]
+    fn the_pages_stay_as_chosen() {
+        for pages in [Frontend::DASHBOARD, Frontend::WEBSITE, Frontend::BOTH, Frontend::NONE] {
+            assert_eq!(Frontend::parse(pages.as_str()), Ok(pages));
+            let current = Current::from_settings("1.0.0", &format!("HAWK_FRONTEND={}\n", pages.as_str()), "notify");
+            assert_eq!(Frontend::of(&current), pages);
+        }
+        assert_eq!(Frontend::parse("website, dashboard"), Ok(Frontend::BOTH));
+        assert!(Frontend::parse("both").is_err() && Frontend::parse("").is_err());
+        // A relay from before there was a choice.
+        assert_eq!(Frontend::of(&Current::from_settings("1.0.0", "PORT=443\n", "notify")), Frontend::DASHBOARD);
+    }
+
+    #[test]
+    fn only_the_chosen_pages_are_installed() {
+        let folder = std::env::temp_dir().join(format!("hawk-setup-pages-test-{}", std::process::id()));
+        let (unpacked, target) = (folder.join("release"), folder.join("opt"));
+        for name in ["dashboard", "website"] {
+            fs::create_dir_all(unpacked.join(name).join("assets")).unwrap();
+            fs::write(unpacked.join(name).join("index.html"), name).unwrap();
+        }
+        for name in PROGRAMS {
+            fs::write(unpacked.join(name), name).unwrap();
+        }
+        let has = |name: &str| target.join(name).exists();
+        for pages in [Frontend::BOTH, Frontend::WEBSITE, Frontend::NONE, Frontend::DASHBOARD] {
+            pages.check(&unpacked).unwrap();
+            swap(&unpacked, &target, pages).unwrap();
+            assert_eq!((has("dashboard/index.html"), has("website/index.html")), (pages.dashboard, pages.website));
+            assert!(has("hawk-relay") && has("hawk-setup"));
+        }
+        // What was there before is kept for a rollback.
+        swap(&unpacked, &target, Frontend::NONE).unwrap();
+        assert!(!has("dashboard") && has("dashboard.old/index.html") && !has("website.old"));
+        fs::remove_dir_all(unpacked.join("website")).unwrap();
+        assert!(Frontend::DASHBOARD.check(&unpacked).is_ok());
+        assert!(Frontend::BOTH.check(&unpacked).unwrap_err().contains("website/index.html"));
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

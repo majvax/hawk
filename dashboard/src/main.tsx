@@ -30,7 +30,7 @@ createRoot(container).render(
   <StrictMode>
     {onDocs ? (
       <Suspense fallback={null}>
-        <DocsPage />
+        <DocsPage dashboard="/dashboard" />
       </Suspense>
     ) : (
       <App />

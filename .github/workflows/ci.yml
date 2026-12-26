@@ -34,6 +34,8 @@ jobs:
       - run: bun run build
       - run: bun run build:app
       - run: bun run build:setup
+      - run: bun run build:website
+      - run: ../scripts/build-pages.sh /hawk/
 
   linux:
     # The relay, the update client, hawk-setup's Linux side, and the native

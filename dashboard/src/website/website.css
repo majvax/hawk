@@ -1,0 +1,454 @@
+/* The website: the console's own look, at reading size. The film is the one
+   place with depth and light; everything under it stays flat. */
+
+html {
+  scroll-behavior: smooth;
+}
+
+.site {
+  --gutter: clamp(20px, 5vw, 72px);
+  font-size: 17px;
+  line-height: 1.55;
+}
+
+.site p {
+  max-width: 34em;
+  color: var(--fg-2);
+  text-wrap: pretty;
+}
+
+.site h2 {
+  font-size: clamp(30px, 4.6vw, 60px);
+  font-weight: 600;
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+.site h3 {
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+
+.site .btn {
+  height: 42px;
+  padding: 0 20px;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.site .mono,
+.site code {
+  font-size: 0.9em;
+}
+
+/* --- The bar --------------------------------------------------------------- */
+
+.site-bar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  height: 60px;
+  padding: 0 var(--gutter);
+  background: color-mix(in srgb, var(--void) 82%, transparent);
+  border-bottom: 1px solid var(--line);
+}
+
+.site-bar .brand {
+  height: auto;
+  padding: 0;
+  border: 0;
+  text-decoration: none;
+}
+
+.site-bar nav {
+  display: flex;
+  gap: 24px;
+  margin-left: auto;
+}
+
+.site-bar nav a,
+.site-foot nav a {
+  color: var(--fg-2);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.site-bar nav a:hover,
+.site-foot nav a:hover {
+  color: var(--fg);
+}
+
+.site-bar .btn {
+  height: 34px;
+  padding: 0 14px;
+  font-size: 11px;
+}
+
+/* --- The film -------------------------------------------------------------- */
+
+.film {
+  position: relative;
+}
+
+.film-screen {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  height: 100lvh;
+  overflow: hidden;
+  background: #050607;
+}
+
+.film-screen canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* The corners the live view puts around a screen. */
+.tick {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border: 0 solid var(--fg-3);
+}
+
+.tick.tl {
+  top: 76px;
+  left: 16px;
+  border-width: 1px 0 0 1px;
+}
+
+.tick.tr {
+  top: 76px;
+  right: 16px;
+  border-width: 1px 1px 0 0;
+}
+
+.tick.bl {
+  bottom: 16px;
+  left: 16px;
+  border-width: 0 0 1px 1px;
+}
+
+.tick.br {
+  right: 16px;
+  bottom: 16px;
+  border-width: 0 1px 1px 0;
+}
+
+.film-acts {
+  position: relative;
+  margin-top: -100vh;
+  margin-top: -100lvh;
+}
+
+.act {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 20px;
+  height: 190vh;
+  padding: 0 var(--gutter) 12vh;
+}
+
+/* The first is there from the start. */
+.act:first-child {
+  height: 100vh;
+  height: 100svh;
+}
+
+.act h1 {
+  max-width: 11em;
+  font-size: clamp(42px, 7.2vw, 104px);
+  font-weight: 600;
+  line-height: 0.96;
+  letter-spacing: -0.04em;
+  text-wrap: balance;
+}
+
+.act h2 {
+  max-width: 11em;
+}
+
+.act p {
+  max-width: 27em;
+  color: #c3c9d1;
+}
+
+.act-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.act-actions .btn:not(.btn-accent) {
+  background: color-mix(in srgb, var(--void) 70%, transparent);
+}
+
+/* --- The parts under it ---------------------------------------------------- */
+
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: clamp(88px, 13vw, 176px) var(--gutter) 0;
+  scroll-margin-top: 0;
+}
+
+.part-lead {
+  font-size: 20px;
+}
+
+/* The product's own tabs, over the product's own pictures. */
+.session {
+  border: 1px solid var(--line);
+  background: var(--rail);
+}
+
+.session-tabs {
+  display: flex;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  scrollbar-width: none;
+}
+
+.session-tabs button {
+  flex: none;
+  padding: 18px 26px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--fg-2);
+  font: 600 12px var(--sans);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.session-tabs button:hover {
+  color: var(--fg);
+}
+
+.session-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  background: var(--raise);
+  color: var(--fg);
+}
+
+.session-tabs button:focus-visible {
+  outline-offset: -3px;
+}
+
+.session-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr);
+}
+
+.session-picture {
+  display: grid;
+  place-items: center;
+  height: min(62vh, 640px);
+  padding: 28px;
+  background: var(--void);
+  border-right: 1px solid var(--line);
+}
+
+.session-picture img {
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  object-fit: contain;
+  border: 1px solid var(--line-strong);
+}
+
+.session-text {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 32px;
+}
+
+.ledger {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--line);
+}
+
+.ledger > div {
+  padding: 32px;
+}
+
+.ledger > div + div {
+  border-left: 1px solid var(--line);
+}
+
+.ledger ul {
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ledger li {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  color: var(--fg-2);
+}
+
+.ledger > div:first-child h3 {
+  color: var(--accent);
+}
+
+.platforms {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.platforms th,
+.platforms td {
+  padding: 18px 24px 18px 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.platforms th {
+  width: 28%;
+  font-weight: 600;
+}
+
+.platforms .muted {
+  width: 16%;
+}
+
+.install {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr 1fr;
+  gap: 40px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.install li {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding-top: 20px;
+  border-top: 1px solid var(--line-strong);
+  counter-increment: step;
+}
+
+.install h3::before {
+  content: counter(step);
+  margin-right: 12px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-weight: 500;
+}
+
+.install pre {
+  margin: 4px 0 0;
+  padding: 16px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  background: var(--rail);
+  line-height: 1.7;
+}
+
+#install .btn {
+  align-self: flex-start;
+}
+
+.site-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 28px;
+  margin-top: clamp(88px, 13vw, 176px);
+  padding: 28px var(--gutter);
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+}
+
+.site-foot .brand {
+  height: auto;
+  padding: 0;
+  border: 0;
+}
+
+.site-foot nav {
+  display: flex;
+  gap: 24px;
+  margin-left: auto;
+}
+
+.lost {
+  max-width: 40em;
+  margin: 24vh auto 0;
+  padding: 0 24px;
+  font-size: 17px;
+}
+
+@media (max-width: 860px) {
+  .site-bar nav a:not(.stays) {
+    display: none;
+  }
+
+  .session-panel,
+  .ledger,
+  .install {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .session-picture {
+    height: 52vh;
+    padding: 16px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .session-text,
+  .ledger > div {
+    padding: 24px 20px;
+  }
+
+  .ledger > div + div {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+
+  .platforms tr {
+    display: block;
+    padding: 16px 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .platforms th,
+  .platforms td {
+    display: block;
+    width: auto !important;
+    padding: 0;
+    border: 0;
+  }
+
+  .act {
+    padding-bottom: 9vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

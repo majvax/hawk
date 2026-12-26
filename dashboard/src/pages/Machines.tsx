@@ -8,7 +8,7 @@ import {
   formatTime,
 } from "../api.js";
 import { createEnrollment } from "../security/e2e.js";
-import { relayHost, relayPageUrl } from "../relay.js";
+import { docsUrl, relayHost } from "../relay.js";
 import { saveSetupFile } from "../setupFile.js";
 import type { Identity } from "../security/keys.js";
 import {
@@ -505,7 +505,7 @@ function Enrollment({ enrollment, onDone }: { enrollment: EnrollmentCode; onDone
     <div className="enroll" role="region" aria-label="Add a machine">
       <div className="block-head">
         <h2 style={{ flex: 1 }}>Add a machine</h2>
-        <a className="btn btn-ghost btn-sm" href={relayPageUrl("/docs/machine")} target="_blank" rel="noopener">
+        <a className="btn btn-ghost btn-sm" href={docsUrl("/docs/machine")} target="_blank" rel="noopener">
           Setup guide
         </a>
         <button type="button" className="btn btn-sm" onClick={onDone}>

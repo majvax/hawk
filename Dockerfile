@@ -14,7 +14,7 @@ WORKDIR /src/dashboard
 COPY dashboard/package.json dashboard/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY dashboard ./
-RUN bun run build
+RUN bun run build && bun run build:website
 
 # ---- the relay -----------------------------------------------------------
 FROM rust:1.89.0-slim-bookworm AS relay
@@ -44,6 +44,7 @@ RUN mkdir -p /state/hawk /state/hawk-backups
 FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=relay /hawk-relay /usr/local/bin/hawk-relay
 COPY --from=dashboard /src/dashboard/dist /opt/hawk/dashboard
+COPY --from=dashboard /src/dashboard/dist-website /opt/hawk/website
 COPY --from=relay --chown=65532:65532 /state/hawk /var/lib/hawk
 COPY --from=relay --chown=65532:65532 /state/hawk-backups /var/lib/hawk-backups
 
@@ -56,6 +57,7 @@ ENV HOST=0.0.0.0 \
     PORT=8443 \
     HAWK_SERVER_ROOT=/opt/hawk \
     FRONTEND_DIST=/opt/hawk/dashboard \
+    WEBSITE_DIST=/opt/hawk/website \
     HAWK_DB_PATH=/var/lib/hawk/hawk.db \
     TLS_CERT_PATH=/etc/hawk/tls/cert.pem \
     TLS_KEY_PATH=/etc/hawk/tls/key.pem

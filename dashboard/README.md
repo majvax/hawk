@@ -4,13 +4,17 @@ The web UI (React, Vite, bun): where people sign in, add machines, watch and
 control them. The browser holds the user's identity key and does its half of
 the [end-to-end encryption](../docs/003-encryption.md).
 
-The same source is built three ways:
+The same source is built four ways:
 
 | Command | Output | For |
 |---|---|---|
 | `bun run build` | `dist/` | The relay, which serves it. |
 | `bun run build:app` | `dist-app/` | The [desktop app](../desktop-app/README.md), or any static host: the user enters the relay's address. |
 | `bun run build:setup` | `dist-setup/` | [hawk-setup](../installer/README.md)'s window. |
+| `bun run build:website` | `dist-website/` | The website and docs, served by a relay that's installed with them. |
+
+`../scripts/build-pages.sh` puts the website, the docs and the standalone
+dashboard together for GitHub Pages, in `dist-pages/`.
 
 ## Layout
 
@@ -27,6 +31,7 @@ The same source is built three ways:
   | `transfer/` | Files and clipboard pictures |
   | `analytics/` | Metrics, alerts, charts |
   | `setup/` | hawk-setup's window |
+  | `website/` | The website, and [the film](website/README.md) it opens with |
 
 - `docs/`: the user documentation served at `/docs`, one Markdown file per
   page, turned into HTML at build time. Keep it in step when a feature or a

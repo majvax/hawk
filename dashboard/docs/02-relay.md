@@ -15,7 +15,8 @@ chmod +x hawk-setup-*-linux-x64
 ./hawk-setup-*-linux-x64 install relay
 ```
 
-It asks for the address, the certificate, mail and updates, and checks each
+It asks for the address, the certificate, [the web pages](#web-pages), mail
+and updates, and checks each
 answer against this server: whether the name leads here, the port is free,
 the certificate and key belong together, the mail server answers. **Esc**
 goes back to change an answer, and nothing is installed before the last
@@ -30,7 +31,7 @@ asks nothing:
 
 Either way it checks the release's signature, then:
 
-- installs the relay and dashboard in `/opt/hawk`, running as its own
+- installs the relay and its pages in `/opt/hawk`, running as its own
   `hawk` user under systemd (`hawk-relay.service`), locked down to its
   data folder, `/var/lib/hawk`;
 - sets up [the certificate](/docs/certificates): with `--tls letsencrypt`
@@ -49,6 +50,7 @@ Either way it checks the release's signature, then:
 | `--public-url` | Where people and machines reach it. Its port is the one it listens on, unless `--port` says otherwise. |
 | `--port` | Listen here instead, behind a port forward. With `--tls proxy`, 8080 unless you say. |
 | `--origin` | Another origin allowed to use this relay: a separately hosted dashboard. The desktop app is always allowed. Repeat for several. |
+| `--frontend` | The pages to install: `dashboard`, `website`, `dashboard,website` or `none`. See [Web pages](#web-pages). |
 | `--smtp-url`, `--mail-from` | Mail, see [Email](#email). |
 | `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
 
@@ -65,6 +67,33 @@ relay that was running is started again as it was.
 A self-signed certificate is fine for machines, which pin its key, but
 browsers warn about it and the desktop app refuses it: give the relay a
 domain and a real certificate if people will use either.
+
+## Web pages
+
+The relay can serve two sets of pages, and you choose which are installed:
+
+| `--frontend` | At the relay's address |
+|---|---|
+| `dashboard` (the default) | The dashboard, with these docs at `/docs`. |
+| `website` | The website: what Hawk is, and these docs. PCs are used from the app, or a dashboard hosted elsewhere. |
+| `dashboard,website` | The website at `/`, and the dashboard at `/dashboard`. |
+| `none` | No pages, only what the apps and machines talk to. |
+
+To change it later, run the install again, or in a container set
+`HAWK_FRONTEND`. Updates keep your choice. Accounts, machines and what's
+allowed stay the same either way: this only decides what a browser finds.
+
+Without the dashboard, invite links are pasted in the Hawk app, and links in
+emails open a small page of the relay's own.
+
+### The project's own pages
+
+The same website, docs and dashboard are on
+[GitHub Pages](https://majvax.github.io/hawk/). That dashboard works with any
+relay that allows it and has a certificate browsers trust: install yours with
+`--origin https://majvax.github.io`. You then trust that host with the page
+that sees your password and your screen. A fork publishes its own copy: in
+its **Settings → Pages**, choose **GitHub Actions** as the source.
 
 ## Build from source
 
@@ -134,7 +163,7 @@ link to create the admin account is in `docker compose logs relay`.
 | Health check | `hawk-relay healthcheck`, which asks the relay for `/healthz`. |
 
 Every [environment variable](#environment-variables) works as usual;
-`HOST`, `PORT`, `FRONTEND_DIST`, `HAWK_DB_PATH` and the TLS paths are set
+`HOST`, `PORT`, `FRONTEND_DIST`, `WEBSITE_DIST`, `HAWK_DB_PATH` and the TLS paths are set
 to the paths above. Files you mount (the TLS key, a bind-mounted data
 folder) must be readable, or writable for data, by uid 65532. The root
 filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
@@ -154,7 +183,9 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `HAWK_SMTP_URL` | none | Mail server, to send verification links and security notices. See [Email](#email). |
 | `HAWK_MAIL_FROM` | none | Sender address, e.g. `Hawk <hawk@example.com>`. |
 | `HAWK_ALERTS_PRIVATE` | off | `1` lets [alerts](/docs/analytics#alerts) call addresses in the relay's own network, and over plain `http`: a home automation server, your own ntfy. Every account can then make the relay call them, so leave it off if you don't trust them all. |
-| `FRONTEND_DIST` | `../dashboard/dist` | The built dashboard to serve. |
+| `HAWK_FRONTEND` | `dashboard` | The pages to serve: `dashboard`, `website`, both with a comma, or `none`. See [Web pages](#web-pages). |
+| `FRONTEND_DIST` | `../dashboard/dist` | The built dashboard. |
+| `WEBSITE_DIST` | `../dashboard/dist-website` | The built website. |
 | `HAWK_ALLOWED_ORIGINS` | none | Other origins that may sign in to this relay, comma separated: the desktop app (`http://tauri.localhost,tauri://localhost`) and any separately hosted dashboard. They get bearer tokens instead of the cookie. |
 | `HAWK_TRUSTED_PROXIES` | none | Reverse proxies in front of the relay, as addresses or networks (`127.0.0.1, 10.0.0.0/24`), comma separated. See [Behind a reverse proxy](#behind-a-reverse-proxy). |
 | `HAWK_PROXY_HOPS` | `1` | How many of those proxies a request goes through, one after the other. |

@@ -64,7 +64,8 @@ cargo run --release -p hawk-relay                       # serves it, on :8080
 ```
 
 Configuration is by environment variable: `HOST` (default `127.0.0.1`),
-`PORT` (default `8080`), `FRONTEND_DIST`, `TLS_CERT_PATH`, `TLS_KEY_PATH`,
+`PORT` (default `8080`), `HAWK_FRONTEND` (the pages to serve: `dashboard`,
+`website`, both or `none`), `FRONTEND_DIST`, `WEBSITE_DIST`, `TLS_CERT_PATH`, `TLS_KEY_PATH`,
 `HAWK_DB_PATH` (default `data/hawk.db`), `HAWK_SECRET_KEY_PATH` (default
 `secret.key` beside the database), `PUBLIC_URL` (the address people reach
 the dashboard at, used in links the relay logs and emails), `HAWK_SMTP_URL`
