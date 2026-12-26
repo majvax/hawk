@@ -30,6 +30,8 @@ use crate::protocol::SignedView;
 use crate::registry::ViewEnded;
 
 const MAX_NAME_LEN: usize = 64;
+const MAX_TAGS: usize = 12;
+const MAX_TAG_LEN: usize = 32;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -161,6 +163,46 @@ pub async fn rename(
             .client(&client)
             .details(Details::name(name)),
     );
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+pub struct Tags {
+    tags: Vec<String>,
+}
+
+/// Without the blanks around and between, and each once, whatever its case.
+fn tidy_tags(tags: &[String]) -> Result<Vec<String>, ApiError> {
+    let mut tidy: Vec<String> = Vec::new();
+    for tag in tags {
+        let tag = tag.split_whitespace().collect::<Vec<_>>().join(" ");
+        if tag.is_empty() || tag.chars().count() > MAX_TAG_LEN || tag.chars().any(char::is_control) {
+            return Err(ApiError::bad_request(format!("a tag must be 1 to {MAX_TAG_LEN} characters")));
+        }
+        if !tidy.iter().any(|other| other.to_lowercase() == tag.to_lowercase()) {
+            tidy.push(tag);
+        }
+    }
+    if tidy.len() > MAX_TAGS {
+        return Err(ApiError::bad_request(format!("a machine can have up to {MAX_TAGS} tags")));
+    }
+    Ok(tidy)
+}
+
+/// Sets the caller's own tags on a machine of theirs or shared with them.
+/// They change nothing for anyone else, so they need no fresh second factor.
+pub async fn tag(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(machine_id): Path<String>,
+    Json(body): Json<Tags>,
+) -> Result<StatusCode, ApiError> {
+    let tags = tidy_tags(&body.tags)?;
+    let (user_id, id, new) = (current.user.id, machine_id.clone(), tags.clone());
+    if !state.db.call(move |conn| db::set_tags(conn, &id, user_id, &new, auth::now())).await? {
+        return Err(ApiError::NotFound);
+    }
+    state.registry.set_tags(user_id, &machine_id, &tags);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -489,4 +531,23 @@ pub fn spawn_single_view_watch(state: AppState, mut ended: mpsc::UnboundedReceiv
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tags_are_tidied() {
+        let tidy = |tags: &[&str]| tidy_tags(&tags.iter().map(|&tag| tag.to_owned()).collect::<Vec<_>>()).ok();
+        assert_eq!(tidy(&["  Work ", "work", "Living   room"]).unwrap(), ["Work", "Living room"]);
+        assert_eq!(tidy(&[]).unwrap(), Vec::<String>::new());
+        assert!(tidy(&[" "]).is_none());
+        assert!(tidy(&["a\u{7}b"]).is_none());
+        assert!(tidy(&[&"é".repeat(MAX_TAG_LEN)]).is_some());
+        assert!(tidy(&[&"é".repeat(MAX_TAG_LEN + 1)]).is_none());
+        let many: Vec<String> = (0..=MAX_TAGS).map(|n| n.to_string()).collect();
+        assert!(tidy_tags(&many).is_err());
+        assert!(tidy_tags(&many[1..]).is_ok());
+    }
 }

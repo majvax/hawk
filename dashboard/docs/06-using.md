@@ -15,6 +15,22 @@ The connection to each machine is encrypted end to end before anything
 shows. If it can't be secured, the dashboard says why instead of showing
 the screen.
 
+## Many machines
+
+Give machines **tags** to group them: open one and press **+ Tag** under its
+name. A machine can have up to 12, and pressing one takes it off.
+
+![The machine list with the tag Servers chosen: two machines, and an overview of just those two](images/tags.png)
+
+Press a tag above the list to see only the machines that have it; press
+another to narrow it further. **Find a machine** looks for words in names,
+owners and tags. The overview follows, so its totals, graphs and disks are
+those of the machines you chose. **Show all**, under the list, brings back the rest.
+
+Tags are your own, on shared machines too: the owner and the others it's
+shared with don't see them. The relay keeps them next to the machine's name,
+so whoever runs it can read both.
+
 ## Watching and control
 
 The screen starts streaming as soon as you open it.

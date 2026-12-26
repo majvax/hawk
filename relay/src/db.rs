@@ -286,6 +286,16 @@ const MIGRATIONS: &[&str] = &["
 ", "
     -- What the machine has, space-separated ('screen', 'shell', ...); NULL for all of it.
     ALTER TABLE machines ADD COLUMN features TEXT;
+", "
+    -- What each account calls its machines, also those shared with it: a JSON
+    -- array of names. Nobody else sees them.
+    CREATE TABLE machine_tags (
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        machine_id INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+        tags       TEXT NOT NULL,
+        PRIMARY KEY (user_id, machine_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX machine_tags_machine_id ON machine_tags (machine_id);
 "];
 
 #[derive(Clone)]
@@ -1606,6 +1616,8 @@ pub struct MachineRow {
     /// What the machine has, as it said when it last connected
     /// ([`crate::protocol::feature`]), space-separated; None for everything.
     pub features: Option<String>,
+    /// This user's own, in their order.
+    pub tags: Vec<String>,
 }
 
 impl MachineRow {
@@ -1825,6 +1837,10 @@ fn machine_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MachineRow> {
         grant: signed_from(row.get(15)?, row.get(16)?),
         analytics: row.get(17)?,
         features: row.get(18)?,
+        tags: row
+            .get::<_, Option<String>>(19)?
+            .and_then(|tags| serde_json::from_str(&tags).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -1835,16 +1851,18 @@ pub fn accessible_machines(conn: &Connection, user_id: i64, now: i64) -> rusqlit
     let mut statement = conn.prepare(
         "SELECT m.public_id, m.owner_id, o.email, m.name, m.hostname, m.last_seen_at, m.key_storage, 'owner',
                 NULL, 0, m.public_key, o.public_key, m.endorsement, m.enroll_code_hash, m.enroll_binding, NULL, NULL, 1,
-                m.features
+                m.features, t.tags
            FROM machines m JOIN users o ON o.id = m.owner_id
+           LEFT JOIN machine_tags t ON t.machine_id = m.id AND t.user_id = ?1
           WHERE m.owner_id = ?1
          UNION ALL
          SELECT m.public_id, m.owner_id, o.email, m.name, m.hostname, m.last_seen_at, m.key_storage, s.role,
                 s.expires_at, s.single_view, m.public_key, o.public_key, m.endorsement, NULL, NULL,
-                s.grant_statement, s.grant_signature, s.analytics, m.features
+                s.grant_statement, s.grant_signature, s.analytics, m.features, t.tags
            FROM machine_shares s
            JOIN machines m ON m.id = s.machine_id
            JOIN users o ON o.id = m.owner_id
+           LEFT JOIN machine_tags t ON t.machine_id = m.id AND t.user_id = ?1
           WHERE s.user_id = ?1 AND o.disabled = 0
             AND (s.starts_at IS NULL OR s.starts_at <= ?2)
             AND (s.expires_at IS NULL OR s.expires_at > ?2)
@@ -1891,6 +1909,28 @@ pub fn rename_machine(
     let Some(machine_id) = owned_machine_id(conn, public_id, owner_id)? else { return Ok(None) };
     conn.execute("UPDATE machines SET name = ?1 WHERE id = ?2", params![name, machine_id])?;
     shared_user_ids(conn, machine_id).map(Some)
+}
+
+/// Sets what `user_id` tagged a machine with. False if they have no access to
+/// it at `now`.
+pub fn set_tags(conn: &Connection, public_id: &str, user_id: i64, tags: &[String], now: i64) -> rusqlite::Result<bool> {
+    if machine_for_user(conn, public_id, user_id, now)?.is_none() {
+        return Ok(false);
+    }
+    if tags.is_empty() {
+        conn.execute(
+            "DELETE FROM machine_tags
+              WHERE user_id = ?1 AND machine_id = (SELECT id FROM machines WHERE public_id = ?2)",
+            params![user_id, public_id],
+        )?;
+    } else {
+        conn.execute(
+            "INSERT INTO machine_tags (user_id, machine_id, tags) SELECT ?1, id, ?3 FROM machines WHERE public_id = ?2
+             ON CONFLICT (user_id, machine_id) DO UPDATE SET tags = excluded.tags",
+            params![user_id, public_id, serde_json::json!(tags).to_string()],
+        )?;
+    }
+    Ok(true)
 }
 
 /// Deletes an owned machine (its shares go by cascade) and returns its
@@ -2272,6 +2312,33 @@ mod tests {
                 .is_err()
         );
         assert_eq!(Role::from_sql("dev"), Role::Dev);
+    }
+
+    /// Everyone has their own tags on a machine, and only on one they can get
+    /// to.
+    #[test]
+    fn tags_belong_to_an_account() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        migrate(&conn).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, email, password_hash, is_admin, created_at)
+             VALUES (1, 'owner@example.com', '', 0, 0), (2, 'friend@example.com', '', 0, 0), (3, 'other@example.com', '', 0, 0);
+             INSERT INTO machines (id, public_id, owner_id, name, hostname, key_fingerprint, created_at) VALUES (1, 'm1', 1, 'PC', 'pc', '', 0);
+             INSERT INTO machine_shares (machine_id, user_id, role, created_at) VALUES (1, 2, 'view', 0);",
+        )
+        .unwrap();
+        let tags = |user| machine_for_user(&conn, "m1", user, 1).unwrap().map(|machine| machine.tags);
+        assert!(set_tags(&conn, "m1", 1, &["Work".into(), "Office".into()], 1).unwrap());
+        assert!(set_tags(&conn, "m1", 2, &["Friends".into()], 1).unwrap());
+        assert!(!set_tags(&conn, "m1", 3, &["Mine now".into()], 1).unwrap());
+        assert_eq!(tags(1).unwrap(), ["Work", "Office"]);
+        assert_eq!(tags(2).unwrap(), ["Friends"]);
+        assert!(set_tags(&conn, "m1", 1, &[], 1).unwrap());
+        assert!(tags(1).unwrap().is_empty());
+        // They go with the machine.
+        delete_machine(&conn, "m1", 1).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM machine_tags", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
     }
 
     /// The audit log's migration on a database the previous relay made, with

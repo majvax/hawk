@@ -314,6 +314,25 @@ async fn a_machines_numbers_come_without_watching_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn tags_come_back_with_the_machine() {
+    let relay = Relay::start();
+    let api = Arc::new(relay.api(Some(relay.pin)));
+    api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
+    let (_machine, _) = enroll(&relay, &api, &me.identity).await;
+    let (_client, mut told) = Client::start(Arc::clone(&api), me.identity, Settings::default());
+    let tagged = |news| if let News::Machines(mut all) = news { all.pop() } else { None };
+    let mine = news(&mut told, tagged).await;
+    assert_eq!(mine.tags, Some(vec![]));
+    let path = |id: &str| format!("/api/machines/{id}/tags");
+    api.submit(Method::PUT, &path(&mine.id), &json!({ "tags": [" Work ", "work", "Home"] })).await.unwrap();
+    while news(&mut told, tagged).await.tags != Some(vec!["Work".into(), "Home".into()]) {}
+    assert!(api.submit(Method::PUT, &path(&mine.id), &json!({ "tags": [""] })).await.is_err());
+    assert!(api.submit(Method::PUT, &path("another"), &json!({ "tags": ["Work"] })).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
 async fn an_owner_installs_an_update_without_a_view() {
     let relay = Relay::start();
     let api = Arc::new(relay.api(Some(relay.pin)));

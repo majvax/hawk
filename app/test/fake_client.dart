@@ -301,6 +301,7 @@ Machine machine(
   String? enrollCode,
   bool singleView = false,
   String? update,
+  List<String>? tags = const [],
 }) => Machine(
   id: name,
   name: name,
@@ -333,4 +334,5 @@ Machine machine(
   lastSeen: online ? null : 1766600000,
   singleView: singleView,
   watching: role == 'owner' ? watching : null,
+  tags: tags,
 );

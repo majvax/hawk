@@ -83,6 +83,9 @@ pub struct Machine {
     pub single_view: bool,
     /// Who is watching; only the owner is told.
     pub watching: Option<Vec<String>>,
+    /// What this account calls it, seen by nobody else. None from a relay
+    /// that doesn't keep any.
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -270,8 +270,8 @@ void main() {
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    // Alerts, Terminal, then Connect.
-    for (var i = 0; i < 3; i++) {
+    // Adding a tag, Alerts, Terminal, then Connect.
+    for (var i = 0; i < 4; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -1281,6 +1281,88 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     }, variant: TargetPlatformVariant.only(platform));
   }
+
+  final tagged = [
+    machine('Build server', tags: ['Linux', 'Servers'], hasScreen: false),
+    machine('Desktop', tags: ['Home']),
+    machine('Laptop', tags: ['linux', 'Travel']),
+    machine('Media box', tags: ['Home', 'Servers']),
+    machine('Office PC', role: 'control'),
+    machine('Old laptop', online: false),
+  ];
+
+  testWidgets('machines are found by tags and words', (tester) async {
+    await open(tester, desktop, tagged);
+    expect(find.textContaining('of 6', findRichText: true), findsWidgets);
+    await tester.tap(find.textContaining('Servers  2', findRichText: true));
+    await tester.pumpAndSettle();
+    // In the list and in the overview, whose totals are theirs.
+    expect(find.text('Media box'), findsNWidgets(2));
+    expect(find.text('Desktop'), findsNothing);
+    expect(find.text('All of them'), findsOneWidget);
+    expect(find.text('2 of 6 machines'), findsOneWidget);
+    await picture(tester, 'tags-desktop');
+    await tester.enterText(find.byType(TextField), 'build');
+    await tester.pumpAndSettle();
+    expect(find.text('Media box'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'studio');
+    await tester.pumpAndSettle();
+    expect(find.text('No machine matches.'), findsOneWidget);
+    await press(tester, 'SHOW ALL');
+    expect(find.text('Desktop'), findsNWidgets(2));
+    expect(find.text('studio'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('tags are put on and taken off a machine', (tester) async {
+    const path = 'PUT /api/machines/Media%20box/tags';
+    final client = await open(tester, phone, tagged);
+    await picture(tester, 'tags-phone');
+    await tester.scrollUntilVisible(find.text('Media box'), 200, scrollable: find.byType(Scrollable).first);
+    await press(tester, 'Media box');
+    await tester.tap(find.bySemanticsLabel('Take the tag Home off'));
+    await tester.pumpAndSettle();
+    expectSent(client, (
+      path,
+      {
+        'tags': ['Servers'],
+      },
+    ));
+    client.show([
+      machine('Media box', tags: ['Servers']),
+      ...tagged.take(3),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Take the tag Home off'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Add a tag'));
+    await tester.pumpAndSettle();
+    await picture(tester, 'tag-editor-phone');
+    // One in use, or a new one.
+    await tester.tap(find.bySemanticsLabel('Add the tag Linux'));
+    await tester.pumpAndSettle();
+    expectSent(client, (
+      path,
+      {
+        'tags': ['Servers', 'Linux'],
+      },
+    ));
+    client.answers[path] = const RelayError(message: 'a machine can have up to 12 tags', stepUp: false);
+    await tester.enterText(find.byType(TextField), ' Films ');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expectSent(client, (
+      path,
+      {
+        'tags': ['Servers', 'Films'],
+      },
+    ));
+    expect(find.text('a machine can have up to 12 tags'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a relay without tags has no way to add one', (tester) async {
+    await open(tester, desktop, [machine('Studio', tags: null)]);
+    await press(tester, 'Studio');
+    expect(find.bySemanticsLabel('Add a tag'), findsNothing);
+  });
 
   testWidgets('the accent is kept, and what\'s on it stays readable', (tester) async {
     await open(tester, desktop, few);

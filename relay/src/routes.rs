@@ -1030,6 +1030,7 @@ mod tests {
                 enroll_binding: None,
                 grant: None,
                 features: None,
+                tags: Vec::new(),
             };
             let dashboard = registry.add_dashboard(handle, vec![row]);
             let (outbound, _device_rx) = mpsc::unbounded_channel();

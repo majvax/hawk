@@ -562,6 +562,10 @@ class Machine {
   /// Who is watching; only the owner is told.
   final List<String>? watching;
 
+  /// What this account calls it, seen by nobody else. None from a relay
+  /// that doesn't keep any.
+  final List<String>? tags;
+
   const Machine({
     required this.id,
     required this.name,
@@ -595,6 +599,7 @@ class Machine {
     this.accessEnds,
     required this.singleView,
     this.watching,
+    this.tags,
   });
 
   @override
@@ -630,7 +635,8 @@ class Machine {
       lastSeen.hashCode ^
       accessEnds.hashCode ^
       singleView.hashCode ^
-      watching.hashCode;
+      watching.hashCode ^
+      tags.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -668,7 +674,8 @@ class Machine {
           lastSeen == other.lastSeen &&
           accessEnds == other.accessEnds &&
           singleView == other.singleView &&
-          watching == other.watching;
+          watching == other.watching &&
+          tags == other.tags;
 }
 
 enum MouseButton { left, right, middle }

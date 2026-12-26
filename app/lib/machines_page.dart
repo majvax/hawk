@@ -16,6 +16,7 @@ import 'fleet_view.dart';
 import 'format.dart';
 import 'live_tabs.dart';
 import 'kept.dart';
+import 'machine_filter.dart';
 import 'machine_settings.dart';
 import 'notifications.dart';
 import 'main.dart';
@@ -25,6 +26,7 @@ import 'settings_page.dart';
 import 'sharing.dart';
 import 'sign_in_page.dart';
 import 'src/rust/api.dart';
+import 'tags.dart';
 import 'theme.dart';
 import 'two_factor.dart';
 import 'view_page.dart';
@@ -82,6 +84,9 @@ class _MachinesPageState extends State<MachinesPage> {
   /// The overview's numbers, and the stretch of time it shows.
   late final _fleet = Fleet(widget.client);
   HistoryRange _range = HistoryRange.last1h;
+
+  /// The machines looked for, in the list and the overview.
+  MachineFilter _filter = const MachineFilter();
 
   /// Whether the window can be seen.
   bool _shown = true;
@@ -495,6 +500,7 @@ class _MachinesPageState extends State<MachinesPage> {
             const SizedBox(width: 12),
           ],
         ),
+        _filterBar(8, border: true),
         Expanded(
           child: ListView(
             padding: EdgeInsets.zero,
@@ -506,7 +512,7 @@ class _MachinesPageState extends State<MachinesPage> {
                 selected: _selected == null,
                 onTap: () => setState(() => _selected = null),
               ),
-              for (final machine in _machines)
+              for (final machine in _found)
                 _RailItem(
                   name: machine.name,
                   details: [machine.hostname, roleName(machine.role).toLowerCase()].join('  '),
@@ -523,16 +529,47 @@ class _MachinesPageState extends State<MachinesPage> {
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: const BoxDecoration(border: Border(top: Hawk.hairline)),
-          child: Text(
-            'Machines shared with you appear here too.',
-            style: Theme.of(context).textTheme.bodySmall!.copyWith(fontSize: 11),
-          ),
+          child: _filter.isEmpty
+              ? Text(
+                  'Machines shared with you appear here too.',
+                  style: Theme.of(context).textTheme.bodySmall!.copyWith(fontSize: 11),
+                )
+              : _showAll(),
         ),
       ],
     ),
   );
 
+  List<Machine> get _found => _filter.of(_machines);
+
+  Widget _filterBar(double padding, {bool border = false}) {
+    final bar = FilterBar(
+      machines: _machines,
+      filter: _filter,
+      onChanged: (filter) => setState(() => _filter = filter),
+    );
+    if (!bar.isUseful) return const SizedBox.shrink();
+    return Container(
+      padding: EdgeInsets.all(padding),
+      decoration: border ? const BoxDecoration(border: Border(bottom: Hawk.hairline)) : null,
+      child: bar,
+    );
+  }
+
+  Widget _showAll() => Row(
+    children: [
+      Expanded(
+        child: Text(
+          '${_found.length} of ${_machines.length} machines',
+          style: Theme.of(context).textTheme.bodySmall!.copyWith(fontSize: 11),
+        ),
+      ),
+      HawkButton('Show all', small: true, onPressed: () => setState(() => _filter = const MachineFilter())),
+    ],
+  );
+
   Widget _overview({required bool wide}) {
+    final found = _found;
     return ListView(
       padding: EdgeInsets.zero,
       children: [
@@ -548,9 +585,17 @@ class _MachinesPageState extends State<MachinesPage> {
           ),
         ),
         ?_addFailure(),
-        if (_machines.isNotEmpty)
+        // The list has it where there is one.
+        if (!wide) _filterBar(14),
+        if (!wide && !_filter.isEmpty) Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 14), child: _showAll()),
+        if (_machines.isNotEmpty && found.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(14),
+            child: Text('No machine matches.', style: TextStyle(color: Hawk.fg2)),
+          ),
+        if (found.isNotEmpty)
           FleetView(
-            machines: _machines,
+            machines: found,
             fleet: _fleet,
             range: _range,
             onRange: (range) => setState(() => _range = range),
@@ -615,6 +660,7 @@ class _MachinesPageState extends State<MachinesPage> {
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                     Text(machine.hostname, style: Hawk.mono.copyWith(fontSize: 11.5, color: Hawk.fg3)),
+                    if (wide) _tagsOf(machine),
                   ],
                 ),
               ),
@@ -650,6 +696,8 @@ class _MachinesPageState extends State<MachinesPage> {
               ],
             ),
           ),
+        if (!wide && machine.tags != null)
+          Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 12), child: _tagsOf(machine)),
         MetricStrip([
           (label: 'Status', value: _status(machine), dot: _tone(machine)),
           if (!machine.online)
@@ -698,6 +746,11 @@ class _MachinesPageState extends State<MachinesPage> {
       ],
     );
   }
+
+  Widget _tagsOf(Machine machine) => Padding(
+    padding: const EdgeInsets.only(top: 4),
+    child: TagEditor(key: ValueKey(machine.id), client: widget.client, machine: machine, machines: _machines),
+  );
 
   List<Widget> _alertsOf(Machine machine) => [
     if (_alerts.active(machine.id) case final firing when firing.isNotEmpty) AlertTag(firing),

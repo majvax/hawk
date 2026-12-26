@@ -68,6 +68,14 @@ The numbers come from the machines themselves, end to end encrypted, and none of
 are only asked while the overview is in sight: not behind another page, nor with the app in the background. It needs a
 relay that can pass them on; with an older one, the machines are listed without their numbers.
 
+## Many machines
+
+<img src="tags-phone.png" alt="A search field and the tags in use, above the overview" width="300">
+
+A tag groups machines; add one under a machine's name. Press a tag above the list to see only the machines that have
+it, or type to look for names, owners and tags: the overview's totals and charts are then theirs. Your tags are the
+same here and in the dashboard, and nobody you share machines with sees them. An older relay doesn't keep any.
+
 ## A machine's page
 
 | Tab | What it's for |

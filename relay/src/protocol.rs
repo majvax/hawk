@@ -600,6 +600,8 @@ pub struct MachineView {
     /// What the machine has ("screen", "shell"...), online or not; None for
     /// everything.
     pub features: Option<Vec<String>>,
+    /// What this user tagged it with; nobody else is told.
+    pub tags: Vec<String>,
 }
 
 /// Messages pushed to connected dashboards.
