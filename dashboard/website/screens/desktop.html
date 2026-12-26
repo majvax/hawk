@@ -1,0 +1,97 @@
+<!doctype html>
+<!-- The invented desktop on the film's two screens: on the PC, and with
+     #phone in the app on the phone. render-film.sh photographs it. -->
+<html lang="en">
+<meta charset="utf-8" />
+<title>desktop</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  body { width: 1920px; height: 1080px; overflow: hidden; background: #000; color: #e9edf2;
+    font: 17px/1.5 "IBM Plex Sans", system-ui, sans-serif; }
+  #desk { position: relative; width: 1920px; height: 1080px; overflow: hidden; }
+  svg.wall { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .bar { position: absolute; inset: 0 0 auto; height: 40px; display: flex; align-items: center; justify-content: space-between;
+    padding: 0 18px; background: rgb(12 14 22 / 55%); font-size: 16px; }
+  .bar i { display: inline-block; width: 26px; height: 6px; margin-right: 8px; background: #ffffff40; }
+  .bar i:first-child { background: #ffd3a8; }
+  .win { position: absolute; background: rgb(17 19 29 / 92%); border: 1px solid #ffffff24; box-shadow: 0 30px 80px rgb(0 0 0 / 45%); }
+  .mono { font: 19px/1.72 "IBM Plex Mono", monospace; }
+  .code { left: 90px; top: 110px; width: 900px; height: 700px; padding: 26px 30px; white-space: pre; }
+  .code b { font-weight: 400; color: #7a8194; display: inline-block; width: 54px; }
+  .k { color: #ff9e80; } .f { color: #8ed1ff; } .s { color: #b7e08c; } .c { color: #6f7789; }
+  .photos { right: 90px; top: 170px; width: 760px; height: 520px; padding: 20px; display: grid; gap: 12px;
+    grid-template: 1fr 1fr / 1.6fr 1fr 1fr; }
+  .photos svg { width: 100%; height: 100%; display: block; }
+  .photos svg:first-child { grid-row: span 2; }
+  .term { right: 210px; bottom: 80px; width: 780px; height: 270px; padding: 22px 26px; white-space: pre; }
+  .cursor { display: inline-block; width: 11px; height: 24px; background: #ffd3a8; vertical-align: -5px; }
+  /* In the app: its bar, and the picture under it. */
+  #app { display: none; }
+  body.phone { width: 2340px; }
+  .phone #app { display: flex; height: 96px; width: 2340px; background: #0f1113; border-bottom: 3px solid #00d5df; align-items: stretch;
+    font: 600 30px "IBM Plex Mono", monospace; }
+  .phone #app span { display: flex; align-items: center; padding: 0 38px; }
+  .phone #app .on { background: #00d5df; color: #08090a; letter-spacing: .12em; }
+  .phone #desk { transform-origin: 0 0; transform: scale(.9111); margin-left: 295px; }
+</style>
+<div id="app"><span>←</span><span class="on">CONTROL</span><span>Home PC</span></div>
+<div id="desk">
+  <svg class="wall" viewBox="0 0 1920 1080" preserveAspectRatio="none">
+    <defs>
+      <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#1b2350" /><stop offset=".34" stop-color="#6a4a86" />
+        <stop offset=".56" stop-color="#e5776a" /><stop offset=".72" stop-color="#ffc48a" />
+      </linearGradient>
+      <radialGradient id="sun"><stop offset="0" stop-color="#fff3d6" /><stop offset=".16" stop-color="#ffe0b0" /><stop offset="1" stop-color="#ffc48a" stop-opacity="0" /></radialGradient>
+    </defs>
+    <rect width="1920" height="1080" fill="url(#sky)" />
+    <circle cx="1180" cy="700" r="420" fill="url(#sun)" />
+    <g id="hills"></g>
+  </svg>
+  <div class="bar"><span><i></i><i></i><i></i></span><span>Saturday, 18:42</span><span>Home PC</span></div>
+  <div class="win code mono"></div>
+  <div class="win photos"></div>
+  <div class="win term mono"><span class="s">you@home-pc</span> <span class="f">~/garden</span> $ make season
+  sowing   <span class="s">done</span>
+  watering <span class="s">done</span>
+<span class="s">you@home-pc</span> <span class="f">~/garden</span> $ <span class="cursor"></span></div>
+</div>
+<script>
+  if (location.hash === "#phone") document.body.classList.add("phone");
+  // Ridge behind ridge, each darker than the last.
+  const ridge = (base, rough, seed, width, height) => {
+    let path = `M0 ${height}`;
+    for (let x = 0; x <= width; x += width / 160) {
+      const t = (x / width) * 6.3;
+      const y = base + rough * (Math.sin(t * 1.1 + seed) * 0.5 + Math.sin(t * 2.7 + seed * 2.3) * 0.28 + Math.abs(Math.sin(t * 5.3 + seed * 1.7)) * -0.2 + Math.sin(t * 13 + seed) * 0.045);
+      path += `L${x.toFixed(1)} ${y.toFixed(1)}`;
+    }
+    return `${path}L${width} ${height}Z`;
+  };
+  const colours = ["#b8637a", "#7f4a78", "#4f3768", "#2c2550", "#151534"];
+  document.querySelector("#hills").innerHTML = colours
+    .map((fill, i) => `<path d="${ridge(690 + i * 82, 130 - i * 8, i * 1.9 + 0.6, 1920, 1080)}" fill="${fill}"/>`).join("");
+  const code = `<span class="k">fn</span> <span class="f">water</span>(garden: &Garden, sky: Sky) -> Plan {
+    <span class="c">// Rain does the work for us.</span>
+    <span class="k">if</span> sky.rain_today() > <span class="s">4.0</span> {
+        <span class="k">return</span> Plan::rest(<span class="s">"let it rain"</span>);
+    }
+    garden
+        .beds()
+        .filter(|bed| bed.is_dry())
+        .map(|bed| bed.water(sky.evening()))
+        .collect()
+}
+
+<span class="k">fn</span> <span class="f">main</span>() {
+    <span class="k">let</span> garden = Garden::open(<span class="s">"home"</span>);
+    <span class="k">let</span> plan = water(&garden, Sky::now());
+    println!(<span class="s">"{plan}"</span>);
+}`;
+  document.querySelector(".code").innerHTML = code.split("\n").map((line, i) => `<b>${i + 1}</b>${line}`).join("\n");
+  const skies = [["#23406e", "#f0a36b", "#1b2b45"], ["#7fb4d8", "#e8f1e4", "#2f5d50"], ["#2b1c4a", "#d9608a", "#160f2b"], ["#f3c97a", "#f7ead0", "#a8553a"], ["#0f3d4c", "#64c7b6", "#08242e"]];
+  document.querySelector(".photos").innerHTML = skies
+    .map(([top, low, land], i) => `<svg viewBox="0 0 200 200" preserveAspectRatio="xMidYMid slice"><defs><linearGradient id="p${i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset=".75" stop-color="${low}"/></linearGradient></defs><rect width="200" height="200" fill="url(#p${i})"/><circle cx="${60 + i * 22}" cy="92" r="${10 + (i % 3) * 5}" fill="#fff" opacity=".75"/><path d="${ridge(130, 46, i * 2.2, 200, 200)}" fill="${land}" opacity=".6"/><path d="${ridge(160, 34, i * 3.1 + 1, 200, 200)}" fill="${land}"/></svg>`)
+    .join("");
+</script>
+</html>
