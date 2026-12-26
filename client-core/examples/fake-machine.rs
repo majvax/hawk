@@ -15,9 +15,9 @@
 //! `--invite TOKEN` creates the account first, and `--pin PIN` is for a
 //! self-signed relay. The file needs access unit delimiters (`aud=1`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hawk_client::api::{Api, LogIn, RelayAddress};
@@ -121,12 +121,34 @@ struct Folder {
     path: PathBuf,
     /// What's on its way here: its name, size and hash, by id.
     coming: HashMap<String, (String, u64, String)>,
+    /// Those that are folders, packed.
+    folders: HashSet<String>,
     /// What came so far, by hash, for when the view drops.
     partial: HashMap<String, Vec<u8>>,
     /// What's on its way there, and how much of it was sent.
     going: HashMap<String, (Vec<u8>, usize)>,
     /// Where files on their way are to be dropped on the screen.
     places: HashMap<String, String>,
+}
+
+/// A folder, as machine/service/folder.cpp does it but trusting it.
+fn unpack(pack: &[u8], to: &Path) -> Option<()> {
+    let (length, rest) = pack.split_first_chunk()?;
+    let (index, mut rest) = rest.split_at_checked(usize::try_from(u64::from_le_bytes(*length)).ok()?)?;
+    std::fs::create_dir_all(to).ok()?;
+    for entry in serde_json::from_slice::<Vec<Value>>(index).ok()? {
+        let path = to.join(entry["path"].as_str()?);
+        println!("  {}", path.strip_prefix(to).ok()?.display());
+        let Some(size) = entry["size"].as_u64() else {
+            std::fs::create_dir_all(path).ok()?;
+            continue;
+        };
+        let (data, left) = rest.split_at_checked(usize::try_from(size).ok()?)?;
+        rest = left;
+        std::fs::create_dir_all(path.parent()?).ok()?;
+        std::fs::write(path, data).ok()?;
+    }
+    rest.is_empty().then_some(())
 }
 
 impl Folder {
@@ -141,18 +163,22 @@ impl Folder {
                 let entries = std::fs::read_dir(&self.path).into_iter().flatten().flatten();
                 let files: Vec<_> = entries
                     .filter_map(|entry| {
-                        let about = entry.metadata().ok()?;
+                        let about = entry.metadata().ok().filter(std::fs::Metadata::is_file)?;
                         let modified = about.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
                         let name = entry.file_name().into_string().ok()?;
                         Some(json!({ "name": name, "size": about.len(), "modified": modified }))
                     })
                     .collect();
-                vec![(17, json!({ "dir": "C:\\Users\\you\\Downloads\\Hawk", "files": files, "places": true }), Vec::new())]
+                let dir = "C:\\Users\\you\\Downloads\\Hawk";
+                vec![(17, json!({ "dir": dir, "files": files, "places": true, "folders": true }), Vec::new())]
             }
             2 => {
                 let hash = header["sha256"].as_str().unwrap_or_default().to_owned();
                 let had = self.partial.entry(hash.clone()).or_default().len();
                 self.coming.insert(id.clone(), (name, header["size"].as_u64().unwrap_or_default(), hash));
+                if header["folder"] == json!(true) {
+                    self.folders.insert(id.clone());
+                }
                 let accepted = (18, json!({ "id": id, "offset": had }), Vec::new());
                 [vec![accepted], self.complete(&id)].concat()
             }
@@ -202,7 +228,9 @@ impl Folder {
         if data.len() as u64 != *size {
             return Vec::new();
         }
-        let intact = to_base64(&sha256(data)) == *hash && std::fs::write(self.path.join(name), data).is_ok();
+        let to = self.path.join(name);
+        let saved = || if self.folders.contains(id) { unpack(data, &to) } else { std::fs::write(&to, data).ok() };
+        let intact = to_base64(&sha256(data)) == *hash && saved().is_some();
         println!("{name} arrived, {size} bytes, {}", if intact { "intact" } else { "broken" });
         vec![if intact {
             (20, json!({ "id": id, "name": name }), Vec::new())

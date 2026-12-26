@@ -447,10 +447,10 @@ class _ViewPageState extends State<ViewPage> {
     }
     try {
       await sendFiles(widget.client, [
-        for (final file in dropped) (name: file.name, file: LocalFile.path(file.path)),
+        for (final item in dropped) (name: item.name, file: LocalFile.path(item.path)),
       ], at: place);
       if (!mounted || _pane == Pane.files) return;
-      final what = dropped.length == 1 ? dropped.single.name : '${dropped.length} files';
+      final what = dropped.length == 1 ? dropped.single.name : '${dropped.length} items';
       _say(place != null ? 'Sending $what there.' : 'Sending $what to the drop folder: see Files.');
     } catch (error) {
       if (mounted) _say(describe(error));

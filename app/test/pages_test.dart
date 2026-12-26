@@ -604,7 +604,7 @@ void main() {
     ]);
     expect(client.pointer, (0.5, 0.5));
     expect(client.calls, ['upload one', 'upload two', 'place id of one, id of two at 0.50 0.50']);
-    expect(find.text('Sending 2 files there.'), findsOneWidget);
+    expect(find.text('Sending 2 items there.'), findsOneWidget);
     await tester.pumpAndSettle(const Duration(seconds: 5));
 
     // It's said once that they couldn't, and not that they could.
