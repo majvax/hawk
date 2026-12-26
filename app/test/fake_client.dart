@@ -1,7 +1,24 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:hawk/kept.dart';
 import 'package:hawk/src/rust/api.dart';
+
+/// The system's store for secrets, which can be locked.
+class FakeVault implements Vault {
+  FakeVault([this.text]);
+
+  String? text;
+  bool locked = false;
+
+  Map<String, Object?> get all => jsonDecode(text!) as Map<String, Object?>;
+
+  @override
+  Future<String?> load() async => locked ? throw 'the keyring is locked' : text;
+
+  @override
+  Future<void> store(String text) async => locked ? throw 'the keyring is locked' : this.text = text;
+}
 
 /// A relay with whatever machines a test wants, and no Rust.
 class FakeClient implements Client {
@@ -21,8 +38,20 @@ class FakeClient implements Client {
   @override
   bool isEncrypted() => encrypted;
 
+  /// The keys it was told to go by.
+  Map<String, String>? owners;
+
   @override
-  Stream<AppEvent> run() => events.stream;
+  Stream<AppEvent> run({required Map<String, String> owners}) {
+    this.owners = owners;
+    return events.stream;
+  }
+
+  @override
+  String relay() => 'https://relay.example.com';
+
+  @override
+  String? session() => 'the session';
 
   @override
   void watch({required String machine, required bool screen}) =>

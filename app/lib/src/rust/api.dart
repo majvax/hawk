@@ -9,8 +9,15 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `input`, `lock`
+// These functions are ignored because they are not marked as `pub`: `input`, `lock`, `with`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
+
+/// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
+Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
+
+/// In the system's store for secrets, in place of what was there.
+Future<void> keep({required String value}) =>
+    RustLib.instance.api.crateApiKeep(value: value);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>>
 abstract class Client implements RustOpaqueInterface {
@@ -36,13 +43,24 @@ abstract class Client implements RustOpaqueInterface {
   /// `code` names the physical key, as `KeyboardEvent.code` does.
   void pressKey({required String code, required bool down});
 
+  /// The relay's address, always written the same.
+  String relay();
+
+  /// Signed in as when [`Client::session`] was called, if the session
+  /// isn't over since: [`Client::run`] tells.
+  static Client resume({required String session}) =>
+      RustLib.instance.api.crateApiClientResume(session: session);
+
   /// Skips the wait before reconnecting, say because the app is back on
   /// the screen.
   void retryNow();
 
   /// Connects, once after signing in, and stays connected. Reports through
   /// `events` until [`AppEvent::SignedOut`] or [`Client::log_out`].
-  Stream<AppEvent> run();
+  ///
+  /// `owners` has the keys of [`AppEvent::OwnerSeen`], by email. A PC whose
+  /// owner's key is another one is refused.
+  Stream<AppEvent> run({required Map<String, String> owners});
 
   /// To the machine's shells, as [`AppEvent::Shell`] is from them.
   void sendShell({
@@ -50,6 +68,11 @@ abstract class Client implements RustOpaqueInterface {
     required String header,
     required List<int> data,
   });
+
+  /// For [`Client::resume`], between signing in and [`Client::run`]. Who
+  /// has it is signed in and can prove to machines they're this account:
+  /// only for the system's store for secrets ([`keep`]).
+  String? session();
 
   /// Proves the second factor again, then asks for input to get through.
   Future<void> stepUp({required String code});
@@ -111,9 +134,18 @@ sealed class AppEvent with _$AppEvent {
   const factory AppEvent.reconnecting({required String reason}) =
       AppEvent_Reconnecting;
 
-  /// Sign in again, and why. Nothing follows.
-  const factory AppEvent.signedOut({required String reason}) =
-      AppEvent_SignedOut;
+  /// Someone's key, seen for the first time: keep it for [`Client::run`].
+  const factory AppEvent.ownerSeen({
+    required String email,
+    required String key,
+  }) = AppEvent_OwnerSeen;
+
+  /// Back to signing in, and why. Nothing follows. Unless the session is
+  /// `over`, it can still be resumed, say by a newer app.
+  const factory AppEvent.signedOut({
+    required String reason,
+    required bool over,
+  }) = AppEvent_SignedOut;
 }
 
 class Machine {

@@ -1,17 +1,20 @@
 //! The functions and types Dart sees (flutter_rust_bridge reads this file).
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow};
 use flutter_rust_bridge::frb;
 use hawk_client::account::Identity;
 use hawk_client::api::{Api, LogIn, PendingLogIn, RelayAddress};
 use hawk_client::client::{Client as Connection, Settings};
+use hawk_client::crypto::{from_base64, to_base64};
 use hawk_client::protocol::{self, Command, InputEvent};
 use hawk_client::session::Request;
 use hawk_client::tls::Pin;
 
 use crate::frb_generated::StreamSink;
+use crate::vault;
 use crate::view::{self, Screen};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,8 +67,11 @@ pub enum AppEvent {
     Connected,
     /// The link to the relay dropped; it's being made again.
     Reconnecting { reason: String },
-    /// Sign in again, and why. Nothing follows.
-    SignedOut { reason: String },
+    /// Someone's key, seen for the first time: keep it for [`Client::run`].
+    OwnerSeen { email: String, key: String },
+    /// Back to signing in, and why. Nothing follows. Unless the session is
+    /// `over`, it can still be resumed, say by a newer app.
+    SignedOut { reason: String, over: bool },
 }
 
 /// The last second of the stream.
@@ -92,6 +98,7 @@ pub enum MouseButton {
 #[frb(opaque)]
 pub struct Client {
     api: Arc<Api>,
+    pin: Option<String>,
     pending: tokio::sync::Mutex<Option<Box<PendingLogIn>>>,
     identity: Mutex<Option<Identity>>,
     connection: Mutex<Option<Connection>>,
@@ -106,14 +113,55 @@ impl Client {
     /// `pin` is the relay's key, for one with a self-signed certificate.
     #[frb(sync)]
     pub fn create(relay: String, pin: Option<String>) -> Result<Client> {
-        let pin = pin.map(|pin| Pin::parse(&pin).ok_or_else(|| anyhow!("that pin isn't valid"))).transpose()?;
+        Self::with(&relay, pin, None, None)
+    }
+
+    /// Signed in as when [`Client::session`] was called, if the session
+    /// isn't over since: [`Client::run`] tells.
+    #[frb(sync)]
+    pub fn resume(session: String) -> Result<Client> {
+        let kept: serde_json::Value = serde_json::from_str(&session).context("the kept session is broken")?;
+        let text = |name: &str| kept[name].as_str().map(str::to_owned);
+        let required = |name: &str| text(name).ok_or_else(|| anyhow!("the kept session is broken"));
+        let key = |name: &str| from_base64(&required(name)?).map_err(|_| anyhow!("the kept session is broken"));
+        let identity = Identity::from_pkcs8(&key("privateKey")?, &key("publicKey")?)
+            .map_err(|_| anyhow!("the kept session is broken"))?;
+        Self::with(&required("relay")?, text("pin"), Some(required("token")?), Some(identity))
+    }
+
+    fn with(relay: &str, pin: Option<String>, token: Option<String>, identity: Option<Identity>) -> Result<Client> {
+        let parsed = pin.as_deref().map(|pin| Pin::parse(pin).ok_or_else(|| anyhow!("that pin isn't valid")));
         Ok(Self {
-            api: Arc::new(Api::new(RelayAddress::parse(&relay)?, pin, None)?),
+            api: Arc::new(Api::new(RelayAddress::parse(relay)?, parsed.transpose()?, token)?),
+            pin,
             pending: tokio::sync::Mutex::new(None),
-            identity: Mutex::new(None),
+            identity: Mutex::new(identity),
             connection: Mutex::new(None),
             screen: Mutex::new(Screen::default()),
         })
+    }
+
+    /// For [`Client::resume`], between signing in and [`Client::run`]. Who
+    /// has it is signed in and can prove to machines they're this account:
+    /// only for the system's store for secrets ([`keep`]).
+    #[frb(sync)]
+    pub fn session(&self) -> Option<String> {
+        let identity = lock(&self.identity);
+        let (identity, token) = (identity.as_ref()?, self.api.token()?);
+        let kept = serde_json::json!({
+            "relay": self.api.relay().to_string(),
+            "pin": self.pin,
+            "token": token.as_str(),
+            "privateKey": to_base64(identity.to_pkcs8()),
+            "publicKey": to_base64(identity.public_key()),
+        });
+        Some(kept.to_string())
+    }
+
+    /// The relay's address, always written the same.
+    #[frb(sync)]
+    pub fn relay(&self) -> String {
+        self.api.relay().to_string()
     }
 
     /// False for http://, which the app should warn about.
@@ -150,12 +198,18 @@ impl Client {
 
     /// Connects, once after signing in, and stays connected. Reports through
     /// `events` until [`AppEvent::SignedOut`] or [`Client::log_out`].
-    pub async fn run(&self, events: StreamSink<AppEvent>) {
+    ///
+    /// `owners` has the keys of [`AppEvent::OwnerSeen`], by email. A PC whose
+    /// owner's key is another one is refused.
+    pub async fn run(&self, owners: HashMap<String, String>, events: StreamSink<AppEvent>) {
         let Some(identity) = lock(&self.identity).take() else {
-            let _ = events.add(AppEvent::SignedOut { reason: "sign in first".into() });
+            let _ = events.add(AppEvent::SignedOut { reason: "sign in first".into(), over: true });
             return;
         };
-        let (connection, news) = Connection::start(self.api.clone(), identity, Settings::default());
+        // One that can't be read matches no key: it isn't one never seen.
+        let owners = owners.into_iter().map(|(email, key)| (email, from_base64(&key).unwrap_or_default())).collect();
+        let settings = Settings { owners, ..Settings::default() };
+        let (connection, news) = Connection::start(self.api.clone(), identity, settings);
         *lock(&self.connection) = Some(connection);
         view::run(news, &self.connection, &self.screen, |event| events.add(event).is_ok()).await;
         *lock(&self.connection) = None;
@@ -255,10 +309,47 @@ impl Client {
     }
 }
 
+/// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
+pub async fn load_kept() -> Result<Option<String>> {
+    vault::load("app").await
+}
+
+/// In the system's store for secrets, in place of what was there.
+pub async fn keep(value: String) -> Result<()> {
+    vault::store("app", Some(&value)).await
+}
+
 #[frb(init)]
 pub fn init_app() {
     flutter_rust_bridge::setup_default_user_utils();
     // Which lets everything through: the WebSocket library alone would write
     // each message to the system's log.
     log::set_max_level(log::LevelFilter::Info);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_is_resumed_as_the_same_account() {
+        let identity = Identity::generate();
+        let key = identity.public_key().to_vec();
+        let token = Some("token".to_owned());
+        let client = Client::with("Relay.example.com", None, token, Some(identity)).unwrap();
+        let session = client.session().unwrap();
+        let resumed = Client::resume(session.clone()).unwrap();
+        assert_eq!(resumed.relay(), "https://relay.example.com");
+        assert_eq!(resumed.api.token().unwrap().as_str(), "token");
+        assert_eq!(lock(&resumed.identity).as_ref().unwrap().public_key(), key);
+        assert_eq!(resumed.session(), Some(session));
+    }
+
+    #[test]
+    fn without_a_session_there_is_none_to_keep() {
+        assert_eq!(Client::create("relay.example.com".into(), None).unwrap().session(), None);
+        for broken in ["", "{}", "[]", r#"{"relay":"r","token":"t","privateKey":"AA==","publicKey":"AA=="}"#] {
+            assert!(Client::resume(broken.into()).is_err());
+        }
+    }
 }

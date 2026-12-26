@@ -4,5 +4,6 @@
 
 pub mod api;
 mod frb_generated;
+mod vault;
 mod video;
 mod view;

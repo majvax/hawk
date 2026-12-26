@@ -3,7 +3,7 @@
 The app that's to take the place of the [Tauri one](../desktop-app/README.md),
 in Flutter, for Android, Windows and Linux (see
 [issue #3](https://github.com/majvax/hawk/issues/3)). It isn't released yet.
-It signs in, lists your machines, shows one's screen and lets you control it,
+It signs in and stays signed in, lists your machines, shows one's screen and lets you control it,
 and opens terminals on it.
 
 ![The machines on a phone, and one of them in a wide window](screenshot.png)
@@ -15,6 +15,7 @@ and opens terminals on it.
 | `lib/` | The screens, in Dart |
 | `lib/theme.dart`, `lib/widgets.dart` | The web dashboard's design (`dashboard/src/styles.css`): change them together |
 | `lib/shells.dart` | The terminal's shells, as in `dashboard/src/shell/`: change them together |
+| `lib/kept.dart` | What's kept between runs |
 | `test/` | Every screen, against a pretend relay |
 | `lib/src/rust/`, `rust/src/frb_generated.rs` | Made by flutter_rust_bridge from `rust/src/api.rs` |
 | `rust/` | `hawk-bridge`: [client-core](../client-core/README.md) for Dart, and the video decoders |
@@ -27,6 +28,24 @@ only draws the texture.
 
 On Linux it's the system's FFmpeg (4 to 9), on the processor for now, and
 Flutter copies the pixels. Without FFmpeg, the app says to install it.
+
+## Staying signed in
+
+A session lasts 30 days, as in the dashboard. The app keeps it, with the
+account's key, in the system's store for secrets: the Keystore on Android, a
+file encrypted for your Windows account, or the keyring on Linux (GNOME
+Keyring, KWallet...). The password isn't kept. On Linux without a keyring the
+app says so, and you sign in each time.
+
+Whoever can use your unlocked phone or computer can open the app as you, as
+with a browser signed in to the dashboard. Taking control of a PC and opening
+a shell still ask for a code if you have two-factor on. For a device you lost,
+end its session from the dashboard: Settings → Sessions.
+
+The keys of people who share a PC with you are kept as well, when first seen.
+If one isn't the same later, the app refuses that PC: the person may have a new
+key, or someone may be posing as them. As in the dashboard, there's no way yet
+to accept a new one.
 
 ## The terminal
 
@@ -92,7 +111,5 @@ the last line there. That's still to measure.
 
 ## Not there yet
 
-The session isn't kept (there's no keychain), so you sign in each time.
-Neither are the owner's keys of shared PCs, so the relay is trusted about who
-owns those. No sound, clipboard, files, terminal or choice of display, and the
-rest is still the web dashboard's.
+No sound, clipboard, files or choice of display, and the rest is still the web
+dashboard's.

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'kept.dart';
 import 'main.dart';
 import 'sign_in_page.dart';
 import 'src/rust/api.dart';
@@ -47,7 +48,7 @@ class _MachinesPageState extends State<MachinesPage> {
   }
 
   void _connect() {
-    _connection = widget.client.run().listen((event) {
+    _connection = widget.client.run(owners: kept.owners(widget.client.relay())).listen((event) {
       switch (event) {
         case AppEvent_Connected():
           _connected.value = true;
@@ -55,7 +56,10 @@ class _MachinesPageState extends State<MachinesPage> {
           _connected.value = false;
         case AppEvent_Machines(:final machines):
           setState(() => _machines = machines);
-        case AppEvent_SignedOut(:final reason):
+        case AppEvent_OwnerSeen(:final email, :final key):
+          _try(kept.ownerSeen(widget.client.relay(), email, key));
+        case AppEvent_SignedOut(:final reason, :final over):
+          if (over) _try(kept.signedOut());
           _leave(reason);
         default:
           break;
@@ -63,6 +67,10 @@ class _MachinesPageState extends State<MachinesPage> {
       _events.add(event);
     });
   }
+
+  /// There's nothing to do about it here: signing in said so already.
+  void _try(Future<void> keeping) =>
+      unawaited(keeping.catchError((Object error) => debugPrint('Not kept: ${describe(error)}')));
 
   void _leave(String? reason) {
     if (!mounted) return;
@@ -74,6 +82,8 @@ class _MachinesPageState extends State<MachinesPage> {
   }
 
   Future<void> _signOut() async {
+    // First, so that it's forgotten even if the app is closed now.
+    _try(kept.signedOut(byThem: true));
     try {
       await widget.client.logOut();
     } catch (error) {

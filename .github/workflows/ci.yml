@@ -181,7 +181,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev ffmpeg
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev ffmpeg dbus gnome-keyring
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 3.50.3
@@ -192,13 +192,14 @@ jobs:
           workspaces: ". -> app/build/rust"
       - run: flutter pub get --enforce-lockfile
       - run: flutter build linux --release
-      - name: It decodes with this Ubuntu's FFmpeg, the oldest it takes
+      - name: It decodes with this Ubuntu's FFmpeg, the oldest it takes, and keeps secrets in a keyring
         run: |
           ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=60 -t 0.5 -c:v libx264 -profile:v main \
             -pix_fmt yuv420p -tune zerolatency -colorspace bt709 -vf scale=out_color_matrix=bt709 \
             -x264-params aud=1 "$RUNNER_TEMP/bars.h264"
-          HAWK_TEST_VIDEO="$RUNNER_TEMP/bars.h264" CARGO_TARGET_DIR=build/rust \
-            cargo test --locked --release -p hawk-bridge -- --include-ignored
+          export HAWK_TEST_VIDEO="$RUNNER_TEMP/bars.h264" CARGO_TARGET_DIR=build/rust
+          dbus-run-session -- sh -c 'printf test | gnome-keyring-daemon --unlock --components=secrets >&2 &&
+            cargo test --locked --release -p hawk-bridge -- --include-ignored'
       - name: It doesn't share Flutter's unwinder (app/rust/build.rs)
         run: |
           symbols=$(nm -D build/linux/x64/release/bundle/lib/libhawk_bridge.so)
@@ -227,6 +228,12 @@ jobs:
           workspaces: ". -> app/build/rust"
       - run: flutter pub get --enforce-lockfile
       - run: flutter build windows --release
+      - name: It keeps secrets for this user
+        shell: bash
+        # The decoder's test wants a graphics card and a video.
+        run: |
+          CARGO_TARGET_DIR=build/rust cargo test --locked --release -p hawk-bridge -- \
+            --include-ignored --skip video::windows
       - name: It needs no Visual C++ runtime
         shell: bash
         run: |

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hawk/kept.dart';
 import 'package:hawk/machines_page.dart';
 import 'package:hawk/main.dart';
 import 'package:hawk/shells.dart';
@@ -32,6 +33,8 @@ void main() {
     final icons = FontLoader('MaterialIcons')..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
     await Future.wait([sans.load(), mono.load(), icons.load()]);
   });
+
+  setUp(() => kept = Kept(FakeVault()));
 
   void sized(WidgetTester tester, Size size) {
     tester.view.devicePixelRatio = 2;
@@ -68,6 +71,80 @@ void main() {
       expect(find.text('LOG IN'), findsOneWidget);
       await picture(tester, 'sign-in-$name-${debugDefaultTargetPlatformOverride!.name}');
     }
+  }, variant: both);
+
+  testWidgets('the app starts signed in, until the session is over', (tester) async {
+    sized(tester, desktop);
+    final before = FakeVault();
+    await Kept(before).signedIn(FakeClient(), pin: '', email: 'you@example.com');
+    kept = Kept(before);
+    final client = FakeClient();
+    final resumed = <String>[];
+    Client resume(String session) {
+      resumed.add(session);
+      return client;
+    }
+
+    await tester.pumpWidget(HawkApp(home: StartPage(resume: resume)));
+    client.show(few);
+    await tester.pumpAndSettle();
+    expect(resumed, ['the session']);
+    expect(find.text('Living room PC'), findsOneWidget);
+    expect(find.text('you@example.com'), findsOneWidget);
+
+    client.events.add(const AppEvent.signedOut(reason: 'the session is over: sign in again', over: true));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('session is over'), findsOneWidget);
+    // All that's left to type is the password.
+    expect(find.text('https://relay.example.com'), findsOneWidget);
+    expect(find.text('you@example.com'), findsOneWidget);
+    await tester.pump();
+    expect(tester.widget<EditableText>(find.byType(EditableText).last).focusNode.hasFocus, isTrue);
+    expect(before.all['session'], null);
+    await picture(tester, 'signed-out-desktop');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a relay the app is too old for doesn\'t end the session', (tester) async {
+    final vault = FakeVault();
+    kept = Kept(vault);
+    await kept.signedIn(FakeClient(), pin: '', email: 'you@example.com');
+    final client = await open(tester, phone, few);
+    client.events.add(const AppEvent.signedOut(reason: 'this relay is newer than the app', over: false));
+    await tester.pumpAndSettle();
+    expect(find.text('LOG IN'), findsOneWidget);
+    expect(vault.all['session'], 'the session');
+  }, variant: both);
+
+  testWidgets('a session that can\'t be read means signing in', (tester) async {
+    for (final vault in [FakeVault('{"session": "x"}'), FakeVault()..locked = true, FakeVault('not json')]) {
+      sized(tester, phone);
+      kept = Kept(vault);
+      await tester.pumpWidget(
+        HawkApp(
+          key: UniqueKey(),
+          home: StartPage(resume: (_) => throw 'broken'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('LOG IN'), findsOneWidget);
+    }
+  }, variant: both);
+
+  testWidgets('logging out forgets the session, and who it was', (tester) async {
+    final vault = FakeVault();
+    kept = Kept(vault);
+    await kept.signedIn(FakeClient(), pin: 'pin', email: 'you@example.com');
+    final client = await open(tester, phone, few);
+    client.events.add(const AppEvent.ownerSeen(email: 'friend@example.com', key: 'a2V5'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('LOG OUT'));
+    await tester.pumpAndSettle();
+    expect(client.calls, ['log out']);
+    expect(find.text('https://relay.example.com'), findsOneWidget);
+    expect(find.text('you@example.com'), findsNothing);
+    expect(vault.text, isNot(contains('you@example.com')));
+    expect(vault.text, isNot(contains('the session')));
+    expect(kept.owners('https://relay.example.com'), {'friend@example.com': 'a2V5'});
   }, variant: both);
 
   testWidgets('a phone shows the list, then one machine, and Back returns', (tester) async {

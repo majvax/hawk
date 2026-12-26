@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:xterm_plus/xterm_plus.dart';
 
+import 'kept.dart';
 import 'src/rust/api.dart';
 
 /// The messages, as in machine/service/shell.hpp, which says what they mean.
@@ -211,9 +212,6 @@ class Shells extends ChangeNotifier {
   bool ctrl = false;
   bool alt = false;
 
-  /// What was last picked. For as long as the app runs.
-  static final _picks = <String, ShellChoice>{};
-
   List<Shell> get all => _shells.values.toList();
   bool get connected => _connected;
 
@@ -223,8 +221,9 @@ class Shells extends ChangeNotifier {
   /// The first one opened by itself, or there was nothing to open.
   bool get started => _started;
 
-  static ShellChoice? picked(String machine) => _picks[machine];
-  static void pick(String machine, ShellChoice choice) => _picks[machine] = choice;
+  /// What was last picked there.
+  static ShellChoice? picked(String machine) => kept.shell(machine);
+  static void pick(String machine, ShellChoice choice) => kept.pickShell(machine, choice);
 
   @override
   void dispose() {
@@ -280,7 +279,7 @@ class Shells extends ChangeNotifier {
     _started = true;
     if (_shells.isEmpty) {
       final offered = choices;
-      final first = offered?.automatic(_picks[_machine]);
+      final first = offered?.automatic(picked(_machine));
       if (offered == null || first != null) open(first);
     }
     notifyListeners();
