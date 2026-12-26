@@ -3,7 +3,13 @@
 //!
 //!   cargo build -p hawk-relay
 //!   HAWK_RELAY_BIN=target/debug/hawk-relay cargo test -p hawk-agent -- --ignored
-#![cfg(unix)]
+//!
+//! The agent never sees the desktop this runs on: it would show it, and take
+//! its pointer. For the screen, start one just for this and say where:
+//!
+//!   WLR_BACKENDS=headless WLR_RENDERER=pixman sway -c agent/tests/sway.conf
+//!   HAWK_TEST_DESKTOP=$XDG_RUNTIME_DIR/wayland-N ...
+#![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
@@ -15,7 +21,7 @@ use hawk_client::account::Identity;
 use hawk_client::api::{Api, LogIn, RelayAddress};
 use hawk_client::crypto::{hkdf, hmac, sha256, to_base64};
 use hawk_client::protocol::{Command, Event, Machine};
-use hawk_client::session::{Message, Reply, Request};
+use hawk_client::session::{Frame, Message, Reply, Request};
 use hawk_client::socket::{self, Incoming, Receiver, Sender};
 use hawk_client::view::{Update, View};
 use hawk_client::{statement, trust};
@@ -32,6 +38,8 @@ struct World {
     address: String,
     relay: Child,
     agent: Option<Child>,
+    /// The only one the agent may show.
+    desktop: Option<PathBuf>,
 }
 
 impl Drop for World {
@@ -49,7 +57,7 @@ impl World {
     fn start() -> (Self, String) {
         let binary = std::env::var("HAWK_RELAY_BIN").expect("set HAWK_RELAY_BIN to a built hawk-relay");
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let folder = std::env::temp_dir().join(format!("hawk-agent-relay-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("hawk-agent-relay-{}-{port}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let address = format!("http://localhost:{port}");
         let mut relay = Process::new(PathBuf::from("..").join(binary))
@@ -76,11 +84,15 @@ impl World {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        (Self { folder, address, relay, agent: None }, invite)
+        (Self { folder, address, relay, agent: None, desktop: None }, invite)
     }
 
     fn agent(&self, arguments: &[&str]) -> Process {
         let mut agent = Process::new(env!("CARGO_BIN_EXE_hawk-agent"));
+        agent.env_remove("WAYLAND_DISPLAY").env_remove("XDG_RUNTIME_DIR");
+        if let Some(desktop) = &self.desktop {
+            agent.env("XDG_RUNTIME_DIR", desktop.parent().unwrap()).env("WAYLAND_DISPLAY", desktop.file_name().unwrap());
+        }
         agent.arg("--state").arg(self.folder.join("agent")).args(arguments);
         agent
     }
@@ -132,17 +144,39 @@ impl Viewer {
         else {
             unreachable!()
         };
-        assert!(answer.shell && !answer.files && answer.wrapped_key.is_empty());
+        let screen = machine.features.as_ref().unwrap().iter().any(|feature| feature == "screen");
+        assert!(answer.shell && !answer.files && answer.wrapped_key.is_empty() != screen);
+        // What this relay offers a Windows machine's viewers.
+        assert!(!machine.power && !machine.sas && !machine.config && !machine.end_process && !machine.audio_devices);
+        assert!(machine.quality == screen && machine.text == screen && machine.displays == screen);
         viewer
     }
 
     async fn update(&mut self, wanted: impl Fn(&Update) -> bool) -> Update {
         soon(async {
             loop {
-                if let Incoming::Event(event) = self.receiver.next().await.unwrap()
-                    && let Some(update) = self.view.on_event(&event).unwrap().filter(&wanted)
-                {
-                    return update;
+                match self.receiver.next().await.unwrap() {
+                    Incoming::Frame(frame) => self.view.on_frame(frame),
+                    Incoming::Event(event) => {
+                        if let Some(update) = self.view.on_event(&event).unwrap().filter(&wanted) {
+                            return update;
+                        }
+                    }
+                }
+            }
+        })
+        .await
+    }
+
+    async fn picture(&mut self) -> Frame {
+        soon(async {
+            loop {
+                if let Some(frame) = self.view.next_frame() {
+                    return frame;
+                }
+                match self.receiver.next().await.unwrap() {
+                    Incoming::Frame(frame) => self.view.on_frame(frame),
+                    Incoming::Event(event) => drop(self.view.on_event(&event).unwrap()),
                 }
             }
         })
@@ -173,10 +207,10 @@ impl Viewer {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
-async fn a_shell_through_a_real_relay() {
+/// A relay with an account that has this computer, which is running.
+async fn enrolled(desktop: Option<PathBuf>) -> (World, Api, Identity) {
     let (mut world, invite) = World::start();
+    world.desktop = desktop;
     let api = Api::new(RelayAddress::parse(&world.address).unwrap(), None, None).unwrap();
     api.sign_up(&invite, EMAIL, PASSWORD).await.unwrap();
     let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
@@ -210,7 +244,54 @@ async fn a_shell_through_a_real_relay() {
     let endorsement = me.sign(statement::machine(&machine.id, machine.public_key.as_ref().unwrap()));
     let path = format!("/api/machines/{}/endorsement", machine.id);
     api.submit(Method::POST, &path, &json!({ "signature": endorsement.signature })).await.unwrap();
+    (world, api, me)
+}
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn a_screen_through_a_real_relay() {
+    let Some(desktop) = std::env::var_os("HAWK_TEST_DESKTOP").map(PathBuf::from) else {
+        return eprintln!("skipped: HAWK_TEST_DESKTOP names no desktop to show");
+    };
+    let (_world, api, me) = enrolled(Some(desktop)).await;
+    let mut viewer = Viewer::connect(&api, &me).await;
+    let displays = |update: &Update| matches!(update, Update::Displays { .. });
+    let Update::Displays { displays: all, current } = viewer.update(displays).await else { unreachable!() };
+    assert!(all.iter().any(|display| display.id == current && display.primary));
+    // Four seconds between keyframes, and this starts with one.
+    let first = viewer.picture().await;
+    assert!(first.keyframe && first.data.starts_with(&[0, 0, 0, 1]));
+    // A still screen goes on.
+    for _ in 0..5 {
+        let next = viewer.picture().await;
+        assert!(!next.keyframe && next.timestamp > first.timestamp);
+    }
+
+    let low = viewer.view.request(Request::Quality, b"low").unwrap();
+    viewer.sender.send(&low).await.unwrap();
+    let lowered = |update: &Update| matches!(update, Update::Quality { preset, fps: 30, .. } if preset == "low");
+    viewer.update(lowered).await;
+    if let Some(other) = all.iter().find(|display| display.id != current) {
+        let choice = viewer.view.select_display(&other.id).unwrap();
+        viewer.sender.send(&choice).await.unwrap();
+        let shown = |update: &Update| matches!(update, Update::Displays { current, .. } if *current == other.id);
+        viewer.update(shown).await;
+        while !viewer.picture().await.keyframe {}
+    }
+
+    // Someone else comes, and starts with a whole picture too.
+    let mut second = Viewer::connect(&api, &me).await;
+    assert!(second.picture().await.keyframe);
+    drop(second);
+    // The key changed as they left; this viewer was told.
+    let told = viewer.picture().await.timestamp;
+    while viewer.picture().await.timestamp < told + 1_000_000 {}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn a_shell_through_a_real_relay() {
+    let (_world, api, me) = enrolled(None).await;
     let mut viewer = Viewer::connect(&api, &me).await;
     viewer.ask(1, json!({ "id": "a", "cols": 80, "rows": 24, "keep": true }), &[]).await;
     assert_eq!(viewer.shell().await.op, 17);

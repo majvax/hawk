@@ -7,12 +7,16 @@ use hawk_client::api::RelayAddress;
 use hawk_client::crypto::fingerprint;
 use hawk_client::tls::Pin;
 use tokio::signal::unix::{SignalKind, signal};
+use tokio::sync::watch;
 
 use crate::relay::{self, Agent};
+use crate::screen;
 use crate::shells::{Shells, User};
 use crate::state::{self, Folder};
 
-/// Opens shells on this computer for its owner's Hawk dashboard, and for whoever they share it with.
+const LOOK_FOR_SCREEN: Duration = Duration::from_secs(15);
+
+/// Shows this computer's screen, and opens shells on it, for its owner's Hawk and for whoever they share it with.
 #[derive(Parser)]
 #[command(name = "hawk-agent", version)]
 struct Cli {
@@ -32,6 +36,9 @@ enum Command {
         /// How long a shell goes on once nobody has it open; 0 ends it with its view
         #[arg(long, value_name = "MINUTES", default_value_t = 480, value_parser = clap::value_parser!(u64).range(..=10080))]
         keep: u64,
+        /// Never show the screen, nor take the mouse and keyboard: shells only
+        #[arg(long)]
+        no_screen: bool,
         #[command(flatten)]
         root: Root,
     },
@@ -74,6 +81,36 @@ impl Root {
     }
 }
 
+/// Whether there's a screen to show. The agent may start before anyone has
+/// signed in to a desktop, and go on after they left it.
+async fn watch_for_screen(allowed: bool) -> watch::Receiver<bool> {
+    let (sender, mut there) = watch::channel(false);
+    if allowed {
+        there.mark_unchanged();
+        std::thread::spawn(move || {
+            let mut said = None;
+            loop {
+                let found = screen::is_there();
+                let news = found.as_ref().err().cloned();
+                if said.as_ref() != Some(&news) {
+                    match &news {
+                        None => tracing::info!("the screen can be watched"),
+                        Some(why) => tracing::info!("no screen to watch: {why}"),
+                    }
+                    said = Some(news);
+                }
+                if sender.send(found.is_ok()).is_err() {
+                    return;
+                }
+                std::thread::sleep(LOOK_FOR_SCREEN);
+            }
+        });
+        // Trying the encoders out takes a moment.
+        let _ = there.changed().await;
+    }
+    there
+}
+
 pub fn main() -> ExitCode {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
     // The journal has the time already.
@@ -105,13 +142,13 @@ fn start(cli: Cli) -> Result<(), String> {
                 None => None,
             };
             let folder = Folder::open(&path()?)?;
-            let machine = runtime()?.block_on(relay::enroll(relay, pin, &wanted.code))?;
+            let machine = runtime()?.block_on(relay::enroll(relay, pin, &wanted.code, screen::is_there().is_ok()))?;
             folder.enroll(&machine)?;
             println!("Enrolled. This machine's key fingerprint: {}", fingerprint(machine.key.public_key()));
             println!("Now start it: hawk-agent run");
             Ok(())
         }
-        Command::Run { keep, root } => {
+        Command::Run { keep, no_screen, root } => {
             root.check()?;
             let folder = Folder::open(&path()?)?;
             let machine = folder.machine()?.ok_or("this computer isn't enrolled yet; see hawk-agent enroll --help")?;
@@ -123,7 +160,8 @@ fn start(cli: Cli) -> Result<(), String> {
             runtime()?.block_on(async {
                 let on = |kind| signal(kind).map_err(|error| error.to_string());
                 let (mut terminate, mut interrupt) = (on(SignalKind::terminate())?, on(SignalKind::interrupt())?);
-                let agent = Agent::new(folder, machine, Shells::new(user, Duration::from_secs(keep * 60)))?;
+                let there = watch_for_screen(!no_screen).await;
+                let agent = Agent::new(folder, machine, Shells::new(user, Duration::from_secs(keep * 60)), there)?;
                 agent
                     .run(async {
                         tokio::select! {

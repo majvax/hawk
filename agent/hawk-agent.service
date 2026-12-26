@@ -1,5 +1,5 @@
 [Unit]
-Description=Hawk agent: shells for this computer's owner
+Description=Hawk agent: this computer's screen and shells, for its owner
 StartLimitIntervalSec=0
 
 [Service]

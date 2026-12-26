@@ -287,17 +287,25 @@ impl Inner {
                 .filter(|_| row.role == Role::Owner)
                 .and_then(|device| device.update_available.clone()),
             restarting: self.restarting.get(&row.public_id).is_some_and(|until| *until > auth::now()),
-            power: row.role.can_control() && device.is_some_and(|device| device.protocol >= POWER_PROTOCOL),
+            power: row.role.can_control()
+                && row.has(feature::POWER)
+                && device.is_some_and(|device| device.protocol >= POWER_PROTOCOL),
             sleep: row.role.can_control() && device.is_some_and(|device| device.sleep),
             hibernate: row.role.can_control() && device.is_some_and(|device| device.hibernate),
-            audio_devices: device.is_some_and(|device| device.protocol >= AUDIO_DEVICES_PROTOCOL),
+            audio_devices: row.has(feature::AUDIO)
+                && device.is_some_and(|device| device.protocol >= AUDIO_DEVICES_PROTOCOL),
             ping: device.is_some_and(|device| device.protocol >= PING_PROTOCOL),
-            config: row.role.can_control() && device.is_some_and(|device| device.protocol >= CONFIG_PROTOCOL),
+            config: row.role.can_control()
+                && row.has(feature::CONFIG)
+                && device.is_some_and(|device| device.protocol >= CONFIG_PROTOCOL),
             displays: row.role.can_control() && device.is_some_and(|device| device.protocol >= DISPLAYS_PROTOCOL),
             quality: row.role.can_control() && device.is_some_and(|device| device.protocol >= QUALITY_PROTOCOL),
-            sas: row.role.can_control() && device.is_some_and(|device| device.protocol >= SAS_PROTOCOL),
+            sas: row.role.can_control()
+                && row.has(feature::SAS)
+                && device.is_some_and(|device| device.protocol >= SAS_PROTOCOL),
             text: row.role.can_control() && device.is_some_and(|device| device.protocol >= TEXT_INPUT_PROTOCOL),
             end_process: row.role.can_end_processes()
+                && row.has(feature::METRICS)
                 && device.is_some_and(|device| device.protocol >= END_PROCESS_PROTOCOL),
             features: row
                 .features
@@ -1412,6 +1420,28 @@ mod tests {
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::StartCapture { .. })));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerJoin { .. })));
         (registry, dashboard, device_rx, events_rx)
+    }
+
+    /// The protocol says what came later for every machine; what a machine
+    /// hasn't got at all, its features leave out.
+    #[test]
+    fn a_linux_machine_offers_only_what_it_has() {
+        let registry = Registry::default();
+        let (handle, mut events) = handle(1);
+        registry.add_dashboard(handle, vec![row(Role::Owner)]);
+        let (outbound, _device_rx) = mpsc::unbounded_channel();
+        let info = DeviceInfo { version: None, protocol: DISPLAYS_PROTOCOL, ..DeviceInfo::default() };
+        registry.add_device(MACHINE, 1, info, outbound);
+        let windows = last_view(&mut events).unwrap();
+        assert!(windows.power && windows.sas && windows.config && windows.end_process && windows.audio_devices);
+
+        registry.set_features(MACHINE, Some("screen shell"));
+        let (outbound, _device_rx) = mpsc::unbounded_channel();
+        let info = DeviceInfo { version: None, protocol: DISPLAYS_PROTOCOL, ..DeviceInfo::default() };
+        registry.add_device(MACHINE, 2, info, outbound);
+        let linux = last_view(&mut events).unwrap();
+        assert!(!linux.power && !linux.sas && !linux.config && !linux.end_process && !linux.audio_devices);
+        assert!(linux.quality && linux.displays && linux.text && linux.ping);
     }
 
     /// A machine without a screen isn't asked to capture one, and says what

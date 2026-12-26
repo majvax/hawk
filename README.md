@@ -44,7 +44,7 @@ Releases aren't signed with a Windows code-signing certificate, so SmartScreen w
 | [dashboard/](dashboard/README.md) | The web UI, the user docs, and the setup window's page | TypeScript, React |
 | [machine/](machine/README.md) | What runs on the controlled PC: `hawk-service.exe`, `hawk-capture.exe` | C++ |
 | [desktop-app/](desktop-app/README.md) | The dashboard in a native window | Rust, Tauri |
-| [agent/](agent/README.md) | `hawk-agent`, what runs on a Linux machine: a terminal, no screen yet | Rust |
+| [agent/](agent/README.md) | `hawk-agent`, what runs on a Linux machine: its terminal, and the screen of some desktops | Rust |
 | [client-core/](client-core/README.md) | The client side without a UI, for the native apps | Rust |
 | [app/](app/README.md) | The native app, not released yet: Android, Windows and Linux | Dart (Flutter), Rust |
 | [installer/](installer/README.md) | `hawk-setup`, both command line and window | Rust, Tauri |

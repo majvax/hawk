@@ -18,6 +18,13 @@ pub const PROTOCOL_VERSION: u32 = 12;
 /// as every Windows machine does; `agent/` lists only the shell.
 pub mod feature {
     pub const SCREEN: &str = "screen";
+    pub const CONFIG: &str = "config";
+    pub const METRICS: &str = "metrics";
+    /// Choosing where its sound plays.
+    pub const AUDIO: &str = "audio";
+    pub const POWER: &str = "power";
+    /// Ctrl+Alt+Del.
+    pub const SAS: &str = "sas";
 }
 
 /// A hello's features as they're stored: the ones that could be names, with

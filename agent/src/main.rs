@@ -11,29 +11,31 @@
 //! - `shells`, `pty`, `history`: the shells.
 //! - `relay`: the connection.
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod access;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod history;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod hub;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod pty;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod relay;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
+mod screen;
+#[cfg(target_os = "linux")]
 mod shells;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod state;
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod unix;
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
     unix::main()
 }
 
-#[cfg(not(unix))]
+#[cfg(not(target_os = "linux"))]
 fn main() {
     eprintln!("On Windows, hawk-setup installs the machine service instead.");
     std::process::exit(1);

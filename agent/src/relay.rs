@@ -1,6 +1,7 @@
 //! The connection to the relay: enrolling, proving which machine this is,
 //! and carrying the viewers' messages.
 
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,18 +13,24 @@ use hawk_client::crypto::{from_base64, hkdf, hmac, hmac_matches, is_public_key, 
 use hawk_client::tls::{self, Pin};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
+use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use tokio_tungstenite::tungstenite::{Message as Frame, protocol::frame::coding::CloseCode};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
 
 use crate::access::{Access, unix_seconds};
-use crate::hub::{Command, Hub};
+use crate::hub::{self, Command, Hub};
+use crate::screen::input::{self, Held, Input};
+use crate::screen::{Event, Rate, Screen};
 use crate::shells::{Reply, Shells};
 use crate::state::{Folder, Machine};
 
 /// What protocol 2 had: shells, and none of what 3 to 12 added for Windows
 /// machines, so a relay of any age asks for nothing that isn't here.
-const PROTOCOL: u32 = 2;
+const SHELL_PROTOCOL: u32 = 2;
+/// With a screen: its displays, quality and typing came later. What came
+/// for Windows alone, the relay tells by the features.
+const SCREEN_PROTOCOL: u32 = 12;
 
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 const PING_EVERY: Duration = Duration::from_secs(20);
@@ -31,6 +38,8 @@ const PING_EVERY: Duration = Duration::from_secs(20);
 /// connection is dead whatever TCP says.
 const SILENCE: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_secs(5);
+/// Before trying a screen that failed again.
+const RETRY_SCREEN: Duration = Duration::from_secs(5);
 /// After being turned away, which rarely changes by itself.
 const RETRY_REFUSED: Duration = Duration::from_secs(60);
 
@@ -41,6 +50,9 @@ pub enum Ended {
     /// The relay doesn't take this machine (or its code).
     Refused,
     Lost(String),
+    /// This computer has a screen now, or hasn't any more, which the relay
+    /// is told as it connects.
+    Changed,
 }
 
 struct Link {
@@ -92,10 +104,12 @@ impl Link {
     }
 
     /// Says hello and proves this machine holds `key`.
-    async fn introduce(&mut self, key: &Identity, hello: Value) -> Result<(), Ended> {
+    async fn introduce(&mut self, key: &Identity, screen: bool, hello: Value) -> Result<(), Ended> {
+        let (protocol, features) =
+            if screen { (SCREEN_PROTOCOL, ["screen", "shell"].as_slice()) } else { (SHELL_PROTOCOL, ["shell"].as_slice()) };
         let mut message = json!({
             "type": "hello", "machine_id": hostname(), "version": env!("CARGO_PKG_VERSION"),
-            "protocol": PROTOCOL, "features": ["shell"],
+            "protocol": protocol, "features": features,
         });
         message.as_object_mut().expect("an object").extend(hello.as_object().expect("an object").clone());
         self.say(&message).await?;
@@ -139,7 +153,7 @@ fn binding(code: &str, context: &str, public_key: &[u8]) -> ([u8; 32], Vec<u8>) 
 /// Makes this a machine of the account that made `code`. The relay is never
 /// told the code, only its hash, so it can't put its own key in the owner's
 /// place.
-pub async fn enroll(relay: RelayAddress, pin: Option<Pin>, code: &str) -> Result<Machine, String> {
+pub async fn enroll(relay: RelayAddress, pin: Option<Pin>, code: &str, screen: bool) -> Result<Machine, String> {
     let code = canonical(code);
     let key = Identity::generate();
     let (mac, message) = binding(&code, "hawk-enroll-machine-v1", key.public_key());
@@ -149,7 +163,7 @@ pub async fn enroll(relay: RelayAddress, pin: Option<Pin>, code: &str) -> Result
     });
     let enrolling = async {
         let mut link = Link::open(&relay, pin).await?;
-        link.introduce(&key, hello).await?;
+        link.introduce(&key, screen, hello).await?;
         loop {
             if let Command::Enrolled { machine_id, owner_key, owner_binding } = link.answer().await? {
                 return Ok((machine_id, owner_key, owner_binding));
@@ -159,6 +173,7 @@ pub async fn enroll(relay: RelayAddress, pin: Option<Pin>, code: &str) -> Result
     let (id, owner_key, owner_binding) = enrolling.await.map_err(|ended| match ended {
         Ended::Refused => "the relay refused the code: it's wrong, expired or already used".to_owned(),
         Ended::Lost(why) => why,
+        Ended::Changed => "the connection ended".to_owned(),
     })?;
     let genuine = from_base64(&owner_key).ok().filter(|key| is_public_key(key)).is_some_and(|owner| {
         let (mac, message) = binding(&code, "hawk-enroll-owner-v1", &owner);
@@ -177,12 +192,111 @@ pub struct Agent {
     machine: Machine,
     access: Access,
     shells: Shells,
+    /// Whether there's a screen to watch, as of a moment ago.
+    screen: watch::Receiver<bool>,
+}
+
+/// The stream's presets, as in machine/service/quality.hpp.
+const PRESETS: [(&str, Rate); 5] = [
+    ("auto", Rate { bitrate: 4_000_000, fps: 60 }),
+    ("low", Rate { bitrate: 1_000_000, fps: 30 }),
+    ("balanced", Rate { bitrate: 4_000_000, fps: 60 }),
+    ("high", Rate { bitrate: 8_000_000, fps: 60 }),
+    ("max", Rate { bitrate: 16_000_000, fps: 60 }),
+];
+
+/// Where the relay may move Auto's bitrate.
+const AUTO_BITRATE: std::ops::RangeInclusive<u32> = 500_000..=12_000_000;
+
+/// The viewers of one connection, and what they see and hold.
+struct Views {
+    hub: Hub,
+    /// The relay has someone who wants pictures.
+    wanted: bool,
+    screen: Option<Screen>,
+    failed: Option<Instant>,
+    preset: &'static str,
+    rate: Rate,
+    display: Option<String>,
+    held: HashMap<u64, BTreeSet<Held>>,
+}
+
+impl Views {
+    fn new(screen: bool) -> Self {
+        let (preset, rate) = PRESETS[0];
+        Self {
+            hub: Hub::new(screen),
+            wanted: false,
+            screen: None,
+            failed: None,
+            preset,
+            rate,
+            display: None,
+            held: HashMap::new(),
+        }
+    }
+
+    /// Captures while someone let in watches, and at no other time.
+    fn attend(&mut self) {
+        if !self.wanted || !self.hub.watched() {
+            if self.screen.take().is_some() {
+                tracing::info!("nobody watches the screen any more");
+            }
+            self.failed = None;
+        } else if self.screen.is_none() && self.failed.is_none_or(|when| when.elapsed() > RETRY_SCREEN) {
+            tracing::info!("the screen is being watched");
+            self.screen = Some(Screen::start(self.display.clone(), self.rate));
+        }
+    }
+
+    async fn next_event(&mut self) -> Event {
+        match &mut self.screen {
+            Some(screen) => screen.next_event().await,
+            None => std::future::pending().await,
+        }
+    }
+
+    fn set_rate(&mut self, rate: Rate) {
+        self.rate = rate;
+        if let Some(screen) = &self.screen {
+            screen.set_rate(rate);
+        }
+    }
+
+    fn act(&mut self, viewer: u64, event: &[u8]) {
+        let (Some(screen), Some((input, display))) = (&self.screen, input::parse(event)) else { return };
+        if let Input::Hold { what, down } = input {
+            let held = self.held.entry(viewer).or_default();
+            if down {
+                held.insert(what);
+            } else {
+                held.remove(&what);
+            }
+        }
+        screen.act(input, &display);
+    }
+
+    /// Lets go of what only this viewer, who is gone, held down.
+    fn let_go(&mut self, viewer: u64) {
+        for what in self.held.remove(&viewer).unwrap_or_default() {
+            if let Some(screen) = &self.screen
+                && !self.held.values().any(|held| held.contains(&what))
+            {
+                screen.act(Input::Hold { what, down: false }, "");
+            }
+        }
+    }
 }
 
 impl Agent {
-    pub fn new(folder: Folder, machine: Machine, shells: Shells) -> Result<Self, String> {
+    pub fn new(
+        folder: Folder,
+        machine: Machine,
+        shells: Shells,
+        screen: watch::Receiver<bool>,
+    ) -> Result<Self, String> {
         let access = folder.access()?;
-        Ok(Self { folder, machine, access, shells })
+        Ok(Self { folder, machine, access, shells, screen })
     }
 
     /// Stays connected until `stop`, then ends every shell.
@@ -202,6 +316,7 @@ impl Agent {
                         tracing::warn!("{why}; trying again in {} s", RETRY.as_secs());
                         RETRY
                     }
+                    Ended::Changed => Duration::ZERO,
                 };
                 self.meanwhile(sleep(wait)).await;
             }
@@ -238,22 +353,31 @@ impl Agent {
     async fn connect_and_serve(&mut self) -> Result<std::convert::Infallible, Ended> {
         let (relay, pin) = (self.machine.relay.clone(), self.machine.pin);
         let mut link = self.meanwhile(async move { Link::open(&relay, pin).await }).await?;
-        link.introduce(&self.machine.key, json!({ "machine": self.machine.id })).await?;
+        let screen = *self.screen.borrow_and_update();
+        link.introduce(&self.machine.key, screen, json!({ "machine": self.machine.id })).await?;
         tracing::info!("connected to {}", self.machine.relay);
 
-        let mut hub = Hub::default();
+        let mut views = Views::new(screen);
         let mut pinged = Instant::now();
         let mut tick = interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                command = link.hear() => self.on_command(command?, &mut hub, &mut link).await?,
+                command = link.hear() => {
+                    self.on_command(command?, &mut views, &mut link).await?;
+                    views.attend();
+                }
+                event = views.next_event() => on_screen(event, &mut views, &mut link).await?,
                 event = self.shells.next_event() => {
                     let reply = self.shells.on_event(event);
-                    send(&mut link, &mut hub, reply).await?;
+                    send(&mut link, &mut views.hub, reply).await?;
                 }
                 _ = tick.tick() => {
-                    self.turn_away(&mut hub, &mut link).await?;
+                    self.turn_away(&mut views, &mut link).await?;
+                    views.attend();
+                    if views.hub.is_empty() && *self.screen.borrow() != screen {
+                        return Err(Ended::Changed);
+                    }
                     if link.heard.elapsed() > SILENCE {
                         return Err(Ended::Lost("the relay went silent".to_owned()));
                     }
@@ -266,7 +390,8 @@ impl Agent {
         }
     }
 
-    async fn on_command(&mut self, command: Command, hub: &mut Hub, link: &mut Link) -> Result<(), Ended> {
+    async fn on_command(&mut self, command: Command, views: &mut Views, link: &mut Link) -> Result<(), Ended> {
+        let hub = &mut views.hub;
         match command {
             Command::ViewerJoin { viewer, statement, signature, grant } => {
                 let request = hawk_client::statement::Signed { statement, signature };
@@ -278,12 +403,17 @@ impl Agent {
                 if news {
                     self.save();
                 }
-                if hub.admission(viewer).is_none() {
-                    self.shells.drop_viewer(viewer);
-                }
+                let refused = hub.admission(viewer).is_none();
                 link.say(&answer).await?;
+                if refused {
+                    self.shells.drop_viewer(viewer);
+                    views.let_go(viewer);
+                    rekey(views, link).await?;
+                } else if let Some(screen) = &views.screen {
+                    screen.keyframe();
+                }
                 // A newer grant ends the ones before it.
-                self.turn_away(hub, link).await
+                self.turn_away(views, link).await
             }
             Command::ViewerLeft { viewer } => {
                 if let Some(admission) = hub.leave(viewer)
@@ -292,13 +422,60 @@ impl Agent {
                     self.save();
                 }
                 self.shells.drop_viewer(viewer);
-                Ok(())
+                views.let_go(viewer);
+                rekey(views, link).await
             }
             Command::Revocations { revocations } => {
                 if self.access.revoke(&self.machine.id, &self.machine.owner_key, &revocations) {
                     self.save();
                 }
-                self.turn_away(hub, link).await
+                self.turn_away(views, link).await
+            }
+            Command::StartCapture {} => {
+                views.wanted = true;
+                Ok(())
+            }
+            Command::StopCapture {} => {
+                views.wanted = false;
+                Ok(())
+            }
+            Command::Input { viewer, sealed } => {
+                if let Some(event) = self.opened(hub, viewer, &sealed, hub::INPUT) {
+                    views.act(viewer, &event);
+                }
+                Ok(())
+            }
+            Command::Quality { viewer, sealed } => {
+                let chosen = self.opened(hub, viewer, &sealed, hub::QUALITY);
+                if let Some((name, rate)) = PRESETS.into_iter().find(|(name, _)| chosen.as_deref() == Some(name.as_bytes())) {
+                    tracing::info!("viewer {viewer} chose the {name} quality");
+                    views.preset = name;
+                    views.set_rate(rate);
+                    // The bitrate may be the same as before.
+                    link.say(&quality(views.preset, views.rate)).await?;
+                }
+                Ok(())
+            }
+            Command::Display { viewer, sealed } => {
+                let chosen = self.opened(hub, viewer, &sealed, hub::DISPLAY);
+                if let Some(name) = chosen.and_then(|name| String::from_utf8(name).ok()) {
+                    tracing::info!("viewer {viewer} chose the display {name:?}");
+                    if let Some(screen) = &views.screen {
+                        screen.show(name.clone());
+                    }
+                    views.display = Some(name);
+                }
+                Ok(())
+            }
+            // The relay's to say only on Auto, and only within its range.
+            Command::Bitrate { bitrate } => {
+                if views.preset == PRESETS[0].0 && views.screen.is_some() {
+                    views.set_rate(Rate { bitrate: bitrate.clamp(*AUTO_BITRATE.start(), *AUTO_BITRATE.end()), ..views.rate });
+                }
+                Ok(())
+            }
+            Command::Ping { viewer, nonce } => {
+                link.say(&json!({ "type": "pong", "viewer": viewer, "nonce": nonce })).await
             }
             Command::Shell { viewer, sealed } => {
                 let Some(message) = hub.open(viewer, &sealed) else { return Ok(()) };
@@ -313,12 +490,24 @@ impl Agent {
         }
     }
 
+    /// What someone who may still control this computer sealed.
+    fn opened(&self, hub: &mut Hub, viewer: u64, sealed: &str, kind: &[u8]) -> Option<Vec<u8>> {
+        let event = hub.open_control(viewer, sealed, kind)?;
+        hub.admission(viewer).filter(|who| self.access.ended(who, unix_seconds()).is_none())?;
+        Some(event)
+    }
+
     /// Ends what the owner's signatures no longer allow: viewers and shells.
-    async fn turn_away(&mut self, hub: &mut Hub, link: &mut Link) -> Result<(), Ended> {
+    async fn turn_away(&mut self, views: &mut Views, link: &mut Link) -> Result<(), Ended> {
         let now = unix_seconds();
-        for (viewer, rejection) in hub.turn_away(&self.access, now) {
-            self.shells.drop_viewer(viewer);
-            link.say(&rejection).await?;
+        let refused = views.hub.turn_away(&self.access, now);
+        for (viewer, rejection) in &refused {
+            self.shells.drop_viewer(*viewer);
+            views.let_go(*viewer);
+            link.say(rejection).await?;
+        }
+        if !refused.is_empty() {
+            rekey(views, link).await?;
         }
         self.shells.reap(&self.access, now);
         Ok(())
@@ -327,6 +516,37 @@ impl Agent {
     fn save(&self) {
         if let Err(error) = self.folder.save_access(&self.access) {
             tracing::error!("couldn't save who has access: {error}");
+        }
+    }
+}
+
+/// So that whoever is gone can't read what follows.
+async fn rekey(views: &mut Views, link: &mut Link) -> Result<(), Ended> {
+    for key in views.hub.rekey() {
+        link.say(&key).await?;
+    }
+    Ok(())
+}
+
+fn quality(preset: &str, rate: Rate) -> Value {
+    json!({ "type": "quality", "preset": preset, "bitrate": rate.bitrate, "fps": rate.fps })
+}
+
+async fn on_screen(event: Event, views: &mut Views, link: &mut Link) -> Result<(), Ended> {
+    match event {
+        Event::Picture { keyframe, time, data } => match views.hub.seal_picture(keyframe, time, &data) {
+            Some(frame) => link.send(Frame::binary(frame)).await,
+            None => Ok(()),
+        },
+        Event::Displays(displays, current) => {
+            link.say(&json!({ "type": "displays", "displays": displays, "current": current })).await
+        }
+        Event::Rate(rate) => link.say(&quality(views.preset, rate)).await,
+        Event::Failed(why) => {
+            tracing::warn!("the screen can't be shown: {why}");
+            views.screen = None;
+            views.failed = Some(Instant::now());
+            Ok(())
         }
     }
 }

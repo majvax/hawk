@@ -1,8 +1,8 @@
 # Agent
 
-`hawk-agent` makes a Linux computer a Hawk machine with a terminal, and
-nothing else yet. It runs as an ordinary user, and every shell is that
-user's. How to install it is in `/docs/machine` in the dashboard
+`hawk-agent` makes a Linux computer a Hawk machine: its terminal, and its
+screen on desktops that allow it. It runs as an ordinary user, and every shell
+is that user's. How to install it is in `/docs/machine` in the dashboard
 ([dashboard/docs/03-machine.md](../dashboard/docs/03-machine.md)).
 
 To the relay and the viewers it's what `machine/service` is on Windows: it
@@ -17,10 +17,32 @@ sends. `src/access.rs`, `src/hub.rs` and `src/shells.rs` mirror
 | `src/access.rs` | Who the owner's signatures let in. |
 | `src/hub.rs` | The viewers here now, and the encryption with each. |
 | `src/shells.rs`, `pty.rs`, `history.rs` | The shells. |
+| `src/screen/wayland.rs` | The desktop: its screens, and what it says. |
+| `src/screen/capture.rs` | Taking pictures while someone watches. |
+| `src/screen/ffmpeg.rs`, `flv.rs` | Encoding them. |
+| `src/screen/input.rs`, `inject.rs`, `keymap.rs` | The mouse and keyboard. |
 | `src/relay.rs` | Enrolling, and the connection. |
 
-It says it speaks protocol 2, which had shells and none of what came after
-for Windows, and lists `shell` as its only feature.
+It lists what it has as its features: `shell`, and `screen` when there's a
+desktop to show. The relay offers viewers nothing else, whatever protocol it
+speaks: 2 with shells alone, which had them and nothing after, and 12 with a
+screen.
+
+## The screen
+
+- **wlroots' protocols, not the portal.** The desktop portal asks whoever sits
+  there each time, and Hyprland's can't take the mouse and keyboard at all. So
+  this is for Hyprland, Sway and the like; GNOME and KDE need the portal.
+- **A picture is taken when something changed** (`copy_with_damage`), at most
+  60 times a second. A still screen is sent again 10 times a second.
+- **`ffmpeg` is a program of its own.** The agent is static, for every
+  distribution, so it can't load libraries. Pictures go to it without being
+  copied (`sendfile` from the memory shared with the desktop), and come back as
+  FLV, which says where each ends. Not with `-fflags nobuffer`: that loses the
+  first picture, which on a still screen is the only one.
+- **A keyframe or another bitrate is a new `ffmpeg`**, which takes about 60 ms.
+- **Two keyboards**: one with the desktop's own layout for keys and shortcuts,
+  one with a layout made of the characters typed, for text.
 
 Closing a shell hangs up on it, as closing a terminal window does. What was
 started to outlive that (`nohup`, `tmux`) does, unlike on Windows.
@@ -35,4 +57,6 @@ cargo build -p hawk-relay
 HAWK_RELAY_BIN=target/debug/hawk-relay cargo test -p hawk-agent -- --include-ignored
 ```
 
-The last test opens a shell through a real relay, as your own user.
+The last tests go through a real relay: a shell, as your own user, and the
+screen of a desktop started for it (`tests/relay.rs` says how). They never see
+the desktop you're using.

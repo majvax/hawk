@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 
 use hawk_client::account::Identity;
-use hawk_client::crypto::{AesKey, counter_nonce, fingerprint, from_base64, hkdf, is_public_key, sha256, to_base64};
+use hawk_client::crypto::{
+    AesKey, counter_nonce, fingerprint, from_base64, hkdf, is_public_key, random, sha256, to_base64,
+};
 use hawk_client::statement::{self, Signed};
 use ring::agreement::{ECDH_P256, EphemeralPrivateKey, UnparsedPublicKey, agree_ephemeral};
 use ring::rand::SystemRandom;
@@ -16,6 +18,25 @@ use serde_json::{Value, json};
 use crate::access::{Access, Admission};
 
 const SHELL: &[u8] = b"hawk-shell-v1";
+pub const INPUT: &[u8] = b"hawk-input-v1";
+pub const QUALITY: &[u8] = b"hawk-quality-v1";
+pub const DISPLAY: &[u8] = b"hawk-display-v1";
+
+/// What the pictures are sealed under, for everyone watching.
+struct StreamKey {
+    id: u32,
+    raw: [u8; 32],
+    key: AesKey,
+    /// The nonces' counter.
+    frames: u64,
+}
+
+impl StreamKey {
+    fn new(id: u32) -> Self {
+        let raw = random();
+        Self { id, raw, key: AesKey::new(&raw), frames: 0 }
+    }
+}
 
 /// A shell message, either way.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,17 +52,76 @@ struct Viewer {
     /// Opens what the viewer sends.
     requests: AesKey,
     last_request: u64,
+    /// Wraps the stream's key.
+    wrap: AesKey,
     /// Seals the shells' side.
     replies: AesKey,
     last_reply: u64,
 }
 
+impl Viewer {
+    /// A dev share has shells, and no screen.
+    fn may_watch(&self) -> bool {
+        self.admission.role != "dev"
+    }
+
+    fn may_control(&self) -> bool {
+        matches!(self.admission.role, "owner" | "control")
+    }
+
+    /// The stream's key, for this viewer's eyes only.
+    fn wrap(&self, stream: &StreamKey) -> String {
+        to_base64(&self.wrap.seal(&[stream.id.to_be_bytes().as_slice(), &stream.raw].concat(), b"hawk-stream-key-v1"))
+    }
+}
+
 #[derive(Default)]
 pub struct Hub {
     viewers: HashMap<u64, Viewer>,
+    /// None when there's no screen to watch.
+    stream: Option<StreamKey>,
 }
 
 impl Hub {
+    pub fn new(screen: bool) -> Self {
+        Self { viewers: HashMap::new(), stream: screen.then(|| StreamKey::new(1)) }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.viewers.is_empty()
+    }
+
+    /// Whether anyone here watches the screen.
+    pub fn watched(&self) -> bool {
+        self.stream.is_some() && self.viewers.values().any(Viewer::may_watch)
+    }
+
+    /// Moves whoever still watches to a new key, once someone who had the
+    /// old one is gone. To be told before the next picture is sealed.
+    pub fn rekey(&mut self) -> Vec<Value> {
+        let Some(stream) = &mut self.stream else { return Vec::new() };
+        *stream = StreamKey::new(stream.id.wrapping_add(1));
+        self.viewers
+            .iter()
+            .filter(|(_, viewer)| viewer.may_watch())
+            .map(|(id, viewer)| json!({ "type": "stream_key", "viewer": id, "wrapped_key": viewer.wrap(stream) }))
+            .collect()
+    }
+
+    /// A picture for everyone watching (docs/003-encryption.md).
+    pub fn seal_picture(&mut self, keyframe: bool, time: i64, picture: &[u8]) -> Option<Vec<u8>> {
+        let stream = self.stream.as_mut()?;
+        stream.frames += 1;
+        let mut frame = vec![2, u8::from(keyframe)];
+        frame.extend(time.to_le_bytes());
+        frame.extend(stream.id.to_be_bytes());
+        let nonce = counter_nonce(stream.frames);
+        let sealed = stream.key.encrypt(nonce, picture, &frame);
+        frame.extend(nonce);
+        frame.extend(sealed);
+        Some(frame)
+    }
+
     /// Lets a viewer in, or doesn't: what to answer, and whether `access`
     /// has something new to save.
     pub fn join(
@@ -87,7 +167,7 @@ impl Hub {
             EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).map_err(|_| "key exchange failed")?;
         let public = exchange.compute_public_key().map_err(|_| "key exchange failed")?;
         let hash = sha256(request.statement.as_bytes());
-        // Nine keys of 32 bytes; a machine with only shells needs two.
+        // Nine keys of 32 bytes, of which this needs three.
         let keys = agree_ephemeral(exchange, &UnparsedPublicKey::new(&ECDH_P256, ephemeral), |shared| {
             hkdf::<288>(shared, &hash, "hawk-session-v1")
         })
@@ -103,12 +183,13 @@ impl Hub {
             ],
         ));
         tracing::info!("viewer {viewer} ({}) let in as {}", fingerprint(&viewer_key), admission.role);
-        let session = Viewer { admission, requests: nth(0), last_request: 0, replies: nth(4), last_reply: 0 };
+        let session =
+            Viewer { admission, requests: nth(0), last_request: 0, wrap: nth(1), replies: nth(4), last_reply: 0 };
+        let wrapped = self.stream.as_ref().filter(|_| session.may_watch()).map(|stream| session.wrap(stream));
         self.viewers.insert(viewer, session);
-        // No stream key: there's no screen to watch.
         let accept = json!({
             "type": "viewer_accept", "viewer": viewer, "statement": answer.statement, "signature": answer.signature,
-            "wrapped_key": "", "clipboard": "off", "files": false, "analytics": false, "shell": true,
+            "wrapped_key": wrapped.unwrap_or_default(), "clipboard": "off", "files": false, "analytics": false, "shell": true,
         });
         Ok((accept, news))
     }
@@ -134,9 +215,15 @@ impl Hub {
         self.viewers.get(&viewer).map(|viewer| &viewer.admission)
     }
 
-    /// A viewer's shell message, if it's genuine and newer than the last: the
+    /// What someone who may control this machine sealed as `kind`.
+    pub fn open_control(&mut self, viewer: u64, sealed: &str, kind: &[u8]) -> Option<Vec<u8>> {
+        self.viewers.get(&viewer).filter(|viewer| viewer.may_control())?;
+        self.open_as(viewer, sealed, kind)
+    }
+
+    /// What a viewer sealed, if it's genuine and newer than the last: the
     /// relay can't make one, change one, or send one twice.
-    pub fn open(&mut self, viewer: u64, sealed: &str) -> Option<Message> {
+    fn open_as(&mut self, viewer: u64, sealed: &str, kind: &[u8]) -> Option<Vec<u8>> {
         let viewer = self.viewers.get_mut(&viewer)?;
         let sealed = from_base64(sealed).ok()?;
         let (counter, sealed) = sealed.split_first_chunk::<8>()?;
@@ -144,8 +231,14 @@ impl Hub {
         if counter <= viewer.last_request {
             return None;
         }
-        let plain = viewer.requests.decrypt(counter_nonce(counter), sealed, SHELL).ok()?;
+        let plain = viewer.requests.decrypt(counter_nonce(counter), sealed, kind).ok()?;
         viewer.last_request = counter;
+        Some(plain)
+    }
+
+    /// A viewer's shell message.
+    pub fn open(&mut self, viewer: u64, sealed: &str) -> Option<Message> {
+        let plain = self.open_as(viewer, sealed, SHELL)?;
         let (&[op, high, low], rest) = plain.split_first_chunk::<3>()?;
         let (header, data) = rest.split_at_checked(usize::from(u16::from_be_bytes([high, low])))?;
         Some(Message { op, header: header.to_vec(), data: data.to_vec() })
@@ -179,6 +272,16 @@ pub enum Command {
     ViewerJoin { viewer: u64, statement: String, signature: String, grant: Option<Signed> },
     ViewerLeft { viewer: u64 },
     Shell { viewer: u64, sealed: String },
+    StartCapture {},
+    StopCapture {},
+    Input { viewer: u64, sealed: String },
+    /// Another preset for the stream.
+    Quality { viewer: u64, sealed: String },
+    /// Another display to show.
+    Display { viewer: u64, sealed: String },
+    /// Auto's, from the relay.
+    Bitrate { bitrate: u32 },
+    Ping { viewer: u64, nonce: String },
     Revocations { revocations: Vec<Signed> },
     #[serde(untagged)]
     Other(IgnoredAny),
@@ -263,6 +366,42 @@ mod tests {
     }
 
     #[test]
+    fn only_who_may_watch_gets_the_pictures_and_only_until_they_leave() {
+        let mut setting = Setting::new();
+        setting.hub = Hub::new(true);
+        let owner = Identity::from_pkcs8(setting.owner.to_pkcs8(), setting.owner.public_key()).unwrap();
+        let mut view = setting.view(&owner);
+        assert!(!setting.hub.watched());
+        let accept = setting.join(1, view.join(), None);
+        view.accept(&answer(&accept)).unwrap();
+        assert!(setting.hub.watched());
+        let first = setting.hub.seal_picture(true, 7, b"a picture").unwrap();
+        let opened = view.open_frame(&first).unwrap();
+        assert_eq!((opened.keyframe, opened.timestamp, opened.data.as_slice()), (true, 7, b"a picture".as_slice()));
+
+        // A dev share has shells, and neither pictures nor the pointer.
+        let guest = Identity::generate();
+        let grant = grant(&setting.owner, &to_base64(guest.public_key()), &[("role", "dev")]);
+        let mut dev = setting.view(&guest);
+        let accept = setting.join(2, dev.join(), Some(&grant));
+        assert_eq!((&accept["type"], &accept["wrapped_key"]), (&json!("viewer_accept"), &json!("")));
+        dev.accept(&answer(&accept)).unwrap();
+        let click = br#"{"kind":"mouse_button","button":"left","down":true}"#;
+        assert_eq!(setting.hub.open_control(2, &dev.seal(Request::Input, click).unwrap(), INPUT), None);
+        let sealed = view.seal(Request::Input, click).unwrap();
+        assert_eq!(setting.hub.open_control(1, &sealed, QUALITY), None, "sealed as something else");
+        assert_eq!(setting.hub.open_control(1, &sealed, INPUT).as_deref(), Some(click.as_slice()));
+
+        setting.hub.leave(2).unwrap();
+        let news = setting.hub.rekey();
+        assert_eq!((news.len(), &news[0]["type"], &news[0]["viewer"]), (1, &json!("stream_key"), &json!(1)));
+        let second = setting.hub.seal_picture(false, 8, b"another").unwrap();
+        assert!(view.open_frame(&second).is_none(), "the old key doesn't open it");
+        view.add_stream_key(news[0]["wrapped_key"].as_str().unwrap()).unwrap();
+        assert_eq!(view.open_frame(&second).unwrap().data, b"another");
+    }
+
+    #[test]
     fn a_join_has_to_be_its_viewers_own_and_a_revoked_one_is_put_out() {
         let mut setting = Setting::new();
         let guest = Identity::generate();
@@ -284,9 +423,11 @@ mod tests {
     }
 
     #[test]
-    fn commands_for_a_screen_are_passed_over() {
+    fn commands_it_does_not_know_are_passed_over() {
         let read = |text| serde_json::from_str::<Command>(text).unwrap();
-        assert!(matches!(read(r#"{"type":"start_capture","audio":true}"#), Command::Other(_)));
+        assert!(matches!(read(r#"{"type":"power","viewer":3,"sealed":"s"}"#), Command::Other(_)));
+        assert!(matches!(read(r#"{"type":"start_capture","audio":true}"#), Command::StartCapture {}));
+        assert!(matches!(read(r#"{"type":"stop_capture"}"#), Command::StopCapture {}));
         assert!(matches!(read(r#"{"type":"viewer_left","viewer":3}"#), Command::ViewerLeft { viewer: 3 }));
         assert!(matches!(
             read(r#"{"type":"viewer_join","viewer":3,"statement":"s","signature":"x"}"#),

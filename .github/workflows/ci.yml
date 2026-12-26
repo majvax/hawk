@@ -48,12 +48,20 @@ jobs:
       - run: cargo test --locked -p hawk-client -- --include-ignored
         env:
           HAWK_RELAY_BIN: target/debug/hawk-relay
-      # The Linux agent, with shells opened through that relay.
-      - run: cargo test --locked -p hawk-agent -- --include-ignored
+      # The Linux agent, with shells opened through that relay, and the screen
+      # of a desktop started just for it.
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg sway
+      - run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
+            sway -c agent/tests/sway.conf &
+          for _ in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/wayland-1" ] && break; sleep 0.2; done
+          export HAWK_TEST_DESKTOP=$XDG_RUNTIME_DIR/wayland-1
+          cargo test --locked -p hawk-agent -- --include-ignored
         env:
           HAWK_RELAY_BIN: target/debug/hawk-relay
       # For the native app's sound.
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      - run: sudo apt-get install -y libasound2-dev
       - run: cargo clippy --locked --all-targets -p hawk-client -p hawk-bridge -p hawk-agent
       - run: cargo clippy --locked -p hawk-relay -p hawk-update -p hawk-setup
 
