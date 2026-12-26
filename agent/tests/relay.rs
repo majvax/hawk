@@ -11,7 +11,7 @@
 //!   HAWK_TEST_DESKTOP=$XDG_RUNTIME_DIR/wayland-N ...
 #![cfg(target_os = "linux")]
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command as Process, Stdio};
@@ -68,6 +68,8 @@ impl World {
             .env("HAWK_SERVER_ROOT", &folder)
             .env("HAWK_DB_PATH", folder.join("hawk.db"))
             .env("NO_COLOR", "1")
+            // The stand-ins for services outside are on this computer.
+            .env("HAWK_ALERTS_PRIVATE", "1")
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -339,6 +341,64 @@ async fn the_numbers_through_a_real_relay() {
     let listed = viewer.numbers(4, json!({})).await;
     let agent = |process: &&Value| process["name"] == "hawk-agent";
     assert!(listed["processes"].as_array().unwrap().iter().find(agent).unwrap()["memory"].as_u64().unwrap() > 0);
+}
+
+/// Somewhere to be told, on this computer: the body of every call to it.
+fn ntfy() -> (String, std::sync::mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/topic", listener.local_addr().unwrap());
+    let (told, heard) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for socket in listener.incoming() {
+            let mut reader = BufReader::new(socket.unwrap());
+            let head: Vec<String> = reader.by_ref().lines().map_while(Result::ok).take_while(|line| !line.is_empty()).collect();
+            let length = head.iter().find_map(|line| line.to_lowercase().strip_prefix("content-length: ")?.parse().ok());
+            let mut body = vec![0; length.unwrap()];
+            reader.read_exact(&mut body).unwrap();
+            reader.into_inner().write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").unwrap();
+            if told.send(String::from_utf8(body).unwrap()).is_err() {
+                return;
+            }
+        }
+    });
+    (address, heard)
+}
+
+/// With nobody connected, which is what they're for.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn an_alert_reaches_its_owner() {
+    let (_world, api, me) = enrolled(None).await;
+    let (address, heard) = ntfy();
+    let mut ways = Vec::new();
+    for name in ["Phone", "Office"] {
+        let way = json!({ "kind": "ntfy", "name": name, "address": address });
+        let added: Value = api.post("/api/alert-ways", &way).await.unwrap();
+        ways.push(added["id"].as_str().unwrap().to_owned());
+    }
+    let hear = || heard.recv_timeout(Duration::from_secs(20)).unwrap();
+    api.submit(Method::POST, &format!("/api/alert-ways/{}/test", ways[0]), &json!({})).await.unwrap();
+    assert!(hear().starts_with("This is a test"));
+
+    let mut viewer = Viewer::connect(&api, &me).await;
+    let before = viewer.numbers(5, json!({})).await;
+    assert_eq!((&before["rules"]["memory"]["enabled"], &before["log"]), (&json!(false), &json!([])));
+    let mut rules = before["rules"].clone();
+    rules["memory"] = json!({ "enabled": true, "limit": 1, "seconds": 0, "tell": ways });
+    rules["discreet"] = json!([ways[1]]);
+    let set = viewer.numbers(6, json!({ "rules": rules })).await;
+    assert_eq!(set["rules"]["memory"]["tell"], json!(ways));
+    drop(viewer);
+
+    let mut told = [hear(), hear()];
+    told.sort_by_key(|text| text.ends_with("needs attention"));
+    assert!(told[0].to_lowercase().contains("memory") && told[0].contains('%'), "{told:?}");
+    assert!(told[1].ends_with(" needs attention"), "{told:?}");
+
+    let mut viewer = Viewer::connect(&api, &me).await;
+    let after = viewer.numbers(5, json!({})).await;
+    assert_eq!(after["active"], json!(["memory"]));
+    assert_eq!(after["log"].as_array().unwrap().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
