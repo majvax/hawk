@@ -116,6 +116,13 @@ if (Wait-For { & $find }) {
     $there = Wait-For { (Test-Path "$folder\one.txt") -and (Test-Path "$folder\été 2.txt") }
     Check 'folder' ($answer -eq 'd' -and $there -and (Get-Content "$folder\one.txt") -eq 'this is one.txt') "($answer)"
 
+    # A folder goes in whole.
+    New-Item -ItemType Directory "$source\a folder\inside" | Out-Null
+    [System.IO.File]::WriteAllText("$source\a folder\inside\deep.txt", 'deep')
+    $answer = Drop 560 280 @("$source\a folder")
+    $there = Wait-For { Test-Path "$folder\a folder\inside\deep.txt" }
+    Check 'whole folder' ($answer -eq 'd' -and $there) "($answer)"
+
     # It shows another folder by the time they've arrived.
     $answer = Drop 560 280 @(File 'moved on.txt') { (& $find).Navigate($work); Start-Sleep 2 }
     Check 'other folder' ($answer -eq 'c' -and (Test-Path "$source\moved on.txt")) "($answer)"

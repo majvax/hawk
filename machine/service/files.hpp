@@ -19,6 +19,7 @@
 //   viewer -> machine                      machine -> viewer
 //   list    {}                             listing  {dir, files: [{name, size, modified}]}
 //   offer   {id, name, size, sha256}       accepted {id, offset}   resume from here
+//           and folder: true, for one
 //   chunk   {id, offset} + data            progress {id, received}
 //   fetch   {id, name, offset}             done     {id, name}     saved under this name
 //   ack     {id, received}                 meta     {id, size, sha256}
@@ -32,6 +33,10 @@
 // out, it's renamed to its (sanitised, de-duplicated) name. Downloads are
 // hashed first, then sent in a window of chunks the viewer acknowledges,
 // so neither the relay nor the socket ever holds more than that window.
+//
+// A whole folder is sent as one file, packed (folder.hpp), with `folder` in
+// its offer; `done` then waits until it's unpacked. The listing's `folders`
+// says that the machine knows how, and never has folders in it.
 //
 // Files can also go where the viewer let them go on the screen: `aim` says
 // where, at that moment, and `drop` which files of the drop directory, once

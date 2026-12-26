@@ -99,6 +99,16 @@ relay and the machine both refuse it.
   can't. If it doesn't work out they stay in the drop directory, and the
   viewer is told why. CI drops files on a real desktop, a folder and programs
   (`scripts/test-drop.ps1`).
+* **Folders, as one file.** A folder is sent packed: an index of its paths and
+  sizes, then the contents. So thousands of small files take one hash, one
+  resumable transfer and no round trip each. Neither side makes an archive to
+  send it: the pack is read from the files as it goes. Once it's whole and its
+  hash checks out, the machine unpacks it into a hidden folder, which gets its
+  name when complete. The index is untrusted: a path with `..`, an empty name
+  or sizes that don't add up refuse the whole pack before anything is made, and
+  every name in it is sanitised like a file's (`machine/tests/folder.cpp`, run
+  by CI). It takes up to 100,000 entries, and `max_size` for all of it, twice
+  over on the disk while unpacking. Fetching a folder back isn't built.
 * **As the user, not as SYSTEM.** Every file operation runs impersonating
   the logged-on user, so a viewer gets exactly that user's rights in the
   drop folder. A junction the user plants there leads nowhere the user
