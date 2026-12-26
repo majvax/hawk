@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Pictures.kt puts on the clipboard, and nothing else. -->
+<paths>
+    <cache-path name="clipboard" path="clipboard/"/>
+</paths>

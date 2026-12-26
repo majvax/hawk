@@ -10,6 +10,8 @@
 //! `--sound FILE` plays too: packets of 20 ms of Opus, each after its length
 //! in two bytes (little-endian), such as app/rust/src/sound/tones.bin.
 //!
+//! `--picture FILE.png` is on its clipboard, instead of text.
+//!
 //! `--files FOLDER` is its drop folder: files can be sent there and fetched.
 //!
 //! `--code CODE` joins with a code from *Add machine* instead, as a real PC
@@ -57,20 +59,21 @@ fn access_units(file: &[u8]) -> Vec<(bool, Vec<u8>)> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let mut places = Vec::new();
-    let (mut pin, mut invite, mut code, mut sound, mut folder) = (None, None, None, Vec::new(), None);
+    let (mut pin, mut invite, mut code, mut sound, mut folder, mut copied) = (None, None, None, Vec::new(), None, None);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--pin" => pin = Some(args.next().as_deref().and_then(Pin::parse).ok_or("--pin takes a relay's pin")?),
             "--code" => code = Some(Code::parse(&args.next().ok_or("--code takes an enrollment code")?)),
             "--invite" => invite = args.next(),
+            "--picture" => copied = Some(std::fs::read(args.next().ok_or("--picture takes a PNG")?)?),
             "--files" => folder = args.next().map(PathBuf::from),
             "--sound" => sound = packets(&std::fs::read(args.next().ok_or("--sound takes a file")?)?),
             _ => places.push(arg),
         }
     }
     let [relay, video] = places.as_slice() else {
-        return Err("usage: fake-machine RELAY FILE.h264 [--sound FILE] [--files FOLDER] [--pin PIN] [--invite TOKEN | --code CODE]".into());
+        return Err("usage: fake-machine RELAY FILE.h264 [--sound FILE] [--files FOLDER] [--picture FILE.png] [--pin PIN] [--invite TOKEN | --code CODE]".into());
     };
     let pictures = access_units(&std::fs::read(video)?);
     if pictures.is_empty() {
@@ -81,7 +84,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let mut machine = FakeMachine::enroll(&relay.to_string(), tls::config(pin), &code, "NEW-PC").await;
         println!("NEW-PC is online with {} pictures. Ctrl+C stops it.", pictures.len());
         tokio::select! {
-            () = play(&mut machine, &pictures, &sound, folder) => println!("the relay hung up"),
+            () = play(&mut machine, &pictures, &sound, folder, copied) => println!("the relay hung up"),
             _ = tokio::signal::ctrl_c() => {}
         }
         return Ok(());
@@ -107,7 +110,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     println!("FAKE-PC is online with {} pictures. Ctrl+C stops it.", pictures.len());
 
     tokio::select! {
-        () = play(&mut machine, &pictures, &sound, folder) => println!("the relay hung up"),
+        () = play(&mut machine, &pictures, &sound, folder, copied) => println!("the relay hung up"),
         _ = tokio::signal::ctrl_c() => {}
     }
     api.submit(Method::DELETE, &path, &json!({})).await?;
@@ -123,6 +126,13 @@ fn packets(mut file: &[u8]) -> Vec<Vec<u8>> {
         Some(packet.to_vec())
     })
     .collect()
+}
+
+/// A chunk of the clipboard's picture, from this offset.
+fn picture_chunk(viewer: &Viewer, counter: u64, picture: &[u8], at: usize) -> String {
+    let end = picture.len().min(at + 64 * 1024);
+    let header = json!({ "id": format!("picture of {}", picture.len()), "offset": at, "size": picture.len(), "pushed": false });
+    viewer.seal_picture(counter, &header, &picture[at..end])
 }
 
 /// The machine's side of machine/service/files.hpp, for files that fit in
@@ -402,6 +412,8 @@ async fn play(
     pictures: &[(bool, Vec<u8>)],
     sound: &[Vec<u8>],
     folder: Option<PathBuf>,
+    // Copied there after its text, or pasted since.
+    mut picture: Option<Vec<u8>>,
 ) {
     let mut files = folder.map(|path| Folder { path, ..Folder::default() });
     let mut file_answers = 0;
@@ -418,6 +430,7 @@ async fn play(
     let mut following = HashSet::<u64>::new();
     let mut second = tokio::time::interval(Duration::from_secs(1));
     let (mut clipboard, mut answers) = (b"copied on the pretend PC".to_vec(), 0);
+    let (mut coming, mut picture_answers) = (Vec::new(), 0);
     let mut next = (0..pictures.len()).cycle();
     let mut next_sound = sound.iter().cycle();
     loop {
@@ -470,14 +483,47 @@ async fn play(
                         let Some(viewer) = viewers.get(&viewer) else { continue };
                         match viewer.open(&message, b"hawk-clipboard-v1").split_first() {
                             Some((1, text)) => {
-                                clipboard = text.to_vec();
+                                (clipboard, picture) = (text.to_vec(), None);
                                 println!("on the clipboard: {}", String::from_utf8_lossy(text));
+                            }
+                            _ if picture.is_some() => {
+                                picture_answers += 1;
+                                let sealed = picture_chunk(viewer, picture_answers, picture.as_deref().unwrap_or_default(), 0);
+                                machine.say(json!({ "type": "clipboard_image", "viewer": viewer.id, "sealed": sealed })).await;
                             }
                             _ => {
                                 answers += 1;
                                 let sealed = viewer.seal_clipboard(answers, &clipboard);
                                 machine.say(json!({ "type": "clipboard", "viewer": viewer.id, "sealed": sealed })).await;
                             }
+                        }
+                    }
+                    // It sends the next chunk once the last was acknowledged.
+                    "clipboard_image" => {
+                        let (Some(viewer), Some(picture)) = (viewers.get(&viewer), &picture) else { continue };
+                        let Some(asked) = Message::parse(&viewer.open(&message, b"hawk-clipboard-image-v1")) else { continue };
+                        let received = asked.header["received"].as_u64().and_then(|at| usize::try_from(at).ok());
+                        if let Some(at) = received.filter(|at| asked.op == 2 && *at < picture.len()) {
+                            picture_answers += 1;
+                            let sealed = picture_chunk(viewer, picture_answers, picture, at);
+                            machine.say(json!({ "type": "clipboard_image", "viewer": viewer.id, "sealed": sealed })).await;
+                        }
+                    }
+                    "clipboard_image_put" => {
+                        let Some(viewer) = viewers.get(&viewer) else { continue };
+                        let Some(chunk) = Message::parse(&viewer.open(&message, b"hawk-clipboard-image-put-v1")) else { continue };
+                        if chunk.header["offset"] == 0 {
+                            coming.clear();
+                        }
+                        coming.extend_from_slice(&chunk.data);
+                        let (id, done) = (&chunk.header["id"], chunk.header["size"] == coming.len());
+                        answers += 1;
+                        let (op, header) = if done { (20, json!({ "id": id })) } else { (19, json!({ "id": id, "received": coming.len() })) };
+                        let sealed = viewer.seal_picture_reply(answers, op, &header);
+                        machine.say(json!({ "type": "clipboard_image_reply", "viewer": viewer.id, "sealed": sealed })).await;
+                        if done {
+                            println!("a picture of {} bytes is on the clipboard", coming.len());
+                            picture = Some(std::mem::take(&mut coming));
                         }
                     }
                     "file" => {

@@ -318,7 +318,16 @@ void main() {
 
     const stats = Stats(received: 60, shown: 60, kbps: 8200, decodeMs: 1.2, roundTripMs: 24);
     client.events
-      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true))
+      ..add(
+        const AppEvent.watching(
+          canControl: true,
+          canShell: true,
+          clipboard: true,
+          pictures: true,
+          files: true,
+          metrics: true,
+        ),
+      )
       ..add(const AppEvent.stats(stats: stats));
     await tester.pumpAndSettle();
     expect(find.text('LIVE'), findsOneWidget);
@@ -353,7 +362,14 @@ void main() {
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
     client.events.add(
-      const AppEvent.watching(canControl: true, canShell: false, clipboard: false, files: false, metrics: true),
+      const AppEvent.watching(
+        canControl: true,
+        canShell: false,
+        clipboard: false,
+        pictures: false,
+        files: false,
+        metrics: true,
+      ),
     );
     await tester.pumpAndSettle();
     var screen = tester.getRect(find.byType(TouchView));
@@ -534,7 +550,16 @@ void main() {
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
     client.events
-      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true))
+      ..add(
+        const AppEvent.watching(
+          canControl: true,
+          canShell: true,
+          clipboard: true,
+          pictures: false,
+          files: true,
+          metrics: true,
+        ),
+      )
       ..add(const AppEvent.elevated(elevated: true));
     await tester.pumpAndSettle();
     client.calls.clear();
@@ -596,7 +621,16 @@ void main() {
 
     // Watching only, on a PC that keeps its clipboard to itself.
     client.events
-      ..add(const AppEvent.watching(canControl: false, canShell: false, clipboard: false, files: false, metrics: true))
+      ..add(
+        const AppEvent.watching(
+          canControl: false,
+          canShell: false,
+          clipboard: false,
+          pictures: false,
+          files: false,
+          metrics: true,
+        ),
+      )
       ..add(const AppEvent.elevated(elevated: false));
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('More').first);
@@ -621,7 +655,16 @@ void main() {
     const side = PcDisplay(id: 'DISPLAY2', x: -1080, y: -300, width: 1080, height: 1920, primary: false);
     Future<void> show(List<PcDisplay> displays, {bool canControl = true, String current = 'DISPLAY1'}) async {
       client.events
-        ..add(AppEvent.watching(canControl: canControl, canShell: false, clipboard: true, files: false, metrics: true))
+        ..add(
+          AppEvent.watching(
+            canControl: canControl,
+            canShell: false,
+            clipboard: true,
+            pictures: true,
+            files: false,
+            metrics: true,
+          ),
+        )
         ..add(AppEvent.displays(displays: displays, current: current));
       await tester.pumpAndSettle();
       await tester.tap(find.bySemanticsLabel('More').first);
@@ -699,6 +742,83 @@ void main() {
     expect(find.text('MACHINE KEY'), findsNothing); // It's not theirs.
   });
 
+  testWidgets('pictures on the clipboard, both ways', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(const MethodChannel('hawk/video'), (_) async => 1);
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async => null);
+    final png = Uint8List.fromList([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]);
+    Uint8List? held = png;
+    final written = <Object?>[];
+    messenger.setMockMethodCallHandler(const MethodChannel('hawk/clipboard'), (call) async {
+      if (call.method == 'read') return held;
+      written.add(call.arguments);
+      return null;
+    });
+    final client = await open(tester, phone, few);
+    await press(tester, 'Living room PC');
+    await press(tester, 'CONNECT');
+    client.events
+      ..add(
+        const AppEvent.watching(
+          canControl: true,
+          canShell: false,
+          clipboard: true,
+          pictures: true,
+          files: false,
+          metrics: true,
+        ),
+      )
+      ..add(const AppEvent.elevated(elevated: true));
+    await tester.pumpAndSettle();
+    Future<void> choose(String what) async {
+      await tester.tap(find.bySemanticsLabel('More').first);
+      await tester.pumpAndSettle();
+      await press(tester, what);
+    }
+
+    await choose('Paste my clipboard');
+    expect(client.calls.last, 'paste a picture of 10 bytes');
+    expect(find.text('Sending the picture to the PC…'), findsOneWidget);
+    client.events.add(const AppEvent.picturePasted());
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    // Ctrl+V only once it's there.
+    expect(client.calls.sublist(client.calls.length - 4), [
+      'ControlLeft down',
+      'KeyV down',
+      'KeyV up',
+      'ControlLeft up',
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('The picture is on the PC\'s clipboard.'), findsOneWidget);
+
+    client.calls.clear();
+    await choose('Paste my clipboard');
+    client.events.add(const AppEvent.picturePasted(failure: 'the PC didn\'t take it in time'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('didn\'t take it in time'), findsOneWidget);
+    client.pictureProblem = 'the picture is 9.0 MB, and a PC takes 8 MB at most';
+    await choose('Paste my clipboard');
+    expect(find.textContaining('9.0 MB'), findsOneWidget);
+    held = null;
+    await choose('Paste my clipboard');
+    expect(find.text('Your clipboard has no text or picture.'), findsOneWidget);
+    expect(client.calls, ['paste a picture of 10 bytes']);
+
+    await choose('Copy the PC\'s clipboard to mine');
+    client.events.add(const AppEvent.pictureComing());
+    await tester.pumpAndSettle();
+    expect(find.text('Getting a picture from the PC…'), findsOneWidget);
+    client.events.add(AppEvent.picture(png: png, pushed: false));
+    await tester.pumpAndSettle();
+    expect(written, [png]);
+    expect(find.text('The PC\'s picture is on your clipboard now.'), findsOneWidget);
+    client.events.add(const AppEvent.pictureTooLarge(pushed: true));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('too large to send'), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 6));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('choosing what the sound is taken from', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('hawk/video'),
@@ -723,7 +843,14 @@ void main() {
     }
 
     client.events.add(
-      const AppEvent.watching(canControl: true, canShell: false, clipboard: true, files: false, metrics: true),
+      const AppEvent.watching(
+        canControl: true,
+        canShell: false,
+        clipboard: true,
+        pictures: true,
+        files: false,
+        metrics: true,
+      ),
     );
     await tester.pumpAndSettle();
     await ask();
@@ -819,7 +946,16 @@ void main() {
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
     client.events
-      ..add(const AppEvent.watching(canControl: true, canShell: false, clipboard: true, files: false, metrics: true))
+      ..add(
+        const AppEvent.watching(
+          canControl: true,
+          canShell: false,
+          clipboard: true,
+          pictures: true,
+          files: false,
+          metrics: true,
+        ),
+      )
       ..add(const AppEvent.quality(preset: 'auto', bitrate: 4000000, fps: 60));
     await tester.pumpAndSettle();
     Future<void> choose(List<String> what) async {
@@ -1482,7 +1618,14 @@ void main() {
     await press(tester, 'NOT NOW');
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-  const watching = AppEvent.watching(canControl: true, canShell: true, clipboard: false, files: false, metrics: true);
+  const watching = AppEvent.watching(
+    canControl: true,
+    canShell: true,
+    clipboard: false,
+    pictures: false,
+    files: false,
+    metrics: true,
+  );
 
   Map<String, Object?> sample(int at, double load) => {
     't': at * 1000,
@@ -1754,7 +1897,14 @@ void main() {
     (phone, 'phone', TargetPlatform.android),
   ]) {
     testWidgets('a warning: set, fired, and cleared', (tester) async {
-      const watching = AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true);
+      const watching = AppEvent.watching(
+        canControl: true,
+        canShell: true,
+        clipboard: true,
+        pictures: true,
+        files: true,
+        metrics: true,
+      );
       final client = await open(tester, size, few);
       Future<void> seconds(int count, {double? cpu}) async {
         for (var second = 0; second < count; second++) {
@@ -1910,7 +2060,14 @@ void main() {
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
     client.events.add(
-      const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true),
+      const AppEvent.watching(
+        canControl: true,
+        canShell: true,
+        clipboard: true,
+        pictures: true,
+        files: true,
+        metrics: true,
+      ),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.bySemanticsLabel('More').first);
@@ -2064,7 +2221,14 @@ void main() {
     await drop(['early.txt']);
     expect(find.text('The PC isn\'t connected right now.'), findsOneWidget);
     client.events.add(
-      const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true),
+      const AppEvent.watching(
+        canControl: true,
+        canShell: true,
+        clipboard: true,
+        pictures: true,
+        files: true,
+        metrics: true,
+      ),
     );
     await tester.pumpAndSettle(const Duration(seconds: 5));
 
@@ -2151,7 +2315,16 @@ void main() {
     await tester.pumpAndSettle();
     client.events
       ..add(const AppEvent.elevated(elevated: false))
-      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true));
+      ..add(
+        const AppEvent.watching(
+          canControl: true,
+          canShell: true,
+          clipboard: true,
+          pictures: true,
+          files: true,
+          metrics: true,
+        ),
+      );
     await tester.pumpAndSettle();
     expect(client.shell, isEmpty);
     await tester.tap(find.text('CONFIRM'));
@@ -2252,7 +2425,16 @@ void main() {
     // The relay says so before the machine answers.
     void accept() => client.events
       ..add(const AppEvent.elevated(elevated: true))
-      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true));
+      ..add(
+        const AppEvent.watching(
+          canControl: true,
+          canShell: true,
+          clipboard: true,
+          pictures: true,
+          files: true,
+          metrics: true,
+        ),
+      );
     accept();
     await tester.pump();
     await tester.pump();
@@ -2276,7 +2458,16 @@ void main() {
     await tester.pumpAndSettle();
     client.events
       ..add(const AppEvent.elevated(elevated: true))
-      ..add(const AppEvent.watching(canControl: true, canShell: false, clipboard: true, files: true, metrics: true));
+      ..add(
+        const AppEvent.watching(
+          canControl: true,
+          canShell: false,
+          clipboard: true,
+          pictures: true,
+          files: true,
+          metrics: true,
+        ),
+      );
     await tester.pumpAndSettle();
     expect(find.textContaining('doesn\'t allow shells'), findsOneWidget);
     expect(client.shell, isEmpty);

@@ -8,10 +8,11 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 
-/** Gives the decoder in Rust a Surface to draw on, and Flutter its texture, a [Vault] and [Documents]. */
+/** Gives the decoder in Rust a Surface to draw on, and Flutter its texture, a [Vault], [Documents] and [Pictures]. */
 class MainActivity : FlutterActivity() {
     private var producer: TextureRegistry.SurfaceProducer? = null
     private val documents = Documents(this)
+    private var pictures: Pictures? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -28,6 +29,8 @@ class MainActivity : FlutterActivity() {
             }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/documents").setMethodCallHandler(documents)
+        pictures = Pictures(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/clipboard").setMethodCallHandler(pictures)
         val vault = Vault(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/vault").setMethodCallHandler { call, result ->
             try {
@@ -54,6 +57,8 @@ class MainActivity : FlutterActivity() {
         setSurface(null)
         producer?.release()
         producer = null
+        pictures?.close()
+        pictures = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

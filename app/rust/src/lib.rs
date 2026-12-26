@@ -5,6 +5,7 @@
 pub mod api;
 mod files;
 mod frb_generated;
+mod pictures;
 mod sound;
 mod source;
 mod vault;

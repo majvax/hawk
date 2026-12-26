@@ -3,9 +3,12 @@
 #include <flutter/standard_method_codec.h>
 
 #include <optional>
+#include <utility>
 #include <variant>
+#include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "picture_clipboard.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -41,6 +44,36 @@ bool FlutterWindow::OnCreate() {
       result->NotImplemented();
     }
   });
+  clipboard_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "hawk/clipboard",
+      &flutter::StandardMethodCodec::GetInstance());
+  clipboard_->SetMethodCallHandler([this](const auto& call, auto result) {
+    using Bytes = std::vector<uint8_t>;
+    if (call.method_name() == "read") {
+      std::optional<Bytes> picture = ReadPicture(GetHandle());
+      if (!picture) {
+        result->Error("clipboard", "another app is using it");
+      } else if (picture->empty()) {
+        result->Success();
+      } else {
+        result->Success(flutter::EncodableValue(std::move(*picture)));
+      }
+      return;
+    }
+    // The PNG, then the DIB.
+    const auto* both = std::get_if<flutter::EncodableList>(call.arguments());
+    if (call.method_name() != "write" || !both || both->size() != 2) {
+      result->NotImplemented();
+      return;
+    }
+    const auto* png = std::get_if<Bytes>(&(*both)[0]);
+    const auto* dib = std::get_if<Bytes>(&(*both)[1]);
+    if (png && dib && WritePicture(GetHandle(), *png, *dib)) {
+      result->Success();
+    } else {
+      result->Error("clipboard", "Windows didn't take it");
+    }
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -59,6 +92,7 @@ void FlutterWindow::OnDestroy() {
   // Before the engine it belongs to.
   video_texture_ = nullptr;
   channel_ = nullptr;
+  clipboard_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

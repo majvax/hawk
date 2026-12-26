@@ -17,6 +17,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::api::{AppEvent, Machine, PcDisplay, SoundOutput, lock};
 use crate::files::{self, Files};
+use crate::pictures::Pictures;
 use crate::sound::Sound;
 use crate::video::{Picture, Video};
 
@@ -32,6 +33,9 @@ pub struct Screen {
     /// From the first time the machine allows it, for as long as the view is
     /// open: transfers outlast a dropped connection.
     pub files: Option<Files>,
+    /// While the machine shares them in the open view.
+    pub pictures: Option<Pictures>,
+    watching: bool,
     allows_files: bool,
     elevated: bool,
 }
@@ -45,7 +49,7 @@ impl Screen {
     fn stop(&mut self) {
         (self.video, self.sound) = (None, None);
         // The next view says again.
-        (self.allows_files, self.elevated) = (false, false);
+        (self.watching, self.allows_files, self.elevated) = (false, false, false);
         self.attach_files();
     }
 
@@ -157,15 +161,21 @@ pub async fn run(
         };
         Files::start(Box::new(send), move |files| drop(tell.send(AppEvent::Files { files })))
     };
+    let start_pictures = || {
+        let connection = connection.clone();
+        Pictures::start(Box::new(move |request, op, header, data| {
+            act(&connection, move |view| view.message(request, op, &header, &data));
+        }))
+    };
     loop {
-        let events = tokio::select! {
+        let mut events = tokio::select! {
             news = news.recv() => match news {
                 None => return,
                 Some(News::View(Update::Pong(_))) => {
                     round_trip = pinged.take().map(|sent| sent.elapsed());
                     Vec::new()
                 }
-                Some(news) => on_news(news, screen, start_files).into_iter().collect(),
+                Some(news) => on_news(news, screen, start_files, start_pictures).into_iter().collect(),
             },
             Some(files) = from_files.recv() => vec![files],
             _ = second.tick() => {
@@ -177,10 +187,17 @@ pub async fn run(
                 events
             }
         };
+        events.extend(end_pictures(screen));
         if !events.into_iter().all(&report) {
             return;
         }
     }
+}
+
+/// What became of a picture that isn't on its way any more.
+fn end_pictures(screen: &Mutex<Screen>) -> Option<AppEvent> {
+    let mut screen = lock(screen);
+    if screen.watching { screen.pictures.as_mut()?.give_up(Instant::now()) } else { screen.pictures.take()?.end() }
 }
 
 /// How the video and sound did in the last second. Nothing while there is none.
@@ -196,7 +213,12 @@ fn progress(screen: &Mutex<Screen>, round_trip: Option<Duration>) -> Vec<AppEven
     [Some(AppEvent::Stats { stats }), size, failure, no_sound].into_iter().flatten().collect()
 }
 
-fn on_news(news: News, screen: &Mutex<Screen>, start_files: impl FnOnce() -> Files) -> Option<AppEvent> {
+fn on_news(
+    news: News,
+    screen: &Mutex<Screen>,
+    start_files: impl FnOnce() -> Files,
+    start_pictures: impl FnOnce() -> Pictures,
+) -> Option<AppEvent> {
     let mut screen = lock(screen);
     match news {
         News::Frame(frame) => {
@@ -219,11 +241,16 @@ fn on_news(news: News, screen: &Mutex<Screen>, start_files: impl FnOnce() -> Fil
                 screen.files = Some(start_files());
             }
             screen.attach_files();
+            let clipboard = answer.clipboard != ClipboardAccess::Off;
+            let pictures = clipboard && answer.clipboard_images;
+            screen.watching = true;
+            screen.pictures = pictures.then(start_pictures);
             Some(AppEvent::Watching {
                 files,
+                clipboard,
+                pictures,
                 can_control: role.can_control(),
                 can_shell: role.can_open_shells() && answer.shell,
-                clipboard: answer.clipboard != ClipboardAccess::Off,
                 metrics: answer.analytics,
             })
         }
@@ -257,6 +284,9 @@ fn on_news(news: News, screen: &Mutex<Screen>, start_files: impl FnOnce() -> Fil
                 files.handle(message);
             }
             None
+        }
+        News::View(Update::Message(Reply::ClipboardImage | Reply::ClipboardImageReply, message)) => {
+            screen.pictures.as_mut()?.handle(message)
         }
         News::View(Update::Elevated(elevated)) => {
             screen.elevated = elevated;

@@ -115,6 +115,10 @@ abstract class Client implements RustOpaqueInterface {
   /// Puts text on the machine's clipboard, 256 KB at most.
   void paste({required String text});
 
+  /// Puts a PNG on the machine's clipboard. Fails for one it wouldn't take;
+  /// otherwise answered with [`AppEvent::PicturePasted`].
+  Future<void> pastePicture({required List<int> png});
+
   /// Has uploads go where they were let go on the screen: fractions of the
   /// picture, as with the mouse. To be called right then.
   void placeTransfers({
@@ -139,7 +143,8 @@ abstract class Client implements RustOpaqueInterface {
   /// capitalising it mustn't make Ctrl+C into Ctrl+Shift+C.
   void pressShortcut({required String text, required List<String> held});
 
-  /// Answered with [`AppEvent::Clipboard`].
+  /// Answered with [`AppEvent::Clipboard`], or [`AppEvent::Picture`] and the
+  /// others about pictures.
   void readClipboard();
 
   /// Answered with [`AppEvent::Config`].
@@ -248,12 +253,13 @@ sealed class AppEvent with _$AppEvent {
 
   /// The machine let us in. `can_shell` is off too if its config says so.
   /// So is `files`. `clipboard` is whether its clipboard is shared with us
-  /// at all.
+  /// at all, and `pictures` whether that goes for pictures too.
   /// `metrics` is whether we may read how it's doing.
   const factory AppEvent.watching({
     required bool canControl,
     required bool canShell,
     required bool clipboard,
+    required bool pictures,
     required bool files,
     required bool metrics,
   }) = AppEvent_Watching;
@@ -325,6 +331,22 @@ sealed class AppEvent with _$AppEvent {
     required String text,
     required bool pushed,
   }) = AppEvent_Clipboard;
+
+  /// The same for a picture, as PNG. One that was asked for and takes a while
+  /// is announced.
+  const factory AppEvent.picture({
+    required Uint8List png,
+    required bool pushed,
+  }) = AppEvent_Picture;
+  const factory AppEvent.pictureComing() = AppEvent_PictureComing;
+
+  /// The machine's clipboard has a picture that's too large to send.
+  const factory AppEvent.pictureTooLarge({required bool pushed}) =
+      AppEvent_PictureTooLarge;
+
+  /// [`Client::paste_picture`]'s is on the machine's clipboard, or why not.
+  const factory AppEvent.picturePasted({String? failure}) =
+      AppEvent_PicturePasted;
 
   /// This device can't show the video, and why.
   const factory AppEvent.videoFailed({required String reason}) =

@@ -137,7 +137,8 @@ impl FakeMachine {
         let id = join["viewer"].as_u64().unwrap();
         self.say(json!({
             "type": "viewer_accept", "viewer": id, "statement": answer.statement, "signature": answer.signature,
-            "wrapped_key": to_base64(&wrapped), "clipboard": "sync", "files": true, "analytics": true,
+            "wrapped_key": to_base64(&wrapped), "clipboard": "sync", "clipboard_images": true, "files": true,
+            "analytics": true,
         }))
         .await;
         Viewer { id, keys }
@@ -186,6 +187,18 @@ impl Viewer {
     #[allow(dead_code)] // Only by the pretend PC.
     pub fn seal_metrics(&self, counter: u64, op: u8, header: &Value, data: &[u8]) -> String {
         self.seal_message(5, counter, b"hawk-metrics-v1", op, header, data)
+    }
+
+    /// A chunk of its clipboard's picture.
+    #[allow(dead_code)] // Only by the pretend PC.
+    pub fn seal_picture(&self, counter: u64, header: &Value, data: &[u8]) -> String {
+        self.seal_message(8, counter, b"hawk-clipboard-image-v1", 17, header, data)
+    }
+
+    /// How a paste of one is going. `counter` is the clipboard's.
+    #[allow(dead_code)] // Only by the pretend PC.
+    pub fn seal_picture_reply(&self, counter: u64, op: u8, header: &Value) -> String {
+        self.seal_message(2, counter, b"hawk-clipboard-image-reply-v1", op, header, &[])
     }
 
     /// The devices it can play on, in the header.
