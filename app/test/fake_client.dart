@@ -241,6 +241,9 @@ class FakeClient implements Client {
   String fingerprint({required String key}) => 'F00D BEEF of $key';
 
   @override
+  void setAlerts({required String rules}) => calls.add('alerts $rules');
+
+  @override
   void askMetrics({required int op, String? range}) => calls.add('metrics $op${range == null ? '' : ' $range'}');
 
   /// Whether every machine's numbers are wanted, and what each was asked.

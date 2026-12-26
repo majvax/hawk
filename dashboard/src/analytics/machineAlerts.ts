@@ -27,7 +27,7 @@ export interface AlertEntry {
 
 export interface MachineAlerts {
   rules: MachineRules;
-  log: AlertEntry[]; // oldest first
+  log: AlertEntry[]; // newest first
   active: RuleKind[];
 }
 

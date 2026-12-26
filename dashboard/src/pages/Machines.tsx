@@ -253,14 +253,17 @@ export function MachinesPage({
               </div>
               <div className="pane-actions">
                 <AlertBadge kinds={alerts.active[selected.id]} />
-                <button
-                  type="button"
-                  className="btn"
-                  title="Warn me when this machine is busy, full, hot or offline"
-                  onClick={() => setAlertsFor(selected)}
-                >
-                  Alerts
-                </button>
+                {/* An owner's are on the tab. */}
+                {selected.role !== "owner" && (
+                  <button
+                    type="button"
+                    className="btn"
+                    title="Warn me when this machine is busy, full, hot or offline"
+                    onClick={() => setAlertsFor(selected)}
+                  >
+                    Alerts
+                  </button>
+                )}
                 {selected.id === viewingId ? (
                   <button type="button" className="btn" onClick={stopView}>
                     Disconnect
@@ -323,6 +326,7 @@ export function MachinesPage({
                 metrics={dashboard.metrics}
                 actions={dashboard.metricsActions}
                 secured={isSecured(dashboard, selected, viewing)}
+                onHere={() => setAlertsFor(selected)}
                 notConnected={
                   <NotConnected dashboard={dashboard} machine={selected} viewing={viewing} onConnect={connect} />
                 }

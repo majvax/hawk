@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'analytics_pane.dart';
 import 'config_pane.dart';
+import 'machine_alerts.dart';
 import 'machine_config.dart';
 import 'main.dart';
 import 'metrics.dart';
@@ -14,7 +15,7 @@ import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-enum LiveTab { analytics, processes, config }
+enum LiveTab { analytics, processes, config, alerts }
 
 /// What the machine itself tells: its health, its processes and its config.
 /// They come over a view of it, as in the dashboard, only without the picture.
@@ -26,6 +27,7 @@ class LiveTabs extends StatefulWidget {
     required this.machine,
     required this.events,
     required this.tab,
+    required this.onLocalAlerts,
     this.sampling = false,
   });
 
@@ -33,6 +35,9 @@ class LiveTabs extends StatefulWidget {
   final Machine machine;
   final Stream<AppEvent> events;
   final LiveTab tab;
+
+  /// To set what this app checks itself.
+  final VoidCallback onLocalAlerts;
 
   /// Something else needs the machine's numbers too, whatever the tab.
   final bool sampling;
@@ -63,6 +68,7 @@ class _LiveTabsState extends State<LiveTabs> {
   Timer? _reading;
   Timer? _saving;
   Timer? _ending;
+  Timer? _alerting;
 
   Client get _client => widget.client;
   Machine get _machine => widget.machine;
@@ -92,6 +98,7 @@ class _LiveTabsState extends State<LiveTabs> {
     _reading?.cancel();
     _saving?.cancel();
     _ending?.cancel();
+    _alerting?.cancel();
     unawaited(_events.cancel());
     if (_asked) _client.stop();
     super.dispose();
@@ -107,15 +114,31 @@ class _LiveTabsState extends State<LiveTabs> {
   void _follow() {
     _sample();
     if (_watching && widget.tab == LiveTab.config) _readConfig();
+    _askAlerts();
   }
 
   void _sample() {
-    final live = _watching && _allowed && (widget.sampling || widget.tab == LiveTab.analytics);
+    final live = _watching && _allowed && (widget.sampling || widget.tab == LiveTab.analytics || _forAlerts);
     if (live != _subscribed) {
       _subscribed = live;
       _client.askMetrics(op: live ? MetricsOp.subscribe : MetricsOp.unsubscribe);
       if (live) _askHistory(HistoryRange.last5m);
     }
+  }
+
+  /// Its first answer to being subscribed to says whether it can.
+  bool get _forAlerts => widget.tab == LiveTab.alerts;
+
+  void _askAlerts() {
+    if (_forAlerts && _watching && _metrics.info?.alerts == true) _client.askMetrics(op: MetricsOp.alerts);
+  }
+
+  void _saveAlerts(Json rules) {
+    _client.setAlerts(rules: jsonEncode(rules));
+    setState(() {
+      _metrics.error = null;
+      _alerting = _waiting();
+    });
   }
 
   void _askHistory(HistoryRange range) {
@@ -163,6 +186,8 @@ class _LiveTabsState extends State<LiveTabs> {
         setState(() => _elevated = elevated);
       case AppEvent_Metrics(:final op, :final data):
         setState(() => _metrics.handle(op, data));
+        if (op == MetricsOp.info) _askAlerts();
+        if (op == MetricsOp.alertsNow || op == MetricsOp.error) _alerting?.cancel();
       case AppEvent_Config(:final config):
         final parsed = MachineConfig.parse(config);
         if (parsed == null) return;
@@ -200,6 +225,7 @@ class _LiveTabsState extends State<LiveTabs> {
     _reading?.cancel();
     _saving?.cancel();
     _ending?.cancel();
+    _alerting?.cancel();
   });
 
   Future<void> _unlock() async {
@@ -216,6 +242,22 @@ class _LiveTabsState extends State<LiveTabs> {
 
   @override
   Widget build(BuildContext context) {
+    if (!_forAlerts) return _shown();
+    final info = _metrics.info;
+    final ready = _watching && _allowed && (info?.alerts ?? false) && _metrics.alerts != null;
+    return MachineAlertsPane(
+      client: _client,
+      machine: _machine,
+      alerts: _metrics.alerts,
+      note: ready ? null : _shown(),
+      saving: _runs(_alerting),
+      failure: _metrics.error ?? _note,
+      onSave: _saveAlerts,
+      onLocal: widget.onLocalAlerts,
+    );
+  }
+
+  Widget _shown() {
     if (!_watching) {
       if (!_machine.online && _notice == null) return _line('The machine is offline.');
       if (!_asked) {
@@ -231,6 +273,13 @@ class _LiveTabsState extends State<LiveTabs> {
       return _line(
         'This machine doesn\'t share its analytics with you: its config has them off, or your share doesn\'t include '
         'them.',
+      );
+    }
+    if (_forAlerts) {
+      return _line(
+        _metrics.info?.alerts == false
+            ? 'This machine\'s Hawk can\'t watch its own numbers yet. Update it to use this.'
+            : 'Asking the machine…',
       );
     }
     if (widget.tab == LiveTab.analytics) return AnalyticsPane(metrics: _metrics, onAsk: _askHistory);

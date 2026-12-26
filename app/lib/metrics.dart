@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'machine_alerts.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
 
@@ -13,11 +14,13 @@ abstract final class MetricsOp {
   static const unsubscribe = 2;
   static const history = 3;
   static const processes = 4;
+  static const alerts = 5;
   static const info = 17;
   static const sample = 18;
   static const historyData = 19;
   static const processList = 20;
   static const error = 23;
+  static const alertsNow = 24;
 }
 
 double _number(Object? value) => value is num ? value.toDouble() : 0;
@@ -34,6 +37,7 @@ class MachineInfo {
       cpu = _text((json['cpu'] as Json?)?['name']),
       cores = _whole((json['cpu'] as Json?)?['cores']),
       threads = _whole((json['cpu'] as Json?)?['threads']),
+      alerts = json['alerts'] == true,
       ranges = [for (final name in json['ranges'] as List? ?? const []) ?HistoryRange.values.asNameMap()['last$name']];
 
   final String hostname;
@@ -42,6 +46,9 @@ class MachineInfo {
   final int cores;
   final int threads;
   final List<HistoryRange> ranges;
+
+  /// It can watch its own numbers.
+  final bool alerts;
 }
 
 /// How far back the machine tells, and how often it's asked again meanwhile.
@@ -233,6 +240,9 @@ class Metrics {
   final samples = <Sample>[];
   final history = <HistoryRange, Series>{};
   List<Process>? processes;
+
+  /// Its own rules and what came of them.
+  MachineAlerts? alerts;
   String? error;
 
   Sample? get latest => samples.lastOrNull;
@@ -254,6 +264,9 @@ class Metrics {
           if (range != null) history[range] = Series.fromHistory(json);
         case MetricsOp.processList:
           processes = [for (final process in _list(json['processes'])) Process(process)];
+        case MetricsOp.alertsNow:
+          alerts = MachineAlerts(json);
+          error = null;
         case MetricsOp.error:
           error = json['message'] is String ? _text(json['message']) : 'the machine refused the request';
       }

@@ -7,6 +7,7 @@ import 'activity.dart';
 import 'controls.dart';
 import 'format.dart';
 import 'kept.dart';
+import 'machine_alerts.dart';
 import 'main.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
@@ -98,6 +99,7 @@ class _SettingsPageState extends State<SettingsPage> {
             },
           ),
           _SessionsSection(key: ValueKey(_sessions), client: client),
+          AlertWaysSection(client: client),
           _NetworksSection(client: client, onChanged: _signedOutOthers),
           _PasswordSection(client: client, email: widget.email, onChanged: _signedOutOthers),
           Section(
