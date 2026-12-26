@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { closest, coverRect, frameAt, loadOrder } from "./frames.js";
+import { closest, coverRect, frameAt, loadOrder, worthKeeping } from "./frames.js";
 
 describe("the film's frames", () => {
   test("load coarse to fine, each once", () => {
@@ -17,6 +17,17 @@ describe("the film's frames", () => {
     expect(frameAt(1, 180)).toBe(179);
     expect(frameAt(-1, 180)).toBe(0);
     expect(frameAt(2, 180)).toBe(179);
+  });
+
+  test("aren't all decoded at once", () => {
+    const kept = worthKeeping(90, 181);
+    expect(kept.slice(0, 3)).toEqual([90, 91, 89]);
+    expect(kept.length).toBeLessThan(30);
+    expect(kept).toContain(0);
+    expect(kept).toContain(180);
+    expect(Math.min(...worthKeeping(2, 181))).toBe(0);
+    expect(Math.max(...worthKeeping(180, 181))).toBe(180);
+    expect(worthKeeping(0, 1)).toEqual([0]);
   });
 
   test("fall back to the closest one that's there", () => {
