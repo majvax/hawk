@@ -88,6 +88,17 @@ relay and the machine both refuse it.
   directory (the logged-on user's `Downloads\Hawk` by default). Names are
   sanitised: only the last path component counts, reserved characters and
   device names are replaced, and a name that's taken becomes `name (1).ext`.
+* **Where they're let go, by a drag of the machine's own.** Files dropped on
+  the screen go on to what's there: the desktop, an Explorer window's folder,
+  an app. The path is never the viewer's to name. When they let go, the
+  service starts `hawk-capture --drop` as the logged-on user, which looks up
+  the window there. Once the files are in the drop directory, it drags them
+  from there with OLE, as Explorer would, if the same window (and in
+  Explorer, the same folder) is still there. That's no more than the viewer's
+  mouse could do, so it takes **control** on top of files: **dev** alone
+  can't. If it doesn't work out they stay in the drop directory, and the
+  viewer is told why. CI drops files on a real desktop, a folder and programs
+  (`scripts/test-drop.ps1`).
 * **As the user, not as SYSTEM.** Every file operation runs impersonating
   the logged-on user, so a viewer gets exactly that user's rights in the
   drop folder. A junction the user plants there leads nowhere the user

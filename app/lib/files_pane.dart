@@ -117,6 +117,10 @@ class FilesPane extends StatelessWidget {
       TransferState.waiting => 'Starting',
       TransferState.moving => '$percent%',
       TransferState.interrupted => 'Paused until the view is back',
+      TransferState.done when transfer.placed is Placed_Waiting => 'Dropping',
+      TransferState.done when transfer.placed is Placed_There => 'Dropped where you let go',
+      TransferState.done when transfer.placed is Placed_Not =>
+        'In this folder: ${(transfer.placed! as Placed_Not).field0}',
       TransferState.done when transfer.up && savedAs != null && savedAs != transfer.name => 'Saved as $savedAs',
       TransferState.done => 'Saved',
       TransferState.failed => transfer.message ?? 'Failed',

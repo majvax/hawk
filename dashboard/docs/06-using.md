@@ -257,10 +257,24 @@ What's allowed depends on the machine's
 
 ## Files
 
-**Send files** in the *Files* tab, or **drop files on the screen**, to send
-them. They land in the machine's drop folder (the signed-in user's
-`Downloads\Hawk` unless the config says otherwise). The tab also lists
-what's in that folder, to download.
+**Drop files on the screen** and they go where you let go, as if you'd
+dragged them on the machine itself: onto its desktop, into an open folder, or
+to a program that takes files. The machine's pointer follows yours while you
+drag. This needs control, on a machine and dashboard new enough for it.
+
+**Send files** in the *Files* tab puts them in the machine's drop folder (the
+signed-in user's `Downloads\Hawk` unless the config says otherwise). The tab
+also lists what's in that folder, to download.
+
+![The Files tab: two files dropped where they were let go, the same two kept in the drop folder because what was there takes no files, and the folder's files to download](images/files.png)
+
+- Files dropped on the screen stay in the drop folder, and you're told, if
+  what's there takes none, if another window or folder is there by the time
+  they've arrived, or if your connection dropped meanwhile. That's also where
+  they go with the *Shell only* role.
+- A program run as administrator takes no files that way, as when you drag
+  from Explorer.
+- Dropped onto another drive, they're copied: the drop folder keeps its own.
 
 - A file whose name is taken becomes `name (1).ext`.
 - If a transfer is cut off, send or download the same file again and it

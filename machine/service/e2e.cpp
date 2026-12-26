@@ -1538,6 +1538,13 @@ bool ViewerHub::may_open_system_shell(std::uint64_t viewer) {
     return found != impl.viewers.end() && impl.may_use_shell(found->second) && found->second.role == "owner";
 }
 
+bool ViewerHub::has_control(std::uint64_t viewer) {
+    auto&                 impl = *impl_;
+    const std::lock_guard lock(impl.mutex);
+    const auto            found = impl.viewers.find(viewer);
+    return found != impl.viewers.end() && !found->second.refused && Impl::can_control(found->second);
+}
+
 std::string ViewerHub::fingerprint_of(std::uint64_t viewer) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);

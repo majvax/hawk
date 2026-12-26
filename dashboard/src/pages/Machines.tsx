@@ -858,6 +858,7 @@ function Viewer({
   const [clipPanel, setClipPanel] = useState<ClipboardPanel>(null);
   const [clipNote, setClipNote] = useState<string | null>(null);
   const [dropping, setDropping] = useState(false);
+  const dragRef = useRef<{ x: number; y: number }>();
   const [dropNote, setDropNote] = useState<string | null>(null);
   // The one menu behind "More", for everything past the bar's few buttons.
   const [moreMenu, setMoreMenu] = useState(false);
@@ -916,12 +917,28 @@ function Viewer({
   const canSas = secured && viewing.sas === true && roleCanControl(security.role) && elevated;
 
   const canSendFiles = secured && files.enabled && elevated;
-  // Dropping files on the screen sends them; the Files tab follows them.
+  // Dropping files on the screen sends them: to where they're let go, if the
+  // machine and this role allow it, or else to its drop folder. The Files
+  // tab follows them.
+  const placeOf = (event: DragEvent): { x: number; y: number } | undefined => {
+    const picture = canvasRef.current?.getBoundingClientRect();
+    if (files.listing?.places !== true || !canControl || !onScreen || picture === undefined) return undefined;
+    const x = (event.clientX - picture.left) / Math.max(1, picture.width);
+    const y = (event.clientY - picture.top) / Math.max(1, picture.height);
+    return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : undefined;
+  };
   const onDragOver = (event: DragEvent): void => {
     if (!canSendFiles || !event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
     setDropping(true);
+    // The machine's own pointer shows what they'd be dropped on. This comes
+    // every few hundredths of a second, moved or not.
+    const place = placeOf(event);
+    if (place !== undefined && (place.x !== dragRef.current?.x || place.y !== dragRef.current.y)) {
+      sendInput({ kind: "mouse_move", ...place });
+    }
+    dragRef.current = place;
   };
   const onDrop = (event: DragEvent): void => {
     setDropping(false);
@@ -929,13 +946,22 @@ function Viewer({
     event.preventDefault();
     const dropped = [...event.dataTransfer.files];
     if (dropped.length === 0) return;
-    fileActions.upload(dropped);
-    setDropNote(
-      dropped.length === 1
-        ? `Sending ${dropped[0]?.name ?? "a file"}: follow it in the Files tab.`
-        : `Sending ${dropped.length} files: follow them in the Files tab.`,
-    );
+    const place = placeOf(event);
+    fileActions.upload(dropped, place);
+    const what = dropped.length === 1 ? (dropped[0]?.name ?? "a file") : `${dropped.length} files`;
+    setDropNote(place !== undefined ? `Sending ${what} there.` : `Sending ${what} to the drop folder: see the Files tab.`);
   };
+  // That they got there can be seen; that they didn't, not.
+  const undropped = files.transfers
+    .flatMap(({ id, name: file, placed }) =>
+      typeof placed === "object" && placed !== null
+        ? [{ id, note: `${file} went to the drop folder instead: ${placed.not}.` }]
+        : [],
+    )
+    .pop();
+  useEffect(() => {
+    if (undropped !== undefined) setDropNote(undropped.note);
+  }, [undropped?.id]);
 
   // A picture shown in the panel is let go of once it's gone from there.
   useEffect(() => {

@@ -114,6 +114,14 @@ jobs:
           cmake -S machine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/out"
           cmake --build build
           ./out/hawk-service.exe --version
+      - name: Files land where they're dropped
+        run: scripts/test-drop.ps1 -Capture "$PWD\out\hawk-capture.exe" -Pictures "$PWD\drops"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: drops
+          path: drops
+          if-no-files-found: ignore
       - uses: oven-sh/setup-bun@v2
       - name: Pages for hawk-setup and the app
         working-directory: dashboard

@@ -64,6 +64,7 @@ add_executable(hawk-service
     service/config.cpp
     service/config_sync.cpp
     service/crypto.cpp
+    service/drop.cpp
     service/e2e.cpp
     service/files.cpp
     service/shell.cpp
@@ -128,6 +129,7 @@ add_executable(hawk-capture
     capture/composite.cpp
     capture/desktop.cpp
     capture/displays.cpp
+    capture/drop.cpp
     capture/screen_source.cpp
     capture/clipboard.cpp
     capture/clipboard_image.cpp
@@ -151,6 +153,7 @@ target_link_libraries(hawk-capture PRIVATE
     spdlog::spdlog
     opus
     user32
+    shell32
     d3d11
     dxgi
     dxguid

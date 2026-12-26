@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `files`, `input`, `lock`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -59,6 +59,14 @@ abstract class Client implements RustOpaqueInterface {
 
   /// Puts text on the machine's clipboard, 256 KB at most.
   void paste({required String text});
+
+  /// Has uploads go where they were let go on the screen: fractions of the
+  /// picture, as with the mouse. To be called right then.
+  void placeTransfers({
+    required List<String> ids,
+    required double x,
+    required double y,
+  });
 
   void pressButton({required MouseButton button, required bool down});
 
@@ -112,7 +120,8 @@ abstract class Client implements RustOpaqueInterface {
   void typeText({required String text});
 
   /// Transfers last until the view is left.
-  Future<void> upload({required String name, required LocalFile from});
+  /// Gives back the transfer's id.
+  Future<String> upload({required String name, required LocalFile from});
 
   /// Without `screen`, only for the shells: its pictures aren't decoded.
   void watch({required String machine, required bool screen});
@@ -205,11 +214,15 @@ class FilesNow {
   final String? error;
   final List<Transfer> transfers;
 
+  /// Whether files can go where they're let go on the screen.
+  final bool places;
+
   const FilesNow({
     this.dir,
     required this.remote,
     this.error,
     required this.transfers,
+    required this.places,
   });
 
   static Future<FilesNow> default_() =>
@@ -217,7 +230,11 @@ class FilesNow {
 
   @override
   int get hashCode =>
-      dir.hashCode ^ remote.hashCode ^ error.hashCode ^ transfers.hashCode;
+      dir.hashCode ^
+      remote.hashCode ^
+      error.hashCode ^
+      transfers.hashCode ^
+      places.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -227,7 +244,8 @@ class FilesNow {
           dir == other.dir &&
           remote == other.remote &&
           error == other.error &&
-          transfers == other.transfers;
+          transfers == other.transfers &&
+          places == other.places;
 }
 
 @freezed
@@ -338,6 +356,17 @@ class Machine {
 
 enum MouseButton { left, right, middle }
 
+@freezed
+sealed class Placed with _$Placed {
+  const Placed._();
+
+  const factory Placed.waiting() = Placed_Waiting;
+  const factory Placed.there() = Placed_There;
+
+  /// Why not: it's in the drop folder.
+  const factory Placed.not(String field0) = Placed_Not;
+}
+
 class RemoteFile {
   final String name;
   final PlatformInt64 size;
@@ -433,6 +462,9 @@ class Transfer {
   /// The name the machine gave it.
   final String? savedAs;
 
+  /// For one let go on the screen.
+  final Placed? placed;
+
   const Transfer({
     required this.id,
     required this.up,
@@ -443,6 +475,7 @@ class Transfer {
     this.message,
     required this.retryable,
     this.savedAs,
+    this.placed,
   });
 
   @override
@@ -455,7 +488,8 @@ class Transfer {
       state.hashCode ^
       message.hashCode ^
       retryable.hashCode ^
-      savedAs.hashCode;
+      savedAs.hashCode ^
+      placed.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -470,7 +504,8 @@ class Transfer {
           state == other.state &&
           message == other.message &&
           retryable == other.retryable &&
-          savedAs == other.savedAs;
+          savedAs == other.savedAs &&
+          placed == other.placed;
 }
 
 enum TransferState {
