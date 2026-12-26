@@ -220,3 +220,19 @@ fn messages_with_wrong_lengths_are_refused() {
     assert_eq!(Message::parse(&[1, 0, 9, b'{', b'}']), None);
     assert!(Message::parse(&[1, 0, 2, b'{', b'}']).unwrap().data.is_empty());
 }
+
+#[test]
+fn sharing_signs_the_same() {
+    let vectors = vectors();
+    let (share, machine) = (&vectors["share"], text(&vectors["machine"]["id"]));
+    let recipient = text(&share["recipient"]);
+    let owner = bytes(&vectors["machine"]["ownerPublicKey"]);
+    let terms = serde_json::from_value(share["terms"].clone()).unwrap();
+    let (grant, revocation) = (text(&share["grant"]["statement"]), text(&share["revocation"]["statement"]));
+    assert!(statement::verify(&owner, grant, text(&share["grant"]["signature"])));
+    assert!(statement::verify(&owner, revocation, text(&share["revocation"]["signature"])));
+    let issued = |text: &str| text.rsplit_once("issued=").unwrap().1.parse().unwrap();
+    assert_eq!(statement::grant(machine, recipient, &terms, issued(grant)), grant);
+    assert_eq!(statement::revocation(machine, recipient, issued(revocation)), revocation);
+    assert_eq!(statement::issued_after(Some(grant), 0), issued(grant) + 1);
+}

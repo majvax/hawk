@@ -3,15 +3,17 @@
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow};
 use flutter_rust_bridge::frb;
 use hawk_client::account::Identity;
-use hawk_client::api::{Api, LogIn, PendingLogIn, RelayAddress};
+use hawk_client::api::{Api, ApiError, LogIn, Method, PendingLogIn, RelayAddress};
 use hawk_client::client::{Client as Connection, Settings};
-use hawk_client::crypto::{from_base64, to_base64};
+use hawk_client::crypto::{fingerprint, from_base64, to_base64};
 use hawk_client::protocol::{self, Command, InputEvent};
 use hawk_client::session::Request;
+use hawk_client::statement;
 use hawk_client::tls::Pin;
 
 use crate::files::Files;
@@ -43,6 +45,15 @@ pub struct Machine {
     pub can_hibernate: bool,
     pub can_press_sas: bool,
     pub version: Option<String>,
+    /// Whether its health can be shared.
+    pub has_metrics: bool,
+    /// Base64: what [`Client::sign_machine`] vouches for.
+    pub public_key: Option<String>,
+    /// Whether its owner vouched for that key. Nobody can watch it before.
+    pub verified: bool,
+    /// Where it keeps the key: `tpm` or `software`. None if it must be enrolled
+    /// again.
+    pub key_storage: Option<String>,
     /// Unix seconds.
     pub last_seen: Option<i64>,
     /// Unix seconds, when a temporary share ends.
@@ -214,6 +225,38 @@ pub enum MouseButton {
     Middle,
 }
 
+/// Why the relay didn't do what [`Client::ask`] asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayError {
+    pub message: String,
+    /// It wants a second factor proved again first: [`Client::step_up`].
+    pub step_up: bool,
+}
+
+/// A statement and its signature, for the relay to pass on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signed {
+    pub statement: String,
+    pub signature: String,
+}
+
+impl From<statement::Signed> for Signed {
+    fn from(signed: statement::Signed) -> Self {
+        Self { statement: signed.statement, signature: signed.signature }
+    }
+}
+
+/// When and how long a share grants access, and to what. Times are Unix
+/// seconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShareTerms {
+    pub role: String,
+    pub starts_at: Option<i64>,
+    pub expires_at: Option<i64>,
+    pub single_view: bool,
+    pub analytics: bool,
+}
+
 /// One relay, and the account signed in to it.
 #[frb(opaque)]
 pub struct Client {
@@ -322,7 +365,7 @@ impl Client {
     /// `owners` has the keys of [`AppEvent::OwnerSeen`], by email. A PC whose
     /// owner's key is another one is refused.
     pub async fn run(&self, owners: HashMap<String, String>, events: StreamSink<AppEvent>) {
-        let Some(identity) = lock(&self.identity).take() else {
+        let Some(identity) = lock(&self.identity).clone() else {
             let _ = events.add(AppEvent::SignedOut { reason: "sign in first".into(), over: true });
             return;
         };
@@ -333,6 +376,64 @@ impl Client {
         *lock(&self.connection) = Some(connection);
         view::run(news, &self.connection, &self.screen, |event| events.add(event).is_ok()).await;
         *lock(&self.connection) = None;
+    }
+
+    /// Any of the relay's routes, with JSON both ways.
+    pub async fn ask(&self, method: String, path: String, body: Option<String>) -> Result<String, RelayError> {
+        let wrong = |message: &str| RelayError { message: message.to_owned(), step_up: false };
+        let method = Method::from_bytes(method.as_bytes()).map_err(|_| wrong("not a method"))?;
+        let body: Option<serde_json::Value> =
+            body.map(|body| serde_json::from_str(&body)).transpose().map_err(|_| wrong("not JSON"))?;
+        self.api.text(method, &path, body.as_ref()).await.map_err(|error| RelayError {
+            step_up: matches!(error, ApiError::Refused { step_up: true, .. }),
+            message: error.to_string(),
+        })
+    }
+
+    /// The owner's word that `recipient` (a key, base64) may use that machine
+    /// on these terms. `before` is the statement it replaces.
+    #[frb(sync)]
+    pub fn sign_share(
+        &self,
+        machine: String,
+        recipient: String,
+        terms: ShareTerms,
+        before: Option<String>,
+    ) -> Result<Signed> {
+        let ShareTerms { role, starts_at, expires_at, single_view, analytics } = terms;
+        let terms = statement::Terms { role, starts_at, expires_at, single_view, analytics };
+        self.sign(statement::grant(&machine, &recipient, &terms, issued_after(before.as_deref())))
+    }
+
+    #[frb(sync)]
+    pub fn sign_revocation(&self, machine: String, recipient: String, before: Option<String>) -> Result<Signed> {
+        self.sign(statement::revocation(&machine, &recipient, issued_after(before.as_deref())))
+    }
+
+    /// The owner's word that `key` is that machine's.
+    #[frb(sync)]
+    pub fn sign_machine(&self, machine: String, key: String) -> Result<Signed> {
+        self.sign(statement::machine(&machine, &key))
+    }
+
+    fn sign(&self, statement: String) -> Result<Signed> {
+        Ok(lock(&self.identity).as_ref().ok_or_else(|| anyhow!("sign in first"))?.sign(statement).into())
+    }
+
+    /// For people to compare two keys by.
+    #[frb(sync)]
+    pub fn fingerprint(&self, key: String) -> Result<String> {
+        Ok(fingerprint(&from_base64(&key)?))
+    }
+
+    /// Goes by this key for that person from now on: see [`Client::run`].
+    #[frb(sync)]
+    pub fn trust(&self, email: String, key: String) -> Result<()> {
+        let key = from_base64(&key)?;
+        if let Some(connection) = lock(&self.connection).as_ref() {
+            connection.trust(&email, key);
+        }
+        Ok(())
     }
 
     /// Skips the wait before reconnecting, say because the app is back on
@@ -536,6 +637,11 @@ impl Client {
         *lock(&self.identity) = None;
         Ok(self.api.log_out().await?)
     }
+}
+
+fn issued_after(before: Option<&str>) -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis());
+    statement::issued_after(before, i64::try_from(now).unwrap_or(0))
 }
 
 /// None for what no key types.

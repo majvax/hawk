@@ -2,13 +2,20 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'activity.dart';
+import 'controls.dart';
+import 'format.dart';
 import 'kept.dart';
+import 'machine_settings.dart';
 import 'main.dart';
+import 'sharing.dart';
 import 'sign_in_page.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'view_page.dart';
 import 'widgets.dart';
+
+enum _Tab { activity, sharing, machine }
 
 /// The account's machines. Keeps the connection for the view page too.
 class MachinesPage extends StatefulWidget {
@@ -30,6 +37,7 @@ class _MachinesPageState extends State<MachinesPage> {
   late final AppLifecycleListener _lifecycle;
   List<Machine> _machines = const [];
   String? _selected;
+  _Tab _tab = _Tab.activity;
 
   @override
   void initState() {
@@ -57,9 +65,9 @@ class _MachinesPageState extends State<MachinesPage> {
         case AppEvent_Machines(:final machines):
           setState(() => _machines = machines);
         case AppEvent_OwnerSeen(:final email, :final key):
-          _try(kept.ownerSeen(widget.client.relay(), email, key));
+          tryKeeping(kept.ownerSeen(widget.client.relay(), email, key));
         case AppEvent_SignedOut(:final reason, :final over):
-          if (over) _try(kept.signedOut());
+          if (over) tryKeeping(kept.signedOut());
           _leave(reason);
         default:
           break;
@@ -67,10 +75,6 @@ class _MachinesPageState extends State<MachinesPage> {
       _events.add(event);
     });
   }
-
-  /// There's nothing to do about it here: signing in said so already.
-  void _try(Future<void> keeping) =>
-      unawaited(keeping.catchError((Object error) => debugPrint('Not kept: ${describe(error)}')));
 
   void _leave(String? reason) {
     if (!mounted) return;
@@ -83,7 +87,7 @@ class _MachinesPageState extends State<MachinesPage> {
 
   Future<void> _signOut() async {
     // First, so that it's forgotten even if the app is closed now.
-    _try(kept.signedOut(byThem: true));
+    tryKeeping(kept.signedOut(byThem: true));
     try {
       await widget.client.logOut();
     } catch (error) {
@@ -321,28 +325,46 @@ class _MachinesPageState extends State<MachinesPage> {
         ),
         MetricStrip([
           (label: 'Status', value: _status(machine), dot: _tone(machine)),
-          if (!machine.online) (label: 'Last seen', value: _when(machine.lastSeen) ?? 'never', dot: null),
+          if (!machine.online)
+            (label: 'Last seen', value: machine.lastSeen == null ? 'never' : formatTime(machine.lastSeen!), dot: null),
           (label: 'Access', value: roleName(machine.role), dot: null),
           if (machine.role != 'owner') (label: 'Owner', value: machine.owner, dot: null),
-          if (ends != null) (label: 'Share ends', value: _when(ends)!, dot: null),
+          if (ends != null) (label: 'Share ends', value: formatTime(ends), dot: null),
           if (machine.singleView) (label: 'Share', value: 'One viewing', dot: null),
           if (machine.version != null) (label: 'Version', value: machine.version!, dot: null),
           if (watching != null)
             (label: 'Watching', value: watching.isEmpty ? 'nobody' : watching.join(', '), dot: null),
         ]),
+        if (_hint(machine) case final hint?)
+          Padding(
+            padding: const EdgeInsets.all(14),
+            child: Text(hint, style: const TextStyle(color: Hawk.fg2, height: 1.5)),
+          ),
+        if (machine.role == 'owner')
+          HawkTabs(
+            tabs: const [(_Tab.activity, 'Activity'), (_Tab.sharing, 'Sharing'), (_Tab.machine, 'Machine')],
+            selected: _tab,
+            onSelect: (tab) => setState(() => _tab = tab),
+          ),
         Padding(
+          // Each machine's own.
+          key: ValueKey(machine.id),
           padding: const EdgeInsets.all(14),
-          child: Text(_hint(machine), style: const TextStyle(color: Hawk.fg2, height: 1.5)),
+          child: switch (machine.role == 'owner' ? _tab : _Tab.activity) {
+            _Tab.activity => ActivityList(client: widget.client, machine: machine.id),
+            _Tab.sharing => SharingPanel(client: widget.client, machine: machine),
+            _Tab.machine => MachineSettings(client: widget.client, machine: machine),
+          },
         ),
       ],
     );
   }
 
-  String _hint(Machine machine) => switch (machine) {
+  String? _hint(Machine machine) => switch (machine) {
     Machine(online: false) => 'It connects by itself once it\'s on and has a network.',
     Machine(hasScreen: false) => 'This machine has a terminal and no screen.',
     Machine(canView: false) => 'Your access is to its terminal, not its screen.',
-    _ => 'Sharing and this machine\'s settings are still in the web dashboard.',
+    _ => null,
   };
 
   Color _tone(Machine machine) => switch (machine) {
@@ -361,14 +383,6 @@ class _MachinesPageState extends State<MachinesPage> {
     0 => null,
     final watching => Tag('$watching watching'),
   };
-
-  /// Seconds since 1970, as a date and time here.
-  String? _when(int? seconds) {
-    if (seconds == null) return null;
-    final time = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
-    String two(int number) => number.toString().padLeft(2, '0');
-    return '${time.year}-${two(time.month)}-${two(time.day)} ${two(time.hour)}:${two(time.minute)}';
-  }
 }
 
 String roleName(String role) => switch (role) {

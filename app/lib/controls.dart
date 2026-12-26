@@ -1,0 +1,218 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'theme.dart';
+import 'widgets.dart';
+
+typedef Choice<T> = (T, String);
+
+/// A row of tabs, scrolling sideways when they don't fit.
+class HawkTabs<T> extends StatelessWidget {
+  const HawkTabs({super.key, required this.tabs, required this.selected, required this.onSelect});
+
+  final List<Choice<T>> tabs;
+  final T selected;
+  final ValueChanged<T> onSelect;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    height: Hawk.isTouch(context) ? 44 : 34,
+    decoration: const BoxDecoration(border: Border(bottom: Hawk.hairline)),
+    child: ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      children: [
+        for (final (tab, name) in tabs)
+          Semantics(
+            selected: tab == selected,
+            button: true,
+            child: InkWell(
+              onTap: () => onSelect(tab),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: tab == selected ? Hawk.fg : Colors.transparent)),
+                ),
+                child: Label(name, style: Hawk.label.copyWith(color: tab == selected ? Hawk.fg : Hawk.fg2)),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+/// One of a few, all of them in sight.
+class Segmented<T> extends StatelessWidget {
+  const Segmented({super.key, required this.options, required this.value, required this.onChanged});
+
+  final List<Choice<T>> options;
+  final T value;
+  final ValueChanged<T>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    height: Hawk.controlHeight(context),
+    constraints: BoxConstraints(maxWidth: 120.0 * options.length),
+    decoration: BoxDecoration(border: Border.all(color: Hawk.line)),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final (option, name) in options)
+          Flexible(
+            child: Semantics(
+              inMutuallyExclusiveGroup: true,
+              checked: option == value,
+              child: Material(
+                color: option == value ? Hawk.fg : Colors.transparent,
+                child: InkWell(
+                  onTap: onChanged == null || option == value ? null : () => onChanged!(option),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    alignment: Alignment.center,
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: option == value ? Hawk.base : Hawk.fg2),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+/// One of many.
+class Select<T> extends StatelessWidget {
+  const Select({super.key, required this.label, required this.options, required this.value, required this.onChanged});
+
+  final String label;
+  final List<Choice<T>> options;
+  final T value;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: label,
+    child: Container(
+      height: Hawk.controlHeight(context),
+      padding: const EdgeInsets.only(left: 10, right: 4),
+      decoration: BoxDecoration(border: Border.all(color: Hawk.line)),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          value: value,
+          isDense: true,
+          dropdownColor: Hawk.rail,
+          borderRadius: BorderRadius.zero,
+          iconSize: 18,
+          style: const TextStyle(fontFamily: Hawk.sans, fontSize: 13, color: Hawk.fg),
+          items: [for (final (option, name) in options) DropdownMenuItem(value: option, child: Text(name))],
+          onChanged: (option) => onChanged(option as T),
+        ),
+      ),
+    ),
+  );
+}
+
+class Check extends StatelessWidget {
+  const Check(this.text, {super.key, required this.value, required this.onChanged});
+
+  final String text;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    checked: value,
+    child: InkWell(
+      onTap: onChanged == null ? null : () => onChanged!(!value),
+      child: SizedBox(
+        height: Hawk.controlHeight(context),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 8,
+          children: [
+            Container(
+              width: 14,
+              height: 14,
+              decoration: BoxDecoration(
+                color: value ? Hawk.fg : null,
+                border: Border.all(color: value ? Hawk.fg : Hawk.lineStrong),
+              ),
+              child: value ? const Icon(Icons.check, size: 12, color: Hawk.base) : null,
+            ),
+            Text(text),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Asks for a second press, for a while.
+class ConfirmButton extends StatefulWidget {
+  const ConfirmButton(this.text, {super.key, required this.confirm, required this.onConfirm});
+
+  final String text;
+  final String confirm;
+  final VoidCallback onConfirm;
+
+  @override
+  State<ConfirmButton> createState() => _ConfirmButtonState();
+}
+
+class _ConfirmButtonState extends State<ConfirmButton> {
+  Timer? _armed;
+
+  @override
+  void dispose() {
+    _armed?.cancel();
+    super.dispose();
+  }
+
+  void _press() {
+    if (_armed?.isActive ?? false) {
+      _armed!.cancel();
+      setState(() => _armed = null);
+      return widget.onConfirm();
+    }
+    setState(() => _armed = Timer(const Duration(seconds: 4), () => setState(() => _armed = null)));
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      HawkButton(_armed == null ? widget.text : widget.confirm, look: Look.danger, onPressed: _press);
+}
+
+/// A part of a page, under its name.
+class Block extends StatelessWidget {
+  const Block(this.title, {super.key, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 24),
+    child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 10, children: [Label(title), ...children]),
+  );
+}
+
+/// What a page has to say about itself.
+class Prose extends StatelessWidget {
+  const Prose(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 640),
+    child: Text(text, style: const TextStyle(fontSize: 12, color: Hawk.fg2, height: 1.5)),
+  );
+}

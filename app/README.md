@@ -17,6 +17,7 @@ files.
 | `lib/theme.dart`, `lib/widgets.dart` | The web dashboard's design (`dashboard/src/styles.css`): change them together |
 | `lib/shells.dart` | The terminal's shells, as in `dashboard/src/shell/`: change them together |
 | `lib/files_pane.dart`, `lib/local_files.dart` | The drop folder and its transfers, as in `dashboard/src/pages/FilesPanel.tsx`; the system's file dialogs |
+| `lib/activity.dart`, `lib/sharing.dart`, `lib/machine_settings.dart` | A machine's tabs, as in `dashboard/src/activity.ts` and `dashboard/src/pages/MachineAccess.tsx`: change them together |
 | `lib/kept.dart` | What's kept between runs |
 | `test/` | Every screen, against a pretend relay |
 | `lib/src/rust/`, `rust/src/frb_generated.rs` | Made by flutter_rust_bridge from `rust/src/api.rs` |
@@ -30,6 +31,24 @@ only draws the texture.
 
 On Linux it's the system's FFmpeg (4 to 9), on the processor for now, and
 Flutter copies the pixels. Without FFmpeg, the app says to install it.
+
+## A machine's page
+
+| Tab | What it's for |
+| --- | --- |
+| Activity | What happened on it: views, shells, files, power, shares. Pick what kind and how far back |
+| Sharing | Who else gets in, for how long, and to do what. For its owner |
+| Machine | Its name, its key's fingerprint, and removing it. For its owner |
+
+![Sharing a PC: two people with what each may do, and the form to add someone](sharing.png)
+
+The app signs each share, and taking one back, with your account's key. The PC checks that itself, so the relay can't
+let anyone in. The first time you share with someone, the app keeps their key. If the relay later gives another one,
+nothing is signed until you've compared fingerprints with them and confirmed it.
+
+The relay asks for a fresh two-factor code before it changes any of this, if you have two-factor on.
+
+<img src="activity.png" width="300" alt="A PC's activity on a phone: a view that ended, how long it took and how much was downloaded">
 
 ## Touch
 
@@ -218,4 +237,5 @@ the last line there. That's still to measure.
 
 ## Not there yet
 
-No pictures on the clipboard, and the rest is still the web dashboard's.
+No pictures on the clipboard. Adding a PC, its config, analytics and processes, and your account's settings are still in
+the web dashboard.

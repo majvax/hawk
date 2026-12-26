@@ -111,6 +111,19 @@ class Kept {
     return _store();
   }
 
+  /// Whether they confirmed themselves that this key is theirs.
+  bool isVerified(String relay, String email, String key) => _map(_map(_all, 'verified'), relay)[email] == key;
+
+  /// They did: it takes the place of the one first seen.
+  Future<void> verified(String relay, String email, String key) {
+    final verified = _map(_all, 'verified');
+    _all['verified'] = {
+      ...verified,
+      relay: {..._map(verified, relay), email: key},
+    };
+    return ownerSeen(relay, email, key);
+  }
+
   /// Whether the PCs' sound is off here.
   bool get muted => _all['muted'] == true;
   set muted(bool muted) {
