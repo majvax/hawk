@@ -29,7 +29,12 @@ class HawkApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AnnotatedRegion(
     value: systemBars,
-    child: MaterialApp(title: 'Hawk', debugShowCheckedModeBanner: false, theme: hawkTheme(), home: home),
+    child: ValueListenableBuilder(
+      valueListenable: Hawk.look,
+      builder: (_, _, home) =>
+          MaterialApp(title: 'Hawk', debugShowCheckedModeBanner: false, theme: hawkTheme(), home: home),
+      child: home,
+    ),
   );
 }
 
@@ -57,6 +62,7 @@ class _StartPageState extends State<StartPage> {
     Widget page = const SignInPage();
     try {
       await kept.load();
+      if (kept.accent case final accent?) Hawk.look.value = accent;
       if (kept.session case final session?) {
         page = MachinesPage(client: widget.resume(session), account: kept.email);
       }

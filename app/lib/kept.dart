@@ -161,6 +161,17 @@ class Kept {
     _store().ignore();
   }
 
+  /// The accent of the app; null for the usual one.
+  Color? get accent => switch (_all['accent']) {
+    final int color => Color(0xFF000000 | color),
+    _ => null,
+  };
+  set accent(Color? accent) {
+    _all['accent'] = accent == null ? null : accent.toARGB32() & 0xFFFFFF;
+    // It's only a convenience.
+    _store().ignore();
+  }
+
   /// Whether fingers drive a PC as a touchpad, or click where they touch. Null
   /// until it's chosen.
   bool? get trackpad => _all['trackpad'] as bool?;

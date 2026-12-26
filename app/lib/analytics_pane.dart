@@ -65,8 +65,8 @@ class _AnalyticsPaneState extends State<AnalyticsPane> {
       format: format,
       top: top,
     );
-    Line line(String label, Measure measure, [Color color = Hawk.accent]) =>
-        (label: label, values: series.of(measure), color: color);
+    Line line(String label, Measure measure, [Color? color]) =>
+        (label: label, values: series.of(measure), color: color ?? Hawk.accent);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -218,7 +218,7 @@ class _AnalyticsPaneState extends State<AnalyticsPane> {
                   child: FractionallySizedBox(
                     heightFactor: load.clamp(2, 100) / 100,
                     widthFactor: 1,
-                    child: const ColoredBox(color: Hawk.accent),
+                    child: ColoredBox(color: Hawk.accent),
                   ),
                 ),
               ),
@@ -395,10 +395,12 @@ class _Usage extends StatelessWidget {
 
 /// A thin bar, filled up to [part].
 class Meter extends StatelessWidget {
-  const Meter(this.part, {super.key, this.tone = Hawk.accent, this.height = 4});
+  const Meter(this.part, {super.key, this.tone, this.height = 4});
 
   final double part;
-  final Color tone;
+
+  /// The accent, unless it says so.
+  final Color? tone;
   final double height;
 
   @override
@@ -409,7 +411,7 @@ class Meter extends StatelessWidget {
       child: FractionallySizedBox(
         alignment: Alignment.centerLeft,
         widthFactor: part.clamp(0, 1),
-        child: ColoredBox(color: tone),
+        child: ColoredBox(color: tone ?? Hawk.accent),
       ),
     ),
   );

@@ -9,9 +9,12 @@ import 'package:hawk/kept.dart';
 import 'package:hawk/machines_page.dart';
 import 'package:hawk/local_files.dart';
 import 'package:hawk/main.dart';
+import 'package:hawk/relay.dart';
 import 'package:hawk/shells.dart';
 import 'package:hawk/src/rust/api.dart';
+import 'package:hawk/theme.dart';
 import 'package:hawk/touch_view.dart';
+import 'package:hawk/two_factor.dart';
 import 'package:hawk/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -39,7 +42,10 @@ void main() {
     await Future.wait([sans.load(), mono.load(), icons.load()]);
   });
 
-  setUp(() => kept = Kept(FakeVault()));
+  setUp(() {
+    kept = Kept(FakeVault());
+    Hawk.look.value = Hawk.accents.first.$1;
+  });
 
   void sized(WidgetTester tester, Size size) {
     tester.view.devicePixelRatio = 2;
@@ -142,6 +148,8 @@ void main() {
     final client = await open(tester, phone, few);
     client.events.add(const AppEvent.ownerSeen(email: 'friend@example.com', key: 'a2V5'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('SETTINGS'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('LOG OUT'));
     await tester.pumpAndSettle();
     expect(client.calls, ['log out']);
@@ -186,8 +194,8 @@ void main() {
   testWidgets('the keyboard goes from the chosen machine to its Connect', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMessageHandler('hawk/video', (_) async => null);
     await open(tester, desktop, [machine('Living room PC')]);
-    // Log out, the overview, the machine.
-    for (var i = 0; i < 3; i++) {
+    // The two pages, log out, adding a machine or the overview, the machine.
+    for (var i = 0; i < 5; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -700,6 +708,252 @@ void main() {
     expect(client.sent.last.$1, wanted.$1);
     expect(client.sent.last.$2, wanted.$2);
   }
+
+  Json user({bool verified = true, bool setup = false}) => {
+    'id': 1,
+    'email': 'you@example.com',
+    'isAdmin': false,
+    'mfa': !setup,
+    'emailVerified': verified,
+    'mfaSetupRequired': setup,
+    'passkeyRpId': 'relay.example.com',
+  };
+  const seconds = 1766600000;
+  Json factor(int id, String label, {String kind = 'totp'}) => {
+    'id': id,
+    'kind': kind,
+    'label': label,
+    'createdAt': seconds,
+    'lastUsedAt': id == 1 ? seconds + 5000 : null,
+  };
+  const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0';
+  Json session(int id, String? agent, {bool current = false}) => {
+    'id': id,
+    'userAgent': agent,
+    'ip': '203.0.113.$id',
+    'createdAt': seconds,
+    'expiresAt': seconds + 2592000,
+    'current': current,
+  };
+  const mfa = '/api/account/mfa', alerts = '/api/account/sign-in-alerts', networks = '/api/account/networks';
+
+  void settle(FakeClient client) => client.answers.addAll({
+    'GET /api/session': user(),
+    'GET $mfa': {
+      'factors': [factor(1, 'My phone'), factor(2, 'Security key', kind: 'passkey')],
+      'recoveryCodesLeft': 3,
+      'required': false,
+    },
+    'GET /api/sessions': [session(1, 'Hawk/0.1.0 (Linux)', current: true), session(2, windows), session(3, null)],
+    'GET /api/account/devices': [
+      {...session(4, windows), 'lastUsedAt': seconds},
+    ],
+    'GET $alerts': {'enabled': true, 'alerts': <Json>[]},
+    'GET $networks': {
+      'allow': ['203.0.113.0/24'],
+      'deny': <String>[],
+      'address': '198.51.100.7',
+    },
+    'GET /api/audit': {
+      'events': [
+        {'id': 1, 'at': seconds, 'kind': 'password_changed', 'userEmail': 'you@example.com', 'ip': '203.0.113.1'},
+      ],
+      'next': null,
+    },
+  });
+
+  for (final (size, name, platform) in [
+    (desktop, 'desktop', TargetPlatform.linux),
+    (phone, 'phone', TargetPlatform.android),
+  ]) {
+    testWidgets('the settings: sessions, second factors, networks and the password', (tester) async {
+      final client = await open(tester, size, few);
+      settle(client);
+      await press(tester, 'SETTINGS');
+      expect(find.text('CAFE BABE of mine'), findsOneWidget);
+      expect(find.text('Hawk app on Linux'), findsOneWidget);
+      expect(find.text('Firefox on Windows'), findsNWidgets(2));
+      expect(find.text('Password changed'), findsOneWidget);
+      expect(find.textContaining('Make new ones before'), findsOneWidget);
+      await picture(tester, 'account-$name');
+
+      await press(tester, 'REMOVE');
+      expect(client.sent, isEmpty);
+      await press(tester, 'REMOVE IT');
+      expectSent(client, ('DELETE $mfa/1', null));
+      client.answers['POST $mfa/recovery-codes'] = {
+        'recoveryCodes': ['AAAA-1111', 'BBBB-2222'],
+      };
+      await press(tester, 'NEW RECOVERY CODES');
+      await press(tester, 'REPLACE EVERY CODE');
+      expect(find.text('AAAA-1111\nBBBB-2222'), findsOneWidget);
+      final files = localFiles = FakeLocalFiles();
+      addTearDown(() => localFiles = SystemFiles());
+      await press(tester, 'SAVE TO A FILE');
+      expect(files.saved, ['hawk-recovery-codes-relay.example.com.txt']);
+      expect(client.written.values.single, contains('AAAA-1111\nBBBB-2222\n'));
+      await press(tester, 'I\'VE SAVED THEM');
+      expect(find.textContaining('AAAA-1111'), findsNothing);
+
+      await press(tester, 'REVOKE');
+      expectSent(client, ('DELETE /api/sessions/2', null));
+      await press(tester, 'SIGN OUT EVERYWHERE ELSE');
+      await press(tester, 'SIGN OUT 2 SESSIONS');
+      expectSent(client, ('POST /api/sessions/revoke-others', null));
+      await press(tester, 'FORGET');
+      expectSent(client, ('DELETE /api/account/devices/4', null));
+      await press(tester, 'Tell me about sign-ins from somewhere new');
+      expectSent(client, ('PUT $alerts', {'enabled': false}));
+      await picture(tester, 'account-sessions-$name');
+
+      await press(tester, 'ADD TO ALLOWED');
+      client.answers['PUT $networks'] = {
+        'allow': ['203.0.113.0/24', '198.51.100.7'],
+        'deny': <String>[],
+        'address': '198.51.100.7',
+      };
+      await press(tester, 'SAVE NETWORKS');
+      expectSent(client, (
+        'PUT $networks',
+        {
+          'allow': ['203.0.113.0/24', '198.51.100.7'],
+          'deny': <String>[],
+        },
+      ));
+      expect(find.text('Saved.'), findsOneWidget);
+
+      Future<void> change(String current, String next, String again) async {
+        final fields = find.descendant(of: find.byType(AutofillGroup).last, matching: find.byType(TextField));
+        for (final (index, text) in [current, next, again].indexed) {
+          await tester.ensureVisible(fields.at(index));
+          await tester.enterText(fields.at(index), text);
+        }
+        await press(tester, 'CHANGE PASSWORD');
+      }
+
+      await change('the password', 'too short', 'too short');
+      expect(find.textContaining('at least 10 characters.'), findsOneWidget);
+      await change('the password', 'long enough now', 'long enough not');
+      expect(find.textContaining('don\'t match'), findsOneWidget);
+      await change('a wrong one', 'long enough now', 'long enough now');
+      expect(find.text('the current password is wrong'), findsOneWidget);
+      expect(client.calls, isEmpty);
+      await change('the password', 'long enough now', 'long enough now');
+      expect(client.calls, ['password of you@example.com is now long enough now']);
+      expect(find.textContaining('Password changed. Your'), findsOneWidget);
+      await picture(tester, 'account-password-$name');
+      await tester.pump(const Duration(seconds: 5));
+    }, variant: TargetPlatformVariant.only(platform));
+  }
+
+  testWidgets('the accent is kept, and what\'s on it stays readable', (tester) async {
+    await open(tester, desktop, few);
+    await press(tester, 'SETTINGS');
+    await press(tester, 'Violet');
+    expect(Hawk.accent, const Color(0xFFA78BFA));
+    expect(Hawk.onAccent, Hawk.base);
+    await picture(tester, 'accent');
+    await tester.enterText(find.byType(TextField).first, '#20205');
+    expect(kept.accent, const Color(0xFFA78BFA));
+    await tester.enterText(find.byType(TextField).first, '#202050');
+    await tester.pumpAndSettle();
+    expect(kept.accent, const Color(0xFF202050));
+    expect(Hawk.onAccent, const Color(0xFFFFFFFF));
+    await press(tester, 'RESET TO CYAN');
+    expect(Hawk.accent, Hawk.accents.first.$1);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a first authenticator app: a key, a code, the password, then recovery codes', (tester) async {
+    final client = await open(tester, phone, few);
+    settle(client);
+    client.answers['GET $mfa'] = {'factors': <Json>[], 'recoveryCodesLeft': 0, 'required': false};
+    const uri = 'otpauth://totp/Hawk:you%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Hawk';
+    client.answers['POST $mfa/totp/setup'] = {'secret': 'JBSWY3DPEHPK3PXP', 'uri': uri};
+    await press(tester, 'SETTINGS');
+    expect(find.textContaining('Anyone with your password'), findsOneWidget);
+    await press(tester, 'SET UP AN AUTHENTICATOR APP');
+    expect(find.text('JBSW Y3DP EHPK 3PXP'), findsOneWidget);
+    final fields = find.descendant(of: find.byType(TwoFactor), matching: find.byType(TextField));
+    await tester.ensureVisible(fields.at(1));
+    // The key is selectable text, not a field.
+    await tester.enterText(find.widgetWithText(TextField, 'Authenticator app'), 'My phone');
+    await tester.enterText(fields.at(fields.evaluate().length - 2), ' 123456 ');
+    await tester.enterText(fields.last, 'the password');
+    await tester.pumpAndSettle();
+    await picture(tester, 'authenticator-phone');
+    client.answers['POST $mfa/totp'] = {
+      'recoveryCodes': ['AAAA-1111', 'BBBB-2222'],
+    };
+    await press(tester, 'TURN ON');
+    expectSent(client, (
+      'POST $mfa/totp',
+      {'secret': 'JBSWY3DPEHPK3PXP', 'code': '123456', 'label': 'My phone', 'password': 'key from the password'},
+    ));
+    // In sight, wherever the page was.
+    expect(find.textContaining('AAAA-1111').hitTestable(), findsOneWidget);
+    expect(find.text('I\'VE SAVED THEM').hitTestable(), findsOneWidget);
+    await picture(tester, 'recovery-phone');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a relay that requires a second factor lets nothing else through', (tester) async {
+    sized(tester, phone);
+    final client = FakeClient();
+    client.answers['GET /api/session'] = user(setup: true);
+    client.answers['POST $mfa/totp/setup'] = {'secret': 'JBSWY3DPEHPK3PXP', 'uri': 'otpauth://totp/Hawk'};
+    client.answers['POST $mfa/totp'] = {
+      'recoveryCodes': ['AAAA-1111'],
+    };
+    await tester.pumpWidget(
+      HawkApp(
+        home: MachinesPage(client: client, account: 'you@example.com'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Set up two-factor authentication'), findsOneWidget);
+    expect(find.text('SETTINGS'), findsNothing);
+    expect(find.text('LOG OUT'), findsOneWidget);
+    await press(tester, 'TURN ON');
+    client.answers['GET /api/session'] = user();
+    await press(tester, 'I\'VE SAVED THEM');
+    expect(find.text('Set up two-factor authentication'), findsNothing);
+    expect(find.text('SETTINGS'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a sign-in from somewhere new is asked about', (tester) async {
+    sized(tester, phone);
+    final client = FakeClient();
+    settle(client);
+    client.answers['GET /api/session'] = user(verified: false);
+    client.answers['GET $alerts'] = {
+      'enabled': true,
+      'alerts': [
+        {'id': 7, 'at': seconds, 'ip': '203.0.113.9', 'userAgent': windows, 'newAddress': true, 'newBrowser': true},
+      ],
+    };
+    await tester.pumpWidget(
+      HawkApp(
+        home: MachinesPage(client: client, account: 'you@example.com'),
+      ),
+    );
+    client.show(few);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('a new address and browser: Firefox on Windows at 203.0.113.9'), findsOneWidget);
+    await picture(tester, 'banners-phone');
+    await press(tester, 'SEND THE LINK AGAIN');
+    expectSent(client, ('POST /api/account/verify-email/resend', null));
+
+    client.answers['GET $alerts'] = {'enabled': true, 'alerts': <Json>[]};
+    await press(tester, 'NOT ME: SIGN OUT EVERYWHERE ELSE');
+    expectSent(client, ('POST $alerts/7', {'mine': false}));
+    expect(find.textContaining('knows your password'), findsOneWidget);
+    await press(tester, 'OPEN SETTINGS');
+    expect(find.text('Identity key'), findsOneWidget);
+    expect(find.textContaining('knows your password'), findsNothing);
+    // Back goes to the machines.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Living room PC'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   const enrolled = {'expiresAt': 1766605000, 'relayPin': 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdE='};
   const enroll = 'POST /api/machines/enroll';

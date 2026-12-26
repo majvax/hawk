@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'account.dart';
 import 'activity.dart';
 import 'add_machine.dart';
+import 'banners.dart';
 import 'controls.dart';
 import 'enrollment.dart';
 import 'format.dart';
@@ -12,10 +14,12 @@ import 'kept.dart';
 import 'machine_settings.dart';
 import 'main.dart';
 import 'relay.dart';
+import 'settings_page.dart';
 import 'sharing.dart';
 import 'sign_in_page.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
+import 'two_factor.dart';
 import 'view_page.dart';
 import 'widgets.dart';
 
@@ -33,7 +37,16 @@ enum _Tab {
   final LiveTab? live;
 }
 
-/// The account's machines. Keeps the connection for the view page too.
+enum _Page {
+  machines('Machines'),
+  settings('Settings');
+
+  const _Page(this.label);
+
+  final String label;
+}
+
+/// The account's machines, and its settings. Keeps the connection for the view page too.
 class MachinesPage extends StatefulWidget {
   const MachinesPage({super.key, required this.client, required this.account});
 
@@ -51,6 +64,8 @@ class _MachinesPageState extends State<MachinesPage> {
   final _connected = ValueNotifier(false);
   StreamSubscription<AppEvent>? _connection;
   late final AppLifecycleListener _lifecycle;
+  Account? _account;
+  _Page _page = _Page.machines;
   List<Machine> _machines = const [];
   String? _selected;
   _Tab _tab = _Tab.activity;
@@ -67,6 +82,7 @@ class _MachinesPageState extends State<MachinesPage> {
   void initState() {
     super.initState();
     _connect();
+    unawaited(_meet());
     _lifecycle = AppLifecycleListener(onResume: widget.client.retryNow);
   }
 
@@ -77,6 +93,21 @@ class _MachinesPageState extends State<MachinesPage> {
     unawaited(_events.close());
     _connected.dispose();
     super.dispose();
+  }
+
+  Future<void> _meet() async {
+    try {
+      final account = await widget.client.get('/api/session') as Json?;
+      if (mounted && account != null) setState(() => _account = Account(account));
+    } catch (error) {
+      // The page goes without it. If the session is over, the connection says so.
+      debugPrint('Not told who this is: ${describe(error)}');
+    }
+  }
+
+  Future<void> _nowHasTwoFactor() async {
+    await _meet();
+    widget.client.retryNow();
   }
 
   void _connect() {
@@ -214,7 +245,16 @@ class _MachinesPageState extends State<MachinesPage> {
     final wide = MediaQuery.sizeOf(context).width >= Hawk.wide;
     final selected = _machine(_selected);
     // On a phone the machine takes the list's place, and Back brings it back.
+    final setup = _account?.mfaSetupRequired ?? false;
     final Widget body = switch (selected) {
+      _ when setup => RequiredTwoFactor(client: widget.client, email: widget.account, onDone: _nowHasTwoFactor),
+      _ when _page == _Page.settings => SettingsPage(
+        client: widget.client,
+        email: widget.account,
+        account: _account,
+        onAccountChanged: _meet,
+        onSignOut: wide ? null : _signOut,
+      ),
       _ when wide => Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -228,10 +268,18 @@ class _MachinesPageState extends State<MachinesPage> {
       _ => _pane(selected, wide: false),
     };
     return PopScope(
-      canPop: wide || (selected == null && _code == null),
+      canPop: _page == _Page.machines && (wide || (selected == null && _code == null)),
       onPopInvokedWithResult: (popped, _) {
         if (popped) return;
-        setState(() => selected == null ? _code = null : _selected = null);
+        setState(() {
+          if (_page != _Page.machines) {
+            _page = _Page.machines;
+          } else if (selected != null) {
+            _selected = null;
+          } else {
+            _code = null;
+          }
+        });
       },
       child: Scaffold(
         backgroundColor: Hawk.rail,
@@ -240,7 +288,8 @@ class _MachinesPageState extends State<MachinesPage> {
             valueListenable: _connected,
             builder: (context, connected, _) => Column(
               children: [
-                _topBar(wide: wide),
+                _topBar(wide: wide, nav: !setup),
+                if (!setup) Banners(client: widget.client, account: _account, onSettings: () => _go(_Page.settings)),
                 Expanded(
                   child: ColoredBox(color: Hawk.base, child: body),
                 ),
@@ -272,10 +321,24 @@ class _MachinesPageState extends State<MachinesPage> {
   Widget _addButton({Look look = Look.plain, bool small = false}) =>
       HawkButton('Add machine', look: look, small: small, onPressed: _adding ? null : _add);
 
-  Widget _topBar({required bool wide}) => Bar(
+  void _go(_Page page) => setState(() => _page = page);
+
+  Widget _topBar({required bool wide, required bool nav}) => Bar(
     height: Hawk.isTouch(context) ? 52 : 40,
     children: [
       const BarCell(padding: 14, child: Row(spacing: 9, children: [Logo(size: 20), Wordmark(size: 12)])),
+      if (nav)
+        for (final page in _Page.values)
+          Semantics(
+            selected: page == _page,
+            button: true,
+            child: BarCell(
+              padding: 14,
+              color: page == _page ? Hawk.raise : null,
+              onTap: () => _go(page),
+              child: Label(page.label, style: Hawk.label.copyWith(color: page == _page ? Hawk.fg : Hawk.fg2)),
+            ),
+          ),
       const Spacer(),
       if (wide)
         BarCell(
@@ -283,12 +346,14 @@ class _MachinesPageState extends State<MachinesPage> {
           padding: 14,
           child: Text(widget.account, style: Hawk.mono.copyWith(fontSize: 12, color: Hawk.fg2)),
         ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6),
-        child: Center(
-          child: HawkButton('Log out', look: Look.ghost, small: true, onPressed: _signOut),
+      // On a phone it's in the settings, unless there's no way there.
+      if (wide || !nav)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Center(
+            child: HawkButton('Log out', look: Look.ghost, small: true, onPressed: _signOut),
+          ),
         ),
-      ),
     ],
   );
 
