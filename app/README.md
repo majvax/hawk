@@ -236,6 +236,13 @@ back.
 
 The files go from the disk to the socket in Rust (`rust/src/files.rs`).
 
+## Making an account
+
+*I have an invite* on the first page takes the link the relay's admin sent, or the one a new relay prints in its log for
+its first account. The link has the relay's address in it.
+
+<img src="sign-up.png" width="300" alt="Creating an account: email, password and password again">
+
 ## Staying signed in
 
 A session lasts 30 days, as in the dashboard. The app keeps it, with the
@@ -324,5 +331,4 @@ the last line there. That's still to measure.
 
 ## Not there yet
 
-Still only in the web dashboard: pictures on the clipboard, alerts as notifications, making an account from an invite,
-and passkeys. In full screen, the system's own shortcuts, such as Alt+Tab, stay with this computer.
+Still only in the web dashboard: pictures on the clipboard, alerts as notifications, and passkeys. In full screen, the system's own shortcuts, such as Alt+Tab, stay with this computer.

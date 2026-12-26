@@ -54,6 +54,10 @@ pub enum ApiError {
     LockedKey,
     #[error("the current password is wrong")]
     WrongPassword,
+    #[error("that isn't an invite link, like https://relay.example.com/invite/…")]
+    NotAnInvite,
+    #[error("this invite link has expired or was already used: ask whoever sent it for a new one")]
+    DeadInvite,
 }
 
 impl From<reqwest::Error> for ApiError {
@@ -133,6 +137,22 @@ impl std::fmt::Display for RelayAddress {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(self.origin())
     }
+}
+
+/// What an invite link ends with. The rest of it is the relay's address, which
+/// [`RelayAddress::parse`] reads from the same link.
+pub fn invite_token(link: &str) -> Result<&str, ApiError> {
+    let (_, rest) = link.trim().split_once("/invite/").ok_or(ApiError::NotAnInvite)?;
+    let token = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let valid = !token.is_empty() && token.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'));
+    valid.then_some(token).ok_or(ApiError::NotAnInvite)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Invite {
+    /// It's for the account that manages the relay.
+    pub grants_admin: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -395,8 +415,17 @@ impl Api {
         Identity::unwrap(stretched, &wrapped, &public).map_err(|_| ApiError::LockedKey)
     }
 
+    /// Whether an invite can still be used, before anything is typed.
+    /// `invite` is the link's last part ([`invite_token`]).
+    pub async fn invite(&self, invite: &str) -> Result<Invite, ApiError> {
+        self.get(&format!("/api/invites/{invite}")).await.map_err(|error| match error {
+            ApiError::Refused { status: 404, .. } => ApiError::DeadInvite,
+            error => error,
+        })
+    }
+
     /// Creates the account an invite link is for. `invite` is the link's
-    /// last part.
+    /// last part ([`invite_token`]).
     pub async fn sign_up(&self, invite: &str, email: &str, password: &str) -> Result<SignedIn, ApiError> {
         let stretched = stretch_apart(password, email, DEFAULT_ITERATIONS).await?;
         let identity = Identity::generate();
@@ -462,5 +491,16 @@ mod tests {
         }
         assert_eq!(RelayAddress::parse("https://a:1").unwrap().socket(), "wss://a:1/v1/dashboard");
         assert!(!RelayAddress::parse("http://a").unwrap().is_encrypted());
+    }
+
+    #[test]
+    fn reads_an_invite_link() {
+        let link = " https://relay.example.com:8443/invite/aB3_-x \n";
+        assert_eq!(invite_token(link).unwrap(), "aB3_-x");
+        assert_eq!(RelayAddress::parse(link).unwrap().to_string(), "https://relay.example.com:8443");
+        assert_eq!(invite_token("relay.example.com/invite/abc/?from=mail#top").unwrap(), "abc");
+        for bad in ["", "https://relay.example.com", "https://relay.example.com/invite/", "a/invite/b c", "a/invite/%2e"] {
+            assert!(matches!(invite_token(bad), Err(ApiError::NotAnInvite)), "{bad}");
+        }
     }
 }

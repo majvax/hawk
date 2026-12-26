@@ -8,6 +8,7 @@ import 'package:hawk/alerts.dart';
 import 'package:hawk/chart.dart';
 import 'package:hawk/kept.dart';
 import 'package:hawk/machines_page.dart';
+import 'package:hawk/sign_in_page.dart';
 import 'package:hawk/local_files.dart';
 import 'package:hawk/main.dart';
 import 'package:hawk/relay.dart';
@@ -90,6 +91,67 @@ void main() {
       expect(find.text('LOG IN'), findsOneWidget);
       await picture(tester, 'sign-in-$name-${debugDefaultTargetPlatformOverride!.name}');
     }
+  }, variant: both);
+
+  testWidgets('an invite makes an account', (tester) async {
+    sized(tester, debugDefaultTargetPlatformOverride == TargetPlatform.android ? phone : desktop);
+    kept = Kept(FakeVault());
+    final client = FakeClient(encrypted: false);
+    final relays = <(String, String?)>[];
+    await tester.pumpWidget(
+      HawkApp(
+        home: SignInPage(
+          create: ({required relay, pin}) {
+            relays.add((relay, pin));
+            return client;
+          },
+        ),
+      ),
+    );
+    Future<void> fill(int field, String text) => tester.enterText(find.byType(EditableText).at(field), text);
+
+    await press(tester, 'I HAVE AN INVITE');
+    await fill(0, 'http://relay.example.com/invite/used');
+    await press(tester, 'CONTINUE');
+    // The relay's warning comes first here too.
+    await press(tester, 'CANCEL');
+    expect(find.text('Use an invite'), findsOneWidget);
+    await press(tester, 'CONTINUE');
+    await press(tester, 'GO ON');
+    expect(find.textContaining('already used'), findsOneWidget);
+
+    client.invitesAdmin = true;
+    await fill(0, 'http://relay.example.com/invite/good');
+    await fill(1, 'the pin');
+    await press(tester, 'CONTINUE');
+    await press(tester, 'GO ON');
+    expect(relays.last, ('http://relay.example.com/invite/good', 'the pin'));
+    expect(find.text('Create the admin account'), findsOneWidget);
+    expect(find.textContaining('Nobody can recover'), findsOneWidget);
+    await press(tester, 'BACK');
+    client.invitesAdmin = false;
+    await press(tester, 'CONTINUE');
+    await press(tester, 'GO ON');
+    expect(find.text('Create your account'), findsOneWidget);
+    expect(find.textContaining('already used'), findsNothing);
+    await picture(tester, 'sign-up-${debugDefaultTargetPlatformOverride!.name}');
+
+    await fill(0, 'new@example.com');
+    await fill(1, 'too short');
+    await fill(2, 'too short');
+    await press(tester, 'CREATE ACCOUNT');
+    expect(find.textContaining('at least 10 characters'), findsOneWidget);
+    await fill(1, 'long enough now');
+    await press(tester, 'CREATE ACCOUNT');
+    expect(find.textContaining('aren\'t the same'), findsOneWidget);
+    expect(client.calls, isEmpty);
+    await fill(2, 'long enough now');
+    await press(tester, 'CREATE ACCOUNT');
+    expect(client.calls.first, 'new@example.com signed up with long enough now');
+    client.show(const []);
+    await tester.pumpAndSettle();
+    expect(find.byType(MachinesPage), findsOneWidget);
+    expect(kept.email, 'new@example.com');
   }, variant: both);
 
   testWidgets('the app starts signed in, until the session is over', (tester) async {

@@ -454,7 +454,6 @@ class _PasswordSection extends StatefulWidget {
 
 class _PasswordSectionState extends State<_PasswordSection> with Asking {
   /// As auth::MIN_PASSWORD_LEN: the relay can't tell, it never sees it.
-  static const _shortest = 10;
 
   final _current = TextEditingController();
   final _next = TextEditingController();
@@ -475,7 +474,8 @@ class _PasswordSectionState extends State<_PasswordSection> with Asking {
   Future<void> _change() async {
     if (busy) return;
     final wrong = switch ((_next.text, _again.text)) {
-      (final next, _) when next.runes.length < _shortest => 'The new password needs at least $_shortest characters.',
+      (final next, _) when next.runes.length < shortestPassword =>
+        'The new password needs at least $shortestPassword characters.',
       (final next, final again) when next != again => 'The new passwords don\'t match.',
       _ => null,
     };
@@ -509,7 +509,7 @@ class _PasswordSectionState extends State<_PasswordSection> with Asking {
           spacing: 12,
           children: [
             _field('Current password', _current, AutofillHints.password),
-            _field('New password, at least $_shortest characters', _next, AutofillHints.newPassword),
+            _field('New password, at least $shortestPassword characters', _next, AutofillHints.newPassword),
             _field('New password again', _again, AutofillHints.newPassword, last: true),
           ],
         ),

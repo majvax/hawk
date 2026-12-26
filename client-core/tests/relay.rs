@@ -426,6 +426,9 @@ async fn the_relay_takes_what_an_owner_signs() {
     // Someone else, invited by the relay's admin.
     let invite: Value = api.post("/api/admin/invites", &json!({})).await.unwrap();
     let theirs = relay.api(Some(relay.pin));
+    assert!(!theirs.invite(invite["token"].as_str().unwrap()).await.unwrap().grants_admin);
+    // The admin's own is used up.
+    assert!(matches!(theirs.invite(&relay.invite).await, Err(ApiError::DeadInvite)));
     let friend = theirs.sign_up(invite["token"].as_str().unwrap(), "friend@example.com", PASSWORD).await.unwrap();
     let person: Value = api.post("/api/users/lookup", &json!({ "email": "friend@example.com" })).await.unwrap();
     let key = person["publicKey"].as_str().unwrap();

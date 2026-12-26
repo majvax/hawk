@@ -72,6 +72,19 @@ class FakeClient implements Client {
   @override
   String relay() => 'https://relay.example.com';
 
+  /// Whether invites are for the relay's first account.
+  bool invitesAdmin = false;
+
+  @override
+  Future<bool> checkInvite({required String link}) async {
+    if (!link.endsWith('/invite/good')) throw 'this invite link has expired or was already used';
+    return invitesAdmin;
+  }
+
+  @override
+  Future<void> signUp({required String link, required String email, required String password}) async =>
+      calls.add('$email signed up with $password');
+
   @override
   String? session() => 'the session';
 
