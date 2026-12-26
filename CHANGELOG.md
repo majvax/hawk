@@ -8,8 +8,9 @@ Each release's section becomes its release notes (see
 - **All your machines on one page.** The overview now shows every machine's CPU,
   memory and network on one time line, from the last five minutes to ninety
   days, with totals and every disk, the fullest first. Point at a moment to
-  compare them. End to end encrypted, without starting any screen capture.
-  Update the relay; the machines need no update. See
+  compare them. End to end encrypted, without starting any screen capture. In
+  the native app too, where it's the first page on a phone. Update the relay;
+  the machines need no update. See
   [Analytics](/docs/analytics#all-your-machines-at-once).
 - **Files go where you drop them.** Drop files on a PC's screen and they land
   on its desktop, in the open folder or in the program you let go over, instead
