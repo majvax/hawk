@@ -1,6 +1,7 @@
 //! What the agent keeps between runs, in a folder only its user can read:
 //! which machine it is and its key (`machine.json`), and what the owner's
-//! signatures have said so far (`access.json`).
+//! signatures have said so far (`access.json`), and how busy the computer has
+//! been (`metrics.bin`).
 
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Write};
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 const MACHINE: &str = "machine.json";
 const ACCESS: &str = "access.json";
 const LOCK: &str = "lock";
+const METRICS: &str = "metrics.bin";
 
 /// An enrolled machine.
 pub struct Machine {
@@ -105,9 +107,11 @@ impl Folder {
 
     /// Becomes `machine`, and forgets what the last one's owner said.
     pub fn enroll(&self, machine: &Machine) -> Result<(), String> {
-        match fs::remove_file(self.path.join(ACCESS)) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(format!("{ACCESS}: {error}")),
-            _ => {}
+        for old in [ACCESS, METRICS] {
+            match fs::remove_file(self.path.join(old)) {
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(format!("{old}: {error}")),
+                _ => {}
+            }
         }
         self.write(
             MACHINE,
@@ -120,6 +124,11 @@ impl Folder {
                 owner_key: machine.owner_key.clone(),
             },
         )
+    }
+
+    /// Where the computer's numbers go.
+    pub fn metrics(&self) -> PathBuf {
+        self.path.join(METRICS)
     }
 
     /// Nothing yet is fine. Something unreadable isn't: it could be hiding

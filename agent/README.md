@@ -1,7 +1,7 @@
 # Agent
 
-`hawk-agent` makes a Linux computer a Hawk machine: its terminal, and its
-screen on desktops that allow it. It runs as an ordinary user, and every shell
+`hawk-agent` makes a Linux computer a Hawk machine: its terminal, how
+busy it is, and its screen on desktops that allow it. It runs as an ordinary user, and every shell
 is that user's. How to install it is in `/docs/machine` in the dashboard
 ([dashboard/docs/03-machine.md](../dashboard/docs/03-machine.md)).
 
@@ -21,10 +21,11 @@ sends. `src/access.rs`, `src/hub.rs` and `src/shells.rs` mirror
 | `src/screen/capture.rs` | Taking pictures while someone watches. |
 | `src/screen/ffmpeg.rs`, `flv.rs` | Encoding them. |
 | `src/screen/input.rs`, `inject.rs`, `keymap.rs` | The mouse and keyboard. |
+| `src/metrics/` | How busy the computer is, and has been: `read.rs` from `/proc` and `/sys`, `mod.rs` the history. |
 | `src/relay.rs` | Enrolling, and the connection. |
 
-It lists what it has as its features: `shell`, and `screen` when there's a
-desktop to show. The relay offers viewers nothing else, whatever protocol it
+It lists what it has as its features: `shell`, `metrics` unless they're
+switched off, and `screen` when there's a desktop to show. The relay offers viewers nothing else, whatever protocol it
 speaks: 2 with shells alone, which had them and nothing after, and 12 with a
 screen.
 

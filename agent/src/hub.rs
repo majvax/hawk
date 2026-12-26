@@ -16,11 +16,53 @@ use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
 use crate::access::{Access, Admission};
+use crate::metrics::Target;
 
-const SHELL: &[u8] = b"hawk-shell-v1";
 pub const INPUT: &[u8] = b"hawk-input-v1";
 pub const QUALITY: &[u8] = b"hawk-quality-v1";
 pub const DISPLAY: &[u8] = b"hawk-display-v1";
+const END_PROCESS: &[u8] = b"hawk-end-process-v1";
+
+/// What carries messages both ways, each sealed under its own name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Shell,
+    Metrics,
+}
+
+impl Channel {
+    fn kind(self) -> &'static [u8] {
+        match self {
+            Self::Shell => b"hawk-shell-v1",
+            Self::Metrics => b"hawk-metrics-v1",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Shell => "shell",
+            Self::Metrics => "metrics",
+        }
+    }
+}
+
+/// Seals one kind of thing for a viewer, numbered.
+struct Replies {
+    key: AesKey,
+    last: u64,
+}
+
+impl Replies {
+    fn new(key: AesKey) -> Self {
+        Self { key, last: 0 }
+    }
+
+    fn seal(&mut self, plain: &[u8], kind: &[u8]) -> String {
+        self.last += 1;
+        let sealed = self.key.encrypt(counter_nonce(self.last), plain, kind);
+        to_base64(&[self.last.to_be_bytes().as_slice(), &sealed].concat())
+    }
+}
 
 /// What the pictures are sealed under, for everyone watching.
 struct StreamKey {
@@ -38,7 +80,7 @@ impl StreamKey {
     }
 }
 
-/// A shell message, either way.
+/// A message on a channel, either way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Message {
     pub op: u8,
@@ -54,9 +96,10 @@ struct Viewer {
     last_request: u64,
     /// Wraps the stream's key.
     wrap: AesKey,
-    /// Seals the shells' side.
-    replies: AesKey,
-    last_reply: u64,
+    /// Seals what isn't on a channel.
+    replies: Replies,
+    shell: Replies,
+    metrics: Replies,
 }
 
 impl Viewer {
@@ -80,11 +123,13 @@ pub struct Hub {
     viewers: HashMap<u64, Viewer>,
     /// None when there's no screen to watch.
     stream: Option<StreamKey>,
+    /// Whether this computer tells its numbers at all.
+    metrics: bool,
 }
 
 impl Hub {
-    pub fn new(screen: bool) -> Self {
-        Self { viewers: HashMap::new(), stream: screen.then(|| StreamKey::new(1)) }
+    pub fn new(screen: bool, metrics: bool) -> Self {
+        Self { viewers: HashMap::new(), stream: screen.then(|| StreamKey::new(1)), metrics }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -167,7 +212,7 @@ impl Hub {
             EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).map_err(|_| "key exchange failed")?;
         let public = exchange.compute_public_key().map_err(|_| "key exchange failed")?;
         let hash = sha256(request.statement.as_bytes());
-        // Nine keys of 32 bytes, of which this needs three.
+        // Nine keys of 32 bytes, of which this needs five.
         let keys = agree_ephemeral(exchange, &UnparsedPublicKey::new(&ECDH_P256, ephemeral), |shared| {
             hkdf::<288>(shared, &hash, "hawk-session-v1")
         })
@@ -183,13 +228,21 @@ impl Hub {
             ],
         ));
         tracing::info!("viewer {viewer} ({}) let in as {}", fingerprint(&viewer_key), admission.role);
-        let session =
-            Viewer { admission, requests: nth(0), last_request: 0, wrap: nth(1), replies: nth(4), last_reply: 0 };
+        let session = Viewer {
+            admission,
+            requests: nth(0),
+            last_request: 0,
+            wrap: nth(1),
+            replies: Replies::new(nth(2)),
+            shell: Replies::new(nth(4)),
+            metrics: Replies::new(nth(5)),
+        };
+        let analytics = self.metrics && session.admission.analytics;
         let wrapped = self.stream.as_ref().filter(|_| session.may_watch()).map(|stream| session.wrap(stream));
         self.viewers.insert(viewer, session);
         let accept = json!({
             "type": "viewer_accept", "viewer": viewer, "statement": answer.statement, "signature": answer.signature,
-            "wrapped_key": wrapped.unwrap_or_default(), "clipboard": "off", "files": false, "analytics": false, "shell": true,
+            "wrapped_key": wrapped.unwrap_or_default(), "clipboard": "off", "files": false, "analytics": analytics, "shell": true,
         });
         Ok((accept, news))
     }
@@ -236,9 +289,12 @@ impl Hub {
         Some(plain)
     }
 
-    /// A viewer's shell message.
-    pub fn open(&mut self, viewer: u64, sealed: &str) -> Option<Message> {
-        let plain = self.open_as(viewer, sealed, SHELL)?;
+    /// A viewer's message on a channel they may use.
+    pub fn open(&mut self, viewer: u64, channel: Channel, sealed: &str) -> Option<Message> {
+        if channel == Channel::Metrics && !(self.metrics && self.viewers.get(&viewer)?.admission.analytics) {
+            return None;
+        }
+        let plain = self.open_as(viewer, sealed, channel.kind())?;
         let (&[op, high, low], rest) = plain.split_first_chunk::<3>()?;
         let (header, data) = rest.split_at_checked(usize::from(u16::from_be_bytes([high, low])))?;
         Some(Message { op, header: header.to_vec(), data: data.to_vec() })
@@ -246,15 +302,33 @@ impl Hub {
 
     /// The other way; None if the viewer isn't here any more. Send them in
     /// the order they were sealed.
-    pub fn seal(&mut self, viewer: u64, message: &Message) -> Option<Value> {
+    pub fn seal(&mut self, viewer: u64, channel: Channel, message: &Message) -> Option<Value> {
         let session = self.viewers.get_mut(&viewer)?;
         let length = u16::try_from(message.header.len()).ok()?;
-        session.last_reply += 1;
-        let counter = session.last_reply;
         let plain = [&[message.op], length.to_be_bytes().as_slice(), &message.header, &message.data].concat();
-        let sealed = session.replies.encrypt(counter_nonce(counter), &plain, SHELL);
-        let sealed = to_base64(&[counter.to_be_bytes().as_slice(), &sealed].concat());
-        Some(json!({ "type": "shell", "viewer": viewer, "sealed": sealed }))
+        let replies = match channel {
+            Channel::Shell => &mut session.shell,
+            Channel::Metrics => &mut session.metrics,
+        };
+        Some(json!({ "type": channel.name(), "viewer": viewer, "sealed": replies.seal(&plain, channel.kind()) }))
+    }
+
+    /// The process a viewer wants ended. Whoever is let in at all may: each
+    /// has a shell, where they could do the same.
+    pub fn open_end_process(&mut self, viewer: u64, sealed: &str) -> Option<Target> {
+        serde_json::from_slice(&self.open_as(viewer, sealed, END_PROCESS)?).ok()
+    }
+
+    /// Its name if it was, or why not.
+    pub fn seal_end_process(&mut self, viewer: u64, target: Target, ended: &Result<String, String>) -> Option<Value> {
+        let (op, name, error) = match ended {
+            Ok(name) => (1, name.as_str(), ""),
+            Err(why) => (2, "", why.as_str()),
+        };
+        let body = json!({ "pid": target.pid, "started": target.started, "name": name, "error": error });
+        let plain = [&[op], body.to_string().as_bytes()].concat();
+        let sealed = self.viewers.get_mut(&viewer)?.replies.seal(&plain, END_PROCESS);
+        Some(json!({ "type": "end_process", "viewer": viewer, "sealed": sealed }))
     }
 }
 
@@ -272,6 +346,8 @@ pub enum Command {
     ViewerJoin { viewer: u64, statement: String, signature: String, grant: Option<Signed> },
     ViewerLeft { viewer: u64 },
     Shell { viewer: u64, sealed: String },
+    Metrics { viewer: u64, sealed: String },
+    EndProcess { viewer: u64, sealed: String },
     StartCapture {},
     StopCapture {},
     Input { viewer: u64, sealed: String },
@@ -349,26 +425,52 @@ mod tests {
         view.accept(&answer(&accept)).unwrap();
 
         let sealed = view.seal_message(Request::Shell, 2, &json!({ "id": "a" }), b"ls\n").unwrap();
-        let opened = setting.hub.open(1, &sealed).unwrap();
+        let opened = setting.hub.open(1, Channel::Shell, &sealed).unwrap();
         assert_eq!((opened.op, opened.data.as_slice()), (2, b"ls\n".as_slice()));
-        assert_eq!(setting.hub.open(1, &sealed), None, "sent twice");
-        assert_eq!(setting.hub.open(2, &sealed), None, "from a viewer that isn't here");
+        assert_eq!(setting.hub.open(1, Channel::Shell, &sealed), None, "sent twice");
+        assert_eq!(setting.hub.open(2, Channel::Shell, &sealed), None, "from a viewer that isn't here");
         // Input for a screen isn't a shell message, whatever the relay says.
         let input = view.seal(Request::Input, &[2, 0, 2, b'{', b'}']).unwrap();
-        assert_eq!(setting.hub.open(1, &input), None);
+        assert_eq!(setting.hub.open(1, Channel::Shell, &input), None);
 
         let output = Message { op: 18, header: b"{}".to_vec(), data: b"file".to_vec() };
-        let sealed = setting.hub.seal(1, &output).unwrap();
+        let sealed = setting.hub.seal(1, Channel::Shell, &output).unwrap();
         let shown = view.open_message(Reply::Shell, sealed["sealed"].as_str().unwrap()).unwrap();
         assert_eq!((shown.op, shown.data.as_slice()), (18, b"file".as_slice()));
         setting.hub.leave(1).unwrap();
-        assert_eq!(setting.hub.seal(1, &output), None);
+        assert_eq!(setting.hub.seal(1, Channel::Shell, &output), None);
+    }
+
+    #[test]
+    fn the_numbers_are_for_who_the_owner_said() {
+        let mut setting = Setting::new();
+        setting.hub = Hub::new(false, true);
+        let guest = Identity::generate();
+        let ask = |view: &mut ViewSession| view.seal_message(Request::Metrics, 1, &json!({}), b"").unwrap();
+        for (viewer, analytics) in [(1, "0"), (2, "1")] {
+            let changes = [("analytics", analytics), ("issued", if viewer == 1 { "1000" } else { "2000" })];
+            let grant = grant(&setting.owner, &to_base64(guest.public_key()), &changes);
+            let mut view = setting.view(&guest);
+            let accept = setting.join(viewer, view.join(), Some(&grant));
+            assert_eq!(accept["analytics"], json!(analytics == "1"));
+            view.accept(&answer(&accept)).unwrap();
+            assert_eq!(setting.hub.open(viewer, Channel::Metrics, &ask(&mut view)).is_some(), analytics == "1");
+            if analytics == "1" {
+                let sample = Message { op: 18, header: b"{}".to_vec(), data: b"{}".to_vec() };
+                let sealed = setting.hub.seal(viewer, Channel::Metrics, &sample).unwrap();
+                assert_eq!(sealed["type"], "metrics");
+                assert_eq!(view.open_message(Reply::Metrics, sealed["sealed"].as_str().unwrap()).unwrap().op, 18);
+                // Switched off here, whatever the owner said.
+                setting.hub.metrics = false;
+                assert!(setting.hub.open(viewer, Channel::Metrics, &ask(&mut view)).is_none());
+            }
+        }
     }
 
     #[test]
     fn only_who_may_watch_gets_the_pictures_and_only_until_they_leave() {
         let mut setting = Setting::new();
-        setting.hub = Hub::new(true);
+        setting.hub = Hub::new(true, false);
         let owner = Identity::from_pkcs8(setting.owner.to_pkcs8(), setting.owner.public_key()).unwrap();
         let mut view = setting.view(&owner);
         assert!(!setting.hub.watched());

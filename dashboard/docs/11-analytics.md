@@ -43,6 +43,12 @@ a relay as new as the dashboard; the machines need no update.
 GPU numbers come from Windows' own counters, so they work with any
 graphics card and no vendor software.
 
+On a [Linux computer](/docs/machine#linux-computers), `hawk-agent` reads them
+from the kernel. Graphics cards show there if their driver says how busy they
+are, which AMD's does; the kernel's own threads aren't listed. It keeps 30 days
+of history, or as many as you say with `hawk-agent run --history-days` (up to
+90; 0 measures nothing).
+
 ## Temperatures
 
 Shown where the machine has a sensor Windows can read without extra
@@ -79,7 +85,8 @@ screen reader gives the current, lowest and highest values.
 ## Ending a process
 
 In the **Processes** tab, **End** stops a process, as Task Manager's
-**End task** does: anything unsaved in it is lost. It asks you first,
+**End task** does: anything unsaved in it is lost. On Linux the process is
+asked to end (`SIGTERM`), and may take a moment to. It asks you first,
 naming the process and its PID.
 
 - **Who:** the owner, and shares with control or shell access (with

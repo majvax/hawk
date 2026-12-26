@@ -106,8 +106,8 @@ trust it: remove the machine and enroll it again with a new code.
 ## Linux computers
 
 On Linux you get a **terminal**, and on some desktops the **screen**, with
-the mouse and keyboard. There's no sound, clipboard, files or analytics yet.
-It runs one program, `hawk-agent`, as your own user.
+the mouse and keyboard, and its [**analytics**](/docs/analytics). There's no
+sound, clipboard or files yet. It runs one program, `hawk-agent`, as your own user.
 
 ![A Linux desktop in the app, with two terminals side by side](images/linux-screen.png)
 

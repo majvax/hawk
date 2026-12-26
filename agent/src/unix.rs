@@ -9,7 +9,8 @@ use hawk_client::tls::Pin;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 
-use crate::relay::{self, Agent};
+use crate::metrics::Metrics;
+use crate::relay::{self, Agent, features};
 use crate::screen;
 use crate::shells::{Shells, User};
 use crate::state::{self, Folder};
@@ -39,6 +40,9 @@ enum Command {
         /// Never show the screen, nor take the mouse and keyboard: shells only
         #[arg(long)]
         no_screen: bool,
+        /// How long to remember how busy the computer was; 0 never measures it
+        #[arg(long, value_name = "DAYS", default_value_t = 30, value_parser = clap::value_parser!(u32).range(..=90))]
+        history_days: u32,
         #[command(flatten)]
         root: Root,
     },
@@ -142,13 +146,13 @@ fn start(cli: Cli) -> Result<(), String> {
                 None => None,
             };
             let folder = Folder::open(&path()?)?;
-            let machine = runtime()?.block_on(relay::enroll(relay, pin, &wanted.code, screen::is_there().is_ok()))?;
+            let machine = runtime()?.block_on(relay::enroll(relay, pin, &wanted.code, features(screen::is_there().is_ok(), true)))?;
             folder.enroll(&machine)?;
             println!("Enrolled. This machine's key fingerprint: {}", fingerprint(machine.key.public_key()));
             println!("Now start it: hawk-agent run");
             Ok(())
         }
-        Command::Run { keep, no_screen, root } => {
+        Command::Run { keep, no_screen, history_days, root } => {
             root.check()?;
             let folder = Folder::open(&path()?)?;
             let machine = folder.machine()?.ok_or("this computer isn't enrolled yet; see hawk-agent enroll --help")?;
@@ -161,7 +165,9 @@ fn start(cli: Cli) -> Result<(), String> {
                 let on = |kind| signal(kind).map_err(|error| error.to_string());
                 let (mut terminate, mut interrupt) = (on(SignalKind::terminate())?, on(SignalKind::interrupt())?);
                 let there = watch_for_screen(!no_screen).await;
-                let agent = Agent::new(folder, machine, Shells::new(user, Duration::from_secs(keep * 60)), there)?;
+                let metrics = (history_days > 0).then(|| Metrics::start(folder.metrics(), history_days));
+                let shells = Shells::new(user, Duration::from_secs(keep * 60));
+                let agent = Agent::new(folder, machine, shells, there, metrics)?;
                 agent
                     .run(async {
                         tokio::select! {
