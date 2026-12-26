@@ -11,11 +11,12 @@ import 'alerts.dart';
 import 'banners.dart';
 import 'controls.dart';
 import 'enrollment.dart';
+import 'fleet.dart';
+import 'fleet_view.dart';
 import 'format.dart';
 import 'live_tabs.dart';
 import 'kept.dart';
 import 'machine_settings.dart';
-import 'machine_table.dart';
 import 'notifications.dart';
 import 'main.dart';
 import 'metrics.dart';
@@ -78,6 +79,13 @@ class _MachinesPageState extends State<MachinesPage> {
   _Tab _tab = _Tab.activity;
   bool _viewing = false;
 
+  /// The overview's numbers, and the stretch of time it shows.
+  late final _fleet = Fleet(widget.client);
+  HistoryRange _range = HistoryRange.last1h;
+
+  /// Whether the window can be seen.
+  bool _shown = true;
+
   /// The code on show, and the machine that used it.
   NewCode? _code;
   String? _added;
@@ -103,7 +111,15 @@ class _MachinesPageState extends State<MachinesPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) Overlay.of(context).insert(_toasts);
     });
-    _lifecycle = AppLifecycleListener(onResume: widget.client.retryNow);
+    _lifecycle = AppLifecycleListener(
+      onResume: widget.client.retryNow,
+      // At once: nothing is built while it's hidden.
+      onHide: () {
+        _shown = false;
+        _fleet.watch(null);
+      },
+      onShow: () => setState(() => _shown = true),
+    );
   }
 
   @override
@@ -116,6 +132,7 @@ class _MachinesPageState extends State<MachinesPage> {
     _toasts.dispose();
     onNotificationPressed(null);
     _alerts.dispose();
+    _fleet.dispose();
     super.dispose();
   }
 
@@ -176,6 +193,7 @@ class _MachinesPageState extends State<MachinesPage> {
           break;
       }
       _alerts.onEvent(event);
+      _fleet.onEvent(event);
       _events.add(event);
     });
   }
@@ -303,6 +321,8 @@ class _MachinesPageState extends State<MachinesPage> {
     // On a phone the machine takes the list's place, and Back brings it back.
     final setup = _account?.mfaSetupRequired ?? false;
     final admin = _account?.isAdmin ?? false;
+    final overview = _page == _Page.machines && selected == null && !setup && (wide || _code == null);
+    _fleet.watch(overview && _shown && !_viewing && _machines.isNotEmpty ? _range : null);
     final Widget body = switch (selected) {
       _ when setup => RequiredTwoFactor(client: widget.client, email: widget.account, onDone: _nowHasTwoFactor),
       _ when _page == _Page.admin && admin => AdminPage(client: widget.client, me: _account!),
@@ -317,12 +337,14 @@ class _MachinesPageState extends State<MachinesPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // Tab goes through the list, then the machine, not across them.
-          SizedBox(width: 296, child: FocusTraversalGroup(child: _rail(wide: true))),
-          Expanded(child: FocusTraversalGroup(child: selected == null ? _overview() : _pane(selected, wide: true))),
+          SizedBox(width: 296, child: FocusTraversalGroup(child: _rail())),
+          Expanded(
+            child: FocusTraversalGroup(child: selected == null ? _overview(wide: true) : _pane(selected, wide: true)),
+          ),
         ],
       ),
       null when _code != null => ListView(padding: EdgeInsets.zero, children: [_addMachine()]),
-      null => _rail(wide: false),
+      null => _overview(wide: false),
       _ => _pane(selected, wide: false),
     };
     return PopScope(
@@ -453,10 +475,10 @@ class _MachinesPageState extends State<MachinesPage> {
 
   int get _online => _machines.where((machine) => machine.online).length;
 
-  Widget _rail({required bool wide}) => DecoratedBox(
-    decoration: BoxDecoration(
+  Widget _rail() => DecoratedBox(
+    decoration: const BoxDecoration(
       color: Hawk.rail,
-      border: Border(right: wide ? Hawk.hairline : BorderSide.none),
+      border: Border(right: Hawk.hairline),
     ),
     child: Column(
       children: [
@@ -477,15 +499,13 @@ class _MachinesPageState extends State<MachinesPage> {
           child: ListView(
             padding: EdgeInsets.zero,
             children: [
-              if (!wide) ?_addFailure(),
-              if (wide)
-                _RailItem(
-                  name: 'Overview',
-                  details: '${_machines.length} ${_machines.length == 1 ? 'machine' : 'machines'}, $_online online',
-                  tone: Hawk.fg2,
-                  selected: _selected == null,
-                  onTap: () => setState(() => _selected = null),
-                ),
+              _RailItem(
+                name: 'Overview',
+                details: '${_machines.length} ${_machines.length == 1 ? 'machine' : 'machines'}, $_online online',
+                tone: Hawk.fg2,
+                selected: _selected == null,
+                onTap: () => setState(() => _selected = null),
+              ),
               for (final machine in _machines)
                 _RailItem(
                   name: machine.name,
@@ -493,40 +513,30 @@ class _MachinesPageState extends State<MachinesPage> {
                   tone: _tone(machine),
                   dimmed: !machine.online,
                   tag: _tag(machine),
-                  selected: wide && machine.id == _selected,
+                  selected: machine.id == _selected,
                   onTap: () => setState(() => _selected = machine.id),
-                ),
-              if (!wide && _machines.isEmpty && _connected.value)
-                Padding(padding: const EdgeInsets.all(16), child: _noMachines())
-              else if (!wide)
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Align(alignment: Alignment.centerLeft, child: _addButton()),
                 ),
             ],
           ),
         ),
-        if (wide)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: const BoxDecoration(border: Border(top: Hawk.hairline)),
-            child: Text(
-              'Machines shared with you appear here too.',
-              style: Theme.of(context).textTheme.bodySmall!.copyWith(fontSize: 11),
-            ),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: const BoxDecoration(border: Border(top: Hawk.hairline)),
+          child: Text(
+            'Machines shared with you appear here too.',
+            style: Theme.of(context).textTheme.bodySmall!.copyWith(fontSize: 11),
           ),
+        ),
       ],
     ),
   );
 
-  Widget _overview() {
-    final mine = _machines.where((machine) => machine.role == 'owner').length;
-    final watchers = _machines.fold(0, (sum, machine) => sum + (machine.watching?.length ?? 0));
+  Widget _overview({required bool wide}) {
     return ListView(
       padding: EdgeInsets.zero,
       children: [
-        if (_code != null) _addMachine(),
+        if (wide && _code != null) _addMachine(),
         Container(
           height: 52,
           padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -538,16 +548,12 @@ class _MachinesPageState extends State<MachinesPage> {
           ),
         ),
         ?_addFailure(),
-        MetricStrip([
-          (label: 'Online', value: '$_online', dot: _online > 0 ? Hawk.ok : Hawk.idle),
-          (label: 'Offline', value: '${_machines.length - _online}', dot: null),
-          (label: 'Yours', value: '$mine', dot: null),
-          (label: 'Shared with you', value: '${_machines.length - mine}', dot: null),
-          (label: 'Watching yours', value: '$watchers', dot: null),
-        ]),
         if (_machines.isNotEmpty)
-          MachineTable(
+          FleetView(
             machines: _machines,
+            fleet: _fleet,
+            range: _range,
+            onRange: (range) => setState(() => _range = range),
             tone: _tone,
             tag: _warning,
             access: _access,

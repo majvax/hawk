@@ -56,9 +56,17 @@ gave one in the last five minutes.
 
 ## The overview
 
-![Every machine in a table: its host, how long it has been up, your access, who is watching, and a button to connect](overview.png)
+![Every machine at a glance: totals, then a lane for each one with its processor, memory and network over the last hour, and their disks](overview.png)
 
-A wide window has every machine at a glance. A click on a row opens its page. On a phone, the list is the overview.
+Every machine's processor, memory and network on one stretch of time, from the last five minutes to 90 days, and all
+their disks, the fullest first. Point at a chart, or hold a finger on it, to read every machine at that moment. Press a
+machine to open its page.
+
+<img src="overview-phone.png" alt="The same on a phone: small totals, then each machine with its charts and a button to connect" width="300">
+
+The numbers come from the machines themselves, end to end encrypted, and none of them captures its screen for it. They
+are only asked while the overview is in sight: not behind another page, nor with the app in the background. It needs a
+relay that can pass them on; with an older one, the machines are listed without their numbers.
 
 ## A machine's page
 

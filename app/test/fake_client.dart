@@ -243,6 +243,17 @@ class FakeClient implements Client {
   @override
   void askMetrics({required int op, String? range}) => calls.add('metrics $op${range == null ? '' : ' $range'}');
 
+  /// Whether every machine's numbers are wanted, and what each was asked.
+  bool numbersWanted = false;
+  final numbersAsked = <String>[];
+
+  @override
+  void watchNumbers({required bool wanted}) => numbersWanted = wanted;
+
+  @override
+  void askNumbers({required String machine, required int op, String? range}) =>
+      numbersAsked.add('$machine $op${range == null ? '' : ' $range'}');
+
   @override
   void installUpdate({required String machine}) => calls.add('update $machine');
 

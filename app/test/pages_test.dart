@@ -232,7 +232,7 @@ void main() {
 
   testWidgets('a phone shows the list, then one machine, and Back returns', (tester) async {
     await open(tester, phone, few);
-    expect(find.text('CONNECT'), findsNothing);
+    expect(find.text('CONNECT'), findsNWidgets(3));
     await picture(tester, 'list-phone');
     await tester.tap(find.text('Living room PC'));
     await tester.pumpAndSettle();
@@ -712,22 +712,23 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('the overview tells how every machine is, and leads to each', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMessageHandler('hawk/video', (_) async => null);
     final client = await open(tester, desktop, [
       ...few,
       machine('Reception', role: 'view', singleView: true),
       machine('Server', role: 'dev', hasScreen: false),
       machine('New PC', verified: false),
     ]);
-    expect(find.text('up 2d 1h'), findsNWidgets(6));
+    expect(find.textContaining('up 2d 1h'), findsNWidgets(6));
     expect(find.textContaining('seen '), findsOneWidget);
-    expect(find.text('View only · one viewing · friend@example.com'), findsOneWidget);
+    expect(find.textContaining('View only · one viewing · friend@example.com'), findsOneWidget);
+    expect(find.textContaining('watched by friend@example.com'), findsOneWidget);
     expect(find.text('UNVERIFIED'), findsNWidgets(2));
     // One with no screen has its terminal.
     expect(find.text('TERMINAL'), findsNWidgets(2));
     await picture(tester, 'overview-desktop');
     // The offline one's is off.
-    await tester.tap(find.text('CONNECT').last);
-    await tester.pumpAndSettle();
+    await press(tester, 'CONNECT');
     expect(client.calls.where((call) => call.startsWith('watch')), hasLength(1));
     await tester.tap(find.byTooltip('Disconnect'));
     await tester.pumpAndSettle();
@@ -735,7 +736,7 @@ void main() {
 
   testWidgets('a row of the overview opens its machine', (tester) async {
     await open(tester, desktop, few);
-    await tester.tap(find.text('Can control · friend@example.com'));
+    await tester.tap(find.textContaining('Can control · friend@example.com'));
     await tester.pumpAndSettle();
     expect(find.text('UPTIME'), findsOneWidget);
     expect(find.text('2d 1h'), findsOneWidget);
@@ -1697,7 +1698,77 @@ void main() {
     ('phone', phone, TargetPlatform.android),
     ('desktop', desktop, TargetPlatform.linux),
   ]) {
+    testWidgets('every machine\'s numbers on a $name', (tester) async {
+      final machines = [
+        machine('Living room PC', watching: ['friend@example.com']),
+        machine('Workstation'),
+        machine('Studio', role: 'control'),
+        machine('Home server'),
+        machine('Old laptop', online: false),
+      ];
+      final client = await open(tester, size, machines);
+      expect(client.numbersWanted, isTrue);
+      expect(find.text('Waiting for its numbers…'), findsNWidgets(4));
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final busy = {'Living room PC': 1.0, 'Workstation': 1.9, 'Home server': .3};
+      for (final (index, MapEntry(key: id, value: by)) in busy.entries.indexed) {
+        void say(int op, Object data) =>
+            client.events.add(AppEvent.numbers(machine: id, op: op, data: jsonEncode(data)));
+        client.events.add(AppEvent.numbersReady(machine: id));
+        final past = history('1h', 10, id == 'Workstation' ? 210 : 360);
+        for (final column in ['cpu', 'rx', 'tx']) {
+          past[column] = [
+            for (final (at, value) in (past[column]! as List<double>).indexed)
+              value * by * (1 + .5 * sin(at / (23 + 9 * index))),
+          ];
+        }
+        say(19, past);
+        say(18, {
+          ...sample(now, load(now) * by),
+          if (id == 'Home server')
+            'volumes': [
+              {'name': '/', 'label': '', 'total': 4096 * 1073741824, 'free': 180 * 1073741824},
+            ],
+        });
+      }
+      client.events.add(const AppEvent.noNumbers(machine: 'Studio', reason: 'its settings keep analytics off'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 400));
+      expect(client.numbersAsked, containsAllInOrder(['Living room PC 1', 'Living room PC 3 1h', 'Workstation 1']));
+      if (size == desktop) expect(find.textContaining('Busiest: Workstation'), findsOneWidget);
+      expect(find.text('No numbers: its settings keep analytics off'), findsOneWidget);
+      await picture(tester, 'fleet-$name');
+
+      await press(tester, '24 h');
+      expect(client.numbersAsked.last, 'Home server 3 24h');
+      await press(tester, '1 h');
+
+      // One machine has its own page, and nobody looks at the others' then.
+      await press(tester, 'Workstation');
+      expect(client.numbersWanted, isFalse);
+      if (size == phone) {
+        await tester.binding.handlePopRoute();
+      } else {
+        await tester.tap(find.text('Overview').first);
+      }
+      await tester.pumpAndSettle();
+      expect(client.numbersWanted, isTrue);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump();
+      expect(client.numbersWanted, isFalse);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(client.numbersWanted, isTrue);
+
+      client.events.add(const AppEvent.noNumbers(machine: 'Home server'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 400));
+      expect(find.text('Update the relay to see its numbers here'), findsWidgets);
+    }, variant: TargetPlatformVariant.only(platform));
+
     testWidgets('a machine\'s health on a $name', (tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('hawk/video'), (_) async => 1);
       final client = await open(tester, size, few);
       await press(tester, 'Living room PC');
       await press(tester, 'ANALYTICS');

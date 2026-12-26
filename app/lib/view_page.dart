@@ -313,6 +313,8 @@ class _ViewPageState extends State<ViewPage> {
         if (_notice == _reconnecting && !online) setState(() => _notice = _offline);
       // For the machine's own page.
       case AppEvent_Metrics() || AppEvent_Config() || AppEvent_ProcessEnded():
+      // For the overview.
+      case AppEvent_NumbersReady() || AppEvent_Numbers() || AppEvent_NoNumbers():
       case AppEvent_Connected() || AppEvent_SignedOut() || AppEvent_OwnerSeen():
         break;
     }
