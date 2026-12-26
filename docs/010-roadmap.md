@@ -50,14 +50,15 @@
 - [x] Separately hosted dashboard: bearer-token sessions, `HAWK_ALLOWED_ORIGINS` (CORS + socket `Origin` allow-list), relay address entered in the browser, protocol version in the handshake
 - [x] Relay installer (Linux): `systemd` service, Let's Encrypt or self-signed TLS with a stable pinned key, frontend modes, first admin
 - [x] Signed updates for every part from one release feed, with rollback; release CI on tags, signing offline
-- [ ] GitHub Pages workflow for hosting the dashboard on its own
+- [x] GitHub Pages: the website, its docs and the standalone dashboard, from any fork
+- [x] A website (what Hawk is, and the docs), and the choice of pages when a relay is installed: dashboard, website, both or none
 - [x] Native dashboard app (Tauri): standalone dashboard, signed updates
 - [ ] Native dashboard app: full keyboard capture, identity key in the OS keychain
 - [x] Session audit log: sign-ins, views, shells, files, power and config actions, shares, per account, machine and relay
 - [ ] Audit log follow-ups: alerts (a sign-in from a new address), recordings kept on the machine
 - [x] `/docs` in the dashboard: setup and usage guide, public, Markdown rendered at build time
 - [ ] `/docs` follow-ups: prerendered HTML, search, generated reference tables, help links in context
-- [ ] `/about` page (late: once features and the name settle)
+- [ ] Third-party licence notices with every release
 
 ## Planned features
 
@@ -79,8 +80,9 @@ the top, and keeps the original plan.
 | 010 | [Relay operations](roadmap/010-relay-operations.md) | built |
 | 011 | [Trusted devices](roadmap/011-trusted-devices.md) | built |
 | 012 | [Native dashboard app](roadmap/012-native-app.md) | built, except full keyboard capture and keys in the OS keychain |
-| 013 | [Documentation and about pages](roadmap/013-documentation-and-about.md) | first pass of `/docs` built; `/about` not built |
+| 013 | [Documentation and about pages](roadmap/013-documentation-and-about.md) | first pass of `/docs` and the website built |
 | 014 | [On-machine indicator](roadmap/014-on-machine-indicator.md) | not built |
+| 022 | [Managing many machines](roadmap/022-managing-many-machines.md) | not built, most of its parts are |
 
 ## Ideas under consideration
 

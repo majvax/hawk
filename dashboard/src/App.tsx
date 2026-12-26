@@ -9,11 +9,14 @@ import { SettingsPage } from "./pages/Settings.js";
 import { SignInBanner, useSignInAlerts } from "./pages/SignIns.js";
 import { MfaSetupPage } from "./pages/TwoFactor.js";
 import { type AppUpdate, installAppUpdate, onAppUpdate } from "./desktop.js";
-import { STANDALONE, activeRelay, checkRelayProtocol, leaveRelay, relayIsTls, relayPageUrl } from "./relay.js";
+import { STANDALONE, activeRelay, checkRelayProtocol, docsUrl, leaveRelay, relayIsTls } from "./relay.js";
 import { hasFeature } from "./protocol.js";
 import { StepUpProvider } from "./security/stepUp.js";
 import { Dot, Logo, type Tone, errorMessage } from "./ui.js";
 import { type ConnectionStatus, type Dashboard, useDashboard } from "./useDashboard.js";
+
+// The dashboard's own address: "/" is the website's on a relay that has both.
+const HOME = "/dashboard";
 
 type Tab = "machines" | "settings" | "admin";
 
@@ -63,7 +66,7 @@ function SignedOutOrIn(): JSX.Element {
   const enter = ({ user: next, identity: unlocked }: { user: User; identity: Identity }): void => {
     // Leave /invite/<token> so a reload doesn't show the signup page again.
     if (inviteToken !== null) {
-      window.history.replaceState(null, "", "/");
+      window.history.replaceState(null, "", HOME);
       setInviteToken(null);
     }
     setIdentity(unlocked);
@@ -80,7 +83,7 @@ function SignedOutOrIn(): JSX.Element {
       <VerifyEmailPage
         token={verifyToken}
         onDone={() => {
-          window.history.replaceState(null, "", "/");
+          window.history.replaceState(null, "", HOME);
           setVerifyToken(null);
           refreshUser();
         }}
@@ -166,7 +169,7 @@ function Console({
             <span className="email truncate">{user.email}</span>
           </span>
           {/* A new tab, so a live view stays open. */}
-          <a className="btn btn-ghost btn-sm" href={relayPageUrl("/docs")} target="_blank" rel="noopener">
+          <a className="btn btn-ghost btn-sm" href={docsUrl("/docs")} target="_blank" rel="noopener">
             Docs
           </a>
           {STANDALONE && (

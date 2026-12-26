@@ -1,6 +1,8 @@
 # Documentation and about pages
 
-*Status: first pass of `/docs` built; `/about` not built.*
+*Status: first pass of `/docs` built, and a website that says what Hawk is
+(`dashboard/src/website`), in place of `/about`. The third-party notices are
+not built.*
 
 `/about` stays late, on purpose: it describes the finished shape, and
 written now it would go stale with every feature above — and with the

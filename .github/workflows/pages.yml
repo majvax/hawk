@@ -1,0 +1,38 @@
+# The website, its docs and the standalone dashboard, on GitHub Pages. In a
+# fork: Settings > Pages > Source: GitHub Actions, and it's at your own address.
+name: Pages
+
+on:
+  push:
+    branches: [master]
+    paths: ["dashboard/**", "scripts/build-pages.sh", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  pages:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+        working-directory: dashboard
+      - id: pages
+        uses: actions/configure-pages@v5
+      - run: scripts/build-pages.sh "${{ steps.pages.outputs.base_path }}/"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dashboard/dist-pages
+      - id: deploy
+        uses: actions/deploy-pages@v4

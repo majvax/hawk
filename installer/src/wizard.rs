@@ -24,7 +24,7 @@ use ratatui::widgets::{Block, Padding, Paragraph, Wrap};
 
 use crate::probe::RelayAddress;
 use crate::proxy;
-use crate::relay::{self, Current, DnsFile, Firewall, InstallOptions, Mail, NameCheck, Tls};
+use crate::relay::{self, Current, DnsFile, Firewall, Frontend, InstallOptions, Mail, NameCheck, Tls};
 use crate::release::Overrides;
 use crate::report::Report;
 
@@ -37,6 +37,7 @@ pub struct Given {
     pub dns: Option<PathBuf>,
     pub cert: Option<PathBuf>,
     pub key: Option<PathBuf>,
+    pub pages: Option<Frontend>,
     pub mail: Option<Mail>,
     pub policy: Option<String>,
 }
@@ -68,13 +69,15 @@ enum Provider {
 enum Step {
     Address,
     Certificate,
+    Pages,
     Mail,
     Updates,
     Review,
 }
 
 impl Step {
-    const ALL: [Self; 5] = [Self::Address, Self::Certificate, Self::Mail, Self::Updates, Self::Review];
+    const ALL: [Self; 6] =
+        [Self::Address, Self::Certificate, Self::Pages, Self::Mail, Self::Updates, Self::Review];
 
     fn index(self) -> usize {
         Self::ALL.iter().position(|step| *step == self).unwrap_or(0)
@@ -84,6 +87,7 @@ impl Step {
         match self {
             Self::Address => "Address",
             Self::Certificate => "Certificate",
+            Self::Pages => "Web pages",
             Self::Mail => "Mail",
             Self::Updates => "Updates",
             Self::Review => "Review and install",
@@ -197,11 +201,13 @@ impl Text {
 enum Item {
     Certificate(Certificate),
     Provider(Provider),
+    Pages(Frontend),
     Mail(bool),
     Updates(&'static str),
     Field(Field),
 }
 
+const PAGES: [Frontend; 4] = [Frontend::DASHBOARD, Frontend::WEBSITE, Frontend::BOTH, Frontend::NONE];
 const UPDATES: [&str; 3] = ["notify", "auto", "off"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -245,6 +251,7 @@ struct Answers {
     dns: DnsFile,
     cert: PathBuf,
     key: PathBuf,
+    pages: Frontend,
     mail: Option<(String, String)>,
     updates: &'static str,
 }
@@ -275,6 +282,7 @@ struct Wizard {
     fields: [Text; Field::COUNT],
     certificate: Certificate,
     provider: Provider,
+    pages: Frontend,
     mail: bool,
     updates: &'static str,
     /// There are DNS settings to keep.
@@ -316,6 +324,7 @@ impl Wizard {
                 None => Provider::Ovh,
             },
             has_dns: current.uses_dns(),
+            pages: given.pages.unwrap_or_else(|| Frontend::of(current)),
             mail: false,
             updates: UPDATES[0],
             installed: current.version.clone(),
@@ -398,6 +407,7 @@ impl Wizard {
                     }
                 }
             }
+            Step::Pages => items.extend(PAGES.map(Item::Pages)),
             Step::Mail => {
                 items.extend([Item::Mail(false), Item::Mail(true)]);
                 if self.mail {
@@ -458,6 +468,7 @@ impl Wizard {
         match item {
             Item::Provider(provider) => provider == self.provider,
             Item::Certificate(choice) => choice == self.certificate,
+            Item::Pages(pages) => pages == self.pages,
             Item::Mail(on) => on == self.mail,
             Item::Updates(policy) => policy == self.updates,
             Item::Field(_) => false,
@@ -469,6 +480,7 @@ impl Wizard {
         match item {
             Item::Certificate(choice) => self.certificate = choice,
             Item::Provider(provider) => self.provider = provider,
+            Item::Pages(pages) => self.pages = pages,
             Item::Mail(on) => self.mail = on,
             Item::Updates(policy) => self.updates = policy,
             Item::Field(_) => {}
@@ -515,7 +527,7 @@ impl Wizard {
                     None
                 }
             }
-            Step::Mail | Step::Updates | Step::Review => None,
+            Step::Pages | Step::Mail | Step::Updates | Step::Review => None,
         }
     }
 
@@ -552,6 +564,7 @@ impl Wizard {
             dns: self.dns(),
             cert: self.value(Field::Cert).into(),
             key: self.value(Field::Key).into(),
+            pages: self.pages,
             mail: self.mail.then(|| (self.value(Field::SmtpUrl), self.value(Field::MailFrom))),
             updates: self.updates,
         })
@@ -768,6 +781,10 @@ impl Wizard {
             Item::Certificate(Certificate::Proxy) => "Behind nginx, Caddy or another proxy, which has it",
             Item::Certificate(Certificate::SelfSigned) => "Self-signed: browsers warn, and the desktop app refuses it",
             Item::Certificate(Certificate::Own) => "I have my own files",
+            Item::Pages(Frontend::DASHBOARD) => "The dashboard, to use your PCs from a browser",
+            Item::Pages(Frontend::WEBSITE) => "The website: what Hawk is, and its docs",
+            Item::Pages(Frontend::BOTH) => "Both: the website, and the dashboard at /dashboard",
+            Item::Pages(_) => "None: PCs are used from the Hawk app only",
             Item::Mail(false) => "No mail",
             Item::Mail(true) => "Send security notices and check addresses, through a mail server",
             Item::Updates("notify") => "Tell me when there's one",
@@ -800,6 +817,13 @@ impl Wizard {
                 Certificate::Proxy => "the proxy's".into(),
                 Certificate::Own => self.value(Field::Cert),
             },
+            Step::Pages => match (self.pages.dashboard, self.pages.website) {
+                (true, true) => "the website and the dashboard",
+                (true, false) => "the dashboard",
+                (false, true) => "the website",
+                (false, false) => "none",
+            }
+            .into(),
             Step::Mail if self.mail => {
                 format!("{}, from {}", without_password(&self.value(Field::SmtpUrl)), self.value(Field::MailFrom))
             }
@@ -827,6 +851,9 @@ impl Wizard {
             lines.push(format!("Listens on port {port} for the proxy, and shows what to add to the proxy's settings."));
         } else if let Some(firewall) = self.firewall {
             lines.push(format!("Opens port {port} in {firewall}."));
+        }
+        if !self.pages.dashboard {
+            lines.push("Without the dashboard, accounts are made and PCs used in the Hawk app.".into());
         }
         lines
     }
@@ -887,7 +914,7 @@ fn check(step: Step, answers: &Answers) -> Vec<Check> {
         Step::Address => vec![check_name(&answers.address), check_first_port(answers)],
         Step::Certificate => check_certificate(answers),
         Step::Mail => answers.mail.as_ref().and_then(|(url, _)| check_mail(url)).into_iter().collect(),
-        Step::Updates | Step::Review => Vec::new(),
+        Step::Pages | Step::Updates | Step::Review => Vec::new(),
     }
 }
 
@@ -1116,6 +1143,7 @@ fn install_options(answers: Answers, origins: Vec<String>, overrides: Overrides)
         origins,
         mail: answers.mail.map_or(Mail::Off, |(url, from)| Mail::Server { url, from }),
         policy: Some(answers.updates.to_owned()),
+        frontend: Some(answers.pages),
         overrides,
     }
 }
@@ -1166,7 +1194,7 @@ mod tests {
     use super::*;
 
     fn nothing_given() -> Given {
-        Given { port: None, tls: None, email: None, dns: None, cert: None, key: None, mail: None, policy: None }
+        Given { port: None, tls: None, email: None, dns: None, cert: None, key: None, pages: None, mail: None, policy: None }
     }
 
     fn new() -> Wizard {
@@ -1205,6 +1233,10 @@ mod tests {
         press(&mut wizard, KeyCode::Down);
         type_in(&mut wizard, "you@example.com");
         next(&mut wizard);
+        assert_eq!((wizard.step, wizard.pages), (Step::Pages, Frontend::DASHBOARD));
+        press(&mut wizard, KeyCode::Down);
+        press(&mut wizard, KeyCode::Down);
+        next(&mut wizard);
         next(&mut wizard);
         next(&mut wizard);
         assert_eq!(wizard.step, Step::Review);
@@ -1218,6 +1250,7 @@ mod tests {
         );
         assert_eq!(options.mail, Mail::Off);
         assert_eq!(options.policy.as_deref(), Some("notify"));
+        assert_eq!(options.frontend, Some(Frontend::BOTH));
     }
 
     #[test]
@@ -1319,17 +1352,18 @@ mod tests {
     #[test]
     fn a_reinstall_starts_from_what_is_there() {
         let folder = "HAWK_SMTP_URL=smtp://u:secret@mail.example.com:587\nHAWK_MAIL_FROM=h@example.com\n\
-                      PUBLIC_URL=https://relay.example.com\nPORT=8443\nTLS_CERT_PATH=/c\n";
+                      HAWK_FRONTEND=none\nPUBLIC_URL=https://relay.example.com\nPORT=8443\nTLS_CERT_PATH=/c\n";
         let current = Current::from_settings("1.0.0", folder, "auto");
         let mut wizard = Wizard::new(nothing_given(), &current, true, Some("ufw"));
         assert_eq!(wizard.certificate, Certificate::Keep);
         next(&mut wizard);
         next(&mut wizard);
         next(&mut wizard);
+        next(&mut wizard);
         assert_eq!(wizard.updates, "auto");
         next(&mut wizard);
         let text = drawn(&wizard, 90, 24);
-        for shown in ["over 1.0.0", "listening on 8443", "smtp://u:•••@mail.example.com", "Opens port 8443 in ufw"] {
+        for shown in ["over 1.0.0", "listening on 8443", "smtp://u:•••@mail.example.com", "Opens port 8443 in ufw", "in the Hawk app"] {
             assert!(text.contains(shown), "{shown:?} in\n{text}");
         }
         assert!(!text.contains("secret"), "{text}");
@@ -1345,6 +1379,7 @@ mod tests {
         wizard.checked(Step::Address, vec![Check { fronted: true, ..Check::warn("nginx") }]);
         press(&mut wizard, KeyCode::Enter);
         assert_eq!((wizard.step, wizard.certificate), (Step::Certificate, Certificate::Proxy));
+        next(&mut wizard);
         next(&mut wizard);
         next(&mut wizard);
         next(&mut wizard);
@@ -1485,6 +1520,7 @@ mod tests {
             dns: DnsFile::Keep,
             cert: PathBuf::new(),
             key: PathBuf::new(),
+            pages: Frontend::DASHBOARD,
             mail: None,
             updates: "off",
         };

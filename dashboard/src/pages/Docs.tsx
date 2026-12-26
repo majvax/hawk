@@ -35,13 +35,24 @@ const PAGES: { slug: string; doc: Doc }[] = [
   { slug: "troubleshooting", doc: troubleshooting },
 ];
 
-const href = (slug: string): string => (slug === "" ? "/docs" : `/docs/${slug}`);
+// "" at the root of a host, or the folder it's all in ("/hawk").
+const BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
+const DOCS = `${BASE}/docs`;
+
+const href = (slug: string): string => (slug === "" ? DOCS : `${DOCS}/${slug}`);
+
+const isDocs = (path: string): boolean => path === DOCS || path.startsWith(`${DOCS}/`);
+
+// The pages link to each other as /docs/….
+const linked = (html: string): string => html.replaceAll('href="/docs', `href="${DOCS}`);
 
 function slugFromPath(path: string): string {
-  return path.replace(/^\/docs\/?/, "").replace(/\/+$/, "");
+  return path.slice(DOCS.length).replace(/^\/+|\/+$/g, "");
 }
 
-export function DocsPage(): JSX.Element {
+// `home` is where the name at the top leads, and `dashboard` where the
+// dashboard is, if there's one here.
+export function DocsPage({ home = DOCS, dashboard }: { home?: string; dashboard: string | null }): JSX.Element {
   // The path and hash, re-read on every navigation within the docs.
   const [location, setLocation] = useState(() => ({
     path: window.location.pathname,
@@ -92,7 +103,7 @@ export function DocsPage(): JSX.Element {
     const link = target.closest<HTMLAnchorElement>("a[href]");
     if (link === null || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const url = new URL(link.href);
-    if (url.origin !== window.location.origin || !/^\/docs(\/|$)/.test(url.pathname)) return;
+    if (url.origin !== window.location.origin || !isDocs(url.pathname)) return;
     if (url.pathname === window.location.pathname && url.hash !== "") return; // the browser scrolls to it
     event.preventDefault();
     window.history.pushState(null, "", url.pathname + url.hash);
@@ -105,15 +116,17 @@ export function DocsPage(): JSX.Element {
   return (
     <div className="docs" onClick={onClick}>
       <header className="topbar docs-bar">
-        <a className="brand" href="/docs">
+        <a className="brand" href={home}>
           <Logo size={18} />
           <span className="brand-name">HAWK</span>
         </a>
         <span className="docs-crumb label">Documentation</span>
         <span className="spacer" />
-        <a className="btn btn-ghost btn-sm" href="/">
-          Dashboard
-        </a>
+        {dashboard !== null && (
+          <a className="btn btn-ghost btn-sm" href={dashboard}>
+            Dashboard
+          </a>
+        )}
       </header>
 
       <div className="docs-body">
@@ -145,13 +158,13 @@ export function DocsPage(): JSX.Element {
             <article className="docs-content">
               <h1>No such page</h1>
               <p>
-                There's nothing at <code>{location.path}</code>. Start from <a href="/docs">Getting started</a>.
+                There's nothing at <code>{location.path}</code>. Start from <a href={DOCS}>Getting started</a>.
               </p>
             </article>
           ) : (
             // Built from the Markdown in docs/ at build time; nothing in it
             // comes from a user or the relay.
-            <article key={page.slug} className="docs-content" dangerouslySetInnerHTML={{ __html: page.doc.html }} />
+            <article key={page.slug} className="docs-content" dangerouslySetInnerHTML={{ __html: linked(page.doc.html) }} />
           )}
           {page !== undefined && (
             <nav className="docs-pager" aria-label="Next and previous page">

@@ -23,6 +23,13 @@ Each release's section becomes its release notes (see
   and which of them only hear that something's up. Set them in Settings and on
   a machine's new **Alerts** tab, in the native app too. Update the relay, then
   the machines. See [Analytics](/docs/analytics#alerts).
+- **Choose the relay's web pages.** Installing a relay now asks which pages it
+  serves: the dashboard as before, a new website with what Hawk is and the
+  docs, both, or none for the apps only. In a script, `--frontend`; in a
+  container, `HAWK_FRONTEND`. Updates keep the choice. See
+  [Web pages](/docs/relay#web-pages).
+- **A website**, also on [GitHub Pages](https://majvax.github.io/hawk/) with the
+  docs and a dashboard that works with any relay that allows it.
 - **Files go where you drop them.** Drop files on a PC's screen and they land
   on its desktop, in the open folder or in the program you let go over, instead
   of always in the drop folder. It needs control. Update the machine.

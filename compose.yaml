@@ -24,6 +24,9 @@ services:
       # Or, if it can't be: with the keys to your domain's DNS (OVH,
       # Cloudflare), in a file mounted below.
       # HAWK_ACME_DNS: /etc/hawk/dns.toml
+      # The pages it serves: "dashboard" (the default), "website" (what Hawk is,
+      # and its docs), "dashboard,website", or "none" for the apps only.
+      # HAWK_FRONTEND: dashboard,website
       HAWK_BACKUP_DIR: /var/lib/hawk-backups
       HAWK_BACKUP_INTERVAL: "24"   # hours
       HAWK_BACKUP_KEEP: "7"

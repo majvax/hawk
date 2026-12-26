@@ -171,6 +171,11 @@ enum InstallPart {
         mail_from: Option<String>,
         #[arg(long, value_enum)]
         updates: Option<Policy>,
+        /// The web pages to install: `dashboard`, `website` (what Hawk is, and
+        /// its docs), `dashboard,website`, or `none` for the apps only. Unless
+        /// told, what's there now, or the dashboard.
+        #[arg(long, value_name = "PAGES")]
+        frontend: Option<String>,
         #[command(flatten)]
         source: SourceArgs,
     },
@@ -358,10 +363,13 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
             smtp_url,
             mail_from,
             updates,
+            frontend,
             source,
         } => {
             let mail = smtp_url.zip(mail_from).map(|(url, from)| relay::Mail::Server { url, from });
             let policy = updates.map(|policy| policy.as_str().to_owned());
+            let frontend = frontend.map(|pages| relay::Frontend::parse(&pages).map_err(|error| format!("--frontend: {error}")));
+            let frontend = frontend.transpose()?;
             if dns.is_some() && !matches!(tls, None | Some(TlsChoice::Letsencrypt)) {
                 return Err("--dns goes with --tls letsencrypt".into());
             }
@@ -385,6 +393,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     },
                     cert,
                     key,
+                    pages: frontend,
                     mail,
                     policy,
                 };
@@ -412,6 +421,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     origins,
                     mail: mail.unwrap_or(relay::Mail::Keep),
                     policy,
+                    frontend,
                     overrides: source.overrides(),
                 },
                 report,
@@ -517,6 +527,7 @@ fn status(json: bool) -> Result<(), String> {
                 },
                 false => println!("  pin       {}", relay.pin.as_deref().unwrap_or("no certificate")),
             }
+            println!("  pages     {}", relay.frontend);
             println!("  updates   {}", relay.update_policy);
         } else {
             println!("  not installed");
