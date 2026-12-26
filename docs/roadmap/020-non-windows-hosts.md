@@ -1,10 +1,12 @@
 # Non-Windows hosts
 
-**Started:** a Linux computer can be a machine with a terminal and nothing
-else, through [`hawk-agent`](../../agent/README.md). A machine now lists what
-it has in its hello (`features`), and the relay and dashboard leave out the
-rest, so the screen, input, files and analytics can be added one at a time.
-What follows is about the screen, which is still open.
+**Started:** a Linux computer can be a machine with a terminal, and with its
+screen, mouse and keyboard on Hyprland, Sway and other wlroots desktops,
+through [`hawk-agent`](../../agent/README.md). A machine lists what it has in
+its hello (`features`), and the relay and dashboard leave out the rest, so
+sound, clipboard, files and analytics can be added one at a time. Still open:
+GNOME and KDE, through the portal, and macOS. What follows was written before
+any of it.
 
 The relay, the dashboard, the protocol, the account and sharing model and
 the TPM-backed identity are all platform-neutral; everything

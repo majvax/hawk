@@ -105,8 +105,11 @@ trust it: remove the machine and enroll it again with a new code.
 
 ## Linux computers
 
-On Linux you get a **terminal**: no screen, mouse, files or analytics yet.
+On Linux you get a **terminal**, and on some desktops the **screen**, with
+the mouse and keyboard. There's no sound, clipboard, files or analytics yet.
 It runs one program, `hawk-agent`, as your own user.
+
+![A Linux desktop in the app, with two terminals side by side](images/linux-screen.png)
 
 ![A Linux computer's terminal in the dashboard, with a few commands run](images/linux-terminal.png)
 
@@ -133,11 +136,39 @@ It runs one program, `hawk-agent`, as your own user.
    loginctl enable-linger    # also while you're not signed in
    ```
 
+### The screen
+
+It needs:
+
+- **Hyprland, Sway** or another desktop with wlroots' protocols
+  (`wlr-screencopy`, `virtual-pointer` and `virtual-keyboard`). GNOME and KDE
+  don't have them, and neither does X11: there you get the terminal alone.
+- **`ffmpeg`** 5.1 or later, from your distribution. It encodes with the
+  graphics card if it can, otherwise with the processor.
+
+`hawk-agent run` says which it is: `the screen can be watched`, or why not. It
+finds the desktop by itself, also when you sign in after it started, within 15
+seconds.
+
+- **Nobody is asked first**, so that you can get in while you're away. The
+  agent itself decides who may: you, and whoever you share the computer with.
+- **To keep it to shells**, add `--no-screen`: `ExecStart=... run --no-screen`
+  in the service file.
+- **The sign-in screen isn't there**: the agent is your user's program, and
+  starts showing the desktop once you're signed in.
+- **Several screens** are shown one at a time. *All displays* changes nothing
+  yet.
+
+![Typing on that desktop from a phone](images/linux-phone.png)
+
+### Good to know
+
 - **Shells are your user's**, with your login shell and its history. They go
   on for 8 hours without anyone watching (`hawk-agent run --keep MINUTES`),
   and end with the agent, so also when it restarts.
-- **Sharing** offers only *Shell only*: whoever you share it with is you, on
-  that computer.
+- **Sharing** offers *Shell only*, and with a screen also to watch or control
+  it. Whoever has a shell, or control, can do whatever you can on that
+  computer.
 - **As root** it refuses to run, unless you add `--allow-root`: every shell
   would be a root shell.
 - **Its key** is in `~/.local/state/hawk-agent`, which only your user can
