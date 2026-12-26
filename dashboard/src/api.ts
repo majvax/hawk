@@ -4,6 +4,7 @@
 // Nothing here sees a password either: keys.ts derives what's sent from it.
 
 import { type ActivityFilter, type ActivityPage, activityQuery } from "./activity.js";
+import type { AlertWays, OfflineRule, WayKind } from "./analytics/machineAlerts.js";
 import { apiUrl, relayPageUrl, sessionToken, setSessionToken } from "./relay.js";
 import type { CreationOptionsJson, RequestOptionsJson } from "./security/webauthn.js";
 
@@ -241,6 +242,17 @@ export const setSignInAlerts = (enabled: boolean) =>
 // `mine: false` ends every session but this one.
 export const answerSignInAlert = (id: number, mine: boolean) =>
   request<void>("POST", `/api/account/sign-in-alerts/${id}`, { mine });
+
+// How this account is told about its machines (relay/src/machine_alerts.rs).
+export const getAlertWays = () => request<AlertWays>("GET", "/api/alert-ways");
+export const addAlertWay = (kind: WayKind, name: string, address: string) =>
+  request<{ id: string }>("POST", "/api/alert-ways", { kind, name, address });
+export const removeAlertWay = (id: string) => request<void>("DELETE", `/api/alert-ways/${id}`);
+export const testAlertWay = (id: string) => request<void>("POST", `/api/alert-ways/${id}/test`);
+export const getOfflineAlert = (machineId: string) =>
+  request<OfflineRule>("GET", `/api/machines/${machineId}/offline-alert`);
+export const setOfflineAlert = (machineId: string, rule: OfflineRule) =>
+  request<void>("PUT", `/api/machines/${machineId}/offline-alert`, rule);
 
 export const revokeSession = (id: number) => request<void>("DELETE", `/api/sessions/${id}`);
 export const revokeOtherSessions = () => request<void>("POST", "/api/sessions/revoke-others");

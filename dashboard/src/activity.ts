@@ -85,6 +85,8 @@ const LABELS: Record<string, [Exclude<Category, "all">, string]> = {
   invite_revoked: ["account", "Invite revoked"],
   mfa_policy_changed: ["account", "Two-factor policy changed"],
   backup_taken: ["account", "Backup taken"],
+  alert_way_added: ["account", "Way to be alerted added"],
+  alert_way_removed: ["account", "Way to be alerted removed"],
   address_refused: ["account", "Address refused"],
   networks_changed: ["account", "Allowed networks changed"],
   sign_in_alerts_changed: ["account", "Sign-in alerts changed"],

@@ -51,7 +51,7 @@ export function AlertToasts({
 }
 
 // A number field that reads as one: a bad entry keeps the last good value.
-function NumberField({
+export function NumberField({
   label,
   value,
   min,
@@ -149,6 +149,7 @@ export function AlertsDialog({
           Checked by this browser while the dashboard is open: the machine's numbers are end-to-end encrypted, so the
           relay can't watch them for you. CPU, memory, disk and temperature are checked while you're connected to the
           machine{samples ? "" : ", and need a share with analytics"}; offline, for every machine.
+          {machine.role === "owner" && " To be told with no dashboard open, use the machine's Alerts tab."}
         </p>
         <div className="alert-rules">
           <div className="alert-rule">

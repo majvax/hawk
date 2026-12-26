@@ -3017,6 +3017,59 @@ a.btn {
   min-width: 190px;
 }
 
+.tell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+}
+
+.alert-rule .tell .check {
+  min-width: 0;
+}
+
+.alert-log,
+.ways {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.alert-log li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding-left: 10px;
+  border-left: 2px solid var(--tone);
+}
+
+.alert-log time {
+  color: var(--fg-2);
+}
+
+.way {
+  display: grid;
+  gap: 6px;
+}
+
+.way-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.way-host {
+  overflow-wrap: anywhere;
+}
+
+.way-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .alert-number {
   display: inline-flex;
   align-items: center;
