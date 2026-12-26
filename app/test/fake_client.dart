@@ -96,8 +96,21 @@ class FakeClient implements Client {
   void listFiles() => calls.add('list files');
 
   @override
-  Future<void> upload({required String name, required LocalFile from}) async =>
-      name == 'broken' ? throw 'it can\'t be read' : calls.add('upload $name');
+  Future<String> upload({required String name, required LocalFile from}) async {
+    if (name == 'broken') throw 'it can\'t be read';
+    calls.add('upload $name');
+    return 'id of $name';
+  }
+
+  /// Where the PC's pointer was last sent.
+  (double, double)? pointer;
+
+  @override
+  void moveMouse({required double x, required double y}) => pointer = (x, y);
+
+  @override
+  void placeTransfers({required List<String> ids, required double x, required double y}) =>
+      calls.add('place ${ids.join(', ')} at ${x.toStringAsFixed(2)} ${y.toStringAsFixed(2)}');
 
   @override
   Future<String> download({required String name, required int size, required LocalFile to}) async {

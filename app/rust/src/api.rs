@@ -110,6 +110,8 @@ pub struct FilesNow {
     /// Why the folder can't be listed.
     pub error: Option<String>,
     pub transfers: Vec<Transfer>,
+    /// Whether files can go where they're let go on the screen.
+    pub places: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -135,6 +137,17 @@ pub struct Transfer {
     pub retryable: bool,
     /// The name the machine gave it.
     pub saved_as: Option<String>,
+    /// For one let go on the screen.
+    pub placed: Option<Placed>,
+}
+
+/// Whether a file got where it was let go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Placed {
+    Waiting,
+    There,
+    /// Why not: it's in the drop folder.
+    Not(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -383,7 +396,8 @@ impl Client {
     }
 
     /// Transfers last until the view is left.
-    pub fn upload(&self, name: String, from: LocalFile) -> Result<()> {
+    /// Gives back the transfer's id.
+    pub fn upload(&self, name: String, from: LocalFile) -> Result<String> {
         lock(&self.screen).files.as_ref().context("the machine isn't connected")?.upload(name, from)
     }
 
@@ -400,6 +414,13 @@ impl Client {
     #[frb(sync)]
     pub fn retry_transfer(&self, id: String) {
         self.files(|files| files.retry(id));
+    }
+
+    /// Has uploads go where they were let go on the screen: fractions of the
+    /// picture, as with the mouse. To be called right then.
+    #[frb(sync)]
+    pub fn place_transfers(&self, ids: Vec<String>, x: f64, y: f64) {
+        self.files(|files| files.place(ids, x, y));
     }
 
     /// Takes one that's over off the list.

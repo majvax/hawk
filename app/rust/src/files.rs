@@ -17,7 +17,7 @@ use hawk_client::crypto::{Sha256, random, to_base64};
 use hawk_client::session::Message;
 use serde_json::{Value, json};
 
-use crate::api::{FilesNow, LocalFile, RemoteFile, Transfer, TransferState};
+use crate::api::{FilesNow, LocalFile, Placed, RemoteFile, Transfer, TransferState};
 
 const LIST: u8 = 1;
 const OFFER: u8 = 2;
@@ -25,6 +25,8 @@ const CHUNK: u8 = 3;
 const FETCH: u8 = 4;
 const ACK: u8 = 5;
 const CANCEL: u8 = 6;
+pub const AIM: u8 = 7;
+const DROP: u8 = 8;
 const LISTING: u8 = 17;
 const ACCEPTED: u8 = 18;
 const PROGRESS: u8 = 19;
@@ -32,6 +34,7 @@ const DONE: u8 = 20;
 const META: u8 = 21;
 const DATA: u8 = 22;
 const ERROR: u8 = 23;
+const DROPPED: u8 = 24;
 
 const CHUNK_SIZE: u64 = 64 * 1024;
 /// Not acknowledged yet, at most.
@@ -54,6 +57,7 @@ enum Act {
     Cancel(String),
     Retry(String),
     Dismiss(String),
+    Place { ids: Vec<String>, x: f64, y: f64 },
 }
 
 /// One machine's transfers, on a thread of their own that ends when this is
@@ -88,7 +92,8 @@ impl Files {
         self.act(Act::List);
     }
 
-    pub fn upload(&self, name: String, from: LocalFile) -> Result<()> {
+    /// Gives back the transfer's id.
+    pub fn upload(&self, name: String, from: LocalFile) -> Result<String> {
         let file = match from {
             LocalFile::Path(path) => {
                 // Before opening it, which fails for a folder on Windows and waits for a pipe on Linux.
@@ -102,8 +107,10 @@ impl Files {
         let about = file.metadata()?;
         ensure!(about.is_file(), "only a file stored on this device can be sent");
         let way = Way::Up { file, hash: Some(Sha256::new()), hashed: 0, sha256: String::new(), next: 0 };
-        self.act(Act::Add(Box::new(Active::new(name, about.len(), way))));
-        Ok(())
+        let transfer = Active::new(name, about.len(), way);
+        let id = transfer.id.clone();
+        self.act(Act::Add(Box::new(transfer)));
+        Ok(id)
     }
 
     /// Gives back the transfer's id.
@@ -126,6 +133,12 @@ impl Files {
 
     pub fn dismiss(&self, id: String) {
         self.act(Act::Dismiss(id));
+    }
+
+    /// Has these uploads go where they were let go on the machine's screen,
+    /// once they're there: to be called at that moment.
+    pub fn place(&self, ids: Vec<String>, x: f64, y: f64) {
+        self.act(Act::Place { ids, x, y });
     }
 }
 
@@ -215,7 +228,16 @@ struct Active {
     message: Option<String>,
     retryable: bool,
     saved_as: Option<String>,
+    placed: Option<Placed>,
     way: Way,
+}
+
+/// Uploads let go at a place of the screen.
+struct Group {
+    id: String,
+    uploads: Vec<String>,
+    /// They're there, and the machine is dropping them.
+    dropping: bool,
 }
 
 impl Active {
@@ -229,6 +251,7 @@ impl Active {
             message: None,
             retryable: true,
             saved_as: None,
+            placed: None,
             way,
         }
     }
@@ -261,6 +284,9 @@ struct Manager {
     remote: Vec<RemoteFile>,
     error: Option<String>,
     transfers: Vec<Active>,
+    /// Whether the machine drops files on its screen for this viewer.
+    places: bool,
+    groups: Vec<Group>,
     changed: bool,
 }
 
@@ -288,7 +314,17 @@ fn run(todo: &Receiver<Act>, mut manager: Manager, report: impl Fn(FilesNow)) {
 
 impl Manager {
     fn new(send: Send) -> Self {
-        Self { send, attached: false, dir: None, remote: Vec::new(), error: None, transfers: Vec::new(), changed: false }
+        Self {
+            send,
+            attached: false,
+            dir: None,
+            remote: Vec::new(),
+            error: None,
+            transfers: Vec::new(),
+            places: false,
+            groups: Vec::new(),
+            changed: false,
+        }
     }
 
     fn now(&self) -> FilesNow {
@@ -302,12 +338,14 @@ impl Manager {
             message: transfer.message.clone(),
             retryable: transfer.retryable,
             saved_as: transfer.saved_as.clone(),
+            placed: transfer.placed.clone(),
         };
         FilesNow {
             dir: self.dir.clone(),
             remote: self.remote.clone(),
             error: self.error.clone(),
             transfers: self.transfers.iter().map(transfer).collect(),
+            places: self.places,
         }
     }
 
@@ -329,6 +367,11 @@ impl Manager {
                 }
                 if attached {
                     self.list();
+                } else {
+                    // The machine forgets where they were let go.
+                    for group in std::mem::take(&mut self.groups) {
+                        self.placed(&group, &Placed::Not("the connection dropped meanwhile".into()));
+                    }
                 }
             }
             Act::Message(message) => self.handle(message),
@@ -357,8 +400,48 @@ impl Manager {
             Act::Dismiss(id) => {
                 self.transfers.retain(|transfer| transfer.id != id || !matches!(transfer.state, Done | Failed | Cancelled));
             }
+            Act::Place { ids, x, y } => self.place(ids, x, y),
         }
         self.schedule();
+        self.drop_arrived();
+    }
+
+    fn place(&mut self, uploads: Vec<String>, x: f64, y: f64) {
+        if !self.attached || !self.places || uploads.is_empty() {
+            return;
+        }
+        let id = new_id();
+        for transfer in self.transfers.iter_mut().filter(|transfer| uploads.contains(&transfer.id)) {
+            transfer.placed = Some(Placed::Waiting);
+        }
+        (self.send)(AIM, json!({ "id": id, "x": x, "y": y }), Vec::new());
+        self.groups.push(Group { id, uploads, dropping: false });
+    }
+
+    fn placed(&mut self, group: &Group, how: &Placed) {
+        use TransferState::{Cancelled, Failed};
+        for transfer in self.transfers.iter_mut().filter(|transfer| group.uploads.contains(&transfer.id)) {
+            let sent = !matches!(transfer.state, Cancelled | Failed);
+            transfer.placed = sent.then(|| how.clone());
+        }
+    }
+
+    /// Has the machine drop those that are all there, together.
+    fn drop_arrived(&mut self) {
+        use TransferState::{Cancelled, Done, Failed};
+        for group in self.groups.iter_mut().filter(|group| !group.dropping) {
+            let uploads = || self.transfers.iter().filter(|transfer| group.uploads.contains(&transfer.id));
+            if uploads().any(|transfer| !matches!(transfer.state, Done | Failed | Cancelled)) {
+                continue;
+            }
+            let there = uploads().filter(|transfer| transfer.state == Done);
+            let names: Vec<_> = there.filter_map(|transfer| transfer.saved_as.as_deref()).collect();
+            (self.send)(DROP, json!({ "id": group.id, "names": names }), Vec::new());
+            group.dropping = true;
+        }
+        // One without any left is over: the machine doesn't answer.
+        let done = |id: &String| self.transfers.iter().any(|transfer| transfer.id == *id && transfer.state == Done);
+        self.groups.retain(|group| !group.dropping || group.uploads.iter().any(done));
     }
 
     fn find(&self, id: &str) -> Option<usize> {
@@ -415,6 +498,7 @@ impl Manager {
         }
         if over {
             self.schedule();
+            self.drop_arrived();
         }
         self.transfers.iter().any(|transfer| transfer.state == TransferState::Hashing)
     }
@@ -424,6 +508,7 @@ impl Manager {
         if op == LISTING {
             self.dir = header["dir"].as_str().map(str::to_owned);
             self.remote = header["files"].as_array().into_iter().flatten().filter_map(remote).collect();
+            self.places = header["places"].as_bool().unwrap_or_default();
             return;
         }
         let id = header["id"].as_str().unwrap_or_default();
@@ -431,6 +516,16 @@ impl Manager {
         if op == ERROR && id.is_empty() {
             self.error = Some(why().unwrap_or_else(|| "the machine couldn't list its files".into()));
             return;
+        }
+        if let Some(at) = self.groups.iter().position(|group| group.id == id) {
+            let group = self.groups.remove(at);
+            let how = match op {
+                DROPPED => Placed::There,
+                _ => Placed::Not(why().unwrap_or_else(|| "the machine refused".into())),
+            };
+            self.placed(&group, &how);
+            // They may have left the folder.
+            return self.list();
         }
         let Some(at) = self.find(id) else { return };
         let transfer = &mut self.transfers[at];
@@ -608,6 +703,10 @@ mod tests {
         /// By their hash, as a real one keeps them.
         partial: HashMap<String, Vec<u8>>,
         uploads: HashMap<String, (String, u64, String)>,
+        /// Whether what's on the screen takes files, and those it got.
+        takes: bool,
+        aimed: Vec<(f64, f64)>,
+        dropped: Vec<Value>,
         now: FilesNow,
     }
 
@@ -617,8 +716,8 @@ mod tests {
             let send = move |op, header, data| drop(send.send((op, header, data)));
             let files = Files::start(Box::new(send), move |now| drop(tell.send(now)));
             files.attach(true);
-            let (folder, partial, uploads) = Default::default();
-            Self { files, asked, news, folder, partial, uploads, now: FilesNow::default() }
+            let (folder, partial, uploads, aimed, dropped) = Default::default();
+            Self { files, asked, news, folder, partial, uploads, takes: true, aimed, dropped, now: FilesNow::default() }
         }
 
         fn say(&self, op: u8, header: Value, data: &[u8]) {
@@ -640,7 +739,7 @@ mod tests {
                         .iter()
                         .map(|(name, data)| json!({ "name": name, "size": data.len(), "modified": 7 }))
                         .collect();
-                    self.say(LISTING, json!({ "dir": "C:\\Drop", "files": files }), &[]);
+                    self.say(LISTING, json!({ "dir": "C:\\Drop", "files": files, "places": true }), &[]);
                 }
                 OFFER => {
                     let hash = header["sha256"].as_str().unwrap().to_owned();
@@ -664,6 +763,15 @@ mod tests {
                     self.say(META, json!({ "id": id, "size": data.len(), "sha256": to_base64(&sha256(data)) }), &[]);
                     for (at, chunk) in data[from..].chunks(64 * 1024).enumerate() {
                         self.say(DATA, json!({ "id": id, "offset": from + at * 64 * 1024 }), chunk);
+                    }
+                }
+                AIM => self.aimed.push((header["x"].as_f64().unwrap(), header["y"].as_f64().unwrap())),
+                DROP => {
+                    self.dropped.push(header["names"].clone());
+                    if self.takes {
+                        self.say(DROPPED, json!({ "id": id }), &[]);
+                    } else {
+                        self.say(ERROR, json!({ "id": id, "message": "something else is there now" }), &[]);
                     }
                 }
                 _ => {}
@@ -810,6 +918,45 @@ mod tests {
         while !here.names().is_empty() {
             assert!(start.elapsed() < Duration::from_secs(5));
         }
+    }
+
+    #[test]
+    fn dropped_where_they_were_let_go() {
+        let (here, mut machine) = (Folder::new(), Machine::new());
+        machine.until(|now| now.places);
+        for (name, size) in [("a", 700_000), ("b", 10), ("c", 200_000), ("d", 300_000)] {
+            std::fs::write(here.0.join(name), some_data(size)).unwrap();
+        }
+        let send = |machine: &Machine, name: &str| machine.files.upload(name.into(), here.path(name)).unwrap();
+        // Together, once all are there, and without one cancelled meanwhile.
+        let ids: Vec<_> = ["a", "b", "c"].map(|name| send(&machine, name)).into();
+        machine.files.place(ids.clone(), 0.25, 0.5);
+        machine.files.cancel(ids[2].clone());
+        let there = |now: &FilesNow| now.transfers.iter().filter(|each| each.placed == Some(Placed::There)).count();
+        machine.until(|now| there(now) == 2);
+        assert_eq!((&machine.aimed[..], &machine.dropped[..]), (&[(0.25, 0.5)][..], &[json!(["a", "b"])][..]));
+
+        // It can't, or the view drops: they stay in the folder.
+        machine.takes = false;
+        machine.files.place(vec![send(&machine, "b")], 0.0, 1.0);
+        let why = |now: &FilesNow| now.transfers.last().and_then(|each| each.placed.clone());
+        machine.until(|now| why(now) == Some(Placed::Not("something else is there now".into())));
+        machine.files.place(vec![send(&machine, "d")], 0.0, 1.0);
+        machine.files.attach(false);
+        machine.until(|now| matches!(why(now), Some(Placed::Not(why)) if why.contains("connection")));
+        machine.files.attach(true);
+        machine.until(|now| now.transfers.last().unwrap().state == TransferState::Done);
+        assert_eq!(machine.dropped.len(), 2);
+
+        // Nothing left of it: the machine is told, and nothing waits.
+        let id = send(&machine, "c");
+        machine.files.place(vec![id.clone()], 0.0, 1.0);
+        machine.files.cancel(id);
+        machine.until(|now| now.transfers.last().unwrap().state == TransferState::Cancelled);
+        while machine.dropped.len() < 3 {
+            machine.answer();
+        }
+        assert_eq!(machine.dropped[2], json!([]));
     }
 
     #[test]
