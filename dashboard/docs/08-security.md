@@ -52,9 +52,13 @@ have to trust with your screen.
   processes (`csrss`, `wininit`, `smss`, `lsass`, `services`, `winlogon`,
   `svchost`, `dwm`, `fontdrvhost`, System), anything marked critical or protected, and Hawk itself, and it
   names the process by PID and start time, so a reused PID is never hit.
-- **Alerts are checked in your browser.** The machine's numbers are sealed
-  for you, so the relay can't evaluate thresholds; the dashboard does, while
-  it's open, and keeps your thresholds in the browser.
+- **A machine checks its own alerts.** Its numbers are sealed for you, so the
+  relay can't hold them against a limit; the machine does, and only its owner
+  sets the limits. What it then asks the relay to pass on ("CPU over 90%") the
+  relay and the service that carries it can read, unless you turn details off
+  for that way. The relay only uses ways the owner's own account set up,
+  whatever the machine asks for, and keeps their addresses encrypted. It
+  doesn't call addresses in its own network unless its admin allows it.
 - **It connects out only.** Nothing listens on the PC, so there's nothing
   to reach from outside.
 - **It pins the relay's key**, so a rogue certificate authority or an

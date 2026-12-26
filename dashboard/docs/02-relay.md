@@ -153,6 +153,7 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `HAWK_SECRET_KEY_PATH` | `secret.key` beside the database | The key two-factor secrets are encrypted with. |
 | `HAWK_SMTP_URL` | none | Mail server, to send verification links and security notices. See [Email](#email). |
 | `HAWK_MAIL_FROM` | none | Sender address, e.g. `Hawk <hawk@example.com>`. |
+| `HAWK_ALERTS_PRIVATE` | off | `1` lets [alerts](/docs/analytics#alerts) call addresses in the relay's own network, and over plain `http`: a home automation server, your own ntfy. Every account can then make the relay call them, so leave it off if you don't trust them all. |
 | `FRONTEND_DIST` | `../dashboard/dist` | The built dashboard to serve. |
 | `HAWK_ALLOWED_ORIGINS` | none | Other origins that may sign in to this relay, comma separated: the desktop app (`http://tauri.localhost,tauri://localhost`) and any separately hosted dashboard. They get bearer tokens instead of the cookie. |
 | `HAWK_TRUSTED_PROXIES` | none | Reverse proxies in front of the relay, as addresses or networks (`127.0.0.1, 10.0.0.0/24`), comma separated. See [Behind a reverse proxy](#behind-a-reverse-proxy). |
@@ -242,8 +243,8 @@ but `localhost`.
 ## Email
 
 Optional. With a mail server set, the relay asks new accounts to confirm
-their address, and tells account holders when their sign-in settings
-change.
+their address, tells account holders when their sign-in settings change,
+and can send them their machines' [alerts](/docs/analytics#alerts).
 
 ```sh
 HAWK_SMTP_URL='smtps://user:password@mail.example.com:465'

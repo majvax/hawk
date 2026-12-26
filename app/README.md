@@ -22,6 +22,7 @@ files.
 | `lib/picture_clipboard.dart`, `linux/runner/clipboard_channel.cc`, `windows/runner/picture_clipboard.cpp`, `Pictures.kt`, `rust/src/pictures.rs` | Pictures on the clipboard |
 | `lib/full_screen.dart`, `linux/runner/window_channel.cc`, `windows/runner/flutter_window.cpp` | Filling the screen |
 | `lib/notifications.dart`, `linux/runner/notification_channel.cc`, `windows/runner/notifications.cpp`, `Notifications.kt` | The system's notifications |
+| `lib/machine_alerts.dart` | What a machine tells with no app open, and by which ways, as in `dashboard/src/analytics/machineAlerts.ts` |
 | `lib/alerts.dart`, `lib/alert_watch.dart` | What's worth a warning, as in `dashboard/src/analytics/alerts.ts` and `useAlerts.ts`: change them together |
 | `lib/add_machine.dart`, `lib/enrollment.dart` | Adding a PC, as in `dashboard/src/pages/Machines.tsx` and `dashboard/src/setupFile.ts`: change them together |
 | `lib/admin_page.dart` | The relay's accounts, for its admin, as in `dashboard/src/pages/Admin.tsx`: change them together |
@@ -113,7 +114,12 @@ The relay asks for a fresh two-factor code before it changes any of this, if you
 
 <img src="alerts.png" width="600" alt="Setting what to be warned about, and a warning that the processor is busy">
 
-*Alerts* on a machine's page sets what's worth a warning: a busy processor, memory or a disk nearly full, too hot, or
+*Alerts* in *Settings* has the ways to tell you about your machines with the app closed (email, ntfy, Discord, Slack, a
+webhook), and a machine's *Alerts* tab what each one tells. The machine checks that by itself, and the relay passes it on.
+
+<img src="alerts-tab.png" width="300" alt="A PC's Alerts tab on a phone: offline for five minutes and a busy processor tell the phone">
+
+*Set up* at the end of that tab, or *Alerts* on a machine that's shared with you, sets what this app warns of itself: a busy processor, memory or a disk nearly full, too hot, or
 offline. They're checked while the app is open. Offline is checked for every machine; the rest only for the one you're
 connected to, or whose Analytics, Processes or Config you have open, since only you can read its numbers. The rules are
 this device's own, and logging out forgets them.
