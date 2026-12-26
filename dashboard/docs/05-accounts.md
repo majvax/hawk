@@ -116,7 +116,7 @@ removes every passkey, authenticator and recovery code, and signs you
 out. Then sign in with your password and set it up again.
 
 The admin can't reset their own there, only with
-`hawk-relay reset-two-factor <email>` [on the relay's computer](02-relay.md#manage-it-from-the-terminal).
+`hawk-relay reset-two-factor <email>` [on the relay's computer](/docs/relay#manage-it-from-the-terminal).
 Keep your recovery codes somewhere safe.
 
 ### Requiring it for everyone
@@ -175,7 +175,7 @@ your passkey or a code.
 
 Behind a reverse proxy the relay has to be told which proxy to trust, or
 every sign-in looks like it comes from the same address: see
-[Running the relay](02-relay.md#behind-a-reverse-proxy).
+[Running the relay](/docs/relay#behind-a-reverse-proxy).
 
 Signing in on a new browser asks for your password again. That's what
 unlocks your identity key in that browser.
@@ -194,7 +194,7 @@ The page shows your address now, and won't save lists that would lock you
 out. Home connections often change address, though: if yours does and you
 can't get in, ask the admin to use **Clear networks** in the Admin tab. If
 you are the admin, run this on the relay's computer ([more
-commands](02-relay.md#manage-it-from-the-terminal)):
+commands](/docs/relay#manage-it-from-the-terminal)):
 
 ```sh
 sudo /opt/hawk/hawk-relay clear-networks you@example.com
@@ -214,7 +214,7 @@ The relay keeps a log of who did what, and from which address:
   was done in it. Someone it's shared with sees only their own.
 - **Admin → Activity**: everything, for the admin, including failed
   sign-ins for addresses that have no account, and networks the relay's
-  [address lists](02-relay.md#limit-who-can-connect) kept out.
+  [address lists](/docs/relay#limit-who-can-connect) kept out.
 
 What's recorded: sign-ins and failures, wrong second-factor codes and
 passkey answers, step-ups (and whether with a passkey, a code or a recovery
@@ -228,7 +228,7 @@ Never a password, a code or a key.
 
 Events are kept 90 days unless the relay's operator sets otherwise. The
 address is the one the relay sees: behind a reverse proxy, the proxy's,
-unless the operator [named it as trusted](02-relay.md#behind-a-reverse-proxy).
+unless the operator [named it as trusted](/docs/relay#behind-a-reverse-proxy).
 It's shown to whoever it was, the owner of the machine it was on, and the
 admin; not to the account something was done to (a shared user doesn't see
 the owner's address on the share).

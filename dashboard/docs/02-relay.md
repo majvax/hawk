@@ -316,7 +316,7 @@ two-factor, back up, update. It asks before it changes anything.
 | `invite` | Makes an invite link, for one new account. |
 | `disable <email>`, `enable <email>` | Signs someone out and keeps them out, or lets them back in. Not the last admin. |
 | `reset-two-factor <email>` | For someone who lost their second factor and their recovery codes. It works on the admin's account too. |
-| `clear-networks <email>` | Lifts an account's [limits on where it can be used from](05-accounts.md#limit-where-your-account-works). |
+| `clear-networks <email>` | Lifts an account's [limits on where it can be used from](/docs/accounts#limit-where-your-account-works). |
 | `backup` | Backs up the database now, into the [backups' folder](#scheduled-backups). It counts as one of those kept. |
 | `update`, `update --check` | Installs the newest release, or only looks for one. For a relay installed by hawk-setup. |
 
