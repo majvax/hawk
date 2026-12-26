@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hawk/alerts.dart';
 import 'package:hawk/chart.dart';
 import 'package:hawk/kept.dart';
+import 'package:hawk/machine_alerts.dart';
 import 'package:hawk/machines_page.dart';
 import 'package:hawk/sign_in_page.dart';
 import 'package:hawk/local_files.dart';
@@ -270,8 +271,8 @@ void main() {
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    // Adding a tag, Alerts, Terminal, then Connect.
-    for (var i = 0; i < 4; i++) {
+    // Adding a tag, Terminal, then Connect.
+    for (var i = 0; i < 3; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -1557,6 +1558,7 @@ void main() {
     await picture(tester, 'add-arrived-phone');
     await press(tester, 'OPEN NEW-PC');
     // The last tabs are out of sight.
+    await press(tester, 'ALERTS');
     await press(tester, 'SHARING');
     await press(tester, 'MACHINE');
     client.answers.remove(endorse);
@@ -1582,6 +1584,7 @@ void main() {
     expect(find.text('UNVERIFIED'), findsOneWidget);
     await press(tester, 'NEW-PC');
     // The last tabs are out of sight.
+    await press(tester, 'ALERTS');
     await press(tester, 'SHARING');
     await press(tester, 'MACHINE');
     expect(find.textContaining('may not be your machine'), findsOneWidget);
@@ -2049,6 +2052,139 @@ void main() {
     (desktop, 'desktop', TargetPlatform.linux),
     (phone, 'phone', TargetPlatform.android),
   ]) {
+    testWidgets('what a machine tells with no app open, on a $name', (tester) async {
+      final client = await open(tester, size, few);
+      client.answers['GET /api/alert-ways'] = {
+        'ways': [
+          {'id': 'a', 'kind': 'email', 'name': 'Email'},
+          {'id': 'b', 'kind': 'ntfy', 'name': 'Phone', 'host': 'ntfy.sh'},
+        ],
+        'email': true,
+      };
+      final id = Uri.encodeComponent(few.first.id);
+      client.answers['GET /api/machines/$id/offline-alert'] = {
+        'enabled': false,
+        'seconds': 300,
+        'tell': ['gone'],
+        'over': true,
+      };
+      await press(tester, few.first.name);
+      await press(tester, 'ALERTS');
+      expect(find.text('OFFLINE'), findsOneWidget);
+
+      // The relay's half needs no machine.
+      await press(tester, 'Offline for');
+      await tester.tap(find.bySemanticsLabel('Offline: tell\nPhone'));
+      await tester.pumpAndSettle();
+      await press(tester, 'SAVE');
+      expect(client.sent.last.$1, 'PUT /api/machines/$id/offline-alert');
+      expect(client.sent.last.$2, {
+        'enabled': true,
+        'seconds': 300,
+        'tell': ['b'],
+        'over': true,
+      });
+
+      client.events.add(
+        const AppEvent.watching(
+          canControl: true,
+          canShell: true,
+          clipboard: true,
+          pictures: true,
+          files: true,
+          metrics: true,
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(client.calls.last, 'metrics 3 5m');
+      void tell(int op, Object data) => client.events.add(AppEvent.metrics(op: op, data: jsonEncode(data)));
+      tell(17, {'alerts': true});
+      await tester.pump();
+      await tester.pump();
+      expect(client.calls.last, 'metrics 5');
+      Map<String, Object?> rule(bool on, double limit, int seconds, List<String> tell) => {
+        'enabled': on,
+        'limit': limit,
+        'seconds': seconds,
+        'tell': tell,
+      };
+      final rules = {
+        'cpu': rule(true, 90, 60, ['b']),
+        'memory': rule(false, 90, 10, []),
+        'disk': rule(true, 10, 0, ['a', 'gone']),
+        'temperature': rule(false, 90, 10, []),
+        'discreet': <String>[],
+        'over': true,
+      };
+      final at = DateTime(2026, 7, 1, 9, 12).millisecondsSinceEpoch;
+      tell(24, {
+        'rules': rules,
+        'log': [
+          {'t': at, 'kind': 'disk', 'fired': true, 'message': '/ has 6% free (under 10%)'},
+          {'t': at - 60000, 'kind': 'cpu', 'fired': false, 'message': 'CPU back under 90%'},
+        ],
+        'active': ['disk'],
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('/ has 6% free (under 10%)'), findsOneWidget);
+      final last = tester.getTopLeft(find.text('/ has 6% free (under 10%)')).dy;
+      expect(tester.getTopLeft(find.text('CPU back under 90%')).dy, greaterThan(last));
+      await picture(tester, 'machine-alerts-$name');
+
+      await tester.ensureVisible(find.bySemanticsLabel('CPU over: tell\nEmail'));
+      await tester.tap(find.bySemanticsLabel('CPU over: tell\nEmail'));
+      await tester.pumpAndSettle();
+      await press(tester, 'SAVE ON THE MACHINE');
+      final wanted = {
+        ...rules,
+        'cpu': rule(true, 90, 60, ['a', 'b']),
+        'disk': rule(true, 10, 0, ['a']),
+      };
+      expect(client.calls.last, startsWith('alerts '));
+      expect(jsonDecode(client.calls.last.substring(7)), wanted);
+      tell(24, {'rules': wanted, 'log': <Object>[], 'active': <Object>[]});
+      await tester.pumpAndSettle();
+      expect(find.text('The machine has it.'), findsOneWidget);
+
+      // It refuses, or it's older.
+      await press(tester, 'SAVE ON THE MACHINE');
+      tell(23, {'message': 'these alerts make no sense'});
+      await tester.pumpAndSettle();
+      expect(find.text('these alerts make no sense'), findsOneWidget);
+      expect(find.text('SAVE ON THE MACHINE'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(platform));
+
+    testWidgets('ways to be told on a $name', (tester) async {
+      sized(tester, size);
+      final client = FakeClient();
+      client.answers['GET /api/alert-ways'] = {
+        'ways': [
+          {'id': 'b', 'kind': 'ntfy', 'name': 'Phone', 'host': 'ntfy.sh', 'lastError': 'it answered 404 Not Found'},
+        ],
+        'email': false,
+      };
+      await tester.pumpWidget(
+        HawkApp(
+          home: Scaffold(
+            body: SingleChildScrollView(child: AlertWaysSection(client: client)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('it answered 404 Not Found'), findsOneWidget);
+      await picture(tester, 'alert-ways-$name');
+      await press(tester, 'TEST');
+      expect(client.sent.last, ('POST /api/alert-ways/b/test', null));
+      expect(find.textContaining('Sent to Phone'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, 'https://ntfy.sh/my-topic');
+      await press(tester, 'ADD');
+      expect(client.sent.last.$1, 'POST /api/alert-ways');
+      expect(client.sent.last.$2, {'kind': 'ntfy', 'name': 'ntfy', 'address': 'https://ntfy.sh/my-topic'});
+      await press(tester, 'REMOVE');
+      expect(client.sent.last, ('DELETE /api/alert-ways/b', null));
+    }, variant: TargetPlatformVariant.only(platform));
+
     testWidgets('a warning: set, fired, and cleared', (tester) async {
       const watching = AppEvent.watching(
         canControl: true,
@@ -2072,14 +2208,19 @@ void main() {
       await tester.pumpAndSettle();
       expect(client.calls, isNot(contains('metrics 1')));
 
+      // An older relay has only this app's own.
+      client.answers['GET /api/alert-ways'] = const RelayError(message: 'not found', stepUp: false);
       await press(tester, 'ALERTS');
+      expect(find.textContaining('This server can\'t pass alerts on'), findsOneWidget);
+      await press(tester, 'SET UP');
       await press(tester, 'CPU over');
       await tester.enterText(find.widgetWithText(TextField, '60'), '5');
       await press(tester, 'Offline for');
       await picture(tester, 'alerts-$name');
       await press(tester, 'SAVE');
       // The numbers come for the rule now, whatever the tab.
-      expect(client.calls, contains('metrics 1'));
+      await press(tester, 'PROCESSES');
+      expect(client.calls, allOf(contains('metrics 1'), isNot(contains('metrics 2'))));
       expect(kept.alerts('Living room PC').toJson()['cpu'], {'on': true, 'limit': 90, 'seconds': 5});
 
       await seconds(4, cpu: 97);
@@ -2233,6 +2374,7 @@ void main() {
     expect(find.text('2h ago'), findsOneWidget);
     expect(find.textContaining('unknown account'), findsOneWidget);
     await picture(tester, 'activity-phone');
+    await press(tester, 'ALERTS');
     await press(tester, 'SHARING');
     await picture(tester, 'sharing-phone');
 

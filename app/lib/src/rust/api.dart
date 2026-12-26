@@ -199,6 +199,10 @@ abstract class Client implements RustOpaqueInterface {
   /// only for the system's store for secrets ([`keep`]).
   String? session();
 
+  /// Has the machine watch its own numbers by these rules, as JSON. Only its
+  /// owner's. Answered with [`AppEvent::Metrics`], as asking for them is.
+  void setAlerts({required String rules});
+
   /// The owner's word that `key` is that machine's.
   Signed signMachine({required String machine, required String key});
 

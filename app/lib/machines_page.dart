@@ -36,6 +36,7 @@ enum _Tab {
   analytics('Analytics', LiveTab.analytics),
   processes('Processes', LiveTab.processes),
   config('Config', LiveTab.config),
+  alerts('Alerts', LiveTab.alerts),
   activity('Activity'),
   sharing('Sharing'),
   machine('Machine');
@@ -312,6 +313,7 @@ class _MachinesPageState extends State<MachinesPage> {
   static List<_Tab> _tabs(Machine machine) => [
     if (machine.canSeeMetrics) ...[_Tab.analytics, _Tab.processes],
     if (machine.canSeeConfig) _Tab.config,
+    if (machine.role == 'owner') _Tab.alerts,
     _Tab.activity,
     if (machine.role == 'owner') ...[_Tab.sharing, _Tab.machine],
   ];
@@ -736,6 +738,7 @@ class _MachinesPageState extends State<MachinesPage> {
               events: _events.stream,
               tab: live,
               sampling: _alerts.rules(machine.id).needSamples,
+              onLocalAlerts: () => _setAlerts(machine),
             ),
             _Tab.activity => ActivityList(client: widget.client, machine: machine.id),
             _Tab.sharing => SharingPanel(client: widget.client, machine: machine),
@@ -754,7 +757,8 @@ class _MachinesPageState extends State<MachinesPage> {
 
   List<Widget> _alertsOf(Machine machine) => [
     if (_alerts.active(machine.id) case final firing when firing.isNotEmpty) AlertTag(firing),
-    HawkButton('Alerts', small: true, onPressed: () => _setAlerts(machine)),
+    // An owner's are on the tab.
+    if (machine.role != 'owner') HawkButton('Alerts', small: true, onPressed: () => _setAlerts(machine)),
   ];
 
   Widget _updateButton(Machine machine, String update) {

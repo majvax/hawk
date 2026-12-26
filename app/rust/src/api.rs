@@ -713,6 +713,17 @@ impl Client {
         view::act(&self.connection, move |view| view.message(Request::Metrics, op, &header, &[]));
     }
 
+    /// Has the machine watch its own numbers by these rules, as JSON. Only its
+    /// owner's. Answered with [`AppEvent::Metrics`], as asking for them is.
+    #[frb(sync)]
+    pub fn set_alerts(&self, rules: String) {
+        const SET_ALERTS: u8 = 6;
+        let Ok(rules) = serde_json::from_str::<serde_json::Value>(&rules) else { return };
+        view::act(&self.connection, move |view| {
+            view.message(Request::Metrics, SET_ALERTS, &json!({ "rules": rules }), &[])
+        });
+    }
+
     /// Whether to have the numbers of every machine that's online and shares
     /// them, beside those of the open view.
     #[frb(sync)]

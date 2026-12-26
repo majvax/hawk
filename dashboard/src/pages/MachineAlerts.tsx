@@ -278,7 +278,7 @@ function NumbersAlerts({
         <span className="muted">Nothing so far.</span>
       ) : (
         <ul className="alert-log">
-          {[...alerts.log].reverse().map((entry) => (
+          {alerts.log.map((entry) => (
             <li key={`${entry.t}-${entry.kind}-${entry.fired}`} className={entry.fired ? "tone-err" : "tone-ok"}>
               <time dateTime={new Date(entry.t).toISOString()}>{new Date(entry.t).toLocaleString()}</time>
               <span>{entry.message}</span>
@@ -295,12 +295,14 @@ export function MachineAlertsPanel({
   metrics,
   actions,
   secured,
+  onHere,
   notConnected,
 }: {
   machine: Machine;
   metrics: MetricsState;
   actions: MetricsActions;
   secured: boolean;
+  onHere: () => void; // what this browser checks by itself
   notConnected: ReactNode;
 }): JSX.Element {
   const [ways, setWays] = useState<AlertWay[] | null>(null);
@@ -318,10 +320,24 @@ export function MachineAlertsPanel({
     );
   }, []);
 
+  const here = (
+    <section className="block">
+      <div className="block-head">
+        <span className="label">In this browser</span>
+      </div>
+      <p className="prose muted">Warnings on this page while the dashboard is open, and nowhere else.</p>
+      <div>
+        <button type="button" className="btn" onClick={onHere}>
+          Set up
+        </button>
+      </div>
+    </section>
+  );
   if (error !== null) {
     return (
       <div className="pane-body">
         <Alert>{error}</Alert>
+        {here}
       </div>
     );
   }
@@ -344,6 +360,7 @@ export function MachineAlertsPanel({
         {secured && !metrics.enabled && <div className="empty">This machine's config has its analytics off.</div>}
         {secured && metrics.enabled && <NumbersAlerts metrics={metrics} actions={actions} ways={ways} />}
       </section>
+      {here}
     </div>
   );
 }
