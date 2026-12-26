@@ -234,7 +234,7 @@ void main() {
 
     const stats = Stats(received: 60, shown: 60, kbps: 8200, decodeMs: 1.2, roundTripMs: 24);
     client.events
-      ..add(const AppEvent.watching(canControl: true, canShell: true))
+      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true))
       ..add(const AppEvent.stats(stats: stats));
     await tester.pumpAndSettle();
     expect(find.text('LIVE'), findsOneWidget);
@@ -287,7 +287,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('no speakers'), findsOneWidget);
 
-    await tester.tap(find.bySemanticsLabel('Sound on').first);
+    await tester.tap(find.bySemanticsLabel('More').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Turn the sound off'));
     await tester.pumpAndSettle();
     expect(client.sound, false);
     await tester.tap(find.bySemanticsLabel('Disconnect').first);
@@ -295,9 +297,94 @@ void main() {
     client.sound = null;
     await connect();
     expect(client.sound, false);
+    tester.view.physicalSize = desktop * 2;
+    await tester.pumpAndSettle();
     expect(find.bySemanticsLabel('Sound off'), findsWidgets);
     go([AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]);
     expect(client.sound, false);
+  }, variant: both);
+
+  testWidgets('the clipboard, both ways', (tester) async {
+    String? mine = 'from here';
+    tester.binding.defaultBinaryMessenger
+      ..setMockMethodCallHandler(const MethodChannel('hawk/video'), (call) async => call.method == 'texture' ? 1 : null)
+      ..setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') mine = (call.arguments as Map)['text'] as String;
+        return call.method == 'Clipboard.getData' && mine != null ? {'text': mine} : null;
+      });
+    final client = await open(tester, desktop, few);
+    await tester.tap(find.text('Living room PC'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONNECT'));
+    await tester.pumpAndSettle();
+    client.events
+      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true))
+      ..add(const AppEvent.elevated(elevated: true));
+    await tester.pumpAndSettle();
+    client.calls.clear();
+
+    Future<void> choose(String what) async {
+      await tester.tap(find.bySemanticsLabel('More').first);
+      await tester.pumpAndSettle();
+      await picture(tester, 'more');
+      await tester.tap(find.text(what));
+      await tester.pumpAndSettle(const Duration(milliseconds: 250));
+    }
+
+    const v = ['KeyV down', 'KeyV up'];
+    await choose('Paste my clipboard');
+    expect(client.calls, ['paste from here', 'ControlLeft down', ...v, 'ControlLeft up']);
+    client.calls.clear();
+
+    // Ctrl+V: the text goes first, and Ctrl isn't pressed twice.
+    Focus.of(tester.element(find.byType(Texture))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(client.calls, ['ControlLeft down', 'paste from here']);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(client.calls.skip(2), v);
+    client.calls.clear();
+
+    // With nothing here, it's the PC's own that's pasted.
+    mine = null;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    expect(client.calls, [...v, 'ControlLeft up']);
+    client.calls.clear();
+
+    // More than a PC takes: not sent, and nothing else pasted instead.
+    mine = 'é' * (128 * 1024 + 1);
+    await choose('Paste my clipboard');
+    expect(client.calls, isEmpty);
+    expect(find.textContaining('256 KB at most'), findsOneWidget);
+
+    await choose('Copy the PC\'s clipboard to mine');
+    expect(client.calls, ['read the clipboard']);
+    client.events.add(const AppEvent.clipboard(text: 'from the PC', pushed: false));
+    await tester.pumpAndSettle();
+    expect(mine, 'from the PC');
+    expect(find.textContaining('is on yours now'), findsOneWidget);
+
+    // Its owner lets every copy go out.
+    client.events.add(const AppEvent.clipboard(text: 'a copy', pushed: true));
+    await tester.pumpAndSettle();
+    expect(mine, 'a copy');
+
+    await choose('Copy the PC\'s clipboard to mine');
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('didn\'t send'), findsOneWidget);
+
+    // Watching only, on a PC that keeps its clipboard to itself.
+    client.events
+      ..add(const AppEvent.watching(canControl: false, canShell: false, clipboard: false))
+      ..add(const AppEvent.elevated(elevated: false));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('More'), findsNothing);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
   }, variant: both);
 
   void say(FakeClient client, int op, Map<String, Object?> header, [String data = '']) =>
@@ -312,7 +399,7 @@ void main() {
     await tester.pumpAndSettle();
     client.events
       ..add(const AppEvent.elevated(elevated: false))
-      ..add(const AppEvent.watching(canControl: true, canShell: true));
+      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true));
     await tester.pumpAndSettle();
     expect(client.shell, isEmpty);
     await tester.tap(find.text('CONFIRM'));
@@ -413,7 +500,7 @@ void main() {
     // The relay says so before the machine answers.
     void accept() => client.events
       ..add(const AppEvent.elevated(elevated: true))
-      ..add(const AppEvent.watching(canControl: true, canShell: true));
+      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true));
     accept();
     await tester.pump();
     await tester.pump();
@@ -437,7 +524,7 @@ void main() {
     await tester.pumpAndSettle();
     client.events
       ..add(const AppEvent.elevated(elevated: true))
-      ..add(const AppEvent.watching(canControl: true, canShell: false));
+      ..add(const AppEvent.watching(canControl: true, canShell: false, clipboard: true));
     await tester.pumpAndSettle();
     expect(find.textContaining('doesn\'t allow shells'), findsOneWidget);
     expect(client.shell, isEmpty);

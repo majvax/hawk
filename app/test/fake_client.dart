@@ -71,6 +71,12 @@ class FakeClient implements Client {
   void mute({required bool muted}) => sound = !muted;
 
   @override
+  void paste({required String text}) => calls.add('paste $text');
+
+  @override
+  void readClipboard() => calls.add('read the clipboard');
+
+  @override
   void stop() => calls.add('stop');
 
   @override

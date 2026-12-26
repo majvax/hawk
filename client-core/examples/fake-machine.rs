@@ -116,6 +116,7 @@ async fn play(machine: &mut FakeMachine, pictures: &[(bool, Vec<u8>)], sound: &[
     let mut beat = tokio::time::interval(Duration::from_millis(20));
     let start = clock.tick().await;
     let mut capturing = false;
+    let (mut clipboard, mut answers) = (b"copied on the pretend PC".to_vec(), 0);
     let mut next = (0..pictures.len()).cycle();
     let mut next_sound = sound.iter().cycle();
     loop {
@@ -152,6 +153,20 @@ async fn play(machine: &mut FakeMachine, pictures: &[(bool, Vec<u8>)], sound: &[
                     "input" => {
                         if let Some(viewer) = viewers.get(&viewer) {
                             println!("{}", String::from_utf8_lossy(&viewer.open_input(&message)));
+                        }
+                    }
+                    "clipboard" => {
+                        let Some(viewer) = viewers.get(&viewer) else { continue };
+                        match viewer.open(&message, b"hawk-clipboard-v1").split_first() {
+                            Some((1, text)) => {
+                                clipboard = text.to_vec();
+                                println!("on the clipboard: {}", String::from_utf8_lossy(text));
+                            }
+                            _ => {
+                                answers += 1;
+                                let sealed = viewer.seal_clipboard(answers, &clipboard);
+                                machine.say(json!({ "type": "clipboard", "viewer": viewer.id, "sealed": sealed })).await;
+                            }
                         }
                     }
                     "power" => {

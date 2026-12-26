@@ -49,7 +49,8 @@ pub struct Machine {
 pub enum AppEvent {
     Machines { machines: Vec<Machine> },
     /// The machine let us in. `can_shell` is off too if its config says so.
-    Watching { can_control: bool, can_shell: bool },
+    /// `clipboard` is whether its clipboard is shared with us at all.
+    Watching { can_control: bool, can_shell: bool, clipboard: bool },
     /// Whether input gets through; if not, ask for a code and step up.
     Elevated { elevated: bool },
     /// The picture's size, once it's known or when it changes.
@@ -58,6 +59,9 @@ pub enum AppEvent {
     /// From the machine's shells: an op, a JSON header and bytes, as in
     /// machine/service/shell.hpp.
     Shell { op: u8, header: String, data: Vec<u8> },
+    /// The machine's clipboard: asked for, or pushed because its owner lets
+    /// every copy made there go out. Empty when it holds no text.
+    Clipboard { text: String, pushed: bool },
     /// This device can't show the video, and why.
     VideoFailed { reason: String },
     /// This device can't play the sound, and why. The video goes on.
@@ -293,6 +297,18 @@ impl Client {
         for event in InputEvent::text(&text) {
             self.input(event);
         }
+    }
+
+    /// Puts text on the machine's clipboard, 256 KB at most.
+    #[frb(sync)]
+    pub fn paste(&self, text: String) {
+        view::act(&self.connection, move |view| view.paste(&text));
+    }
+
+    /// Answered with [`AppEvent::Clipboard`].
+    #[frb(sync)]
+    pub fn read_clipboard(&self) {
+        view::act(&self.connection, |view| view.read_clipboard());
     }
 
     /// To the machine's shells, as [`AppEvent::Shell`] is from them.

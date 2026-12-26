@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -40,6 +41,13 @@ class _ViewPageState extends State<ViewPage> {
   static const _reconnecting = 'Lost the relay. Reconnecting…';
   static const _offline = 'This PC is offline.';
 
+  /// What a machine takes at once (dashboard/src/protocol.ts).
+  static const _mostText = 256 * 1024;
+
+  /// The text and the keys reach the machine separately, and the keys must
+  /// not be first (dashboard/src/input/useRemoteInput.ts).
+  static const _beforePasting = Duration(milliseconds: 200);
+
   late final StreamSubscription<AppEvent> _events;
   late final AppLifecycleListener _lifecycle;
   final _screenFocus = FocusNode();
@@ -62,6 +70,13 @@ class _ViewPageState extends State<ViewPage> {
   bool _canControl = false;
   bool _elevated = false;
 
+  /// The machine's clipboard can be read, and with control written.
+  bool _clipboard = false;
+  bool _pasting = false;
+
+  /// Runs while the machine's clipboard is asked for.
+  Timer? _asked;
+
   /// Buttons the machine was told are down, by the mouse or a drag.
   int _buttons = 0;
   final _keys = <PhysicalKeyboardKey, String>{};
@@ -83,6 +98,7 @@ class _ViewPageState extends State<ViewPage> {
 
   @override
   void dispose() {
+    _asked?.cancel();
     _lifecycle.dispose();
     unawaited(_events.cancel());
     _releaseAll();
@@ -129,10 +145,11 @@ class _ViewPageState extends State<ViewPage> {
 
   void _onEvent(AppEvent event) {
     switch (event) {
-      case AppEvent_Watching(:final canControl, :final canShell):
+      case AppEvent_Watching(:final canControl, :final canShell, :final clipboard):
         setState(() {
           _canControl = canControl;
           _canShell = canShell;
+          _clipboard = clipboard;
           _notice = null;
           _watching = true;
           _connectShells();
@@ -155,8 +172,9 @@ class _ViewPageState extends State<ViewPage> {
       case AppEvent_VideoFailed(:final reason):
         setState(() => _videoFailure = 'This device can\'t show the video: $reason');
       case AppEvent_SoundFailed(:final reason):
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('This device can\'t play the sound: $reason')));
+        _say('This device can\'t play the sound: $reason');
+      case AppEvent_Clipboard(:final text, :final pushed):
+        unawaited(_onClipboard(text, pushed: pushed));
       case AppEvent_Offline():
         _stopped(_offline);
       case AppEvent_Refused(:final reason):
@@ -176,9 +194,65 @@ class _ViewPageState extends State<ViewPage> {
     _notice = notice;
     // The next view says again whether it's confirmed, before or after it's
     // let in.
-    _watching = _elevated = false;
+    _watching = _elevated = _clipboard = false;
     _connectShells();
   });
+
+  void _say(String text) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text)));
+
+  // --- Clipboard -------------------------------------------------------------
+
+  /// Puts what's on this device's clipboard on the machine's, and pastes it
+  /// there. With no text here, `own` pastes what the machine has already.
+  Future<void> _paste({bool own = false}) async {
+    if (_pasting) return;
+    _pasting = true;
+    try {
+      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
+      if (!mounted) return;
+      if (text.isEmpty && !own) return _say('Your clipboard has no text.');
+      final size = utf8.encode(text).length;
+      if (size > _mostText) {
+        return _say('Your clipboard holds ${size ~/ 1024} KB of text. A PC takes ${_mostText ~/ 1024} KB at most.');
+      }
+      if (text.isNotEmpty) {
+        widget.client.paste(text: text);
+        await Future<void>.delayed(_beforePasting);
+      }
+      if (!mounted || !_elevated) return;
+      // Ctrl may have been let go of since.
+      final held = _keys.containsValue('ControlLeft') || _keys.containsValue('ControlRight');
+      if (!held) widget.client.pressKey(code: 'ControlLeft', down: true);
+      _press('KeyV');
+      if (!held) widget.client.pressKey(code: 'ControlLeft', down: false);
+    } on PlatformException catch (error) {
+      if (mounted) _say('Your clipboard can\'t be read: ${error.message}');
+    } finally {
+      _pasting = false;
+    }
+  }
+
+  void _askForClipboard() {
+    widget.client.readClipboard();
+    _asked?.cancel();
+    _asked = Timer(const Duration(seconds: 5), () => _say('The PC didn\'t send its clipboard.'));
+  }
+
+  Future<void> _onClipboard(String text, {required bool pushed}) async {
+    if (!pushed) _asked?.cancel();
+    if (text.isEmpty) {
+      if (!pushed) _say('The PC\'s clipboard has no text.');
+      return;
+    }
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (mounted) _say(pushed ? 'Copied on the PC, and to your clipboard.' : 'The PC\'s clipboard is on yours now.');
+    } on PlatformException catch (error) {
+      if (mounted) _say('The PC\'s clipboard can\'t be put on yours: ${error.message}');
+    }
+  }
 
   // --- Pointer ---------------------------------------------------------------
 
@@ -233,6 +307,12 @@ class _ViewPageState extends State<ViewPage> {
     }
     final code = keyCodes[event.physicalKey];
     if (code == null) return KeyEventResult.ignored;
+    final held = HardwareKeyboard.instance;
+    final other = held.isAltPressed || held.isShiftPressed || held.isMetaPressed;
+    if (_clipboard && code == 'KeyV' && held.isControlPressed && !other) {
+      if (event is KeyDownEvent) unawaited(_paste(own: true));
+      return KeyEventResult.handled;
+    }
     _keys[event.physicalKey] = code;
     widget.client.pressKey(code: code, down: true);
     return KeyEventResult.handled;
@@ -286,7 +366,7 @@ class _ViewPageState extends State<ViewPage> {
       await widget.client.stepUp(code: code);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(describe(error))));
+      _say(describe(error));
     }
   }
 
@@ -394,7 +474,7 @@ class _ViewPageState extends State<ViewPage> {
           button('', 'Windows key', () => _press('MetaLeft'), icon: Icons.window),
           button('', 'Keyboard', _toggleKeyboard, icon: Icons.keyboard),
         ],
-        if (_texture != null && !_terminal)
+        if (_texture != null && !_terminal && wide)
           kept.muted
               ? button('', 'Sound off', _toggleSound, icon: Icons.volume_off_outlined)
               : button('', 'Sound on', _toggleSound, icon: Icons.volume_up_outlined),
@@ -402,7 +482,32 @@ class _ViewPageState extends State<ViewPage> {
           _terminal
               ? button('', 'Screen', _switch, icon: Icons.desktop_windows_outlined)
               : button('', 'Terminal', _switch, icon: Icons.terminal),
+        if (!_terminal) ?_more(wide: wide, driving: driving),
       ],
+    );
+  }
+
+  /// What there's no room for in the bar.
+  Widget? _more({required bool wide, required bool driving}) {
+    PopupMenuItem<void> item(IconData icon, String text, VoidCallback onTap) => PopupMenuItem(
+      onTap: onTap,
+      height: Hawk.isTouch(context) ? 48 : 34,
+      child: Row(spacing: 12, children: [Icon(icon, size: 18), Text(text)]),
+    );
+    final items = [
+      if (_clipboard && driving) item(Icons.content_paste, 'Paste my clipboard', _paste),
+      if (_clipboard) item(Icons.content_copy, 'Copy the PC\'s clipboard to mine', _askForClipboard),
+      if (_texture != null && !wide)
+        kept.muted
+            ? item(Icons.volume_up_outlined, 'Turn the sound on', _toggleSound)
+            : item(Icons.volume_off_outlined, 'Turn the sound off', _toggleSound),
+    ];
+    if (items.isEmpty) return null;
+    return PopupMenuButton(
+      tooltip: 'More',
+      position: PopupMenuPosition.under,
+      itemBuilder: (_) => items,
+      child: const BarCell(end: true, padding: 12, child: Icon(Icons.more_vert, size: 18, semanticLabel: 'More')),
     );
   }
 

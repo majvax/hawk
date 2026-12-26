@@ -41,6 +41,20 @@ answer for (`rust/src/sound/`). It keeps 80 ms ready for when the network is
 late, like the dashboard's default mode, so it can be a little behind the
 picture.
 
+## Clipboard
+
+Text goes both ways, by the same rules as in the dashboard: the machine's config
+says who may read its clipboard, and pasting needs control.
+
+- **Ctrl+V** on the screen puts your clipboard on the PC's, then pastes it
+  there. Without a keyboard: More → *Paste my clipboard*.
+- **More → Copy the PC's clipboard to mine** reads it once. If the machine's
+  owner chose `sync`, every copy made there reaches yours by itself.
+
+<img src="more.png" width="560" alt="The More menu at the end of the bar: Paste my clipboard, Copy the PC's clipboard to mine">
+
+At most 256 KB, and no pictures yet: for those, use the dashboard.
+
 ## Staying signed in
 
 A session lasts 30 days, as in the dashboard. The app keeps it, with the
@@ -129,5 +143,5 @@ the last line there. That's still to measure.
 
 ## Not there yet
 
-No clipboard, files or choice of display, and the rest is still the web
-dashboard's.
+No files, pictures on the clipboard or choice of display, and the rest is still
+the web dashboard's.
