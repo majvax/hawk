@@ -16,7 +16,8 @@ android {
 
     defaultConfig {
         applicationId = "io.github.majvax.hawk"
-        minSdk = flutter.minSdkVersion
+        // Android 8, for its audio API (app/rust/src/sound/android.rs).
+        minSdk = maxOf(26, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
@@ -83,6 +84,9 @@ for ((abi, target) in rustWanted) {
             environment("CARGO_TARGET_DIR", targetDir.path)
             environment("CARGO_TARGET_${target.uppercase().replace('-', '_')}_LINKER", clang.path)
             environment("CC_${target.replace('-', '_')}", clang.path)
+            // For the Opus library, which CMake builds.
+            environment("ANDROID_NDK_HOME", android.ndkDirectory.path)
+            environment("ANDROID_PLATFORM", "android-${android.defaultConfig.minSdk}")
             environment("AR_${target.replace('-', '_')}", tools.resolve("llvm-ar").path)
             val library = targetDir.resolve("$target/release/libhawk_bridge.so")
             val destination = rustLibraries.get().asFile.resolve("$abi/libhawk_bridge.so")

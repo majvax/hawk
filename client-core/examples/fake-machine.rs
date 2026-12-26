@@ -7,6 +7,9 @@
 //!     -pix_fmt yuv420p -tune zerolatency -x264-params keyint=60:aud=1 test.h264
 //!   HAWK_EMAIL=… HAWK_PASSWORD=… cargo run -p hawk-client --example fake-machine -- http://localhost:8080 test.h264
 //!
+//! `--sound FILE` plays too: packets of 20 ms of Opus, each after its length
+//! in two bytes (little-endian), such as app/rust/src/sound/tones.bin.
+//!
 //! `--invite TOKEN` creates the account first, and `--pin PIN` is for a
 //! self-signed relay. The file needs access unit delimiters (`aud=1`).
 
@@ -46,17 +49,18 @@ fn access_units(file: &[u8]) -> Vec<(bool, Vec<u8>)> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let mut places = Vec::new();
-    let (mut pin, mut invite) = (None, None);
+    let (mut pin, mut invite, mut sound) = (None, None, Vec::new());
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--pin" => pin = Some(args.next().as_deref().and_then(Pin::parse).ok_or("--pin takes a relay's pin")?),
             "--invite" => invite = args.next(),
+            "--sound" => sound = packets(&std::fs::read(args.next().ok_or("--sound takes a file")?)?),
             _ => places.push(arg),
         }
     }
     let [relay, video] = places.as_slice() else {
-        return Err("usage: fake-machine RELAY FILE.h264 [--pin PIN] [--invite TOKEN]".into());
+        return Err("usage: fake-machine RELAY FILE.h264 [--sound FILE] [--pin PIN] [--invite TOKEN]".into());
     };
     let pictures = access_units(&std::fs::read(video)?);
     if pictures.is_empty() {
@@ -87,7 +91,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     println!("FAKE-PC is online with {} pictures. Ctrl+C stops it.", pictures.len());
 
     tokio::select! {
-        () = play(&mut machine, &pictures) => println!("the relay hung up"),
+        () = play(&mut machine, &pictures, &sound) => println!("the relay hung up"),
         _ = tokio::signal::ctrl_c() => {}
     }
     api.submit(Method::DELETE, &path, &json!({})).await?;
@@ -95,19 +99,35 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-async fn play(machine: &mut FakeMachine, pictures: &[(bool, Vec<u8>)]) {
+fn packets(mut file: &[u8]) -> Vec<Vec<u8>> {
+    std::iter::from_fn(|| {
+        let (length, rest) = file.split_first_chunk::<2>()?;
+        let (packet, rest) = rest.split_at_checked(usize::from(u16::from_le_bytes(*length)))?;
+        file = rest;
+        Some(packet.to_vec())
+    })
+    .collect()
+}
+
+async fn play(machine: &mut FakeMachine, pictures: &[(bool, Vec<u8>)], sound: &[Vec<u8>]) {
     let mut viewers = HashMap::<u64, Viewer>::new();
     let mut clock = tokio::time::interval(Duration::from_secs(1) / FPS);
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut beat = tokio::time::interval(Duration::from_millis(20));
     let start = clock.tick().await;
     let mut capturing = false;
     let mut next = (0..pictures.len()).cycle();
+    let mut next_sound = sound.iter().cycle();
     loop {
         tokio::select! {
             now = clock.tick(), if capturing => {
                 let (keyframe, picture) = &pictures[next.next().unwrap_or_default()];
                 let timestamp = i64::try_from((now - start).as_micros()).unwrap_or_default();
                 machine.send_frame(*keyframe, timestamp, picture).await;
+            }
+            now = beat.tick(), if capturing && !sound.is_empty() => {
+                let timestamp = i64::try_from((now - start).as_micros()).unwrap_or_default();
+                machine.send_sound(timestamp, next_sound.next().map_or(&[], Vec::as_slice)).await;
             }
             message = machine.next() => {
                 let Some(message) = message else { return };
@@ -117,6 +137,7 @@ async fn play(machine: &mut FakeMachine, pictures: &[(bool, Vec<u8>)]) {
                         // From the top: the file starts with a keyframe.
                         next = (0..pictures.len()).cycle();
                         capturing = true;
+                        beat.reset();
                     }
                     "stop_capture" => capturing = false,
                     "viewer_join" => {

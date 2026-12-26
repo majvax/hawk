@@ -3,8 +3,8 @@
 The app that's to take the place of the [Tauri one](../desktop-app/README.md),
 in Flutter, for Android, Windows and Linux (see
 [issue #3](https://github.com/majvax/hawk/issues/3)). It isn't released yet.
-It signs in and stays signed in, lists your machines, shows one's screen and lets you control it,
-and opens terminals on it.
+It signs in and stays signed in, lists your machines, shows one's screen with
+its sound and lets you control it, and opens terminals on it.
 
 ![The machines on a phone, and one of them in a wide window](screenshot.png)
 
@@ -18,7 +18,7 @@ and opens terminals on it.
 | `lib/kept.dart` | What's kept between runs |
 | `test/` | Every screen, against a pretend relay |
 | `lib/src/rust/`, `rust/src/frb_generated.rs` | Made by flutter_rust_bridge from `rust/src/api.rs` |
-| `rust/` | `hawk-bridge`: [client-core](../client-core/README.md) for Dart, and the video decoders |
+| `rust/` | `hawk-bridge`: [client-core](../client-core/README.md) for Dart, the video decoders and the sound |
 | `android/`, `windows/`, `linux/` | Each platform's shell, which gives the decoder a texture |
 
 Video never goes through Dart. Frames go from the socket to the graphics
@@ -28,6 +28,18 @@ only draws the texture.
 
 On Linux it's the system's FFmpeg (4 to 9), on the processor for now, and
 Flutter copies the pixels. Without FFmpeg, the app says to install it.
+
+## Sound
+
+The PC's sound plays with its screen, unless you turn it off with the button in
+the bar; the app remembers that. A phone is silent while the app is in the
+background, and its volume keys set how loud it is.
+
+It's Opus, decoded by libopus (built with the app) and played through AAudio on
+Android, WASAPI on Windows and ALSA on Linux, which PipeWire and PulseAudio
+answer for (`rust/src/sound/`). It keeps 80 ms ready for when the network is
+late, like the dashboard's default mode, so it can be a little behind the
+picture.
 
 ## Staying signed in
 
@@ -60,13 +72,15 @@ that's typed. So its version is pinned: read what changed before moving it.
 ## Build
 
 It needs Flutter 3.50 and Rust; for Android also Java 17 or 21, the Android
-SDK, and `rustup target add aarch64-linux-android x86_64-linux-android`.
+SDK with its NDK, CMake, and
+`rustup target add aarch64-linux-android x86_64-linux-android`. The Android app
+needs Android 8 or later.
 
 ```sh
 flutter run --release                                             # on the device plugged in
 flutter build apk --release --target-platform android-arm64
 flutter build windows --release                                   # on Windows, with Visual Studio's C++ tools
-flutter build linux --release                                     # with clang, cmake, ninja and GTK 3's headers
+flutter build linux --release                                     # with clang, cmake, ninja, and GTK 3's and ALSA's headers
 ```
 
 CI builds all three, and keeps them with each run to download and try.
@@ -88,9 +102,13 @@ flutter_rust_bridge_codegen generate
 
 In a wide window:
 
+![The bar: the machine's name, the numbers, then buttons for Escape, Windows, the keyboard, the sound and the terminal](bar.png)
+
 - **fps**: pictures shown, out of those received, in the last second.
 - **decode**: from a frame being decrypted to its picture being handed to Flutter.
 - **round trip**: to the PC and back, through the relay.
+- **sound**: how much is queued ahead of what you hear. Not there while the PC
+  is quiet.
 
 None is the whole delay, from the PC's screen to this one. To compare that
 with the Tauri app, run a millisecond clock on the PC, and film its screen
@@ -111,5 +129,5 @@ the last line there. That's still to measure.
 
 ## Not there yet
 
-No sound, clipboard, files or choice of display, and the rest is still the web
+No clipboard, files or choice of display, and the rest is still the web
 dashboard's.

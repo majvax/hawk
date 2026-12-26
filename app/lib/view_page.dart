@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'key_codes.dart';
+import 'kept.dart';
 import 'main.dart';
 import 'shells.dart';
 import 'src/rust/api.dart';
@@ -40,6 +41,7 @@ class _ViewPageState extends State<ViewPage> {
   static const _offline = 'This PC is offline.';
 
   late final StreamSubscription<AppEvent> _events;
+  late final AppLifecycleListener _lifecycle;
   final _screenFocus = FocusNode();
   final _typingFocus = FocusNode();
   final _typing = TextEditingController(text: _blank);
@@ -68,11 +70,20 @@ class _ViewPageState extends State<ViewPage> {
   void initState() {
     super.initState();
     _events = widget.events.listen(_onEvent);
+    _setSound();
+    // A phone in a pocket shouldn't go on playing; a minimised window may.
+    _lifecycle = AppLifecycleListener(
+      onHide: () {
+        if (Hawk.isTouch(context)) widget.client.mute(muted: true);
+      },
+      onShow: _setSound,
+    );
     unawaited(_start());
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     unawaited(_events.cancel());
     _releaseAll();
     _shells.dispose();
@@ -100,6 +111,13 @@ class _ViewPageState extends State<ViewPage> {
       if (mounted) setState(() => _noScreen = 'The app can\'t show a screen on this system yet.');
     }
   }
+
+  void _setSound() => widget.client.mute(muted: kept.muted);
+
+  void _toggleSound() => setState(() {
+    kept.muted = !kept.muted;
+    _setSound();
+  });
 
   void _connectShells() => _shells.connected = _watching && _canShell && _elevated;
 
@@ -136,6 +154,9 @@ class _ViewPageState extends State<ViewPage> {
         });
       case AppEvent_VideoFailed(:final reason):
         setState(() => _videoFailure = 'This device can\'t show the video: $reason');
+      case AppEvent_SoundFailed(:final reason):
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('This device can\'t play the sound: $reason')));
       case AppEvent_Offline():
         _stopped(_offline);
       case AppEvent_Refused(:final reason):
@@ -373,6 +394,10 @@ class _ViewPageState extends State<ViewPage> {
           button('', 'Windows key', () => _press('MetaLeft'), icon: Icons.window),
           button('', 'Keyboard', _toggleKeyboard, icon: Icons.keyboard),
         ],
+        if (_texture != null && !_terminal)
+          kept.muted
+              ? button('', 'Sound off', _toggleSound, icon: Icons.volume_off_outlined)
+              : button('', 'Sound on', _toggleSound, icon: Icons.volume_up_outlined),
         if (widget.machine.canView && widget.machine.canShell)
           _terminal
               ? button('', 'Screen', _switch, icon: Icons.desktop_windows_outlined)
@@ -503,6 +528,7 @@ class _ViewPageState extends State<ViewPage> {
     '${(stats.kbps / 1000).toStringAsFixed(1)} Mbit/s',
     'decode ${stats.decodeMs.toStringAsFixed(1)} ms',
     if (stats.roundTripMs case final trip?) 'round trip ${trip.toStringAsFixed(0)} ms',
+    if (stats.soundMs case final sound?) 'sound ${sound.toStringAsFixed(0)} ms',
   ].join('  ');
 }
 

@@ -186,6 +186,7 @@ impl Video {
                 kbps: u32::try_from(counts.bytes * 8 / 1000).unwrap_or(u32::MAX),
                 decode_ms: counts.delay.as_secs_f64() * 1000.0 / f64::from(shown.max(1)),
                 round_trip_ms: None,
+                sound_ms: None,
             };
             (counts.received, counts.shown, counts.bytes, counts.delay) = (0, 0, 0, Duration::ZERO);
             stats

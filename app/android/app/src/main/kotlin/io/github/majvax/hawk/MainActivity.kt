@@ -1,5 +1,6 @@
 package io.github.majvax.hawk
 
+import android.media.AudioManager
 import android.view.Surface
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -12,6 +13,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // The volume keys are for the PC's sound, even while it's quiet.
+        volumeControlStream = AudioManager.STREAM_MUSIC
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/video").setMethodCallHandler { call, result ->
             when (call.method) {
                 "texture" -> result.success(texture(flutterEngine).id())

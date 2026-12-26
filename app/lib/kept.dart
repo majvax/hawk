@@ -34,7 +34,8 @@ class SystemVault implements Vault {
 }
 
 /// The session, so that nobody signs in each time; what to fill in when they
-/// do; the keys of other people's PCs; and the last shell picked on each.
+/// do; the keys of other people's PCs; the last shell picked on each; and
+/// whether their sound is on.
 ///
 /// Changes show at once, and are stored after. The futures say how that went.
 class Kept {
@@ -108,6 +109,14 @@ class Kept {
       relay: {..._map(owners, relay), email: key},
     };
     return _store();
+  }
+
+  /// Whether the PCs' sound is off here.
+  bool get muted => _all['muted'] == true;
+  set muted(bool muted) {
+    _all['muted'] = muted;
+    // It's only a convenience.
+    _store().ignore();
   }
 
   ShellChoice? shell(String machine) => switch (_map(_all, 'shells')[machine]) {

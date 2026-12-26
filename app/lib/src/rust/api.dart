@@ -38,6 +38,9 @@ abstract class Client implements RustOpaqueInterface {
   /// A fraction of the screen, from its top left.
   void moveMouse({required double x, required double y});
 
+  /// The PC's sound, in this view and the next ones.
+  void mute({required bool muted});
+
   void pressButton({required MouseButton button, required bool down});
 
   /// `code` names the physical key, as `KeyboardEvent.code` does.
@@ -120,6 +123,10 @@ sealed class AppEvent with _$AppEvent {
   /// This device can't show the video, and why.
   const factory AppEvent.videoFailed({required String reason}) =
       AppEvent_VideoFailed;
+
+  /// This device can't play the sound, and why. The video goes on.
+  const factory AppEvent.soundFailed({required String reason}) =
+      AppEvent_SoundFailed;
 
   /// The PC being viewed went offline. Its view starts again by itself.
   const factory AppEvent.offline() = AppEvent_Offline;
@@ -253,12 +260,16 @@ class Stats {
   /// To the machine and back, through the relay.
   final double? roundTripMs;
 
+  /// Sound received and not heard yet. None while the PC is quiet.
+  final double? soundMs;
+
   const Stats({
     required this.received,
     required this.shown,
     required this.kbps,
     required this.decodeMs,
     this.roundTripMs,
+    this.soundMs,
   });
 
   static Future<Stats> default_() =>
@@ -270,7 +281,8 @@ class Stats {
       shown.hashCode ^
       kbps.hashCode ^
       decodeMs.hashCode ^
-      roundTripMs.hashCode;
+      roundTripMs.hashCode ^
+      soundMs.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -281,5 +293,6 @@ class Stats {
           shown == other.shown &&
           kbps == other.kbps &&
           decodeMs == other.decodeMs &&
-          roundTripMs == other.roundTripMs;
+          roundTripMs == other.roundTripMs &&
+          soundMs == other.soundMs;
 }

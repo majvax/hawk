@@ -143,12 +143,22 @@ impl FakeMachine {
 
     /// `picture` is an H.264 access unit, `timestamp` in microseconds.
     pub async fn send_frame(&mut self, keyframe: bool, timestamp: i64, picture: &[u8]) {
+        self.send(u8::from(keyframe), timestamp, picture).await;
+    }
+
+    /// `packet` is 20 ms of Opus.
+    #[allow(dead_code)] // Only by the pretend PC.
+    pub async fn send_sound(&mut self, timestamp: i64, packet: &[u8]) {
+        self.send(2, timestamp, packet).await;
+    }
+
+    async fn send(&mut self, flags: u8, timestamp: i64, data: &[u8]) {
         self.frames += 1;
-        let mut frame = vec![2, u8::from(keyframe)];
+        let mut frame = vec![2, flags];
         frame.extend_from_slice(&timestamp.to_le_bytes());
         frame.extend_from_slice(&STREAM_KEY_ID.to_be_bytes());
         let nonce = counter_nonce(self.frames);
-        let sealed = AesKey::new(&self.stream_key).encrypt(nonce, picture, &frame);
+        let sealed = AesKey::new(&self.stream_key).encrypt(nonce, data, &frame);
         frame.extend_from_slice(&nonce);
         frame.extend_from_slice(&sealed);
         self.socket.send(Message::Binary(Bytes::from(frame))).await.unwrap();
