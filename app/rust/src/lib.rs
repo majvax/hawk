@@ -6,6 +6,7 @@ pub mod api;
 mod files;
 mod frb_generated;
 mod sound;
+mod source;
 mod vault;
 mod video;
 mod view;

@@ -127,12 +127,14 @@ class FilesPane extends StatelessWidget {
       TransferState.cancelled => 'Cancelled',
     };
     final failed = transfer.state == TransferState.failed;
+    // What wasn't sent of a folder.
+    final but = transfer.state == TransferState.done && transfer.message != null ? ', ${transfer.message}' : '';
     final over = failed || transfer.state == TransferState.done || transfer.state == TransferState.cancelled;
     return _Row(
       icon: transfer.up ? Icons.arrow_upward : Icons.arrow_downward,
       iconLabel: transfer.up ? 'To the machine' : 'From the machine',
       name: transfer.name,
-      about: '${formatBytes(transfer.size)}   $status',
+      about: '${formatBytes(transfer.size)}   $status$but',
       tone: failed ? Hawk.err : null,
       progress: transfer.state == TransferState.moving ? percent / 100 : null,
       actions: [

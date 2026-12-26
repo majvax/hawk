@@ -76,10 +76,14 @@ On a computer, files dropped on the PC's screen go where you let go: its
 desktop, an open folder, or a program that takes files. The PC's pointer
 follows yours while you drag. If they can't go there, the app says why and they
 stay in the drop folder, where files dropped on the rest of the view go too, and
-all of them on a PC whose Hawk is older than this. A folder has to be made an
-archive first.
+all of them on a PC whose Hawk is older than this.
 
-<img src="drop.png" width="300" alt="FAKE-PC's screen just after two files were dropped on it, with the words: Sending 2 files there.">
+Whole folders go too, and arrive under their name with everything in them. Links
+to files are sent as the files; links to folders, and broken ones, are left out,
+and *Files* says how many. *Files* doesn't list folders, so they can't be fetched
+back.
+
+<img src="drop.png" width="300" alt="FAKE-PC's screen just after a folder and a file were dropped on it, with the words: Sending 2 items there.">
 
 The files go from the disk to the socket in Rust (`rust/src/files.rs`).
 

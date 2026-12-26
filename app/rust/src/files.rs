@@ -7,7 +7,7 @@
 //! written. When the view drops, they wait, and pick up where they stopped.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
@@ -18,6 +18,7 @@ use hawk_client::session::Message;
 use serde_json::{Value, json};
 
 use crate::api::{FilesNow, LocalFile, Placed, RemoteFile, Transfer, TransferState};
+use crate::source::Source;
 
 const LIST: u8 = 1;
 const OFFER: u8 = 2;
@@ -93,21 +94,23 @@ impl Files {
     }
 
     /// Gives back the transfer's id.
-    pub fn upload(&self, name: String, from: LocalFile) -> Result<String> {
-        let file = match from {
+    pub fn upload(&self, mut name: String, from: LocalFile) -> Result<String> {
+        let from = match from {
             LocalFile::Path(path) => {
+                // Dart finds none in a folder's path that ends with a slash.
+                if name.is_empty() {
+                    name = Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+                }
                 // Before opening it, which fails for a folder on Windows and waits for a pipe on Linux.
                 let about = std::fs::metadata(&path)?;
-                ensure!(!about.is_dir(), "a folder can't be sent: make an archive of it first");
-                ensure!(about.is_file(), "it isn't a file");
-                File::open(path)?
+                ensure!(about.is_file() || about.is_dir(), "it isn't a file or a folder");
+                if about.is_dir() { Source::folder(path.into()) } else { Source::file(File::open(path)?)? }
             }
-            LocalFile::Descriptor(descriptor) => from_descriptor(descriptor)?,
+            LocalFile::Descriptor(descriptor) => Source::file(from_descriptor(descriptor)?)?,
         };
-        let about = file.metadata()?;
-        ensure!(about.is_file(), "only a file stored on this device can be sent");
-        let way = Way::Up { file, hash: Some(Sha256::new()), hashed: 0, sha256: String::new(), next: 0 };
-        let transfer = Active::new(name, about.len(), way);
+        let size = from.size();
+        let way = Way::Up { from, hash: Some(Sha256::new()), hashed: 0, sha256: String::new(), next: 0 };
+        let transfer = Active::new(name, size, way);
         let id = transfer.id.clone();
         self.act(Act::Add(Box::new(transfer)));
         Ok(id)
@@ -206,7 +209,7 @@ impl Drop for Place {
 
 enum Way {
     Up {
-        file: File,
+        from: Source,
         /// While it's being hashed, up to `hashed`.
         hash: Option<Sha256>,
         hashed: u64,
@@ -260,6 +263,10 @@ impl Active {
         matches!(self.way, Way::Up { .. })
     }
 
+    fn is_folder(&self) -> bool {
+        matches!(&self.way, Way::Up { from, .. } if from.is_folder())
+    }
+
     fn fail(&mut self, message: impl Into<String>, retryable: bool) {
         self.state = TransferState::Failed;
         self.message = Some(message.into());
@@ -286,6 +293,8 @@ struct Manager {
     transfers: Vec<Active>,
     /// Whether the machine drops files on its screen for this viewer.
     places: bool,
+    /// Whether it takes whole folders, once it has said.
+    folders: Option<bool>,
     groups: Vec<Group>,
     changed: bool,
 }
@@ -322,6 +331,7 @@ impl Manager {
             error: None,
             transfers: Vec::new(),
             places: false,
+            folders: None,
             groups: Vec::new(),
             changed: false,
         }
@@ -470,7 +480,7 @@ impl Manager {
             for transfer in waiting.take(free) {
                 match &transfer.way {
                     Way::Up { hash: Some(_), .. } => transfer.state = Hashing,
-                    Way::Up { .. } => offer(&self.send, transfer),
+                    Way::Up { .. } => offer(&self.send, transfer, self.folders),
                     Way::Down { .. } => {
                         transfer.state = Waiting;
                         let header = json!({ "id": transfer.id, "name": transfer.name, "offset": transfer.moved });
@@ -487,10 +497,13 @@ impl Manager {
         for transfer in self.transfers.iter_mut().filter(|transfer| transfer.state == TransferState::Hashing) {
             match hash_some(transfer) {
                 Ok(false) => {}
-                Ok(true) if self.attached => offer(&self.send, transfer),
+                Ok(true) if self.attached => {
+                    offer(&self.send, transfer, self.folders);
+                    over |= transfer.state == TransferState::Failed;
+                }
                 Ok(true) => transfer.state = TransferState::Interrupted,
                 Err(error) => {
-                    transfer.fail(format!("couldn't read the file: {error}"), false);
+                    transfer.fail(format!("couldn't read it: {error:#}"), false);
                     over = true;
                 }
             }
@@ -509,6 +522,7 @@ impl Manager {
             self.dir = header["dir"].as_str().map(str::to_owned);
             self.remote = header["files"].as_array().into_iter().flatten().filter_map(remote).collect();
             self.places = header["places"].as_bool().unwrap_or_default();
+            self.folders = Some(header["folders"].as_bool().unwrap_or_default());
             return;
         }
         let id = header["id"].as_str().unwrap_or_default();
@@ -545,12 +559,15 @@ impl Manager {
                 if transfer.state == TransferState::Moving
                     && let Err(error) = send_some(&self.send, transfer)
                 {
-                    transfer.fail(format!("couldn't read the file: {error}"), true);
+                    transfer.fail(format!("couldn't read it: {error:#}"), true);
                     (self.send)(CANCEL, json!({ "id": id }), Vec::new());
                 }
             }
             (DONE, true) => {
                 transfer.saved_as = header["name"].as_str().map(str::to_owned);
+                if let Way::Up { from, .. } = &transfer.way {
+                    transfer.message = from.left_out();
+                }
                 (transfer.state, transfer.moved) = (TransferState::Done, transfer.size);
                 self.list();
             }
@@ -570,11 +587,16 @@ fn remote(file: &Value) -> Option<RemoteFile> {
 }
 
 /// True once it's all hashed.
-fn hash_some(transfer: &mut Active) -> std::io::Result<bool> {
-    let Way::Up { file, hash: slot, hashed, sha256, .. } = &mut transfer.way else { return Ok(true) };
+fn hash_some(transfer: &mut Active) -> Result<bool> {
+    let Way::Up { from, hash: slot, hashed, sha256, .. } = &mut transfer.way else { return Ok(true) };
     let Some(hash) = slot else { return Ok(true) };
+    // What's in a folder has to be known first.
+    if !from.look()? {
+        return Ok(false);
+    }
+    transfer.size = from.size();
     let left = usize::try_from(transfer.size - *hashed).unwrap_or(usize::MAX);
-    let slice = read_at(file, *hashed, left.min(HASH_SLICE))?;
+    let slice = from.read_at(*hashed, left.min(HASH_SLICE))?;
     hash.update(&slice);
     *hashed += slice.len() as u64;
     if *hashed < transfer.size {
@@ -584,26 +606,31 @@ fn hash_some(transfer: &mut Active) -> std::io::Result<bool> {
     Ok(true)
 }
 
-fn read_at(file: &mut File, offset: u64, length: usize) -> std::io::Result<Vec<u8>> {
-    let mut data = vec![0; length];
-    file.seek(SeekFrom::Start(offset))?;
-    file.read_exact(&mut data)?;
-    Ok(data)
-}
-
-fn offer(send: &Send, transfer: &mut Active) {
+fn offer(send: &Send, transfer: &mut Active, folders: Option<bool>) {
+    if transfer.is_folder() && folders != Some(true) {
+        if folders.is_none() {
+            // Its listing, on its way, will say.
+            transfer.state = TransferState::Queued;
+            return;
+        }
+        let why = "this PC's Hawk takes no folders yet: update it, or make an archive of this one";
+        return transfer.fail(why, true);
+    }
     let Way::Up { sha256, .. } = &transfer.way else { return };
-    let header = json!({ "id": transfer.id, "name": transfer.name, "size": transfer.size, "sha256": sha256 });
+    let mut header = json!({ "id": transfer.id, "name": transfer.name, "size": transfer.size, "sha256": sha256 });
+    if transfer.is_folder() {
+        header["folder"] = json!(true);
+    }
     transfer.state = TransferState::Waiting;
     send(OFFER, header, Vec::new());
 }
 
 /// Chunks, while the window has room.
-fn send_some(send: &Send, transfer: &mut Active) -> std::io::Result<()> {
-    let Way::Up { file, next, .. } = &mut transfer.way else { return Ok(()) };
+fn send_some(send: &Send, transfer: &mut Active) -> Result<()> {
+    let Way::Up { from, next, .. } = &mut transfer.way else { return Ok(()) };
     while *next < transfer.size && *next < transfer.moved + WINDOW {
         let length = CHUNK_SIZE.min(transfer.size - *next);
-        let data = read_at(file, *next, usize::try_from(length).unwrap_or_default())?;
+        let data = from.read_at(*next, usize::try_from(length).unwrap_or_default())?;
         send(CHUNK, json!({ "id": transfer.id, "offset": *next }), data);
         *next += length;
     }
@@ -705,6 +732,7 @@ mod tests {
         uploads: HashMap<String, (String, u64, String)>,
         /// Whether what's on the screen takes files, and those it got.
         takes: bool,
+        folders: bool,
         aimed: Vec<(f64, f64)>,
         dropped: Vec<Value>,
         now: FilesNow,
@@ -717,7 +745,7 @@ mod tests {
             let files = Files::start(Box::new(send), move |now| drop(tell.send(now)));
             files.attach(true);
             let (folder, partial, uploads, aimed, dropped) = Default::default();
-            Self { files, asked, news, folder, partial, uploads, takes: true, aimed, dropped, now: FilesNow::default() }
+            Self { files, asked, news, folder, partial, uploads, takes: true, folders: true, aimed, dropped, now: FilesNow::default() }
         }
 
         fn say(&self, op: u8, header: Value, data: &[u8]) {
@@ -739,7 +767,7 @@ mod tests {
                         .iter()
                         .map(|(name, data)| json!({ "name": name, "size": data.len(), "modified": 7 }))
                         .collect();
-                    self.say(LISTING, json!({ "dir": "C:\\Drop", "files": files, "places": true }), &[]);
+                    self.say(LISTING, json!({ "dir": "C:\\Drop", "files": files, "places": true, "folders": self.folders }), &[]);
                 }
                 OFFER => {
                     let hash = header["sha256"].as_str().unwrap().to_owned();
@@ -975,6 +1003,101 @@ mod tests {
         machine.files.retry(id);
         machine.until(is(TransferState::Done));
         assert_eq!(machine.folder["file"], b"data");
-        assert!(machine.files.upload("folder".into(), LocalFile::Path(here.0.to_str().unwrap().into())).is_err());
     }
+
+    /// As machine/service/folder.cpp unpacks it.
+    fn unpack(pack: &[u8]) -> HashMap<String, Option<Vec<u8>>> {
+        let (length, rest) = pack.split_at(8);
+        let length = u64::from_le_bytes(length.try_into().unwrap());
+        let (index, mut rest) = rest.split_at(usize::try_from(length).unwrap());
+        let index: Vec<Value> = serde_json::from_slice(index).unwrap();
+        let mut files = HashMap::new();
+        for entry in index {
+            let data = entry.get("size").map(|size| {
+                let (data, left) = rest.split_at(usize::try_from(size.as_u64().unwrap()).unwrap());
+                rest = left;
+                data.to_vec()
+            });
+            files.insert(entry["path"].as_str().unwrap().to_owned(), data);
+        }
+        assert!(rest.is_empty());
+        files
+    }
+
+    #[test]
+    fn whole_folders() {
+        let folder = Folder::new();
+        let root = folder.0.join("Photos");
+        std::fs::create_dir_all(root.join("été/deep")).unwrap();
+        std::fs::create_dir_all(root.join("empty")).unwrap();
+        // Larger than a chunk, and smaller than one, and nothing.
+        let big: Vec<u8> = (0..300_000_u32).map(|n| u8::try_from(n % 251).unwrap()).collect();
+        std::fs::write(root.join("big.bin"), &big).unwrap();
+        std::fs::write(root.join("nothing"), "").unwrap();
+        for n in 0..500 {
+            std::fs::write(root.join(format!("été/deep/{n}.txt")), format!("this is {n}")).unwrap();
+        }
+
+        let mut machine = Machine::new();
+        machine.until(|now| now.places);
+        let id = machine.files.upload("Photos".into(), folder.path("Photos")).unwrap();
+        machine.files.place(vec![id], 0.5, 0.5);
+        machine.until(|now| matches!(now.transfers.as_slice(), [one] if one.placed == Some(Placed::There)));
+        assert_eq!(machine.dropped, [json!(["Photos"])]);
+        assert_eq!(machine.now.transfers[0].message, None);
+
+        let got = unpack(&machine.folder["Photos"]);
+        assert_eq!(got.len(), 503);
+        assert_eq!(got["big.bin"].as_ref(), Some(&big));
+        assert_eq!(got["nothing"], Some(Vec::new()));
+        assert_eq!(got["empty"], None);
+        assert_eq!(got["été/deep/42.txt"].as_deref(), Some(b"this is 42".as_slice()));
+    }
+
+    #[test]
+    fn an_empty_folder_and_a_missing_one() {
+        let folder = Folder::new();
+        std::fs::create_dir(folder.0.join("empty")).unwrap();
+        let mut machine = Machine::new();
+        machine.files.upload("empty".into(), folder.path("empty")).unwrap();
+        machine.until(|now| matches!(now.transfers.as_slice(), [one] if one.state == TransferState::Done));
+        assert!(unpack(&machine.folder["empty"]).is_empty());
+        assert!(machine.files.upload("gone".into(), folder.path("gone")).is_err());
+    }
+
+    #[test]
+    fn a_pc_that_takes_no_folders() {
+        let folder = Folder::new();
+        std::fs::create_dir(folder.0.join("old")).unwrap();
+        let mut machine = Machine::new();
+        machine.folders = false;
+        let id = machine.files.upload("old".into(), folder.path("old")).unwrap();
+        let failed = |now: &FilesNow| matches!(now.transfers.as_slice(), [one] if one.state == TransferState::Failed);
+        machine.until(failed);
+        assert!(machine.now.transfers[0].message.as_ref().unwrap().contains("takes no folders yet"));
+        machine.files.retry(id);
+        machine.files.list();
+        machine.until(|now| now.remote.is_empty() && failed(now));
+        assert!(machine.folder.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_in_a_folder() {
+        use std::os::unix::fs::symlink;
+        let folder = Folder::new();
+        let root = folder.0.join("links");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(folder.0.join("outside.txt"), "outside").unwrap();
+        symlink(folder.0.join("outside.txt"), root.join("file")).unwrap();
+        symlink(&root, root.join("itself")).unwrap();
+        symlink("nowhere", root.join("dead")).unwrap();
+        let mut machine = Machine::new();
+        machine.files.upload("links".into(), folder.path("links")).unwrap();
+        machine.until(|now| matches!(now.transfers.as_slice(), [one] if one.state == TransferState::Done));
+        assert_eq!(machine.now.transfers[0].message.as_deref(), Some("without 2 links in it"));
+        let got = unpack(&machine.folder["links"]);
+        assert_eq!(got, HashMap::from([("file".into(), Some(b"outside".to_vec()))]));
+    }
+
 }
