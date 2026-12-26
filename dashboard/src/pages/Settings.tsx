@@ -24,6 +24,7 @@ import { type Identity, changePassword } from "../security/keys.js";
 import { ACCENT_PRESETS, DEFAULT_ACCENT, applyAccent, isAccent, loadAccent, saveAccent } from "../theme.js";
 import { Alert, ConfirmButton, Dot, Segmented, Tag, errorMessage } from "../ui.js";
 import { ActivityTable } from "./Activity.js";
+import { AlertWaysSection } from "./AlertWays.js";
 import { NetworksSection } from "./Networks.js";
 import { SignInAlertsSetting } from "./SignIns.js";
 import { TrustedDevices } from "./TrustedDevices.js";
@@ -71,6 +72,7 @@ export function SettingsPage({
         }}
       />
       <SessionsSection sessions={sessions} refresh={refreshSessions} />
+      <AlertWaysSection />
       <NetworksSection onChanged={refreshSessions} />
       <PasswordSection user={user} onChanged={refreshSessions} />
       <section className="section">

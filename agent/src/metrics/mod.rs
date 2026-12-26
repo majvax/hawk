@@ -259,6 +259,11 @@ struct Wanted {
     range: String,
 }
 
+#[derive(Deserialize)]
+struct WantedAlerts {
+    rules: Rules,
+}
+
 impl Metrics {
     /// Starts sampling; the history goes to `file`.
     pub fn start(file: PathBuf, alerts: PathBuf, days: u32) -> Self {
@@ -336,7 +341,8 @@ impl Metrics {
             op::SET_ALERTS if !owner => vec![refused("only its owner sets this machine's alerts")],
             op::SET_ALERTS => {
                 let mut alerts = self.alerts();
-                match serde_json::from_slice::<Rules>(&asked.data).map_err(|_| "unreadable alerts").and_then(|rules| alerts.set(rules)) {
+                let wanted = serde_json::from_slice::<WantedAlerts>(&asked.header).map_err(|_| "unreadable alerts");
+                match wanted.and_then(|wanted| alerts.set(wanted.rules)) {
                     Ok(()) => vec![message(op::ALERTS_NOW, &alerts.shown())],
                     Err(why) => vec![refused(why)],
                 }

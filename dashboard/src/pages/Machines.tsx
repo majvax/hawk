@@ -38,6 +38,7 @@ import { type Alerts, useAlerts } from "../analytics/useAlerts.js";
 import type { SparkStore } from "../analytics/sparkline.js";
 import { ActivityTable } from "./Activity.js";
 import { AlertBadge, AlertToasts, AlertsDialog } from "./Alerts.js";
+import { MachineAlertsPanel } from "./MachineAlerts.js";
 import { AnalyticsPanel, type ProcessEnding, ProcessesPanel, Sparkline } from "./AnalyticsPanel.js";
 import { ANSWER_TIMEOUT_MS, ConfigPanel } from "./ConfigPanel.js";
 import { FilesPanel } from "./FilesPanel.js";
@@ -314,6 +315,18 @@ export function MachinesPage({
             )}
             {detailTab === "config" && (
               <ConfigTab dashboard={dashboard} machine={selected} viewing={viewing} onConnect={connect} />
+            )}
+            {detailTab === "alerts" && (
+              <MachineAlertsPanel
+                key={selected.id}
+                machine={selected}
+                metrics={dashboard.metrics}
+                actions={dashboard.metricsActions}
+                secured={isSecured(dashboard, selected, viewing)}
+                notConnected={
+                  <NotConnected dashboard={dashboard} machine={selected} viewing={viewing} onConnect={connect} />
+                }
+              />
             )}
             {detailTab === "activity" && (
               <div className="pane-body">
@@ -1644,6 +1657,7 @@ type DetailTab =
   | "analytics"
   | "processes"
   | "config"
+  | "alerts"
   | "activity"
   | "sharing"
   | "machine";
@@ -1663,6 +1677,7 @@ function tabsFor(machine: Machine): [DetailTab, string][] {
     tabs.push(["analytics", "Analytics"], ["processes", "Processes"]);
   }
   if (roleCanControl(role) && has("config")) tabs.push(["config", "Config"]);
+  if (role === "owner") tabs.push(["alerts", "Alerts"]);
   // The owner sees everyone's doings here; a share, only its own.
   tabs.push(["activity", "Activity"]);
   if (role === "owner") tabs.push(["sharing", "Sharing"], ["machine", "Machine"]);

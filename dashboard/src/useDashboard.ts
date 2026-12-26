@@ -26,6 +26,7 @@ import { type OutputSink, type ShellInfo, ShellManager, type ShellSender } from 
 import { type ConfigState, type SettingValue, parseConfig } from "./machineConfig.js";
 import { ClipboardImageManager, type ImageSender, type PasteResult } from "./transfer/clipboardImages.js";
 import { EMPTY_METRICS, MetricsManager, type MetricsRange, type MetricsSender, type MetricsState } from "./analytics/metrics.js";
+import type { MachineRules } from "./analytics/machineAlerts.js";
 import { Fleet, type FleetState } from "./analytics/fleet.js";
 import { SparkStore, sparkPoint } from "./analytics/sparkline.js";
 import type { Identity } from "./security/keys.js";
@@ -208,6 +209,10 @@ export interface MetricsActions {
   watch: (on: boolean) => void;
   history: (range: MetricsRange) => void;
   processes: () => void;
+  // The machine's own alerts (machineAlerts.ts). Setting them is its owner's,
+  // and false when there's no view to send them on.
+  alerts: () => void;
+  setAlerts: (rules: MachineRules) => boolean;
 }
 
 export interface ShellActions {
@@ -1634,6 +1639,8 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
     watch: (on) => metricsManagerRef.current?.watch(on),
     history: (range) => metricsManagerRef.current?.requestHistory(range),
     processes: () => metricsManagerRef.current?.requestProcesses(),
+    alerts: () => metricsManagerRef.current?.requestAlerts(),
+    setAlerts: (rules) => metricsManagerRef.current?.setAlerts(rules) ?? false,
   }).current;
 
   // The machine being used isn't in the fleet: its own view has its numbers.

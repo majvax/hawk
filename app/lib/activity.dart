@@ -49,6 +49,8 @@ const _labels = {
   'invite_revoked': (Category.account, 'Invite revoked'),
   'mfa_policy_changed': (Category.account, 'Two-factor policy changed'),
   'backup_taken': (Category.account, 'Backup taken'),
+  'alert_way_added': (Category.account, 'Way to be alerted added'),
+  'alert_way_removed': (Category.account, 'Way to be alerted removed'),
   'address_refused': (Category.account, 'Address refused'),
   'networks_changed': (Category.account, 'Allowed networks changed'),
   'sign_in_alerts_changed': (Category.account, 'Sign-in alerts changed'),

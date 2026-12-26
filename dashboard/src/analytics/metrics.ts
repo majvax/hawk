@@ -1,3 +1,5 @@
+import type { MachineAlerts, MachineRules } from "./machineAlerts.js";
+
 // A machine's analytics, the dashboard's side (machine/service/metrics.hpp has
 // the machine's, and the message table). The machine samples itself once a
 // second and keeps its own history; nothing is stored on the relay. While
@@ -8,11 +10,14 @@ export const METRICS_OP = {
   unsubscribe: 2,
   history: 3,
   processes: 4,
+  alerts: 5,
+  setAlerts: 6,
   info: 17,
   sample: 18,
   historyData: 19,
   processList: 20,
   error: 23,
+  alertsNow: 24,
 } as const;
 
 export type MetricsRange = "5m" | "1h" | "24h" | "7d" | "30d" | "90d";
@@ -25,6 +30,8 @@ export interface MachineInfo {
   gpus: { name: string; dedicated: number }[];
   history_days: number;
   ranges: MetricsRange[];
+  // It can watch its own numbers (machineAlerts.ts); absent from an older one.
+  alerts?: boolean;
 }
 
 export interface GpuSample {
@@ -97,6 +104,7 @@ export interface MetricsState {
   live: Sample[];
   history: Partial<Record<MetricsRange, History>>;
   processes: { t: number; rows: ProcessRow[] } | null;
+  alerts: MachineAlerts | null; // its own rules and what came of them, once asked
   error: string | null;
 }
 
@@ -107,6 +115,7 @@ export const EMPTY_METRICS: MetricsState = {
   live: [],
   history: {},
   processes: null,
+  alerts: null,
   error: null,
 };
 
@@ -151,6 +160,16 @@ export class MetricsManager {
     this.sender?.(METRICS_OP.processes, {});
   }
 
+  requestAlerts(): void {
+    this.sender?.(METRICS_OP.alerts, {});
+  }
+
+  // Whether it was sent; the machine answers with what it has now.
+  setAlerts(rules: MachineRules): boolean {
+    this.update({ error: null });
+    return this.sender?.(METRICS_OP.setAlerts, { rules }) ?? false;
+  }
+
   close(): void {
     this.sender = null;
     this.subscribers = 0;
@@ -187,6 +206,9 @@ export class MetricsManager {
         this.update({ processes: { t: list.t, rows: list.processes } });
         break;
       }
+      case METRICS_OP.alertsNow:
+        this.update({ alerts: body as MachineAlerts, error: null });
+        break;
       case METRICS_OP.error: {
         const message = (header as { message?: unknown } | null)?.message;
         this.update({ error: typeof message === "string" ? message : "the machine refused the request" });
