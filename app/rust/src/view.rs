@@ -11,11 +11,12 @@ use hawk_client::crypto::to_base64;
 use hawk_client::protocol::{self, ClipboardAccess, Command};
 use hawk_client::session::{Reply, Request, SessionError};
 use hawk_client::view::{Update, View};
+use serde_json::{Value, json};
 use tokio::sync::mpsc::Receiver;
 use tokio::time::MissedTickBehavior;
 
 use crate::api::{AppEvent, Machine, lock};
-use crate::files::Files;
+use crate::files::{self, Files};
 use crate::sound::Sound;
 use crate::video::{Picture, Video};
 
@@ -115,8 +116,13 @@ pub async fn run(
     let (tell, mut from_files) = tokio::sync::mpsc::unbounded_channel();
     let start_files = || {
         let (connection, tell) = (connection.clone(), tell.clone());
-        let send = move |op, header, data: Vec<u8>| {
-            act(&connection, move |view| view.message(Request::File, op, &header, &data));
+        let send = move |op, mut header: Value, data: Vec<u8>| {
+            act(&connection, move |view| {
+                if op == files::AIM {
+                    header["display"] = json!(view.display());
+                }
+                view.message(Request::File, op, &header, &data)
+            });
         };
         Files::start(Box::new(send), move |files| drop(tell.send(AppEvent::Files { files })))
     };

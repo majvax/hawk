@@ -77,6 +77,13 @@ class _ViewPageState extends State<ViewPage> {
   FilesNow? _files;
   bool _canSendFiles = false;
   bool _dropping = false;
+
+  /// The files held over it would go right there.
+  bool _placing = false;
+  final _pictureKey = GlobalKey();
+
+  /// The transfers whose drop is known to have failed.
+  final _told = <String>{};
   bool _watching = false;
   bool _canShell = false;
 
@@ -182,6 +189,7 @@ class _ViewPageState extends State<ViewPage> {
         _shells.handle(op, header, data);
       case AppEvent_Files(:final files):
         _downloads.follow(files.transfers);
+        _followDrops(files.transfers);
         setState(() => _files = files);
       case AppEvent_VideoSize(:final width, :final height):
         setState(() => _size = Size(width.toDouble(), height.toDouble()));
@@ -394,9 +402,42 @@ class _ViewPageState extends State<ViewPage> {
 
   // --- Dropped files ---------------------------------------------------------
 
-  /// Dropping files on any part of the view sends them; Files follows them.
-  Future<void> _onDrop(List<DropItem> dropped) async {
+  /// Where on the PC's screen files held there would go; null when it's to the
+  /// drop folder.
+  Offset? _placeOf(Offset position) {
+    final picture = _pictureKey.currentContext?.findRenderObject() as RenderBox?;
+    if (!(_files?.places ?? false) || !_canControl || !_elevated || picture == null) return null;
+    final at = picture.globalToLocal(position);
+    if (!(Offset.zero & picture.size).contains(at)) return null;
+    return Offset(at.dx / picture.size.width, at.dy / picture.size.height);
+  }
+
+  void _onDrag(DropEventDetails drag) {
+    final place = _placeOf(drag.globalPosition);
+    // The PC's own pointer shows what they'd be dropped on.
+    if (place != null) widget.client.moveMouse(x: place.dx, y: place.dy);
+    if (_dropping && _placing == (place != null)) return;
+    setState(() {
+      _dropping = true;
+      _placing = place != null;
+    });
+  }
+
+  /// Says so when files didn't get where they were let go: that they did can
+  /// be seen.
+  void _followDrops(List<Transfer> transfers) {
+    for (final transfer in transfers) {
+      if (transfer.placed case Placed_Not(:final field0) when _told.add(transfer.id)) {
+        _say('${transfer.name} went to the PC\'s drop folder instead: $field0.');
+      }
+    }
+  }
+
+  /// Dropping files on the view sends them: to where they're let go on the
+  /// screen if they can, or else to the drop folder.
+  Future<void> _onDrop(List<DropItem> dropped, Offset position) async {
     if (dropped.isEmpty) return;
+    final place = _placeOf(position);
     if (!widget.machine.canSendFiles) return _say('Files can\'t be sent to this PC from here.');
     if (!_watching) return _say('The PC isn\'t connected right now.');
     if (!_canSendFiles) return _show(Pane.files); // It says why.
@@ -405,13 +446,12 @@ class _ViewPageState extends State<ViewPage> {
       return _say('Confirm it\'s you, then drop them again.');
     }
     try {
-      await sendFiles(widget.client, [for (final file in dropped) (name: file.name, file: LocalFile.path(file.path))]);
+      await sendFiles(widget.client, [
+        for (final file in dropped) (name: file.name, file: LocalFile.path(file.path)),
+      ], at: place);
       if (!mounted || _pane == Pane.files) return;
-      _say(
-        dropped.length == 1
-            ? 'Sending ${dropped.single.name}: follow it in Files.'
-            : 'Sending ${dropped.length} files: follow them in Files.',
-      );
+      final what = dropped.length == 1 ? dropped.single.name : '${dropped.length} files';
+      _say(place != null ? 'Sending $what there.' : 'Sending $what to the drop folder: see Files.');
     } catch (error) {
       if (mounted) _say(describe(error));
     }
@@ -428,9 +468,10 @@ class _ViewPageState extends State<ViewPage> {
       body: DropTarget(
         // Android's have no path, and phones have the button.
         enable: defaultTargetPlatform != TargetPlatform.android,
-        onDragEntered: (_) => setState(() => _dropping = true),
+        onDragEntered: _onDrag,
+        onDragUpdated: _onDrag,
         onDragExited: (_) => setState(() => _dropping = false),
-        onDragDone: (drop) => _onDrop(drop.files),
+        onDragDone: (drop) => _onDrop(drop.files, drop.globalPosition),
         child: Stack(
           children: [
             _content(controlling: controlling, notice: notice),
@@ -446,10 +487,10 @@ class _ViewPageState extends State<ViewPage> {
       margin: const EdgeInsets.all(6),
       alignment: Alignment.center,
       decoration: BoxDecoration(
-        color: Hawk.base.withValues(alpha: 0.7),
+        color: _placing ? null : Hawk.base.withValues(alpha: 0.7),
         border: Border.all(color: Hawk.accent),
       ),
-      child: Text('Drop to send to ${widget.machine.name}'),
+      child: _placing ? null : Text('Drop to send to ${widget.machine.name}'),
     ),
   );
 
@@ -466,7 +507,10 @@ class _ViewPageState extends State<ViewPage> {
               child: Stack(
                 children: [
                   Center(
-                    child: AspectRatio(aspectRatio: _size.aspectRatio, child: controlling ? _controlled() : _picture()),
+                    child: AspectRatio(
+                      aspectRatio: _size.aspectRatio,
+                      child: KeyedSubtree(key: _pictureKey, child: controlling ? _controlled() : _picture()),
+                    ),
                   ),
                   if (notice != null) Center(child: _note(notice)),
                   // Off the screen, for the on-screen keyboard to type into.

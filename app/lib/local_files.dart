@@ -11,15 +11,18 @@ typedef Place = ({LocalFile file, Future<void> Function() discard});
 typedef Chosen = ({String name, LocalFile file});
 
 /// Starts sending every one that can be, then throws why another couldn't.
-Future<void> sendFiles(Client client, List<Chosen> files) async {
+/// With [at], they go to that place of the screen (fractions of the picture).
+Future<void> sendFiles(Client client, List<Chosen> files, {Offset? at}) async {
   String? failure;
+  final sent = <String>[];
   for (final (:name, :file) in files) {
     try {
-      await client.upload(name: name, from: file);
+      sent.add(await client.upload(name: name, from: file));
     } catch (error) {
       failure = '$name: ${describe(error)}';
     }
   }
+  if (at != null && sent.isNotEmpty) client.placeTransfers(ids: sent, x: at.dx, y: at.dy);
   if (failure != null) throw failure;
 }
 

@@ -72,11 +72,14 @@ each is checked once whole. If the view drops, they go on where they were when
 it's back. Leaving the view gives them up, and removes what was only partly
 fetched.
 
-On a computer, dropping files anywhere on the view sends them too, while you
-keep watching the screen. They land in the drop folder, not where you let go,
-and a folder has to be made an archive first.
+On a computer, files dropped on the PC's screen go where you let go: its
+desktop, an open folder, or a program that takes files. The PC's pointer
+follows yours while you drag. If they can't go there, the app says why and they
+stay in the drop folder, where files dropped on the rest of the view go too, and
+all of them on a PC whose Hawk is older than this. A folder has to be made an
+archive first.
 
-<img src="drop.png" width="300" alt="Files dragged over a PC's screen, outlined, with the words: Drop to send to FAKE-PC">
+<img src="drop.png" width="300" alt="FAKE-PC's screen just after two files were dropped on it, with the words: Sending 2 files there.">
 
 The files go from the disk to the socket in Rust (`rust/src/files.rs`).
 

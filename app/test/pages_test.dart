@@ -441,7 +441,7 @@ void main() {
     Future<void> show(List<Transfer> transfers, {List<RemoteFile> there = remote}) async {
       client.events.add(
         AppEvent.files(
-          files: FilesNow(dir: r'C:\Users\you\Downloads\Hawk', remote: there, transfers: transfers),
+          files: FilesNow(dir: r'C:\Users\you\Downloads\Hawk', remote: there, transfers: transfers, places: false),
         ),
       );
       await tester.pumpAndSettle();
@@ -564,11 +564,65 @@ void main() {
 
     // The screen stays, and what couldn't be sent is said.
     await drop(['a%20photo.jpg']);
-    expect(find.text('Sending a photo.jpg: follow it in Files.'), findsOneWidget);
+    expect(find.text('Sending a photo.jpg to the drop folder: see Files.'), findsOneWidget);
     await tester.pumpAndSettle(const Duration(seconds: 5));
     await drop(['one', 'broken', 'two']);
     expect(find.textContaining('broken: it can\'t be read'), findsOneWidget);
     expect(client.calls.where((call) => call.startsWith('upload')), ['upload a photo.jpg', 'upload one', 'upload two']);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+
+    // A PC that can takes them where they're let go: its pointer goes along,
+    // and the picture stays clear.
+    Future<void> now(Placed? placed) async {
+      final transfer = Transfer(
+        id: 'id of two',
+        up: true,
+        name: 'two',
+        size: 1,
+        moved: 1,
+        state: TransferState.done,
+        retryable: true,
+        placed: placed,
+      );
+      client.events.add(
+        AppEvent.files(
+          files: FilesNow(remote: const [], transfers: [transfer], places: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await now(const Placed.waiting());
+    client.calls.clear();
+    // The middle of the picture, under the bar.
+    await tell('updated', [640.0, 417.0]);
+    expect(find.textContaining('Drop to send'), findsNothing);
+    await tell('exited');
+    await tell('performOperation_linux', [
+      'file:///home/you/one\r\nfile:///home/you/two',
+      [640.0, 417.0],
+    ]);
+    expect(client.pointer, (0.5, 0.5));
+    expect(client.calls, ['upload one', 'upload two', 'place id of one, id of two at 0.50 0.50']);
+    expect(find.text('Sending 2 files there.'), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+
+    // It's said once that they couldn't, and not that they could.
+    await now(const Placed.there());
+    expect(find.byType(SnackBar), findsNothing);
+    for (var i = 0; i < 2; i++) {
+      await now(const Placed.not('something else is there now'));
+      expect(find.textContaining('drop folder instead: something else'), i == 0 ? findsOneWidget : findsNothing);
+      await tester.pumpAndSettle(const Duration(seconds: 5));
+    }
+
+    // The bar isn't the PC's screen.
+    client.calls.clear();
+    await tell('performOperation_linux', [
+      'file:///home/you/one',
+      [640.0, 10.0],
+    ]);
+    expect(client.calls, ['upload one']);
   }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 
   void say(FakeClient client, int op, Map<String, Object?> header, [String data = '']) =>

@@ -125,6 +125,8 @@ struct Folder {
     partial: HashMap<String, Vec<u8>>,
     /// What's on its way there, and how much of it was sent.
     going: HashMap<String, (Vec<u8>, usize)>,
+    /// Where files on their way are to be dropped on the screen.
+    places: HashMap<String, String>,
 }
 
 impl Folder {
@@ -145,7 +147,7 @@ impl Folder {
                         Some(json!({ "name": name, "size": about.len(), "modified": modified }))
                     })
                     .collect();
-                vec![(17, json!({ "dir": "C:\\Users\\you\\Downloads\\Hawk", "files": files }), Vec::new())]
+                vec![(17, json!({ "dir": "C:\\Users\\you\\Downloads\\Hawk", "files": files, "places": true }), Vec::new())]
             }
             2 => {
                 let hash = header["sha256"].as_str().unwrap_or_default().to_owned();
@@ -173,6 +175,20 @@ impl Folder {
                 [vec![(21, meta, Vec::new())], self.more(&id, from)].concat()
             }
             5 => self.more(&id, usize::try_from(header["received"].as_u64().unwrap_or_default()).unwrap_or_default()),
+            7 => {
+                let place = format!("{:.3}, {:.3} of {}", header["x"], header["y"], header["display"]);
+                self.places.insert(id, place);
+                Vec::new()
+            }
+            8 => match self.places.remove(&id) {
+                Some(_) if header["names"] == json!([]) => Vec::new(),
+                // Half of its screen takes files.
+                Some(place) if place.as_str() < "0.5" => {
+                    println!("{} dropped at {place}", header["names"]);
+                    vec![(24, json!({ "id": id }), Vec::new())]
+                }
+                _ => error("what's there takes no files"),
+            },
             _ => {
                 self.going.remove(&id);
                 Vec::new()
