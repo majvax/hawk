@@ -58,6 +58,7 @@ enable_language(RC)
 
 add_executable(hawk-service
     service/main.cpp
+    service/alerts.cpp
     service/audio_devices.cpp
     service/capture_host.cpp
     service/clipboard_images.cpp
@@ -128,6 +129,15 @@ target_compile_definitions(hawk-folder-test PRIVATE UNICODE _UNICODE)
 target_link_libraries(hawk-folder-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 wtsapi32)
 target_set_warning(hawk-folder-test OFF)
 
+# What the machine tells its owner by itself: `hawk-alerts-test`, by CI.
+add_executable(hawk-alerts-test EXCLUDE_FROM_ALL
+    tests/alerts.cpp
+    service/alerts.cpp
+)
+target_include_directories(hawk-alerts-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(hawk-alerts-test PRIVATE glaze::glaze)
+target_set_warning(hawk-alerts-test OFF)
+
 # Standalone per-session helper: captures the desktop via DXGI Desktop
 # Duplication and replays the viewer's input with SendInput. Must run as an
 # ordinary process in the interactive user's own session — a Session 0
@@ -188,4 +198,5 @@ if(MINGW)
     target_link_options(hawk-service PRIVATE -static)
     target_link_options(hawk-capture PRIVATE -static)
     target_link_options(hawk-folder-test PRIVATE -static)
+    target_link_options(hawk-alerts-test PRIVATE -static)
 endif()

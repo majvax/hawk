@@ -4,7 +4,9 @@
 #include "e2e.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -21,6 +23,8 @@
 //   unsubscribe {}                 sample    body: one second's numbers, pushed while subscribed
 //   history     {range}            history   body: {range, step, t: [...], cpu: [...], ...}
 //   processes   {}                 processes body: {processes: [...]}
+//   alerts      {}                 alerts_now body: {rules, log, active}, see alerts.hpp
+//   set_alerts  {rules}            the same; only the owner's
 //                                  error     {message}
 //
 // History: one point a second for the last hour, in memory; one a minute
@@ -38,12 +42,15 @@ inline constexpr std::uint8_t subscribe = 1;
 inline constexpr std::uint8_t unsubscribe = 2;
 inline constexpr std::uint8_t history = 3;
 inline constexpr std::uint8_t processes = 4;
+inline constexpr std::uint8_t alerts = 5;
+inline constexpr std::uint8_t set_alerts = 6;
 
 inline constexpr std::uint8_t info = 17;
 inline constexpr std::uint8_t sample = 18;
 inline constexpr std::uint8_t history_data = 19;
 inline constexpr std::uint8_t process_list = 20;
 inline constexpr std::uint8_t error = 23;
+inline constexpr std::uint8_t alerts_now = 24;
 }  // namespace metrics_op
 
 // Samples the machine once a second for as long as it exists, whether or
@@ -68,6 +75,16 @@ public:
     [[nodiscard]] std::optional<std::string> history_json(std::string_view range) const;
     [[nodiscard]] std::string processes_json();
 
+    // The machine's own alerts (alerts.hpp), as a viewer is shown them.
+    [[nodiscard]] std::string alerts_json() const;
+    // The owner's new rules. Says why if they're refused.
+    [[nodiscard]] std::optional<std::string> set_alerts(const std::string& json);
+    // What the relay should pass on next, and that it has it.
+    [[nodiscard]] std::optional<std::string> waiting_alert() const;
+    void alert_told();
+    // The machine has a new owner.
+    void forget_alerts();
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
@@ -79,7 +96,8 @@ private:
 // answers through `hub`. Destroy this before the hub.
 class MetricsChannel {
 public:
-    MetricsChannel(MetricsRecorder& recorder, ViewerHub& hub);
+    // `tell_relay` sends the relay a message in the clear: false if it couldn't.
+    MetricsChannel(MetricsRecorder& recorder, ViewerHub& hub, std::function<bool(const std::string&)> tell_relay);
     ~MetricsChannel();
     MetricsChannel(const MetricsChannel&) = delete;
     MetricsChannel& operator=(const MetricsChannel&) = delete;
