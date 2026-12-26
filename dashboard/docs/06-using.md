@@ -272,6 +272,9 @@ also lists what's in that folder, to download.
   what's there takes none, if another window or folder is there by the time
   they've arrived, or if your connection dropped meanwhile. That's also where
   they go with the *Shell only* role.
+- **Whole folders** can be dropped too. They arrive under their name, with
+  everything in them, once all of it is there. One that stays in the drop folder
+  isn't listed in the tab, and can't be downloaded.
 - A program run as administrator takes no files that way, as when you drag
   from Explorer.
 - Dropped onto another drive, they're copied: the drop folder keeps its own.

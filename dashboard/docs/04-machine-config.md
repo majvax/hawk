@@ -151,7 +151,7 @@ go, which they could also do with the mouse.
 
   `"D:\Shared"` doesn't parse (`\S` is an invalid escape), so file
   transfer would be off.
-- `max_size` caps each file, in both directions.
+- `max_size` caps each file, in both directions, and each folder as a whole.
 
 ## Shell
 

@@ -6,6 +6,7 @@
 // the machine keeps a partial upload, and a download asks for the rest.
 
 import { fromBase64, toBase64 } from "../security/crypto.js";
+import type { Folder } from "./folders.js";
 import { Sha256 } from "./sha256.js";
 
 export const FILE_OP = {
@@ -45,6 +46,8 @@ export interface Listing {
   // Whether files can go where they're let go on the screen. Not said by
   // machines from before that.
   places?: boolean;
+  // Whether it takes whole folders. Not said by machines from before that.
+  folders?: boolean;
 }
 
 export type TransferState =
@@ -103,7 +106,9 @@ export type FileSender = (op: number, header: object, data?: Uint8Array) => bool
 
 interface Upload extends Transfer {
   direction: "up";
-  file: File;
+  // A folder is null until it's packed.
+  file: Blob | null;
+  folder: Folder | null;
   sha256: string | null;
   next: number; // the next offset to send
   reading: boolean;
@@ -187,9 +192,9 @@ export class FileManager {
     );
   }
 
-  // At `place`, they go there once they're all on the machine; to be called
+  // Files and whole folders. At `place`, they go there once they're all on the machine; to be called
   // when they're let go. Otherwise they stay in the drop folder.
-  upload(files: File[], place: Place | null = null): void {
+  upload(files: (File | Folder)[], place: Place | null = null): void {
     const uploads = files.map((file) => this.add(file));
     if (place !== null && this.listing?.places === true && uploads.length > 0) {
       const id = crypto.randomUUID();
@@ -203,13 +208,14 @@ export class FileManager {
     this.onChange();
   }
 
-  private add(file: File): string {
+  private add(picked: File | Folder): string {
+    const [file, folder] = picked instanceof File ? [picked, null] : [null, picked];
     const id = crypto.randomUUID();
     this.transfers.set(id, {
       id,
       direction: "up",
-      name: file.name,
-      size: file.size,
+      name: picked.name,
+      size: file?.size ?? 0,
       moved: 0,
       state: "queued",
       message: null,
@@ -217,6 +223,7 @@ export class FileManager {
       savedAs: null,
       placed: null,
       file,
+      folder,
       sha256: null,
       next: 0,
       reading: false,
@@ -312,6 +319,7 @@ export class FileManager {
   handle(op: number, rawHeader: unknown, data: Uint8Array<ArrayBuffer>): void {
     if (op === FILE_OP.listing) {
       if (isListing(rawHeader)) this.listing = rawHeader;
+      this.schedule(); // a folder may have waited to know whether it can go
       this.onChange();
       return;
     }
@@ -381,20 +389,34 @@ export class FileManager {
       upload.state = "hashing";
       this.onChange();
       try {
+        const file = upload.file ?? (await upload.folder?.pack());
+        if (file === undefined || upload.state !== "hashing") return; // cancelled meanwhile
+        upload.file = file;
+        upload.size = file.size;
         const hash = new Sha256();
-        for (let offset = 0; offset < upload.file.size; offset += HASH_SLICE) {
-          hash.update(new Uint8Array(await upload.file.slice(offset, offset + HASH_SLICE).arrayBuffer()));
+        for (let offset = 0; offset < file.size; offset += HASH_SLICE) {
+          hash.update(new Uint8Array(await file.slice(offset, offset + HASH_SLICE).arrayBuffer()));
           if (upload.state !== "hashing") return; // cancelled meanwhile
         }
         upload.sha256 = toBase64(hash.digest());
       } catch {
-        this.fail(upload, "couldn't read the file");
+        this.fail(upload, upload.folder === null ? "couldn't read the file" : "couldn't read all of the folder");
         this.onChange();
         return;
       }
     }
+    const { id, name, size, sha256, folder } = upload;
+    if (folder !== null && this.listing?.folders !== true) {
+      if (this.listing === null) {
+        upload.state = "queued"; // its listing, on its way, will say
+      } else {
+        this.fail(upload, "this machine's Hawk takes no folders yet: update it, or make an archive of this one");
+      }
+      this.onChange();
+      return;
+    }
     upload.state = "waiting";
-    if (!this.send(FILE_OP.offer, { id: upload.id, name: upload.name, size: upload.size, sha256: upload.sha256 })) {
+    if (!this.send(FILE_OP.offer, { id, name, size, sha256, ...(folder !== null && { folder: true }) })) {
       upload.state = "interrupted";
     }
     this.onChange();
@@ -420,7 +442,8 @@ export class FileManager {
   // Sends chunks while the window has room. One read at a time, so chunks
   // are sealed (and so sent) in order.
   private async pumpUpload(upload: Upload): Promise<void> {
-    if (upload.reading) return;
+    const file = upload.file;
+    if (upload.reading || file === null) return;
     upload.reading = true;
     try {
       while (
@@ -429,7 +452,7 @@ export class FileManager {
         upload.next - upload.moved < WINDOW_CHUNKS * CHUNK_SIZE
       ) {
         const offset = upload.next;
-        const data = new Uint8Array(await upload.file.slice(offset, offset + CHUNK_SIZE).arrayBuffer());
+        const data = new Uint8Array(await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer());
         if (upload.state !== "moving" || upload.next !== offset) return;
         if (!this.send(FILE_OP.chunk, { id: upload.id, offset }, data)) {
           upload.state = "interrupted";

@@ -26,6 +26,7 @@ import {
   hasFeature,
 } from "../protocol.js";
 import { canReadImages, canWriteImages, formatBytes, imageProblem } from "../transfer/clipboardImages.js";
+import { droppedItems } from "../transfer/folders.js";
 import { Alert, CodeBlock, CopyButton, Corners, Dot, Metric, Tag, errorMessage, useNow } from "../ui.js";
 import type { Dashboard, ViewSecurity } from "../useDashboard.js";
 import { useRemoteInput } from "../input/useRemoteInput.js";
@@ -944,11 +945,11 @@ function Viewer({
     setDropping(false);
     if (!canSendFiles) return;
     event.preventDefault();
-    const dropped = [...event.dataTransfer.files];
+    const dropped = droppedItems(event.dataTransfer);
     if (dropped.length === 0) return;
     const place = placeOf(event);
     fileActions.upload(dropped, place);
-    const what = dropped.length === 1 ? (dropped[0]?.name ?? "a file") : `${dropped.length} files`;
+    const what = dropped.length === 1 ? (dropped[0]?.name ?? "a file") : `${dropped.length} items`;
     setDropNote(place !== undefined ? `Sending ${what} there.` : `Sending ${what} to the drop folder: see the Files tab.`);
   };
   // That they got there can be seen; that they didn't, not.

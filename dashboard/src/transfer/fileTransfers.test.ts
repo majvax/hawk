@@ -1,12 +1,13 @@
 import { expect, test } from "bun:test";
 import { FILE_OP, FileManager } from "./fileTransfers.js";
+import { packFolder } from "./folders.js";
 
 const NONE = new Uint8Array(0);
 const PLACE = { x: 0.25, y: 0.5, display: "DISPLAY1" };
 
 // The machine's side (machine/service/files.cpp), which takes every file at
 // once, and what it was asked.
-function machine(places: boolean, takes = true) {
+function machine(places: boolean, takes = true, folders = true) {
   const manager = new FileManager(() => {});
   const asked: { op: number; header: Record<string, unknown> }[] = [];
   const names = new Map<string, string>();
@@ -15,7 +16,7 @@ function machine(places: boolean, takes = true) {
     const header = raw as Record<string, unknown>;
     asked.push({ op, header });
     const id = header.id as string;
-    if (op === FILE_OP.list) answer(FILE_OP.listing, { dir: "C:\\Drop", files: [], places });
+    if (op === FILE_OP.list) answer(FILE_OP.listing, { dir: "C:\\Drop", files: [], places, folders });
     if (op === FILE_OP.offer) {
       names.set(id, header.name as string);
       answer(FILE_OP.accepted, { id, offset: header.size });
@@ -77,4 +78,76 @@ test("nothing waits for a drop that has no files left", async () => {
   manager.cancel(manager.snapshot()[0]?.id ?? "");
   await settled();
   expect(sent(FILE_OP.drop)).toMatchObject([{ names: [] }]);
+});
+
+// As the browser gives them, a few entries at a time.
+type Tree = { [name: string]: Tree | string };
+function entry(name: string, what: Tree | string): FileSystemEntry {
+  if (typeof what === "string") {
+    const file = (resolve: (file: File) => void) => resolve(new File([what], name));
+    return { name, isDirectory: false, file } as unknown as FileSystemEntry;
+  }
+  const createReader = () => {
+    const left = Object.entries(what).map(([name, inside]) => entry(name, inside));
+    return { readEntries: (resolve: (some: FileSystemEntry[]) => void) => resolve(left.splice(0, 2)) };
+  };
+  return { name, isDirectory: true, createReader } as unknown as FileSystemEntry;
+}
+const packed = (tree: Tree) => packFolder(entry("Photos", tree) as FileSystemDirectoryEntry);
+
+// As machine/service/folder.cpp unpacks it.
+async function unpack(pack: Blob): Promise<Record<string, string | null>> {
+  const bytes = await pack.arrayBuffer();
+  let at = 8 + Number(new DataView(bytes).getBigUint64(0, true));
+  const index = JSON.parse(new TextDecoder().decode(bytes.slice(8, at))) as { path: string; size?: number }[];
+  const found = index.map(({ path, size }): [string, string | null] => {
+    if (size === undefined) return [path, null];
+    at += size;
+    return [path, new TextDecoder().decode(bytes.slice(at - size, at))];
+  });
+  expect(at).toBe(bytes.byteLength);
+  return Object.fromEntries(found);
+}
+
+test("a folder is packed with everything in it", async () => {
+  const pack = await packed({ "a.txt": "hello", b: "", c: "see", été: { deep: { "x.txt": "two" }, none: {} } });
+  expect(await unpack(pack)).toEqual({
+    "a.txt": "hello",
+    b: "",
+    c: "see",
+    "été/deep/x.txt": "two",
+    "été/none": null,
+  });
+  expect(await unpack(await packed({}))).toEqual({});
+});
+
+test("a folder goes where it was let go, like a file", async () => {
+  const { manager, sent } = machine(true);
+  await settled();
+  manager.upload([...files("a"), { name: "Photos", pack: () => packed({ "x.txt": "two" }) }], PLACE);
+  await settled();
+  expect(sent(FILE_OP.offer).map(({ name, folder }) => [name, folder])).toEqual([
+    ["a", undefined],
+    ["Photos", true],
+  ]);
+  expect(sent(FILE_OP.drop)).toMatchObject([{ names: ["a", "Photos"] }]);
+  expect(manager.snapshot()[1]).toMatchObject({ state: "done", placed: "there" });
+});
+
+test("a machine from before that is never sent a folder", async () => {
+  const { manager, sent } = machine(true, true, false);
+  // Not knowing yet, it waits for the listing.
+  manager.upload([{ name: "Photos", pack: () => packed({}) }]);
+  await settled();
+  expect(sent(FILE_OP.offer)).toEqual([]);
+  expect(manager.snapshot()[0]?.state).toBe("failed");
+  expect(manager.snapshot()[0]?.message).toContain("takes no folders yet");
+});
+
+test("a folder that can't be read says so", async () => {
+  const { manager } = machine(true);
+  await settled();
+  manager.upload([{ name: "Photos", pack: () => Promise.reject(new Error("gone")) }]);
+  await settled();
+  expect(manager.snapshot()[0]).toMatchObject({ state: "failed", message: "couldn't read all of the folder" });
 });
