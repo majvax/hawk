@@ -410,6 +410,17 @@ impl Client {
         }
     }
 
+    /// A shortcut: the machine presses whichever key types `text`, one
+    /// character, in its own layout, with `held` (as [`Client::press_key`] names
+    /// them) down. Without Shift among them a letter goes lower case: a phone
+    /// capitalising it mustn't make Ctrl+C into Ctrl+Shift+C.
+    #[frb(sync)]
+    pub fn press_shortcut(&self, text: String, held: Vec<String>) {
+        if let Some(chord) = chord(&text, &held) {
+            self.input(chord);
+        }
+    }
+
     /// Puts text on the machine's clipboard, 256 KB at most.
     #[frb(sync)]
     pub fn paste(&self, text: String) {
@@ -527,6 +538,23 @@ impl Client {
     }
 }
 
+/// None for what no key types.
+fn chord(text: &str, held: &[String]) -> Option<InputEvent> {
+    let modifiers = held.iter().fold(0, |all, code| {
+        all | match code.as_str() {
+            "ControlLeft" => protocol::MODIFIER_CTRL,
+            "AltLeft" => protocol::MODIFIER_ALT,
+            "ShiftLeft" => protocol::MODIFIER_SHIFT,
+            "MetaLeft" => protocol::MODIFIER_WIN,
+            _ => 0,
+        }
+    });
+    let one = |text: &str| text.encode_utf16().count() == 1 && !text.contains(char::is_control);
+    let lower = text.to_lowercase();
+    let text = if modifiers & protocol::MODIFIER_SHIFT == 0 && one(&lower) { lower } else { text.to_owned() };
+    one(&text).then_some(InputEvent::Chord { text, modifiers })
+}
+
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 pub async fn load_kept() -> Result<Option<String>> {
     vault::load("app").await
@@ -548,6 +576,23 @@ pub fn init_app() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shortcut_is_one_character_with_what_is_held() {
+        let chord = |text: &str, held: &[&str]| {
+            match chord(text, &held.iter().map(|&code| code.to_owned()).collect::<Vec<_>>()) {
+                Some(InputEvent::Chord { text, modifiers }) => Some((text, modifiers)),
+                _ => None,
+            }
+        };
+        assert_eq!(chord("C", &["ControlLeft"]), Some(("c".to_owned(), protocol::MODIFIER_CTRL)));
+        let both = protocol::MODIFIER_CTRL | protocol::MODIFIER_SHIFT;
+        assert_eq!(chord("C", &["ControlLeft", "ShiftLeft"]), Some(("C".to_owned(), both)));
+        assert_eq!(chord("é", &["AltLeft"]), Some(("é".to_owned(), protocol::MODIFIER_ALT)));
+        for no_key in ["", "\n", "ab", "😀"] {
+            assert_eq!(chord(no_key, &["ControlLeft"]), None);
+        }
+    }
 
     #[test]
     fn a_session_is_resumed_as_the_same_account() {

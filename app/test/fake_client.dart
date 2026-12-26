@@ -106,6 +106,19 @@ class FakeClient implements Client {
   (double, double)? pointer;
 
   @override
+  void pressButton({required MouseButton button, required bool down}) =>
+      calls.add('${button.name} ${down ? 'down' : 'up'}');
+
+  @override
+  void turnWheel({required double x, required double y}) => calls.add('wheel $x $y');
+
+  @override
+  void typeText({required String text}) => calls.add('type $text');
+
+  @override
+  void pressShortcut({required String text, required List<String> held}) => calls.add('${held.join('+')}+$text');
+
+  @override
   void moveMouse({required double x, required double y}) => pointer = (x, y);
 
   @override

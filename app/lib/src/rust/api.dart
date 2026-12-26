@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `files`, `input`, `lock`, `with`
+// These functions are ignored because they are not marked as `pub`: `chord`, `files`, `input`, `lock`, `with`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
@@ -77,6 +77,12 @@ abstract class Client implements RustOpaqueInterface {
 
   /// Presses Ctrl+Alt+Del. Answered with [`AppEvent::Sas`].
   void pressSas();
+
+  /// A shortcut: the machine presses whichever key types `text`, one
+  /// character, in its own layout, with `held` (as [`Client::press_key`] names
+  /// them) down. Without Shift among them a letter goes lower case: a phone
+  /// capitalising it mustn't make Ctrl+C into Ctrl+Shift+C.
+  void pressShortcut({required String text, required List<String> held});
 
   /// Answered with [`AppEvent::Clipboard`].
   void readClipboard();

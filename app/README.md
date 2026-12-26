@@ -31,6 +31,26 @@ only draws the texture.
 On Linux it's the system's FFmpeg (4 to 9), on the processor for now, and
 Flutter copies the pixels. Without FFmpeg, the app says to install it.
 
+## Touch
+
+A bar under the screen sets how your fingers drive the PC, as in the web
+dashboard, and the app remembers it:
+
+- **Trackpad**, the default on a phone: the whole screen is a laptop's touchpad.
+  Drag to move the pointer, tap to click, tap with two fingers to right-click,
+  hold then drag to drag, and drag two fingers to scroll.
+- **Touch**, the default on a tablet: tap to click there, drag to drag, hold to
+  right-click, and drag two fingers to scroll.
+
+Pinch to zoom into the picture, on your side only. *Fit*, or a double tap with
+two fingers, zooms back out.
+
+*Keyboard* brings up the phone's keyboard, with a row of the keys it lacks.
+`Ctrl`, `Alt`, `Shift` and `Win` stay held for the next key: `Ctrl` then `c` is
+Ctrl+C. Tapped twice, one is pressed on its own.
+
+<img src="touch.png" width="300" alt="The PC's screen zoomed in on a phone, its pointer drawn, with the row of extra keys above the phone's keyboard">
+
 ## Displays
 
 With more than one display on the PC, *Choose the display* in the More menu
@@ -171,7 +191,7 @@ flutter_rust_bridge_codegen generate
 
 In a wide window:
 
-![The bar: the machine's name, the numbers, then buttons for Escape, Windows, the keyboard, the sound and the terminal](bar.png)
+![The bar: the machine's name, the numbers, then buttons for Escape, Windows, the sound, the terminal, the files and More](bar.png)
 
 - **fps**: pictures shown, out of those received, in the last second.
 - **decode**: from a frame being decrypted to its picture being handed to Flutter.

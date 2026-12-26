@@ -19,6 +19,8 @@ import 'shells.dart';
 import 'src/rust/api.dart';
 import 'terminal_pane.dart';
 import 'theme.dart';
+import 'touch_gestures.dart';
+import 'touch_view.dart';
 import 'widgets.dart';
 
 enum Pane { screen, terminal, files }
@@ -84,6 +86,18 @@ class _ViewPageState extends State<ViewPage> {
   /// The files held over it would go right there.
   bool _placing = false;
   final _pictureKey = GlobalKey();
+  final _touchKey = GlobalKey<TouchViewState>();
+  bool _zoomed = false;
+
+  /// On a computer, once a finger has been on the picture.
+  bool _touched = false;
+  bool get _byTouch => _touched || Hawk.isTouch(context);
+
+  /// The keys a phone's keyboard lacks are showing, as it is.
+  bool _typingShown = false;
+
+  /// Held for the next key.
+  final _latched = <String>{};
 
   /// The transfers whose drop is known to have failed.
   final _told = <String>{};
@@ -119,6 +133,7 @@ class _ViewPageState extends State<ViewPage> {
   void initState() {
     super.initState();
     _events = widget.events.listen(_onEvent);
+    _typingFocus.addListener(() => _showTyping(_typingFocus.hasFocus));
     _setSound();
     // A phone in a pocket shouldn't go on playing; a minimised window may.
     _lifecycle = AppLifecycleListener(
@@ -319,11 +334,6 @@ class _ViewPageState extends State<ViewPage> {
     widget.client.moveMouse(x: position.dx / area.width, y: position.dy / area.height);
   }
 
-  void _click(MouseButton button) {
-    widget.client.pressButton(button: button, down: true);
-    widget.client.pressButton(button: button, down: false);
-  }
-
   /// Tells the machine about each mouse button that changed.
   void _setButtons(int buttons) {
     const known = {
@@ -340,7 +350,7 @@ class _ViewPageState extends State<ViewPage> {
   }
 
   void _onMouse(PointerEvent event, Size area) {
-    if (event.kind != PointerDeviceKind.mouse) return;
+    if (event.kind == PointerDeviceKind.touch) return;
     if (event is PointerDownEvent) _screenFocus.requestFocus();
     _moveTo(event.localPosition, area);
     _setButtons(event is PointerUpEvent || event is PointerCancelEvent ? 0 : event.buttons);
@@ -391,15 +401,48 @@ class _ViewPageState extends State<ViewPage> {
     _setButtons(0);
   }
 
+  /// With what's held for it.
   void _press(String code) {
+    final held = _takeLatched()..remove(code);
+    for (final modifier in held) {
+      widget.client.pressKey(code: modifier, down: true);
+    }
     widget.client.pressKey(code: code, down: true);
     widget.client.pressKey(code: code, down: false);
+    for (final modifier in held.reversed) {
+      widget.client.pressKey(code: modifier, down: false);
+    }
+  }
+
+  List<String> _takeLatched() {
+    final held = _latched.toList();
+    if (held.isNotEmpty) setState(_latched.clear);
+    return held;
+  }
+
+  /// Holds a modifier for the next key. A second time, it's pressed on its own:
+  /// Win alone opens Start.
+  void _latch(String modifier) {
+    if (_latched.contains(modifier)) return _press(modifier);
+    setState(() => _latched.add(modifier));
+  }
+
+  void _type(String text) {
+    // Shift alone does nothing more: the character has its case already.
+    final held = _takeLatched();
+    if (held.any((modifier) => modifier != 'ShiftLeft')) {
+      final first = text.characters.first;
+      widget.client.pressShortcut(text: first, held: held);
+      text = text.substring(first.length);
+    }
+    if (text.isNotEmpty) widget.client.typeText(text: text);
   }
 
   /// The on-screen keyboard edits a field that's put back after each change;
   /// the difference is what was typed.
   void _onTyped(String text) {
-    if (_typing.value.composing.isValid && !_typing.value.composing.isCollapsed) return;
+    // A shortcut can't wait for the word to be done.
+    if (_latched.isEmpty && _typing.value.composing.isValid && !_typing.value.composing.isCollapsed) return;
     final kept = text.startsWith(_blank) ? _blank.length : text.runes.takeWhile((rune) => rune == 0x200b).length;
     for (var missing = kept; missing < _blank.length; missing++) {
       _press('Backspace');
@@ -407,7 +450,7 @@ class _ViewPageState extends State<ViewPage> {
     final lines = text.substring(kept).split('\n');
     for (final (index, line) in lines.indexed) {
       if (index > 0) _press('Enter');
-      if (line.isNotEmpty) widget.client.typeText(text: line);
+      if (line.isNotEmpty) _type(line);
     }
     _typing.value = const TextEditingValue(
       text: _blank,
@@ -415,13 +458,26 @@ class _ViewPageState extends State<ViewPage> {
     );
   }
 
-  void _toggleKeyboard() {
-    if (_typingFocus.hasFocus) {
-      _typingFocus.unfocus();
-    } else {
-      _typingFocus.requestFocus();
-    }
+  void _toggleKeyboard() => _typingFocus.hasFocus ? _typingFocus.unfocus() : _typingFocus.requestFocus();
+
+  void _showTyping(bool shown) {
+    if (!mounted || shown == _typingShown) return;
+    setState(() {
+      _typingShown = shown;
+      _latched.clear();
+    });
   }
+
+  /// Android puts its keyboard away without a word.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    if (inset == 0 && _inset > 0) _typingFocus.unfocus();
+    _inset = inset;
+  }
+
+  double _inset = 0;
 
   Future<void> _unlock() async {
     final code = await showDialog<String>(context: context, builder: (_) => const _CodeDialog());
@@ -578,10 +634,19 @@ class _ViewPageState extends State<ViewPage> {
               color: Colors.black,
               child: Stack(
                 children: [
-                  Center(
-                    child: AspectRatio(
+                  Positioned.fill(
+                    child: TouchView(
+                      key: _touchKey,
+                      client: widget.client,
+                      mode: controlling ? _touchMode : TouchMode.view,
                       aspectRatio: _size.aspectRatio,
-                      child: KeyedSubtree(key: _pictureKey, child: controlling ? _controlled() : _picture()),
+                      onTouch: () {
+                        if (!_touched) setState(() => _touched = true);
+                        // Unless that would put the keyboard away.
+                        if (controlling && !_typingFocus.hasFocus) _screenFocus.requestFocus();
+                      },
+                      onZoomed: (zoomed) => setState(() => _zoomed = zoomed),
+                      picture: KeyedSubtree(key: _pictureKey, child: controlling ? _controlled() : _picture()),
                     ),
                   ),
                   if (notice != null) Center(child: _note(notice)),
@@ -591,9 +656,99 @@ class _ViewPageState extends State<ViewPage> {
               ),
             ),
           ),
+        if (_pane == Pane.screen && _texture != null && _byTouch) ?_touchBar(controlling: controlling),
       ],
     ),
   );
+
+  /// How fingers drive it: as chosen, or as fits the screen they're on.
+  TouchMode get _touchMode =>
+      (kept.trackpad ?? MediaQuery.sizeOf(context).shortestSide < 600) ? TouchMode.trackpad : TouchMode.direct;
+
+  /// Under the picture, as in the dashboard.
+  Widget? _touchBar({required bool controlling}) {
+    Widget cell(String text, String tooltip, VoidCallback onTap, {bool? on, bool key = false, IconData? icon}) {
+      final ink = on ?? false ? Hawk.base : Hawk.fg;
+      return Semantics(
+        toggled: on,
+        child: Tooltip(
+          message: tooltip,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 44),
+            child: BarCell(
+              onTap: onTap,
+              color: on ?? false ? Hawk.accent : null,
+              padding: 12,
+              child: icon != null
+                  ? Icon(icon, size: 18, color: ink, semanticLabel: text)
+                  : key
+                  ? Text(text, style: Hawk.mono.copyWith(color: ink))
+                  : Label(
+                      text,
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, letterSpacing: 1.2, color: ink),
+                    ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    void choose({required bool trackpad}) => setState(() => kept.trackpad = trackpad);
+    Widget press(String name, String code, {IconData? icon}) =>
+        cell(name, name, () => _press(code), key: true, icon: icon);
+    Widget hold(String name, String code) => cell(
+      name,
+      '$name for the next key; twice for $name alone',
+      () => _latch(code),
+      on: _latched.contains(code),
+      key: true,
+    );
+    // While typing, a phone has only room for the keys.
+    final tight = _typingShown && MediaQuery.sizeOf(context).width < Hawk.wide;
+    final cells = [
+      if (controlling && !tight) ...[
+        cell(
+          'Trackpad',
+          'Drag to move the pointer, tap to click',
+          () => choose(trackpad: true),
+          on: _touchMode == TouchMode.trackpad,
+        ),
+        cell('Touch', 'Tap where you want to click', () => choose(trackpad: false), on: _touchMode == TouchMode.direct),
+      ],
+      if (controlling)
+        cell(
+          'Keyboard',
+          'Type on the PC',
+          _toggleKeyboard,
+          on: _typingShown,
+          icon: tight ? Icons.keyboard_hide_outlined : null,
+        ),
+      if (_zoomed) cell('Fit', 'Or tap twice with two fingers', () => _touchKey.currentState?.resetZoom()),
+      if (controlling && _typingShown) ...[
+        press('Esc', 'Escape'),
+        press('Tab', 'Tab'),
+        hold('Ctrl', 'ControlLeft'),
+        hold('Alt', 'AltLeft'),
+        hold('Shift', 'ShiftLeft'),
+        hold('Win', 'MetaLeft'),
+        press('Left', 'ArrowLeft', icon: Icons.keyboard_arrow_left),
+        press('Up', 'ArrowUp', icon: Icons.keyboard_arrow_up),
+        press('Down', 'ArrowDown', icon: Icons.keyboard_arrow_down),
+        press('Right', 'ArrowRight', icon: Icons.keyboard_arrow_right),
+      ],
+    ];
+    if (cells.isEmpty) return null;
+    return Bar(
+      height: 44,
+      bottom: true,
+      edge: controlling ? Hawk.accent : Hawk.line,
+      children: [
+        Expanded(
+          child: ListView(scrollDirection: Axis.horizontal, children: cells),
+        ),
+      ],
+    );
+  }
 
   /// Above the picture rather than over it: its corners are where the
   /// machine's own menus are.
@@ -663,10 +818,9 @@ class _ViewPageState extends State<ViewPage> {
         ),
         if (_canControl && !_elevated && onScreen)
           button('Take control', 'Confirm it\'s you, then use its mouse and keyboard', _unlock),
-        if (driving) ...[
+        if (driving && !_byTouch) ...[
           button('Esc', 'Escape', () => _press('Escape')),
           button('', 'Windows key', () => _press('MetaLeft'), icon: Icons.window),
-          button('', 'Keyboard', _toggleKeyboard, icon: Icons.keyboard),
         ],
         if (_texture != null && onScreen && wide)
           kept.muted
@@ -794,7 +948,6 @@ class _ViewPageState extends State<ViewPage> {
       _texture == null ? const SizedBox() : Texture(textureId: _texture!, filterQuality: FilterQuality.medium);
 
   Widget _controlled() {
-    const touch = {PointerDeviceKind.touch, PointerDeviceKind.stylus};
     return LayoutBuilder(
       builder: (context, constraints) {
         final area = constraints.biggest;
@@ -811,25 +964,7 @@ class _ViewPageState extends State<ViewPage> {
             onPointerCancel: (event) => _onMouse(event, area),
             onPointerHover: (event) => _onMouse(event, area),
             onPointerSignal: _onScroll,
-            child: GestureDetector(
-              supportedDevices: touch,
-              onTapUp: (details) {
-                _moveTo(details.localPosition, area);
-                _click(MouseButton.left);
-              },
-              onLongPressStart: (details) {
-                _moveTo(details.localPosition, area);
-                _click(MouseButton.right);
-              },
-              onPanStart: (details) {
-                _moveTo(details.localPosition, area);
-                _setButtons(kPrimaryMouseButton);
-              },
-              onPanUpdate: (details) => _moveTo(details.localPosition, area),
-              onPanEnd: (_) => _setButtons(0),
-              onPanCancel: () => _setButtons(0),
-              child: _picture(),
-            ),
+            child: _picture(),
           ),
         );
       },
