@@ -46,6 +46,8 @@ pub struct Machine {
     pub can_sleep: bool,
     pub can_hibernate: bool,
     pub can_press_sas: bool,
+    /// Whether it says which device its sound is taken from.
+    pub lists_outputs: bool,
     pub version: Option<String>,
     /// The version it's ready to install; only the owner is told.
     pub update: Option<String>,
@@ -66,6 +68,8 @@ pub struct Machine {
     /// what its one-time code is known by, and its proof that it had it.
     pub enroll_code: Option<String>,
     pub enroll_proof: Option<String>,
+    /// Since when it's online, as RFC 3339.
+    pub connected_at: Option<String>,
     /// Unix seconds.
     pub last_seen: Option<i64>,
     /// Unix seconds, when a temporary share ends.
@@ -96,6 +100,9 @@ pub enum AppEvent {
     Quality { preset: String, bitrate: u32, fps: u32 },
     /// Ctrl+Alt+Del was pressed, or why not.
     Sas { failure: Option<String> },
+    /// The devices the machine can play on, and whose sound we hear: empty for
+    /// its default. `sound` is whether the stream carries any.
+    Outputs { outputs: Vec<SoundOutput>, selected: String, sound: bool, error: String },
     /// How the machine is doing, as JSON, by the ops of
     /// machine/service/metrics.hpp.
     Metrics { op: u8, data: String },
@@ -144,6 +151,13 @@ pub struct Stats {
     pub round_trip_ms: Option<f64>,
     /// Sound received and not heard yet. None while the PC is quiet.
     pub sound_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundOutput {
+    pub id: String,
+    pub name: String,
+    pub is_default: bool,
 }
 
 /// One of a machine's displays: where it sits on the desktop, in pixels.
@@ -666,6 +680,19 @@ impl Client {
     pub fn end_process(&self, pid: i64, started: i64) {
         let target = json!({ "pid": pid, "started": started }).to_string();
         view::act(&self.connection, move |view| view.request(Request::EndProcess, target.as_bytes()));
+    }
+
+    /// Asks what it can play on. Answered with [`AppEvent::Outputs`].
+    #[frb(sync)]
+    pub fn ask_outputs(&self) {
+        view::act(&self.connection, |view| view.request(Request::AudioDevices, &[]));
+    }
+
+    /// Hears another of them, for everyone watching; empty for its default.
+    /// Takes control. Answered the same.
+    #[frb(sync)]
+    pub fn select_output(&self, id: String) {
+        view::act(&self.connection, move |view| view.request(Request::AudioSelect, id.as_bytes()));
     }
 
     /// Presses Ctrl+Alt+Del. Answered with [`AppEvent::Sas`].

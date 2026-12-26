@@ -272,6 +272,13 @@ fn displays(current: &str) -> Value {
     json!({ "type": "displays", "displays": displays, "current": current })
 }
 
+fn outputs(selected: &str, sound: bool) -> Value {
+    json!({ "selected": selected, "sound": sound, "error": "", "devices": [
+        { "id": "speakers", "name": "Speakers (Pretend Audio)", "default": true },
+        { "id": "headset", "name": "Headset (Pretend USB)", "default": false },
+    ] })
+}
+
 fn quality(preset: &str) -> Value {
     json!({ "type": "quality", "preset": preset, "bitrate": 8_000_000, "fps": FPS })
 }
@@ -405,6 +412,7 @@ async fn play(
     let start = clock.tick().await;
     let mut capturing = false;
     let mut display = "DISPLAY1".to_owned();
+    let (mut output, mut output_answers) = (String::new(), 0);
     let (mut health, mut health_answers) = (Health::new(), 0);
     // Who gets a sample each second.
     let mut following = HashSet::<u64>::new();
@@ -530,6 +538,16 @@ async fn play(
                         let preset = String::from_utf8_lossy(&viewer.open(&message, b"hawk-quality-v1")).into_owned();
                         println!("quality {preset}");
                         machine.say(quality(&preset)).await;
+                    }
+                    kind @ ("audio_devices" | "audio_select") => {
+                        let Some(viewer) = viewers.get(&viewer) else { continue };
+                        if kind == "audio_select" {
+                            output = String::from_utf8_lossy(&viewer.open(&message, b"hawk-audio-select-v1")).into_owned();
+                            println!("sound from {output:?}");
+                        }
+                        output_answers += 1;
+                        let sealed = viewer.seal_outputs(output_answers, &outputs(&output, !sound.is_empty()));
+                        machine.say(json!({ "type": "audio", "viewer": viewer.id, "sealed": sealed })).await;
                     }
                     "sas" => println!("Ctrl+Alt+Del"),
                     "power" => {

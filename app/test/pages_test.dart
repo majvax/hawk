@@ -67,6 +67,13 @@ void main() {
     return client;
   }
 
+  Future<void> press(WidgetTester tester, String text) async {
+    await tester.ensureVisible(find.text(text).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(text).first);
+    await tester.pumpAndSettle();
+  }
+
   final few = [
     machine('Living room PC', watching: ['friend@example.com']),
     machine('linux-box', hasScreen: false),
@@ -101,7 +108,7 @@ void main() {
     client.show(few);
     await tester.pumpAndSettle();
     expect(resumed, ['the session']);
-    expect(find.text('Living room PC'), findsOneWidget);
+    expect(find.text('Living room PC'), findsNWidgets(2));
     expect(find.text('you@example.com'), findsOneWidget);
 
     client.events.add(const AppEvent.signedOut(reason: 'the session is over: sign in again', over: true));
@@ -181,7 +188,7 @@ void main() {
     final client = await open(tester, desktop, few);
     expect(find.text('Overview'), findsWidgets);
     await picture(tester, 'overview-desktop');
-    await tester.tap(find.text('Living room PC'));
+    await tester.tap(find.text('Living room PC').first);
     await tester.pumpAndSettle();
     expect(find.text('Old laptop'), findsOneWidget);
     await picture(tester, 'machine-desktop');
@@ -460,7 +467,7 @@ void main() {
         return call.method == 'Clipboard.getData' && mine != null ? {'text': mine} : null;
       });
     final client = await open(tester, desktop, few);
-    await tester.tap(find.text('Living room PC'));
+    await tester.tap(find.text('Living room PC').first);
     await tester.pumpAndSettle();
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
@@ -530,7 +537,10 @@ void main() {
       ..add(const AppEvent.watching(canControl: false, canShell: false, clipboard: false, files: false, metrics: true))
       ..add(const AppEvent.elevated(elevated: false));
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('More'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('More').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Sound output'), findsOneWidget);
+    expect(find.text('Copy the PC\'s clipboard to mine'), findsNothing);
     await tester.pumpAndSettle(const Duration(seconds: 5));
   }, variant: both);
 
@@ -594,6 +604,146 @@ void main() {
     await tester.tap(find.text('ALL DISPLAYS'));
     await tester.pumpAndSettle();
     expect(client.calls.last, 'show all');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('the overview tells how every machine is, and leads to each', (tester) async {
+    final client = await open(tester, desktop, [
+      ...few,
+      machine('Reception', role: 'view', singleView: true),
+      machine('Server', role: 'dev', hasScreen: false),
+      machine('New PC', verified: false),
+    ]);
+    expect(find.text('up 2d 1h'), findsNWidgets(6));
+    expect(find.textContaining('seen '), findsOneWidget);
+    expect(find.text('View only · one viewing · friend@example.com'), findsOneWidget);
+    expect(find.text('UNVERIFIED'), findsNWidgets(2));
+    // One with no screen has its terminal.
+    expect(find.text('TERMINAL'), findsNWidgets(2));
+    await picture(tester, 'overview-desktop');
+    // The offline one's is off.
+    await tester.tap(find.text('CONNECT').last);
+    await tester.pumpAndSettle();
+    expect(client.calls.where((call) => call.startsWith('watch')), hasLength(1));
+    await tester.tap(find.byTooltip('Disconnect'));
+    await tester.pumpAndSettle();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a row of the overview opens its machine', (tester) async {
+    await open(tester, desktop, few);
+    await tester.tap(find.text('Can control · friend@example.com'));
+    await tester.pumpAndSettle();
+    expect(find.text('UPTIME'), findsOneWidget);
+    expect(find.text('2d 1h'), findsOneWidget);
+    expect(find.text('MACHINE KEY'), findsNothing); // It's not theirs.
+  });
+
+  testWidgets('choosing what the sound is taken from', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('hawk/video'),
+      (call) async => call.method == 'texture' ? 1 : null,
+    );
+    final client = await open(tester, phone, few);
+    await press(tester, 'Living room PC');
+    await press(tester, 'CONNECT');
+    AppEvent answer(String selected, {bool sound = true}) => AppEvent.outputs(
+      outputs: const [
+        SoundOutput(id: 'a', name: 'Speakers (Example Audio)', isDefault: true),
+        SoundOutput(id: 'b', name: 'Headset (Example USB)', isDefault: false),
+      ],
+      selected: selected,
+      sound: sound,
+      error: '',
+    );
+    Future<void> ask() async {
+      await tester.tap(find.bySemanticsLabel('More').first);
+      await tester.pumpAndSettle();
+      await press(tester, 'Sound output');
+    }
+
+    client.events.add(
+      const AppEvent.watching(canControl: true, canShell: false, clipboard: true, files: false, metrics: true),
+    );
+    await tester.pumpAndSettle();
+    await ask();
+    expect(client.calls.last, 'outputs');
+    expect(find.text('Asking the PC…'), findsOneWidget);
+    client.events.add(answer(''));
+    await tester.pumpAndSettle();
+    // They're told to anyone, but picking one takes control.
+    expect(find.text('Take control first to choose another.'), findsOneWidget);
+    await press(tester, 'HEADSET (EXAMPLE USB)');
+    expect(client.calls.last, 'outputs');
+    await press(tester, 'CANCEL');
+
+    client.events.add(const AppEvent.elevated(elevated: true));
+    await tester.pumpAndSettle();
+    await ask();
+    await picture(tester, 'outputs-phone');
+    expect(find.text('DEFAULT (SPEAKERS (EXAMPLE AUDIO))'), findsOneWidget);
+    await press(tester, 'HEADSET (EXAMPLE USB)');
+    expect(client.calls.last, 'output b');
+    client.events.add(answer('b'));
+    await ask();
+    await press(tester, 'DEFAULT (SPEAKERS (EXAMPLE AUDIO))');
+    expect(client.calls.last, 'output ');
+
+    client.events.add(answer('', sound: false));
+    await ask();
+    expect(find.text('This PC doesn\'t send its sound.'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('full screen, until the view is left', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(const MethodChannel('hawk/video'), (_) async => 1);
+    const window = MethodChannel('hawk/window');
+    final asked = <Object?>[];
+    messenger.setMockMethodCallHandler(window, (call) async {
+      asked.add(call.arguments);
+      return null;
+    });
+    await open(tester, desktop, few);
+    await press(tester, 'Living room PC');
+    await press(tester, 'CONNECT');
+    await tester.tap(find.byTooltip('Full screen'));
+    await tester.pumpAndSettle();
+    expect(asked, [true]);
+    await tester.tap(find.byTooltip('Exit full screen'));
+    await tester.pumpAndSettle();
+    expect(asked, [true, false]);
+
+    // The desktop undoes it.
+    await tester.tap(find.byTooltip('Full screen'));
+    await tester.pumpAndSettle();
+    await messenger.handlePlatformMessage(
+      window.name,
+      window.codec.encodeMethodCall(const MethodCall('fullScreen', false)),
+      null,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Full screen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Disconnect'));
+    await tester.pumpAndSettle();
+    expect(asked, [true, false, true, true, false]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('full screen on a phone hides the system\'s bars', (tester) async {
+    final modes = <Object?>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(const MethodChannel('hawk/video'), (_) async => 1);
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'SystemChrome.setEnabledSystemUIMode') modes.add(call.arguments);
+      return null;
+    });
+    await open(tester, phone, few);
+    await press(tester, 'Living room PC');
+    await press(tester, 'CONNECT');
+    await tester.tap(find.bySemanticsLabel('More').first);
+    await tester.pumpAndSettle();
+    await press(tester, 'Full screen');
+    await tester.tap(find.byTooltip('Disconnect'));
+    await tester.pumpAndSettle();
+    expect(modes, ['SystemUiMode.immersiveSticky', 'SystemUiMode.edgeToEdge']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('the quality and the power', (tester) async {
@@ -684,13 +834,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('The PC didn\'t answer Ctrl+Alt+Del.'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
-
-  Future<void> press(WidgetTester tester, String text) async {
-    await tester.ensureVisible(find.text(text).first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text(text).first);
-    await tester.pumpAndSettle();
-  }
 
   const shares = '/api/machines/Living%20room%20PC/shares';
   Map<String, Object?> share(String name, {String? key, int? expiresAt, String role = 'view'}) => {

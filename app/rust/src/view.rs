@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::Receiver;
 use tokio::time::MissedTickBehavior;
 
-use crate::api::{AppEvent, Machine, PcDisplay, lock};
+use crate::api::{AppEvent, Machine, PcDisplay, SoundOutput, lock};
 use crate::files::{self, Files};
 use crate::sound::Sound;
 use crate::video::{Picture, Video};
@@ -96,6 +96,7 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
             can_sleep: machine.sleep,
             can_hibernate: machine.hibernate,
             can_press_sas: machine.role.can_control() && machine.sas,
+            lists_outputs: machine.audio_devices,
             version: machine.version.clone(),
             update: machine.update_available.clone(),
             has_metrics: machine.has_metrics(),
@@ -107,6 +108,7 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
             key_storage: machine.key_storage.clone(),
             enroll_code: machine.enroll_code_hash.clone(),
             enroll_proof: machine.enroll_binding.clone(),
+            connected_at: machine.connected_at.clone(),
             last_seen: machine.last_seen_at,
             access_ends: machine.access_expires_at,
             single_view: machine.single_view,
@@ -115,6 +117,21 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
         .collect();
     machines.sort_by_key(|machine| (!machine.online, machine.name.to_lowercase()));
     AppEvent::Machines { machines }
+}
+
+/// None for what makes no sense.
+fn outputs(header: &Value) -> Option<AppEvent> {
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let output = |device: &Value| {
+        let (id, name) = (device["id"].as_str()?.to_owned(), device["name"].as_str()?.to_owned());
+        Some(SoundOutput { id, name, is_default: device["default"] == true })
+    };
+    Some(AppEvent::Outputs {
+        outputs: header["devices"].as_array()?.iter().filter_map(output).collect(),
+        selected: text(&header["selected"]),
+        sound: header["sound"] == true,
+        error: text(&header["error"]),
+    })
 }
 
 /// Until the connection is over, or `report` says that nobody listens.
@@ -218,6 +235,7 @@ fn on_news(news: News, screen: &Mutex<Screen>, start_files: impl FnOnce() -> Fil
             Some(AppEvent::Metrics { op: message.op, data })
         }
         News::View(Update::Message(Reply::Config, message)) => Some(AppEvent::Config { config: message.header.to_string() }),
+        News::View(Update::Message(Reply::Audio, message)) => outputs(&message.header),
         News::View(Update::ProcessEnded(answer)) => {
             let ProcessEnded { ended, pid, name, error, .. } = answer;
             Some(AppEvent::ProcessEnded { pid: pid.into(), name, failure: (!ended).then_some(error) })

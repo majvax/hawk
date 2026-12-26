@@ -86,7 +86,7 @@ class _MachineSettingsState extends State<MachineSettings> {
             Prose('Only changes how it\'s listed here; the host name stays ${_machine.hostname}.'),
           ],
         ),
-        Block('Identity', children: [_fact('Key storage', _storage), _fact('Machine ID', _machine.id)]),
+        Block('Identity', children: [_fact('Key storage', keyStorageName(_machine)), _fact('Machine ID', _machine.id)]),
         if (_machine.publicKey case final key?) _verification(key),
         Block(
           'Remove',
@@ -112,12 +112,6 @@ class _MachineSettingsState extends State<MachineSettings> {
       ],
     );
   }
-
-  String get _storage => switch (_machine.keyStorage) {
-    'tpm' => 'TPM',
-    null => 'Re-enroll needed',
-    _ => 'Software',
-  };
 
   Widget _fact(String label, String value) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -162,3 +156,10 @@ class _MachineSettingsState extends State<MachineSettings> {
     ],
   );
 }
+
+/// Where it keeps its key.
+String keyStorageName(Machine machine) => switch (machine.keyStorage) {
+  'tpm' => 'TPM',
+  null => 'Re-enroll needed',
+  _ => 'Software',
+};

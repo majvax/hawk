@@ -2,7 +2,9 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include <flutter/dart_project.h>
+#include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
 
 #include <memory>
 
@@ -24,6 +26,10 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  // Fills the monitor the window is on, over the taskbar, or puts the window
+  // back as it was.
+  void SetFullScreen(bool on);
+
   // The project to run.
   flutter::DartProject project_;
 
@@ -32,6 +38,14 @@ class FlutterWindow : public Win32Window {
 
   // Where the decoder's pictures are drawn.
   std::unique_ptr<VideoTexture> video_texture_;
+
+  // For app/lib/full_screen.dart.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
+
+  // How the window was before it filled the screen.
+  bool full_screen_ = false;
+  LONG_PTR style_ = 0;
+  WINDOWPLACEMENT placement_{sizeof(WINDOWPLACEMENT)};
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

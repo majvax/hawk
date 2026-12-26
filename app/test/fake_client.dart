@@ -225,6 +225,12 @@ class FakeClient implements Client {
   void installUpdate({required String machine}) => calls.add('update $machine');
 
   @override
+  void askOutputs() => calls.add('outputs');
+
+  @override
+  void selectOutput({required String id}) => calls.add('output $id');
+
+  @override
   void readConfig() => calls.add('config');
 
   @override
@@ -278,6 +284,8 @@ Machine machine(
   canSleep: true,
   canHibernate: false,
   canPressSas: hasScreen && (role == 'owner' || role == 'control'),
+  listsOutputs: hasScreen,
+  connectedAt: online ? DateTime.now().subtract(const Duration(days: 2, hours: 1)).toUtc().toIso8601String() : null,
   version: '1.0.0',
   update: update,
   hasMetrics: hasScreen,

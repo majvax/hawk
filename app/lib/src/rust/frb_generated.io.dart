@@ -119,6 +119,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RemoteFile> dco_decode_list_remote_file(dynamic raw);
 
   @protected
+  List<SoundOutput> dco_decode_list_sound_output(dynamic raw);
+
+  @protected
   List<Transfer> dco_decode_list_transfer(dynamic raw);
 
   @protected
@@ -168,6 +171,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Signed dco_decode_signed(dynamic raw);
+
+  @protected
+  SoundOutput dco_decode_sound_output(dynamic raw);
 
   @protected
   Stats dco_decode_stats(dynamic raw);
@@ -290,6 +296,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RemoteFile> sse_decode_list_remote_file(SseDeserializer deserializer);
 
   @protected
+  List<SoundOutput> sse_decode_list_sound_output(SseDeserializer deserializer);
+
+  @protected
   List<Transfer> sse_decode_list_transfer(SseDeserializer deserializer);
 
   @protected
@@ -341,6 +350,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Signed sse_decode_signed(SseDeserializer deserializer);
+
+  @protected
+  SoundOutput sse_decode_sound_output(SseDeserializer deserializer);
 
   @protected
   Stats sse_decode_stats(SseDeserializer deserializer);
@@ -493,6 +505,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_sound_output(
+    List<SoundOutput> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_transfer(List<Transfer> self, SseSerializer serializer);
 
   @protected
@@ -551,6 +569,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_signed(Signed self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_sound_output(SoundOutput self, SseSerializer serializer);
 
   @protected
   void sse_encode_stats(Stats self, SseSerializer serializer);
