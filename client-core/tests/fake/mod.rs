@@ -166,6 +166,15 @@ impl FakeMachine {
 }
 
 impl Viewer {
+    /// Text of the machine's clipboard, for the viewer who asked. `counter`
+    /// goes up by one each time.
+    #[allow(dead_code)] // Only by the pretend PC.
+    pub fn seal_clipboard(&self, counter: u64, text: &[u8]) -> String {
+        let plain = [b"\x03", text].concat();
+        let sealed = AesKey::new(&self.keys[2]).encrypt(counter_nonce(counter), &plain, b"hawk-clipboard-v1");
+        to_base64(&[counter.to_be_bytes().as_slice(), &sealed].concat())
+    }
+
     /// The input event in an `input` message.
     pub fn open_input(&self, message: &Value) -> Vec<u8> {
         self.open(message, b"hawk-input-v1")

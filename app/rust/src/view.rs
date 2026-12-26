@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use hawk_client::api::Compatibility;
 use hawk_client::client::{Client as Connection, News};
 use hawk_client::crypto::to_base64;
-use hawk_client::protocol::{self, Command};
+use hawk_client::protocol::{self, ClipboardAccess, Command};
 use hawk_client::session::{Reply, SessionError};
 use hawk_client::view::{Update, View};
 use tokio::sync::mpsc::Receiver;
@@ -154,11 +154,13 @@ fn on_news(news: News, screen: &Mutex<Screen>) -> Option<AppEvent> {
             Some(AppEvent::Watching {
                 can_control: role.can_control(),
                 can_shell: role.can_open_shells() && answer.shell,
+                clipboard: answer.clipboard != ClipboardAccess::Off,
             })
         }
         News::View(Update::Message(Reply::Shell, message)) => {
             Some(AppEvent::Shell { op: message.op, header: message.header.to_string(), data: message.data })
         }
+        News::View(Update::Clipboard { text, pushed }) => Some(AppEvent::Clipboard { text, pushed }),
         News::View(Update::Elevated(elevated)) => Some(AppEvent::Elevated { elevated }),
         News::View(Update::Ended) => {
             screen.stop();

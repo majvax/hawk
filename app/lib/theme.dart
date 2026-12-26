@@ -114,6 +114,13 @@ ThemeData hawkTheme() {
       contentTextStyle: TextStyle(fontFamily: Hawk.sans, fontSize: 13, color: Hawk.fg),
       shape: Border(top: BorderSide(color: Hawk.lineStrong)),
     ),
+    popupMenuTheme: const PopupMenuThemeData(
+      color: Hawk.rail,
+      elevation: 0,
+      menuPadding: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(side: BorderSide(color: Hawk.lineStrong)),
+      labelTextStyle: WidgetStatePropertyAll(TextStyle(fontFamily: Hawk.sans, fontSize: 13, color: Hawk.fg)),
+    ),
     tooltipTheme: const TooltipThemeData(
       decoration: BoxDecoration(
         color: Hawk.raise,

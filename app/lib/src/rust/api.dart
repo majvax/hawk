@@ -41,10 +41,16 @@ abstract class Client implements RustOpaqueInterface {
   /// The PC's sound, in this view and the next ones.
   void mute({required bool muted});
 
+  /// Puts text on the machine's clipboard, 256 KB at most.
+  void paste({required String text});
+
   void pressButton({required MouseButton button, required bool down});
 
   /// `code` names the physical key, as `KeyboardEvent.code` does.
   void pressKey({required String code, required bool down});
+
+  /// Answered with [`AppEvent::Clipboard`].
+  void readClipboard();
 
   /// The relay's address, always written the same.
   String relay();
@@ -99,9 +105,11 @@ sealed class AppEvent with _$AppEvent {
       AppEvent_Machines;
 
   /// The machine let us in. `can_shell` is off too if its config says so.
+  /// `clipboard` is whether its clipboard is shared with us at all.
   const factory AppEvent.watching({
     required bool canControl,
     required bool canShell,
+    required bool clipboard,
   }) = AppEvent_Watching;
 
   /// Whether input gets through; if not, ask for a code and step up.
@@ -119,6 +127,13 @@ sealed class AppEvent with _$AppEvent {
     required String header,
     required Uint8List data,
   }) = AppEvent_Shell;
+
+  /// The machine's clipboard: asked for, or pushed because its owner lets
+  /// every copy made there go out. Empty when it holds no text.
+  const factory AppEvent.clipboard({
+    required String text,
+    required bool pushed,
+  }) = AppEvent_Clipboard;
 
   /// This device can't show the video, and why.
   const factory AppEvent.videoFailed({required String reason}) =
