@@ -296,6 +296,25 @@ const MIGRATIONS: &[&str] = &["
         PRIMARY KEY (user_id, machine_id)
     ) WITHOUT ROWID;
     CREATE INDEX machine_tags_machine_id ON machine_tags (machine_id);
+", "
+    -- How an account is told that something is up with a machine of its own
+    -- (see machine_alerts.rs). The address is sealed; its host is to show.
+    CREATE TABLE alert_ways (
+        id         TEXT PRIMARY KEY,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind       TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        host       TEXT,
+        address    BLOB NOT NULL,
+        created_at INTEGER NOT NULL,
+        last_at    INTEGER,
+        last_error TEXT
+    );
+    CREATE INDEX alert_ways_user_id ON alert_ways (user_id);
+    -- When its owner wants to know that a machine is offline, as JSON, and
+    -- whether they've been told.
+    ALTER TABLE machines ADD COLUMN offline_rule TEXT;
+    ALTER TABLE machines ADD COLUMN offline_told INTEGER NOT NULL DEFAULT 0;
 "];
 
 #[derive(Clone)]

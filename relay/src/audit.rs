@@ -71,6 +71,9 @@ pub enum Kind {
     MfaPolicyChanged,
     /// By hand; scheduled ones are only in the log.
     BackupTaken,
+    /// Where alerts about machines go (see crate::machine_alerts).
+    AlertWayAdded,
+    AlertWayRemoved,
     /// Kept out by the address lists (see crate::access).
     AddressRefused,
     /// Where the account may be used from.
@@ -103,7 +106,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 40] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -120,6 +123,8 @@ impl Kind {
         Self::InviteRevoked,
         Self::MfaPolicyChanged,
         Self::BackupTaken,
+        Self::AlertWayAdded,
+        Self::AlertWayRemoved,
         Self::AddressRefused,
         Self::NetworksChanged,
         Self::SignInAlertsChanged,
@@ -162,6 +167,8 @@ impl Kind {
             Self::InviteRevoked => "invite_revoked",
             Self::MfaPolicyChanged => "mfa_policy_changed",
             Self::BackupTaken => "backup_taken",
+            Self::AlertWayAdded => "alert_way_added",
+            Self::AlertWayRemoved => "alert_way_removed",
             Self::AddressRefused => "address_refused",
             Self::NetworksChanged => "networks_changed",
             Self::SignInAlertsChanged => "sign_in_alerts_changed",
@@ -842,6 +849,7 @@ pub(crate) mod tests {
             audit,
             passkeys: Arc::new(crate::passkeys::Passkeys::new(None)),
             account_refusals: Arc::default(),
+            alerts: Arc::new(crate::machine_alerts::Teller::new(false).unwrap()),
         };
         (state, events)
     }

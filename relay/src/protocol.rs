@@ -147,6 +147,15 @@ pub enum DeviceMessage {
         #[serde(default)]
         available: Option<String>,
     },
+    /// Its numbers went past one of its owner's rules, or came back: to pass
+    /// on by those of the owner's ways it names.
+    Alert {
+        /// Unix milliseconds.
+        t: i64,
+        #[serde(default)]
+        over: bool,
+        ways: Vec<crate::machine_alerts::Asked>,
+    },
     Proof {
         /// Base64 ECDSA P-256 signature, r||s, over
         /// [`machine_auth_message`] for the challenge.

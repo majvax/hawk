@@ -23,6 +23,7 @@ use crate::audit::{self, Client, Kind};
 use crate::auth::{self, CurrentUser};
 use crate::db::{self, EnrollmentOwner, MachineAuth};
 use crate::e2e;
+use crate::machine_alerts;
 use crate::error::ApiError;
 use crate::metrics::{METRICS, Peer};
 use crate::protocol::{
@@ -373,6 +374,10 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr) {
                     Ok(DeviceMessage::UpdateStatus { available }) => {
                         let available = available.map(|version| version.chars().take(32).collect());
                         state.registry.set_update_available(&machine_id, connection, available);
+                        continue;
+                    }
+                    Ok(DeviceMessage::Alert { t, over, ways }) => {
+                        machine_alerts::on_alert(&state, &machine_id, machine.owner_id, t / 1000, over, ways).await;
                         continue;
                     }
                     Ok(DeviceMessage::GoingDown { restart }) => {

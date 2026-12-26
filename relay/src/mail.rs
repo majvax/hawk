@@ -102,6 +102,29 @@ impl Mailer {
         );
     }
 
+    /// An alert about a machine. Waits for how it went, which the account can
+    /// see.
+    pub async fn send_alert(&self, to: &str, what: &str, at: &str) -> Result<(), String> {
+        let body = format!(
+            "{what}\n\nWhen: {at}\nServer: {base}\n\n\
+             You asked for this in your Hawk account, under Alerts.\n",
+            base = self.base_url
+        );
+        let message = Message::builder()
+            .from(self.from.clone())
+            .to(to.parse::<Mailbox>().map_err(|error| error.to_string())?)
+            .subject(what)
+            .header(ContentType::TEXT_PLAIN)
+            .body(body)
+            .map_err(|error| error.to_string())?;
+        // What a mail server says is for the log: it may name the account
+        // the server sends with.
+        self.transport.send(message).await.map(drop).map_err(|error| {
+            warn!(%error, "mail: sending an alert failed");
+            "the mail server didn't take it".to_owned()
+        })
+    }
+
     /// Whether this account may be sent a verification link now, counting
     /// it if so.
     pub fn take_send(&self, user_id: i64) -> bool {
