@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'displays.dart';
 import 'files_pane.dart';
 import 'local_files.dart';
 import 'key_codes.dart';
@@ -86,6 +87,9 @@ class _ViewPageState extends State<ViewPage> {
   final _told = <String>{};
   bool _watching = false;
   bool _canShell = false;
+
+  List<PcDisplay> _displays = const [];
+  String _display = '';
 
   /// Until pictures show again: decoding is tried again by itself.
   String? _videoFailure;
@@ -194,6 +198,11 @@ class _ViewPageState extends State<ViewPage> {
       case AppEvent_VideoSize(:final width, :final height):
         setState(() => _size = Size(width.toDouble(), height.toDouble()));
         unawaited(_video.invokeMethod<void>('resize', {'width': width, 'height': height}));
+      case AppEvent_Displays(:final displays, :final current):
+        setState(() {
+          _displays = displays;
+          _display = current;
+        });
       case AppEvent_Stats(:final stats):
         setState(() {
           _stats = stats;
@@ -225,6 +234,7 @@ class _ViewPageState extends State<ViewPage> {
     // The next view says again whether it's confirmed, before or after it's
     // let in.
     _watching = _elevated = _clipboard = false;
+    _displays = const [];
     _connectShells();
   });
 
@@ -398,6 +408,17 @@ class _ViewPageState extends State<ViewPage> {
       if (!mounted) return;
       _say(describe(error));
     }
+  }
+
+  Future<void> _chooseDisplay() async {
+    final id = await showDialog<String>(
+      context: context,
+      builder: (_) => DisplaysDialog(displays: _displays, current: _display),
+    );
+    // What was held down is on the display before.
+    if (id == null || id == _display || !mounted) return;
+    _releaseAll();
+    widget.client.selectDisplay(id: id);
   }
 
   // --- Dropped files ---------------------------------------------------------
@@ -620,6 +641,7 @@ class _ViewPageState extends State<ViewPage> {
     );
     final items = [
       if (widget.machine.canSendFiles && !wide) item(Icons.folder_outlined, 'Files', () => _show(Pane.files)),
+      if (_displays.length > 1 && _canControl) item(Icons.monitor, 'Choose the display', _chooseDisplay),
       if (_clipboard && driving) item(Icons.content_paste, 'Paste my clipboard', _paste),
       if (_clipboard) item(Icons.content_copy, 'Copy the PC\'s clipboard to mine', _askForClipboard),
       if (_texture != null && !wide)

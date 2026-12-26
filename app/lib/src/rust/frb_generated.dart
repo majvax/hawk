@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1173361172;
+  int get rustContentHash => 281300492;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -157,6 +157,8 @@ abstract class RustLibApi extends BaseApi {
     required Client that,
     required Map<String, String> owners,
   });
+
+  void crateApiClientSelectDisplay({required Client that, required String id});
 
   void crateApiClientSendShell({
     required Client that,
@@ -887,6 +889,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  void crateApiClientSelectDisplay({required Client that, required String id}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerClient(
+            that,
+            serializer,
+          );
+          sse_encode_String(id, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiClientSelectDisplayConstMeta,
+        argValues: [that, id],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiClientSelectDisplayConstMeta =>
+      const TaskConstMeta(
+        debugName: "Client_select_display",
+        argNames: ["that", "id"],
+      );
+
+  @override
   void crateApiClientSendShell({
     required Client that,
     required int op,
@@ -904,7 +936,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_8(op, serializer);
           sse_encode_String(header, serializer);
           sse_encode_list_prim_u_8_loose(data, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -932,7 +964,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_String,
@@ -965,7 +997,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 24,
+            funcId: 25,
             port: port_,
           );
         },
@@ -995,7 +1027,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1027,7 +1059,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_f_64(x, serializer);
           sse_encode_f_64(y, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 27)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1056,7 +1088,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(text, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 27)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 28)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1093,7 +1125,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1129,7 +1161,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(machine, serializer);
           sse_encode_bool(screen, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 29)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 30)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1156,7 +1188,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 30,
+            funcId: 31,
             port: port_,
           );
         },
@@ -1183,7 +1215,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 31,
+            funcId: 32,
             port: port_,
           );
         },
@@ -1211,7 +1243,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 32,
+            funcId: 33,
             port: port_,
           );
         },
@@ -1238,7 +1270,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 33,
+            funcId: 34,
             port: port_,
           );
         },
@@ -1265,7 +1297,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 34,
+            funcId: 35,
             port: port_,
           );
         },
@@ -1366,38 +1398,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           height: dco_decode_u_32(raw[2]),
         );
       case 4:
-        return AppEvent_Stats(stats: dco_decode_box_autoadd_stats(raw[1]));
+        return AppEvent_Displays(
+          displays: dco_decode_list_pc_display(raw[1]),
+          current: dco_decode_String(raw[2]),
+        );
       case 5:
+        return AppEvent_Stats(stats: dco_decode_box_autoadd_stats(raw[1]));
+      case 6:
         return AppEvent_Shell(
           op: dco_decode_u_8(raw[1]),
           header: dco_decode_String(raw[2]),
           data: dco_decode_list_prim_u_8_strict(raw[3]),
         );
-      case 6:
-        return AppEvent_Files(files: dco_decode_box_autoadd_files_now(raw[1]));
       case 7:
+        return AppEvent_Files(files: dco_decode_box_autoadd_files_now(raw[1]));
+      case 8:
         return AppEvent_Clipboard(
           text: dco_decode_String(raw[1]),
           pushed: dco_decode_bool(raw[2]),
         );
-      case 8:
-        return AppEvent_VideoFailed(reason: dco_decode_String(raw[1]));
       case 9:
-        return AppEvent_SoundFailed(reason: dco_decode_String(raw[1]));
+        return AppEvent_VideoFailed(reason: dco_decode_String(raw[1]));
       case 10:
-        return AppEvent_Offline();
+        return AppEvent_SoundFailed(reason: dco_decode_String(raw[1]));
       case 11:
-        return AppEvent_Refused(reason: dco_decode_String(raw[1]));
+        return AppEvent_Offline();
       case 12:
-        return AppEvent_Connected();
+        return AppEvent_Refused(reason: dco_decode_String(raw[1]));
       case 13:
-        return AppEvent_Reconnecting(reason: dco_decode_String(raw[1]));
+        return AppEvent_Connected();
       case 14:
+        return AppEvent_Reconnecting(reason: dco_decode_String(raw[1]));
+      case 15:
         return AppEvent_OwnerSeen(
           email: dco_decode_String(raw[1]),
           key: dco_decode_String(raw[2]),
         );
-      case 15:
+      case 16:
         return AppEvent_SignedOut(
           reason: dco_decode_String(raw[1]),
           over: dco_decode_bool(raw[2]),
@@ -1492,6 +1529,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<Machine> dco_decode_list_machine(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_machine).toList();
+  }
+
+  @protected
+  List<PcDisplay> dco_decode_list_pc_display(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_pc_display).toList();
   }
 
   @protected
@@ -1597,6 +1640,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<String>? dco_decode_opt_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_String(raw);
+  }
+
+  @protected
+  PcDisplay dco_decode_pc_display(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return PcDisplay(
+      id: dco_decode_String(arr[0]),
+      x: dco_decode_i_32(arr[1]),
+      y: dco_decode_i_32(arr[2]),
+      width: dco_decode_i_32(arr[3]),
+      height: dco_decode_i_32(arr[4]),
+      primary: dco_decode_bool(arr[5]),
+    );
   }
 
   @protected
@@ -1798,41 +1857,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         var var_height = sse_decode_u_32(deserializer);
         return AppEvent_VideoSize(width: var_width, height: var_height);
       case 4:
+        var var_displays = sse_decode_list_pc_display(deserializer);
+        var var_current = sse_decode_String(deserializer);
+        return AppEvent_Displays(displays: var_displays, current: var_current);
+      case 5:
         var var_stats = sse_decode_box_autoadd_stats(deserializer);
         return AppEvent_Stats(stats: var_stats);
-      case 5:
+      case 6:
         var var_op = sse_decode_u_8(deserializer);
         var var_header = sse_decode_String(deserializer);
         var var_data = sse_decode_list_prim_u_8_strict(deserializer);
         return AppEvent_Shell(op: var_op, header: var_header, data: var_data);
-      case 6:
+      case 7:
         var var_files = sse_decode_box_autoadd_files_now(deserializer);
         return AppEvent_Files(files: var_files);
-      case 7:
+      case 8:
         var var_text = sse_decode_String(deserializer);
         var var_pushed = sse_decode_bool(deserializer);
         return AppEvent_Clipboard(text: var_text, pushed: var_pushed);
-      case 8:
-        var var_reason = sse_decode_String(deserializer);
-        return AppEvent_VideoFailed(reason: var_reason);
       case 9:
         var var_reason = sse_decode_String(deserializer);
-        return AppEvent_SoundFailed(reason: var_reason);
+        return AppEvent_VideoFailed(reason: var_reason);
       case 10:
-        return AppEvent_Offline();
+        var var_reason = sse_decode_String(deserializer);
+        return AppEvent_SoundFailed(reason: var_reason);
       case 11:
+        return AppEvent_Offline();
+      case 12:
         var var_reason = sse_decode_String(deserializer);
         return AppEvent_Refused(reason: var_reason);
-      case 12:
-        return AppEvent_Connected();
       case 13:
+        return AppEvent_Connected();
+      case 14:
         var var_reason = sse_decode_String(deserializer);
         return AppEvent_Reconnecting(reason: var_reason);
-      case 14:
+      case 15:
         var var_email = sse_decode_String(deserializer);
         var var_key = sse_decode_String(deserializer);
         return AppEvent_OwnerSeen(email: var_email, key: var_key);
-      case 15:
+      case 16:
         var var_reason = sse_decode_String(deserializer);
         var var_over = sse_decode_bool(deserializer);
         return AppEvent_SignedOut(reason: var_reason, over: var_over);
@@ -1938,6 +2001,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <Machine>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_machine(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<PcDisplay> sse_decode_list_pc_display(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <PcDisplay>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_pc_display(deserializer));
     }
     return ans_;
   }
@@ -2110,6 +2185,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     } else {
       return null;
     }
+  }
+
+  @protected
+  PcDisplay sse_decode_pc_display(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_id = sse_decode_String(deserializer);
+    var var_x = sse_decode_i_32(deserializer);
+    var var_y = sse_decode_i_32(deserializer);
+    var var_width = sse_decode_i_32(deserializer);
+    var var_height = sse_decode_i_32(deserializer);
+    var var_primary = sse_decode_bool(deserializer);
+    return PcDisplay(
+      id: var_id,
+      x: var_x,
+      y: var_y,
+      width: var_width,
+      height: var_height,
+      primary: var_primary,
+    );
   }
 
   @protected
@@ -2333,43 +2427,47 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_i_32(3, serializer);
         sse_encode_u_32(width, serializer);
         sse_encode_u_32(height, serializer);
-      case AppEvent_Stats(stats: final stats):
+      case AppEvent_Displays(displays: final displays, current: final current):
         sse_encode_i_32(4, serializer);
+        sse_encode_list_pc_display(displays, serializer);
+        sse_encode_String(current, serializer);
+      case AppEvent_Stats(stats: final stats):
+        sse_encode_i_32(5, serializer);
         sse_encode_box_autoadd_stats(stats, serializer);
       case AppEvent_Shell(op: final op, header: final header, data: final data):
-        sse_encode_i_32(5, serializer);
+        sse_encode_i_32(6, serializer);
         sse_encode_u_8(op, serializer);
         sse_encode_String(header, serializer);
         sse_encode_list_prim_u_8_strict(data, serializer);
       case AppEvent_Files(files: final files):
-        sse_encode_i_32(6, serializer);
+        sse_encode_i_32(7, serializer);
         sse_encode_box_autoadd_files_now(files, serializer);
       case AppEvent_Clipboard(text: final text, pushed: final pushed):
-        sse_encode_i_32(7, serializer);
+        sse_encode_i_32(8, serializer);
         sse_encode_String(text, serializer);
         sse_encode_bool(pushed, serializer);
       case AppEvent_VideoFailed(reason: final reason):
-        sse_encode_i_32(8, serializer);
-        sse_encode_String(reason, serializer);
-      case AppEvent_SoundFailed(reason: final reason):
         sse_encode_i_32(9, serializer);
         sse_encode_String(reason, serializer);
-      case AppEvent_Offline():
+      case AppEvent_SoundFailed(reason: final reason):
         sse_encode_i_32(10, serializer);
-      case AppEvent_Refused(reason: final reason):
+        sse_encode_String(reason, serializer);
+      case AppEvent_Offline():
         sse_encode_i_32(11, serializer);
+      case AppEvent_Refused(reason: final reason):
+        sse_encode_i_32(12, serializer);
         sse_encode_String(reason, serializer);
       case AppEvent_Connected():
-        sse_encode_i_32(12, serializer);
-      case AppEvent_Reconnecting(reason: final reason):
         sse_encode_i_32(13, serializer);
+      case AppEvent_Reconnecting(reason: final reason):
+        sse_encode_i_32(14, serializer);
         sse_encode_String(reason, serializer);
       case AppEvent_OwnerSeen(email: final email, key: final key):
-        sse_encode_i_32(14, serializer);
+        sse_encode_i_32(15, serializer);
         sse_encode_String(email, serializer);
         sse_encode_String(key, serializer);
       case AppEvent_SignedOut(reason: final reason, over: final over):
-        sse_encode_i_32(15, serializer);
+        sse_encode_i_32(16, serializer);
         sse_encode_String(reason, serializer);
         sse_encode_bool(over, serializer);
     }
@@ -2469,6 +2567,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_machine(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_pc_display(
+    List<PcDisplay> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_pc_display(item, serializer);
     }
   }
 
@@ -2624,6 +2734,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     if (self != null) {
       sse_encode_list_String(self, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_pc_display(PcDisplay self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.id, serializer);
+    sse_encode_i_32(self.x, serializer);
+    sse_encode_i_32(self.y, serializer);
+    sse_encode_i_32(self.width, serializer);
+    sse_encode_i_32(self.height, serializer);
+    sse_encode_bool(self.primary, serializer);
   }
 
   @protected
@@ -2831,6 +2952,11 @@ class ClientImpl extends RustOpaque implements Client {
   /// owner's key is another one is refused.
   Stream<AppEvent> run({required Map<String, String> owners}) =>
       RustLib.instance.api.crateApiClientRun(that: this, owners: owners);
+
+  /// Shows that display to everyone watching. Answered with
+  /// [`AppEvent::Displays`].
+  void selectDisplay({required String id}) =>
+      RustLib.instance.api.crateApiClientSelectDisplay(that: this, id: id);
 
   /// To the machine's shells, as [`AppEvent::Shell`] is from them.
   void sendShell({

@@ -388,6 +388,68 @@ void main() {
     await tester.pumpAndSettle(const Duration(seconds: 5));
   }, variant: both);
 
+  testWidgets('choosing the display', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('hawk/video'),
+      (call) async => call.method == 'texture' ? 1 : null,
+    );
+    final client = await open(tester, phone, few);
+    await tester.tap(find.text('Living room PC'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONNECT'));
+    await tester.pumpAndSettle();
+
+    const main = PcDisplay(id: 'DISPLAY1', x: 0, y: 0, width: 2560, height: 1440, primary: true);
+    const side = PcDisplay(id: 'DISPLAY2', x: -1080, y: -300, width: 1080, height: 1920, primary: false);
+    Future<void> show(List<PcDisplay> displays, {bool canControl = true, String current = 'DISPLAY1'}) async {
+      client.events
+        ..add(AppEvent.watching(canControl: canControl, canShell: false, clipboard: true, files: false))
+        ..add(AppEvent.displays(displays: displays, current: current));
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('More').first);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> close() async {
+      await tester.tapAt(const Offset(10, 500));
+      await tester.pumpAndSettle();
+    }
+
+    // Not with one, nor for who only watches.
+    await show([main]);
+    expect(find.text('Choose the display'), findsNothing);
+    await close();
+    await show([main, side], canControl: false);
+    expect(find.text('Choose the display'), findsNothing);
+    await close();
+
+    await show([main, side]);
+    await tester.tap(find.text('Choose the display'));
+    await tester.pumpAndSettle();
+    await picture(tester, 'displays-phone');
+    // Where they sit: the second is left of the first, and taller.
+    final (first, second) = (tester.getRect(find.text('1')), tester.getRect(find.text('2')));
+    expect(second.right, lessThan(first.left));
+    await tester.tap(find.text('2'));
+    await tester.pumpAndSettle();
+    expect(client.calls.last, 'show DISPLAY2');
+
+    // The one it shows already isn't asked for.
+    await show([main, side], current: 'DISPLAY2');
+    await tester.tap(find.text('Choose the display'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2'));
+    await tester.pumpAndSettle();
+    expect(client.calls.where((call) => call.startsWith('show')), ['show DISPLAY2']);
+
+    await show([main, side]);
+    await tester.tap(find.text('Choose the display'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ALL DISPLAYS'));
+    await tester.pumpAndSettle();
+    expect(client.calls.last, 'show all');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('files, both ways', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('hawk/video'),

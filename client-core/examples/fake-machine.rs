@@ -252,6 +252,15 @@ impl Folder {
     }
 }
 
+/// Two, though the pictures stay the same.
+fn displays(current: &str) -> Value {
+    let displays = json!([
+        { "id": "DISPLAY1", "x": 0, "y": 0, "width": 2560, "height": 1440, "primary": true },
+        { "id": "DISPLAY2", "x": -1080, "y": -300, "width": 1080, "height": 1920, "primary": false },
+    ]);
+    json!({ "type": "displays", "displays": displays, "current": current })
+}
+
 async fn play(
     machine: &mut FakeMachine,
     pictures: &[(bool, Vec<u8>)],
@@ -266,6 +275,7 @@ async fn play(
     let mut beat = tokio::time::interval(Duration::from_millis(20));
     let start = clock.tick().await;
     let mut capturing = false;
+    let mut display = "DISPLAY1".to_owned();
     let (mut clipboard, mut answers) = (b"copied on the pretend PC".to_vec(), 0);
     let mut next = (0..pictures.len()).cycle();
     let mut next_sound = sound.iter().cycle();
@@ -294,6 +304,7 @@ async fn play(
                     "viewer_join" => {
                         let accepted = machine.accept(&message).await;
                         println!("viewer {} is watching", accepted.id);
+                        machine.say(displays(&display)).await;
                         viewers.insert(accepted.id, accepted);
                     }
                     "viewer_left" => {
@@ -327,6 +338,12 @@ async fn play(
                             let sealed = viewer.seal_file(file_answers, op, &header, &data);
                             machine.say(json!({ "type": "file", "viewer": viewer.id, "sealed": sealed })).await;
                         }
+                    }
+                    "display" => {
+                        let Some(viewer) = viewers.get(&viewer) else { continue };
+                        display = String::from_utf8_lossy(&viewer.open(&message, b"hawk-display-v1")).into_owned();
+                        println!("shows {display}");
+                        machine.say(displays(&display)).await;
                     }
                     "power" => {
                         if let Some(viewer) = viewers.get(&viewer) {
