@@ -395,7 +395,7 @@ mod tests {
     use serde_json::Value;
 
     fn who(key: &str) -> Admission {
-        Admission { key: key.into(), role: "owner", issued: 0, not_after: None, single_view: None }
+        Admission { key: key.into(), role: "owner", issued: 0, not_after: None, single_view: None, analytics: true }
     }
 
     fn shells(keep: u64) -> Shells {

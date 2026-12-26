@@ -145,9 +145,9 @@ impl Viewer {
             unreachable!()
         };
         let screen = machine.features.as_ref().unwrap().iter().any(|feature| feature == "screen");
-        assert!(answer.shell && !answer.files && answer.wrapped_key.is_empty() != screen);
+        assert!(answer.shell && !answer.files && answer.analytics && answer.wrapped_key.is_empty() != screen);
         // What this relay offers a Windows machine's viewers.
-        assert!(!machine.power && !machine.sas && !machine.config && !machine.end_process && !machine.audio_devices);
+        assert!(!machine.power && !machine.sas && !machine.config && machine.end_process == screen && !machine.audio_devices);
         assert!(machine.quality == screen && machine.text == screen && machine.displays == screen);
         viewer
     }
@@ -195,6 +195,21 @@ impl Viewer {
             unreachable!()
         };
         message
+    }
+
+    async fn numbers(&mut self, op: u8, header: Value) -> Value {
+        let command = self.view.message(Request::Metrics, op, &header, &[]).unwrap();
+        self.sender.send(&command).await.unwrap();
+        self.next_numbers().await.1
+    }
+
+    async fn next_numbers(&mut self) -> (u8, Value) {
+        let Update::Message(_, message) =
+            self.update(|update| matches!(update, Update::Message(Reply::Metrics, _))).await
+        else {
+            unreachable!()
+        };
+        (message.op, serde_json::from_slice(&message.data).unwrap_or_default())
     }
 
     async fn output(&mut self, wanted: &str) {
@@ -279,6 +294,15 @@ async fn a_screen_through_a_real_relay() {
         while !viewer.picture().await.keyframe {}
     }
 
+    // A process of this test's own is ended from the list.
+    let mut child = Process::new("sleep").arg("60").spawn().unwrap();
+    let listed = viewer.numbers(4, json!({})).await;
+    let listed = listed["processes"].as_array().unwrap().iter().find(|process| process["pid"] == child.id()).unwrap();
+    let target = json!({ "pid": child.id(), "started": listed["started"] }).to_string();
+    let command = viewer.view.request(Request::EndProcess, target.as_bytes()).unwrap();
+    viewer.sender.send(&command).await.unwrap();
+    assert!(!tokio::task::spawn_blocking(move || child.wait().unwrap()).await.unwrap().success());
+
     // Someone else comes, and starts with a whole picture too.
     let mut second = Viewer::connect(&api, &me).await;
     assert!(second.picture().await.keyframe);
@@ -286,6 +310,35 @@ async fn a_screen_through_a_real_relay() {
     // The key changed as they left; this viewer was told.
     let told = viewer.picture().await.timestamp;
     while viewer.picture().await.timestamp < told + 1_000_000 {}
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn the_numbers_through_a_real_relay() {
+    let (_world, api, me) = enrolled(None).await;
+    let mut viewer = Viewer::connect(&api, &me).await;
+    let info = viewer.numbers(1, json!({})).await;
+    assert!(info["memory"].as_u64().unwrap() > 0 && info["ranges"].as_array().unwrap().contains(&json!("30d")));
+    // Every second, for as long as they're wanted.
+    let mut times = Vec::new();
+    while times.len() < 3 {
+        let (op, sample) = viewer.next_numbers().await;
+        assert!(op == 18 && sample["mem_used"].as_u64().unwrap() > 0, "{sample}");
+        times.push(sample["t"].as_i64().unwrap());
+    }
+    assert!(times.is_sorted() && times[2] - times[1] > 500, "{times:?}");
+    let command = viewer.view.message(Request::Metrics, 2, &json!({}), &[]).unwrap();
+    viewer.sender.send(&command).await.unwrap();
+    let history = loop {
+        let found = viewer.numbers(3, json!({ "range": "5m" })).await;
+        if found["range"] == "5m" {
+            break found;
+        }
+    };
+    assert!(history["t"].as_array().unwrap().len() >= 2 && history["cpu"].is_array(), "{history}");
+    let listed = viewer.numbers(4, json!({})).await;
+    let agent = |process: &&Value| process["name"] == "hawk-agent";
+    assert!(listed["processes"].as_array().unwrap().iter().find(agent).unwrap()["memory"].as_u64().unwrap() > 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

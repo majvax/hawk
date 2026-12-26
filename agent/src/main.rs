@@ -1,6 +1,6 @@
-//! hawk-agent: makes a Linux computer a Hawk machine that has shells, and
-//! nothing else yet: no screen, input or files (docs/roadmap/020). It runs as
-//! an ordinary user, and every shell is that user's.
+//! hawk-agent: makes a Linux computer a Hawk machine, with its shells, its
+//! numbers, and the screen of some desktops (docs/roadmap/020). It runs as an
+//! ordinary user, and every shell is that user's.
 //!
 //! It speaks to the relay and the viewers as machine/service does on Windows,
 //! and checks the owner's signatures the same way: change them together.
@@ -9,6 +9,7 @@
 //! - `access`: who the owner lets in.
 //! - `hub`: the viewers here now, and the encryption with each.
 //! - `shells`, `pty`, `history`: the shells.
+//! - `metrics`: how busy the computer is, and has been.
 //! - `relay`: the connection.
 
 #[cfg(target_os = "linux")]
@@ -17,6 +18,8 @@ mod access;
 mod history;
 #[cfg(target_os = "linux")]
 mod hub;
+#[cfg(target_os = "linux")]
+mod metrics;
 #[cfg(target_os = "linux")]
 mod pty;
 #[cfg(target_os = "linux")]

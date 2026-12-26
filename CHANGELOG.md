@@ -24,8 +24,9 @@ Each release's section becomes its release notes (see
 - **Linux computers.** Run the new `hawk-agent` on one and it's in your
   machines, encrypted end to end as on Windows: its terminal, and with
   Hyprland, Sway and desktops like them its screen, mouse and keyboard, from
-  the dashboard or your phone. It runs as your own user, not root. No sound,
-  clipboard, files or analytics yet, and no screen on GNOME or KDE. Update the
+  the dashboard or your phone. Its analytics and processes too, with up to 90
+  days of history kept on it. It runs as your own user, not root. No sound,
+  clipboard or files yet, and no screen on GNOME or KDE. Update the
   relay first. See [Linux computers](/docs/machine#linux-computers).
 - **Passkeys can be made in Edge and Chrome.** They refused what the relay
   asked for ("Requested protection policy is inconsistent…"), whatever the

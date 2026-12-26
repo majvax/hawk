@@ -1,7 +1,7 @@
 //! The connection to the relay: enrolling, proving which machine this is,
 //! and carrying the viewers' messages.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,13 +13,15 @@ use hawk_client::crypto::{from_base64, hkdf, hmac, hmac_matches, is_public_key, 
 use hawk_client::tls::{self, Pin};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
+use tokio::sync::mpsc::unbounded_channel;
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use tokio_tungstenite::tungstenite::{Message as Frame, protocol::frame::coding::CloseCode};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
 
 use crate::access::{Access, unix_seconds};
-use crate::hub::{self, Command, Hub};
+use crate::hub::{self, Channel, Command, Hub, Message};
+use crate::metrics::{self, Lists, Metrics};
 use crate::screen::input::{self, Held, Input};
 use crate::screen::{Event, Rate, Screen};
 use crate::shells::{Reply, Shells};
@@ -42,6 +44,13 @@ const RETRY: Duration = Duration::from_secs(5);
 const RETRY_SCREEN: Duration = Duration::from_secs(5);
 /// After being turned away, which rarely changes by itself.
 const RETRY_REFUSED: Duration = Duration::from_secs(60);
+
+/// What this computer has, by the relay's names (`feature` in its
+/// protocol.rs).
+pub fn features(screen: bool, metrics: bool) -> Vec<&'static str> {
+    let had = [(true, "shell"), (screen, "screen"), (metrics, "metrics")];
+    had.into_iter().filter_map(|(has, name)| has.then_some(name)).collect()
+}
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -104,9 +113,8 @@ impl Link {
     }
 
     /// Says hello and proves this machine holds `key`.
-    async fn introduce(&mut self, key: &Identity, screen: bool, hello: Value) -> Result<(), Ended> {
-        let (protocol, features) =
-            if screen { (SCREEN_PROTOCOL, ["screen", "shell"].as_slice()) } else { (SHELL_PROTOCOL, ["shell"].as_slice()) };
+    async fn introduce(&mut self, key: &Identity, features: &[&str], hello: Value) -> Result<(), Ended> {
+        let protocol = if features.contains(&"screen") { SCREEN_PROTOCOL } else { SHELL_PROTOCOL };
         let mut message = json!({
             "type": "hello", "machine_id": hostname(), "version": env!("CARGO_PKG_VERSION"),
             "protocol": protocol, "features": features,
@@ -153,7 +161,7 @@ fn binding(code: &str, context: &str, public_key: &[u8]) -> ([u8; 32], Vec<u8>) 
 /// Makes this a machine of the account that made `code`. The relay is never
 /// told the code, only its hash, so it can't put its own key in the owner's
 /// place.
-pub async fn enroll(relay: RelayAddress, pin: Option<Pin>, code: &str, screen: bool) -> Result<Machine, String> {
+pub async fn enroll(relay: RelayAddress, pin: Option<Pin>, code: &str, features: Vec<&str>) -> Result<Machine, String> {
     let code = canonical(code);
     let key = Identity::generate();
     let (mac, message) = binding(&code, "hawk-enroll-machine-v1", key.public_key());
@@ -163,7 +171,7 @@ pub async fn enroll(relay: RelayAddress, pin: Option<Pin>, code: &str, screen: b
     });
     let enrolling = async {
         let mut link = Link::open(&relay, pin).await?;
-        link.introduce(&key, screen, hello).await?;
+        link.introduce(&key, &features, hello).await?;
         loop {
             if let Command::Enrolled { machine_id, owner_key, owner_binding } = link.answer().await? {
                 return Ok((machine_id, owner_key, owner_binding));
@@ -194,6 +202,7 @@ pub struct Agent {
     shells: Shells,
     /// Whether there's a screen to watch, as of a moment ago.
     screen: watch::Receiver<bool>,
+    metrics: Option<Metrics>,
 }
 
 /// The stream's presets, as in machine/service/quality.hpp.
@@ -219,13 +228,17 @@ struct Views {
     rate: Rate,
     display: Option<String>,
     held: HashMap<u64, BTreeSet<Held>>,
+    /// Who gets each new sample.
+    counting: HashSet<u64>,
+    /// Where processes are listed to, for this connection's viewers.
+    lists: Lists,
 }
 
 impl Views {
-    fn new(screen: bool) -> Self {
+    fn new(screen: bool, metrics: bool, lists: Lists) -> Self {
         let (preset, rate) = PRESETS[0];
         Self {
-            hub: Hub::new(screen),
+            hub: Hub::new(screen, metrics),
             wanted: false,
             screen: None,
             failed: None,
@@ -233,6 +246,8 @@ impl Views {
             rate,
             display: None,
             held: HashMap::new(),
+            counting: HashSet::new(),
+            lists,
         }
     }
 
@@ -278,6 +293,7 @@ impl Views {
 
     /// Lets go of what only this viewer, who is gone, held down.
     fn let_go(&mut self, viewer: u64) {
+        self.counting.remove(&viewer);
         for what in self.held.remove(&viewer).unwrap_or_default() {
             if let Some(screen) = &self.screen
                 && !self.held.values().any(|held| held.contains(&what))
@@ -294,9 +310,10 @@ impl Agent {
         machine: Machine,
         shells: Shells,
         screen: watch::Receiver<bool>,
+        metrics: Option<Metrics>,
     ) -> Result<Self, String> {
         let access = folder.access()?;
-        Ok(Self { folder, machine, access, shells, screen })
+        Ok(Self { folder, machine, access, shells, screen, metrics })
     }
 
     /// Stays connected until `stop`, then ends every shell.
@@ -354,10 +371,12 @@ impl Agent {
         let (relay, pin) = (self.machine.relay.clone(), self.machine.pin);
         let mut link = self.meanwhile(async move { Link::open(&relay, pin).await }).await?;
         let screen = *self.screen.borrow_and_update();
-        link.introduce(&self.machine.key, screen, json!({ "machine": self.machine.id })).await?;
+        link.introduce(&self.machine.key, &features(screen, self.metrics.is_some()), json!({ "machine": self.machine.id })).await?;
         tracing::info!("connected to {}", self.machine.relay);
 
-        let mut views = Views::new(screen);
+        let (lists, mut listed) = unbounded_channel();
+        let mut views = Views::new(screen, self.metrics.is_some(), lists);
+        let mut samples = self.metrics.as_ref().map(|metrics| metrics.samples.clone());
         let mut pinged = Instant::now();
         let mut tick = interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -370,7 +389,12 @@ impl Agent {
                 event = views.next_event() => on_screen(event, &mut views, &mut link).await?,
                 event = self.shells.next_event() => {
                     let reply = self.shells.on_event(event);
-                    send(&mut link, &mut views.hub, reply).await?;
+                    send(&mut link, &mut views.hub, Channel::Shell, reply).await?;
+                }
+                Some(list) = listed.recv() => send(&mut link, &mut views.hub, Channel::Metrics, [list]).await?,
+                sample = next_sample(&mut samples), if !views.counting.is_empty() => {
+                    let to_all: Vec<Reply> = views.counting.iter().map(|viewer| (*viewer, sample.clone())).collect();
+                    send(&mut link, &mut views.hub, Channel::Metrics, to_all).await?;
                 }
                 _ = tick.tick() => {
                     self.turn_away(&mut views, &mut link).await?;
@@ -478,13 +502,39 @@ impl Agent {
                 link.say(&json!({ "type": "pong", "viewer": viewer, "nonce": nonce })).await
             }
             Command::Shell { viewer, sealed } => {
-                let Some(message) = hub.open(viewer, &sealed) else { return Ok(()) };
+                let Some(message) = hub.open(viewer, Channel::Shell, &sealed) else { return Ok(()) };
                 let now = unix_seconds();
                 let Some(who) = hub.admission(viewer).filter(|who| self.access.ended(who, now).is_none()) else {
                     return Ok(());
                 };
                 let replies = self.shells.handle(viewer, who, message);
-                send(link, hub, replies).await
+                send(link, hub, Channel::Shell, replies).await
+            }
+            Command::Metrics { viewer, sealed } => {
+                let Some(asked) = hub.open(viewer, Channel::Metrics, &sealed) else { return Ok(()) };
+                if !self.still_in(hub, viewer) {
+                    return Ok(());
+                }
+                match asked.op {
+                    metrics::op::SUBSCRIBE => drop(views.counting.insert(viewer)),
+                    metrics::op::UNSUBSCRIBE => drop(views.counting.remove(&viewer)),
+                    _ => {}
+                }
+                let answers = self.metrics.as_ref().map(|metrics| metrics.answer(viewer, &asked, &views.lists));
+                let answers = answers.into_iter().flatten().map(|answer| (viewer, answer));
+                send(link, hub, Channel::Metrics, answers).await
+            }
+            Command::EndProcess { viewer, sealed } => {
+                let Some(target) = hub.open_end_process(viewer, &sealed) else { return Ok(()) };
+                if !self.still_in(hub, viewer) {
+                    return Ok(());
+                }
+                let ended = metrics::end(target);
+                tracing::info!("viewer {viewer} asked to end process {}: {ended:?}", target.pid);
+                match hub.seal_end_process(viewer, target, &ended) {
+                    Some(answer) => link.say(&answer).await,
+                    None => Ok(()),
+                }
             }
             Command::Challenge { .. } | Command::Enrolled { .. } | Command::Other(_) => Ok(()),
         }
@@ -493,8 +543,12 @@ impl Agent {
     /// What someone who may still control this computer sealed.
     fn opened(&self, hub: &mut Hub, viewer: u64, sealed: &str, kind: &[u8]) -> Option<Vec<u8>> {
         let event = hub.open_control(viewer, sealed, kind)?;
-        hub.admission(viewer).filter(|who| self.access.ended(who, unix_seconds()).is_none())?;
-        Some(event)
+        self.still_in(hub, viewer).then_some(event)
+    }
+
+    /// Whether the owner's signatures still allow them here, right now.
+    fn still_in(&self, hub: &Hub, viewer: u64) -> bool {
+        hub.admission(viewer).is_some_and(|who| self.access.ended(who, unix_seconds()).is_none())
     }
 
     /// Ends what the owner's signatures no longer allow: viewers and shells.
@@ -551,9 +605,24 @@ async fn on_screen(event: Event, views: &mut Views, link: &mut Link) -> Result<(
     }
 }
 
-async fn send(link: &mut Link, hub: &mut Hub, replies: impl IntoIterator<Item = Reply>) -> Result<(), Ended> {
+/// The next one, for as long as there are any.
+async fn next_sample(samples: &mut Option<watch::Receiver<Vec<u8>>>) -> Message {
+    if let Some(samples) = samples
+        && samples.changed().await.is_ok()
+    {
+        return metrics::sampled(&samples.borrow_and_update());
+    }
+    std::future::pending().await
+}
+
+async fn send(
+    link: &mut Link,
+    hub: &mut Hub,
+    channel: Channel,
+    replies: impl IntoIterator<Item = Reply>,
+) -> Result<(), Ended> {
     for (viewer, message) in replies {
-        if let Some(sealed) = hub.seal(viewer, &message) {
+        if let Some(sealed) = hub.seal(viewer, channel, &message) {
             link.say(&sealed).await?;
         }
     }

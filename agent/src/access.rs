@@ -37,6 +37,8 @@ pub struct Admission {
     pub not_after: Option<i64>,
     /// The hash of a one-viewing grant.
     pub single_view: Option<String>,
+    /// Whether they may read this computer's numbers.
+    pub analytics: bool,
 }
 
 pub fn unix_seconds() -> i64 {
@@ -60,8 +62,14 @@ impl Access {
         now: i64,
     ) -> Result<(Admission, bool), &'static str> {
         if viewer_key == owner_key {
-            let admission =
-                Admission { key: viewer_key.into(), role: "owner", issued: 0, not_after: None, single_view: None };
+            let admission = Admission {
+                key: viewer_key.into(),
+                role: "owner",
+                issued: 0,
+                not_after: None,
+                single_view: None,
+                analytics: true,
+            };
             return Ok((admission, false));
         }
         const MALFORMED: &str = "the grant is malformed";
@@ -112,7 +120,8 @@ impl Access {
         if newer {
             self.latest_grant.insert(viewer_key.into(), issued);
         }
-        Ok((Admission { key: viewer_key.into(), role, issued, not_after, single_view }, newer))
+        let analytics = field("analytics") == "1";
+        Ok((Admission { key: viewer_key.into(), role, issued, not_after, single_view, analytics }, newer))
     }
 
     /// Takes in the owner's revocations; whether any was news.
@@ -218,7 +227,8 @@ pub mod tests {
     fn only_what_the_owner_signed_lets_anyone_in() {
         let mut setting = Setting::new();
         let admission = setting.admit(&[]).unwrap();
-        assert_eq!((admission.role, admission.issued), ("dev", 1000));
+        assert_eq!((admission.role, admission.issued, admission.analytics), ("dev", 1000, false));
+        assert!(setting.admit(&[("analytics", "1")]).unwrap().analytics);
 
         let Setting { owner_key, viewer, access, .. } = &mut setting;
         assert!(access.admit("m1", owner_key, &owner_key.clone(), None, NOW).is_ok_and(|(who, _)| who.role == "owner"));
