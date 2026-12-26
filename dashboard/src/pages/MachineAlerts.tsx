@@ -25,24 +25,22 @@ import { NumberField } from "./Alerts.js";
 function Tell({
   ways,
   told,
-  disabled,
   label,
   onChange,
 }: {
   ways: AlertWay[];
   told: string[];
-  disabled: boolean;
   label: string;
   onChange: (told: string[]) => void;
 }): JSX.Element {
   return (
     <span className="tell" role="group" aria-label={label}>
+      {ways.length === 0 && <span className="field-hint">Nobody to tell yet.</span>}
       {ways.map((way) => (
         <label key={way.id} className="check" title={wayLabel(way.kind)}>
           <input
             type="checkbox"
             checked={told.includes(way.id)}
-            disabled={disabled}
             onChange={(event) => onChange(toggled(told, way.id, event.target.checked))}
           />
           {way.name}
@@ -109,19 +107,20 @@ function OfflineAlert({ machine, ways }: { machine: Machine; ways: AlertWay[] })
               disabled={!rule.enabled}
               onChange={(minutes) => change({ seconds: Math.round(minutes) * 60 })}
             />
-            <Tell
-              ways={ways}
-              told={rule.tell}
-              disabled={!rule.enabled}
-              label="Who's told when it's offline"
-              onChange={(tell) => change({ tell })}
-            />
+            {rule.enabled && (
+              <Tell
+                ways={ways}
+                told={rule.tell}
+                label="Who's told when it's offline"
+                onChange={(tell) => change({ tell })}
+              />
+            )}
           </div>
           <label className="check">
             <input type="checkbox" checked={rule.over} onChange={(event) => change({ over: event.target.checked })} />
             Tell me when it's back, too
           </label>
-          {rule.enabled && rule.tell.length === 0 && <span className="field-hint">Choose who to tell.</span>}
+          {rule.enabled && rule.tell.length === 0 && ways.length > 0 && <span className="field-hint">Choose who to tell.</span>}
           <div>
             <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>
               {busy ? "Saving…" : "Save"}
@@ -223,13 +222,14 @@ function NumbersAlerts({
                   />
                 </>
               )}
-              <Tell
-                ways={ways}
-                told={tell}
-                disabled={!enabled}
-                label={`Who's told: ${label}`}
-                onChange={(told) => rule(kind, { tell: told })}
-              />
+              {enabled && (
+                <Tell
+                  ways={ways}
+                  told={tell}
+                  label={`Who's told: ${label}`}
+                  onChange={(told) => rule(kind, { tell: told })}
+                />
+              )}
             </div>
           );
         })}
@@ -244,7 +244,6 @@ function NumbersAlerts({
           <Tell
             ways={ways}
             told={draft.discreet}
-            disabled={false}
             label="Told without details"
             onChange={(discreet) => change({ discreet })}
           />
