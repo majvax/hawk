@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'files_pane.dart';
+import 'local_files.dart';
 import 'key_codes.dart';
 import 'kept.dart';
 import 'main.dart';
@@ -15,17 +18,25 @@ import 'terminal_pane.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// One machine: its screen, with touch or the mouse as its pointer, and its
-/// terminal.
+enum Pane { screen, terminal, files }
+
+/// One machine: its screen, with touch or the mouse as its pointer, its
+/// terminal, and its files.
 class ViewPage extends StatefulWidget {
-  const ViewPage({super.key, required this.client, required this.machine, required this.events, this.terminal = false});
+  const ViewPage({
+    super.key,
+    required this.client,
+    required this.machine,
+    required this.events,
+    this.pane = Pane.screen,
+  });
 
   final Client client;
   final Machine machine;
   final Stream<AppEvent> events;
 
-  /// Starts on the terminal.
-  final bool terminal;
+  /// What it starts on. A machine without a screen has only the others.
+  final Pane pane;
 
   @override
   State<ViewPage> createState() => _ViewPageState();
@@ -61,7 +72,11 @@ class _ViewPageState extends State<ViewPage> {
   /// Why the screen can't show at all, on this device.
   String? _noScreen;
   late final _shells = Shells(widget.client);
-  late bool _terminal = widget.terminal || !widget.machine.canView;
+  late Pane _pane = widget.pane == Pane.screen && !widget.machine.canView ? Pane.terminal : widget.pane;
+  late final _downloads = Downloads(widget.client);
+  FilesNow? _files;
+  bool _canSendFiles = false;
+  bool _dropping = false;
   bool _watching = false;
   bool _canShell = false;
 
@@ -103,6 +118,7 @@ class _ViewPageState extends State<ViewPage> {
     unawaited(_events.cancel());
     _releaseAll();
     _shells.dispose();
+    _downloads.dispose();
     widget.client.stop();
     _screenFocus.dispose();
     _typingFocus.dispose();
@@ -112,7 +128,7 @@ class _ViewPageState extends State<ViewPage> {
 
   Future<void> _start() async {
     if (widget.machine.canView) await _prepareScreen();
-    if (!mounted || (_texture == null && !widget.machine.canShell)) return;
+    if (!mounted || (_texture == null && !widget.machine.canShell && !widget.machine.canSendFiles)) return;
     widget.client.watch(machine: widget.machine.id, screen: _texture != null);
   }
 
@@ -137,19 +153,22 @@ class _ViewPageState extends State<ViewPage> {
 
   void _connectShells() => _shells.connected = _watching && _canShell && _elevated;
 
-  void _switch() {
+  void _show(Pane pane) {
     _releaseAll();
     _typingFocus.unfocus();
-    setState(() => _terminal = !_terminal);
+    setState(() => _pane = pane);
+    // What it had when the view began may be old by now.
+    if (pane == Pane.files && _watching && _canSendFiles && _elevated) widget.client.listFiles();
   }
 
   void _onEvent(AppEvent event) {
     switch (event) {
-      case AppEvent_Watching(:final canControl, :final canShell, :final clipboard):
+      case AppEvent_Watching(:final canControl, :final canShell, :final clipboard, :final files):
         setState(() {
           _canControl = canControl;
           _canShell = canShell;
           _clipboard = clipboard;
+          _canSendFiles = files;
           _notice = null;
           _watching = true;
           _connectShells();
@@ -161,6 +180,9 @@ class _ViewPageState extends State<ViewPage> {
         });
       case AppEvent_Shell(:final op, :final header, :final data):
         _shells.handle(op, header, data);
+      case AppEvent_Files(:final files):
+        _downloads.follow(files.transfers);
+        setState(() => _files = files);
       case AppEvent_VideoSize(:final width, :final height):
         setState(() => _size = Size(width.toDouble(), height.toDouble()));
         unawaited(_video.invokeMethod<void>('resize', {'width': width, 'height': height}));
@@ -370,6 +392,31 @@ class _ViewPageState extends State<ViewPage> {
     }
   }
 
+  // --- Dropped files ---------------------------------------------------------
+
+  /// Dropping files on any part of the view sends them; Files follows them.
+  Future<void> _onDrop(List<DropItem> dropped) async {
+    if (dropped.isEmpty) return;
+    if (!widget.machine.canSendFiles) return _say('Files can\'t be sent to this PC from here.');
+    if (!_watching) return _say('The PC isn\'t connected right now.');
+    if (!_canSendFiles) return _show(Pane.files); // It says why.
+    if (!_elevated) {
+      _show(Pane.files);
+      return _say('Confirm it\'s you, then drop them again.');
+    }
+    try {
+      await sendFiles(widget.client, [for (final file in dropped) (name: file.name, file: LocalFile.path(file.path))]);
+      if (!mounted || _pane == Pane.files) return;
+      _say(
+        dropped.length == 1
+            ? 'Sending ${dropped.single.name}: follow it in Files.'
+            : 'Sending ${dropped.length} files: follow them in Files.',
+      );
+    } catch (error) {
+      if (mounted) _say(describe(error));
+    }
+  }
+
   // --- Layout ----------------------------------------------------------------
 
   @override
@@ -378,35 +425,59 @@ class _ViewPageState extends State<ViewPage> {
     final notice = _notice ?? _noScreen ?? _videoFailure;
     return Scaffold(
       backgroundColor: Hawk.rail,
-      body: SafeArea(
-        child: Column(
+      body: DropTarget(
+        // Android's have no path, and phones have the button.
+        enable: defaultTargetPlatform != TargetPlatform.android,
+        onDragEntered: (_) => setState(() => _dropping = true),
+        onDragExited: (_) => setState(() => _dropping = false),
+        onDragDone: (drop) => _onDrop(drop.files),
+        child: Stack(
           children: [
-            _bar(controlling: controlling),
-            if (_terminal) Expanded(child: _shell()),
-            if (!_terminal)
-              Expanded(
-                child: ColoredBox(
-                  color: Colors.black,
-                  child: Stack(
-                    children: [
-                      Center(
-                        child: AspectRatio(
-                          aspectRatio: _size.aspectRatio,
-                          child: controlling ? _controlled() : _picture(),
-                        ),
-                      ),
-                      if (notice != null) Center(child: _note(notice)),
-                      // Off the screen, for the on-screen keyboard to type into.
-                      Positioned(left: -200, width: 100, child: _typingField()),
-                    ],
-                  ),
-                ),
-              ),
+            _content(controlling: controlling, notice: notice),
+            if (_dropping && widget.machine.canSendFiles) Positioned.fill(child: _dropHint()),
           ],
         ),
       ),
     );
   }
+
+  Widget _dropHint() => IgnorePointer(
+    child: Container(
+      margin: const EdgeInsets.all(6),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: Hawk.base.withValues(alpha: 0.7),
+        border: Border.all(color: Hawk.accent),
+      ),
+      child: Text('Drop to send to ${widget.machine.name}'),
+    ),
+  );
+
+  Widget _content({required bool controlling, required String? notice}) => SafeArea(
+    child: Column(
+      children: [
+        _bar(controlling: controlling),
+        if (_pane == Pane.terminal) Expanded(child: _shell()),
+        if (_pane == Pane.files) Expanded(child: _filesPane()),
+        if (_pane == Pane.screen)
+          Expanded(
+            child: ColoredBox(
+              color: Colors.black,
+              child: Stack(
+                children: [
+                  Center(
+                    child: AspectRatio(aspectRatio: _size.aspectRatio, child: controlling ? _controlled() : _picture()),
+                  ),
+                  if (notice != null) Center(child: _note(notice)),
+                  // Off the screen, for the on-screen keyboard to type into.
+                  Positioned(left: -200, width: 100, child: _typingField()),
+                ],
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
 
   /// Above the picture rather than over it: its corners are where the
   /// machine's own menus are.
@@ -422,8 +493,15 @@ class _ViewPageState extends State<ViewPage> {
         child: icon == null ? Label(text, style: strong) : Icon(icon, size: 18, semanticLabel: tooltip),
       ),
     );
-    final live = _notice == null && (_terminal ? _shells.connected : _stats != null);
-    final driving = controlling && !_terminal;
+    final onScreen = _pane == Pane.screen;
+    final live =
+        _notice == null &&
+        switch (_pane) {
+          Pane.screen => _stats != null,
+          Pane.terminal => _shells.connected,
+          Pane.files => _watching && _canSendFiles && _elevated,
+        };
+    final driving = controlling && onScreen;
     return Bar(
       height: Hawk.isTouch(context) ? 48 : 34,
       edge: driving ? Hawk.accent : Hawk.line,
@@ -453,7 +531,7 @@ class _ViewPageState extends State<ViewPage> {
                 TextSpan(
                   text: widget.machine.name,
                   children: [
-                    if (_stats case final stats? when wide && !_terminal)
+                    if (_stats case final stats? when wide && onScreen)
                       TextSpan(
                         text: '    ${_numbers(stats)}',
                         style: const TextStyle(color: Hawk.fg2),
@@ -467,22 +545,24 @@ class _ViewPageState extends State<ViewPage> {
             ),
           ),
         ),
-        if (_canControl && !_elevated && !_terminal)
+        if (_canControl && !_elevated && onScreen)
           button('Take control', 'Confirm it\'s you, then use its mouse and keyboard', _unlock),
         if (driving) ...[
           button('Esc', 'Escape', () => _press('Escape')),
           button('', 'Windows key', () => _press('MetaLeft'), icon: Icons.window),
           button('', 'Keyboard', _toggleKeyboard, icon: Icons.keyboard),
         ],
-        if (_texture != null && !_terminal && wide)
+        if (_texture != null && onScreen && wide)
           kept.muted
               ? button('', 'Sound off', _toggleSound, icon: Icons.volume_off_outlined)
               : button('', 'Sound on', _toggleSound, icon: Icons.volume_up_outlined),
-        if (widget.machine.canView && widget.machine.canShell)
-          _terminal
-              ? button('', 'Screen', _switch, icon: Icons.desktop_windows_outlined)
-              : button('', 'Terminal', _switch, icon: Icons.terminal),
-        if (!_terminal) ?_more(wide: wide, driving: driving),
+        if (widget.machine.canView && !onScreen)
+          button('', 'Screen', () => _show(Pane.screen), icon: Icons.desktop_windows_outlined),
+        if (widget.machine.canShell && _pane != Pane.terminal)
+          button('', 'Terminal', () => _show(Pane.terminal), icon: Icons.terminal),
+        if (widget.machine.canSendFiles && _pane != Pane.files && (wide || !onScreen))
+          button('', 'Files', () => _show(Pane.files), icon: Icons.folder_outlined),
+        if (onScreen) ?_more(wide: wide, driving: driving),
       ],
     );
   }
@@ -495,6 +575,7 @@ class _ViewPageState extends State<ViewPage> {
       child: Row(spacing: 12, children: [Icon(icon, size: 18), Text(text)]),
     );
     final items = [
+      if (widget.machine.canSendFiles && !wide) item(Icons.folder_outlined, 'Files', () => _show(Pane.files)),
       if (_clipboard && driving) item(Icons.content_paste, 'Paste my clipboard', _paste),
       if (_clipboard) item(Icons.content_copy, 'Copy the PC\'s clipboard to mine', _askForClipboard),
       if (_texture != null && !wide)
@@ -511,12 +592,36 @@ class _ViewPageState extends State<ViewPage> {
     );
   }
 
-  Widget _shell() {
+  Widget _shell() => _guarded(
+    allowed: _canShell,
+    off: 'This machine doesn\'t allow shells. Its owner can turn them on in its config.',
+    locked: 'Opening a shell needs a fresh code from your authenticator.',
+    child: ColoredBox(
+      color: const Color(0xFF050606),
+      child: TerminalPane(shells: _shells, machine: widget.machine.id),
+    ),
+  );
+
+  Widget _filesPane() => _guarded(
+    allowed: _canSendFiles,
+    off: 'This machine doesn\'t allow file transfer. Its owner can turn it on in its config.',
+    locked: 'Transferring files needs a fresh code from your authenticator.',
+    child: FilesPane(
+      client: widget.client,
+      files: _files,
+      downloads: _downloads,
+      connected: _watching && _canSendFiles && _elevated,
+    ),
+  );
+
+  /// What's in the screen's place, once the machine and the second factor
+  /// let it. Until the machine has said, and when the view drops, it stays.
+  Widget _guarded({required bool allowed, required String off, required String locked, required Widget child}) {
     final notice = _notice;
     final blocked = switch (null) {
       _ when !_watching => null,
-      _ when !_canShell => 'This machine doesn\'t allow shells. Its owner can turn them on in its config.',
-      _ when !_elevated => 'Opening a shell needs a fresh code from your authenticator.',
+      _ when !allowed => off,
+      _ when !_elevated => locked,
       _ => null,
     };
     if (blocked != null) {
@@ -532,7 +637,7 @@ class _ViewPageState extends State<ViewPage> {
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Hawk.fg2),
               ),
-              if (_canShell) HawkButton('Confirm', look: Look.accent, onPressed: _unlock),
+              if (allowed) HawkButton('Confirm', look: Look.accent, onPressed: _unlock),
             ],
           ),
         ),
@@ -550,12 +655,7 @@ class _ViewPageState extends State<ViewPage> {
             ),
             child: Text(notice),
           ),
-        Expanded(
-          child: ColoredBox(
-            color: const Color(0xFF050606),
-            child: TerminalPane(shells: _shells, machine: widget.machine.id),
-          ),
-        ),
+        Expanded(child: child),
       ],
     );
   }

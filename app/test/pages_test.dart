@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hawk/kept.dart';
 import 'package:hawk/machines_page.dart';
+import 'package:hawk/local_files.dart';
 import 'package:hawk/main.dart';
 import 'package:hawk/shells.dart';
 import 'package:hawk/src/rust/api.dart';
@@ -234,7 +235,7 @@ void main() {
 
     const stats = Stats(received: 60, shown: 60, kbps: 8200, decodeMs: 1.2, roundTripMs: 24);
     client.events
-      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true))
+      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true))
       ..add(const AppEvent.stats(stats: stats));
     await tester.pumpAndSettle();
     expect(find.text('LIVE'), findsOneWidget);
@@ -318,7 +319,7 @@ void main() {
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
     client.events
-      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true))
+      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true))
       ..add(const AppEvent.elevated(elevated: true));
     await tester.pumpAndSettle();
     client.calls.clear();
@@ -380,12 +381,195 @@ void main() {
 
     // Watching only, on a PC that keeps its clipboard to itself.
     client.events
-      ..add(const AppEvent.watching(canControl: false, canShell: false, clipboard: false))
+      ..add(const AppEvent.watching(canControl: false, canShell: false, clipboard: false, files: false))
       ..add(const AppEvent.elevated(elevated: false));
     await tester.pumpAndSettle();
     expect(find.bySemanticsLabel('More'), findsNothing);
     await tester.pumpAndSettle(const Duration(seconds: 5));
   }, variant: both);
+
+  testWidgets('files, both ways', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('hawk/video'),
+      (call) async => call.method == 'texture' ? 1 : null,
+    );
+    final dialogs = localFiles = FakeLocalFiles();
+    final client = await open(tester, phone, few);
+    await tester.tap(find.text('Living room PC'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONNECT'));
+    await tester.pumpAndSettle();
+    client.events.add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('More').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Files'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('needs a fresh code'), findsOneWidget);
+    client.events.add(const AppEvent.elevated(elevated: true));
+    await tester.pumpAndSettle();
+    client.calls.clear();
+
+    Future<void> press(String button) async {
+      await tester.tap(find.text(button.toUpperCase()).first);
+      await tester.pumpAndSettle();
+    }
+
+    Transfer transfer(
+      String name,
+      TransferState state, {
+      bool up = false,
+      int moved = 0,
+      String? message,
+      bool retryable = true,
+      String? savedAs,
+    }) => Transfer(
+      id: 'id of $name',
+      up: up,
+      name: name,
+      size: 3 * 1024 * 1024,
+      moved: moved,
+      state: state,
+      message: message,
+      retryable: retryable,
+      savedAs: savedAs,
+    );
+    const remote = [
+      RemoteFile(name: 'holiday.zip', size: 734003200, modified: 1766600000),
+      RemoteFile(name: r'..\evil/notes.txt', size: 900, modified: 1766500000),
+    ];
+    Future<void> show(List<Transfer> transfers, {List<RemoteFile> there = remote}) async {
+      client.events.add(
+        AppEvent.files(
+          files: FilesNow(dir: r'C:\Users\you\Downloads\Hawk', remote: there, transfers: transfers),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show(const []);
+    expect(find.textContaining('700.0 MB'), findsOneWidget);
+    await press('Refresh');
+    dialogs.chosen = ['photo.jpg', 'broken', 'report.pdf'];
+    await press('Send files');
+    expect(client.calls, ['list files', 'upload photo.jpg', 'upload report.pdf']);
+    expect(find.textContaining('broken: it can\'t be read'), findsOneWidget);
+    client.calls.clear();
+
+    // The name suggested for it never leads to another folder.
+    await press('Download');
+    await tester.tap(find.text('DOWNLOAD').last);
+    await tester.pumpAndSettle();
+    dialogs.calledOff = true;
+    await press('Download');
+    expect(client.calls, ['download holiday.zip', r'download ..\evil/notes.txt']);
+    expect(dialogs.saved, ['holiday.zip', 'notes.txt']);
+    client.calls.clear();
+
+    await show(
+      [
+        transfer('holiday.zip', TransferState.moving, moved: 1024 * 1024),
+        transfer('photo.jpg', TransferState.done, up: true, savedAs: 'photo (1).jpg'),
+        transfer('report.pdf', TransferState.failed, up: true, message: 'the disk is full'),
+      ],
+      there: const [
+        RemoteFile(name: 'holiday.zip', size: 3 * 1024 * 1024, modified: 1766600000),
+        RemoteFile(name: 'photo (1).jpg', size: 3 * 1024 * 1024, modified: 1766610000),
+      ],
+    );
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+    expect(find.textContaining('33%'), findsOneWidget);
+    expect(find.textContaining('Saved as photo (1).jpg'), findsOneWidget);
+    expect(find.textContaining('the disk is full'), findsOneWidget);
+    await picture(tester, 'files');
+    await press('Cancel');
+    await press('Retry');
+    await press('Dismiss');
+    expect(client.calls, ['cancel id of holiday.zip', 'retry id of report.pdf', 'dismiss id of photo.jpg']);
+
+    // What was made for it goes once it's cancelled, not once it's done.
+    await show([
+      transfer('holiday.zip', TransferState.cancelled),
+      transfer(r'..\evil/notes.txt', TransferState.moving),
+    ]);
+    expect(dialogs.discarded, ['holiday.zip']);
+
+    // Coming back to it shows what's new in the folder.
+    client.calls.clear();
+    await tester.tap(find.bySemanticsLabel('Terminal').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Files').first);
+    await tester.pumpAndSettle();
+    expect(client.calls, contains('list files'));
+
+    // The view drops: nothing more can be asked for, and what's there stays.
+    client.events.add(const AppEvent.reconnecting(reason: 'gone'));
+    await tester.pumpAndSettle();
+    client.calls.clear();
+    await press('Send files');
+    expect(client.calls, isEmpty);
+    expect(find.textContaining('holiday.zip'), findsWidgets);
+
+    // Leaving gives up on what isn't finished.
+    await tester.tap(find.bySemanticsLabel('Disconnect').first);
+    await tester.pumpAndSettle();
+    expect(dialogs.discarded, ['holiday.zip', 'notes.txt']);
+  }, variant: both);
+
+  testWidgets('files dropped on the view', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('hawk/video'),
+      (call) async => call.method == 'texture' ? 1 : null,
+    );
+    // As the plugin says it (desktop_drop's channel.dart).
+    Future<void> tell(String method, [Object? arguments]) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'desktop_drop',
+        const StandardMethodCodec().encodeMethodCall(MethodCall(method, arguments)),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> drop(List<String> names) async {
+      await tell('updated', [300.0, 300.0]);
+      expect(find.text('Drop to send to Living room PC'), findsOneWidget);
+      if (names.length == 1) await picture(tester, 'drop');
+      await tell('exited');
+      await tell('performOperation_linux', [
+        [for (final name in names) 'file:///home/you/$name'].join('\r\n'),
+        [300.0, 300.0],
+      ]);
+      expect(find.text('Drop to send to Living room PC'), findsNothing);
+    }
+
+    final client = await open(tester, desktop, few);
+    await tester.tap(find.text('Living room PC').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONNECT'));
+    await tester.pumpAndSettle();
+    client.calls.clear();
+    await drop(['early.txt']);
+    expect(find.text('The PC isn\'t connected right now.'), findsOneWidget);
+    client.events.add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true));
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+
+    // It takes a code first.
+    await drop(['photo.jpg']);
+    expect(find.textContaining('needs a fresh code'), findsOneWidget);
+    expect(client.calls.where((call) => call.startsWith('upload')), isEmpty);
+    client.events.add(const AppEvent.elevated(elevated: true));
+    await tester.tap(find.bySemanticsLabel('Screen').first);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+
+    // The screen stays, and what couldn't be sent is said.
+    await drop(['a%20photo.jpg']);
+    expect(find.text('Sending a photo.jpg: follow it in Files.'), findsOneWidget);
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+    await drop(['one', 'broken', 'two']);
+    expect(find.textContaining('broken: it can\'t be read'), findsOneWidget);
+    expect(client.calls.where((call) => call.startsWith('upload')), ['upload a photo.jpg', 'upload one', 'upload two']);
+  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 
   void say(FakeClient client, int op, Map<String, Object?> header, [String data = '']) =>
       client.events.add(AppEvent.shell(op: op, header: jsonEncode(header), data: utf8.encode(data)));
@@ -399,7 +583,7 @@ void main() {
     await tester.pumpAndSettle();
     client.events
       ..add(const AppEvent.elevated(elevated: false))
-      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true));
+      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true));
     await tester.pumpAndSettle();
     expect(client.shell, isEmpty);
     await tester.tap(find.text('CONFIRM'));
@@ -500,7 +684,7 @@ void main() {
     // The relay says so before the machine answers.
     void accept() => client.events
       ..add(const AppEvent.elevated(elevated: true))
-      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true));
+      ..add(const AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true));
     accept();
     await tester.pump();
     await tester.pump();
@@ -524,7 +708,7 @@ void main() {
     await tester.pumpAndSettle();
     client.events
       ..add(const AppEvent.elevated(elevated: true))
-      ..add(const AppEvent.watching(canControl: true, canShell: false, clipboard: true));
+      ..add(const AppEvent.watching(canControl: true, canShell: false, clipboard: true, files: true));
     await tester.pumpAndSettle();
     expect(find.textContaining('doesn\'t allow shells'), findsOneWidget);
     expect(client.shell, isEmpty);

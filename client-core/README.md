@@ -50,7 +50,8 @@ ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=60 -t 8 -c:v libx264 -profile:v 
 HAWK_EMAIL=… HAWK_PASSWORD=… cargo run -p hawk-client --example fake-machine -- relay.example.com test.h264
 ```
 
-`--sound FILE` plays sound too; the file's format is in the example.
+`--sound FILE` plays sound too (the file's format is in the example), and
+`--files FOLDER` lets files be sent to that folder and fetched from it.
 
 For a relay with a self-signed certificate, add `--pin` with the pin it
 prints when it starts.

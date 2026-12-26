@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `input`, `lock`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `files`, `input`, `lock`, `with`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -21,14 +21,30 @@ Future<void> keep({required String value}) =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>>
 abstract class Client implements RustOpaqueInterface {
+  void cancelTransfer({required String id});
+
   /// `pin` is the relay's key, for one with a self-signed certificate.
   static Client create({required String relay, String? pin}) =>
       RustLib.instance.api.crateApiClientCreate(relay: relay, pin: pin);
+
+  /// Takes one that's over off the list.
+  void dismissTransfer({required String id});
+
+  /// Of a file in the drop folder. Gives back the transfer's id.
+  Future<String> download({
+    required String name,
+    required PlatformInt64 size,
+    required LocalFile to,
+  });
 
   Future<void> enterCode({required String code});
 
   /// False for http://, which the app should warn about.
   bool isEncrypted();
+
+  /// The machine's drop folder, again. Answered, as all about files, with
+  /// [`AppEvent::Files`].
+  void listFiles();
 
   /// True when a code is needed next ([`Client::enter_code`]).
   Future<bool> logIn({required String email, required String password});
@@ -64,6 +80,8 @@ abstract class Client implements RustOpaqueInterface {
   /// the screen.
   void retryNow();
 
+  void retryTransfer({required String id});
+
   /// Connects, once after signing in, and stays connected. Reports through
   /// `events` until [`AppEvent::SignedOut`] or [`Client::log_out`].
   ///
@@ -93,6 +111,9 @@ abstract class Client implements RustOpaqueInterface {
 
   void typeText({required String text});
 
+  /// Transfers last until the view is left.
+  Future<void> upload({required String name, required LocalFile from});
+
   /// Without `screen`, only for the shells: its pictures aren't decoded.
   void watch({required String machine, required bool screen});
 }
@@ -105,11 +126,13 @@ sealed class AppEvent with _$AppEvent {
       AppEvent_Machines;
 
   /// The machine let us in. `can_shell` is off too if its config says so.
-  /// `clipboard` is whether its clipboard is shared with us at all.
+  /// So is `files`. `clipboard` is whether its clipboard is shared with us
+  /// at all.
   const factory AppEvent.watching({
     required bool canControl,
     required bool canShell,
     required bool clipboard,
+    required bool files,
   }) = AppEvent_Watching;
 
   /// Whether input gets through; if not, ask for a code and step up.
@@ -127,6 +150,9 @@ sealed class AppEvent with _$AppEvent {
     required String header,
     required Uint8List data,
   }) = AppEvent_Shell;
+
+  /// The machine's drop folder, and what's on its way there and back.
+  const factory AppEvent.files({required FilesNow files}) = AppEvent_Files;
 
   /// The machine's clipboard: asked for, or pushed because its owner lets
   /// every copy made there go out. Empty when it holds no text.
@@ -170,6 +196,50 @@ sealed class AppEvent with _$AppEvent {
   }) = AppEvent_SignedOut;
 }
 
+class FilesNow {
+  /// The drop folder's path there, once it was listed.
+  final String? dir;
+  final List<RemoteFile> remote;
+
+  /// Why the folder can't be listed.
+  final String? error;
+  final List<Transfer> transfers;
+
+  const FilesNow({
+    this.dir,
+    required this.remote,
+    this.error,
+    required this.transfers,
+  });
+
+  static Future<FilesNow> default_() =>
+      RustLib.instance.api.crateApiFilesNowDefault();
+
+  @override
+  int get hashCode =>
+      dir.hashCode ^ remote.hashCode ^ error.hashCode ^ transfers.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FilesNow &&
+          runtimeType == other.runtimeType &&
+          dir == other.dir &&
+          remote == other.remote &&
+          error == other.error &&
+          transfers == other.transfers;
+}
+
+@freezed
+sealed class LocalFile with _$LocalFile {
+  const LocalFile._();
+
+  const factory LocalFile.path(String field0) = LocalFile_Path;
+
+  /// Android's: open, and no longer the caller's to close.
+  const factory LocalFile.descriptor(int field0) = LocalFile_Descriptor;
+}
+
 class Machine {
   final String id;
   final String name;
@@ -185,6 +255,9 @@ class Machine {
   /// doesn't).
   final bool canView;
   final bool hasScreen;
+
+  /// Whether files can go to and from it, and this account's role may.
+  final bool canSendFiles;
 
   /// Whether it can have shells, and this account's role opens them.
   final bool canShell;
@@ -212,6 +285,7 @@ class Machine {
     required this.restarting,
     required this.canView,
     required this.hasScreen,
+    required this.canSendFiles,
     required this.canShell,
     this.version,
     this.lastSeen,
@@ -231,6 +305,7 @@ class Machine {
       restarting.hashCode ^
       canView.hashCode ^
       hasScreen.hashCode ^
+      canSendFiles.hashCode ^
       canShell.hashCode ^
       version.hashCode ^
       lastSeen.hashCode ^
@@ -252,6 +327,7 @@ class Machine {
           restarting == other.restarting &&
           canView == other.canView &&
           hasScreen == other.hasScreen &&
+          canSendFiles == other.canSendFiles &&
           canShell == other.canShell &&
           version == other.version &&
           lastSeen == other.lastSeen &&
@@ -261,6 +337,32 @@ class Machine {
 }
 
 enum MouseButton { left, right, middle }
+
+class RemoteFile {
+  final String name;
+  final PlatformInt64 size;
+
+  /// Unix seconds.
+  final PlatformInt64 modified;
+
+  const RemoteFile({
+    required this.name,
+    required this.size,
+    required this.modified,
+  });
+
+  @override
+  int get hashCode => name.hashCode ^ size.hashCode ^ modified.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RemoteFile &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          size == other.size &&
+          modified == other.modified;
+}
 
 /// The last second of the stream.
 class Stats {
@@ -310,4 +412,81 @@ class Stats {
           decodeMs == other.decodeMs &&
           roundTripMs == other.roundTripMs &&
           soundMs == other.soundMs;
+}
+
+class Transfer {
+  final String id;
+
+  /// To the machine, rather than from it.
+  final bool up;
+  final String name;
+  final PlatformInt64 size;
+  final PlatformInt64 moved;
+  final TransferState state;
+
+  /// Why it failed.
+  final String? message;
+
+  /// Whether one that failed can go on from where it stopped.
+  final bool retryable;
+
+  /// The name the machine gave it.
+  final String? savedAs;
+
+  const Transfer({
+    required this.id,
+    required this.up,
+    required this.name,
+    required this.size,
+    required this.moved,
+    required this.state,
+    this.message,
+    required this.retryable,
+    this.savedAs,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      up.hashCode ^
+      name.hashCode ^
+      size.hashCode ^
+      moved.hashCode ^
+      state.hashCode ^
+      message.hashCode ^
+      retryable.hashCode ^
+      savedAs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Transfer &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          up == other.up &&
+          name == other.name &&
+          size == other.size &&
+          moved == other.moved &&
+          state == other.state &&
+          message == other.message &&
+          retryable == other.retryable &&
+          savedAs == other.savedAs;
+}
+
+enum TransferState {
+  /// Until others are done.
+  queued,
+
+  /// Read through before it's offered.
+  hashing,
+
+  /// For the machine's answer.
+  waiting,
+  moving,
+
+  /// Until the view is back.
+  interrupted,
+  done,
+  failed,
+  cancelled,
 }

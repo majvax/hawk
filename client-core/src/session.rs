@@ -165,7 +165,8 @@ pub struct Message {
 }
 
 impl Message {
-    fn parse(plain: &[u8]) -> Option<Self> {
+    /// The other side of [`ViewSession::seal_message`].
+    pub fn parse(plain: &[u8]) -> Option<Self> {
         let (&[op, high, low], rest) = plain.split_first_chunk::<3>()?;
         let (header, data) = rest.split_at_checked(usize::from(u16::from_be_bytes([high, low])))?;
         Some(Self { op, header: serde_json::from_slice(header).ok()?, data: data.to_vec() })

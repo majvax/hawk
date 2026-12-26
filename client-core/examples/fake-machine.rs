@@ -10,15 +10,19 @@
 //! `--sound FILE` plays too: packets of 20 ms of Opus, each after its length
 //! in two bytes (little-endian), such as app/rust/src/sound/tones.bin.
 //!
+//! `--files FOLDER` is its drop folder: files can be sent there and fetched.
+//!
 //! `--invite TOKEN` creates the account first, and `--pin PIN` is for a
 //! self-signed relay. The file needs access unit delimiters (`aud=1`).
 
 use std::collections::HashMap;
 use std::error::Error;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use hawk_client::api::{Api, LogIn, RelayAddress};
 use hawk_client::crypto::{random, sha256, to_base64};
+use hawk_client::session::Message;
 use hawk_client::statement;
 use hawk_client::tls::{self, Pin};
 use reqwest::Method;
@@ -49,18 +53,19 @@ fn access_units(file: &[u8]) -> Vec<(bool, Vec<u8>)> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let mut places = Vec::new();
-    let (mut pin, mut invite, mut sound) = (None, None, Vec::new());
+    let (mut pin, mut invite, mut sound, mut folder) = (None, None, Vec::new(), None);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--pin" => pin = Some(args.next().as_deref().and_then(Pin::parse).ok_or("--pin takes a relay's pin")?),
             "--invite" => invite = args.next(),
+            "--files" => folder = args.next().map(PathBuf::from),
             "--sound" => sound = packets(&std::fs::read(args.next().ok_or("--sound takes a file")?)?),
             _ => places.push(arg),
         }
     }
     let [relay, video] = places.as_slice() else {
-        return Err("usage: fake-machine RELAY FILE.h264 [--sound FILE] [--pin PIN] [--invite TOKEN]".into());
+        return Err("usage: fake-machine RELAY FILE.h264 [--sound FILE] [--files FOLDER] [--pin PIN] [--invite TOKEN]".into());
     };
     let pictures = access_units(&std::fs::read(video)?);
     if pictures.is_empty() {
@@ -91,7 +96,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     println!("FAKE-PC is online with {} pictures. Ctrl+C stops it.", pictures.len());
 
     tokio::select! {
-        () = play(&mut machine, &pictures, &sound) => println!("the relay hung up"),
+        () = play(&mut machine, &pictures, &sound, folder) => println!("the relay hung up"),
         _ = tokio::signal::ctrl_c() => {}
     }
     api.submit(Method::DELETE, &path, &json!({})).await?;
@@ -109,7 +114,108 @@ fn packets(mut file: &[u8]) -> Vec<Vec<u8>> {
     .collect()
 }
 
-async fn play(machine: &mut FakeMachine, pictures: &[(bool, Vec<u8>)], sound: &[Vec<u8>]) {
+/// The machine's side of machine/service/files.hpp, for files that fit in
+/// memory.
+#[derive(Default)]
+struct Folder {
+    path: PathBuf,
+    /// What's on its way here: its name, size and hash, by id.
+    coming: HashMap<String, (String, u64, String)>,
+    /// What came so far, by hash, for when the view drops.
+    partial: HashMap<String, Vec<u8>>,
+    /// What's on its way there, and how much of it was sent.
+    going: HashMap<String, (Vec<u8>, usize)>,
+}
+
+impl Folder {
+    const CHUNK: usize = 64 * 1024;
+
+    fn answer(&mut self, op: u8, header: &Value, data: &[u8]) -> Vec<(u8, Value, Vec<u8>)> {
+        let id = header["id"].as_str().unwrap_or_default().to_owned();
+        let name = header["name"].as_str().unwrap_or_default().replace(['/', '\\'], "_");
+        let error = |why: &str| vec![(23, json!({ "id": id, "message": why }), Vec::new())];
+        match op {
+            1 => {
+                let entries = std::fs::read_dir(&self.path).into_iter().flatten().flatten();
+                let files: Vec<_> = entries
+                    .filter_map(|entry| {
+                        let about = entry.metadata().ok()?;
+                        let modified = about.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+                        let name = entry.file_name().into_string().ok()?;
+                        Some(json!({ "name": name, "size": about.len(), "modified": modified }))
+                    })
+                    .collect();
+                vec![(17, json!({ "dir": "C:\\Users\\you\\Downloads\\Hawk", "files": files }), Vec::new())]
+            }
+            2 => {
+                let hash = header["sha256"].as_str().unwrap_or_default().to_owned();
+                let had = self.partial.entry(hash.clone()).or_default().len();
+                self.coming.insert(id.clone(), (name, header["size"].as_u64().unwrap_or_default(), hash));
+                let accepted = (18, json!({ "id": id, "offset": had }), Vec::new());
+                [vec![accepted], self.complete(&id)].concat()
+            }
+            3 => {
+                let Some(partial) = self.coming.get(&id).and_then(|(.., hash)| self.partial.get_mut(hash)) else {
+                    return error("it wasn't offered");
+                };
+                if header["offset"].as_u64() != Some(partial.len() as u64) {
+                    return error("a piece is missing");
+                }
+                partial.extend(data);
+                let progress = (19, json!({ "id": id, "received": partial.len() }), Vec::new());
+                [vec![progress], self.complete(&id)].concat()
+            }
+            4 => {
+                let Ok(file) = std::fs::read(self.path.join(&name)) else { return error("there's no such file") };
+                let from = usize::try_from(header["offset"].as_u64().unwrap_or_default()).unwrap_or_default();
+                let meta = json!({ "id": id, "size": file.len(), "sha256": to_base64(&sha256(&file)) });
+                self.going.insert(id.clone(), (file, from));
+                [vec![(21, meta, Vec::new())], self.more(&id, from)].concat()
+            }
+            5 => self.more(&id, usize::try_from(header["received"].as_u64().unwrap_or_default()).unwrap_or_default()),
+            _ => {
+                self.going.remove(&id);
+                Vec::new()
+            }
+        }
+    }
+
+    fn complete(&mut self, id: &str) -> Vec<(u8, Value, Vec<u8>)> {
+        let (name, size, hash) = &self.coming[id];
+        let data = &self.partial[hash];
+        if data.len() as u64 != *size {
+            return Vec::new();
+        }
+        let intact = to_base64(&sha256(data)) == *hash && std::fs::write(self.path.join(name), data).is_ok();
+        println!("{name} arrived, {size} bytes, {}", if intact { "intact" } else { "broken" });
+        vec![if intact {
+            (20, json!({ "id": id, "name": name }), Vec::new())
+        } else {
+            (23, json!({ "id": id, "message": "it didn't arrive intact" }), Vec::new())
+        }]
+    }
+
+    /// Eight chunks past what was received.
+    fn more(&mut self, id: &str, received: usize) -> Vec<(u8, Value, Vec<u8>)> {
+        let Some((file, sent)) = self.going.get_mut(id) else { return Vec::new() };
+        let mut chunks = Vec::new();
+        while *sent < file.len() && *sent < received + 8 * Self::CHUNK {
+            let end = file.len().min(*sent + Self::CHUNK);
+            chunks.push((22, json!({ "id": id, "offset": *sent }), file[*sent..end].to_vec()));
+            *sent = end;
+        }
+        chunks
+    }
+}
+
+async fn play(
+    machine: &mut FakeMachine,
+    pictures: &[(bool, Vec<u8>)],
+    sound: &[Vec<u8>],
+    folder: Option<PathBuf>,
+) {
+    let mut files = folder.map(|path| Folder { path, ..Folder::default() });
+    let mut file_answers = 0;
     let mut viewers = HashMap::<u64, Viewer>::new();
     let mut clock = tokio::time::interval(Duration::from_secs(1) / FPS);
     clock.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -167,6 +273,15 @@ async fn play(machine: &mut FakeMachine, pictures: &[(bool, Vec<u8>)], sound: &[
                                 let sealed = viewer.seal_clipboard(answers, &clipboard);
                                 machine.say(json!({ "type": "clipboard", "viewer": viewer.id, "sealed": sealed })).await;
                             }
+                        }
+                    }
+                    "file" => {
+                        let (Some(viewer), Some(files)) = (viewers.get(&viewer), &mut files) else { continue };
+                        let Some(asked) = Message::parse(&viewer.open(&message, b"hawk-file-v1")) else { continue };
+                        for (op, header, data) in files.answer(asked.op, &asked.header, &asked.data) {
+                            file_answers += 1;
+                            let sealed = viewer.seal_file(file_answers, op, &header, &data);
+                            machine.say(json!({ "type": "file", "viewer": viewer.id, "sealed": sealed })).await;
                         }
                     }
                     "power" => {

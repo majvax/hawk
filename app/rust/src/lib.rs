@@ -3,6 +3,7 @@
 //! socket to the platform's decoder and into a texture, all on this side.
 
 pub mod api;
+mod files;
 mod frb_generated;
 mod sound;
 mod vault;

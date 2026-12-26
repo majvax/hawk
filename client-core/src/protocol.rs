@@ -123,6 +123,10 @@ impl Machine {
         self.has("shell")
     }
 
+    pub fn has_files(&self) -> bool {
+        self.has("files")
+    }
+
     fn has(&self, wanted: &str) -> bool {
         self.features.as_ref().is_none_or(|features| features.iter().any(|feature| feature == wanted))
     }

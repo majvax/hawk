@@ -9,12 +9,13 @@ use hawk_client::api::Compatibility;
 use hawk_client::client::{Client as Connection, News};
 use hawk_client::crypto::to_base64;
 use hawk_client::protocol::{self, ClipboardAccess, Command};
-use hawk_client::session::{Reply, SessionError};
+use hawk_client::session::{Reply, Request, SessionError};
 use hawk_client::view::{Update, View};
 use tokio::sync::mpsc::Receiver;
 use tokio::time::MissedTickBehavior;
 
 use crate::api::{AppEvent, Machine, lock};
+use crate::files::Files;
 use crate::sound::Sound;
 use crate::video::{Picture, Video};
 
@@ -27,6 +28,11 @@ pub struct Screen {
     pub sound: Option<Sound>,
     /// Stays from one view to the next.
     pub muted: Arc<AtomicBool>,
+    /// From the first time the machine allows it, for as long as the view is
+    /// open: transfers outlast a dropped connection.
+    pub files: Option<Files>,
+    allows_files: bool,
+    elevated: bool,
 }
 
 impl Screen {
@@ -37,6 +43,15 @@ impl Screen {
 
     fn stop(&mut self) {
         (self.video, self.sound) = (None, None);
+        // The next view says again.
+        (self.allows_files, self.elevated) = (false, false);
+        self.attach_files();
+    }
+
+    fn attach_files(&self) {
+        if let Some(files) = &self.files {
+            files.attach(self.allows_files && self.elevated);
+        }
     }
 }
 
@@ -74,6 +89,7 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
             hostname: machine.hostname.clone(),
             restarting: machine.restarting,
             has_screen: machine.has_screen(),
+            can_send_files: machine.role.can_use_files() && machine.has_files(),
             can_shell: machine.role.can_open_shells() && machine.has_shell(),
             version: machine.version.clone(),
             last_seen: machine.last_seen_at,
@@ -89,13 +105,21 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
 /// Until the connection is over, or `report` says that nobody listens.
 pub async fn run(
     mut news: Receiver<News>,
-    connection: &Mutex<Option<Connection>>,
+    connection: &Arc<Mutex<Option<Connection>>>,
     screen: &Mutex<Screen>,
     report: impl Fn(AppEvent) -> bool,
 ) {
     let mut second = tokio::time::interval(Duration::from_secs(1));
     second.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let (mut pinged, mut round_trip) = (None::<Instant>, None);
+    let (tell, mut from_files) = tokio::sync::mpsc::unbounded_channel();
+    let start_files = || {
+        let (connection, tell) = (connection.clone(), tell.clone());
+        let send = move |op, header, data: Vec<u8>| {
+            act(&connection, move |view| view.message(Request::File, op, &header, &data));
+        };
+        Files::start(Box::new(send), move |files| drop(tell.send(AppEvent::Files { files })))
+    };
     loop {
         let events = tokio::select! {
             news = news.recv() => match news {
@@ -104,8 +128,9 @@ pub async fn run(
                     round_trip = pinged.take().map(|sent| sent.elapsed());
                     Vec::new()
                 }
-                Some(news) => on_news(news, screen).into_iter().collect(),
+                Some(news) => on_news(news, screen, start_files).into_iter().collect(),
             },
+            Some(files) = from_files.recv() => vec![files],
             _ = second.tick() => {
                 let events = progress(screen, round_trip);
                 if !events.is_empty() {
@@ -134,7 +159,7 @@ fn progress(screen: &Mutex<Screen>, round_trip: Option<Duration>) -> Vec<AppEven
     [Some(AppEvent::Stats { stats }), size, failure, no_sound].into_iter().flatten().collect()
 }
 
-fn on_news(news: News, screen: &Mutex<Screen>) -> Option<AppEvent> {
+fn on_news(news: News, screen: &Mutex<Screen>, start_files: impl FnOnce() -> Files) -> Option<AppEvent> {
     let mut screen = lock(screen);
     match news {
         News::Frame(frame) => {
@@ -151,7 +176,14 @@ fn on_news(news: News, screen: &Mutex<Screen>) -> Option<AppEvent> {
         News::View(Update::Accepted { role, answer }) => {
             screen.video = screen.wanted.then(Video::start);
             screen.sound = screen.wanted.then(|| Sound::start(screen.muted.clone()));
+            let files = role.can_use_files() && answer.files;
+            screen.allows_files = files;
+            if files && screen.files.is_none() {
+                screen.files = Some(start_files());
+            }
+            screen.attach_files();
             Some(AppEvent::Watching {
+                files,
                 can_control: role.can_control(),
                 can_shell: role.can_open_shells() && answer.shell,
                 clipboard: answer.clipboard != ClipboardAccess::Off,
@@ -161,7 +193,17 @@ fn on_news(news: News, screen: &Mutex<Screen>) -> Option<AppEvent> {
             Some(AppEvent::Shell { op: message.op, header: message.header.to_string(), data: message.data })
         }
         News::View(Update::Clipboard { text, pushed }) => Some(AppEvent::Clipboard { text, pushed }),
-        News::View(Update::Elevated(elevated)) => Some(AppEvent::Elevated { elevated }),
+        News::View(Update::Message(Reply::File, message)) => {
+            if let Some(files) = &screen.files {
+                files.handle(message);
+            }
+            None
+        }
+        News::View(Update::Elevated(elevated)) => {
+            screen.elevated = elevated;
+            screen.attach_files();
+            Some(AppEvent::Elevated { elevated })
+        }
         News::View(Update::Ended) => {
             screen.stop();
             Some(AppEvent::Offline)
