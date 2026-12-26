@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{Result, anyhow};
 use jni_sys::{JNIEnv, jobject};
 use ndk::media::media_codec::{
-    DequeuedInputBufferResult, DequeuedOutputBufferInfoResult, MediaCodec, MediaCodecDirection,
+    DequeuedInputBufferResult, DequeuedOutputBufferInfoResult, InputBuffer, MediaCodec, MediaCodecDirection,
 };
 use ndk::media::media_format::MediaFormat;
 use ndk::media_error::MediaError;
@@ -127,8 +127,9 @@ fn feed(
 ) -> Result<bool, MediaError> {
     // This codec hasn't seen the pictures before, wherever the stream is.
     let mut needs_keyframe = true;
+    let over = || generation() != surface || output.is_finished();
     loop {
-        if generation() != surface || output.is_finished() {
+        if over() {
             return Ok(true);
         }
         let picture = match pictures.recv_timeout(CHECK_EVERY) {
@@ -139,15 +140,26 @@ fn feed(
         if needs_keyframe && !picture.keyframe {
             continue;
         }
-        needs_keyframe = !queue(codec, progress, &picture)?;
+        // One that just started can take a while to have room, and without its
+        // first picture it could do nothing with the next ones.
+        let input = loop {
+            match codec.0.dequeue_input_buffer(CHECK_EVERY)? {
+                DequeuedInputBufferResult::Buffer(input) => break input,
+                DequeuedInputBufferResult::TryAgainLater if over() => return Ok(true),
+                DequeuedInputBufferResult::TryAgainLater => {}
+            }
+        };
+        needs_keyframe = !queue(codec, progress, &picture, input)?;
     }
 }
 
-/// False if the picture didn't go in.
-fn queue(codec: &Shared, progress: &Progress, picture: &Picture) -> Result<bool, MediaError> {
-    let DequeuedInputBufferResult::Buffer(mut input) = codec.0.dequeue_input_buffer(CHECK_EVERY)? else {
-        return Ok(false);
-    };
+/// False if the picture is too large to go in.
+fn queue(
+    codec: &Shared,
+    progress: &Progress,
+    picture: &Picture,
+    mut input: InputBuffer<'_>,
+) -> Result<bool, MediaError> {
     let room = input.buffer_mut();
     let fits = picture.data.len() <= room.len();
     if fits {

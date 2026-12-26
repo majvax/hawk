@@ -34,6 +34,11 @@ use none as platform;
 /// showing them late would only make the delay permanent.
 const MAX_WAITING: usize = 16;
 
+/// But this many more while it starts, which can take a phone half a second.
+/// It then catches up, where without its first keyframe it would wait for the
+/// next one.
+const MAX_EARLY: usize = 120;
+
 /// Pictures inside the decoder whose arrival is remembered.
 const MAX_DECODING: usize = 64;
 
@@ -59,6 +64,8 @@ struct Counts {
     size: Option<(u32, u32)>,
     size_is_new: bool,
     failure: Option<String>,
+    /// A picture has come out of the decoder.
+    started: bool,
 }
 
 impl Progress {
@@ -80,6 +87,7 @@ impl Progress {
     /// long ago it arrived.
     pub fn decoded(&self, timestamp: i64) -> Option<Duration> {
         self.with(|counts| {
+            counts.started = true;
             let at = counts.decoding.iter().position(|(known, _)| *known == timestamp)?;
             // Those before it are out of the decoder too, or never will be.
             counts.decoding.drain(..=at).next_back().map(|(_, received)| received.elapsed())
@@ -116,6 +124,11 @@ pub struct Video {
     /// Pictures only build on the one before: after a gap, nothing decodes
     /// until the next keyframe.
     needs_keyframe: bool,
+    /// Those that came while the decoder starts, and don't fit in `pictures`.
+    early: VecDeque<Picture>,
+    /// Pictures in a row that did fit since it started. It has caught up
+    /// after as many as `pictures` holds.
+    fitting: usize,
 }
 
 impl Video {
@@ -128,21 +141,39 @@ impl Video {
             .name("video".into())
             .spawn(move || platform::decode(&waiting, &shared))
             .expect("the system can start a thread");
-        Self { pictures, progress, needs_keyframe: true }
+        Self::new(pictures, progress)
+    }
+
+    fn new(pictures: SyncSender<Picture>, progress: Arc<Progress>) -> Self {
+        Self { pictures, progress, needs_keyframe: true, early: VecDeque::new(), fitting: 0 }
     }
 
     pub fn push(&mut self, picture: Picture) {
-        self.progress.with(|counts| {
+        let started = self.progress.with(|counts| {
             counts.received += 1;
             counts.bytes += picture.data.len();
+            counts.started
         });
         if self.needs_keyframe && !picture.keyframe {
             return;
         }
-        self.needs_keyframe = match self.pictures.try_send(picture) {
-            Ok(()) => false,
-            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => true,
-        };
+        self.early.push_back(picture);
+        while let Some(picture) = self.early.pop_front() {
+            if let Err(TrySendError::Full(picture) | TrySendError::Disconnected(picture)) =
+                self.pictures.try_send(picture)
+            {
+                self.early.push_front(picture);
+                break;
+            }
+        }
+        self.needs_keyframe = self.early.len() > if self.fitting < MAX_WAITING { MAX_EARLY } else { 0 };
+        if self.needs_keyframe {
+            log::info!("the decoder isn't keeping up: waiting for a keyframe");
+            self.early.clear();
+        }
+        if self.fitting < MAX_WAITING {
+            self.fitting = if started && self.early.is_empty() { self.fitting + 1 } else { 0 };
+        }
     }
 
     /// Since the last call, which is about a second.
@@ -172,3 +203,58 @@ impl Video {
 
 /// What each platform's `decode` is given.
 type Pictures = Receiver<Picture>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn picture(timestamp: i64) -> Picture {
+        Picture { keyframe: timestamp % 1000 == 0, timestamp, data: Vec::new(), received: Instant::now() }
+    }
+
+    fn taken(pictures: &Pictures) -> Vec<i64> {
+        pictures.try_iter().map(|picture| picture.timestamp).collect()
+    }
+
+    #[test]
+    fn nothing_is_lost_while_the_decoder_starts() {
+        let (sender, pictures) = sync_channel(MAX_WAITING);
+        let mut video = Video::new(sender, Arc::default());
+        (0..50).for_each(|at| video.push(picture(at)));
+        let mut seen = taken(&pictures);
+        video.progress.decoded(0);
+        for at in 50..100 {
+            video.push(picture(at));
+            // Slow again, just as it had them all.
+            if !(53..58).contains(&at) {
+                seen.extend(taken(&pictures));
+            }
+        }
+        assert_eq!(seen, (0..100).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_decoder_that_falls_behind_waits_for_a_keyframe() {
+        let (sender, pictures) = sync_channel(MAX_WAITING);
+        let mut video = Video::new(sender, Arc::default());
+        video.progress.decoded(0);
+        for at in 0..20 {
+            video.push(picture(at));
+            assert_eq!(taken(&pictures), [at]);
+        }
+        (20..50).for_each(|at| video.push(picture(at)));
+        assert_eq!(taken(&pictures), (20..36).collect::<Vec<_>>());
+        (998..1002).for_each(|at| video.push(picture(at)));
+        assert_eq!(taken(&pictures), [1000, 1001]);
+    }
+
+    #[test]
+    fn one_that_never_starts_does_not_pile_them_up() {
+        let (sender, _pictures) = sync_channel(MAX_WAITING);
+        let mut video = Video::new(sender, Arc::default());
+        for at in 0..5000 {
+            video.push(picture(at));
+            assert!(video.early.len() <= MAX_EARLY);
+        }
+    }
+}
