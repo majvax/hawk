@@ -50,6 +50,10 @@ abstract class Client implements RustOpaqueInterface {
     required String next,
   });
 
+  /// Whether the invite link can still be used; its relay is this client's.
+  /// True when it's for the account that manages the relay.
+  Future<bool> checkInvite({required String link});
+
   /// `pin` is the relay's key, for one with a self-signed certificate.
   static Client create({required String relay, String? pin}) =>
       RustLib.instance.api.crateApiClientCreate(relay: relay, pin: pin);
@@ -202,6 +206,13 @@ abstract class Client implements RustOpaqueInterface {
     required String recipient,
     required ShareTerms terms,
     String? before,
+  });
+
+  /// Makes the account the link is for, and signs in to it.
+  Future<void> signUp({
+    required String link,
+    required String email,
+    required String password,
   });
 
   /// Proves the second factor again, then asks for input to get through.

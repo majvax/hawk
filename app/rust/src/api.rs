@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, anyhow};
 use flutter_rust_bridge::frb;
 use hawk_client::account::Identity;
-use hawk_client::api::{Api, ApiError, LogIn, Method, PendingLogIn, RelayAddress};
+use hawk_client::api::{Api, ApiError, LogIn, Method, PendingLogIn, RelayAddress, invite_token};
 use hawk_client::client::{Client as Connection, Settings};
 use hawk_client::crypto::{fingerprint, from_base64, to_base64};
 use hawk_client::enrollment::Code;
@@ -398,6 +398,23 @@ impl Client {
                 Ok(true)
             }
         }
+    }
+
+    /// Whether the invite link can still be used; its relay is this client's.
+    /// True when it's for the account that manages the relay.
+    pub async fn check_invite(&self, link: String) -> Result<bool> {
+        let token = invite_token(&link)?;
+        if let Some(reason) = view::incompatible(self.api.compatibility().await?) {
+            return Err(anyhow!(reason));
+        }
+        Ok(self.api.invite(token).await?.grants_admin)
+    }
+
+    /// Makes the account the link is for, and signs in to it.
+    pub async fn sign_up(&self, link: String, email: String, password: String) -> Result<()> {
+        let signed_in = self.api.sign_up(invite_token(&link)?, &email, &password).await?;
+        *lock(&self.identity) = Some(signed_in.identity);
+        Ok(())
     }
 
     pub async fn enter_code(&self, code: String) -> Result<()> {

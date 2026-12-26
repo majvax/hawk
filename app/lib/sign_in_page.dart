@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'account.dart';
 import 'kept.dart';
 import 'machines_page.dart';
 import 'main.dart';
@@ -10,10 +11,16 @@ import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Relay, email and password, then a code if the account wants one. The
-/// password isn't kept, only what it unlocks (kept.dart).
+/// [invite] asks for the link, [account] for who'll use it.
+enum _Step { logIn, code, invite, account }
+
+/// Relay, email and password, then a code if the account wants one. Or an
+/// invite link, then the account to make with it. The password isn't kept,
+/// only what it unlocks (kept.dart).
 class SignInPage extends StatefulWidget {
-  const SignInPage({super.key, this.message});
+  const SignInPage({super.key, this.message, this.create = Client.create});
+
+  final Client Function({required String relay, String? pin}) create;
 
   /// Why the app is back here.
   final String? message;
@@ -27,14 +34,22 @@ class _SignInPageState extends State<SignInPage> {
   final _pin = TextEditingController(text: kept.pin);
   final _email = TextEditingController(text: kept.email);
   final _password = TextEditingController();
+  final _again = TextEditingController();
   final _code = TextEditingController();
-  Client? _waitingForCode;
+  final _invite = TextEditingController();
+  _Step _step = _Step.logIn;
+
+  /// Whose relay is waiting for the step's answer.
+  Client? _waiting;
+
+  /// The invite is for the relay's first account.
+  bool _admin = false;
   bool _busy = false;
   late String? _message = widget.message;
 
   @override
   void dispose() {
-    for (final field in [_relay, _pin, _email, _password, _code]) {
+    for (final field in [_relay, _pin, _email, _password, _again, _code, _invite]) {
       field.dispose();
     }
     super.dispose();
@@ -47,26 +62,65 @@ class _SignInPageState extends State<SignInPage> {
       _message = null;
     });
     try {
-      final waiting = _waitingForCode;
-      if (waiting != null) {
-        await waiting.enterCode(code: _code.text.trim());
-        _enter(waiting);
-        return;
-      }
-      final pin = _pin.text.trim();
-      final client = Client.create(relay: _relay.text, pin: pin.isEmpty ? null : pin);
-      if (!client.isEncrypted() && !await _acceptsNoEncryption()) return;
-      final needsCode = await client.logIn(email: _email.text, password: _password.text);
-      if (needsCode) {
-        setState(() => _waitingForCode = client);
-      } else {
-        _enter(client);
-      }
+      await switch (_step) {
+        _Step.logIn => _logIn(),
+        _Step.code => _enterCode(_waiting!),
+        _Step.invite => _checkInvite(),
+        _Step.account => _signUp(_waiting!),
+      };
     } catch (error) {
       if (mounted) setState(() => _message = describe(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _logIn() async {
+    final client = await _connect(_relay.text);
+    if (client == null) return;
+    if (await client.logIn(email: _email.text, password: _password.text)) {
+      _go(_Step.code, client);
+    } else {
+      _enter(client);
+    }
+  }
+
+  Future<void> _enterCode(Client client) async {
+    await client.enterCode(code: _code.text.trim());
+    _enter(client);
+  }
+
+  Future<void> _checkInvite() async {
+    // An invite link starts with its relay's address.
+    final client = await _connect(_invite.text);
+    if (client == null) return;
+    _admin = await client.checkInvite(link: _invite.text);
+    _go(_Step.account, client);
+  }
+
+  Future<void> _signUp(Client client) async {
+    if (_password.text.runes.length < shortestPassword) {
+      throw 'the password needs at least $shortestPassword characters';
+    }
+    if (_password.text != _again.text) throw 'the two passwords aren\'t the same';
+    await client.signUp(link: _invite.text, email: _email.text, password: _password.text);
+    _enter(client);
+  }
+
+  /// Null if it isn't encrypted and they'd rather not.
+  Future<Client?> _connect(String relay) async {
+    final pin = _pin.text.trim();
+    final client = widget.create(relay: relay, pin: pin.isEmpty ? null : pin);
+    return client.isEncrypted() || await _acceptsNoEncryption() ? client : null;
+  }
+
+  void _go(_Step step, [Client? client]) {
+    if (!mounted) return;
+    setState(() {
+      _step = step;
+      _waiting = client;
+      _message = null;
+    });
   }
 
   Future<bool> _acceptsNoEncryption() async {
@@ -169,7 +223,6 @@ class _SignInPageState extends State<SignInPage> {
   );
 
   Widget _panel() {
-    final code = _waitingForCode != null;
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 360),
       child: Container(
@@ -186,46 +239,36 @@ class _SignInPageState extends State<SignInPage> {
               Container(
                 padding: const EdgeInsets.only(bottom: 14),
                 decoration: const BoxDecoration(border: Border(bottom: Hawk.hairline)),
-                child: Text(code ? 'Confirm it\'s you' : 'Sign in', style: Theme.of(context).textTheme.titleLarge),
+                child: Text(_title, style: Theme.of(context).textTheme.titleLarge),
               ),
-              if (code)
-                _field(
-                  _code,
-                  'Code from your authenticator app',
-                  keyboard: TextInputType.number,
-                  autofill: AutofillHints.oneTimeCode,
-                  autofocus: true,
-                  last: true,
-                )
-              else ...[
-                _field(
-                  _relay,
-                  'Relay address',
-                  hint: 'relay.example.com',
-                  keyboard: TextInputType.url,
-                  // On a phone, the keyboard would come up over the page.
-                  autofocus: !Hawk.isTouch(context) && kept.email.isEmpty,
-                ),
-                _field(_pin, 'Relay pin', hint: 'only if it\'s self-signed'),
-                _field(_email, 'Email', keyboard: TextInputType.emailAddress, autofill: AutofillHints.username),
-                _field(
-                  _password,
-                  'Password',
-                  autofill: AutofillHints.password,
-                  secret: true,
-                  last: true,
-                  autofocus: !Hawk.isTouch(context) && kept.email.isNotEmpty,
-                ),
-              ],
+              ...switch (_step) {
+                _Step.logIn => _logInFields(),
+                _Step.code => [
+                  _field(
+                    _code,
+                    'Code from your authenticator app',
+                    keyboard: TextInputType.number,
+                    autofill: AutofillHints.oneTimeCode,
+                    autofocus: true,
+                    last: true,
+                  ),
+                ],
+                _Step.invite => [
+                  _field(
+                    _invite,
+                    'Invite link',
+                    hint: 'https://relay.example.com/invite/…',
+                    keyboard: TextInputType.url,
+                    autofocus: true,
+                  ),
+                  _field(_pin, 'Relay pin', hint: 'only if it\'s self-signed', last: true),
+                ],
+                _Step.account => _accountFields(),
+              },
               if (_message != null) ErrorNote(_message!),
-              HawkButton(_busy ? 'Unlocking…' : 'Log in', look: Look.primary, onPressed: _busy ? null : _submit),
-              if (code)
-                HawkButton(
-                  'Back',
-                  look: Look.ghost,
-                  onPressed: _busy ? null : () => setState(() => _waitingForCode = null),
-                )
-              else
+              HawkButton(_action, look: Look.primary, onPressed: _busy ? null : _submit),
+              if (_step == _Step.logIn) ...[
+                HawkButton('I have an invite', look: Look.ghost, onPressed: _busy ? null : () => _go(_Step.invite)),
                 Container(
                   padding: const EdgeInsets.only(top: 12),
                   decoration: const BoxDecoration(border: Border(top: Hawk.hairline)),
@@ -235,12 +278,68 @@ class _SignInPageState extends State<SignInPage> {
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
+              ] else
+                HawkButton(
+                  'Back',
+                  look: Look.ghost,
+                  onPressed: _busy ? null : () => _go(_step == _Step.account ? _Step.invite : _Step.logIn),
+                ),
             ],
           ),
         ),
       ),
     );
   }
+
+  String get _title => switch (_step) {
+    _Step.logIn => 'Sign in',
+    _Step.code => 'Confirm it\'s you',
+    _Step.invite => 'Use an invite',
+    _Step.account => _admin ? 'Create the admin account' : 'Create your account',
+  };
+
+  String get _action => switch (_step) {
+    _Step.logIn || _Step.code => _busy ? 'Unlocking…' : 'Log in',
+    _Step.invite => _busy ? 'Checking…' : 'Continue',
+    _Step.account => _busy ? 'Creating account…' : 'Create account',
+  };
+
+  List<Widget> _logInFields() => [
+    _field(
+      _relay,
+      'Relay address',
+      hint: 'relay.example.com',
+      keyboard: TextInputType.url,
+      // On a phone, the keyboard would come up over the page.
+      autofocus: !Hawk.isTouch(context) && kept.email.isEmpty,
+    ),
+    _field(_pin, 'Relay pin', hint: 'only if it\'s self-signed'),
+    _field(_email, 'Email', keyboard: TextInputType.emailAddress, autofill: AutofillHints.username),
+    _field(
+      _password,
+      'Password',
+      autofill: AutofillHints.password,
+      secret: true,
+      last: true,
+      autofocus: !Hawk.isTouch(context) && kept.email.isNotEmpty,
+    ),
+  ];
+
+  List<Widget> _accountFields() => [
+    Text(
+      '${_admin ? 'This account will manage ${_waiting!.relay()} and invite others.' : 'On ${_waiting!.relay()}.'} '
+      'Nobody can recover a forgotten password: it unlocks the key your screen is encrypted with.',
+      style: Theme.of(context).textTheme.bodySmall,
+    ),
+    _field(_email, 'Email', keyboard: TextInputType.emailAddress, autofill: AutofillHints.newUsername, autofocus: true),
+    _field(
+      _password,
+      'Password, at least $shortestPassword characters',
+      autofill: AutofillHints.newPassword,
+      secret: true,
+    ),
+    _field(_again, 'Password again', autofill: AutofillHints.newPassword, secret: true, last: true),
+  ];
 
   Widget _field(
     TextEditingController controller,

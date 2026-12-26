@@ -7,6 +7,9 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// Who's signed in, as the relay tells it.
+/// Relays can't tell how long one is: they only get a key made from it.
+const shortestPassword = 10;
+
 class Account {
   Account(this._json);
 
