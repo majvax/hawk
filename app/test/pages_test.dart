@@ -709,10 +709,10 @@ void main() {
     expect(client.sent.last.$2, wanted.$2);
   }
 
-  Json user({bool verified = true, bool setup = false}) => {
+  Json user({bool verified = true, bool setup = false, bool admin = false}) => {
     'id': 1,
     'email': 'you@example.com',
-    'isAdmin': false,
+    'isAdmin': admin,
     'mfa': !setup,
     'emailVerified': verified,
     'mfaSetupRequired': setup,
@@ -771,6 +771,7 @@ void main() {
       settle(client);
       await press(tester, 'SETTINGS');
       expect(find.text('CAFE BABE of mine'), findsOneWidget);
+      expect(find.text('ADMIN'), findsNothing);
       expect(find.text('Hawk app on Linux'), findsOneWidget);
       expect(find.text('Firefox on Windows'), findsNWidgets(2));
       expect(find.text('Password changed'), findsOneWidget);
@@ -842,6 +843,97 @@ void main() {
       expect(client.calls, ['password of you@example.com is now long enough now']);
       expect(find.textContaining('Password changed. Your'), findsOneWidget);
       await picture(tester, 'account-password-$name');
+      await tester.pump(const Duration(seconds: 5));
+    }, variant: TargetPlatformVariant.only(platform));
+  }
+
+  for (final (size, name, platform) in [
+    (desktop, 'desktop', TargetPlatform.linux),
+    (phone, 'phone', TargetPlatform.android),
+  ]) {
+    testWidgets('the admin: invites, the policy and the users', (tester) async {
+      const users = '/api/admin/users', invites = '/api/admin/invites', policy = '/api/admin/policy';
+      Json person(int id, String name, [Json more = const {}]) => {
+        'id': id,
+        'email': '$name@example.com',
+        'isAdmin': false,
+        'disabled': false,
+        'createdAt': seconds,
+        'mfa': false,
+        'emailVerified': true,
+        'networks': false,
+        ...more,
+      };
+      sized(tester, size);
+      final client = FakeClient();
+      settle(client);
+      client.answers.addAll({
+        'GET /api/session': user(admin: true),
+        'GET $users': [
+          person(1, 'you', {'isAdmin': true, 'mfa': true}),
+          person(2, 'friend', {'mfa': true, 'networks': true}),
+          person(3, 'new', {'emailVerified': false}),
+          person(4, 'former', {'disabled': true}),
+        ],
+        'GET $invites': [
+          {'id': 5, 'createdAt': seconds, 'expiresAt': seconds + 604800},
+        ],
+        'GET $policy': {'requireMfa': false, 'trustedDeviceDays': 7},
+        'GET /api/admin/audit': {
+          'events': [
+            {'id': 1, 'at': seconds, 'kind': 'sign_in_failed', 'userEmail': null, 'ip': '203.0.113.9'},
+          ],
+          'next': null,
+        },
+        'POST $invites': {'id': 6, 'createdAt': seconds, 'expiresAt': seconds + 604800, 'token': 'a-token'},
+      });
+      await tester.pumpWidget(
+        HawkApp(
+          home: MachinesPage(client: client, account: 'you@example.com'),
+        ),
+      );
+      client.show(few);
+      await tester.pumpAndSettle();
+      if (size == phone) {
+        // Nothing overflows on the smallest ones.
+        tester.view.physicalSize = const Size(320, 640) * 2;
+        await tester.pumpAndSettle();
+        tester.view.physicalSize = size * 2;
+        await tester.pumpAndSettle();
+      }
+      await press(tester, 'ADMIN');
+      expect(find.text('2/4'), findsOneWidget);
+      expect(find.text('Sign-in failed'), findsOneWidget);
+      await press(tester, 'NEW INVITE LINK');
+      expect(find.text('https://relay.example.com/invite/a-token'), findsOneWidget);
+      await picture(tester, 'admin-$name');
+      await press(tester, 'DONE');
+      expect(find.textContaining('a-token'), findsNothing);
+      await press(tester, 'REVOKE');
+      await press(tester, 'CONFIRM');
+      expectSent(client, ('DELETE $invites/5', null));
+
+      await press(tester, 'Require two-factor for every account');
+      expectSent(client, ('PUT $policy', {'requireMfa': true}));
+      await press(tester, 'Never');
+      expectSent(client, ('PUT $policy', {'trustedDeviceDays': 0}));
+
+      // Nothing to do to oneself.
+      expect(find.text('DISABLE'), findsNWidgets(2));
+      await press(tester, 'RESET TWO-FACTOR');
+      await picture(tester, 'admin-users-$name');
+      await press(tester, 'RESET IT');
+      expectSent(client, ('POST $users/2/reset-mfa', null));
+      await press(tester, 'CLEAR NETWORKS');
+      await press(tester, 'ALLOW EVERYWHERE');
+      expectSent(client, ('DELETE $users/2/networks', null));
+      await press(tester, 'ENABLE');
+      expectSent(client, ('POST $users/4/disabled', {'disabled': false}));
+      client.answers['POST $users/2/disabled'] = const RelayError(message: 'not now', stepUp: false);
+      await press(tester, 'DISABLE');
+      await press(tester, 'CONFIRM');
+      expectSent(client, ('POST $users/2/disabled', {'disabled': true}));
+      expect(find.text('not now'), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
     }, variant: TargetPlatformVariant.only(platform));
   }

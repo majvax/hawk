@@ -34,6 +34,7 @@ void main() {
 
   test('the query carries only what\'s set', () {
     expect(activityPath(), '/api/audit');
+    expect(activityPath(everyone: true, limit: 50), '/api/admin/audit?limit=50');
     expect(activityPath(machine: 'a b', before: 40, limit: 50), '/api/audit?machine=a+b&before=40&limit=50');
     expect(
       activityPath(category: Category.machines, since: 10),

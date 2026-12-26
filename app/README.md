@@ -20,6 +20,7 @@ files.
 | `lib/activity.dart`, `lib/sharing.dart`, `lib/machine_settings.dart` | A machine's tabs, as in `dashboard/src/activity.ts` and `dashboard/src/pages/MachineAccess.tsx`: change them together |
 | `lib/live_tabs.dart`, `lib/metrics.dart`, `lib/machine_config.dart` | Those that need a connection, as in `dashboard/src/analytics/` and `dashboard/src/machineConfig.ts`: change them together |
 | `lib/add_machine.dart`, `lib/enrollment.dart` | Adding a PC, as in `dashboard/src/pages/Machines.tsx` and `dashboard/src/setupFile.ts`: change them together |
+| `lib/admin_page.dart` | The relay's accounts, for its admin, as in `dashboard/src/pages/Admin.tsx`: change them together |
 | `lib/settings_page.dart`, `lib/two_factor.dart`, `lib/banners.dart` | The account, as in `dashboard/src/pages/Settings.tsx`, `TwoFactor.tsx` and `SignIns.tsx`: change them together |
 | `lib/kept.dart` | What's kept between runs |
 | `test/` | Every screen, against a pretend relay |
@@ -96,6 +97,15 @@ When someone signs in to your account from somewhere new, the app asks if it was
 else.
 
 <img src="sign-in-alert.png" width="300" alt="The app asking about a sign-in from a new address and browser, with a button for each answer">
+
+## Admin
+
+![The admin's page: invites, the two-factor policy and the accounts](admin.png)
+
+The relay's admin also has *Admin*: links to invite people, who has an account, whether everyone needs two-factor, and
+what happened on the relay. It doesn't give access to anyone's machines.
+
+An invite link opens in a browser: making an account isn't in the app yet.
 
 ## Touch
 

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'account.dart';
 import 'activity.dart';
+import 'admin_page.dart';
 import 'add_machine.dart';
 import 'banners.dart';
 import 'controls.dart';
@@ -39,7 +40,8 @@ enum _Tab {
 
 enum _Page {
   machines('Machines'),
-  settings('Settings');
+  settings('Settings'),
+  admin('Admin');
 
   const _Page(this.label);
 
@@ -246,8 +248,10 @@ class _MachinesPageState extends State<MachinesPage> {
     final selected = _machine(_selected);
     // On a phone the machine takes the list's place, and Back brings it back.
     final setup = _account?.mfaSetupRequired ?? false;
+    final admin = _account?.isAdmin ?? false;
     final Widget body = switch (selected) {
       _ when setup => RequiredTwoFactor(client: widget.client, email: widget.account, onDone: _nowHasTwoFactor),
+      _ when _page == _Page.admin && admin => AdminPage(client: widget.client, me: _account!),
       _ when _page == _Page.settings => SettingsPage(
         client: widget.client,
         email: widget.account,
@@ -326,19 +330,30 @@ class _MachinesPageState extends State<MachinesPage> {
   Widget _topBar({required bool wide, required bool nav}) => Bar(
     height: Hawk.isTouch(context) ? 52 : 40,
     children: [
-      const BarCell(padding: 14, child: Row(spacing: 9, children: [Logo(size: 20), Wordmark(size: 12)])),
+      BarCell(
+        padding: 14,
+        child: Row(
+          spacing: 9,
+          children: [
+            const Logo(size: 20),
+            // A small phone has no room for it beside the pages.
+            if (MediaQuery.sizeOf(context).width >= 380) const Wordmark(size: 12),
+          ],
+        ),
+      ),
       if (nav)
         for (final page in _Page.values)
-          Semantics(
-            selected: page == _page,
-            button: true,
-            child: BarCell(
-              padding: 14,
-              color: page == _page ? Hawk.raise : null,
-              onTap: () => _go(page),
-              child: Label(page.label, style: Hawk.label.copyWith(color: page == _page ? Hawk.fg : Hawk.fg2)),
+          if (page != _Page.admin || (_account?.isAdmin ?? false))
+            Semantics(
+              selected: page == _page,
+              button: true,
+              child: BarCell(
+                padding: 14,
+                color: page == _page ? Hawk.raise : null,
+                onTap: () => _go(page),
+                child: Label(page.label, style: Hawk.label.copyWith(color: page == _page ? Hawk.fg : Hawk.fg2)),
+              ),
             ),
-          ),
       const Spacer(),
       if (wide)
         BarCell(

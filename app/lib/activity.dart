@@ -138,7 +138,14 @@ class Happening {
 }
 
 /// The query for the relay: only what's set.
-String activityPath({String? machine, Category category = Category.all, int? since, int? before, int? limit}) {
+String activityPath({
+  bool everyone = false,
+  String? machine,
+  Category category = Category.all,
+  int? since,
+  int? before,
+  int? limit,
+}) {
   final query = {
     'machine': ?machine,
     if (category != Category.all) 'kind': category.kinds.join(','),
@@ -146,18 +153,21 @@ String activityPath({String? machine, Category category = Category.all, int? sin
     'before': ?before?.toString(),
     'limit': ?limit?.toString(),
   };
-  return query.isEmpty ? '/api/audit' : '/api/audit?${Uri(queryParameters: query).query}';
+  final path = everyone ? '/api/admin/audit' : '/api/audit';
+  return query.isEmpty ? path : '$path?${Uri(queryParameters: query).query}';
 }
 
 const _ranges = [(1, 'Last 24 hours'), (7, 'Last 7 days'), (30, 'Last 30 days'), (0, 'Any time')];
 
-/// What happened on a machine, or to the account without one. The relay
+/// What happened on a machine, to the account without one, or for the admin to
+/// everyone. The relay
 /// decides what may be seen.
 class ActivityList extends StatefulWidget {
-  const ActivityList({super.key, required this.client, this.machine});
+  const ActivityList({super.key, required this.client, this.machine, this.everyone = false});
 
   final Client client;
   final String? machine;
+  final bool everyone;
 
   @override
   State<ActivityList> createState() => _ActivityListState();
@@ -196,6 +206,7 @@ class _ActivityListState extends State<ActivityList> {
     });
     try {
       final path = activityPath(
+        everyone: widget.everyone,
         machine: widget.machine,
         category: _category,
         since: _since,
