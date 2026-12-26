@@ -97,6 +97,7 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
             can_hibernate: machine.hibernate,
             can_press_sas: machine.role.can_control() && machine.sas,
             version: machine.version.clone(),
+            update: machine.update_available.clone(),
             has_metrics: machine.has_metrics(),
             can_see_metrics: machine.has_metrics() && (machine.role == Role::Owner || machine.analytics),
             can_see_config: machine.role.can_control() && machine.has_config(),

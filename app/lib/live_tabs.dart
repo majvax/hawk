@@ -20,12 +20,22 @@ enum LiveTab { analytics, processes, config }
 /// They come over a view of it, as in the dashboard, only without the picture.
 /// One view serves all three, for as long as this is on the page.
 class LiveTabs extends StatefulWidget {
-  const LiveTabs({super.key, required this.client, required this.machine, required this.events, required this.tab});
+  const LiveTabs({
+    super.key,
+    required this.client,
+    required this.machine,
+    required this.events,
+    required this.tab,
+    this.sampling = false,
+  });
 
   final Client client;
   final Machine machine;
   final Stream<AppEvent> events;
   final LiveTab tab;
+
+  /// Something else needs the machine's numbers too, whatever the tab.
+  final bool sampling;
 
   @override
   State<LiveTabs> createState() => _LiveTabsState();
@@ -72,6 +82,8 @@ class _LiveTabsState extends State<LiveTabs> {
     if (old.tab != widget.tab) {
       _note = null;
       _follow();
+    } else if (old.sampling != widget.sampling) {
+      _sample();
     }
   }
 
@@ -93,13 +105,17 @@ class _LiveTabsState extends State<LiveTabs> {
 
   /// Asks for what the shown tab needs.
   void _follow() {
-    final live = _watching && _allowed && widget.tab == LiveTab.analytics;
+    _sample();
+    if (_watching && widget.tab == LiveTab.config) _readConfig();
+  }
+
+  void _sample() {
+    final live = _watching && _allowed && (widget.sampling || widget.tab == LiveTab.analytics);
     if (live != _subscribed) {
       _subscribed = live;
       _client.askMetrics(op: live ? MetricsOp.subscribe : MetricsOp.unsubscribe);
       if (live) _askHistory(HistoryRange.last5m);
     }
-    if (_watching && widget.tab == LiveTab.config) _readConfig();
   }
 
   void _askHistory(HistoryRange range) {

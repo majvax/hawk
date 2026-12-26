@@ -267,6 +267,25 @@ async fn a_cut_link_comes_back_with_its_view() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn an_owner_installs_an_update_without_a_view() {
+    let relay = Relay::start();
+    let api = Arc::new(relay.api(Some(relay.pin)));
+    api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
+    let (mut machine, _) = enroll(&relay, &api, &me.identity).await;
+    let (client, mut told) = Client::start(Arc::clone(&api), me.identity, Settings::default());
+    machine.say(json!({ "type": "update_status", "available": "9.9.9" })).await;
+    news(&mut told, |news| match news {
+        News::Machines(all) => (all.first()?.update_available.as_deref() == Some("9.9.9")).then_some(()),
+        _ => None,
+    })
+    .await;
+    client.install_update(&machine.id);
+    machine.hear("install_update").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
 async fn a_client_signs_in_and_views_a_machine() {
     let relay = Relay::start();
 

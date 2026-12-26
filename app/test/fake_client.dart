@@ -222,6 +222,9 @@ class FakeClient implements Client {
   void askMetrics({required int op, String? range}) => calls.add('metrics $op${range == null ? '' : ' $range'}');
 
   @override
+  void installUpdate({required String machine}) => calls.add('update $machine');
+
+  @override
   void readConfig() => calls.add('config');
 
   @override
@@ -258,6 +261,7 @@ Machine machine(
   bool verified = true,
   String? enrollCode,
   bool singleView = false,
+  String? update,
 }) => Machine(
   id: name,
   name: name,
@@ -275,6 +279,7 @@ Machine machine(
   canHibernate: false,
   canPressSas: hasScreen && (role == 'owner' || role == 'control'),
   version: '1.0.0',
+  update: update,
   hasMetrics: hasScreen,
   canSeeMetrics: hasScreen,
   canSeeConfig: hasScreen,

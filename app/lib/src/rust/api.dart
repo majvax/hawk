@@ -77,6 +77,9 @@ abstract class Client implements RustOpaqueInterface {
   /// For people to compare two keys by.
   String fingerprint({required String key});
 
+  /// Has it install [`Machine::update`], then restart its service.
+  void installUpdate({required String machine});
+
   /// False for http://, which the app should warn about.
   bool isEncrypted();
 
@@ -441,6 +444,9 @@ class Machine {
   final bool canPressSas;
   final String? version;
 
+  /// The version it's ready to install; only the owner is told.
+  final String? update;
+
   /// Whether its health can be shared.
   final bool hasMetrics;
 
@@ -493,6 +499,7 @@ class Machine {
     required this.canHibernate,
     required this.canPressSas,
     this.version,
+    this.update,
     required this.hasMetrics,
     required this.canSeeMetrics,
     required this.canSeeConfig,
@@ -526,6 +533,7 @@ class Machine {
       canHibernate.hashCode ^
       canPressSas.hashCode ^
       version.hashCode ^
+      update.hashCode ^
       hasMetrics.hashCode ^
       canSeeMetrics.hashCode ^
       canSeeConfig.hashCode ^
@@ -561,6 +569,7 @@ class Machine {
           canHibernate == other.canHibernate &&
           canPressSas == other.canPressSas &&
           version == other.version &&
+          update == other.update &&
           hasMetrics == other.hasMetrics &&
           canSeeMetrics == other.canSeeMetrics &&
           canSeeConfig == other.canSeeConfig &&

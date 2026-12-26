@@ -13,6 +13,7 @@ import 'local_files.dart';
 import 'key_codes.dart';
 import 'kept.dart';
 import 'main.dart';
+import 'metrics.dart';
 import 'power.dart';
 import 'quality.dart';
 import 'relay.dart';
@@ -35,6 +36,7 @@ class ViewPage extends StatefulWidget {
     required this.machine,
     required this.events,
     this.pane = Pane.screen,
+    this.sampling = false,
   });
 
   final Client client;
@@ -43,6 +45,9 @@ class ViewPage extends StatefulWidget {
 
   /// What it starts on. A machine without a screen has only the others.
   final Pane pane;
+
+  /// The page below needs the machine's numbers meanwhile.
+  final bool sampling;
 
   @override
   State<ViewPage> createState() => _ViewPageState();
@@ -199,7 +204,8 @@ class _ViewPageState extends State<ViewPage> {
 
   void _onEvent(AppEvent event) {
     switch (event) {
-      case AppEvent_Watching(:final canControl, :final canShell, :final clipboard, :final files):
+      case AppEvent_Watching(:final canControl, :final canShell, :final clipboard, :final files, :final metrics):
+        if (widget.sampling && metrics) widget.client.askMetrics(op: MetricsOp.subscribe);
         setState(() {
           _canControl = canControl;
           _canShell = canShell;

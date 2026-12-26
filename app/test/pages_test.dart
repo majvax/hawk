@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hawk/alerts.dart';
 import 'package:hawk/chart.dart';
 import 'package:hawk/kept.dart';
 import 'package:hawk/machines_page.dart';
@@ -200,9 +201,10 @@ void main() {
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    // Terminal, then Connect.
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    // Alerts, Terminal, then Connect.
+    for (var i = 0; i < 3; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    }
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(find.textContaining('on this system yet'), findsOneWidget);
@@ -1541,6 +1543,99 @@ void main() {
       expect(find.textContaining('No answer from the machine'), findsOneWidget);
     }, variant: TargetPlatformVariant.only(platform));
   }
+
+  for (final (size, name, platform) in [
+    (desktop, 'desktop', TargetPlatform.linux),
+    (phone, 'phone', TargetPlatform.android),
+  ]) {
+    testWidgets('a warning: set, fired, and cleared', (tester) async {
+      const watching = AppEvent.watching(canControl: true, canShell: true, clipboard: true, files: true, metrics: true);
+      final client = await open(tester, size, few);
+      Future<void> seconds(int count, {double? cpu}) async {
+        for (var second = 0; second < count; second++) {
+          if (cpu != null) client.events.add(AppEvent.metrics(op: 18, data: '{"t":1000,"cpu":$cpu}'));
+          await tester.pump(const Duration(seconds: 1));
+        }
+      }
+
+      await press(tester, 'Living room PC');
+      await press(tester, 'PROCESSES');
+      client.events.add(watching);
+      await tester.pumpAndSettle();
+      expect(client.calls, isNot(contains('metrics 1')));
+
+      await press(tester, 'ALERTS');
+      await press(tester, 'CPU over');
+      await tester.enterText(find.widgetWithText(TextField, '60'), '5');
+      await press(tester, 'Offline for');
+      await picture(tester, 'alerts-$name');
+      await press(tester, 'SAVE');
+      // The numbers come for the rule now, whatever the tab.
+      expect(client.calls, contains('metrics 1'));
+      expect(kept.alerts('Living room PC').toJson()['cpu'], {'on': true, 'limit': 90, 'seconds': 5});
+
+      await seconds(4, cpu: 97);
+      expect(find.textContaining('CPU over 90%'), findsNothing);
+      await seconds(3, cpu: 97);
+      expect(find.text('CPU over 90% for 5 s (now 97%)'), findsOneWidget);
+      expect(find.text('ALERT: CPU'), size == desktop ? findsNWidgets(2) : findsOneWidget);
+      await picture(tester, 'alert-$name');
+      await tester.tap(find.byTooltip('Dismiss'));
+      await tester.pump();
+      expect(find.text('CPU over 90% for 5 s (now 97%)'), findsNothing);
+      await seconds(12, cpu: 20);
+      expect(find.text('CPU back under 90%'), findsOneWidget);
+      expect(find.text('ALERT: CPU'), findsNothing);
+      // It goes by itself.
+      await seconds(13);
+      expect(find.text('CPU back under 90%'), findsNothing);
+
+      // Over the screen too, which asks for the numbers itself.
+      client.calls.clear();
+      await tester.tap(find.text('CONNECT'));
+      await tester.pumpAndSettle();
+      client.events.add(watching);
+      await seconds(8, cpu: 97);
+      expect(client.calls, contains('metrics 1'));
+      expect(find.text('CPU over 90% for 5 s (now 97%)'), findsOneWidget);
+      // Nothing is claimed of a machine nobody hears from.
+      await seconds(20);
+      expect(find.textContaining('CPU'), findsNothing);
+    }, variant: TargetPlatformVariant.only(platform));
+  }
+
+  testWidgets('a PC that stays offline is worth a warning, unless it\'s the relay that\'s gone', (tester) async {
+    kept.setAlerts('Studio', const Rules({AlertKind.offline: (on: true, limit: 30, seconds: 60)}));
+    final client = await open(tester, desktop, few);
+    client.events.add(const AppEvent.reconnecting(reason: 'gone'));
+    await tester.pump(const Duration(minutes: 2));
+    expect(find.text('Offline for 30 s'), findsNothing);
+    client.show([machine('Studio', role: 'control', online: false)]);
+    await tester.pump(const Duration(seconds: 20));
+    expect(find.text('Offline for 30 s'), findsNothing);
+    await tester.pump(const Duration(seconds: 15));
+    expect(find.text('Offline for 30 s'), findsOneWidget);
+    await tester.tap(find.text('Offline for 30 s'));
+    await tester.pumpAndSettle();
+    expect(find.text('ALERT: OFFLINE'), findsNWidgets(2));
+    // Gone with the machines, once signed out.
+    client.events.add(const AppEvent.signedOut(reason: 'Signed out elsewhere.', over: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Signed out elsewhere.'), findsOneWidget);
+  });
+
+  testWidgets('an update waits for its owner', (tester) async {
+    final client = await open(tester, phone, [machine('Living room PC', update: '1.1.0'), machine('linux-box')]);
+    await press(tester, 'Living room PC');
+    await picture(tester, 'update-phone');
+    await press(tester, 'UPDATE TO 1.1.0');
+    expect(client.calls, contains('update Living room PC'));
+    await press(tester, 'INSTALLING…');
+    expect(client.calls.where((call) => call.startsWith('update')), hasLength(1));
+    client.show([machine('Living room PC')]);
+    await tester.pumpAndSettle();
+    expect(find.text('INSTALLING…'), findsNothing);
+  });
 
   testWidgets('a share for one viewing isn\'t used up by looking at the tab', (tester) async {
     final client = await open(tester, desktop, [machine('Studio', role: 'control', singleView: true)]);
