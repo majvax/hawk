@@ -3680,6 +3680,7 @@ impl SseDecode for crate::api::Machine {
         let mut var_accessEnds = <Option<i64>>::sse_decode(deserializer);
         let mut var_singleView = <bool>::sse_decode(deserializer);
         let mut var_watching = <Option<Vec<String>>>::sse_decode(deserializer);
+        let mut var_tags = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::api::Machine {
             id: var_id,
             name: var_name,
@@ -3713,6 +3714,7 @@ impl SseDecode for crate::api::Machine {
             access_ends: var_accessEnds,
             single_view: var_singleView,
             watching: var_watching,
+            tags: var_tags,
         };
     }
 }
@@ -4381,6 +4383,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Machine {
             self.access_ends.into_into_dart().into_dart(),
             self.single_view.into_into_dart().into_dart(),
             self.watching.into_into_dart().into_dart(),
+            self.tags.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5015,6 +5018,7 @@ impl SseEncode for crate::api::Machine {
         <Option<i64>>::sse_encode(self.access_ends, serializer);
         <bool>::sse_encode(self.single_view, serializer);
         <Option<Vec<String>>>::sse_encode(self.watching, serializer);
+        <Option<Vec<String>>>::sse_encode(self.tags, serializer);
     }
 }
 

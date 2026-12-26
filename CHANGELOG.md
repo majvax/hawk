@@ -12,6 +12,11 @@ Each release's section becomes its release notes (see
   the native app too, where it's the first page on a phone. Update the relay;
   the machines need no update. See
   [Analytics](/docs/analytics#all-your-machines-at-once).
+- **Tags on machines, and a search.** Name your machines' groups as you like
+  (*Office*, *Servers*, *Mum's*), then press a tag or type a few letters to see only
+  those, with their own totals and graphs. Your tags are yours: whoever shares
+  a machine with you, or has it from you, doesn't see them. In the native app
+  too. Update the relay. See [Using a machine](/docs/using#many-machines).
 - **Files go where you drop them.** Drop files on a PC's screen and they land
   on its desktop, in the open folder or in the program you let go over, instead
   of always in the drop folder. It needs control. Update the machine.

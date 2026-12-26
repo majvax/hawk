@@ -345,6 +345,7 @@ export const registerEnrollmentCode = (codeHash: string, ownerBinding: string) =
 export const endorseMachine = (id: string, signature: string) =>
   request<void>("POST", `${machinePath(id)}/endorsement`, { signature });
 export const renameMachine = (id: string, name: string) => request<void>("PATCH", machinePath(id), { name });
+export const tagMachine = (id: string, tags: string[]) => request<void>("PUT", `${machinePath(id)}/tags`, { tags });
 export const removeMachine = (id: string) => request<void>("DELETE", machinePath(id));
 export const listShares = (id: string) => request<Share[]>("GET", `${machinePath(id)}/shares`);
 export const shareMachine = (id: string, email: string, terms: ShareTerms, grant: SignedStatement) =>

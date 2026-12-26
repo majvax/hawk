@@ -857,6 +857,77 @@ select {
   flex: 1;
 }
 
+.rail-filter {
+  display: grid;
+  gap: 8px;
+  flex: none;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.chip {
+  max-width: 100%;
+  height: 22px;
+  padding: 0 7px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.chip:hover {
+  border-color: var(--fg-2);
+  color: var(--fg);
+}
+
+.chip[aria-pressed="true"] {
+  border-color: var(--fg);
+  background: var(--fg);
+  color: var(--void);
+}
+
+.rail-foot .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.chip-add {
+  border-style: dashed;
+}
+
+.chip-input {
+  width: 150px;
+  height: 22px;
+  font-size: 11.5px;
+}
+
+.chip-error {
+  color: var(--err);
+  font-size: 12px;
+}
+
+.pane-title .chips {
+  margin-top: 4px;
+}
+
 .rail-list {
   flex: 1;
   overflow-y: auto;

@@ -1,4 +1,4 @@
-import { type DragEvent, type JSX, type ReactNode, Suspense, lazy, useEffect, useRef, useState } from "react";
+import { type DragEvent, type JSX, type ReactNode, Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   type EnrollmentCode,
@@ -44,6 +44,8 @@ import { FilesPanel } from "./FilesPanel.js";
 import { FleetPage } from "./Fleet.js";
 import { ALL_DISPLAYS, type Displays, displayLabel, placeDisplays } from "../stream/displays.js";
 import { QUALITY_PRESETS, describeQuality } from "../stream/quality.js";
+import { NO_FILTER, filterMachines, isFiltering } from "../machineFilter.js";
+import { FilterBar, TagEditor } from "./Tags.js";
 import { KeyStorage, MachineSettings, SharingPanel } from "./MachineAccess.js";
 
 // xterm.js is most of a terminal's weight, and most visits never open one:
@@ -132,6 +134,8 @@ export function MachinesPage({
   };
 
   const online = machines.filter((machine) => machine.online).length;
+  const [filter, setFilter] = useState(NO_FILTER);
+  const found = useMemo(() => filterMachines(machines, filter), [machines, filter]);
 
   // Ending a process from the Processes tab: control, dev or the owner, on a
   // machine new enough, once the view is secured; the relay wants a step-up.
@@ -163,6 +167,7 @@ export function MachinesPage({
             Add
           </button>
         </div>
+        <FilterBar machines={machines} filter={filter} onChange={setFilter} />
         <div className="rail-list">
           <button
             type="button"
@@ -179,7 +184,7 @@ export function MachinesPage({
               </span>
             </span>
           </button>
-          {machines.map((machine) => (
+          {found.map((machine) => (
             <RailItem
               key={machine.id}
               machine={machine}
@@ -190,7 +195,18 @@ export function MachinesPage({
             />
           ))}
         </div>
-        <div className="rail-foot">Machines shared with you appear here too.</div>
+        <div className="rail-foot">
+          {isFiltering(filter) ? (
+            <>
+              {found.length} of {machines.length} machines{" "}
+              <button type="button" className="link" onClick={() => setFilter(NO_FILTER)}>
+                Show all
+              </button>
+            </>
+          ) : (
+            "Machines shared with you appear here too."
+          )}
+        </div>
       </aside>
 
       <section className="pane" aria-label={selected?.name ?? "Overview"}>
@@ -203,7 +219,8 @@ export function MachinesPage({
 
         {selected === null ? (
           <FleetPage
-            machines={machines}
+            machines={found}
+            filtered={isFiltering(filter)}
             fleet={dashboard.fleet}
             able={dashboard.fleetAble}
             viewingId={viewingId}
@@ -231,6 +248,7 @@ export function MachinesPage({
                   {selected.hostname}
                   {selected.role !== "owner" && ` · shared by ${selected.ownerEmail}`}
                 </span>
+                <TagEditor key={selected.id} machine={selected} machines={machines} />
               </div>
               <div className="pane-actions">
                 <AlertBadge kinds={alerts.active[selected.id]} />

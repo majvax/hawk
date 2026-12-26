@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Serialize;
 use tower_http::cors::{AllowOrigin, CorsLayer};
@@ -628,6 +628,7 @@ async fn main() -> Result<(), String> {
         .route("/api/admin/invites/{id}", delete(api::delete_invite))
         .route("/api/machines/enroll", post(machines::create_enrollment_code))
         .route("/api/machines/{id}", delete(machines::remove).patch(machines::rename))
+        .route("/api/machines/{id}/tags", put(machines::tag))
         .route("/api/machines/{id}/endorsement", post(machines::endorse))
         .route("/api/machines/{id}/shares", get(machines::list_shares).put(machines::share))
         .route("/api/machines/{id}/shares/{user_id}", delete(machines::unshare))

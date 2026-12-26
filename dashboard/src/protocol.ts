@@ -117,6 +117,9 @@ export interface Machine {
   // What the machine has, online or not; absent or null for everything, as
   // every Windows machine does. A Linux one lists only "shell".
   features?: string[] | null;
+  // What this account tagged it with; nobody else sees them. Absent from a
+  // relay that doesn't know tags.
+  tags?: string[];
 }
 
 export type Feature = "screen" | "shell" | "files" | "metrics" | "config";

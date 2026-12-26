@@ -197,6 +197,7 @@ function DiskRow({ volume, onSelect }: { volume: Volume; onSelect: (id: string) 
 
 export function FleetPage({
   machines,
+  filtered,
   fleet,
   able,
   viewingId,
@@ -208,7 +209,8 @@ export function FleetPage({
   onConnect,
   onAdd,
 }: {
-  machines: Machine[];
+  machines: Machine[]; // those found, when looking for some
+  filtered: boolean;
   fleet: FleetState;
   able: boolean; // whether the relay can pass on every machine's numbers
   viewingId: string | null;
@@ -280,7 +282,9 @@ export function FleetPage({
         </button>
       </div>
 
-      {machines.length === 0 ? (
+      {machines.length === 0 && filtered ? (
+        <p className="pane-body prose">No machine matches.</p>
+      ) : machines.length === 0 ? (
         <div className="pane-body">
           <div className="block">
             <h2>No machines yet</h2>

@@ -317,6 +317,7 @@ impl Inner {
                 .features
                 .as_ref()
                 .map(|features| features.split_whitespace().map(str::to_owned).collect()),
+            tags: row.tags.clone(),
         }
     }
 
@@ -1280,6 +1281,22 @@ impl Registry {
         inner.publish(machine_id);
     }
 
+    /// What one user tagged a machine with, which only they are told.
+    pub fn set_tags(&self, user_id: i64, machine_id: &str, tags: &[String]) {
+        let mut inner = self.lock();
+        for dashboard in inner.dashboards.values_mut().filter(|dashboard| dashboard.handle.user_id == user_id) {
+            if let Some(row) = dashboard.access.get_mut(machine_id) {
+                row.tags = tags.to_vec();
+            }
+        }
+        let theirs = inner.dashboards.values().filter(|dashboard| dashboard.handle.user_id == user_id);
+        for dashboard in theirs {
+            if let Some(row) = dashboard.access.get(machine_id) {
+                dashboard.handle.send(DashboardEvent::MachineUpdated { machine: inner.view(row) });
+            }
+        }
+    }
+
     // ---- operations -------------------------------------------------------
 
     /// What's connected, for the metrics: counts only.
@@ -1388,6 +1405,7 @@ mod tests {
             grant: (role != Role::Owner)
                 .then(|| Signed { statement: "hawk-grant-v1".to_owned(), signature: vec![1, 2, 3] }),
             features: None,
+            tags: Vec::new(),
         }
     }
 
@@ -2459,6 +2477,24 @@ mod tests {
         registry.stop_view(watcher, MACHINE);
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerLeft { .. })));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::StopCapture)));
+    }
+
+    #[test]
+    fn tags_are_only_told_to_whose_they_are() {
+        let registry = Registry::default();
+        let (mine, mut my_events) = handle(1);
+        registry.add_dashboard(mine, vec![row(Role::Owner)]);
+        let (theirs, mut their_events) = handle(2);
+        registry.add_dashboard(theirs, vec![row(Role::View)]);
+        last_view(&mut my_events);
+        last_view(&mut their_events);
+        registry.set_tags(1, MACHINE, &["Work".to_owned()]);
+        assert_eq!(last_view(&mut my_events).unwrap().tags, ["Work"]);
+        assert!(last_view(&mut their_events).is_none());
+        // Nor with what comes later.
+        registry.rename(MACHINE, "Another name");
+        assert_eq!(last_view(&mut my_events).unwrap().tags, ["Work"]);
+        assert!(last_view(&mut their_events).unwrap().tags.is_empty());
     }
 
     /// A page with every machine's numbers is no reason to capture anyone's

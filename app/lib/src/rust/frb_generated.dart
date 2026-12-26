@@ -2751,8 +2751,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Machine dco_decode_machine(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 32)
-      throw Exception('unexpected arr length: expect 32 but see ${arr.length}');
+    if (arr.length != 33)
+      throw Exception('unexpected arr length: expect 33 but see ${arr.length}');
     return Machine(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -2786,6 +2786,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       accessEnds: dco_decode_opt_box_autoadd_i_64(arr[29]),
       singleView: dco_decode_bool(arr[30]),
       watching: dco_decode_opt_list_String(arr[31]),
+      tags: dco_decode_opt_list_String(arr[32]),
     );
   }
 
@@ -3464,6 +3465,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_accessEnds = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_singleView = sse_decode_bool(deserializer);
     var var_watching = sse_decode_opt_list_String(deserializer);
+    var var_tags = sse_decode_opt_list_String(deserializer);
     return Machine(
       id: var_id,
       name: var_name,
@@ -3497,6 +3499,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       accessEnds: var_accessEnds,
       singleView: var_singleView,
       watching: var_watching,
+      tags: var_tags,
     );
   }
 
@@ -4209,6 +4212,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_i_64(self.accessEnds, serializer);
     sse_encode_bool(self.singleView, serializer);
     sse_encode_opt_list_String(self.watching, serializer);
+    sse_encode_opt_list_String(self.tags, serializer);
   }
 
   @protected

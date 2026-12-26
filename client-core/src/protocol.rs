@@ -119,6 +119,9 @@ pub struct Machine {
     /// What it has at all. None says everything, as every Windows machine.
     #[serde(default)]
     pub features: Option<Vec<String>>,
+    /// What this account calls it. None from a relay that doesn't keep any.
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
 }
 
 impl Machine {

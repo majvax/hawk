@@ -116,6 +116,7 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
             last_seen: machine.last_seen_at,
             access_ends: machine.access_expires_at,
             single_view: machine.single_view,
+            tags: machine.tags.clone(),
             watching: machine.viewers.clone(),
         })
         .collect();

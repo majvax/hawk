@@ -887,6 +887,7 @@ pub(crate) mod tests {
             enroll_binding: None,
             grant: None,
             features: None,
+            tags: Vec::new(),
         }
     }
 
