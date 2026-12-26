@@ -1,5 +1,6 @@
 #include "files.hpp"
 
+#include "drop.hpp"
 #include "win_util.hpp"
 
 #include <windows.h>
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -47,6 +49,9 @@ constexpr std::size_t kWindowChunks = 8;
 // Transfers one viewer may have going each way, and the machine overall.
 constexpr std::size_t kMaxPerViewer = 2;
 constexpr std::size_t kMaxTransfers = 6;
+// Places one viewer may have files on their way to, and files that go to one.
+constexpr std::size_t kMaxPlaces = 4;
+constexpr std::size_t kMaxPlaced = 200;
 // A download whose viewer stopped acknowledging is given up on; an upload
 // whose viewer stopped sending is closed (its partial file stays).
 constexpr auto kDownloadTimeout = std::chrono::seconds(20);
@@ -208,6 +213,11 @@ struct RequestHeader {
     std::string   sha256;  // base64
     std::uint64_t offset = 0;
     std::uint64_t received = 0;
+    // aim and drop only.
+    double                   x = 0;
+    double                   y = 0;
+    std::string              display;
+    std::vector<std::string> names;
 };
 
 struct ReplyHeader {
@@ -229,6 +239,8 @@ struct ListedFile {
 struct Listing {
     std::string             dir;
     std::vector<ListedFile> files;
+    // Whether this viewer may have files dropped on the screen.
+    bool places = false;
 };
 
 }  // namespace
@@ -239,7 +251,8 @@ template <>
 struct glz::meta<hawk::service::RequestHeader> {
     using T                     = hawk::service::RequestHeader;
     static constexpr auto value = object("id", &T::id, "name", &T::name, "size", &T::size, "sha256", &T::sha256,
-                                         "offset", &T::offset, "received", &T::received);
+                                         "offset", &T::offset, "received", &T::received, "x", &T::x, "y", &T::y, "display",
+                                         &T::display, "names", &T::names);
 };
 
 template <>
@@ -258,7 +271,7 @@ struct glz::meta<hawk::service::ListedFile> {
 template <>
 struct glz::meta<hawk::service::Listing> {
     using T                     = hawk::service::Listing;
-    static constexpr auto value = object("dir", &T::dir, "files", &T::files);
+    static constexpr auto value = object("dir", &T::dir, "files", &T::files, "places", &T::places);
 };
 
 namespace hawk::service {
@@ -294,6 +307,12 @@ struct Download {
     Clock::time_point last_ack = Clock::now();
 };
 
+// Files on their way to a place on the screen.
+struct Placing {
+    PlacedDrop  drop;
+    std::size_t count = 0;  // 0 until they've been given to it
+};
+
 struct Request {
     std::uint64_t viewer = 0;
     ChannelMessage   message;
@@ -313,10 +332,12 @@ struct FileTransfers::Impl {
     std::condition_variable                  wake;
     std::deque<std::variant<Request, Drop>>  queue;
     bool                                     stopping = false;
+    std::atomic<bool>                        primary_only = false;
 
     // Worker thread only.
     std::map<TransferKey, Upload>   uploads;
     std::map<TransferKey, Download> downloads;
+    std::map<TransferKey, Placing>  places;
 
     std::jthread worker;
 
@@ -353,7 +374,9 @@ struct FileTransfers::Impl {
                 std::unique_lock lock(mutex);
                 // Only an open download needs waking for: its window drains
                 // as acks arrive, and those come through the queue.
-                wake.wait_for(lock, std::chrono::milliseconds(500), [this] { return stopping || !queue.empty(); });
+                const bool dropping = std::ranges::any_of(places, [](const auto& each) { return each.second.count != 0; });
+                wake.wait_for(lock, std::chrono::milliseconds(dropping ? 50 : 500),
+                              [this] { return stopping || !queue.empty(); });
                 if (stopping) {
                     break;
                 }
@@ -367,10 +390,12 @@ struct FileTransfers::Impl {
                 }
             }
             pump();
+            settle();
             expire();
         }
         uploads.clear();
         downloads.clear();
+        places.clear();
     }
 
     // --- replies --------------------------------------------------------------
@@ -472,6 +497,12 @@ struct FileTransfers::Impl {
             case file_op::cancel:
                 cancel(viewer, header.id);
                 break;
+            case file_op::aim:
+                aim(viewer, header);
+                break;
+            case file_op::drop:
+                drop(viewer, header);
+                break;
             default:
                 break;
         }
@@ -489,7 +520,7 @@ struct FileTransfers::Impl {
             return;
         }
 
-        Listing          listing{.dir = to_utf8(dir), .files = {}};
+        Listing          listing{.dir = to_utf8(dir), .files = {}, .places = hub.has_control(viewer)};
         WIN32_FIND_DATAW found{};
         HANDLE search = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &found, FindExSearchNameMatch,
                                          nullptr, FIND_FIRST_EX_LARGE_FETCH);
@@ -777,7 +808,99 @@ struct FileTransfers::Impl {
         downloads.erase(key);
     }
 
+    void aim(std::uint64_t viewer, const RequestHeader& header) {
+        const TransferKey key{viewer, header.id};
+        places.erase(key);
+        if (!hub.has_control(viewer)) {
+            fail(viewer, header.id, "dropping files on the screen needs control of this machine");
+            return;
+        }
+        if (count_for(places, viewer) >= kMaxPlaces) {
+            fail(viewer, header.id, "too many files are being dropped at once");
+            return;
+        }
+        const auto token = user_token();
+        if (!token) {
+            fail(viewer, header.id, "nobody is logged on to the machine");
+            return;
+        }
+        auto aimed = PlacedDrop::aim(token.get(), header.x, header.y, header.display, primary_only);
+        if (!aimed.has_value()) {
+            fail(viewer, header.id, std::move(aimed.error()));
+            return;
+        }
+        places.emplace(key, Placing{.drop = std::move(*aimed)});
+    }
+
+    void drop(std::uint64_t viewer, const RequestHeader& header) {
+        const auto found = places.find(TransferKey{viewer, header.id});
+        if (found != places.end() && (header.names.empty() || !hub.has_control(viewer))) {
+            places.erase(found);
+            return;
+        }
+        if (found == places.end()) {
+            fail(viewer, header.id, "the machine no longer knows where they were let go");
+            return;
+        }
+        if (found->second.count != 0) {
+            return;
+        }
+        if (header.names.size() > kMaxPlaced) {
+            places.erase(found);
+            fail(viewer, header.id, "too many files to drop at once");
+            return;
+        }
+        auto context = user_and_dir(viewer, header.id);
+        if (!context.has_value()) {
+            places.erase(found);
+            return;
+        }
+        // As with fetch: names as the listing gives them, and nothing else.
+        std::vector<std::wstring> paths;
+        for (const auto& each : header.names) {
+            const auto name = sanitize_name(each);
+            if (!name.has_value() || to_utf8(*name) != each) {
+                places.erase(found);
+                fail(viewer, header.id, "no such file");
+                return;
+            }
+            paths.push_back(context->second + L"\\" + *name);
+        }
+        found->second.drop.drop(paths);
+        found->second.count = paths.size();
+    }
+
+    // Tells viewers how their drops went.
+    void settle() {
+        for (auto it = places.begin(); it != places.end();) {
+            const auto& [viewer, id] = it->first;
+            const auto result = it->second.count == 0 ? std::nullopt : it->second.drop.result();
+            if (!result.has_value()) {
+                ++it;
+                continue;
+            }
+            switch (*result) {
+                case ipc::DropResult::dropped:
+                    spdlog::info("files: viewer {} ({}) dropped {} on the screen", viewer, hub.fingerprint_of(viewer),
+                                 it->second.count);
+                    reply(viewer, file_op::dropped, ReplyHeader{.id = id});
+                    break;
+                case ipc::DropResult::refused:
+                    fail(viewer, id, "what's there takes no files");
+                    break;
+                case ipc::DropResult::changed:
+                    fail(viewer, id, "something else is there now");
+                    break;
+                case ipc::DropResult::failed:
+                    fail(viewer, id, "Windows wouldn't take them there");
+                    break;
+            }
+            it = places.erase(it);
+        }
+    }
+
     void forget_viewer(std::uint64_t viewer) {
+        std::erase_if(places, [viewer](const auto& entry) { return entry.first.first == viewer; });
         std::erase_if(uploads, [viewer](const auto& entry) { return entry.first.first == viewer; });
         std::erase_if(downloads, [viewer](const auto& entry) { return entry.first.first == viewer; });
     }
@@ -830,6 +953,10 @@ FileTransfers::~FileTransfers() = default;
 
 void FileTransfers::handle(std::uint64_t viewer, ChannelMessage message) {
     impl_->push(Request{.viewer = viewer, .message = std::move(message)});
+}
+
+void FileTransfers::set_primary_only(bool primary_only) {
+    impl_->primary_only = primary_only;
 }
 
 void FileTransfers::drop_viewer(std::uint64_t viewer) {

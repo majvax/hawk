@@ -253,6 +253,9 @@ public:
     // new ones.
     void set_clipboard(const ClipboardConfig& clipboard);
 
+    // Whether this viewer may use the mouse and keyboard.
+    [[nodiscard]] bool has_control(std::uint64_t viewer);
+
     // "AB12 CD34 ..." for the viewer's identity key, for the log; empty
     // for a viewer that isn't here.
     [[nodiscard]] std::string fingerprint_of(std::uint64_t viewer);
