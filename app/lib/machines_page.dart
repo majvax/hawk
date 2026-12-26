@@ -15,7 +15,9 @@ import 'format.dart';
 import 'live_tabs.dart';
 import 'kept.dart';
 import 'machine_settings.dart';
+import 'machine_table.dart';
 import 'main.dart';
+import 'metrics.dart';
 import 'relay.dart';
 import 'settings_page.dart';
 import 'sharing.dart';
@@ -512,6 +514,7 @@ class _MachinesPageState extends State<MachinesPage> {
 
   Widget _overview() {
     final mine = _machines.where((machine) => machine.role == 'owner').length;
+    final watchers = _machines.fold(0, (sum, machine) => sum + (machine.watching?.length ?? 0));
     return ListView(
       padding: EdgeInsets.zero,
       children: [
@@ -532,7 +535,17 @@ class _MachinesPageState extends State<MachinesPage> {
           (label: 'Offline', value: '${_machines.length - _online}', dot: null),
           (label: 'Yours', value: '$mine', dot: null),
           (label: 'Shared with you', value: '${_machines.length - mine}', dot: null),
+          (label: 'Watching yours', value: '$watchers', dot: null),
         ]),
+        if (_machines.isNotEmpty)
+          MachineTable(
+            machines: _machines,
+            tone: _tone,
+            tag: _warning,
+            access: _access,
+            onOpen: _open,
+            onConnect: (machine) => _watch(machine, pane: machine.canView ? Pane.screen : Pane.terminal),
+          ),
         if (_machines.isEmpty && _connected.value) Padding(padding: const EdgeInsets.all(14), child: _noMachines()),
       ],
     );
@@ -626,11 +639,14 @@ class _MachinesPageState extends State<MachinesPage> {
         MetricStrip([
           (label: 'Status', value: _status(machine), dot: _tone(machine)),
           if (!machine.online)
-            (label: 'Last seen', value: machine.lastSeen == null ? 'never' : formatTime(machine.lastSeen!), dot: null),
+            (label: 'Last seen', value: machine.lastSeen == null ? 'never' : formatTime(machine.lastSeen!), dot: null)
+          else if (uptime(machine) case final uptime?)
+            (label: 'Uptime', value: formatUptime(uptime.inSeconds), dot: null),
           (label: 'Access', value: roleName(machine.role), dot: null),
           if (machine.role != 'owner') (label: 'Owner', value: machine.owner, dot: null),
           if (ends != null) (label: 'Share ends', value: formatTime(ends), dot: null),
           if (machine.singleView) (label: 'Share', value: 'One viewing', dot: null),
+          if (machine.role == 'owner') (label: 'Machine key', value: keyStorageName(machine), dot: null),
           if (machine.version != null) (label: 'Version', value: machine.version!, dot: null),
           if (watching != null)
             (label: 'Watching', value: watching.isEmpty ? 'nobody' : watching.join(', '), dot: null),
@@ -706,11 +722,24 @@ class _MachinesPageState extends State<MachinesPage> {
     _ => 'Offline',
   };
 
-  Widget? _tag(Machine machine) => switch (machine) {
+  String _access(Machine machine) => [
+    roleName(machine.role),
+    if (machine.accessEnds case final ends?) 'until ${formatShortTime(ends)}',
+    if (machine.singleView) 'one viewing',
+    if (machine.role != 'owner') machine.owner,
+  ].join(' · ');
+
+  Widget? _tag(Machine machine) =>
+      _warning(machine) ??
+      switch (machine.watching) {
+        [_, ...] && final watching => Tag('${watching.length} watching'),
+        _ => null,
+      };
+
+  Widget? _warning(Machine machine) => switch (machine) {
     _ when _alerts.active(machine.id).isNotEmpty => AlertTag(_alerts.active(machine.id)),
     Machine(role: 'owner', keyStorage: null) => const Tag('Re-enroll', tone: Hawk.err),
     Machine(publicKey: _?, verified: false) => const Tag('Unverified', tone: Hawk.warn),
-    Machine(watching: [_, ...] && final watching) => Tag('${watching.length} watching'),
     _ => null,
   };
 }

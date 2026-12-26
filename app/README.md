@@ -19,6 +19,7 @@ files.
 | `lib/files_pane.dart`, `lib/local_files.dart` | The drop folder and its transfers, as in `dashboard/src/pages/FilesPanel.tsx`; the system's file dialogs |
 | `lib/activity.dart`, `lib/sharing.dart`, `lib/machine_settings.dart` | A machine's tabs, as in `dashboard/src/activity.ts` and `dashboard/src/pages/MachineAccess.tsx`: change them together |
 | `lib/live_tabs.dart`, `lib/metrics.dart`, `lib/machine_config.dart` | Those that need a connection, as in `dashboard/src/analytics/` and `dashboard/src/machineConfig.ts`: change them together |
+| `lib/full_screen.dart`, `linux/runner/window_channel.cc`, `windows/runner/flutter_window.cpp` | Filling the screen |
 | `lib/alerts.dart`, `lib/alert_watch.dart` | What's worth a warning, as in `dashboard/src/analytics/alerts.ts` and `useAlerts.ts`: change them together |
 | `lib/add_machine.dart`, `lib/enrollment.dart` | Adding a PC, as in `dashboard/src/pages/Machines.tsx` and `dashboard/src/setupFile.ts`: change them together |
 | `lib/admin_page.dart` | The relay's accounts, for its admin, as in `dashboard/src/pages/Admin.tsx`: change them together |
@@ -50,6 +51,12 @@ week, so it doesn't have to stay open meanwhile. If the key doesn't match, it sa
 
 With two-factor on, making the code and vouching for the PC each need a fresh code from your authenticator, unless you
 gave one in the last five minutes.
+
+## The overview
+
+![Every machine in a table: its host, how long it has been up, your access, who is watching, and a button to connect](overview.png)
+
+A wide window has every machine at a glance. A click on a row opens its page. On a phone, the list is the overview.
 
 ## A machine's page
 
@@ -174,6 +181,16 @@ Android, WASAPI on Windows and ALSA on Linux, which PipeWire and PulseAudio
 answer for (`rust/src/sound/`). It keeps 80 ms ready for when the network is
 late, like the dashboard's default mode, so it can be a little behind the
 picture.
+
+If the PC has several outputs, such as speakers and a headset, *Sound output* in the ⋮ menu picks the one you hear.
+It's the same for everyone watching, and picking one needs control.
+
+<img src="outputs.png" width="300" alt="The outputs of a PC: its default, its speakers and a headset">
+
+## Full screen
+
+The button in the bar, or *Full screen* in the ⋮ menu on a phone, fills the screen with the app. The bar stays, with
+the way out of it. Leaving the PC ends it too.
 
 ## Clipboard
 
@@ -307,5 +324,5 @@ the last line there. That's still to measure.
 
 ## Not there yet
 
-Still only in the web dashboard: pictures on the clipboard, choosing which of the PC's sound outputs to hear, full
-screen, the table of machines in the overview, alerts as notifications, making an account from an invite, and passkeys.
+Still only in the web dashboard: pictures on the clipboard, alerts as notifications, making an account from an invite,
+and passkeys. In full screen, the system's own shortcuts, such as Alt+Tab, stay with this computer.

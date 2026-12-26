@@ -188,6 +188,12 @@ impl Viewer {
         self.seal_message(5, counter, b"hawk-metrics-v1", op, header, data)
     }
 
+    /// The devices it can play on, in the header.
+    #[allow(dead_code)] // Only by the pretend PC.
+    pub fn seal_outputs(&self, counter: u64, outputs: &Value) -> String {
+        self.seal_message(6, counter, b"hawk-audio-v1", 0, outputs, &[])
+    }
+
     /// The whole config, in the header.
     #[allow(dead_code)] // Only by the pretend PC.
     pub fn seal_config(&self, counter: u64, config: &Value) -> String {

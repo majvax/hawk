@@ -9,11 +9,13 @@ import 'package:material_ui/material_ui.dart';
 
 import 'displays.dart';
 import 'files_pane.dart';
+import 'full_screen.dart';
 import 'local_files.dart';
 import 'key_codes.dart';
 import 'kept.dart';
 import 'main.dart';
 import 'metrics.dart';
+import 'outputs.dart';
 import 'power.dart';
 import 'quality.dart';
 import 'relay.dart';
@@ -131,6 +133,9 @@ class _ViewPageState extends State<ViewPage> {
   /// The stream's preset, once the machine has said.
   String? _quality;
 
+  /// What it can play on, once asked.
+  final _outputs = ValueNotifier<AppEvent_Outputs?>(null);
+
   /// Buttons the machine was told are down, by the mouse or a drag.
   int _buttons = 0;
   final _keys = <PhysicalKeyboardKey, String>{};
@@ -161,6 +166,8 @@ class _ViewPageState extends State<ViewPage> {
     _shells.dispose();
     _downloads.dispose();
     widget.client.stop();
+    unawaited(setFullScreen(on: false));
+    _outputs.dispose();
     _screenFocus.dispose();
     _typingFocus.dispose();
     _typing.dispose();
@@ -191,6 +198,14 @@ class _ViewPageState extends State<ViewPage> {
     kept.muted = !kept.muted;
     _setSound();
   });
+
+  Future<void> _toggleFullScreen() async {
+    try {
+      await setFullScreen(on: !fullScreen.value);
+    } on MissingPluginException {
+      _say('The app can\'t fill the screen on this system yet.');
+    }
+  }
 
   void _connectShells() => _shells.connected = _watching && _canShell && _elevated;
 
@@ -236,6 +251,8 @@ class _ViewPageState extends State<ViewPage> {
         });
       case AppEvent_Quality(:final preset):
         setState(() => _quality = preset);
+      case AppEvent_Outputs():
+        _outputs.value = event;
       case AppEvent_Sas(:final failure):
         _sasAsked?.cancel();
         _say(
@@ -278,6 +295,7 @@ class _ViewPageState extends State<ViewPage> {
     _watching = _elevated = _clipboard = false;
     _displays = const [];
     _quality = null;
+    _outputs.value = null;
     _connectShells();
   });
 
@@ -516,6 +534,22 @@ class _ViewPageState extends State<ViewPage> {
       builder: (_) => QualityDialog(current: _quality ?? ''),
     );
     if (quality != null && quality.name != _quality) widget.client.selectQuality(preset: quality.name);
+  }
+
+  Future<void> _chooseOutput() async {
+    widget.client.askOutputs();
+    final id = await showDialog<String>(
+      context: context,
+      builder: (_) => OutputsDialog(
+        answer: _outputs,
+        hint: !_canControl
+            ? 'Choosing another needs control.'
+            : _elevated
+            ? null
+            : 'Take control first to choose another.',
+      ),
+    );
+    if (id != null && mounted && id != _outputs.value?.selected) widget.client.selectOutput(id: id);
   }
 
   Future<void> _choosePower() async {
@@ -841,6 +875,13 @@ class _ViewPageState extends State<ViewPage> {
           button('', 'Terminal', () => _show(Pane.terminal), icon: Icons.terminal),
         if (widget.machine.canSendFiles && _pane != Pane.files && (wide || !onScreen))
           button('', 'Files', () => _show(Pane.files), icon: Icons.folder_outlined),
+        if (wide)
+          ValueListenableBuilder(
+            valueListenable: fullScreen,
+            builder: (_, full, _) => full
+                ? button('', 'Exit full screen', _toggleFullScreen, icon: Icons.fullscreen_exit)
+                : button('', 'Full screen', _toggleFullScreen, icon: Icons.fullscreen),
+          ),
         if (onScreen) ?_more(wide: wide, driving: driving),
       ],
     );
@@ -863,6 +904,11 @@ class _ViewPageState extends State<ViewPage> {
         kept.muted
             ? item(Icons.volume_up_outlined, 'Turn the sound on', _toggleSound)
             : item(Icons.volume_off_outlined, 'Turn the sound off', _toggleSound),
+      if (_watching && widget.machine.listsOutputs) item(Icons.speaker_outlined, 'Sound output', _chooseOutput),
+      if (!wide)
+        fullScreen.value
+            ? item(Icons.fullscreen_exit, 'Exit full screen', _toggleFullScreen)
+            : item(Icons.fullscreen, 'Full screen', _toggleFullScreen),
       if (driving && (widget.machine.canPower || widget.machine.canPressSas))
         item(Icons.power_settings_new, 'Power', _choosePower),
     ];

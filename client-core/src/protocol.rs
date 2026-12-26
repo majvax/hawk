@@ -81,6 +81,8 @@ pub struct Machine {
     /// [`crate::enrollment::Code::was_used_by`].
     pub enroll_code_hash: Option<String>,
     pub enroll_binding: Option<String>,
+    /// Since when it's online, as RFC 3339.
+    pub connected_at: Option<String>,
     /// Whether the owner has signed a grant for this user.
     #[serde(default)]
     pub granted: bool,

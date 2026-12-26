@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `chord`, `files`, `input`, `issued_after`, `lock`, `sign`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -30,6 +30,9 @@ abstract class Client implements RustOpaqueInterface {
 
   /// Asks how the machine is doing. Answered with [`AppEvent::Metrics`].
   void askMetrics({required int op, String? range});
+
+  /// Asks what it can play on. Answered with [`AppEvent::Outputs`].
+  void askOutputs();
 
   /// What the relay takes as the password where it wants one.
   Future<String> authKey({required String email, required String password});
@@ -163,6 +166,10 @@ abstract class Client implements RustOpaqueInterface {
   /// [`AppEvent::Displays`].
   void selectDisplay({required String id});
 
+  /// Hears another of them, for everyone watching; empty for its default.
+  /// Takes control. Answered the same.
+  void selectOutput({required String id});
+
   /// Encodes the stream at that preset, for everyone watching. Answered with
   /// [`AppEvent::Quality`].
   void selectQuality({required String preset});
@@ -264,6 +271,15 @@ sealed class AppEvent with _$AppEvent {
 
   /// Ctrl+Alt+Del was pressed, or why not.
   const factory AppEvent.sas({String? failure}) = AppEvent_Sas;
+
+  /// The devices the machine can play on, and whose sound we hear: empty for
+  /// its default. `sound` is whether the stream carries any.
+  const factory AppEvent.outputs({
+    required List<SoundOutput> outputs,
+    required String selected,
+    required bool sound,
+    required String error,
+  }) = AppEvent_Outputs;
 
   /// How the machine is doing, as JSON, by the ops of
   /// machine/service/metrics.hpp.
@@ -442,6 +458,9 @@ class Machine {
   final bool canSleep;
   final bool canHibernate;
   final bool canPressSas;
+
+  /// Whether it says which device its sound is taken from.
+  final bool listsOutputs;
   final String? version;
 
   /// The version it's ready to install; only the owner is told.
@@ -469,6 +488,9 @@ class Machine {
   /// what its one-time code is known by, and its proof that it had it.
   final String? enrollCode;
   final String? enrollProof;
+
+  /// Since when it's online, as RFC 3339.
+  final String? connectedAt;
 
   /// Unix seconds.
   final PlatformInt64? lastSeen;
@@ -498,6 +520,7 @@ class Machine {
     required this.canSleep,
     required this.canHibernate,
     required this.canPressSas,
+    required this.listsOutputs,
     this.version,
     this.update,
     required this.hasMetrics,
@@ -509,6 +532,7 @@ class Machine {
     this.keyStorage,
     this.enrollCode,
     this.enrollProof,
+    this.connectedAt,
     this.lastSeen,
     this.accessEnds,
     required this.singleView,
@@ -532,6 +556,7 @@ class Machine {
       canSleep.hashCode ^
       canHibernate.hashCode ^
       canPressSas.hashCode ^
+      listsOutputs.hashCode ^
       version.hashCode ^
       update.hashCode ^
       hasMetrics.hashCode ^
@@ -543,6 +568,7 @@ class Machine {
       keyStorage.hashCode ^
       enrollCode.hashCode ^
       enrollProof.hashCode ^
+      connectedAt.hashCode ^
       lastSeen.hashCode ^
       accessEnds.hashCode ^
       singleView.hashCode ^
@@ -568,6 +594,7 @@ class Machine {
           canSleep == other.canSleep &&
           canHibernate == other.canHibernate &&
           canPressSas == other.canPressSas &&
+          listsOutputs == other.listsOutputs &&
           version == other.version &&
           update == other.update &&
           hasMetrics == other.hasMetrics &&
@@ -579,6 +606,7 @@ class Machine {
           keyStorage == other.keyStorage &&
           enrollCode == other.enrollCode &&
           enrollProof == other.enrollProof &&
+          connectedAt == other.connectedAt &&
           lastSeen == other.lastSeen &&
           accessEnds == other.accessEnds &&
           singleView == other.singleView &&
@@ -741,6 +769,30 @@ class Signed {
           runtimeType == other.runtimeType &&
           statement == other.statement &&
           signature == other.signature;
+}
+
+class SoundOutput {
+  final String id;
+  final String name;
+  final bool isDefault;
+
+  const SoundOutput({
+    required this.id,
+    required this.name,
+    required this.isDefault,
+  });
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ isDefault.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SoundOutput &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          isDefault == other.isDefault;
 }
 
 /// The last second of the stream.
