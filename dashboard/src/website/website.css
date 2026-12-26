@@ -143,6 +143,7 @@ html {
 
 .film-acts {
   position: relative;
+  isolation: isolate;
   margin-top: -100vh;
   margin-top: -100lvh;
 }
@@ -154,6 +155,22 @@ html {
   gap: 20px;
   height: 190vh;
   padding: 0 var(--gutter) 12vh;
+}
+
+/* Shade that comes along with the words: what they pass over can glow. */
+.act + .act {
+  position: relative;
+}
+
+.act + .act::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  bottom: -6vh;
+  left: 0;
+  width: min(100%, 900px);
+  height: 74vh;
+  background: radial-gradient(ellipse 62% 50% at 30% 62%, rgb(5 6 7 / 86%) 25%, transparent);
 }
 
 /* The first is there from the start. */

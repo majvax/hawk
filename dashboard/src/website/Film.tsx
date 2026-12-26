@@ -2,7 +2,7 @@
 // moves through. The text is ordinary page content passing over it.
 import { type JSX, type ReactNode, useEffect, useRef } from "react";
 
-import { closest, coverRect, frameAt, loadOrder } from "./frames.js";
+import { closest, coverRect, frameAt, loadOrder, worthKeeping } from "./frames.js";
 
 const urls = (modules: Record<string, unknown>): string[] =>
   Object.keys(modules)
@@ -13,8 +13,9 @@ const urls = (modules: Record<string, unknown>): string[] =>
 const WIDE = urls(import.meta.glob("./film/wide/*.avif", { eager: true, query: "?url", import: "default" }));
 const TALL = urls(import.meta.glob("./film/tall/*.avif", { eager: true, query: "?url", import: "default" }));
 
-// How many frames are fetched at once.
+// How many frames are fetched at once, and decoded.
 const LANES = 6;
+const DECODERS = 3;
 
 const stillWanted = (): boolean => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -29,7 +30,9 @@ export function Film({ children }: { children: ReactNode }): JSX.Element {
 
     let stopped = false;
     let cut: string[] = [];
+    let files: (Blob | undefined)[] = [];
     let frames: (ImageBitmap | undefined)[] = [];
+    const decoding = new Set<number>();
     let shown = 0; // where the film is, catching up with the scroll
     let drawn = -1;
     let request = 0;
@@ -57,27 +60,58 @@ export function Film({ children }: { children: ReactNode }): JSX.Element {
         drawn = index;
       }
       if (shown !== target) redraw();
+      tend();
     };
     const redraw = (): void => {
       if (request === 0 && !stopped) request = requestAnimationFrame(draw);
     };
 
-    const load = async (urls: string[]): Promise<void> => {
-      const mine: (ImageBitmap | undefined)[] = [];
-      cut = urls;
-      frames = mine;
-      drawn = -1;
-      const queue = loadOrder(urls.length);
-      const lane = async (): Promise<void> => {
-        for (let index = queue.shift(); index !== undefined; index = queue.shift()) {
-          if (stopped || frames !== mine) return;
-          try {
-            const response = await fetch(urls[index] ?? "");
-            const bitmap = await createImageBitmap(await response.blob());
+    // Decodes what's worth keeping around the scroll, and lets go of the rest.
+    const tend = (): void => {
+      const mine = frames;
+      const kept = worthKeeping(frameAt(wanted(), cut.length), cut.length);
+      const keep = new Set(kept);
+      mine.forEach((frame, index) => {
+        if (keep.has(index)) return;
+        frame?.close();
+        delete mine[index];
+      });
+      for (const index of kept) {
+        const file = files[index];
+        if (decoding.size >= DECODERS) return;
+        if (file === undefined || mine[index] !== undefined || decoding.has(index)) continue;
+        decoding.add(index);
+        createImageBitmap(file)
+          .then((bitmap) => {
             if (stopped || frames !== mine) return bitmap.close();
             mine[index] = bitmap;
             // A closer frame than the one on screen may have come.
             redraw();
+          })
+          // Its neighbours stand in for it.
+          .catch(() => delete files[index])
+          .finally(() => {
+            decoding.delete(index);
+            if (!stopped) tend();
+          });
+      }
+    };
+
+    const load = async (urls: string[]): Promise<void> => {
+      const mine: (Blob | undefined)[] = [];
+      cut = urls;
+      files = mine;
+      frames = [];
+      drawn = -1;
+      const queue = loadOrder(urls.length);
+      const lane = async (): Promise<void> => {
+        for (let index = queue.shift(); index !== undefined; index = queue.shift()) {
+          if (stopped || files !== mine) return;
+          try {
+            const response = await fetch(urls[index] ?? "");
+            if (!response.ok) continue;
+            mine[index] = await response.blob();
+            if (!stopped && files === mine) tend();
           } catch {
             // Its neighbours stand in for it.
           }

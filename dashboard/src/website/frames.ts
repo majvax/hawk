@@ -16,6 +16,19 @@ export function frameAt(progress: number, count: number): number {
   return Math.round(Math.min(1, Math.max(0, progress)) * (count - 1));
 }
 
+// Decoded, a frame takes about 5 MB, and all of them a gigabyte. So only some
+// are at a time: those around the one that's wanted, closest first, then a few
+// along the whole film to fall back on after a jump.
+const AROUND = 8;
+const APART = 20;
+
+export function worthKeeping(wanted: number, count: number): number[] {
+  const kept = new Set<number>();
+  for (let distance = 0; distance <= AROUND; distance++) kept.add(wanted + distance).add(wanted - distance);
+  for (let index = 0; index < count; index += APART) kept.add(index);
+  return [...kept].filter((index) => index >= 0 && index < count);
+}
+
 // The frame nearest to `wanted` that has loaded.
 export function closest(wanted: number, count: number, has: (index: number) => boolean): number | null {
   for (let distance = 0; distance < count; distance++) {
