@@ -12,6 +12,7 @@ class Account {
 
   final Json _json;
 
+  int get id => _json['id']! as int;
   String get email => _json['email']! as String;
   bool get isAdmin => _json['isAdmin'] == true;
 
@@ -139,6 +140,7 @@ class Section extends StatelessWidget {
 }
 
 /// One of a [Rows]: what it is, the particulars, and what can be done to it.
+/// Several actions are a [Wrap], which goes below when there's no room beside.
 typedef Item = ({String title, Widget? tag, String details, Widget? action});
 
 /// A list, for what's a table in the dashboard.
@@ -148,7 +150,9 @@ class Rows extends StatelessWidget {
   final List<Item> items;
 
   @override
-  Widget build(BuildContext context) => DecoratedBox(
+  Widget build(BuildContext context) => LayoutBuilder(builder: (_, constraints) => _list(constraints.maxWidth < 600));
+
+  Widget _list(bool narrow) => DecoratedBox(
     decoration: BoxDecoration(border: Border.all(color: Hawk.line)),
     child: Column(
       children: [
@@ -174,10 +178,11 @@ class Rows extends StatelessWidget {
                         ],
                       ),
                       Text(item.details, style: Hawk.mono.copyWith(fontSize: 11, color: Hawk.fg3, height: 1.5)),
+                      if (narrow && item.action is Wrap) item.action!,
                     ],
                   ),
                 ),
-                ?item.action,
+                if (!(narrow && item.action is Wrap)) ?item.action,
               ],
             ),
           ),
