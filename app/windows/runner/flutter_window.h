@@ -8,6 +8,7 @@
 
 #include <memory>
 
+#include "notifications.h"
 #include "video_texture.h"
 #include "win32_window.h"
 
@@ -44,6 +45,10 @@ class FlutterWindow : public Win32Window {
 
   // For app/lib/picture_clipboard.dart.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> clipboard_;
+
+  // For app/lib/notifications.dart.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> notifier_;
+  std::unique_ptr<Notifications> notifications_;
 
   // How the window was before it filled the screen.
   bool full_screen_ = false;
