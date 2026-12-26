@@ -665,8 +665,8 @@ async fn handle_dashboard(
         };
         METRICS.received(Peer::Dashboard, text.len());
         match serde_json::from_str::<DashboardCommand>(&text) {
-            Ok(DashboardCommand::StartView { device_id, join }) => {
-                if join.decode().is_none() || !registry.start_view(dashboard_id, &device_id, join) {
+            Ok(DashboardCommand::StartView { device_id, join, numbers }) => {
+                if join.decode().is_none() || !registry.start_view(dashboard_id, &device_id, join, numbers) {
                     let _ = events.send(Outbound::Event(Box::new(DashboardEvent::CaptureEnded { device_id })));
                 }
             }
@@ -1037,7 +1037,8 @@ mod tests {
             assert!(registry.start_view(
                 dashboard,
                 "m1",
-                SignedView { statement: "hawk-join-v1".to_owned(), signature: "c2ln".to_owned() }
+                SignedView { statement: "hawk-join-v1".to_owned(), signature: "c2ln".to_owned() },
+                false,
             ));
             while events_rx.try_recv().is_ok() {}
             let mut accept = serde_json::json!({

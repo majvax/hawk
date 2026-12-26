@@ -451,7 +451,14 @@ pub fn machine_auth_message(nonce: &[u8]) -> Vec<u8> {
 pub enum DashboardCommand {
     /// `join` is the viewer's signed half of the key exchange, for the
     /// machine; the relay adds the viewer's grant from its records.
-    StartView { device_id: String, join: SignedView },
+    StartView {
+        device_id: String,
+        join: SignedView,
+        /// Only for the machine's analytics: no capture is started for it and
+        /// it isn't watching anyone.
+        #[serde(default)]
+        numbers: bool,
+    },
     StopView { device_id: String },
     /// Asks for input, files and shells on the view of this machine, which
     /// takes a recently proved second factor; answered with an elevation.
@@ -600,7 +607,12 @@ pub struct MachineView {
 #[allow(clippy::large_enum_variant)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum DashboardEvent {
-    Snapshot { machines: Vec<MachineView> },
+    Snapshot {
+        machines: Vec<MachineView>,
+        /// This relay knows views that are only for a machine's numbers. One
+        /// that doesn't would start capturing every screen.
+        numbers: bool,
+    },
     /// Added to this user's list, or changed (renamed, role, online state).
     MachineUpdated { machine: MachineView },
     /// No longer accessible: deleted, or the share was revoked.

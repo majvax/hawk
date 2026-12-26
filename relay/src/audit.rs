@@ -567,6 +567,8 @@ pub struct ViewLog {
     files: bool,
     clipboard_image: bool,
     traffic: Traffic,
+    /// Its start and end aren't recorded; what's done in it still is.
+    quiet: bool,
 }
 
 #[derive(Debug, Default)]
@@ -583,7 +585,11 @@ fn nonzero(bytes: u64) -> Option<u64> {
 
 impl ViewLog {
     pub fn new(context: ViewContext) -> Self {
-        Self { context, accepted_at: None, shell: false, files: false, clipboard_image: false, traffic: Traffic::default() }
+        Self { context, accepted_at: None, shell: false, files: false, clipboard_image: false, traffic: Traffic::default(), quiet: false }
+    }
+
+    pub fn quiet(context: ViewContext) -> Self {
+        Self { quiet: true, ..Self::new(context) }
     }
 
     /// The role the view was opened with.
@@ -597,6 +603,9 @@ impl ViewLog {
             return None; // a fresh key exchange on a view already going
         }
         self.accepted_at = Some(now);
+        if self.quiet {
+            return None;
+        }
         Some(self.context.event(Kind::ViewStarted).details(Details { elevated: Some(elevated), ..Details::default() }))
     }
 
@@ -642,7 +651,7 @@ impl ViewLog {
     /// The view is over: how long it lasted and what went through it. None
     /// for one the machine never accepted.
     pub fn ended(&self, now: i64) -> Option<Event> {
-        let started = self.accepted_at?;
+        let started = self.accepted_at.filter(|_| !self.quiet)?;
         let traffic = &self.traffic;
         Some(self.context.event(Kind::ViewEnded).details(Details {
             seconds: Some((now - started).max(0)),
@@ -1151,7 +1160,7 @@ pub(crate) mod tests {
             client: Client { ip: Some("192.0.2.7".into()), user_agent: Some("Firefox".into()) },
         };
         let dashboard = registry.add_dashboard(handle, vec![row(Role::Owner)]);
-        assert!(registry.start_view(dashboard, "m1", SignedView { statement: SECRET.into(), signature: SECRET.into() }));
+        assert!(registry.start_view(dashboard, "m1", SignedView { statement: SECRET.into(), signature: SECRET.into() }, false));
         let accept = crate::registry::Answer::Accept {
             statement: SECRET.into(),
             signature: SECRET.into(),
@@ -1428,10 +1437,10 @@ pub(crate) mod tests {
             };
             let dashboard = registry.add_dashboard(handle, vec![row(Role::Control)]);
             let join = || SignedView { statement: String::new(), signature: String::new() };
-            assert!(registry.start_view(dashboard, "m1", join()));
+            assert!(registry.start_view(dashboard, "m1", join(), false));
             registry.answer("m1", dashboard, accept());
             // A fresh key exchange on the same view starts nothing new.
-            assert!(registry.start_view(dashboard, "m1", join()));
+            assert!(registry.start_view(dashboard, "m1", join(), false));
             registry.answer("m1", dashboard, accept());
 
             match end {
@@ -1499,7 +1508,7 @@ pub(crate) mod tests {
             client: Client::default(),
         };
         let dashboard = registry.add_dashboard(handle, vec![row(Role::Control)]);
-        assert!(registry.start_view(dashboard, "m1", SignedView { statement: String::new(), signature: String::new() }));
+        assert!(registry.start_view(dashboard, "m1", SignedView { statement: String::new(), signature: String::new() }, false));
         registry.answer("m1", dashboard, crate::registry::Answer::Reject { reason: "busy".into() });
         registry.remove_dashboard(dashboard);
         assert_eq!(drained(&mut events), ["view_rejected"]);
