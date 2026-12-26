@@ -1,7 +1,7 @@
 //! What the agent keeps between runs, in a folder only its user can read:
 //! which machine it is and its key (`machine.json`), and what the owner's
 //! signatures have said so far (`access.json`), and how busy the computer has
-//! been (`metrics.bin`).
+//! been (`metrics.bin`) and when to say so (`alerts.json`).
 
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Write};
@@ -19,6 +19,7 @@ const MACHINE: &str = "machine.json";
 const ACCESS: &str = "access.json";
 const LOCK: &str = "lock";
 const METRICS: &str = "metrics.bin";
+const ALERTS: &str = "alerts.json";
 
 /// An enrolled machine.
 pub struct Machine {
@@ -107,7 +108,7 @@ impl Folder {
 
     /// Becomes `machine`, and forgets what the last one's owner said.
     pub fn enroll(&self, machine: &Machine) -> Result<(), String> {
-        for old in [ACCESS, METRICS] {
+        for old in [ACCESS, METRICS, ALERTS] {
             match fs::remove_file(self.path.join(old)) {
                 Err(error) if error.kind() != ErrorKind::NotFound => return Err(format!("{old}: {error}")),
                 _ => {}
@@ -129,6 +130,11 @@ impl Folder {
     /// Where the computer's numbers go.
     pub fn metrics(&self) -> PathBuf {
         self.path.join(METRICS)
+    }
+
+    /// And what its owner wants to be told about.
+    pub fn alerts(&self) -> PathBuf {
+        self.path.join(ALERTS)
     }
 
     /// Nothing yet is fine. Something unreadable isn't: it could be hiding
