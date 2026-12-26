@@ -4,7 +4,8 @@ The app that's to take the place of the [Tauri one](../desktop-app/README.md),
 in Flutter, for Android, Windows and Linux (see
 [issue #3](https://github.com/majvax/hawk/issues/3)). It isn't released yet.
 It signs in and stays signed in, lists your machines, shows one's screen with
-its sound and lets you control it, and opens terminals on it.
+its sound and lets you control it, opens terminals on it, and sends and fetches
+files.
 
 ![The machines on a phone, and one of them in a wide window](screenshot.png)
 
@@ -15,6 +16,7 @@ its sound and lets you control it, and opens terminals on it.
 | `lib/` | The screens, in Dart |
 | `lib/theme.dart`, `lib/widgets.dart` | The web dashboard's design (`dashboard/src/styles.css`): change them together |
 | `lib/shells.dart` | The terminal's shells, as in `dashboard/src/shell/`: change them together |
+| `lib/files_pane.dart`, `lib/local_files.dart` | The drop folder and its transfers, as in `dashboard/src/pages/FilesPanel.tsx`; the system's file dialogs |
 | `lib/kept.dart` | What's kept between runs |
 | `test/` | Every screen, against a pretend relay |
 | `lib/src/rust/`, `rust/src/frb_generated.rs` | Made by flutter_rust_bridge from `rust/src/api.rs` |
@@ -54,6 +56,29 @@ says who may read its clipboard, and pasting needs control.
 <img src="more.png" width="560" alt="The More menu at the end of the bar: Paste my clipboard, Copy the PC's clipboard to mine">
 
 At most 256 KB, and no pictures yet: for those, use the dashboard.
+
+## Files
+
+*Files* in the bar (in the More menu on a phone) shows the PC's drop folder, as
+in the dashboard: files you send land there, and whatever is in it can be
+fetched. The machine's config must allow it, and it asks for a code if you have
+two-factor on.
+
+<img src="files.png" width="300" alt="Files on a phone: a download at 33%, one sent, one that failed with a Retry button, and the PC's drop folder">
+
+You choose what to send and where to save in the system's own dialogs, so on
+Android the app needs no access to your files. Two go each way at a time, and
+each is checked once whole. If the view drops, they go on where they were when
+it's back. Leaving the view gives them up, and removes what was only partly
+fetched.
+
+On a computer, dropping files anywhere on the view sends them too, while you
+keep watching the screen. They land in the drop folder, not where you let go,
+and a folder has to be made an archive first.
+
+<img src="drop.png" width="300" alt="Files dragged over a PC's screen, outlined, with the words: Drop to send to FAKE-PC">
+
+The files go from the disk to the socket in Rust (`rust/src/files.rs`).
 
 ## Staying signed in
 
@@ -143,5 +168,5 @@ the last line there. That's still to measure.
 
 ## Not there yet
 
-No files, pictures on the clipboard or choice of display, and the rest is still
-the web dashboard's.
+No pictures on the clipboard or choice of display, and the rest is still the
+web dashboard's.

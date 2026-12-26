@@ -13,6 +13,10 @@ dependencies:
     sdk: flutter
   material_ui: ^1.1.0
   xterm_plus: 4.1.0
+  file_selector_linux: ^0.9.4+1
+  file_selector_windows: ^0.9.3+6
+  file_selector_platform_interface: ^2.7.0
+  desktop_drop: ^0.8.4
 
 dev_dependencies:
   flutter_test:

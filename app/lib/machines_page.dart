@@ -93,10 +93,10 @@ class _MachinesPageState extends State<MachinesPage> {
     _leave(null);
   }
 
-  void _watch(Machine machine, {bool terminal = false}) => Navigator.push(
+  void _watch(Machine machine, {Pane pane = Pane.screen}) => Navigator.push(
     context,
     MaterialPageRoute<void>(
-      builder: (_) => ViewPage(client: widget.client, machine: machine, events: _events.stream, terminal: terminal),
+      builder: (_) => ViewPage(client: widget.client, machine: machine, events: _events.stream, pane: pane),
     ),
   );
 
@@ -311,7 +311,7 @@ class _MachinesPageState extends State<MachinesPage> {
                   child: HawkButton(
                     'Terminal',
                     look: machine.canView ? Look.plain : Look.accent,
-                    onPressed: machine.online ? () => _watch(machine, terminal: true) : null,
+                    onPressed: machine.online ? () => _watch(machine, pane: Pane.terminal) : null,
                   ),
                 ),
               if (machine.canView)
@@ -342,7 +342,7 @@ class _MachinesPageState extends State<MachinesPage> {
     Machine(online: false) => 'It connects by itself once it\'s on and has a network.',
     Machine(hasScreen: false) => 'This machine has a terminal and no screen.',
     Machine(canView: false) => 'Your access is to its terminal, not its screen.',
-    _ => 'Files, sharing and this machine\'s settings are still in the web dashboard.',
+    _ => 'Sharing and this machine\'s settings are still in the web dashboard.',
   };
 
   Color _tone(Machine machine) => switch (machine) {

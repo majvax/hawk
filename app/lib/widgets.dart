@@ -175,7 +175,7 @@ class HawkButton extends StatelessWidget {
         ),
         shape: WidgetStateProperty.resolveWith((states) {
           final color = states.contains(WidgetState.focused)
-              ? Hawk.accent
+              ? (look == Look.accent ? Hawk.fg : Hawk.accent)
               : when(states, disabled: Hawk.line, active: fill == null ? Hawk.fg3 : lit, rest: edge);
           return RoundedRectangleBorder(side: BorderSide(color: color));
         }),

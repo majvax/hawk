@@ -48,6 +48,26 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
+/// For more than fits in memory.
+pub struct Sha256(digest::Context);
+
+impl Sha256 {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Self(digest::Context::new(&digest::SHA256))
+    }
+
+    pub fn update(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    pub fn finish(self) -> [u8; 32] {
+        let mut out = [0; 32];
+        out.copy_from_slice(self.0.finish().as_ref());
+        out
+    }
+}
+
 pub fn hmac(key: &[u8], data: &[u8]) -> [u8; 32] {
     let mut out = [0; 32];
     out.copy_from_slice(ring_hmac::sign(&ring_hmac::Key::new(ring_hmac::HMAC_SHA256, key), data).as_ref());

@@ -1,0 +1,222 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'local_files.dart';
+import 'main.dart';
+import 'src/rust/api.dart';
+import 'theme.dart';
+import 'widgets.dart';
+
+export 'local_files.dart' show Downloads;
+
+String formatBytes(int bytes) => switch (bytes) {
+  < 1024 => '$bytes B',
+  < 1024 * 1024 => '${(bytes / 1024).toStringAsFixed(1)} KB',
+  < 1024 * 1024 * 1024 => '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB',
+  _ => '${(bytes / 1024 / 1024 / 1024).toStringAsFixed(2)} GB',
+};
+
+String _formatTime(int seconds) {
+  final time = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  String two(int number) => number.toString().padLeft(2, '0');
+  return '${time.year}-${two(time.month)}-${two(time.day)} ${two(time.hour)}:${two(time.minute)}';
+}
+
+/// Files going to and from the machine, and what's in its drop folder, as in
+/// dashboard/src/pages/FilesPanel.tsx.
+class FilesPane extends StatelessWidget {
+  const FilesPane({
+    super.key,
+    required this.client,
+    required this.files,
+    required this.downloads,
+    required this.connected,
+  });
+
+  final Client client;
+
+  /// Null until the machine has said.
+  final FilesNow? files;
+  final Downloads downloads;
+  final bool connected;
+
+  Future<void> _try(BuildContext context, Future<void> Function() act) async {
+    try {
+      await act();
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(describe(error))));
+    }
+  }
+
+  Future<void> _send() async => sendFiles(client, await localFiles.open());
+
+  @override
+  Widget build(BuildContext context) {
+    final files = this.files;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: const BoxDecoration(border: Border(bottom: Hawk.hairline)),
+          child: Row(
+            spacing: 8,
+            children: [
+              Expanded(
+                child: Text(
+                  files?.dir ?? 'The machine\'s drop folder',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Hawk.mono.copyWith(fontSize: 11.5, color: Hawk.fg2),
+                ),
+              ),
+              HawkButton('Refresh', look: Look.ghost, onPressed: connected ? client.listFiles : null),
+              HawkButton('Send files', look: Look.accent, onPressed: connected ? () => _try(context, _send) : null),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            children: [
+              if (files != null && files.transfers.isNotEmpty) ...[
+                const _Heading('Transfers'),
+                for (final transfer in files.transfers) _row(transfer),
+              ],
+              const _Heading('On the machine'),
+              if (files?.error case final error?) _Note(error),
+              if (files != null && files.dir != null && files.remote.isEmpty)
+                const _Note(
+                  'Nothing here yet. Files sent to the machine land in this folder, '
+                  'and anything put in it can be downloaded from here.',
+                ),
+              for (final file in files?.remote ?? const <RemoteFile>[])
+                _Row(
+                  name: file.name,
+                  about: '${formatBytes(file.size)}   ${_formatTime(file.modified)}',
+                  actions: [
+                    HawkButton(
+                      'Download',
+                      small: true,
+                      onPressed: connected ? () => _try(context, () => downloads.start(file)) : null,
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _row(Transfer transfer) {
+    final percent = transfer.size == 0 ? 100 : transfer.moved * 100 ~/ transfer.size;
+    final savedAs = transfer.savedAs;
+    final status = switch (transfer.state) {
+      TransferState.queued => 'Queued',
+      TransferState.hashing => 'Checking',
+      TransferState.waiting => 'Starting',
+      TransferState.moving => '$percent%',
+      TransferState.interrupted => 'Paused until the view is back',
+      TransferState.done when transfer.up && savedAs != null && savedAs != transfer.name => 'Saved as $savedAs',
+      TransferState.done => 'Saved',
+      TransferState.failed => transfer.message ?? 'Failed',
+      TransferState.cancelled => 'Cancelled',
+    };
+    final failed = transfer.state == TransferState.failed;
+    final over = failed || transfer.state == TransferState.done || transfer.state == TransferState.cancelled;
+    return _Row(
+      icon: transfer.up ? Icons.arrow_upward : Icons.arrow_downward,
+      iconLabel: transfer.up ? 'To the machine' : 'From the machine',
+      name: transfer.name,
+      about: '${formatBytes(transfer.size)}   $status',
+      tone: failed ? Hawk.err : null,
+      progress: transfer.state == TransferState.moving ? percent / 100 : null,
+      actions: [
+        if (failed && transfer.retryable)
+          HawkButton('Retry', small: true, onPressed: () => client.retryTransfer(id: transfer.id)),
+        over
+            ? HawkButton(
+                'Dismiss',
+                small: true,
+                look: Look.ghost,
+                onPressed: () {
+                  downloads.forget(transfer.id);
+                  client.dismissTransfer(id: transfer.id);
+                },
+              )
+            : HawkButton(
+                'Cancel',
+                small: true,
+                look: Look.ghost,
+                onPressed: () => client.cancelTransfer(id: transfer.id),
+              ),
+      ],
+    );
+  }
+}
+
+class _Heading extends StatelessWidget {
+  const _Heading(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.fromLTRB(14, 14, 14, 8), child: Label(text));
+}
+
+class _Note extends StatelessWidget {
+  const _Note(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    child: Text(text, style: const TextStyle(color: Hawk.fg2, height: 1.5)),
+  );
+}
+
+class _Row extends StatelessWidget {
+  const _Row({
+    required this.name,
+    required this.about,
+    required this.actions,
+    this.icon,
+    this.iconLabel,
+    this.tone,
+    this.progress,
+  });
+
+  final String name;
+  final String about;
+  final List<Widget> actions;
+  final IconData? icon;
+  final String? iconLabel;
+  final Color? tone;
+  final double? progress;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+    decoration: const BoxDecoration(border: Border(bottom: Hawk.hairline)),
+    child: Row(
+      spacing: 10,
+      children: [
+        if (icon != null) Icon(icon, size: 16, color: Hawk.fg2, semanticLabel: iconLabel),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 3,
+            children: [
+              Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              Text(about, style: Hawk.mono.copyWith(fontSize: 11.5, color: tone ?? Hawk.fg3)),
+              if (progress != null)
+                LinearProgressIndicator(value: progress, minHeight: 2, color: Hawk.accent, backgroundColor: Hawk.line),
+            ],
+          ),
+        ),
+        ...actions,
+      ],
+    ),
+  );
+}

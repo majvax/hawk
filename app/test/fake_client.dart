@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:hawk/kept.dart';
+import 'package:hawk/local_files.dart';
 import 'package:hawk/src/rust/api.dart';
 
 /// The system's store for secrets, which can be locked.
@@ -18,6 +19,27 @@ class FakeVault implements Vault {
 
   @override
   Future<void> store(String text) async => locked ? throw 'the keyring is locked' : this.text = text;
+}
+
+/// The system's file dialogs, answered at once.
+class FakeLocalFiles implements LocalFiles {
+  List<String> chosen = [];
+  bool calledOff = false;
+
+  /// The names suggested for downloads, and those removed since.
+  final saved = <String>[], discarded = <String>[];
+
+  @override
+  Future<List<({String name, LocalFile file})>> open() async => [
+    for (final name in chosen) (name: name, file: LocalFile.path('/home/you/$name')),
+  ];
+
+  @override
+  Future<Place?> save(String name) async {
+    if (calledOff) return null;
+    saved.add(name);
+    return (file: LocalFile.path('/home/you/$name'), discard: () async => discarded.add(name));
+  }
 }
 
 /// A relay with whatever machines a test wants, and no Rust.
@@ -71,6 +93,28 @@ class FakeClient implements Client {
   void mute({required bool muted}) => sound = !muted;
 
   @override
+  void listFiles() => calls.add('list files');
+
+  @override
+  Future<void> upload({required String name, required LocalFile from}) async =>
+      name == 'broken' ? throw 'it can\'t be read' : calls.add('upload $name');
+
+  @override
+  Future<String> download({required String name, required int size, required LocalFile to}) async {
+    calls.add('download $name');
+    return 'id of $name';
+  }
+
+  @override
+  void cancelTransfer({required String id}) => calls.add('cancel $id');
+
+  @override
+  void retryTransfer({required String id}) => calls.add('retry $id');
+
+  @override
+  void dismissTransfer({required String id}) => calls.add('dismiss $id');
+
+  @override
   void paste({required String text}) => calls.add('paste $text');
 
   @override
@@ -109,6 +153,7 @@ Machine machine(
   canView: hasScreen && role != 'dev',
   hasScreen: hasScreen,
   canShell: role == 'owner' || role == 'dev',
+  canSendFiles: hasScreen && role != 'view',
   version: '1.0.0',
   lastSeen: online ? null : 1766600000,
   singleView: false,

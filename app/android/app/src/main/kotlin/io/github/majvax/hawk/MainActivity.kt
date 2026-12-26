@@ -1,5 +1,6 @@
 package io.github.majvax.hawk
 
+import android.content.Intent
 import android.media.AudioManager
 import android.view.Surface
 import io.flutter.embedding.android.FlutterActivity
@@ -7,9 +8,10 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 
-/** Gives the decoder in Rust a Surface to draw on, and Flutter its texture and a [Vault]. */
+/** Gives the decoder in Rust a Surface to draw on, and Flutter its texture, a [Vault] and [Documents]. */
 class MainActivity : FlutterActivity() {
     private var producer: TextureRegistry.SurfaceProducer? = null
+    private val documents = Documents(this)
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -25,6 +27,7 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/documents").setMethodCallHandler(documents)
         val vault = Vault(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/vault").setMethodCallHandler { call, result ->
             try {
@@ -40,6 +43,11 @@ class MainActivity : FlutterActivity() {
                 result.error("vault", error.message ?: error.toString(), null)
             }
         }
+    }
+
+    @Deprecated("Its successor needs another kind of activity than Flutter's.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (!documents.onResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {

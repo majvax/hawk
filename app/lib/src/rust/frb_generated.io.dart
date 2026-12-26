@@ -65,13 +65,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
+  FilesNow dco_decode_box_autoadd_files_now(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  LocalFile dco_decode_box_autoadd_local_file(dynamic raw);
 
   @protected
   Stats dco_decode_box_autoadd_stats(dynamic raw);
 
   @protected
   double dco_decode_f_64(dynamic raw);
+
+  @protected
+  FilesNow dco_decode_files_now(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -95,6 +104,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<(String, String)> dco_decode_list_record_string_string(dynamic raw);
 
   @protected
+  List<RemoteFile> dco_decode_list_remote_file(dynamic raw);
+
+  @protected
+  List<Transfer> dco_decode_list_transfer(dynamic raw);
+
+  @protected
+  LocalFile dco_decode_local_file(dynamic raw);
+
+  @protected
   Machine dco_decode_machine(dynamic raw);
 
   @protected
@@ -116,7 +134,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (String, String) dco_decode_record_string_string(dynamic raw);
 
   @protected
+  RemoteFile dco_decode_remote_file(dynamic raw);
+
+  @protected
   Stats dco_decode_stats(dynamic raw);
+
+  @protected
+  Transfer dco_decode_transfer(dynamic raw);
+
+  @protected
+  TransferState dco_decode_transfer_state(dynamic raw);
 
   @protected
   int dco_decode_u_32(dynamic raw);
@@ -174,13 +201,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
+  FilesNow sse_decode_box_autoadd_files_now(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  LocalFile sse_decode_box_autoadd_local_file(SseDeserializer deserializer);
 
   @protected
   Stats sse_decode_box_autoadd_stats(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
+
+  @protected
+  FilesNow sse_decode_files_now(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -206,6 +242,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<RemoteFile> sse_decode_list_remote_file(SseDeserializer deserializer);
+
+  @protected
+  List<Transfer> sse_decode_list_transfer(SseDeserializer deserializer);
+
+  @protected
+  LocalFile sse_decode_local_file(SseDeserializer deserializer);
+
+  @protected
   Machine sse_decode_machine(SseDeserializer deserializer);
 
   @protected
@@ -229,7 +274,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RemoteFile sse_decode_remote_file(SseDeserializer deserializer);
+
+  @protected
   Stats sse_decode_stats(SseDeserializer deserializer);
+
+  @protected
+  Transfer sse_decode_transfer(SseDeserializer deserializer);
+
+  @protected
+  TransferState sse_decode_transfer_state(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_32(SseDeserializer deserializer);
@@ -295,8 +349,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_files_now(
+    FilesNow self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_local_file(
+    LocalFile self,
     SseSerializer serializer,
   );
 
@@ -305,6 +371,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_files_now(FilesNow self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -334,6 +403,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_remote_file(
+    List<RemoteFile> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_transfer(List<Transfer> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_local_file(LocalFile self, SseSerializer serializer);
+
+  @protected
   void sse_encode_machine(Machine self, SseSerializer serializer);
 
   @protected
@@ -361,7 +442,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_remote_file(RemoteFile self, SseSerializer serializer);
+
+  @protected
   void sse_encode_stats(Stats self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_transfer(Transfer self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_transfer_state(TransferState self, SseSerializer serializer);
 
   @protected
   void sse_encode_u_32(int self, SseSerializer serializer);

@@ -170,8 +170,20 @@ impl Viewer {
     /// goes up by one each time.
     #[allow(dead_code)] // Only by the pretend PC.
     pub fn seal_clipboard(&self, counter: u64, text: &[u8]) -> String {
-        let plain = [b"\x03", text].concat();
-        let sealed = AesKey::new(&self.keys[2]).encrypt(counter_nonce(counter), &plain, b"hawk-clipboard-v1");
+        self.seal(2, counter, &[b"\x03", text].concat(), b"hawk-clipboard-v1")
+    }
+
+    /// A message of the file channel (machine/service/files.hpp). `counter`
+    /// is its own.
+    #[allow(dead_code)] // Only by the pretend PC.
+    pub fn seal_file(&self, counter: u64, op: u8, header: &Value, data: &[u8]) -> String {
+        let header = header.to_string();
+        let length = u16::try_from(header.len()).unwrap().to_be_bytes();
+        self.seal(3, counter, &[&[op], length.as_slice(), header.as_bytes(), data].concat(), b"hawk-file-v1")
+    }
+
+    fn seal(&self, key: usize, counter: u64, plain: &[u8], kind: &[u8]) -> String {
+        let sealed = AesKey::new(&self.keys[key]).encrypt(counter_nonce(counter), plain, kind);
         to_base64(&[counter.to_be_bytes().as_slice(), &sealed].concat())
     }
 

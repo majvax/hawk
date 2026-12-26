@@ -14,6 +14,7 @@ use hawk_client::protocol::{self, Command, InputEvent};
 use hawk_client::session::Request;
 use hawk_client::tls::Pin;
 
+use crate::files::Files;
 use crate::frb_generated::StreamSink;
 use crate::vault;
 use crate::view::{self, Screen};
@@ -32,6 +33,8 @@ pub struct Machine {
     /// doesn't).
     pub can_view: bool,
     pub has_screen: bool,
+    /// Whether files can go to and from it, and this account's role may.
+    pub can_send_files: bool,
     /// Whether it can have shells, and this account's role opens them.
     pub can_shell: bool,
     pub version: Option<String>,
@@ -49,8 +52,9 @@ pub struct Machine {
 pub enum AppEvent {
     Machines { machines: Vec<Machine> },
     /// The machine let us in. `can_shell` is off too if its config says so.
-    /// `clipboard` is whether its clipboard is shared with us at all.
-    Watching { can_control: bool, can_shell: bool, clipboard: bool },
+    /// So is `files`. `clipboard` is whether its clipboard is shared with us
+    /// at all.
+    Watching { can_control: bool, can_shell: bool, clipboard: bool, files: bool },
     /// Whether input gets through; if not, ask for a code and step up.
     Elevated { elevated: bool },
     /// The picture's size, once it's known or when it changes.
@@ -59,6 +63,8 @@ pub enum AppEvent {
     /// From the machine's shells: an op, a JSON header and bytes, as in
     /// machine/service/shell.hpp.
     Shell { op: u8, header: String, data: Vec<u8> },
+    /// The machine's drop folder, and what's on its way there and back.
+    Files { files: FilesNow },
     /// The machine's clipboard: asked for, or pushed because its owner lets
     /// every copy made there go out. Empty when it holds no text.
     Clipboard { text: String, pushed: bool },
@@ -96,6 +102,64 @@ pub struct Stats {
     pub sound_ms: Option<f64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FilesNow {
+    /// The drop folder's path there, once it was listed.
+    pub dir: Option<String>,
+    pub remote: Vec<RemoteFile>,
+    /// Why the folder can't be listed.
+    pub error: Option<String>,
+    pub transfers: Vec<Transfer>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteFile {
+    pub name: String,
+    pub size: i64,
+    /// Unix seconds.
+    pub modified: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transfer {
+    pub id: String,
+    /// To the machine, rather than from it.
+    pub up: bool,
+    pub name: String,
+    pub size: i64,
+    pub moved: i64,
+    pub state: TransferState,
+    /// Why it failed.
+    pub message: Option<String>,
+    /// Whether one that failed can go on from where it stopped.
+    pub retryable: bool,
+    /// The name the machine gave it.
+    pub saved_as: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransferState {
+    /// Until others are done.
+    Queued,
+    /// Read through before it's offered.
+    Hashing,
+    /// For the machine's answer.
+    Waiting,
+    Moving,
+    /// Until the view is back.
+    Interrupted,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalFile {
+    Path(String),
+    /// Android's: open, and no longer the caller's to close.
+    Descriptor(i32),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseButton {
     Left,
@@ -110,7 +174,7 @@ pub struct Client {
     pin: Option<String>,
     pending: tokio::sync::Mutex<Option<Box<PendingLogIn>>>,
     identity: Mutex<Option<Identity>>,
-    connection: Mutex<Option<Connection>>,
+    connection: Arc<Mutex<Option<Connection>>>,
     screen: Mutex<Screen>,
 }
 
@@ -145,7 +209,7 @@ impl Client {
             pin,
             pending: tokio::sync::Mutex::new(None),
             identity: Mutex::new(identity),
-            connection: Mutex::new(None),
+            connection: Arc::default(),
             screen: Mutex::new(Screen::default()),
         })
     }
@@ -309,6 +373,45 @@ impl Client {
     #[frb(sync)]
     pub fn read_clipboard(&self) {
         view::act(&self.connection, |view| view.read_clipboard());
+    }
+
+    /// The machine's drop folder, again. Answered, as all about files, with
+    /// [`AppEvent::Files`].
+    #[frb(sync)]
+    pub fn list_files(&self) {
+        self.files(|files| files.list());
+    }
+
+    /// Transfers last until the view is left.
+    pub fn upload(&self, name: String, from: LocalFile) -> Result<()> {
+        lock(&self.screen).files.as_ref().context("the machine isn't connected")?.upload(name, from)
+    }
+
+    /// Of a file in the drop folder. Gives back the transfer's id.
+    pub fn download(&self, name: String, size: i64, to: LocalFile) -> Result<String> {
+        lock(&self.screen).files.as_ref().context("the machine isn't connected")?.download(name, size, to)
+    }
+
+    #[frb(sync)]
+    pub fn cancel_transfer(&self, id: String) {
+        self.files(|files| files.cancel(id));
+    }
+
+    #[frb(sync)]
+    pub fn retry_transfer(&self, id: String) {
+        self.files(|files| files.retry(id));
+    }
+
+    /// Takes one that's over off the list.
+    #[frb(sync)]
+    pub fn dismiss_transfer(&self, id: String) {
+        self.files(|files| files.dismiss(id));
+    }
+
+    fn files(&self, act: impl FnOnce(&Files)) {
+        if let Some(files) = &lock(&self.screen).files {
+            act(files);
+        }
     }
 
     /// To the machine's shells, as [`AppEvent::Shell`] is from them.
