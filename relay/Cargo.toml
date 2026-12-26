@@ -32,6 +32,7 @@ sha2 = "0.11.0"
 time = { version = "0.3.55", features = ["formatting"] }
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "process", "io-util"] }
 toml = "0.9"
+tower-service = "0.3.3"
 tower-http = { version = "0.7.1", features = ["fs", "cors"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }

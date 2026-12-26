@@ -15,6 +15,7 @@ mod dns;
 mod error;
 mod healthcheck;
 mod logs;
+mod machine_alerts;
 mod machines;
 mod mail;
 mod metrics;
@@ -98,6 +99,8 @@ pub struct AppState {
     /// Sessions used from where their account doesn't allow, by account and
     /// address: which have been written down lately.
     pub account_refusals: Arc<Refused<(i64, Option<IpAddr>)>>,
+    /// Tells owners that something is up with their machines.
+    pub alerts: Arc<machine_alerts::Teller>,
 }
 
 struct Config {
@@ -525,9 +528,11 @@ async fn main() -> Result<(), String> {
         audit,
         passkeys: Arc::new(passkeys),
         account_refusals: Arc::default(),
+        alerts: Arc::new(machine_alerts::Teller::from_env()?),
     };
     spawn_cleanup(state.clone(), config.audit_retention_days);
     machines::spawn_share_clock(state.clone());
+    machine_alerts::spawn_offline_watch(state.clone());
     machines::spawn_single_view_watch(state.clone(), view_ended_rx);
     match &config.backup {
         Some(backup) => {
@@ -629,6 +634,13 @@ async fn main() -> Result<(), String> {
         .route("/api/machines/enroll", post(machines::create_enrollment_code))
         .route("/api/machines/{id}", delete(machines::remove).patch(machines::rename))
         .route("/api/machines/{id}/tags", put(machines::tag))
+        .route(
+            "/api/machines/{id}/offline-alert",
+            get(machine_alerts::offline_rule).put(machine_alerts::set_offline_rule),
+        )
+        .route("/api/alert-ways", get(machine_alerts::list).post(machine_alerts::add))
+        .route("/api/alert-ways/{id}", delete(machine_alerts::remove))
+        .route("/api/alert-ways/{id}/test", post(machine_alerts::test))
         .route("/api/machines/{id}/endorsement", post(machines::endorse))
         .route("/api/machines/{id}/shares", get(machines::list_shares).put(machines::share))
         .route("/api/machines/{id}/shares/{user_id}", delete(machines::unshare))
