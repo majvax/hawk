@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { getSession } from "./api.js";
 import { IN_APP } from "./desktop.js";
@@ -26,6 +26,7 @@ import { type OutputSink, type ShellInfo, ShellManager, type ShellSender } from 
 import { type ConfigState, type SettingValue, parseConfig } from "./machineConfig.js";
 import { ClipboardImageManager, type ImageSender, type PasteResult } from "./transfer/clipboardImages.js";
 import { EMPTY_METRICS, MetricsManager, type MetricsRange, type MetricsSender, type MetricsState } from "./analytics/metrics.js";
+import { Fleet, type FleetState } from "./analytics/fleet.js";
 import { SparkStore, sparkPoint } from "./analytics/sparkline.js";
 import type { Identity } from "./security/keys.js";
 import { MseDecoder, mseSupported } from "./stream/mseDecoder.js";
@@ -255,6 +256,10 @@ export interface Dashboard {
   // page opened, for the sparklines. Filled as samples arrive; read it
   // while rendering (it changes in place, as `metrics` does).
   sparks: SparkStore;
+  // Every machine's analytics, for a page that shows them all: `watchFleet`
+  // with the range it shows, and null once it's gone.
+  fleet: FleetState;
+  watchFleet: (range: MetricsRange | null) => void;
   // Owned machines whose enrollment this browser checked: "mismatch" means
   // the key the machine answered with isn't bound to the code made here.
   enrollmentChecks: Record<string, EnrollmentCheck>;
@@ -584,6 +589,29 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
     return true;
   }, []);
 
+  // Every machine's numbers, a few times a second at most: many machines
+  // each say something every second.
+  const [fleetState, setFleetState] = useState<FleetState>({});
+  const latestFleetRef = useRef<FleetState>({});
+  const fleetTimerRef = useRef<number | null>(null);
+  const fleet = useRef<Fleet | null>(null);
+  fleet.current ??= new Fleet({
+    start: async (machine) => {
+      const trust = await trustMachine(identity, machine);
+      return trust.ok ? ViewSession.start(identity, machine.id, trust.machineKey) : { refused: trust.reason };
+    },
+    send,
+    admission: admissionKey,
+    onChange: (state) => {
+      latestFleetRef.current = state;
+      fleetTimerRef.current ??= window.setTimeout(() => {
+        fleetTimerRef.current = null;
+        setFleetState(latestFleetRef.current);
+      }, 300);
+    },
+    onSample: (id, sample) => sparks.push(id, sparkPoint(sample), Date.now()),
+  });
+
   // Opens an end-to-end session with the machine: checks its key is the one
   // its owner vouched for, then sends a signed join for it to answer.
   // streamingRef is set at once, so the stream isn't asked for twice while
@@ -595,6 +623,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
       if (blockedRef.current !== null && blockedRef.current === admissionKey(target)) return;
       blockedRef.current = null;
       streamingRef.current = deviceId;
+      fleet.current?.release(deviceId);
       dropSession();
       setSecurity({ kind: "securing" });
       void (async () => {
@@ -1031,8 +1060,10 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   const handleEvent = useCallback(
     (payload: DashboardEvent): void => {
       const viewing = viewingRef.current;
+      if (fleet.current?.handle(payload) === true) return;
       switch (payload.type) {
         case "snapshot": {
+          fleet.current?.connected(payload.numbers === true);
           setMachines(sortByName(payload.machines));
           // Fresh socket: resume the view that was open, if it's still ours.
           if (viewing === null) break;
@@ -1066,6 +1097,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
         case "view_accepted": {
           const session = sessionRef.current;
           if (viewing !== payload.deviceId || session === null) break;
+          if (!session.isAnsweredBy(payload.statement)) break;
           session.accept(payload).then(
             () => {
               if (sessionRef.current === session && session.role !== null) {
@@ -1600,6 +1632,29 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
     processes: () => metricsManagerRef.current?.requestProcesses(),
   }).current;
 
+  // The machine being used isn't in the fleet: its own view has its numbers.
+  const fleetRangeRef = useRef<MetricsRange | null>(null);
+  const watchFleet = useCallback((range: MetricsRange | null): void => {
+    const before = fleetRangeRef.current;
+    fleetRangeRef.current = range;
+    if ((before === null) !== (range === null)) metricsManagerRef.current?.watch(range !== null);
+    if (range !== null) metricsManagerRef.current?.requestHistory(range);
+    fleet.current?.watch(range);
+  }, []);
+  useEffect(() => fleet.current?.update(machines, viewingId), [machines, viewingId]);
+  useEffect(
+    () => () => {
+      fleet.current?.watch(null);
+      if (fleetTimerRef.current !== null) window.clearTimeout(fleetTimerRef.current);
+      fleetTimerRef.current = null;
+    },
+    [],
+  );
+  const wholeFleet = useMemo(
+    () => (viewingId === null ? fleetState : { ...fleetState, [viewingId]: { ...metrics, refused: null } }),
+    [fleetState, metrics, viewingId],
+  );
+
   const stopView = useCallback((): void => {
     if (viewingRef.current === null) return;
     if (streamingRef.current !== null) send({ type: "stop_view", deviceId: streamingRef.current });
@@ -1736,6 +1791,8 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
     metrics,
     metricsActions,
     sparks,
+    fleet: wholeFleet,
+    watchFleet,
     enrollmentChecks,
     elevated,
     elevate,

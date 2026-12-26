@@ -129,7 +129,8 @@ export function hasFeature(machine: Machine, feature: Feature): boolean {
 export type PowerAction = "lock" | "sign_out" | "restart" | "shut_down" | "sleep" | "hibernate";
 
 export type DashboardEvent =
-  | { type: "snapshot"; machines: Machine[] }
+  // `numbers`: the relay knows views that are only for a machine's analytics.
+  | { type: "snapshot"; machines: Machine[]; numbers?: boolean }
   | { type: "machine_updated"; machine: Machine }
   | { type: "machine_removed"; id: string }
   | { type: "capture_ended"; deviceId: string }
@@ -229,7 +230,7 @@ export const WHEEL_DELTA = 120;
 // Only acted on while watching the machine with a control (or owner) role;
 // the relay drops anything else without a word.
 export type DashboardCommand =
-  | { type: "start_view"; deviceId: string; join: { statement: string; signature: string } }
+  | { type: "start_view"; deviceId: string; join: { statement: string; signature: string }; numbers?: boolean }
   | { type: "stop_view"; deviceId: string }
   // Asks for input, files and shells on this view once the session has
   // stepped up; answered with an elevation event.

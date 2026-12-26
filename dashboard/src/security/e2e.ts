@@ -359,6 +359,7 @@ export class ViewSession {
     private readonly machineKey: Uint8Array<ArrayBuffer>,
     private readonly exchangeKey: CryptoKeyPair,
     join: SignedStatement,
+    private readonly joinHash: string,
   ) {
     this.join = join;
   }
@@ -372,7 +373,14 @@ export class ViewSession {
       ["ephemeral", toBase64(await exportPublicKey(exchangeKey.publicKey))],
       ["time", String(Date.now())],
     ]);
-    return new ViewSession(machineId, machineKey, exchangeKey, await signed(identity, text));
+    const join = await signed(identity, text);
+    return new ViewSession(machineId, machineKey, exchangeKey, join, toBase64(await sha256(utf8(join.statement))));
+  }
+
+  // Whether an answer is to this request, and not to an earlier one for the
+  // same machine that was given up meanwhile. accept() checks the rest.
+  isAnsweredBy(statement: string): boolean {
+    return parseStatement(statement, "hawk-accept-v1")?.get("join") === this.joinHash;
   }
 
   get accepted(): boolean {
