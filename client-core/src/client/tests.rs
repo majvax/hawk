@@ -89,17 +89,29 @@ async fn say(socket: &mut Socket, event: Value) {
     socket.send(Message::Text(event.to_string().into())).await.unwrap();
 }
 
-/// The type of the next command. None if the client says nothing for a while.
-async fn hear(socket: &mut Socket) -> Option<String> {
+/// The next command. None if the client says nothing for a while.
+async fn hear_all(socket: &mut Socket) -> Option<Value> {
     let command = async {
         loop {
             if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
-                let command: Value = serde_json::from_str(&text).unwrap();
-                return command["type"].as_str().unwrap().to_owned();
+                return serde_json::from_str(&text).unwrap();
             }
         }
     };
     timeout(HEARTBEAT * 2, command).await.ok()
+}
+
+/// Its type.
+async fn hear(socket: &mut Socket) -> Option<String> {
+    Some(hear_all(socket).await?["type"].as_str().unwrap().to_owned())
+}
+
+/// What it does to which machine: "start_view m1", and whether that's only for
+/// its numbers.
+async fn hear_whom(socket: &mut Socket) -> Option<(String, bool)> {
+    let command = hear_all(socket).await?;
+    let text = |field| command[field].as_str().unwrap();
+    Some((format!("{} {}", text("type"), text("deviceId")), command["numbers"] == true))
 }
 
 /// Skips news up to the first this takes.
@@ -214,6 +226,84 @@ async fn a_view_follows_its_machine() {
     assert_eq!(hear(&mut socket).await.as_deref(), Some("start_view"));
     say(&mut socket, json!({ "type": "machine_removed", "id": "m1" })).await;
     news(&mut told, |news| matches!(news, News::Removed).then_some(())).await;
+}
+
+fn numbers(news: News) -> Option<(String, Numbers)> {
+    if let News::Numbers { machine, numbers } = news { Some((machine, numbers)) } else { None }
+}
+
+#[tokio::test]
+async fn numbers_come_beside_the_open_view() {
+    let (relay, client, mut told, machine) = Relay::start().await;
+    let started = |only| Some(("start_view m1".to_owned(), only));
+    client.watch_numbers(true);
+    let mut socket = relay.socket().await.unwrap();
+    // One that's shared for a single view, and one whose owner keeps them.
+    let mut others = [machine.clone(), machine.clone()];
+    for (other, id) in others.iter_mut().zip(["m2", "m3"]) {
+        other["id"] = json!(id);
+    }
+    others[0]["singleView"] = json!(true);
+    others[1]["role"] = json!("view");
+    let machines = json!([machine, others[0], others[1]]);
+    say(&mut socket, json!({ "type": "snapshot", "machines": machines, "numbers": true })).await;
+    assert_eq!(hear_whom(&mut socket).await, started(true));
+    assert_eq!(hear_whom(&mut socket).await, None);
+
+    // The machine itself takes over from its numbers, and they from it.
+    client.watch("m1");
+    assert_eq!(hear_whom(&mut socket).await, started(false));
+    client.stop();
+    assert_eq!(hear_whom(&mut socket).await, Some(("stop_view m1".to_owned(), false)));
+    assert_eq!(hear_whom(&mut socket).await, started(true));
+
+    // When it drops, it isn't asked again until it's back.
+    say(&mut socket, json!({ "type": "capture_ended", "deviceId": "m1" })).await;
+    assert_eq!(hear(&mut socket).await, None);
+    say(&mut socket, changed(&machine, "online", json!(false))).await;
+    say(&mut socket, changed(&machine, "online", json!(true))).await;
+    assert_eq!(hear_whom(&mut socket).await, started(true));
+
+    // Nor when it says no, until something about it changes.
+    say(&mut socket, json!({ "type": "view_rejected", "deviceId": "m1", "reason": "not today" })).await;
+    let refused = ("m1".to_owned(), Numbers::Refused("not today".to_owned()));
+    assert_eq!(news(&mut told, numbers).await, refused);
+    say(&mut socket, changed(&machine, "viewers", json!([]))).await;
+    assert_eq!(hear(&mut socket).await, None);
+    say(&mut socket, changed(&machine, "granted", json!(true))).await;
+    assert_eq!(hear_whom(&mut socket).await, started(true));
+
+    client.watch_numbers(false);
+    assert_eq!(hear_whom(&mut socket).await, Some(("stop_view m1".to_owned(), false)));
+    assert_eq!(hear(&mut socket).await, None);
+}
+
+#[tokio::test]
+async fn an_older_relay_is_not_asked_for_numbers() {
+    let (relay, client, mut told, machine) = Relay::start().await;
+    client.watch_numbers(true);
+    let mut socket = relay.socket_with(&machine).await;
+    assert_eq!(news(&mut told, numbers).await, ("m1".to_owned(), Numbers::Unsupported));
+    // It would have the machine capture its screen for them.
+    assert_eq!(hear(&mut socket).await, None);
+}
+
+#[tokio::test]
+async fn an_answer_to_the_view_before_is_passed_over() {
+    let (relay, client, mut told, machine) = Relay::start().await;
+    client.watch("m1");
+    let mut socket = relay.socket_with(&machine).await;
+    assert_eq!(hear(&mut socket).await.as_deref(), Some("start_view"));
+    let late = statement::build("hawk-accept-v1", &[("machine", "m1"), ("join", "another")]);
+    let answer = json!({
+        "type": "view_accepted", "deviceId": "m1", "statement": late, "signature": "bm8=", "wrappedKey": "bm8=",
+    });
+    say(&mut socket, answer).await;
+    // Refusing it would stop the view that's on its way.
+    assert_eq!(hear(&mut socket).await, None);
+    while let Ok(heard) = told.try_recv() {
+        assert!(!matches!(heard, News::Refused(_)));
+    }
 }
 
 #[tokio::test]

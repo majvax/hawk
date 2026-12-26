@@ -131,7 +131,7 @@ impl Viewer {
     async fn connect(api: &Api, me: &Identity) -> Self {
         let (mut sender, mut receiver) = socket::connect(api).await.unwrap();
         let machine = event(&mut receiver, |event| match event {
-            Event::Snapshot { mut machines } => machines.pop().filter(|machine| machine.online),
+            Event::Snapshot { mut machines, .. } => machines.pop().filter(|machine| machine.online),
             Event::MachineUpdated { machine } if machine.online => Some(*machine),
             _ => None,
         })
@@ -252,7 +252,7 @@ async fn enrolled(desktop: Option<PathBuf>) -> (World, Api, Identity) {
 
     let (_, mut receiver) = socket::connect(&api).await.unwrap();
     let machine: Machine = event(&mut receiver, |event| match event {
-        Event::Snapshot { mut machines } => machines.pop(),
+        Event::Snapshot { mut machines, .. } => machines.pop(),
         _ => None,
     })
     .await;

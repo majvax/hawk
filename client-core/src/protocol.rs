@@ -187,7 +187,12 @@ pub struct Answer {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum Event {
-    Snapshot { machines: Vec<Machine> },
+    Snapshot {
+        machines: Vec<Machine>,
+        /// Whether it knows views that are only for a machine's numbers.
+        #[serde(default)]
+        numbers: bool,
+    },
     MachineUpdated { machine: Box<Machine> },
     MachineRemoved { id: String },
     /// The machine dropped off while it was being viewed.
@@ -246,15 +251,23 @@ pub struct Command {
     sealed: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     nonce: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    numbers: bool,
 }
 
 impl Command {
     fn plain(kind: &'static str, machine: &str) -> Self {
-        Self { kind, device_id: machine.to_owned(), join: None, sealed: None, nonce: None }
+        Self { kind, device_id: machine.to_owned(), join: None, sealed: None, nonce: None, numbers: false }
     }
 
     pub fn start_view(machine: &str, join: Signed) -> Self {
         Self { join: Some(join), ..Self::plain("start_view", machine) }
+    }
+
+    /// The same, but only for how the machine is doing: it captures nothing
+    /// for this view, and nobody is told that someone watches.
+    pub fn start_numbers(machine: &str, join: Signed) -> Self {
+        Self { numbers: true, ..Self::start_view(machine, join) }
     }
 
     pub fn stop_view(machine: &str) -> Self {

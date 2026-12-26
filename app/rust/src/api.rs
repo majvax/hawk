@@ -24,6 +24,10 @@ use crate::pictures;
 use crate::vault;
 use crate::view::{self, Screen};
 
+fn metrics_header(range: Option<String>) -> serde_json::Value {
+    range.map_or(json!({}), |range| json!({ "range": range }))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Machine {
     pub id: String,
@@ -107,6 +111,14 @@ pub enum AppEvent {
     /// How the machine is doing, as JSON, by the ops of
     /// machine/service/metrics.hpp.
     Metrics { op: u8, data: String },
+    /// After [`Client::watch_numbers`], this one takes [`Client::ask_numbers`].
+    /// It knows of nothing it was asked before.
+    NumbersReady { machine: String },
+    /// The same as [`AppEvent::Metrics`], from one of all the machines.
+    Numbers { machine: String, op: u8, data: String },
+    /// It has none for us, and why; without a reason, the relay is too old to
+    /// pass them on.
+    NoNumbers { machine: String, reason: Option<String> },
     /// Its config, as JSON: asked for, or as it is after a change.
     Config { config: String },
     /// Whether [`Client::end_process`] did, and if not why.
@@ -694,8 +706,26 @@ impl Client {
     /// Asks how the machine is doing. Answered with [`AppEvent::Metrics`].
     #[frb(sync)]
     pub fn ask_metrics(&self, op: u8, range: Option<String>) {
-        let header = range.map_or(json!({}), |range| json!({ "range": range }));
+        let header = metrics_header(range);
         view::act(&self.connection, move |view| view.message(Request::Metrics, op, &header, &[]));
+    }
+
+    /// Whether to have the numbers of every machine that's online and shares
+    /// them, beside those of the open view.
+    #[frb(sync)]
+    pub fn watch_numbers(&self, wanted: bool) {
+        if let Some(connection) = lock(&self.connection).as_ref() {
+            connection.watch_numbers(wanted);
+        }
+    }
+
+    /// Asks one of those how it's doing, as [`Client::ask_metrics`]. Answered
+    /// with [`AppEvent::Numbers`].
+    #[frb(sync)]
+    pub fn ask_numbers(&self, machine: String, op: u8, range: Option<String>) {
+        if let Some(connection) = lock(&self.connection).as_ref() {
+            connection.ask_numbers(&machine, op, metrics_header(range));
+        }
     }
 
     /// Answered with [`AppEvent::Config`].

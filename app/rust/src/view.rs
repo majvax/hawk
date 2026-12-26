@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hawk_client::api::Compatibility;
-use hawk_client::client::{Client as Connection, News};
+use hawk_client::client::{Client as Connection, News, Numbers};
 use hawk_client::crypto::to_base64;
 use hawk_client::protocol::{self, ClipboardAccess, Command, Role};
-use hawk_client::session::{Reply, Request, SessionError};
+use hawk_client::session::{Message, Reply, Request, SessionError};
 use hawk_client::view::{ProcessEnded, Update, View};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::Receiver;
@@ -213,6 +213,11 @@ fn progress(screen: &Mutex<Screen>, round_trip: Option<Duration>) -> Vec<AppEven
     [Some(AppEvent::Stats { stats }), size, failure, no_sound].into_iter().flatten().collect()
 }
 
+/// How a machine is doing, as JSON: in the data, or in the header if it's short.
+fn metrics(message: Message) -> Option<String> {
+    if message.data.is_empty() { Some(message.header.to_string()) } else { String::from_utf8(message.data).ok() }
+}
+
 fn on_news(
     news: News,
     screen: &Mutex<Screen>,
@@ -258,9 +263,14 @@ fn on_news(
             Some(AppEvent::Shell { op: message.op, header: message.header.to_string(), data: message.data })
         }
         News::View(Update::Message(Reply::Metrics, message)) => {
-            let data = if message.data.is_empty() { message.header.to_string() } else { String::from_utf8(message.data).ok()? };
-            Some(AppEvent::Metrics { op: message.op, data })
+            Some(AppEvent::Metrics { op: message.op, data: metrics(message)? })
         }
+        News::Numbers { machine, numbers } => Some(match numbers {
+            Numbers::Ready => AppEvent::NumbersReady { machine },
+            Numbers::Message(message) => AppEvent::Numbers { machine, op: message.op, data: metrics(message)? },
+            Numbers::Refused(reason) => AppEvent::NoNumbers { machine, reason: Some(reason) },
+            Numbers::Unsupported => AppEvent::NoNumbers { machine, reason: None },
+        }),
         News::View(Update::Message(Reply::Config, message)) => Some(AppEvent::Config { config: message.header.to_string() }),
         News::View(Update::Message(Reply::Audio, message)) => outputs(&message.header),
         News::View(Update::ProcessEnded(answer)) => {
