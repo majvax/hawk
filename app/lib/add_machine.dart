@@ -43,15 +43,8 @@ class _AddMachineState extends State<AddMachine> {
     setState(() => _error = null);
     final (:name, :text) = setupFile(widget.code, relayHost(widget.client));
     try {
-      final place = await localFiles.save(name);
-      if (place == null) return;
-      try {
-        await widget.client.writeFile(to: place.file, text: text);
-      } catch (_) {
-        place.discard().ignore();
-        rethrow;
-      }
-      if (mounted) setState(() => _saved = true);
+      final saved = await saveText(widget.client, name, text);
+      if (mounted && saved) setState(() => _saved = true);
     } catch (error) {
       if (mounted) setState(() => _error = describe(error));
     }

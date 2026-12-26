@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `chord`, `files`, `input`, `issued_after`, `lock`, `sign`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -31,11 +31,21 @@ abstract class Client implements RustOpaqueInterface {
   /// Asks how the machine is doing. Answered with [`AppEvent::Metrics`].
   void askMetrics({required int op, String? range});
 
+  /// What the relay takes as the password where it wants one.
+  Future<String> authKey({required String email, required String password});
+
   void cancelTransfer({required String id});
 
   /// Changes it: JSON with the `version` it was made against and the
   /// `changes`. Answered the same.
   void changeConfig({required String change});
+
+  /// Signs out every other session. The account's key stays the same.
+  Future<void> changePassword({
+    required String email,
+    required String current,
+    required String next,
+  });
 
   /// `pin` is the relay's key, for one with a self-signed certificate.
   static Client create({required String relay, String? pin}) =>
@@ -88,6 +98,9 @@ abstract class Client implements RustOpaqueInterface {
   /// A new one-time code, for the relay to be told of. Only its hash and the
   /// binding go there.
   Enrollment newEnrollment();
+
+  /// This account's own, for others to compare.
+  String ownFingerprint();
 
   /// Puts text on the machine's clipboard, 256 KB at most.
   void paste({required String text});

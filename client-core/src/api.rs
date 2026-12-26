@@ -52,6 +52,8 @@ pub enum ApiError {
     LegacyAccount,
     #[error("the encryption key couldn't be opened with this password")]
     LockedKey,
+    #[error("the current password is wrong")]
+    WrongPassword,
 }
 
 impl From<reqwest::Error> for ApiError {
@@ -217,7 +219,8 @@ impl Api {
         let tls = tls::config(pin);
         let client = reqwest::Client::builder()
             .tls_backend_preconfigured(tls.clone())
-            .user_agent(concat!("Hawk/", env!("CARGO_PKG_VERSION")))
+            // Shown among the account's sessions, by the system alone.
+            .user_agent(format!("Hawk/{} ({})", env!("CARGO_PKG_VERSION"), system()))
             // The relay never redirects, and what's sent isn't for anyone else.
             .redirect(reqwest::redirect::Policy::none())
             .timeout(TIMEOUT)
@@ -323,6 +326,16 @@ impl Api {
 
     /// Needs a Tokio runtime: the slow part runs on its blocking threads.
     pub async fn log_in(&self, email: &str, password: &str) -> Result<LogIn, ApiError> {
+        let stretched = self.stretched(email, password).await?;
+        let answer =
+            self.post("/api/login", &json!({ "email": email, "password": stretched.auth_key.as_str() })).await?;
+        match answer {
+            LogInAnswer::NeedsCode { ticket, .. } => Ok(LogIn::NeedsCode(Box::new(PendingLogIn { ticket, stretched }))),
+            LogInAnswer::Done(user) => self.unlock(user, &stretched).await.map(LogIn::Done),
+        }
+    }
+
+    async fn iterations(&self, email: &str) -> Result<u32, ApiError> {
         let params: LogInParams = self.post("/api/login/params", &json!({ "email": email })).await?;
         // Such an account signs in with its password itself. The relay
         // could claim that of any account to get at a password, so this
@@ -333,13 +346,34 @@ impl Api {
         if !(MIN_ITERATIONS..=MAX_ITERATIONS).contains(&params.iterations) {
             return Err(ApiError::BadAnswer("it asks for the password to be stretched too little or too much"));
         }
-        let stretched = stretch_apart(password, email, params.iterations).await?;
-        let answer =
-            self.post("/api/login", &json!({ "email": email, "password": stretched.auth_key.as_str() })).await?;
-        match answer {
-            LogInAnswer::NeedsCode { ticket, .. } => Ok(LogIn::NeedsCode(Box::new(PendingLogIn { ticket, stretched }))),
-            LogInAnswer::Done(user) => self.unlock(user, &stretched).await.map(LogIn::Done),
-        }
+        Ok(params.iterations)
+    }
+
+    async fn stretched(&self, email: &str, password: &str) -> Result<Stretched, ApiError> {
+        stretch_apart(password, email, self.iterations(email).await?).await
+    }
+
+    /// What the relay is sent as the password, to confirm an action with it.
+    pub async fn auth_key(&self, email: &str, password: &str) -> Result<Zeroizing<String>, ApiError> {
+        Ok(self.stretched(email, password).await?.auth_key)
+    }
+
+    /// Encrypts the identity key again, under the new password; the key itself
+    /// stays. Signs out every other session. A step-up action.
+    pub async fn change_password(&self, email: &str, current: &str, next: &str) -> Result<(), ApiError> {
+        let iterations = self.iterations(email).await?;
+        let before = stretch_apart(current, email, iterations).await?;
+        let identity = self.identity(&before).await.map_err(|error| match error {
+            ApiError::LockedKey => ApiError::WrongPassword,
+            error => error,
+        })?;
+        let after = stretch_apart(next, email, iterations).await?;
+        let body = json!({
+            "currentPassword": before.auth_key.as_str(),
+            "newPassword": after.auth_key.as_str(),
+            "wrappedKey": to_base64(&identity.wrap(&after)),
+        });
+        self.submit(Method::POST, "/api/account/password", &body).await
     }
 
     /// `code` is from an authenticator app, or a recovery code. After a
@@ -350,12 +384,15 @@ impl Api {
     }
 
     async fn unlock(&self, user: User, stretched: &Stretched) -> Result<SignedIn, ApiError> {
+        Ok(SignedIn { user, identity: self.identity(stretched).await? })
+    }
+
+    async fn identity(&self, stretched: &Stretched) -> Result<Identity, ApiError> {
         let key: AccountKey = self.get("/api/account/key").await?;
         let (Ok(wrapped), Ok(public)) = (from_base64(&key.wrapped_key), from_base64(&key.public_key)) else {
             return Err(ApiError::BadAnswer("the account's key isn't base64"));
         };
-        let identity = Identity::unwrap(stretched, &wrapped, &public).map_err(|_| ApiError::LockedKey)?;
-        Ok(SignedIn { user, identity })
+        Identity::unwrap(stretched, &wrapped, &public).map_err(|_| ApiError::LockedKey)
     }
 
     /// Creates the account an invite link is for. `invite` is the link's
@@ -385,6 +422,18 @@ impl Api {
         let result = self.send(Method::POST, "/api/logout", None::<&()>).await;
         self.set_token(None);
         result.map(drop)
+    }
+}
+
+/// As browsers name it.
+fn system() -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "Windows",
+        "android" => "Android",
+        "macos" => "Macintosh",
+        "ios" => "iPhone",
+        "linux" => "Linux",
+        other => other,
     }
 }
 

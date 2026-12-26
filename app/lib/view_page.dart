@@ -793,7 +793,7 @@ class _ViewPageState extends State<ViewPage> {
             color: driving ? Hawk.accent : null,
             child: Label(
               driving ? 'Control' : 'Live',
-              style: strong.copyWith(color: driving ? Hawk.base : Hawk.accent),
+              style: strong.copyWith(color: driving ? Hawk.onAccent : Hawk.accent),
             ),
           ),
         Expanded(

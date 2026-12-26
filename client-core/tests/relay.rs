@@ -357,7 +357,7 @@ async fn a_client_signs_in_and_views_a_machine() {
     let added: Value = api
         .post("/api/account/mfa/totp", &json!({
             "secret": secret, "code": totp(secret), "label": "test",
-            "password": hawk_client::account::stretch(PASSWORD, EMAIL, 600_000.try_into().unwrap()).auth_key.as_str(),
+            "password": api.auth_key(EMAIL, PASSWORD).await.unwrap().as_str(),
         }))
         .await
         .unwrap();
@@ -369,6 +369,19 @@ async fn a_client_signs_in_and_views_a_machine() {
     let again = second.finish_log_in(&pending, recovery(0)).await.unwrap();
     assert_eq!(again.identity.public_key(), me.identity.public_key());
     second.step_up(recovery(1)).await.unwrap();
+
+    // A new password signs in to the same key, and ends the other sessions.
+    let next = "another long enough one";
+    assert!(matches!(second.change_password(EMAIL, "not the password", next).await, Err(ApiError::WrongPassword)));
+    second.change_password(EMAIL, PASSWORD, next).await.unwrap();
+    assert_eq!(api.session().await.unwrap(), None);
+    let third = relay.api(Some(relay.pin));
+    assert!(third.log_in(EMAIL, PASSWORD).await.is_err());
+    let Ok(LogIn::NeedsCode(pending)) = third.log_in(EMAIL, next).await else { panic!("no code asked for") };
+    let after = third.finish_log_in(&pending, recovery(2)).await.unwrap();
+    assert_eq!(after.identity.public_key(), me.identity.public_key());
+    let sessions: Value = third.get("/api/sessions").await.unwrap();
+    assert_eq!(sessions[0]["userAgent"], format!("Hawk/{} (Linux)", env!("CARGO_PKG_VERSION")));
 
     // A session kept from before still works, and one that's over says so.
     let token = second.token().unwrap().to_string();

@@ -107,7 +107,11 @@ class Tag extends StatelessWidget {
           fontSize: 9.5,
           letterSpacing: 0.95,
           height: 1.1,
-          color: solid ? Hawk.base : tone ?? Hawk.fg2,
+          color: !solid
+              ? tone ?? Hawk.fg2
+              : tone == Hawk.accent
+              ? Hawk.onAccent
+              : Hawk.base,
         ),
       ),
     );
@@ -143,7 +147,7 @@ class HawkButton extends StatelessWidget {
     final (Color? fill, Color ink, Color edge) = switch (look) {
       Look.plain => (null, Hawk.fg, Hawk.lineStrong),
       Look.primary => (Hawk.fg, Hawk.base, Hawk.fg),
-      Look.accent => (Hawk.accent, Hawk.base, Hawk.accent),
+      Look.accent => (Hawk.accent, Hawk.onAccent, Hawk.accent),
       Look.ghost => (null, Hawk.fg2, Colors.transparent),
       Look.danger => (null, Hawk.err, Hawk.tint(Hawk.err, 0.45)),
     };
@@ -202,6 +206,7 @@ class Field extends StatelessWidget {
     this.secret = false,
     this.autofocus = false,
     this.last = false,
+    this.lines = 1,
   });
 
   final String label;
@@ -215,6 +220,9 @@ class Field extends StatelessWidget {
 
   /// Enter sends the form instead of going to the next field.
   final bool last;
+
+  /// How many it has room for. With several, Enter goes to the next.
+  final int lines;
 
   @override
   Widget build(BuildContext context) {
@@ -232,9 +240,15 @@ class Field extends StatelessWidget {
             autocorrect: false,
             enableSuggestions: false,
             obscureText: secret,
-            keyboardType: keyboard,
+            minLines: lines,
+            maxLines: lines == 1 ? 1 : 10,
+            keyboardType: lines == 1 ? keyboard : TextInputType.multiline,
             autofillHints: autofill == null ? null : [autofill!],
-            textInputAction: last ? TextInputAction.done : TextInputAction.next,
+            textInputAction: lines > 1
+                ? TextInputAction.newline
+                : last
+                ? TextInputAction.done
+                : TextInputAction.next,
             cursorWidth: 1,
             style: Hawk.mono.copyWith(fontSize: touch ? 15 : 12.5),
             decoration: InputDecoration(

@@ -20,6 +20,7 @@ files.
 | `lib/activity.dart`, `lib/sharing.dart`, `lib/machine_settings.dart` | A machine's tabs, as in `dashboard/src/activity.ts` and `dashboard/src/pages/MachineAccess.tsx`: change them together |
 | `lib/live_tabs.dart`, `lib/metrics.dart`, `lib/machine_config.dart` | Those that need a connection, as in `dashboard/src/analytics/` and `dashboard/src/machineConfig.ts`: change them together |
 | `lib/add_machine.dart`, `lib/enrollment.dart` | Adding a PC, as in `dashboard/src/pages/Machines.tsx` and `dashboard/src/setupFile.ts`: change them together |
+| `lib/settings_page.dart`, `lib/two_factor.dart`, `lib/banners.dart` | The account, as in `dashboard/src/pages/Settings.tsx`, `TwoFactor.tsx` and `SignIns.tsx`: change them together |
 | `lib/kept.dart` | What's kept between runs |
 | `test/` | Every screen, against a pretend relay |
 | `lib/src/rust/`, `rust/src/frb_generated.rs` | Made by flutter_rust_bridge from `rust/src/api.rs` |
@@ -80,6 +81,21 @@ nothing is signed until you've compared fingerprints with them and confirmed it.
 The relay asks for a fresh two-factor code before it changes any of this, if you have two-factor on.
 
 <img src="activity.png" width="300" alt="A PC's activity on a phone: a view that ended, how long it took and how much was downloaded">
+
+## Settings
+
+![The settings: the accent color, the identity key, second factors and the sessions signed in](account.png)
+
+*Settings* is about your account: its second factors and recovery codes, who's signed in, where it may be used from,
+its password and its activity. A phone has *Log out* there too. The accent color is this device's own.
+
+Passkeys can't be made or used in the app: they need the web dashboard. An authenticator app and recovery codes work in
+both.
+
+When someone signs in to your account from somewhere new, the app asks if it was you. *Not me* signs out everything
+else.
+
+<img src="sign-in-alert.png" width="300" alt="The app asking about a sign-in from a new address and browser, with a button for each answer">
 
 ## Touch
 

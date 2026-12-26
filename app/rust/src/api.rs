@@ -261,6 +261,12 @@ pub struct RelayError {
     pub step_up: bool,
 }
 
+impl From<ApiError> for RelayError {
+    fn from(error: ApiError) -> Self {
+        Self { step_up: matches!(error, ApiError::Refused { step_up: true, .. }), message: error.to_string() }
+    }
+}
+
 /// A statement and its signature, for the relay to pass on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signed {
@@ -412,10 +418,23 @@ impl Client {
         let method = Method::from_bytes(method.as_bytes()).map_err(|_| wrong("not a method"))?;
         let body: Option<serde_json::Value> =
             body.map(|body| serde_json::from_str(&body)).transpose().map_err(|_| wrong("not JSON"))?;
-        self.api.text(method, &path, body.as_ref()).await.map_err(|error| RelayError {
-            step_up: matches!(error, ApiError::Refused { step_up: true, .. }),
-            message: error.to_string(),
-        })
+        Ok(self.api.text(method, &path, body.as_ref()).await?)
+    }
+
+    /// Signs out every other session. The account's key stays the same.
+    pub async fn change_password(&self, email: String, current: String, next: String) -> Result<(), RelayError> {
+        Ok(self.api.change_password(&email, &current, &next).await?)
+    }
+
+    /// What the relay takes as the password where it wants one.
+    pub async fn auth_key(&self, email: String, password: String) -> Result<String, RelayError> {
+        Ok(self.api.auth_key(&email, &password).await?.to_string())
+    }
+
+    /// This account's own, for others to compare.
+    #[frb(sync)]
+    pub fn own_fingerprint(&self) -> Result<String> {
+        Ok(fingerprint(lock(&self.identity).as_ref().ok_or_else(|| anyhow!("sign in first"))?.public_key()))
     }
 
     /// A new one-time code, for the relay to be told of. Only its hash and the

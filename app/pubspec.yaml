@@ -17,6 +17,7 @@ dependencies:
   file_selector_windows: ^0.9.3+6
   file_selector_platform_interface: ^2.7.0
   desktop_drop: ^0.8.4
+  qr: ^4.0.1
 
 dev_dependencies:
   flutter_test:

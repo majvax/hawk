@@ -16,7 +16,27 @@ abstract final class Hawk {
   static const fg3 = Color(0xFF525861);
 
   /// What's live or taking input, and nothing else.
-  static const accent = Color(0xFF00D5DF);
+  static Color get accent => look.value;
+
+  /// The accent, which each chooses for themselves.
+  static final look = ValueNotifier(accents.first.$1);
+
+  /// Clear of the colors below, so that none reads as a status. The first is
+  /// the usual one. As in dashboard/src/theme.ts.
+  static const accents = [
+    (Color(0xFF00D5DF), 'Cyan'),
+    (Color(0xFFFB7185), 'Rose'),
+    (Color(0xFFA3E635), 'Green'),
+    (Color(0xFFA78BFA), 'Violet'),
+    (Color(0xFF60A5FA), 'Blue'),
+    (Color(0xFFFB923C), 'Orange'),
+  ];
+
+  /// What reads best on it.
+  static Color get onAccent {
+    final light = accent.computeLuminance() + 0.05;
+    return light / 0.05 >= 1.05 / light ? base : const Color(0xFFFFFFFF);
+  }
 
   /// Beside the accent in a chart.
   static const second = Color(0xFFA78BFA);
@@ -57,7 +77,7 @@ abstract final class Hawk {
 }
 
 ThemeData hawkTheme() {
-  const scheme = ColorScheme.dark(
+  final scheme = ColorScheme.dark(
     primary: Hawk.fg,
     onPrimary: Hawk.base,
     secondary: Hawk.accent,
@@ -91,9 +111,9 @@ ThemeData hawkTheme() {
       bodyMedium: TextStyle(fontSize: 13, letterSpacing: 0, color: Hawk.fg, height: 1.4),
       bodySmall: TextStyle(fontSize: 11.5, letterSpacing: 0, color: Hawk.fg3, height: 1.4),
     ),
-    textSelectionTheme: const TextSelectionThemeData(
+    textSelectionTheme: TextSelectionThemeData(
       cursorColor: Hawk.fg,
-      selectionColor: Color(0x6600D5DF),
+      selectionColor: Hawk.accent.withAlpha(0x66),
       selectionHandleColor: Hawk.accent,
     ),
     inputDecorationTheme: InputDecorationThemeData(

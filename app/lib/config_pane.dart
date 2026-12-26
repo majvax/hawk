@@ -128,7 +128,7 @@ class _ConfigPaneState extends State<ConfigPane> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(setting.name, style: Hawk.mono),
-        if (changed) const Tag('Changed', tone: Hawk.accent),
+        if (changed) Tag('Changed', tone: Hawk.accent),
         if (setting.locked)
           const Tooltip(
             message: 'Only someone at the machine can change this (its config\'s [locked] list)',

@@ -76,7 +76,8 @@ impl From<&SessionOrigin> for Place {
 /// ever names from these lists: it goes in emails, and the header is
 /// whatever the client sent.
 fn browser_name(user_agent: Option<&str>) -> String {
-    const BROWSERS: [(&[&str], &str); 5] = [
+    const BROWSERS: [(&[&str], &str); 6] = [
+        (&["Hawk/"], "Hawk app"),
         (&["Edg/"], "Edge"),
         (&["OPR/", "Opera"], "Opera"),
         (&["Firefox/"], "Firefox"),
@@ -295,6 +296,7 @@ mod tests {
         assert_eq!(place(HOME, Some(FIREFOX)).browser, "Firefox on Windows");
         assert_eq!(place("2001:db8:12:34::1", Some(CHROME)).network, "2001:db8:12::/48");
         assert_eq!(place(HOME, Some(CHROME)).browser, "Chrome on Linux");
+        assert_eq!(place(HOME, Some("Hawk/1.2.3 (Android)")).browser, "Hawk app on Android");
         assert_eq!(place(HOME, None).browser, UNKNOWN_BROWSER);
         // Nothing the client wrote gets into an email.
         assert_eq!(place(HOME, Some("Your account is locked, call 555")).browser, UNKNOWN_BROWSER);

@@ -183,6 +183,18 @@ class FakeClient implements Client {
       Signed(statement: 'revoke $machine from $recipient after $before', signature: 'signed');
 
   @override
+  Future<void> changePassword({required String email, required String current, required String next}) async {
+    if (current != 'the password') throw const RelayError(message: 'the current password is wrong', stepUp: false);
+    calls.add('password of $email is now $next');
+  }
+
+  @override
+  Future<String> authKey({required String email, required String password}) async => 'key from $password';
+
+  @override
+  String ownFingerprint() => 'CAFE BABE of mine';
+
+  @override
   Enrollment newEnrollment() =>
       const Enrollment(code: '01234-56789-ABCDE-FGHJK-MNPQR', hash: 'the hash', ownerBinding: 'the binding');
 

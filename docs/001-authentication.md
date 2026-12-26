@@ -17,8 +17,8 @@ Accounts are invite-only; there is no open sign-up.
   user's sessions, closes their open dashboards and disconnects the
   machines they own, immediately. Being admin does not grant access to
   other people's machines.
-- **Settings:** every user's Settings tab picks the dashboard's accent
-  color (kept in that browser), shows their identity key's fingerprint,
+- **Settings:** every user's Settings tab, in the dashboard and the native
+  app, picks the accent color (kept on that device), shows their identity key's fingerprint,
   changes their password (the current one is checked first; wrong guesses
   count toward the login throttle) and lists their sessions with the
   browser and IP each signed in from. A session can be revoked on its own,

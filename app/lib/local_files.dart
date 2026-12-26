@@ -26,6 +26,19 @@ Future<void> sendFiles(Client client, List<Chosen> files, {Offset? at}) async {
   if (failure != null) throw failure;
 }
 
+/// To a file of their choosing. False when they chose none.
+Future<bool> saveText(Client client, String name, String text) async {
+  final place = await localFiles.save(name);
+  if (place == null) return false;
+  try {
+    await client.writeFile(to: place.file, text: text);
+  } catch (_) {
+    place.discard().ignore();
+    rethrow;
+  }
+  return true;
+}
+
 /// Asks which of this device's files to use, in the system's own dialogs.
 abstract class LocalFiles {
   /// Empty when nothing was chosen.
