@@ -9,6 +9,7 @@ import 'package:hawk/local_files.dart';
 import 'package:hawk/main.dart';
 import 'package:hawk/shells.dart';
 import 'package:hawk/src/rust/api.dart';
+import 'package:hawk/touch_view.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'fake_client.dart';
@@ -252,13 +253,143 @@ void main() {
     client.events.add(const AppEvent.elevated(elevated: true));
     await tester.pumpAndSettle();
     expect(find.text('CONTROL'), findsOneWidget);
-    await tester.tap(find.text('ESC'));
-    expect(client.calls.sublist(client.calls.length - 2), ['Escape down', 'Escape up']);
     await picture(tester, 'control-phone');
 
     await tester.tap(find.bySemanticsLabel('Disconnect').first);
     await tester.pumpAndSettle();
     expect(client.calls.last, 'stop');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('fingers: a touchpad or a touchscreen, and the keys a phone lacks', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('hawk/video'),
+      (call) async => call.method == 'texture' ? 1 : null,
+    );
+    final client = await open(tester, phone, few);
+    await tester.tap(find.text('Living room PC'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONNECT'));
+    await tester.pumpAndSettle();
+    client.events.add(const AppEvent.watching(canControl: true, canShell: false, clipboard: false, files: false));
+    await tester.pumpAndSettle();
+    var screen = tester.getRect(find.byType(TouchView));
+    final middle = screen.center;
+    const click = ['left down', 'left up'];
+    client.calls.clear();
+
+    Rect shown() => tester.getRect(find.byType(Texture));
+    Future<void> pinch() async {
+      final one = await tester.startGesture(middle - const Offset(40, 0));
+      final two = await tester.startGesture(middle + const Offset(40, 0));
+      await one.moveBy(const Offset(-40, 0));
+      await two.moveBy(const Offset(40, 0));
+      await one.up();
+      await two.up();
+      await tester.pumpAndSettle();
+    }
+
+    // Who only watches can look closer, and that's all.
+    expect(find.text('TRACKPAD'), findsNothing);
+    expect(find.text('FIT'), findsNothing);
+    await tester.tapAt(middle);
+    await pinch();
+    expect(shown().width, closeTo(phone.width * 2, 0.01));
+    expect(client.pointer, isNull);
+    expect(client.calls, isEmpty);
+    await tester.tap(find.text('FIT'));
+    await tester.pumpAndSettle();
+    expect(shown().width, phone.width);
+    expect(find.text('FIT'), findsNothing);
+
+    // A touchpad, on a phone: anywhere on the screen, black included.
+    client.events.add(const AppEvent.elevated(elevated: true));
+    await tester.pumpAndSettle();
+    screen = tester.getRect(find.byType(TouchView));
+    await tester.dragFrom(screen.topLeft + const Offset(20, 20), const Offset(39, 0));
+    await tester.pumpAndSettle();
+    final (x, y) = client.pointer!;
+    expect(x, greaterThanOrEqualTo(0.6));
+    expect(y, 0.5);
+    expect(client.calls, isEmpty);
+    await tester.tapAt(screen.bottomCenter - const Offset(0, 20));
+    expect(client.calls, click);
+    expect(client.pointer, (x, y));
+    // Held, then dragged.
+    client.calls.clear();
+    final held = await tester.startGesture(middle);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(client.calls, ['left down']);
+    await held.moveBy(const Offset(0, 20));
+    await held.up();
+    expect(client.calls, click);
+    expect(client.pointer!.$2, greaterThan(y));
+
+    // Zoomed in, the picture follows the pointer.
+    await pinch();
+    final before = shown().left;
+    await tester.dragFrom(middle, const Offset(150, 0));
+    await tester.pumpAndSettle();
+    expect(shown().left, lessThan(before));
+    await tester.tap(find.text('FIT'));
+    await tester.pumpAndSettle();
+
+    // Or where it's touched, zoomed or not, which is remembered.
+    await tester.tap(find.text('TOUCH'));
+    await tester.pumpAndSettle();
+    expect(kept.trackpad, isFalse);
+    client.calls.clear();
+    await pinch();
+    final at = shown().topLeft + Offset(shown().width * 0.4, shown().height * 0.25);
+    await tester.tapAt(at);
+    expect(client.calls, click);
+    expect(client.pointer!.$1, closeTo(0.4, 1e-6));
+    expect(client.pointer!.$2, closeTo(0.25, 1e-6));
+    await tester.longPressAt(at);
+    expect(client.calls.skip(2), ['right down', 'right up']);
+    await tester.tap(find.text('TRACKPAD'));
+    await tester.tap(find.text('FIT'));
+    await tester.pumpAndSettle();
+
+    // The keys come with the keyboard. What's held is for the next one.
+    expect(find.text('Ctrl'), findsNothing);
+    await tester.tap(find.text('KEYBOARD'));
+    await tester.pumpAndSettle();
+    client.calls.clear();
+    await picture(tester, 'keys-phone');
+    // The modifiers all fit.
+    expect(tester.getRect(find.text('Win')).right, lessThan(phone.width));
+    Future<void> type(String text) async {
+      tester.testTextInput.enterText('\u200b\u200b$text');
+      await tester.pumpAndSettle();
+    }
+
+    await type('hé');
+    await tester.tap(find.text('Ctrl'));
+    await tester.pumpAndSettle();
+    await type('C');
+    await type('c');
+    expect(client.calls, ['type hé', 'ControlLeft+C', 'type c']);
+    client.calls.clear();
+    await tester.tap(find.text('Alt'));
+    await tester.tap(find.text('Tab'));
+    expect(client.calls, ['AltLeft down', 'Tab down', 'Tab up', 'AltLeft up']);
+    client.calls.clear();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Win'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Win'));
+    expect(client.calls, ['MetaLeft down', 'MetaLeft up']);
+    // A touch on the picture leaves the keyboard up; Android's own way of
+    // putting it away takes the keys too.
+    await tester.tapAt(middle);
+    await tester.pumpAndSettle();
+    expect(find.text('Ctrl'), findsOneWidget);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 600);
+    await tester.pumpAndSettle();
+    expect(find.text('Ctrl'), findsOneWidget);
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pumpAndSettle();
+    expect(find.text('Ctrl'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('the sound: on, until it\'s turned off', (tester) async {
