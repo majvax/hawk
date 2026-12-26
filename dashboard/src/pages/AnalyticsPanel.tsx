@@ -33,7 +33,7 @@ import { ANSWER_TIMEOUT_MS } from "./ConfigPanel.js";
 // --- Series ---------------------------------------------------------------------------------
 
 // The same columns whether they come from live samples or from history.
-interface Series {
+export interface Series {
   step: number; // seconds between points
   t: number[]; // unix seconds
   cpu: number[];
@@ -50,14 +50,14 @@ const SERIES_KEYS = ["t", "cpu", "mem", "gpu", "vram", "rx", "tx", "read", "writ
 
 const EMPTY_SERIES: Series = { step: 1, t: [], cpu: [], mem: [], gpu: [], vram: [], rx: [], tx: [], read: [], write: [] };
 
-function fromHistory(history: History): Series {
+export function fromHistory(history: History): Series {
   const { t, cpu, mem, gpu, vram, rx, tx, read, write, step } = history;
   return { step, t, cpu, mem, gpu, vram, rx, tx, read, write };
 }
 
 // The live chart: the machine's last five minutes (asked for once), then
 // every sample pushed since.
-function liveSeries(backfill: History | undefined, live: Sample[], now: number): Series {
+export function liveSeries(backfill: History | undefined, live: Sample[], now: number): Series {
   const source = backfill === undefined ? EMPTY_SERIES : fromHistory(backfill);
   // Copies: what's pushed below mustn't reach the cached history.
   const series: Series = { ...source, step: 1 };
@@ -94,7 +94,7 @@ const RANGE_LABEL: Record<MetricsRange | "live", string> = {
   "90d": "90 d",
 };
 
-const RANGE_SECONDS: Record<MetricsRange, number> = {
+export const RANGE_SECONDS: Record<MetricsRange, number> = {
   "5m": 300,
   "1h": 3600,
   "24h": 86400,

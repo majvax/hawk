@@ -41,6 +41,7 @@ import { AlertBadge, AlertToasts, AlertsDialog } from "./Alerts.js";
 import { AnalyticsPanel, type ProcessEnding, ProcessesPanel, Sparkline } from "./AnalyticsPanel.js";
 import { ANSWER_TIMEOUT_MS, ConfigPanel } from "./ConfigPanel.js";
 import { FilesPanel } from "./FilesPanel.js";
+import { FleetPage } from "./Fleet.js";
 import { ALL_DISPLAYS, type Displays, displayLabel, placeDisplays } from "../stream/displays.js";
 import { QUALITY_PRESETS, describeQuality } from "../stream/quality.js";
 import { KeyStorage, MachineSettings, SharingPanel } from "./MachineAccess.js";
@@ -69,7 +70,7 @@ function installCommand(enrollment: EnrollmentCode, program = "hawk-setup instal
 }
 
 // "up 02:14:07" while online, "seen 4m ago" otherwise.
-function presence(machine: Machine, now: number): string {
+export function presence(machine: Machine, now: number): string {
   if (machine.online) {
     if (machine.connectedAt === null) return "Online";
     return `up ${formatElapsed((now - Date.parse(machine.connectedAt)) / 1000)}`;
@@ -78,7 +79,7 @@ function presence(machine: Machine, now: number): string {
 }
 
 // The time limits on a share this user was given, if any.
-function accessTerms(machine: Machine): string {
+export function accessTerms(machine: Machine): string {
   if (machine.role === "owner") return "";
   return describeShareTerms({ startsAt: null, expiresAt: machine.accessExpiresAt, singleView: machine.singleView });
 }
@@ -201,12 +202,15 @@ export function MachinesPage({
         {enrollment !== null && <Enrollment enrollment={enrollment} onDone={() => setEnrollment(null)} />}
 
         {selected === null ? (
-          <Overview
+          <FleetPage
             machines={machines}
+            fleet={dashboard.fleet}
+            able={dashboard.fleetAble}
             viewingId={viewingId}
             alerts={alerts}
-            sparks={dashboard.sparks}
             now={now}
+            visible={visible}
+            onWatch={dashboard.watchFleet}
             onSelect={select}
             onConnect={connect}
             onAdd={() => void addMachine()}
@@ -387,12 +391,12 @@ function RailItem({
 }
 
 // Online, offline, or on its way back from a restart it announced.
-function statusText(machine: Machine): string {
+export function statusText(machine: Machine): string {
   if (machine.restarting === true) return machine.online ? "Restarting…" : "Restarting";
   return machine.online ? "Online" : "Offline";
 }
 
-function statusTone(machine: Machine): "ok" | "warn" | "idle" {
+export function statusTone(machine: Machine): "ok" | "warn" | "idle" {
   if (machine.restarting === true) return "warn";
   return machine.online ? "ok" : "idle";
 }
@@ -456,160 +460,6 @@ function MachineStrip({
             {machine.viewers.length === 0 ? "nobody" : machine.viewers.join(", ")}
           </span>
         </Metric>
-      )}
-    </div>
-  );
-}
-
-// A machine's sparklines in the list are only for one sampled lately: an
-// older line would pass for the machine's state now.
-const SPARK_FRESH_MS = 10_000;
-
-const percentLabel = (value: number): string => `${Math.round(value)}%`;
-
-// CPU and memory over the last few minutes, for a machine watched with
-// analytics lately; nothing otherwise (the relay never sees the numbers,
-// so only the machine being watched has any).
-function ListSparks({ sparks, machineId, now }: { sparks: SparkStore; machineId: string; now: number }): JSX.Element {
-  const at = sparks.updatedAt(machineId);
-  const series = at !== null && now - at <= SPARK_FRESH_MS ? sparks.series(machineId) : null;
-  if (series === null) return <span className="faint">—</span>;
-  return (
-    <span className="list-sparks">
-      <span className="list-spark">
-        <span className="faint">CPU</span>
-        <Sparkline values={series.cpu} label="CPU" format={percentLabel} floor={0} ceiling={100} />
-      </span>
-      <span className="list-spark">
-        <span className="faint">MEM</span>
-        <Sparkline values={series.mem} label="Memory" format={percentLabel} floor={0} ceiling={100} />
-      </span>
-    </span>
-  );
-}
-
-function Overview({
-  machines,
-  viewingId,
-  alerts,
-  sparks,
-  now,
-  onSelect,
-  onConnect,
-  onAdd,
-}: {
-  machines: Machine[];
-  viewingId: string | null;
-  alerts: Alerts;
-  sparks: SparkStore;
-  now: number;
-  onSelect: (id: string) => void;
-  onConnect: (machine: Machine) => void;
-  onAdd: () => void;
-}): JSX.Element {
-  const online = machines.filter((machine) => machine.online).length;
-  const owned = machines.filter((machine) => machine.role === "owner").length;
-  const watchers = machines.reduce((sum, machine) => sum + (machine.viewers?.length ?? 0), 0);
-
-  return (
-    <div className="overview">
-      <div className="overview-head">
-        <h1>Overview</h1>
-        <button type="button" className="btn" onClick={onAdd}>
-          Add machine
-        </button>
-      </div>
-      <div className="strip">
-        <Metric label="Online">
-          <Dot tone={online > 0 ? "ok" : "idle"} />
-          {online}
-        </Metric>
-        <Metric label="Offline" dim={machines.length - online === 0}>
-          {machines.length - online}
-        </Metric>
-        <Metric label="Yours">{owned}</Metric>
-        <Metric label="Shared with you" dim={machines.length - owned === 0}>
-          {machines.length - owned}
-        </Metric>
-        <Metric label="Watching yours" dim={watchers === 0}>
-          {watchers}
-        </Metric>
-      </div>
-
-      {machines.length === 0 ? (
-        <div className="pane-body">
-          <div className="block">
-            <h2>No machines yet</h2>
-            <p className="prose">
-              Add a PC by enrolling it with a one-time code, or ask someone on this server to share one of
-              theirs with your account.
-            </p>
-            <div>
-              <button type="button" className="btn btn-primary" onClick={onAdd}>
-                Add machine
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="table-wrap">
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Machine</th>
-                <th>Host</th>
-                <th>Status</th>
-                <th className="hide-narrow">Last minutes</th>
-                <th>Access</th>
-                <th>Watching</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {machines.map((machine) => (
-                <tr key={machine.id} className="clickable" onClick={() => onSelect(machine.id)}>
-                  <td>
-                    <span className="cell">
-                      <Dot tone={statusTone(machine)} title={statusText(machine)} />
-                      <span className="truncate">{machine.name}</span>
-                      {machine.id === viewingId && <Tag tone="accent">Live</Tag>}
-                      {machine.role === "owner" && machine.keyStorage === null && <Tag tone="err">Re-enroll</Tag>}
-                      <AlertBadge kinds={alerts.active[machine.id]} />
-                    </span>
-                  </td>
-                  <td className="mono muted">{machine.hostname}</td>
-                  <td className={machine.online ? "num" : "num muted"}>{presence(machine, now)}</td>
-                  <td className="hide-narrow">
-                    <ListSparks sparks={sparks} machineId={machine.id} now={now} />
-                  </td>
-                  <td>
-                    <span className="cell">
-                      {ROLE_LABEL[machine.role]}
-                      {machine.role !== "owner" && <span className="muted truncate">{machine.ownerEmail}</span>}
-                      {accessTerms(machine) !== "" && <Tag tone="warn">{accessTerms(machine)}</Tag>}
-                    </span>
-                  </td>
-                  <td className="muted">
-                    {machine.viewers === null ? "" : machine.viewers.join(", ") || <span className="faint">—</span>}
-                  </td>
-                  <td className="actions">
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={!machine.online || machine.id === viewingId}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onConnect(machine);
-                      }}
-                    >
-                      {machine.id === viewingId ? "Live" : "Connect"}
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
       )}
     </div>
   );

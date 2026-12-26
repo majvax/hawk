@@ -453,6 +453,9 @@ select {
 .tone-accent {
   --tone: var(--accent);
 }
+.tone-accent-2 {
+  --tone: var(--accent-2);
+}
 .tone-neutral {
   --tone: var(--fg-2);
 }
@@ -2833,25 +2836,6 @@ a.btn {
   grid-column: 1 / -1;
 }
 
-/* In the machine list: two small ones, CPU and memory. */
-.list-sparks {
-  display: inline-flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.list-spark {
-  display: inline-grid;
-  grid-template-columns: auto 64px;
-  align-items: center;
-  gap: 6px;
-  font-size: 10px;
-  letter-spacing: 0.08em;
-}
-
-.list-spark .sparkline {
-  height: 16px;
-}
 
 .temps {
   display: grid;
@@ -3108,4 +3092,346 @@ a.btn {
 .touch-bar button[aria-pressed="true"] {
   background: var(--accent);
   color: var(--on-accent);
+}
+
+/* --- Overview of all machines -------------------------------------------- */
+
+.fleet {
+  --lane: minmax(150px, 250px) repeat(3, minmax(0, 1fr)) 76px;
+}
+
+.fleet .overview-head {
+  flex-wrap: wrap;
+}
+
+.fleet-tiles {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.fleet-tile {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  min-width: 0;
+  padding: 14px;
+  background: var(--void);
+}
+
+.fleet-figure {
+  font-size: 34px;
+  font-weight: 300;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  color: var(--fg);
+  white-space: nowrap;
+}
+
+.fleet-figure small {
+  margin-left: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--fg-2);
+}
+
+.fleet-sub {
+  font-size: 12px;
+  color: var(--fg-2);
+}
+
+.fleet-tile .usage-track {
+  height: 2px;
+  margin-top: 8px;
+  background: var(--line);
+}
+
+.lanes {
+  outline: none;
+}
+
+.lanes:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.lanes-head,
+.lane {
+  display: grid;
+  grid-template-columns: var(--lane);
+  gap: 0 18px;
+  align-items: center;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.lanes-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  height: 30px;
+  background: var(--void);
+}
+
+.lanes-scale {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 10px;
+  white-space: nowrap;
+  color: var(--fg-2);
+}
+
+.lane {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.lane:hover {
+  background: var(--rail);
+}
+
+.lane-name {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lane-name .cell {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  min-width: 0;
+}
+
+.lane-name b {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.lane-name:hover b {
+  color: var(--accent);
+}
+
+.lane-about {
+  font-size: 11px;
+  color: var(--fg-2);
+}
+
+.lane-off .lane-name b,
+.lane-silent {
+  color: var(--fg-2);
+}
+
+.lane-silent {
+  grid-column: span 3;
+  font-size: 12px;
+}
+
+.lane-plot {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lane-value {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* The column's heading says it, where there are columns. */
+.lane-label {
+  display: none;
+}
+
+.lane-cpu .lane-chart {
+  color: var(--accent);
+}
+
+.lane-mem .lane-chart {
+  color: var(--accent-2);
+}
+
+.lane-net .lane-chart {
+  color: var(--fg-2);
+}
+
+.lane-chart {
+  position: relative;
+  height: 44px;
+  border-bottom: 1px solid var(--line-strong);
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+.lane-chart svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.lane-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.lane-cursor {
+  position: absolute;
+  inset: -4px auto 0;
+  width: 1px;
+  background: var(--fg-3);
+  pointer-events: none;
+}
+
+.lane-point {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  margin: 0 0 -4px -3.5px;
+  border: 2px solid var(--void);
+  border-radius: 50% !important;
+  background: currentColor;
+  pointer-events: none;
+}
+
+.disks-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 18px 14px 6px;
+  font-size: 11px;
+}
+
+.disks-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 0 28px;
+  padding: 0 14px 20px;
+}
+
+.disk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  padding: 10px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.disk:hover > :first-child {
+  color: var(--accent);
+}
+
+.disk .usage-track {
+  grid-column: 1 / -1;
+  background: var(--line);
+}
+
+.disk > :last-child {
+  grid-column: 1 / -1;
+  font-size: 11px;
+}
+
+@media (max-width: 1100px) {
+  .fleet-tiles {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .fleet-tile {
+    grid-column: span 2;
+  }
+
+  .fleet-tile:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+}
+
+@media (max-width: 860px) {
+  .fleet .overview-head .seg {
+    order: 1;
+    width: 100%;
+  }
+
+  .fleet .overview-head .seg > button {
+    flex: 1;
+    padding: 0;
+  }
+
+  .fleet-tile {
+    padding: 12px 14px;
+  }
+
+  .fleet-tile,
+  .fleet-tile:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+
+  .fleet-tile:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .fleet-figure {
+    font-size: 28px;
+  }
+
+  .lanes-head {
+    display: none;
+  }
+
+  .lane {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 14px;
+    padding: 14px;
+  }
+
+  .lane-value {
+    justify-content: space-between;
+  }
+
+  .lane-label {
+    display: inline;
+  }
+
+  .lane-name {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    padding-right: 90px;
+  }
+
+  .lane > .btn {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: end;
+    align-self: start;
+  }
+
+  .lane-net,
+  .lane-silent {
+    grid-column: 1 / -1;
+  }
 }
