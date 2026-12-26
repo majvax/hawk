@@ -131,6 +131,15 @@ class FakeClient implements Client {
   void paste({required String text}) => calls.add('paste $text');
 
   @override
+  void selectQuality({required String preset}) => calls.add('quality $preset');
+
+  @override
+  void power({required PowerAction action}) => calls.add('power ${action.name}');
+
+  @override
+  void pressSas() => calls.add('Ctrl+Alt+Del');
+
+  @override
   void selectDisplay({required String id}) => calls.add('show $id');
 
   @override
@@ -170,6 +179,10 @@ Machine machine(
   hasScreen: hasScreen,
   canShell: role == 'owner' || role == 'dev',
   canSendFiles: hasScreen && role != 'view',
+  canPower: hasScreen && (role == 'owner' || role == 'control'),
+  canSleep: true,
+  canHibernate: false,
+  canPressSas: hasScreen && (role == 'owner' || role == 'control'),
   version: '1.0.0',
   lastSeen: online ? null : 1766600000,
   singleView: false,

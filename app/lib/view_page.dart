@@ -13,6 +13,8 @@ import 'local_files.dart';
 import 'key_codes.dart';
 import 'kept.dart';
 import 'main.dart';
+import 'power.dart';
+import 'quality.dart';
 import 'shells.dart';
 import 'src/rust/api.dart';
 import 'terminal_pane.dart';
@@ -103,6 +105,12 @@ class _ViewPageState extends State<ViewPage> {
   /// Runs while the machine's clipboard is asked for.
   Timer? _asked;
 
+  /// Runs while Ctrl+Alt+Del waits for its answer.
+  Timer? _sasAsked;
+
+  /// The stream's preset, once the machine has said.
+  String? _quality;
+
   /// Buttons the machine was told are down, by the mouse or a drag.
   int _buttons = 0;
   final _keys = <PhysicalKeyboardKey, String>{};
@@ -125,6 +133,7 @@ class _ViewPageState extends State<ViewPage> {
   @override
   void dispose() {
     _asked?.cancel();
+    _sasAsked?.cancel();
     _lifecycle.dispose();
     unawaited(_events.cancel());
     _releaseAll();
@@ -203,6 +212,15 @@ class _ViewPageState extends State<ViewPage> {
           _displays = displays;
           _display = current;
         });
+      case AppEvent_Quality(:final preset):
+        setState(() => _quality = preset);
+      case AppEvent_Sas(:final failure):
+        _sasAsked?.cancel();
+        _say(
+          failure == null
+              ? 'Pressed Ctrl+Alt+Del: the PC shows its sign-in or security screen.'
+              : 'Ctrl+Alt+Del wasn\'t pressed. $failure',
+        );
       case AppEvent_Stats(:final stats):
         setState(() {
           _stats = stats;
@@ -235,6 +253,7 @@ class _ViewPageState extends State<ViewPage> {
     // let in.
     _watching = _elevated = _clipboard = false;
     _displays = const [];
+    _quality = null;
     _connectShells();
   });
 
@@ -353,6 +372,11 @@ class _ViewPageState extends State<ViewPage> {
       if (event is KeyDownEvent) unawaited(_paste(own: true));
       return KeyEventResult.handled;
     }
+    // This computer keeps Ctrl+Alt+Del for itself, so it's this, as elsewhere.
+    if (widget.machine.canPressSas && code == 'End' && held.isControlPressed && held.isAltPressed) {
+      if (event is KeyDownEvent) _pressSas();
+      return KeyEventResult.handled;
+    }
     _keys[event.physicalKey] = code;
     widget.client.pressKey(code: code, down: true);
     return KeyEventResult.handled;
@@ -419,6 +443,33 @@ class _ViewPageState extends State<ViewPage> {
     if (id == null || id == _display || !mounted) return;
     _releaseAll();
     widget.client.selectDisplay(id: id);
+  }
+
+  Future<void> _chooseQuality() async {
+    final quality = await showDialog<Quality>(
+      context: context,
+      builder: (_) => QualityDialog(current: _quality ?? ''),
+    );
+    if (quality != null && quality.name != _quality) widget.client.selectQuality(preset: quality.name);
+  }
+
+  Future<void> _choosePower() async {
+    final chosen = await showDialog<Object>(
+      context: context,
+      builder: (_) => PowerDialog(machine: widget.machine),
+    );
+    if (chosen == null || !mounted) return;
+    // It may have gone while the question was up.
+    if (!_watching || !_elevated) return _say('The PC isn\'t connected right now.');
+    if (chosen is! Power) return _pressSas();
+    widget.client.power(action: chosen.action);
+    _say(chosen.sent(widget.machine.name));
+  }
+
+  void _pressSas() {
+    widget.client.pressSas();
+    _sasAsked?.cancel();
+    _sasAsked = Timer(const Duration(seconds: 5), () => _say('The PC didn\'t answer Ctrl+Alt+Del.'));
   }
 
   // --- Dropped files ---------------------------------------------------------
@@ -642,12 +693,15 @@ class _ViewPageState extends State<ViewPage> {
     final items = [
       if (widget.machine.canSendFiles && !wide) item(Icons.folder_outlined, 'Files', () => _show(Pane.files)),
       if (_displays.length > 1 && _canControl) item(Icons.monitor, 'Choose the display', _chooseDisplay),
+      if (_quality != null && _canControl) item(Icons.tune, 'Quality', _chooseQuality),
       if (_clipboard && driving) item(Icons.content_paste, 'Paste my clipboard', _paste),
       if (_clipboard) item(Icons.content_copy, 'Copy the PC\'s clipboard to mine', _askForClipboard),
       if (_texture != null && !wide)
         kept.muted
             ? item(Icons.volume_up_outlined, 'Turn the sound on', _toggleSound)
             : item(Icons.volume_off_outlined, 'Turn the sound off', _toggleSound),
+      if (driving && (widget.machine.canPower || widget.machine.canPressSas))
+        item(Icons.power_settings_new, 'Power', _choosePower),
     ];
     if (items.isEmpty) return null;
     return PopupMenuButton(

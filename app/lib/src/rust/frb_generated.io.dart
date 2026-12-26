@@ -146,6 +146,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Placed dco_decode_placed(dynamic raw);
 
   @protected
+  PowerAction dco_decode_power_action(dynamic raw);
+
+  @protected
   (String, String) dco_decode_record_string_string(dynamic raw);
 
   @protected
@@ -297,6 +300,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Placed sse_decode_placed(SseDeserializer deserializer);
+
+  @protected
+  PowerAction sse_decode_power_action(SseDeserializer deserializer);
 
   @protected
   (String, String) sse_decode_record_string_string(
@@ -485,6 +491,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_placed(Placed self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_power_action(PowerAction self, SseSerializer serializer);
 
   @protected
   void sse_encode_record_string_string(
