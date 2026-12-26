@@ -12,6 +12,9 @@
 //!
 //! `--files FOLDER` is its drop folder: files can be sent there and fetched.
 //!
+//! `--code CODE` joins with a code from *Add machine* instead, as a real PC
+//! would: it needs no account, and stays in the list when stopped.
+//!
 //! `--invite TOKEN` creates the account first, and `--pin PIN` is for a
 //! self-signed relay. The file needs access unit delimiters (`aud=1`).
 
@@ -21,7 +24,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hawk_client::api::{Api, LogIn, RelayAddress};
-use hawk_client::crypto::{random, sha256, to_base64};
+use hawk_client::crypto::{sha256, to_base64};
+use hawk_client::enrollment::Code;
 use hawk_client::session::Message;
 use hawk_client::statement;
 use hawk_client::tls::{self, Pin};
@@ -31,7 +35,7 @@ use serde_json::{Value, json};
 #[path = "../tests/fake/mod.rs"]
 mod fake;
 
-use fake::{FakeMachine, Viewer, binding};
+use fake::{FakeMachine, Viewer};
 
 const FPS: u32 = 60;
 
@@ -53,11 +57,12 @@ fn access_units(file: &[u8]) -> Vec<(bool, Vec<u8>)> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let mut places = Vec::new();
-    let (mut pin, mut invite, mut sound, mut folder) = (None, None, Vec::new(), None);
+    let (mut pin, mut invite, mut code, mut sound, mut folder) = (None, None, None, Vec::new(), None);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--pin" => pin = Some(args.next().as_deref().and_then(Pin::parse).ok_or("--pin takes a relay's pin")?),
+            "--code" => code = Some(Code::parse(&args.next().ok_or("--code takes an enrollment code")?)),
             "--invite" => invite = args.next(),
             "--files" => folder = args.next().map(PathBuf::from),
             "--sound" => sound = packets(&std::fs::read(args.next().ok_or("--sound takes a file")?)?),
@@ -65,15 +70,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     let [relay, video] = places.as_slice() else {
-        return Err("usage: fake-machine RELAY FILE.h264 [--sound FILE] [--files FOLDER] [--pin PIN] [--invite TOKEN]".into());
+        return Err("usage: fake-machine RELAY FILE.h264 [--sound FILE] [--files FOLDER] [--pin PIN] [--invite TOKEN | --code CODE]".into());
     };
     let pictures = access_units(&std::fs::read(video)?);
     if pictures.is_empty() {
         return Err("no access unit delimiters in that file: encode it with aud=1".into());
     }
-    let (email, password) = (std::env::var("HAWK_EMAIL")?, std::env::var("HAWK_PASSWORD")?);
-
     let relay = RelayAddress::parse(relay)?;
+    if let Some(code) = code {
+        let mut machine = FakeMachine::enroll(&relay.to_string(), tls::config(pin), &code, "NEW-PC").await;
+        println!("NEW-PC is online with {} pictures. Ctrl+C stops it.", pictures.len());
+        tokio::select! {
+            () = play(&mut machine, &pictures, &sound, folder) => println!("the relay hung up"),
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        return Ok(());
+    }
+    let (email, password) = (std::env::var("HAWK_EMAIL")?, std::env::var("HAWK_PASSWORD")?);
     let api = Api::new(relay.clone(), pin, None)?;
     let me = if let Some(invite) = invite {
         api.sign_up(&invite, &email, &password).await?
@@ -83,11 +96,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             LogIn::NeedsCode(_) => return Err("use an account without a second factor".into()),
         }
     };
-    let code: String = random::<25>().iter().map(|byte| char::from(b"0123456789ABCDEFGHJKMNPQRSTVWXYZ"[usize::from(byte & 31)])).collect();
-    let owner = binding(&code, "hawk-enroll-owner-v1\0", me.identity.public_key());
-    let hash = to_base64(&sha256(code.as_bytes()));
-    let _: Value =
-        api.post("/api/machines/enroll", &json!({ "codeHash": hash, "ownerBinding": to_base64(&owner) })).await?;
+    let code = Code::generate();
+    let body = json!({ "codeHash": code.hash(), "ownerBinding": code.owner_binding(me.identity.public_key()) });
+    let _: Value = api.post("/api/machines/enroll", &body).await?;
     let mut machine = FakeMachine::enroll(&relay.to_string(), tls::config(pin), &code, "FAKE-PC").await;
     let endorsement = me.identity.sign(statement::machine(&machine.id, &machine.public_key()));
     let path = format!("/api/machines/{}", machine.id);

@@ -28,7 +28,7 @@ import {
 } from "../../dashboard/src/security/crypto.js";
 
 (globalThis as { window?: unknown }).window ??= globalThis;
-const { ViewSession, signGrant, signRevocation } = await import("../../dashboard/src/security/e2e.js");
+const { ViewSession, binding, codeHash, signGrant, signRevocation } = await import("../../dashboard/src/security/e2e.js");
 const { signUp } = await import("../../dashboard/src/security/keys.js");
 
 // --- An account, as signUp uploads it --------------------------------------
@@ -178,6 +178,16 @@ const terms = { role: "control", startsAt: null, expiresAt: 1_800_000_000, singl
 const grant = await signGrant(identity, machine, recipient, terms, null);
 const revocation = await signRevocation(identity, machine, recipient, grant);
 
+// --- Adding it ----------------------------------------------------------------
+
+const code = "01234-56789-ABCDE-FGHJK-MNPQR";
+const enrollment = {
+  code,
+  hash: await codeHash(code),
+  ownerBinding: toBase64(await binding(code, "hawk-enroll-owner-v1", viewerKey)),
+  machineBinding: toBase64(await binding(code, "hawk-enroll-machine-v1", machineKey)),
+};
+
 const vectors = {
   account: {
     email,
@@ -194,6 +204,7 @@ const vectors = {
     ownerPublicKey: toBase64(viewerKey),
     endorsement: toBase64(await sign(viewerKeys.privateKey, endorsed)),
   },
+  enrollment,
   share: { recipient, terms, grant, revocation },
   view: {
     join: session.join,

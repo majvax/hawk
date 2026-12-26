@@ -76,6 +76,11 @@ pub struct Machine {
     /// `tpm` or `software`; None if it must be enrolled again.
     #[serde(default)]
     pub key_storage: Option<String>,
+    /// Base64, from a new machine until its owner has vouched for it: the
+    /// one-time code it was added with, and its key bound to it. See
+    /// [`crate::enrollment::Code::was_used_by`].
+    pub enroll_code_hash: Option<String>,
+    pub enroll_binding: Option<String>,
     /// Whether the owner has signed a grant for this user.
     #[serde(default)]
     pub granted: bool,

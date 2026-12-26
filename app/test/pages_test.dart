@@ -701,6 +701,129 @@ void main() {
     expect(client.sent.last.$2, wanted.$2);
   }
 
+  const enrolled = {'expiresAt': 1766605000, 'relayPin': 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdE='};
+  const enroll = 'POST /api/machines/enroll';
+  const endorse = 'POST /api/machines/NEW-PC/endorsement';
+  Machine added({bool verified = false}) =>
+      machine('NEW-PC', verified: verified, enrollCode: verified ? null : 'the hash');
+
+  testWidgets('adding a PC: a code, a setup file, and its key verified', (tester) async {
+    final vault = FakeVault();
+    kept = Kept(vault);
+    final files = localFiles = FakeLocalFiles();
+    addTearDown(() => localFiles = SystemFiles());
+    final copied = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
+      return null;
+    });
+    final client = await open(tester, desktop, few);
+    client.answers[enroll] = enrolled;
+    await press(tester, 'ADD MACHINE');
+    // The relay hears neither the code nor whose key it's bound to.
+    expectSent(client, (enroll, {'codeHash': 'the hash', 'ownerBinding': 'the binding'}));
+    expect(kept.code('the hash'), '01234-56789-ABCDE-FGHJK-MNPQR');
+    expect(find.text('Waiting for it'), findsOneWidget);
+    await picture(tester, 'add-desktop');
+
+    expect(find.bySemanticsLabel(RegExp('Copy the key pin')), findsOneWidget);
+    await tester.tap(find.text('COPY').first);
+    await tester.pump();
+    expect(copied, ['01234-56789-ABCDE-FGHJK-MNPQR']);
+    await press(tester, 'SAVE THE SETUP FILE');
+    expect(files.saved, ['hawk-setup-relay.example.com.json']);
+    expect(jsonDecode(client.written.values.single), {
+      'hawkSetup': 1,
+      'relay': 'relay.example.com',
+      'pin': enrolled['relayPin'],
+      'code': '01234-56789-ABCDE-FGHJK-MNPQR',
+      'expiresAt': enrolled['expiresAt'],
+    });
+
+    client.events.add(AppEvent.machines(machines: [...few, added()]));
+    await tester.pumpAndSettle();
+    expectSent(client, (endorse, {'signature': 'signed key of NEW-PC'}));
+    expect(kept.code('the hash'), isNull);
+    final asked = client.sent.length;
+    client.events.add(AppEvent.machines(machines: [...few, added(verified: true)]));
+    await tester.pumpAndSettle();
+    expect(client.sent.length, asked);
+    await press(tester, 'OPEN NEW-PC');
+    expect(find.text('Add a machine'), findsNothing);
+    expect(find.text('CONNECT'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('adding a PC on a phone, with a fresh code first', (tester) async {
+    final client = await open(tester, phone, []);
+    client.answers[enroll] = const RelayError(message: 'confirm it', stepUp: true);
+    await press(tester, 'ADD MACHINE');
+    await press(tester, 'CANCEL');
+    expect(find.text('No machines yet'), findsOneWidget);
+    client.answers[enroll] = const RelayError(message: 'confirm your email address first', stepUp: false);
+    await press(tester, 'ADD MACHINE');
+    expect(find.text('confirm your email address first'), findsOneWidget);
+    await picture(tester, 'add-refused-phone');
+
+    client.answers[enroll] = enrolled;
+    await press(tester, 'ADD MACHINE');
+    expect(find.text('confirm your email address first'), findsNothing);
+    await picture(tester, 'add-phone');
+
+    // It connected minutes later: the code from the authenticator is due again.
+    client.answers[endorse] = const RelayError(message: 'confirm it', stepUp: true);
+    client.events.add(AppEvent.machines(machines: [added()]));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('NEW-PC connected with your code'), findsOneWidget);
+    await picture(tester, 'add-vouch-phone');
+    // Not now. It isn't asked again by itself, and can be done later.
+    await press(tester, 'CANCEL');
+    client.events.add(AppEvent.machines(machines: [added()]));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('NEW-PC connected'), findsNothing);
+    expect(find.text('NOT VERIFIED YET'), findsOneWidget);
+    await picture(tester, 'add-arrived-phone');
+    await press(tester, 'OPEN NEW-PC');
+    // The last tabs are out of sight.
+    await press(tester, 'SHARING');
+    await press(tester, 'MACHINE');
+    client.answers.remove(endorse);
+    client.sent.clear();
+    await press(tester, 'VERIFY');
+    expectSent(client, (endorse, {'signature': 'signed key of NEW-PC'}));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a machine whose key isn\'t bound to the code gets no word for it', (tester) async {
+    final client = await open(tester, phone, []);
+    client.answers[enroll] = enrolled;
+    client.honest = false;
+    await press(tester, 'ADD MACHINE');
+    client.sent.clear();
+    client.events.add(AppEvent.machines(machines: [added()]));
+    await tester.pumpAndSettle();
+    expect(client.sent, isEmpty);
+    expect(find.textContaining('may not be your machine'), findsOneWidget);
+    expect(find.text('OPEN NEW-PC'), findsNothing);
+    // Back to the list, as the system's own button does.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('UNVERIFIED'), findsOneWidget);
+    await press(tester, 'NEW-PC');
+    // The last tabs are out of sight.
+    await press(tester, 'SHARING');
+    await press(tester, 'MACHINE');
+    expect(find.textContaining('may not be your machine'), findsOneWidget);
+    expect(find.text('THE FINGERPRINTS MATCH'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a machine added elsewhere is left to its owner', (tester) async {
+    final client = await open(tester, desktop, [added()]);
+    expect(client.sent, isEmpty);
+    await press(tester, 'NEW-PC');
+    await press(tester, 'MACHINE');
+    expect(find.text('THE FINGERPRINTS MATCH'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('sharing: signed here, for the key first seen', (tester) async {
     // By the test's own clock, for it's waited for. Without a keyring, what's
     // seen holds until the app is closed.

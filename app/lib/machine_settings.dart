@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'add_machine.dart';
 import 'controls.dart';
+import 'enrollment.dart';
 import 'main.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
@@ -12,10 +14,11 @@ import 'widgets.dart';
 /// The machine itself, for its owner: its name, its key and its removal, as in
 /// dashboard/src/pages/MachineAccess.tsx.
 class MachineSettings extends StatefulWidget {
-  const MachineSettings({super.key, required this.client, required this.machine});
+  const MachineSettings({super.key, required this.client, required this.machine, this.check});
 
   final Client client;
   final Machine machine;
+  final KeyCheck? check;
 
   @override
   State<MachineSettings> createState() => _MachineSettingsState();
@@ -140,9 +143,17 @@ class _MachineSettingsState extends State<MachineSettings> {
             Text('You vouched for this key; viewers check every stream against it.', style: TextStyle(color: Hawk.fg2)),
           ],
         )
-      else ...[
+      else if (widget.check == KeyCheck.mismatch)
+        const ErrorNote(mismatchWarning)
+      else if (widget.check == KeyCheck.matches) ...[
         const Prose(
-          'Not verified yet, so nobody can watch it. The browser that made its enrollment code verifies it by itself. '
+          'Not verified yet, so nobody can watch it. Its key matches the enrollment code made here, so it\'s your '
+          'machine.',
+        ),
+        HawkButton('Verify', onPressed: _busy ? null : () => _verify(key)),
+      ] else ...[
+        const Prose(
+          'Not verified yet, so nobody can watch it. The app or browser that made its enrollment code verifies it by itself. '
           'From here, compare this fingerprint with the one on the machine: the line "machine key fingerprint" in '
           'C:\\ProgramData\\HawkService\\hawk-service.log, or hawk-agent fingerprint on Linux.',
         ),

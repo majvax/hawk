@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `chord`, `files`, `input`, `issued_after`, `lock`, `sign`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -55,6 +55,13 @@ abstract class Client implements RustOpaqueInterface {
   /// with [`AppEvent::ProcessEnded`].
   void endProcess({required PlatformInt64 pid, required PlatformInt64 started});
 
+  /// Whether the machine with this key had that code, going by its proof.
+  bool enrolledWith({
+    required String code,
+    required String key,
+    required String proof,
+  });
+
   Future<void> enterCode({required String code});
 
   /// For people to compare two keys by.
@@ -77,6 +84,10 @@ abstract class Client implements RustOpaqueInterface {
 
   /// The PC's sound, in this view and the next ones.
   void mute({required bool muted});
+
+  /// A new one-time code, for the relay to be told of. Only its hash and the
+  /// binding go there.
+  Enrollment newEnrollment();
 
   /// Puts text on the machine's clipboard, 256 KB at most.
   void paste({required String text});
@@ -189,6 +200,9 @@ abstract class Client implements RustOpaqueInterface {
 
   /// Without `screen`, only for the shells: its pictures aren't decoded.
   void watch({required String machine, required bool screen});
+
+  /// Writes a whole file, over one that's there.
+  Future<void> writeFile({required LocalFile to, required String text});
 }
 
 @freezed
@@ -304,6 +318,34 @@ sealed class AppEvent with _$AppEvent {
   }) = AppEvent_SignedOut;
 }
 
+/// What a new machine is added with.
+class Enrollment {
+  /// Never for the relay.
+  final String code;
+
+  /// What the relay knows it by.
+  final String hash;
+  final String ownerBinding;
+
+  const Enrollment({
+    required this.code,
+    required this.hash,
+    required this.ownerBinding,
+  });
+
+  @override
+  int get hashCode => code.hashCode ^ hash.hashCode ^ ownerBinding.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Enrollment &&
+          runtimeType == other.runtimeType &&
+          code == other.code &&
+          hash == other.hash &&
+          ownerBinding == other.ownerBinding;
+}
+
 class FilesNow {
   /// The drop folder's path there, once it was listed.
   final String? dir;
@@ -404,6 +446,11 @@ class Machine {
   /// again.
   final String? keyStorage;
 
+  /// For [`Client::enrolled_with`], from when it's added until it's verified:
+  /// what its one-time code is known by, and its proof that it had it.
+  final String? enrollCode;
+  final String? enrollProof;
+
   /// Unix seconds.
   final PlatformInt64? lastSeen;
 
@@ -440,6 +487,8 @@ class Machine {
     this.publicKey,
     required this.verified,
     this.keyStorage,
+    this.enrollCode,
+    this.enrollProof,
     this.lastSeen,
     this.accessEnds,
     required this.singleView,
@@ -471,6 +520,8 @@ class Machine {
       publicKey.hashCode ^
       verified.hashCode ^
       keyStorage.hashCode ^
+      enrollCode.hashCode ^
+      enrollProof.hashCode ^
       lastSeen.hashCode ^
       accessEnds.hashCode ^
       singleView.hashCode ^
@@ -504,6 +555,8 @@ class Machine {
           publicKey == other.publicKey &&
           verified == other.verified &&
           keyStorage == other.keyStorage &&
+          enrollCode == other.enrollCode &&
+          enrollProof == other.enrollProof &&
           lastSeen == other.lastSeen &&
           accessEnds == other.accessEnds &&
           singleView == other.singleView &&

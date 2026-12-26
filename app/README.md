@@ -3,7 +3,7 @@
 The app that's to take the place of the [Tauri one](../desktop-app/README.md),
 in Flutter, for Android, Windows and Linux (see
 [issue #3](https://github.com/majvax/hawk/issues/3)). It isn't released yet.
-It signs in and stays signed in, lists your machines, shows one's screen with
+It signs in and stays signed in, lists your machines and adds new ones, shows one's screen with
 its sound and lets you control it, opens terminals on it, and sends and fetches
 files.
 
@@ -19,6 +19,7 @@ files.
 | `lib/files_pane.dart`, `lib/local_files.dart` | The drop folder and its transfers, as in `dashboard/src/pages/FilesPanel.tsx`; the system's file dialogs |
 | `lib/activity.dart`, `lib/sharing.dart`, `lib/machine_settings.dart` | A machine's tabs, as in `dashboard/src/activity.ts` and `dashboard/src/pages/MachineAccess.tsx`: change them together |
 | `lib/live_tabs.dart`, `lib/metrics.dart`, `lib/machine_config.dart` | Those that need a connection, as in `dashboard/src/analytics/` and `dashboard/src/machineConfig.ts`: change them together |
+| `lib/add_machine.dart`, `lib/enrollment.dart` | Adding a PC, as in `dashboard/src/pages/Machines.tsx` and `dashboard/src/setupFile.ts`: change them together |
 | `lib/kept.dart` | What's kept between runs |
 | `test/` | Every screen, against a pretend relay |
 | `lib/src/rust/`, `rust/src/frb_generated.rs` | Made by flutter_rust_bridge from `rust/src/api.rs` |
@@ -32,6 +33,20 @@ only draws the texture.
 
 On Linux it's the system's FFmpeg (4 to 9), on the processor for now, and
 Flutter copies the pixels. Without FFmpeg, the app says to install it.
+
+## Adding a PC
+
+![Adding a PC: the one-time code, the setup file, and the same values to enter by hand](add-machine.png)
+
+*Add machine* makes a code that works once, for an hour. Save the setup file and put it beside `hawk-setup.exe` on the
+PC, or enter the values there yourself.
+
+The code is made on your device and the relay never gets it. Once the PC connects, the app checks the PC's key against
+the code and vouches for it with your account's key; before that, nobody can watch it. The app remembers the code for a
+week, so it doesn't have to stay open meanwhile. If the key doesn't match, it says so and doesn't vouch for it.
+
+With two-factor on, making the code and vouching for the PC each need a fresh code from your authenticator, unless you
+gave one in the last five minutes.
 
 ## A machine's page
 

@@ -7,6 +7,7 @@ use serde_json::Value;
 use super::*;
 use crate::account::stretch;
 use crate::crypto::fingerprint;
+use crate::enrollment::Code;
 use crate::protocol::{InputEvent, Machine, MouseButton, PowerAction};
 use crate::trust;
 
@@ -219,6 +220,21 @@ fn messages_with_wrong_lengths_are_refused() {
     assert_eq!(Message::parse(&[1, 0]), None);
     assert_eq!(Message::parse(&[1, 0, 9, b'{', b'}']), None);
     assert!(Message::parse(&[1, 0, 2, b'{', b'}']).unwrap().data.is_empty());
+}
+
+#[test]
+fn a_code_binds_the_same_keys() {
+    let vectors = vectors();
+    let (enrollment, machine) = (&vectors["enrollment"], &vectors["machine"]);
+    let code = Code::parse(text(&enrollment["code"]));
+    assert_eq!(code.to_string(), text(&enrollment["code"]));
+    assert_eq!(code.hash(), text(&enrollment["hash"]));
+    assert_eq!(code.owner_binding(&bytes(&machine["ownerPublicKey"])), text(&enrollment["ownerBinding"]));
+    let bound = text(&enrollment["machineBinding"]);
+    assert!(code.was_used_by(text(&machine["publicKey"]), bound));
+    // Neither another key nor the owner's own proof will do.
+    assert!(!code.was_used_by(text(&machine["ownerPublicKey"]), bound));
+    assert!(!code.was_used_by(text(&machine["ownerPublicKey"]), text(&enrollment["ownerBinding"])));
 }
 
 #[test]

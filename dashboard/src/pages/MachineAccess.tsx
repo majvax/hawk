@@ -572,8 +572,8 @@ function MachineVerification({
       ) : (
         <>
           <p className="prose" style={{ fontSize: 12 }}>
-            Not verified yet, so nobody can watch it. The browser that made its enrollment code verifies it on its
-            own. From here, compare this fingerprint with the one on the machine: the line "machine key fingerprint"
+            Not verified yet, so nobody can watch it. The browser or app that made its enrollment code verifies it
+            on its own. From here, compare this fingerprint with the one on the machine: the line "machine key fingerprint"
             in C:\ProgramData\HawkService\hawk-service.log.
           </p>
           {error !== null && <Alert>{error}</Alert>}

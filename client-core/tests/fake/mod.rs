@@ -10,6 +10,7 @@ use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use hawk_client::account::Identity;
 use hawk_client::crypto::{AesKey, counter_nonce, from_base64, hkdf, hmac, sha256, to_base64};
+use hawk_client::enrollment::Code;
 use hawk_client::statement;
 use ring::agreement::{ECDH_P256, EphemeralPrivateKey, UnparsedPublicKey, agree_ephemeral};
 use ring::rand::SystemRandom;
@@ -36,16 +37,17 @@ pub struct Viewer {
     pub keys: Vec<[u8; 32]>,
 }
 
-/// What an enrollment code's holder proves about a key.
-pub fn binding(code: &str, context: &str, public_key: &[u8]) -> [u8; 32] {
+/// What the machine proves about its key with an enrollment code.
+fn binding(code: &str, context: &str, public_key: &[u8]) -> [u8; 32] {
     let key = hkdf::<32>(code.as_bytes(), &[], "hawk-enroll-v1");
     hmac(key.as_slice(), &[context.as_bytes(), public_key].concat())
 }
 
 impl FakeMachine {
     /// `relay` is its https:// or http:// address, and `code` a registered
-    /// enrollment code in its canonical form.
-    pub async fn enroll(relay: &str, tls: rustls::ClientConfig, code: &str, hostname: &str) -> Self {
+    /// enrollment code.
+    pub async fn enroll(relay: &str, tls: rustls::ClientConfig, code: &Code, hostname: &str) -> Self {
+        let symbols = code.to_string().replace('-', "");
         let url = format!("{}/v1/ws", relay.replacen("http", "ws", 1));
         let connector = Connector::Rustls(Arc::new(tls));
         let (socket, _) = connect_async_tls_with_config(url, None, true, Some(connector)).await.unwrap();
@@ -59,9 +61,9 @@ impl FakeMachine {
         let public = machine.key.public_key().to_vec();
         machine
             .say(json!({
-                "type": "hello", "machine_id": hostname, "enroll_code_hash": to_base64(&sha256(code.as_bytes())),
+                "type": "hello", "machine_id": hostname, "enroll_code_hash": code.hash(),
                 "public_key": to_base64(&public), "key_storage": "software",
-                "binding": to_base64(&binding(code, "hawk-enroll-machine-v1\0", &public)), "protocol": 12, "sleep": true, "hibernate": true,
+                "binding": to_base64(&binding(&symbols, "hawk-enroll-machine-v1\0", &public)), "protocol": 12, "sleep": true, "hibernate": true,
             }))
             .await;
         let nonce = from_base64(machine.hear("challenge").await["nonce"].as_str().unwrap()).unwrap();

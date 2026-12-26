@@ -15,7 +15,8 @@ use std::time::Duration;
 use hawk_client::api::{Api, ApiError, Compatibility, LogIn, RelayAddress};
 use hawk_client::account::Identity;
 use hawk_client::client::{Client, News, Settings};
-use hawk_client::crypto::{AesKey, counter_nonce, sha256, to_base64};
+use hawk_client::crypto::{AesKey, counter_nonce, to_base64};
+use hawk_client::enrollment::Code;
 use hawk_client::protocol::{Command, Event, InputEvent, Machine};
 use hawk_client::socket::{self, Incoming, Receiver};
 use hawk_client::tls::Pin;
@@ -27,7 +28,7 @@ use serde_json::{Value, json};
 
 mod fake;
 
-use fake::{FakeMachine, binding};
+use fake::FakeMachine;
 
 const EMAIL: &str = "owner@example.com";
 const PASSWORD: &str = "a long enough password";
@@ -161,21 +162,26 @@ fn totp(secret: &str) -> String {
     format!("{:06}", number % 1_000_000)
 }
 
-async fn enroll(relay: &Relay, api: &Api, owner: &Identity) -> FakeMachine {
-    let code = "0123456789ABCDEFGHJKMNPQR";
-    let owner_binding = binding(code, "hawk-enroll-owner-v1\0", owner.public_key());
+async fn enroll(relay: &Relay, api: &Api, owner: &Identity) -> (FakeMachine, Code) {
+    let code = Code::generate();
     let registered: Value = api
         .post(
             "/api/machines/enroll",
-            &json!({ "codeHash": to_base64(&sha256(code.as_bytes())), "ownerBinding": to_base64(&owner_binding) }),
+            &json!({ "codeHash": code.hash(), "ownerBinding": code.owner_binding(owner.public_key()) }),
         )
         .await
         .unwrap();
     assert_eq!(registered["relayPin"], relay.pin.to_string());
-    FakeMachine::enroll(&relay.address, relay.tls(), code, "TEST-PC").await
+    (FakeMachine::enroll(&relay.address, relay.tls(), &code, "TEST-PC").await, code)
 }
 
-async fn endorse(api: &Api, owner: &Identity, machine: &Machine) {
+/// As the owner's client does, once the code shows that it's their machine.
+async fn endorse(api: &Api, owner: &Identity, machine: &Machine, code: &Code) {
+    assert_eq!(machine.enroll_code_hash, Some(code.hash()));
+    let (key, binding) = (machine.public_key.as_ref().unwrap(), machine.enroll_binding.as_ref().unwrap());
+    assert!(code.was_used_by(key, binding));
+    assert!(!Code::generate().was_used_by(key, binding));
+    assert!(!code.was_used_by(&to_base64(owner.public_key()), binding));
     let endorsement = owner.sign(statement::machine(&machine.id, machine.public_key.as_ref().unwrap()));
     let path = format!("/api/machines/{}/endorsement", machine.id);
     api.submit(Method::POST, &path, &json!({ "signature": endorsement.signature })).await.unwrap();
@@ -230,11 +236,11 @@ async fn a_cut_link_comes_back_with_its_view() {
     let api = Arc::new(Api::new(address, Some(relay.pin), None).unwrap());
     api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
     let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
-    let mut machine = enroll(&relay, &api, &me.identity).await;
+    let (mut machine, code) = enroll(&relay, &api, &me.identity).await;
     let owner = Identity::from_pkcs8(me.identity.to_pkcs8(), me.identity.public_key()).unwrap();
     let (client, mut told) = Client::start(Arc::clone(&api), me.identity, Settings::default());
     let mine = news(&mut told, |news| if let News::Machines(mut all) = news { all.pop() } else { None }).await;
-    endorse(&api, &owner, &mine).await;
+    endorse(&api, &owner, &mine, &code).await;
     client.watch(&machine.id);
 
     for picture in [b"before", b"after!"] {
@@ -285,13 +291,13 @@ async fn a_client_signs_in_and_views_a_machine() {
     assert_eq!(api.session().await.unwrap().unwrap().email, EMAIL);
 
     // Enroll the machine and vouch for its key.
-    let mut machine = enroll(&relay, &api, &me.identity).await;
+    let (mut machine, code) = enroll(&relay, &api, &me.identity).await;
 
     let (mut sender, mut receiver) = socket::connect(&api).await.unwrap();
     let Event::Snapshot { machines } = next_event(&mut receiver).await else { panic!("no snapshot first") };
     assert_eq!((machines[0].hostname.as_str(), machines[0].online), ("TEST-PC", true));
     assert_eq!(trust::check(&me.identity, &machines[0], None), Err(trust::TrustError::Unendorsed));
-    endorse(&api, &me.identity, &machines[0]).await;
+    endorse(&api, &me.identity, &machines[0], &code).await;
     let endorsed: Machine = loop {
         match next_event(&mut receiver).await {
             Event::MachineUpdated { machine } if machine.endorsement.is_some() => break *machine,
@@ -380,10 +386,10 @@ async fn the_relay_takes_what_an_owner_signs() {
     let relay = Relay::start();
     let api = relay.api(Some(relay.pin));
     let me = api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
-    let _machine = enroll(&relay, &api, &me.identity).await;
+    let (_machine, code) = enroll(&relay, &api, &me.identity).await;
     let (_sender, mut receiver) = socket::connect(&api).await.unwrap();
     let Event::Snapshot { machines } = next_event(&mut receiver).await else { panic!("no snapshot first") };
-    endorse(&api, &me.identity, &machines[0]).await;
+    endorse(&api, &me.identity, &machines[0], &code).await;
 
     // Someone else, invited by the relay's admin.
     let invite: Value = api.post("/api/admin/invites", &json!({})).await.unwrap();

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
@@ -247,6 +248,60 @@ class Block extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 24),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 10, children: [Label(title), ...children]),
+  );
+}
+
+/// Something to take elsewhere, such as a code.
+class Copyable extends StatefulWidget {
+  const Copyable(this.text, {super.key, required this.name, this.big = false});
+
+  final String text;
+
+  /// For screen readers.
+  final String name;
+  final bool big;
+
+  @override
+  State<Copyable> createState() => _CopyableState();
+}
+
+class _CopyableState extends State<Copyable> {
+  Timer? _copied;
+
+  @override
+  void dispose() {
+    _copied?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.text));
+    if (!mounted) return;
+    _copied?.cancel();
+    setState(() => _copied = Timer(const Duration(seconds: 2), () => setState(() => _copied = null)));
+  }
+
+  @override
+  Widget build(BuildContext context) => Container(
+    constraints: const BoxConstraints(maxWidth: 640),
+    padding: const EdgeInsets.fromLTRB(10, 4, 4, 4),
+    decoration: const BoxDecoration(color: Hawk.base, border: Border.fromBorderSide(Hawk.hairline)),
+    child: Row(
+      spacing: 8,
+      children: [
+        Expanded(
+          child: SelectableText(
+            widget.text,
+            style: Hawk.mono.copyWith(fontSize: widget.big ? 16 : 12, letterSpacing: widget.big ? 0.6 : null),
+          ),
+        ),
+        Semantics(
+          container: true,
+          label: 'Copy the ${widget.name}',
+          child: HawkButton(_copied == null ? 'Copy' : 'Copied', look: Look.ghost, small: true, onPressed: _copy),
+        ),
+      ],
+    ),
   );
 }
 
