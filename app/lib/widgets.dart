@@ -125,6 +125,9 @@ enum Look {
 
   /// Beside the others, without a frame.
   ghost,
+
+  /// Can't be undone.
+  danger,
 }
 
 class HawkButton extends StatelessWidget {
@@ -142,6 +145,7 @@ class HawkButton extends StatelessWidget {
       Look.primary => (Hawk.fg, Hawk.base, Hawk.fg),
       Look.accent => (Hawk.accent, Hawk.base, Hawk.accent),
       Look.ghost => (null, Hawk.fg2, Colors.transparent),
+      Look.danger => (null, Hawk.err, Hawk.tint(Hawk.err, 0.45)),
     };
     T when<T>(Set<WidgetState> states, {required T disabled, required T active, required T rest}) {
       if (states.contains(WidgetState.disabled)) return disabled;

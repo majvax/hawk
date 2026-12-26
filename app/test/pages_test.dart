@@ -670,6 +670,184 @@ void main() {
     expect(find.text('The PC didn\'t answer Ctrl+Alt+Del.'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  Future<void> press(WidgetTester tester, String text) async {
+    await tester.ensureVisible(find.text(text).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(text).first);
+    await tester.pumpAndSettle();
+  }
+
+  const shares = '/api/machines/Living%20room%20PC/shares';
+  Map<String, Object?> share(String name, {String? key, int? expiresAt, String role = 'view'}) => {
+    'userId': name.length,
+    'email': '$name@example.com',
+    'role': role,
+    'startsAt': null,
+    'expiresAt': expiresAt,
+    'singleView': false,
+    'analytics': false,
+    'publicKey': key ?? 'key of $name',
+    'grant': {'statement': 'grant for $name', 'signature': 'signed'},
+  };
+
+  /// Records compare maps by identity.
+  void expectSent(FakeClient client, (String, Object?) wanted) {
+    expect(client.sent.last.$1, wanted.$1);
+    expect(client.sent.last.$2, wanted.$2);
+  }
+
+  testWidgets('sharing: signed here, for the key first seen', (tester) async {
+    // By the test's own clock, for it's waited for. Without a keyring, what's
+    // seen holds until the app is closed.
+    kept = Kept(FakeVault()..locked = true);
+    final client = await open(tester, desktop, few);
+    client.answers['GET $shares'] = [share('friend', expiresAt: 4000000000), share('someone', role: 'control')];
+    await tryKeeping(kept.ownerSeen(client.relay(), 'friend@example.com', 'key of friend'));
+    await press(tester, 'Living room PC');
+    await press(tester, 'SHARING');
+    expect(find.text('friend@example.com'), findsWidgets);
+    expect(find.textContaining('until 2096-'), findsOneWidget);
+    await picture(tester, 'sharing-desktop');
+
+    // Someone new: their key is kept, and it takes a fresh code.
+    Future<void> shareWith(String name) async {
+      client.answers['POST /api/users/lookup'] = {
+        'userId': 9,
+        'email': '$name@example.com',
+        'publicKey': 'key of $name',
+      };
+      await tester.enterText(find.byType(TextField).last, '$name@example.com');
+      await press(tester, 'SHARE');
+    }
+
+    client.answers['PUT $shares'] = const RelayError(message: 'confirm first', stepUp: true);
+    await shareWith('new');
+    expect(find.text('Confirm it\'s you'), findsOneWidget);
+    client.answers.remove('PUT $shares');
+    await tester.enterText(find.byType(TextField).last, '123456');
+    await tester.tap(find.text('CONFIRM'));
+    await tester.pumpAndSettle();
+    expect(client.calls, containsAllInOrder(['trust new@example.com key of new', 'code 123456']));
+    expect(kept.owners(client.relay())['new@example.com'], 'key of new');
+    final (what, body) = client.sent.last;
+    expect(what, 'PUT $shares');
+    expect(body, {
+      'email': 'new@example.com',
+      'role': 'view',
+      'startsAt': null,
+      'expiresAt': null,
+      'singleView': false,
+      'analytics': false,
+      'grant': {'statement': 'share Living room PC with key of new as view after null', 'signature': 'signed'},
+    });
+
+    // Another key than the one first seen signs nothing, until it's checked.
+    client.sent.clear();
+    client.calls.clear();
+    await tryKeeping(kept.ownerSeen(client.relay(), 'changed@example.com', 'the key before'));
+    await shareWith('changed');
+    expect(client.sent.map((sent) => sent.$1), ['POST /api/users/lookup']);
+    expect(client.calls, isEmpty);
+    expect(find.textContaining('F00D BEEF of the key before'), findsOneWidget);
+    await press(tester, 'THEY CONFIRMED THE NEW ONE');
+    expect(client.calls, ['trust changed@example.com key of changed']);
+    await shareWith('changed');
+    expect(client.sent.last.$1, 'PUT $shares');
+
+    // Starting later: not without saying when.
+    await press(tester, 'Start later');
+    await shareWith('new');
+    expect(find.text('Choose the date and time.'), findsOneWidget);
+    await press(tester, 'CHOOSE THE START');
+    await picture(tester, 'date-desktop');
+    await press(tester, 'OK');
+    await picture(tester, 'time-desktop');
+    await press(tester, 'OK');
+    await press(tester, 'SHARE');
+    final starts = (client.sent.last.$2! as Map)['startsAt'] as int;
+    expect(DateTime.now().millisecondsSinceEpoch ~/ 1000 - starts, inInclusiveRange(0, 120));
+
+    // Taking it back is signed too, after what was signed before.
+    await press(tester, 'REVOKE');
+    expect(client.sent.last.$1, 'PUT $shares');
+    await press(tester, 'CONFIRM');
+    expectSent(client, (
+      'DELETE $shares/6',
+      {
+        'revocation': {
+          'statement': 'revoke Living room PC from key of friend after grant for friend',
+          'signature': 'signed',
+        },
+      },
+    ));
+    await tester.pump(const Duration(seconds: 5));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('sharing: the key first seen may come from a keyring unlocked late', (tester) async {
+    final client = await open(tester, desktop, few);
+    final owners = {
+      client.relay(): {'friend@example.com': 'the key before'},
+    };
+    kept = Kept(FakeVault(jsonEncode({'owners': owners})));
+    client.answers['GET $shares'] = <Object?>[];
+    client.answers['POST /api/users/lookup'] = {'userId': 9, 'email': 'friend@example.com', 'publicKey': 'a new key'};
+    await press(tester, 'Living room PC');
+    await press(tester, 'SHARING');
+    await tester.enterText(find.byType(TextField), 'friend@example.com');
+    await press(tester, 'SHARE');
+    expect(find.textContaining('F00D BEEF of the key before'), findsOneWidget);
+    expect(client.calls, isNot(contains(startsWith('trust'))));
+    expect(client.sent.last.$1, 'POST /api/users/lookup');
+    await press(tester, 'NOT NOW');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('the tabs of a machine fit a phone', (tester) async {
+    final client = await open(tester, phone, [machine('Living room PC', verified: false)]);
+    client.answers['GET $shares'] = [share('friend', expiresAt: 4000000000)];
+    client.answers['GET /api/audit'] = {
+      'events': [
+        {
+          'id': 2,
+          'at': DateTime.now().millisecondsSinceEpoch ~/ 1000 - 7300,
+          'kind': 'view_ended',
+          'userEmail': 'friend@example.com',
+          'ip': '192.0.2.1',
+          'details': {'seconds': 192, 'filesDown': 2048},
+        },
+        {
+          'id': 1,
+          'at': 1766600000,
+          'kind': 'sign_in_failed',
+          'details': {'reason': 'wrong password'},
+        },
+      ],
+      'next': null,
+    };
+    await press(tester, 'Living room PC');
+    expect(find.textContaining('3m 12s · files ↓ 2.0 KB'), findsOneWidget);
+    expect(find.text('2h ago'), findsOneWidget);
+    expect(find.textContaining('unknown account'), findsOneWidget);
+    await picture(tester, 'activity-phone');
+    await press(tester, 'SHARING');
+    await picture(tester, 'sharing-phone');
+
+    await press(tester, 'MACHINE');
+    await picture(tester, 'settings-phone');
+    const path = '/api/machines/Living%20room%20PC';
+    await press(tester, 'THE FINGERPRINTS MATCH');
+    expectSent(client, ('POST $path/endorsement', {'signature': 'signed key of Living room PC'}));
+    await tester.enterText(find.byType(TextField), 'Study');
+    await tester.pumpAndSettle();
+    await press(tester, 'RENAME');
+    expectSent(client, ('PATCH $path', {'name': 'Study'}));
+    client.answers['DELETE $path'] = const RelayError(message: 'not now', stepUp: false);
+    await press(tester, 'REMOVE MACHINE');
+    expect(client.sent.last.$1, 'PATCH $path');
+    await press(tester, 'CONFIRM REMOVAL');
+    expectSent(client, ('DELETE $path', null));
+    expect(find.text('not now'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('files, both ways', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('hawk/video'),

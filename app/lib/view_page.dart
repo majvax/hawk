@@ -15,6 +15,7 @@ import 'kept.dart';
 import 'main.dart';
 import 'power.dart';
 import 'quality.dart';
+import 'relay.dart';
 import 'shells.dart';
 import 'src/rust/api.dart';
 import 'terminal_pane.dart';
@@ -480,7 +481,7 @@ class _ViewPageState extends State<ViewPage> {
   double _inset = 0;
 
   Future<void> _unlock() async {
-    final code = await showDialog<String>(context: context, builder: (_) => const _CodeDialog());
+    final code = await showDialog<String>(context: context, builder: (_) => const CodeDialog());
     if (code == null) return;
     try {
       await widget.client.stepUp(code: code);
@@ -990,41 +991,4 @@ class _ViewPageState extends State<ViewPage> {
     if (stats.roundTripMs case final trip?) 'round trip ${trip.toStringAsFixed(0)} ms',
     if (stats.soundMs case final sound?) 'sound ${sound.toStringAsFixed(0)} ms',
   ].join('  ');
-}
-
-class _CodeDialog extends StatefulWidget {
-  const _CodeDialog();
-
-  @override
-  State<_CodeDialog> createState() => _CodeDialogState();
-}
-
-class _CodeDialogState extends State<_CodeDialog> {
-  final _code = TextEditingController();
-
-  @override
-  void dispose() {
-    _code.dispose();
-    super.dispose();
-  }
-
-  void _submit() => Navigator.pop(context, _code.text.trim());
-
-  @override
-  Widget build(BuildContext context) => HawkDialog(
-    title: 'Confirm it\'s you',
-    body: Field(
-      label: 'Code from your authenticator app',
-      controller: _code,
-      keyboard: TextInputType.number,
-      autofill: AutofillHints.oneTimeCode,
-      autofocus: true,
-      last: true,
-      onSubmitted: _submit,
-    ),
-    actions: [
-      HawkButton('Cancel', look: Look.ghost, onPressed: () => Navigator.pop(context)),
-      HawkButton('Confirm', look: Look.primary, onPressed: _submit),
-    ],
-  );
 }

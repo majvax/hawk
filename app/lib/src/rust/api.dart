@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `chord`, `files`, `input`, `lock`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These functions are ignored because they are not marked as `pub`: `chord`, `files`, `input`, `issued_after`, `lock`, `sign`, `with`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -21,6 +21,13 @@ Future<void> keep({required String value}) =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>>
 abstract class Client implements RustOpaqueInterface {
+  /// Any of the relay's routes, with JSON both ways.
+  Future<String> ask({
+    required String method,
+    required String path,
+    String? body,
+  });
+
   void cancelTransfer({required String id});
 
   /// `pin` is the relay's key, for one with a self-signed certificate.
@@ -38,6 +45,9 @@ abstract class Client implements RustOpaqueInterface {
   });
 
   Future<void> enterCode({required String code});
+
+  /// For people to compare two keys by.
+  String fingerprint({required String key});
 
   /// False for http://, which the app should warn about.
   bool isEncrypted();
@@ -128,10 +138,31 @@ abstract class Client implements RustOpaqueInterface {
   /// only for the system's store for secrets ([`keep`]).
   String? session();
 
+  /// The owner's word that `key` is that machine's.
+  Signed signMachine({required String machine, required String key});
+
+  Signed signRevocation({
+    required String machine,
+    required String recipient,
+    String? before,
+  });
+
+  /// The owner's word that `recipient` (a key, base64) may use that machine
+  /// on these terms. `before` is the statement it replaces.
+  Signed signShare({
+    required String machine,
+    required String recipient,
+    required ShareTerms terms,
+    String? before,
+  });
+
   /// Proves the second factor again, then asks for input to get through.
   Future<void> stepUp({required String code});
 
   void stop();
+
+  /// Goes by this key for that person from now on: see [`Client::run`].
+  void trust({required String email, required String key});
 
   /// In notches; positive is up and right.
   void turnWheel({required double x, required double y});
@@ -324,6 +355,19 @@ class Machine {
   final bool canPressSas;
   final String? version;
 
+  /// Whether its health can be shared.
+  final bool hasMetrics;
+
+  /// Base64: what [`Client::sign_machine`] vouches for.
+  final String? publicKey;
+
+  /// Whether its owner vouched for that key. Nobody can watch it before.
+  final bool verified;
+
+  /// Where it keeps the key: `tpm` or `software`. None if it must be enrolled
+  /// again.
+  final String? keyStorage;
+
   /// Unix seconds.
   final PlatformInt64? lastSeen;
 
@@ -353,6 +397,10 @@ class Machine {
     required this.canHibernate,
     required this.canPressSas,
     this.version,
+    required this.hasMetrics,
+    this.publicKey,
+    required this.verified,
+    this.keyStorage,
     this.lastSeen,
     this.accessEnds,
     required this.singleView,
@@ -377,6 +425,10 @@ class Machine {
       canHibernate.hashCode ^
       canPressSas.hashCode ^
       version.hashCode ^
+      hasMetrics.hashCode ^
+      publicKey.hashCode ^
+      verified.hashCode ^
+      keyStorage.hashCode ^
       lastSeen.hashCode ^
       accessEnds.hashCode ^
       singleView.hashCode ^
@@ -403,6 +455,10 @@ class Machine {
           canHibernate == other.canHibernate &&
           canPressSas == other.canPressSas &&
           version == other.version &&
+          hasMetrics == other.hasMetrics &&
+          publicKey == other.publicKey &&
+          verified == other.verified &&
+          keyStorage == other.keyStorage &&
           lastSeen == other.lastSeen &&
           accessEnds == other.accessEnds &&
           singleView == other.singleView &&
@@ -464,6 +520,27 @@ sealed class Placed with _$Placed {
 
 enum PowerAction { lock, signOut, sleep, hibernate, restart, shutDown }
 
+/// Why the relay didn't do what [`Client::ask`] asked.
+class RelayError implements FrbException {
+  final String message;
+
+  /// It wants a second factor proved again first: [`Client::step_up`].
+  final bool stepUp;
+
+  const RelayError({required this.message, required this.stepUp});
+
+  @override
+  int get hashCode => message.hashCode ^ stepUp.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RelayError &&
+          runtimeType == other.runtimeType &&
+          message == other.message &&
+          stepUp == other.stepUp;
+}
+
 class RemoteFile {
   final String name;
   final PlatformInt64 size;
@@ -488,6 +565,62 @@ class RemoteFile {
           name == other.name &&
           size == other.size &&
           modified == other.modified;
+}
+
+/// When and how long a share grants access, and to what. Times are Unix
+/// seconds.
+class ShareTerms {
+  final String role;
+  final PlatformInt64? startsAt;
+  final PlatformInt64? expiresAt;
+  final bool singleView;
+  final bool analytics;
+
+  const ShareTerms({
+    required this.role,
+    this.startsAt,
+    this.expiresAt,
+    required this.singleView,
+    required this.analytics,
+  });
+
+  @override
+  int get hashCode =>
+      role.hashCode ^
+      startsAt.hashCode ^
+      expiresAt.hashCode ^
+      singleView.hashCode ^
+      analytics.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ShareTerms &&
+          runtimeType == other.runtimeType &&
+          role == other.role &&
+          startsAt == other.startsAt &&
+          expiresAt == other.expiresAt &&
+          singleView == other.singleView &&
+          analytics == other.analytics;
+}
+
+/// A statement and its signature, for the relay to pass on.
+class Signed {
+  final String statement;
+  final String signature;
+
+  const Signed({required this.statement, required this.signature});
+
+  @override
+  int get hashCode => statement.hashCode ^ signature.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Signed &&
+          runtimeType == other.runtimeType &&
+          statement == other.statement &&
+          signature == other.signature;
 }
 
 /// The last second of the stream.

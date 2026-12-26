@@ -108,6 +108,23 @@ ThemeData hawkTheme() {
       elevation: 0,
       shape: RoundedRectangleBorder(side: BorderSide(color: Hawk.lineStrong)),
     ),
+    datePickerTheme: const DatePickerThemeData(
+      backgroundColor: Hawk.rail,
+      elevation: 0,
+      shape: RoundedRectangleBorder(side: BorderSide(color: Hawk.lineStrong)),
+      dayShape: WidgetStatePropertyAll(RoundedRectangleBorder()),
+      yearShape: WidgetStatePropertyAll(RoundedRectangleBorder()),
+    ),
+    timePickerTheme: const TimePickerThemeData(
+      backgroundColor: Hawk.rail,
+      elevation: 0,
+      shape: RoundedRectangleBorder(side: BorderSide(color: Hawk.lineStrong)),
+      dialBackgroundColor: Hawk.base,
+      dialHandColor: Hawk.fg,
+      dialTextColor: Hawk.fg,
+      hourMinuteShape: RoundedRectangleBorder(side: Hawk.hairline),
+      dayPeriodShape: RoundedRectangleBorder(),
+    ),
     snackBarTheme: const SnackBarThemeData(
       backgroundColor: Hawk.raise,
       elevation: 0,

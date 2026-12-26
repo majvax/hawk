@@ -70,8 +70,14 @@ class _StartPageState extends State<StartPage> {
   Widget build(BuildContext context) => const Scaffold(body: Center(child: Logo(size: 120)));
 }
 
+/// Goes on when it can't be kept: signing in said so already, and it holds
+/// until the app is closed.
+Future<void> tryKeeping(Future<void> keeping) =>
+    keeping.catchError((Object error) => debugPrint('Not kept: ${describe(error)}'));
+
 /// What a failure from the Rust side says, without the wrapping.
 String describe(Object error) {
+  if (error is RelayError) return error.message;
   final text = error.toString();
   return RegExp(r'^AnyhowException\((.*?)(\n.*)?\)$', dotAll: true).firstMatch(text)?.group(1) ?? text;
 }

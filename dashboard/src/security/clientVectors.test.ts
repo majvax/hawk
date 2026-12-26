@@ -9,11 +9,11 @@ import { fingerprint, fromBase64, statement, utf8, verify } from "./crypto.js";
 import type { InputEvent } from "../protocol.js";
 
 (globalThis as { window?: unknown }).window ??= globalThis;
-const { ViewSession } = await import("./e2e.js");
+const { ViewSession, signGrant, signRevocation } = await import("./e2e.js");
 const { authKeyFor } = await import("./keys.js");
 type ViewSession = (typeof ViewSession)["prototype"];
 
-const { account, machine, view } = vectors;
+const { account, machine, share, view } = vectors;
 
 async function accepted(): Promise<ViewSession> {
   const privateKey = await crypto.subtle.importKey(
@@ -93,6 +93,27 @@ describe("formats shared with the native client", () => {
       session.sealClipboardImagePut(put!.op, put!.header, utf8(put!.text)),
     ];
     expect(await Promise.all(messages)).toEqual(view.messages.map(({ sealed }) => sealed));
+  });
+
+  test("sharing signs the same", async () => {
+    const keys = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
+      "sign",
+      "verify",
+    ])) as CryptoKeyPair;
+    const owner = { userId: 1, email: "", privateKey: keys.privateKey, publicKey: new Uint8Array(65) };
+    const issued = ({ statement }: { statement: string }): number => Number(/issued=(\d+)$/.exec(statement)?.[1]);
+    const terms = share.terms as Parameters<typeof signGrant>[3];
+    const now = Date.now;
+    Date.now = () => issued(share.grant);
+    try {
+      const grant = await signGrant(owner, machine.id, share.recipient, terms, null);
+      expect(grant.statement).toBe(share.grant.statement);
+      Date.now = () => issued(share.revocation);
+      const revocation = await signRevocation(owner, machine.id, share.recipient, null);
+      expect(revocation.statement).toBe(share.revocation.statement);
+    } finally {
+      Date.now = now;
+    }
   });
 
   test("everything received opens", async () => {

@@ -10,7 +10,8 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use reqwest::header::SET_COOKIE;
-use reqwest::{Method, Response, StatusCode};
+pub use reqwest::Method;
+use reqwest::{Response, StatusCode};
 use rustls::{CertificateError, ClientConfig};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -280,6 +281,12 @@ impl Api {
 
     pub async fn post<T: DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, ApiError> {
         Ok(self.send(Method::POST, path, Some(body)).await?.json().await?)
+    }
+
+    /// The answer as it came, for what this library has no types for; empty
+    /// where there's none.
+    pub async fn text(&self, method: Method, path: &str, body: Option<&impl Serialize>) -> Result<String, ApiError> {
+        Ok(self.send(method, path, body).await?.text().await?)
     }
 
     /// For routes that answer with nothing.

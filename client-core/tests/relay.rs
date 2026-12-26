@@ -373,3 +373,54 @@ async fn a_client_signs_in_and_views_a_machine() {
     assert_eq!(kept.session().await.unwrap(), None);
     assert!(kept.token().is_none());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn the_relay_takes_what_an_owner_signs() {
+    let relay = Relay::start();
+    let api = relay.api(Some(relay.pin));
+    let me = api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    let _machine = enroll(&relay, &api, &me.identity).await;
+    let (_sender, mut receiver) = socket::connect(&api).await.unwrap();
+    let Event::Snapshot { machines } = next_event(&mut receiver).await else { panic!("no snapshot first") };
+    endorse(&api, &me.identity, &machines[0]).await;
+
+    // Someone else, invited by the relay's admin.
+    let invite: Value = api.post("/api/admin/invites", &json!({})).await.unwrap();
+    let theirs = relay.api(Some(relay.pin));
+    let friend = theirs.sign_up(invite["token"].as_str().unwrap(), "friend@example.com", PASSWORD).await.unwrap();
+    let person: Value = api.post("/api/users/lookup", &json!({ "email": "friend@example.com" })).await.unwrap();
+    let key = person["publicKey"].as_str().unwrap();
+    assert_eq!(key, to_base64(friend.identity.public_key()));
+
+    let id = machines[0].id.as_str();
+    let shares = format!("/api/machines/{id}/shares");
+    let share = |role: &str, expires_at: Option<i64>, by: &Identity, issued: i64| {
+        let terms = statement::Terms { role: role.into(), starts_at: None, expires_at, single_view: true, analytics: true };
+        json!({
+            "email": "friend@example.com", "role": role, "expiresAt": expires_at, "singleView": true, "analytics": true,
+            "grant": by.sign(statement::grant(id, key, &terms, issued)),
+        })
+    };
+    let since_1970 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    let ends = Some(i64::try_from(since_1970.as_secs()).unwrap() + 3600);
+    // Only the owner's word counts.
+    assert!(api.submit(Method::PUT, &shares, &share("view", None, &friend.identity, 1000)).await.is_err());
+    api.submit(Method::PUT, &shares, &share("view", None, &me.identity, 1000)).await.unwrap();
+    api.submit(Method::PUT, &shares, &share("control", ends, &me.identity, 1001)).await.unwrap();
+
+    let (_sender, mut seen) = socket::connect(&theirs).await.unwrap();
+    let Event::Snapshot { machines: shared } = next_event(&mut seen).await else { panic!("no snapshot first") };
+    assert!(shared[0].role.can_control() && shared[0].single_view);
+    assert_eq!(shared[0].access_expires_at, ends);
+    trust::check(&friend.identity, &shared[0], Some(me.identity.public_key())).unwrap();
+
+    // Taking it back has to be newer than what was granted.
+    let listed: Value = api.get(&shares).await.unwrap();
+    let grant = listed[0]["grant"]["statement"].as_str().unwrap();
+    let path = format!("{shares}/{}", listed[0]["userId"]);
+    let revoke = |issued| json!({ "revocation": me.identity.sign(statement::revocation(id, key, issued)) });
+    assert!(api.submit(Method::DELETE, &path, &revoke(1001)).await.is_err());
+    api.submit(Method::DELETE, &path, &revoke(statement::issued_after(Some(grant), 0))).await.unwrap();
+    assert_eq!(api.get::<Value>(&shares).await.unwrap(), json!([]));
+}

@@ -28,7 +28,7 @@ import {
 } from "../../dashboard/src/security/crypto.js";
 
 (globalThis as { window?: unknown }).window ??= globalThis;
-const { ViewSession } = await import("../../dashboard/src/security/e2e.js");
+const { ViewSession, signGrant, signRevocation } = await import("../../dashboard/src/security/e2e.js");
 const { signUp } = await import("../../dashboard/src/security/keys.js");
 
 // --- An account, as signUp uploads it --------------------------------------
@@ -171,6 +171,13 @@ const endorsed = statement("hawk-machine-v1", [
   ["key", toBase64(machineKey)],
 ]);
 
+// --- Sharing that machine ----------------------------------------------------
+
+const recipient = toBase64(machineKey); // any key will do
+const terms = { role: "control", startsAt: null, expiresAt: 1_800_000_000, singleView: true, analytics: false } as const;
+const grant = await signGrant(identity, machine, recipient, terms, null);
+const revocation = await signRevocation(identity, machine, recipient, grant);
+
 const vectors = {
   account: {
     email,
@@ -187,6 +194,7 @@ const vectors = {
     ownerPublicKey: toBase64(viewerKey),
     endorsement: toBase64(await sign(viewerKeys.privateKey, endorsed)),
   },
+  share: { recipient, terms, grant, revocation },
   view: {
     join: session.join,
     // The viewer's half for the dashboard, and what both halves come to for

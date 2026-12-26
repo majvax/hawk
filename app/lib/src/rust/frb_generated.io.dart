@@ -77,6 +77,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Placed dco_decode_box_autoadd_placed(dynamic raw);
 
   @protected
+  ShareTerms dco_decode_box_autoadd_share_terms(dynamic raw);
+
+  @protected
   Stats dco_decode_box_autoadd_stats(dynamic raw);
 
   @protected
@@ -152,7 +155,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (String, String) dco_decode_record_string_string(dynamic raw);
 
   @protected
+  RelayError dco_decode_relay_error(dynamic raw);
+
+  @protected
   RemoteFile dco_decode_remote_file(dynamic raw);
+
+  @protected
+  ShareTerms dco_decode_share_terms(dynamic raw);
+
+  @protected
+  Signed dco_decode_signed(dynamic raw);
 
   @protected
   Stats dco_decode_stats(dynamic raw);
@@ -229,6 +241,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Placed sse_decode_box_autoadd_placed(SseDeserializer deserializer);
+
+  @protected
+  ShareTerms sse_decode_box_autoadd_share_terms(SseDeserializer deserializer);
 
   @protected
   Stats sse_decode_box_autoadd_stats(SseDeserializer deserializer);
@@ -310,7 +325,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RelayError sse_decode_relay_error(SseDeserializer deserializer);
+
+  @protected
   RemoteFile sse_decode_remote_file(SseDeserializer deserializer);
+
+  @protected
+  ShareTerms sse_decode_share_terms(SseDeserializer deserializer);
+
+  @protected
+  Signed sse_decode_signed(SseDeserializer deserializer);
 
   @protected
   Stats sse_decode_stats(SseDeserializer deserializer);
@@ -404,6 +428,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_placed(Placed self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_share_terms(
+    ShareTerms self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_stats(Stats self, SseSerializer serializer);
@@ -502,7 +532,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_relay_error(RelayError self, SseSerializer serializer);
+
+  @protected
   void sse_encode_remote_file(RemoteFile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_share_terms(ShareTerms self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_signed(Signed self, SseSerializer serializer);
 
   @protected
   void sse_encode_stats(Stats self, SseSerializer serializer);

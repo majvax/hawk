@@ -93,6 +93,7 @@ enum Ask {
     Watch(Option<String>),
     Act(Act, oneshot::Sender<Result<(), ActError>>),
     RetryNow,
+    Trust(String, Vec<u8>),
 }
 
 /// Dropping every clone closes the connection.
@@ -141,6 +142,12 @@ impl Client {
         let (done, answer) = oneshot::channel();
         self.ask(Ask::Act(Box::new(act), done));
         async { answer.await.unwrap_or(Err(ActError::NotWatching)) }
+    }
+
+    /// Goes by this key for that owner from now on, as with
+    /// [`Settings::owners`]. A view refused for the key before is tried again.
+    pub fn trust(&self, email: &str, key: Vec<u8>) {
+        self.ask(Ask::Trust(email.to_owned(), key));
     }
 
     /// Skips the rest of the wait, say because the network is back.
@@ -274,6 +281,10 @@ impl Connection {
                     Ask::Act(_, done) => drop(done.send(Err(ActError::NotWatching))),
                     Ask::RetryNow if can_skip => return Ok(None),
                     Ask::RetryNow => {}
+                    Ask::Trust(email, key) => {
+                        self.settings.owners.insert(email, key);
+                        self.refused = None;
+                    }
                 },
             }
         }
@@ -359,6 +370,11 @@ impl Connection {
                 Ok(command.into_iter().collect())
             }
             Ask::RetryNow => Ok(Vec::new()),
+            Ask::Trust(email, key) => {
+                self.settings.owners.insert(email, key);
+                self.refused = None;
+                Ok(self.resume().await?.into_iter().collect())
+            }
         }
     }
 

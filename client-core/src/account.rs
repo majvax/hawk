@@ -49,6 +49,12 @@ pub struct Identity {
     pkcs8: Zeroizing<Vec<u8>>,
 }
 
+impl Clone for Identity {
+    fn clone(&self) -> Self {
+        Self::from_pkcs8(&self.pkcs8, self.public_key()).expect("a key that was read before")
+    }
+}
+
 impl Identity {
     /// # Panics
     /// If the operating system has no random numbers to give.

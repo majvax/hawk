@@ -73,6 +73,9 @@ pub struct Machine {
     pub public_key: Option<String>,
     pub owner_public_key: Option<String>,
     pub endorsement: Option<String>,
+    /// `tpm` or `software`; None if it must be enrolled again.
+    #[serde(default)]
+    pub key_storage: Option<String>,
     /// Whether the owner has signed a grant for this user.
     #[serde(default)]
     pub granted: bool,
@@ -121,6 +124,11 @@ impl Machine {
     /// [`Answer`] tells.
     pub fn has_shell(&self) -> bool {
         self.has("shell")
+    }
+
+    /// Whether it measures its health.
+    pub fn has_metrics(&self) -> bool {
+        self.has("metrics")
     }
 
     pub fn has_files(&self) -> bool {

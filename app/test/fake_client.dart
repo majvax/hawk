@@ -158,6 +158,40 @@ class FakeClient implements Client {
   @override
   void readClipboard() => calls.add('read the clipboard');
 
+  /// What the relay answers, by "GET /path", up to the query. A [RelayError]
+  /// is thrown.
+  final answers = <String, Object?>{};
+
+  /// What it was sent, by the same.
+  final sent = <(String, Object?)>[];
+
+  @override
+  Future<String> ask({required String method, required String path, String? body}) async {
+    final what = '$method ${path.split('?').first}';
+    if (method != 'GET') sent.add((what, body == null ? null : jsonDecode(body)));
+    final answer = answers[what];
+    if (answer is RelayError) throw answer;
+    return answer == null ? '' : jsonEncode(answer);
+  }
+
+  @override
+  Signed signShare({required String machine, required String recipient, required ShareTerms terms, String? before}) =>
+      Signed(statement: 'share $machine with $recipient as ${terms.role} after $before', signature: 'signed');
+
+  @override
+  Signed signRevocation({required String machine, required String recipient, String? before}) =>
+      Signed(statement: 'revoke $machine from $recipient after $before', signature: 'signed');
+
+  @override
+  Signed signMachine({required String machine, required String key}) =>
+      Signed(statement: '$machine has $key', signature: 'signed $key');
+
+  @override
+  String fingerprint({required String key}) => 'F00D BEEF of $key';
+
+  @override
+  void trust({required String email, required String key}) => calls.add('trust $email $key');
+
   @override
   void stop() => calls.add('stop');
 
@@ -180,6 +214,7 @@ Machine machine(
   bool online = true,
   bool hasScreen = true,
   List<String>? watching = const [],
+  bool verified = true,
 }) => Machine(
   id: name,
   name: name,
@@ -197,6 +232,10 @@ Machine machine(
   canHibernate: false,
   canPressSas: hasScreen && (role == 'owner' || role == 'control'),
   version: '1.0.0',
+  hasMetrics: hasScreen,
+  publicKey: 'key of $name',
+  verified: verified,
+  keyStorage: 'tpm',
   lastSeen: online ? null : 1766600000,
   singleView: false,
   watching: role == 'owner' ? watching : null,
