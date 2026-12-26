@@ -120,11 +120,15 @@ jobs:
         shell: msys2 {0}
         run: |
           cmake -S machine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/out"
-          cmake --build build --target all hawk-folder-test
+          cmake --build build --target all hawk-folder-test hawk-alerts-test
           ./out/hawk-service.exe --version
       - name: Folders unpack, and only where they should
         run: |
           ./out/hawk-folder-test.exe
+          if ($LASTEXITCODE) { throw 'failed' }
+      - name: Alerts fire when they should
+        run: |
+          ./out/hawk-alerts-test.exe
           if ($LASTEXITCODE) { throw 'failed' }
       - name: Files land where they're dropped
         run: scripts/test-drop.ps1 -Capture "$PWD\out\hawk-capture.exe" -Pictures "$PWD\drops"

@@ -922,7 +922,9 @@ void OpenViewerHub(Connection& connection) {
         connection.shells->connect(*connection.hub);
     }
     if (connection.recorder != nullptr) {
-        connection.metrics = std::make_unique<svc::MetricsChannel>(*connection.recorder, *connection.hub);
+        connection.metrics = std::make_unique<svc::MetricsChannel>(
+            *connection.recorder, *connection.hub,
+            [&client](const std::string& text) { return client.send_text(text).has_value(); });
     }
 }
 
@@ -944,6 +946,9 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
     } else if (command.type == "enrolled") {
         if (CompleteEnrollment(session, command)) {
             WriteStatus("enrolled", session.machine_id.value_or(""));
+            if (connection.recorder != nullptr) {
+                connection.recorder->forget_alerts();  // whoever had it before
+            }
             OpenViewerHub(connection);
         } else {
             WriteStatus("rejected", "the owner key didn't match the enrollment code");
@@ -1455,7 +1460,8 @@ int RemoveIdentity() {
         }
     }
     static constexpr std::array kFiles{L"machine.txt",    L"owner-key.txt",  L"access-state.txt", L"enroll-code.txt",
-                                       L"relay-pins.txt", L"credential.bin", L"status.json"};
+                                       L"relay-pins.txt", L"credential.bin", L"status.json",
+                                       L"alerts.json"};
     const std::filesystem::path data = R"(C:\ProgramData\HawkService)";
     for (const auto* file : kFiles) {
         std::error_code ignored;

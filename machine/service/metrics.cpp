@@ -1,5 +1,6 @@
 #include "metrics.hpp"
 
+#include "alerts.hpp"
 #include "win_util.hpp"
 
 // clang-format off
@@ -53,6 +54,7 @@ using Clock = std::chrono::system_clock;
 
 const fs::path kMetricsDirectory = R"(C:\ProgramData\HawkService\metrics)";
 const fs::path kMinutesPath = kMetricsDirectory / "minutes.bin";
+const fs::path kAlertsPath = R"(C:\ProgramData\HawkService\alerts.json)";
 
 constexpr std::size_t kSecondsKept = 3600;
 constexpr std::int64_t kSecondsPerDay = 86400;
@@ -81,6 +83,7 @@ struct MachineInfo {
     std::vector<GpuInfo>     gpus;
     std::uint32_t            history_days = 0;
     std::vector<std::string> ranges;
+    bool                     alerts = true;  // it can watch its own numbers (alerts.hpp)
 };
 
 struct GpuSample {
@@ -898,6 +901,56 @@ using NtQuerySystemInformationFn = NTSTATUS(NTAPI*)(SYSTEM_INFORMATION_CLASS, PV
 
 }  // namespace
 
+// The numbers alerts look at.
+AlertReading alert_reading(const Sample& sample) {
+    AlertReading reading{.cpu = sample.cpu, .temperature = sample.cpu_temp};
+    if (sample.mem_total > 0) {
+        reading.memory = 100.0 * static_cast<double>(sample.mem_used) / static_cast<double>(sample.mem_total);
+    }
+    for (const auto& volume : sample.volumes) {
+        if (volume.total == 0) {
+            continue;
+        }
+        const double free = 100.0 * static_cast<double>(volume.free) / static_cast<double>(volume.total);
+        if (!reading.disk.has_value() || free < reading.disk->second) {
+            reading.disk = {volume.name, free};
+        }
+    }
+    for (const auto& gpu : sample.gpus) {
+        if (gpu.temp.has_value()) {
+            reading.temperature = std::max(reading.temperature.value_or(*gpu.temp), *gpu.temp);
+        }
+    }
+    return reading;
+}
+
+std::string load_alerts() {
+    auto read = win::read_protected_file(kAlertsPath);
+    if (!read.has_value()) {
+        spdlog::error("alerts: ignoring {}: {}", kAlertsPath.string(), read.error());
+        return {};
+    }
+    return read->value_or("");
+}
+
+// Written beside it, then in its place: never half of it.
+void save_alerts(const std::string& json) {
+    const auto temporary = fs::path(kAlertsPath).concat(".tmp");
+    {
+        const win::UniqueHandle file(CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                                 FILE_ATTRIBUTE_NORMAL, nullptr));
+        DWORD written = 0;
+        if (!file || WriteFile(file.get(), json.data(), static_cast<DWORD>(json.size()), &written, nullptr) == FALSE ||
+            written != json.size()) {
+            spdlog::warn("alerts: couldn't write {} (error {})", temporary.string(), GetLastError());
+            return;
+        }
+    }
+    if (MoveFileExW(temporary.c_str(), kAlertsPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == FALSE) {
+        spdlog::warn("alerts: couldn't replace {} (error {})", kAlertsPath.string(), GetLastError());
+    }
+}
+
 // --- Recorder -------------------------------------------------------------------------
 
 struct MetricsRecorder::Impl {
@@ -921,6 +974,10 @@ struct MetricsRecorder::Impl {
     std::chrono::steady_clock::time_point previous_net_time{};
     std::vector<VolumeSample> volumes;
     int                       volumes_age = 1000;
+
+    // Its own lock: saving them takes a moment.
+    mutable std::mutex alerts_mutex;
+    Alerts             alerts{load_alerts(), save_alerts};
 
     // Process CPU: each one's CPU time at the last listing.
     std::mutex                                                   process_mutex;
@@ -1067,6 +1124,10 @@ struct MetricsRecorder::Impl {
             counters.collect();
             auto sample = take(counters, thermals);
             if (primed) {
+                {
+                    const std::lock_guard lock(alerts_mutex);
+                    alerts.look(alert_reading(sample), GetTickCount64(), sample.t);
+                }
                 record(std::move(sample));
             }
             primed = true;
@@ -1343,11 +1404,37 @@ std::string MetricsRecorder::processes_json() {
     return glz::write_json(impl_->list_processes()).value_or("{}");
 }
 
+std::string MetricsRecorder::alerts_json() const {
+    const std::lock_guard lock(impl_->alerts_mutex);
+    return impl_->alerts.shown();
+}
+
+std::optional<std::string> MetricsRecorder::set_alerts(const std::string& json) {
+    const std::lock_guard lock(impl_->alerts_mutex);
+    return impl_->alerts.set(json);
+}
+
+std::optional<std::string> MetricsRecorder::waiting_alert() const {
+    const std::lock_guard lock(impl_->alerts_mutex);
+    return impl_->alerts.waiting();
+}
+
+void MetricsRecorder::alert_told() {
+    const std::lock_guard lock(impl_->alerts_mutex);
+    impl_->alerts.told();
+}
+
+void MetricsRecorder::forget_alerts() {
+    const std::lock_guard lock(impl_->alerts_mutex);
+    impl_->alerts.forget();
+}
+
 // --- Channel -------------------------------------------------------------------------------
 
 struct MetricsChannel::Impl {
-    MetricsRecorder& recorder;
-    ViewerHub&       hub;
+    MetricsRecorder&                        recorder;
+    ViewerHub&                              hub;
+    std::function<bool(const std::string&)> tell_relay;
 
     std::mutex                                           mutex;
     std::condition_variable_any                          wake;
@@ -1355,7 +1442,8 @@ struct MetricsChannel::Impl {
     std::set<std::uint64_t>                              subscribed;
     std::jthread                                         thread;
 
-    Impl(MetricsRecorder& source, ViewerHub& viewers) : recorder(source), hub(viewers) {
+    Impl(MetricsRecorder& source, ViewerHub& viewers, std::function<bool(const std::string&)> tell)
+        : recorder(source), hub(viewers), tell_relay(std::move(tell)) {
         thread = std::jthread([this](const std::stop_token& stop) { run(stop); });
     }
 
@@ -1409,6 +1497,18 @@ struct MetricsChannel::Impl {
             case metrics_op::processes:
                 send(viewer, metrics_op::process_list, recorder.processes_json());
                 break;
+            case metrics_op::alerts:
+                send(viewer, metrics_op::alerts_now, recorder.alerts_json());
+                break;
+            case metrics_op::set_alerts:
+                if (!hub.may_change_config(viewer)) {
+                    error(viewer, "only its owner sets this machine's alerts");
+                } else if (auto refused = recorder.set_alerts(message.header); refused.has_value()) {
+                    error(viewer, std::move(*refused));
+                } else {
+                    send(viewer, metrics_op::alerts_now, recorder.alerts_json());
+                }
+                break;
             default:
                 error(viewer, "unknown request");
         }
@@ -1429,6 +1529,10 @@ struct MetricsChannel::Impl {
                 answer(viewer, message);
             }
             const auto latest = recorder.sequence();
+            // Whatever waited for a connection goes first, a few a second.
+            if (const auto notice = recorder.waiting_alert(); notice.has_value() && tell_relay(*notice)) {
+                recorder.alert_told();
+            }
             if (latest != sent && !watching.empty()) {
                 const auto body = recorder.sample_json();
                 for (const auto viewer : watching) {
@@ -1440,8 +1544,9 @@ struct MetricsChannel::Impl {
     }
 };
 
-MetricsChannel::MetricsChannel(MetricsRecorder& recorder, ViewerHub& hub)
-    : impl_(std::make_unique<Impl>(recorder, hub)) {}
+MetricsChannel::MetricsChannel(MetricsRecorder& recorder, ViewerHub& hub,
+                               std::function<bool(const std::string&)> tell_relay)
+    : impl_(std::make_unique<Impl>(recorder, hub, std::move(tell_relay))) {}
 
 MetricsChannel::~MetricsChannel() = default;
 
