@@ -1,6 +1,8 @@
 #include "files.hpp"
 
 #include "drop.hpp"
+#include "file_names.hpp"
+#include "folder.hpp"
 #include "win_util.hpp"
 
 #include <windows.h>
@@ -62,12 +64,7 @@ constexpr auto kStalePartial = std::chrono::hours(24 * 7);
 // The listing has to fit one message header.
 constexpr std::size_t kMaxListingBytes = 60 * 1024;
 constexpr std::size_t kMaxListed = 1000;
-// Room for a name and its " (999)" suffix within MAX_PATH-ish limits.
-constexpr std::size_t kMaxNameLength = 200;
 constexpr std::size_t kMaxIdLength = 40;
-
-constexpr std::wstring_view kPartialPrefix = L".hawk-";
-constexpr std::wstring_view kPartialSuffix = L".part";
 
 using Clock = std::chrono::steady_clock;
 
@@ -79,86 +76,10 @@ using Clock = std::chrono::steady_clock;
     return text;
 }
 
-[[nodiscard]] bool is_reserved_device(std::wstring_view name) {
-    auto stem = name.substr(0, name.find(L'.'));
-    while (!stem.empty() && stem.back() == L' ') {
-        stem.remove_suffix(1);
-    }
-    std::wstring upper(stem);
-    std::ranges::transform(upper, upper.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towupper(c)); });
-    for (const std::wstring_view reserved : {L"CON", L"PRN", L"AUX", L"NUL", L"CONIN$", L"CONOUT$"}) {
-        if (upper == reserved) {
-            return true;
-        }
-    }
-    return upper.size() == 4 && (upper.starts_with(L"COM") || upper.starts_with(L"LPT")) && upper[3] >= L'0' &&
-           upper[3] <= L'9';
-}
-
-// A name that can only ever mean a file in the drop directory itself: the
-// last path component, with whatever Windows reserves replaced, never a
-// device and never one of our partial files. nullopt for text that isn't
-// UTF-8.
-[[nodiscard]] std::optional<std::wstring> sanitize_name(std::string_view utf8) {
-    auto wide = to_wide(utf8);
-    if (!wide.has_value()) {
-        return std::nullopt;
-    }
-    std::wstring name = *wide;
-    if (const auto slash = name.find_last_of(L"/\\"); slash != std::wstring::npos) {
-        name.erase(0, slash + 1);
-    }
-    for (auto& c : name) {
-        if (c < 0x20 || std::wstring_view(L"<>:\"/\\|?*").find(c) != std::wstring_view::npos) {
-            c = L'_';
-        }
-    }
-    while (!name.empty() && (name.back() == L' ' || name.back() == L'.')) {
-        name.pop_back();
-    }
-    while (!name.empty() && name.front() == L' ') {
-        name.erase(0, 1);
-    }
-    if (name.empty()) {
-        name = L"file";
-    }
-    if (is_reserved_device(name) || name.starts_with(kPartialPrefix)) {
-        name.insert(0, 1, L'_');
-    }
-    if (name.size() > kMaxNameLength) {
-        const auto dot = name.rfind(L'.');
-        const bool keep_extension = dot != std::wstring::npos && name.size() - dot <= 16;
-        const std::wstring extension = keep_extension ? name.substr(dot) : std::wstring{};
-        name = name.substr(0, kMaxNameLength - extension.size()) + extension;
-    }
-    return name;
-}
-
 [[nodiscard]] bool is_valid_id(std::string_view id) {
     return !id.empty() && id.size() <= kMaxIdLength && std::ranges::all_of(id, [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-';
     });
-}
-
-[[nodiscard]] bool exists(const std::wstring& path) {
-    return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
-}
-
-// "name.ext", or "name (1).ext", "name (2).ext"... whichever is free.
-[[nodiscard]] std::optional<std::wstring> free_name(const std::wstring& dir, const std::wstring& name) {
-    if (!exists(dir + L"\\" + name)) {
-        return name;
-    }
-    const auto dot = name.rfind(L'.');
-    const auto stem = dot == std::wstring::npos || dot == 0 ? name : name.substr(0, dot);
-    const auto extension = dot == std::wstring::npos || dot == 0 ? std::wstring{} : name.substr(dot);
-    for (int n = 1; n < 1000; ++n) {
-        auto candidate = std::format(L"{} ({}){}", stem, n, extension);
-        if (!exists(dir + L"\\" + candidate)) {
-            return candidate;
-        }
-    }
-    return std::nullopt;
 }
 
 [[nodiscard]] std::uint64_t file_time_to_unix(FILETIME time) {
@@ -193,17 +114,6 @@ using Clock = std::chrono::steady_clock;
     return hash.finish();
 }
 
-[[nodiscard]] bool write_all(HANDLE file, std::span<const std::byte> data) {
-    while (!data.empty()) {
-        DWORD written = 0;
-        if (WriteFile(file, data.data(), static_cast<DWORD>(data.size()), &written, nullptr) == FALSE || written == 0) {
-            return false;
-        }
-        data = data.subspan(written);
-    }
-    return true;
-}
-
 // --- message headers ---------------------------------------------------------
 
 struct RequestHeader {
@@ -211,6 +121,7 @@ struct RequestHeader {
     std::string   name;
     std::uint64_t size = 0;
     std::string   sha256;  // base64
+    bool          folder = false;
     std::uint64_t offset = 0;
     std::uint64_t received = 0;
     // aim and drop only.
@@ -241,6 +152,8 @@ struct Listing {
     std::vector<ListedFile> files;
     // Whether this viewer may have files dropped on the screen.
     bool places = false;
+    // Whether it takes whole folders: since this version, always.
+    bool folders = true;
 };
 
 }  // namespace
@@ -251,7 +164,7 @@ template <>
 struct glz::meta<hawk::service::RequestHeader> {
     using T                     = hawk::service::RequestHeader;
     static constexpr auto value = object("id", &T::id, "name", &T::name, "size", &T::size, "sha256", &T::sha256,
-                                         "offset", &T::offset, "received", &T::received, "x", &T::x, "y", &T::y, "display",
+                                         "folder", &T::folder, "offset", &T::offset, "received", &T::received, "x", &T::x, "y", &T::y, "display",
                                          &T::display, "names", &T::names);
 };
 
@@ -271,7 +184,8 @@ struct glz::meta<hawk::service::ListedFile> {
 template <>
 struct glz::meta<hawk::service::Listing> {
     using T                     = hawk::service::Listing;
-    static constexpr auto value = object("dir", &T::dir, "files", &T::files, "places", &T::places);
+    static constexpr auto value = object("dir", &T::dir, "files", &T::files, "places", &T::places,
+                                         "folders", &T::folders);
 };
 
 namespace hawk::service {
@@ -291,6 +205,7 @@ struct Upload {
     std::wstring         dir;
     std::wstring         partial;
     std::wstring         name;
+    bool                 folder = false;  // packed (folder.hpp)
     std::uint64_t        size = 0;
     std::uint64_t        received = 0;
     crypto::Sha256Digest sha256{};
@@ -338,6 +253,8 @@ struct FileTransfers::Impl {
     std::map<TransferKey, Upload>   uploads;
     std::map<TransferKey, Download> downloads;
     std::map<TransferKey, Placing>  places;
+    // Folders that have arrived. They go on without their viewer.
+    std::map<TransferKey, FolderUnpack> unpacks;
 
     std::jthread worker;
 
@@ -374,8 +291,10 @@ struct FileTransfers::Impl {
                 std::unique_lock lock(mutex);
                 // Only an open download needs waking for: its window drains
                 // as acks arrive, and those come through the queue.
-                const bool dropping = std::ranges::any_of(places, [](const auto& each) { return each.second.count != 0; });
-                wake.wait_for(lock, std::chrono::milliseconds(dropping ? 50 : 500),
+                const bool finishing =
+                    !unpacks.empty() ||
+                    std::ranges::any_of(places, [](const auto& each) { return each.second.count != 0; });
+                wake.wait_for(lock, std::chrono::milliseconds(finishing ? 50 : 500),
                               [this] { return stopping || !queue.empty(); });
                 if (stopping) {
                     break;
@@ -391,11 +310,13 @@ struct FileTransfers::Impl {
             }
             pump();
             settle();
+            name_folders();
             expire();
         }
         uploads.clear();
         downloads.clear();
         places.clear();
+        unpacks.clear();
     }
 
     // --- replies --------------------------------------------------------------
@@ -528,6 +449,15 @@ struct FileTransfers::Impl {
             const auto now = std::chrono::system_clock::now();
             do {
                 const std::wstring_view name(found.cFileName);
+                if ((found.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ==
+                        FILE_ATTRIBUTE_DIRECTORY &&
+                    name.starts_with(kPartialPrefix) && name.ends_with(kUnpackingSuffix)) {
+                    const auto made = std::chrono::seconds(file_time_to_unix(found.ftLastWriteTime));
+                    if (now - std::chrono::system_clock::time_point(made) > kStalePartial) {
+                        remove_folder(dir + L"\\" + std::wstring(name));
+                    }
+                    continue;
+                }
                 if ((found.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
                     continue;
                 }
@@ -563,9 +493,12 @@ struct FileTransfers::Impl {
             std::ranges::count_if(transfers, [viewer](const auto& entry) { return entry.first.first == viewer; }));
     }
 
+    [[nodiscard]] std::size_t total() const { return uploads.size() + downloads.size() + unpacks.size(); }
+
     void offer(std::uint64_t viewer, const RequestHeader& header) {
         const TransferKey key{viewer, header.id};
         uploads.erase(key);  // offered again: start over from the partial file
+        unpacks.erase(key);
         if (header.size > config.max_size) {
             fail(viewer, header.id, std::format("that's more than the {} bytes this machine takes", config.max_size));
             return;
@@ -576,7 +509,7 @@ struct FileTransfers::Impl {
             fail(viewer, header.id, "malformed offer");
             return;
         }
-        if (count_for(uploads, viewer) >= kMaxPerViewer || uploads.size() + downloads.size() >= kMaxTransfers) {
+        if (count_for(uploads, viewer) + count_for(unpacks, viewer) >= kMaxPerViewer || total() >= kMaxTransfers) {
             fail(viewer, header.id, "too many transfers at once; wait for one to finish");
             return;
         }
@@ -596,7 +529,8 @@ struct FileTransfers::Impl {
         const auto   tag = hex(std::span(identity_hash).first(16));
         std::wstring partial = dir + L"\\" + std::wstring(kPartialPrefix) + std::wstring(tag.begin(), tag.end()) +
                                std::wstring(kPartialSuffix);
-        if (std::ranges::any_of(uploads, [&](const auto& entry) { return entry.second.partial == partial; })) {
+        if (std::ranges::any_of(uploads, [&](const auto& entry) { return entry.second.partial == partial; }) ||
+            std::ranges::any_of(unpacks, [&](const auto& entry) { return entry.second.packed() == partial; })) {
             fail(viewer, header.id, "this file is already being sent");
             return;
         }
@@ -631,6 +565,7 @@ struct FileTransfers::Impl {
         Upload upload{.dir = dir,
                       .partial = std::move(partial),
                       .name = std::move(*name),
+                      .folder = header.folder,
                       .size = header.size,
                       .received = offset,
                       .sha256 = {},
@@ -698,6 +633,12 @@ struct FileTransfers::Impl {
             fail(viewer, id, "the file didn't arrive intact; send it again");
             return;
         }
+        if (upload.folder) {
+            unpacks.try_emplace(key, std::move(token), upload.dir, upload.partial, upload.name);
+            spdlog::info("files: viewer {} ({}) sent the folder \"{}\" ({} bytes, sha256 {})", viewer,
+                         hub.fingerprint_of(viewer), to_utf8(upload.name), upload.size, hex(upload.sha256));
+            return;
+        }
         const auto name = free_name(upload.dir, upload.name);
         if (!name.has_value() ||
             MoveFileExW(upload.partial.c_str(), (upload.dir + L"\\" + *name).c_str(), MOVEFILE_WRITE_THROUGH) == FALSE) {
@@ -720,7 +661,7 @@ struct FileTransfers::Impl {
             fail(viewer, header.id, "no such file");
             return;
         }
-        if (count_for(downloads, viewer) >= kMaxPerViewer || uploads.size() + downloads.size() >= kMaxTransfers) {
+        if (count_for(downloads, viewer) >= kMaxPerViewer || total() >= kMaxTransfers) {
             fail(viewer, header.id, "too many transfers at once; wait for one to finish");
             return;
         }
@@ -804,6 +745,14 @@ struct FileTransfers::Impl {
                 DeleteFileW(node.mapped().partial.c_str());
             }
             spdlog::info("files: viewer {} cancelled sending \"{}\"", viewer, to_utf8(node.mapped().name));
+        }
+        if (const auto found = unpacks.find(key); found != unpacks.end()) {
+            const auto packed = found->second.packed();
+            unpacks.erase(found);
+            if (auto token = user_token(); token) {
+                const Impersonation as_user(token.get());
+                DeleteFileW(packed.c_str());
+            }
         }
         downloads.erase(key);
     }
@@ -896,6 +845,25 @@ struct FileTransfers::Impl {
                     break;
             }
             it = places.erase(it);
+        }
+    }
+
+    // Tells viewers what the folders that are unpacked are called.
+    void name_folders() {
+        for (auto it = unpacks.begin(); it != unpacks.end();) {
+            const auto& [viewer, id] = it->first;
+            const auto result = it->second.result();
+            if (!result.has_value()) {
+                ++it;
+                continue;
+            }
+            if (result->has_value()) {
+                spdlog::info("files: the folder from viewer {} is \"{}\"", viewer, to_utf8(**result));
+                reply(viewer, file_op::done, ReplyHeader{.id = id, .name = to_utf8(**result)});
+            } else {
+                fail(viewer, id, result->error());
+            }
+            it = unpacks.erase(it);
         }
     }
 

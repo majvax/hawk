@@ -66,7 +66,9 @@ add_executable(hawk-service
     service/crypto.cpp
     service/drop.cpp
     service/e2e.cpp
+    service/file_names.cpp
     service/files.cpp
+    service/folder.cpp
     service/shell.cpp
     service/updater.cpp
     service/machine_identity.cpp
@@ -114,6 +116,17 @@ target_link_libraries(hawk-service PRIVATE
 target_link_options(hawk-service PRIVATE -municode)
 
 target_set_warning(hawk-service OFF)
+
+# Unpacking what viewers send, tried on this PC: `hawk-folder-test`, by CI.
+add_executable(hawk-folder-test EXCLUDE_FROM_ALL
+    tests/folder.cpp
+    service/file_names.cpp
+    service/folder.cpp
+)
+target_include_directories(hawk-folder-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(hawk-folder-test PRIVATE UNICODE _UNICODE)
+target_link_libraries(hawk-folder-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 wtsapi32)
+target_set_warning(hawk-folder-test OFF)
 
 # Standalone per-session helper: captures the desktop via DXGI Desktop
 # Duplication and replays the viewer's input with SendInput. Must run as an
@@ -174,4 +187,5 @@ target_set_warning(hawk-capture OFF)
 if(MINGW)
     target_link_options(hawk-service PRIVATE -static)
     target_link_options(hawk-capture PRIVATE -static)
+    target_link_options(hawk-folder-test PRIVATE -static)
 endif()

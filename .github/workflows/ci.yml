@@ -112,8 +112,12 @@ jobs:
         shell: msys2 {0}
         run: |
           cmake -S machine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/out"
-          cmake --build build
+          cmake --build build --target all hawk-folder-test
           ./out/hawk-service.exe --version
+      - name: Folders unpack, and only where they should
+        run: |
+          ./out/hawk-folder-test.exe
+          if ($LASTEXITCODE) { throw 'failed' }
       - name: Files land where they're dropped
         run: scripts/test-drop.ps1 -Capture "$PWD\out\hawk-capture.exe" -Pictures "$PWD\drops"
       - uses: actions/upload-artifact@v4

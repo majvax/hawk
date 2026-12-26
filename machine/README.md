@@ -40,7 +40,10 @@ cmake --build build
 Both programs land in the root's `bin/`, with MinGW's runtime linked in.
 `.clangd` looks for the compilation database in the root's `build/`.
 
-There are no unit tests; CI builds it and runs `hawk-service.exe --version`.
+CI builds it, runs `hawk-service.exe --version`, drops files on a real desktop
+(`scripts/test-drop.ps1`), and unpacks good and bad folders
+(`tests/folder.cpp`). That last one also runs under Wine:
+`cmake --build build --target hawk-folder-test`, then `hawk-folder-test.exe`.
 
 ## Run a build
 
