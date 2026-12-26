@@ -20,6 +20,7 @@ import {
   type Sink,
   type Transfer,
 } from "./transfer/fileTransfers.js";
+import type { Folder } from "./transfer/folders.js";
 import type { ShellChoice, ShellChoices } from "./shell/shellChoices.js";
 import { type OutputSink, type ShellInfo, ShellManager, type ShellSender } from "./shell/shellSessions.js";
 import { type ConfigState, type SettingValue, parseConfig } from "./machineConfig.js";
@@ -183,7 +184,7 @@ const NO_FILES: FilesState = { enabled: false, listing: null, listingError: null
 
 export interface FileActions {
   list: () => void;
-  upload: (files: File[], place?: { x: number; y: number }) => void;
+  upload: (files: (File | Folder)[], place?: { x: number; y: number }) => void;
   download: (file: RemoteFile, sink: Sink) => void;
   cancel: (id: string) => void;
   retry: (id: string) => void;
