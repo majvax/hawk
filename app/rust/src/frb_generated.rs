@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -829579853;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1592848452;
 
 // Section: executor
 
@@ -156,6 +156,62 @@ fn wire__crate__api__Client_ask_metrics_impl(
                 let api_that_guard = api_that_guard.unwrap();
                 let output_ok = Ok::<_, ()>({
                     crate::api::Client::ask_metrics(&*api_that_guard, api_op, api_range);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__Client_ask_numbers_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Client_ask_numbers",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>,
+            >>::sse_decode(&mut deserializer);
+            let api_machine = <String>::sse_decode(&mut deserializer);
+            let api_op = <u8>::sse_decode(&mut deserializer);
+            let api_range = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = Ok::<_, ()>({
+                    crate::api::Client::ask_numbers(
+                        &*api_that_guard,
+                        api_machine,
+                        api_op,
+                        api_range,
+                    );
                 })?;
                 std::result::Result::Ok(output_ok)
             })())
@@ -2862,6 +2918,55 @@ fn wire__crate__api__Client_watch_impl(
         },
     )
 }
+fn wire__crate__api__Client_watch_numbers_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Client_watch_numbers",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>,
+            >>::sse_decode(&mut deserializer);
+            let api_wanted = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let mut api_that_guard = None;
+                let decode_indices_ =
+                    flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                        flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                            &api_that, 0, false,
+                        ),
+                    ]);
+                for i in decode_indices_ {
+                    match i {
+                        0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                        _ => unreachable!(),
+                    }
+                }
+                let api_that_guard = api_that_guard.unwrap();
+                let output_ok = Ok::<_, ()>({
+                    crate::api::Client::watch_numbers(&*api_that_guard, api_wanted);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__Client_write_file_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3235,10 +3340,34 @@ impl SseDecode for crate::api::AppEvent {
                 };
             }
             9 => {
+                let mut var_machine = <String>::sse_decode(deserializer);
+                return crate::api::AppEvent::NumbersReady {
+                    machine: var_machine,
+                };
+            }
+            10 => {
+                let mut var_machine = <String>::sse_decode(deserializer);
+                let mut var_op = <u8>::sse_decode(deserializer);
+                let mut var_data = <String>::sse_decode(deserializer);
+                return crate::api::AppEvent::Numbers {
+                    machine: var_machine,
+                    op: var_op,
+                    data: var_data,
+                };
+            }
+            11 => {
+                let mut var_machine = <String>::sse_decode(deserializer);
+                let mut var_reason = <Option<String>>::sse_decode(deserializer);
+                return crate::api::AppEvent::NoNumbers {
+                    machine: var_machine,
+                    reason: var_reason,
+                };
+            }
+            12 => {
                 let mut var_config = <String>::sse_decode(deserializer);
                 return crate::api::AppEvent::Config { config: var_config };
             }
-            10 => {
+            13 => {
                 let mut var_pid = <i64>::sse_decode(deserializer);
                 let mut var_name = <String>::sse_decode(deserializer);
                 let mut var_failure = <Option<String>>::sse_decode(deserializer);
@@ -3248,11 +3377,11 @@ impl SseDecode for crate::api::AppEvent {
                     failure: var_failure,
                 };
             }
-            11 => {
+            14 => {
                 let mut var_stats = <crate::api::Stats>::sse_decode(deserializer);
                 return crate::api::AppEvent::Stats { stats: var_stats };
             }
-            12 => {
+            15 => {
                 let mut var_op = <u8>::sse_decode(deserializer);
                 let mut var_header = <String>::sse_decode(deserializer);
                 let mut var_data = <Vec<u8>>::sse_decode(deserializer);
@@ -3262,11 +3391,11 @@ impl SseDecode for crate::api::AppEvent {
                     data: var_data,
                 };
             }
-            13 => {
+            16 => {
                 let mut var_files = <crate::api::FilesNow>::sse_decode(deserializer);
                 return crate::api::AppEvent::Files { files: var_files };
             }
-            14 => {
+            17 => {
                 let mut var_text = <String>::sse_decode(deserializer);
                 let mut var_pushed = <bool>::sse_decode(deserializer);
                 return crate::api::AppEvent::Clipboard {
@@ -3274,7 +3403,7 @@ impl SseDecode for crate::api::AppEvent {
                     pushed: var_pushed,
                 };
             }
-            15 => {
+            18 => {
                 let mut var_png = <Vec<u8>>::sse_decode(deserializer);
                 let mut var_pushed = <bool>::sse_decode(deserializer);
                 return crate::api::AppEvent::Picture {
@@ -3282,42 +3411,42 @@ impl SseDecode for crate::api::AppEvent {
                     pushed: var_pushed,
                 };
             }
-            16 => {
+            19 => {
                 return crate::api::AppEvent::PictureComing;
             }
-            17 => {
+            20 => {
                 let mut var_pushed = <bool>::sse_decode(deserializer);
                 return crate::api::AppEvent::PictureTooLarge { pushed: var_pushed };
             }
-            18 => {
+            21 => {
                 let mut var_failure = <Option<String>>::sse_decode(deserializer);
                 return crate::api::AppEvent::PicturePasted {
                     failure: var_failure,
                 };
             }
-            19 => {
+            22 => {
                 let mut var_reason = <String>::sse_decode(deserializer);
                 return crate::api::AppEvent::VideoFailed { reason: var_reason };
             }
-            20 => {
+            23 => {
                 let mut var_reason = <String>::sse_decode(deserializer);
                 return crate::api::AppEvent::SoundFailed { reason: var_reason };
             }
-            21 => {
+            24 => {
                 return crate::api::AppEvent::Offline;
             }
-            22 => {
+            25 => {
                 let mut var_reason = <String>::sse_decode(deserializer);
                 return crate::api::AppEvent::Refused { reason: var_reason };
             }
-            23 => {
+            26 => {
                 return crate::api::AppEvent::Connected;
             }
-            24 => {
+            27 => {
                 let mut var_reason = <String>::sse_decode(deserializer);
                 return crate::api::AppEvent::Reconnecting { reason: var_reason };
             }
-            25 => {
+            28 => {
                 let mut var_email = <String>::sse_decode(deserializer);
                 let mut var_key = <String>::sse_decode(deserializer);
                 return crate::api::AppEvent::OwnerSeen {
@@ -3325,7 +3454,7 @@ impl SseDecode for crate::api::AppEvent {
                     key: var_key,
                 };
             }
-            26 => {
+            29 => {
                 let mut var_reason = <String>::sse_decode(deserializer);
                 let mut var_over = <bool>::sse_decode(deserializer);
                 return crate::api::AppEvent::SignedOut {
@@ -3895,24 +4024,24 @@ fn pde_ffi_dispatcher_primary_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         1 => wire__crate__api__Client_ask_impl(port, ptr, rust_vec_len, data_len),
-        4 => wire__crate__api__Client_auth_key_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__api__Client_change_password_impl(port, ptr, rust_vec_len, data_len),
-        8 => wire__crate__api__Client_check_invite_impl(port, ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__Client_download_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__Client_enter_code_impl(port, ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__Client_log_in_impl(port, ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__Client_log_out_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__Client_paste_picture_impl(port, ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__Client_run_impl(port, ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__Client_sign_up_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__Client_step_up_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__Client_upload_impl(port, ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__Client_write_file_impl(port, ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__files_now_default_impl(port, ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__keep_impl(port, ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__load_kept_impl(port, ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__stats_default_impl(port, ptr, rust_vec_len, data_len),
+        5 => wire__crate__api__Client_auth_key_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__api__Client_change_password_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__Client_check_invite_impl(port, ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__Client_download_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__Client_enter_code_impl(port, ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__Client_log_in_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__Client_log_out_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__Client_paste_picture_impl(port, ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__Client_run_impl(port, ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__Client_sign_up_impl(port, ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__Client_step_up_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__Client_upload_impl(port, ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__Client_write_file_impl(port, ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__files_now_default_impl(port, ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__keep_impl(port, ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__load_kept_impl(port, ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__stats_default_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -3926,47 +4055,49 @@ fn pde_ffi_dispatcher_sync_impl(
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
         2 => wire__crate__api__Client_ask_metrics_impl(ptr, rust_vec_len, data_len),
-        3 => wire__crate__api__Client_ask_outputs_impl(ptr, rust_vec_len, data_len),
-        5 => wire__crate__api__Client_cancel_transfer_impl(ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__Client_change_config_impl(ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__Client_create_impl(ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__Client_dismiss_transfer_impl(ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__Client_end_process_impl(ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__Client_enrolled_with_impl(ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__Client_fingerprint_impl(ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__Client_install_update_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__Client_is_encrypted_impl(ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__Client_list_files_impl(ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__Client_move_mouse_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__Client_mute_impl(ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__Client_new_enrollment_impl(ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__Client_own_fingerprint_impl(ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__Client_paste_impl(ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__Client_place_transfers_impl(ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__Client_power_impl(ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__Client_press_button_impl(ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__Client_press_key_impl(ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__Client_press_sas_impl(ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__Client_press_shortcut_impl(ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__Client_read_clipboard_impl(ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__Client_read_config_impl(ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__Client_relay_impl(ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__Client_resume_impl(ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__Client_retry_now_impl(ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__Client_retry_transfer_impl(ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__Client_select_display_impl(ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__Client_select_output_impl(ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__Client_select_quality_impl(ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__Client_send_shell_impl(ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__Client_session_impl(ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__Client_sign_machine_impl(ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__Client_sign_revocation_impl(ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__Client_sign_share_impl(ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__Client_stop_impl(ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__Client_trust_impl(ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__Client_turn_wheel_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__Client_type_text_impl(ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__Client_watch_impl(ptr, rust_vec_len, data_len),
+        3 => wire__crate__api__Client_ask_numbers_impl(ptr, rust_vec_len, data_len),
+        4 => wire__crate__api__Client_ask_outputs_impl(ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__Client_cancel_transfer_impl(ptr, rust_vec_len, data_len),
+        7 => wire__crate__api__Client_change_config_impl(ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__Client_create_impl(ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__Client_dismiss_transfer_impl(ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__Client_end_process_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__Client_enrolled_with_impl(ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__Client_fingerprint_impl(ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__Client_install_update_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__Client_is_encrypted_impl(ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__Client_list_files_impl(ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__Client_move_mouse_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__Client_mute_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__Client_new_enrollment_impl(ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__Client_own_fingerprint_impl(ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__Client_paste_impl(ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__Client_place_transfers_impl(ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__Client_power_impl(ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__Client_press_button_impl(ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__Client_press_key_impl(ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__Client_press_sas_impl(ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__Client_press_shortcut_impl(ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__Client_read_clipboard_impl(ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__Client_read_config_impl(ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__Client_relay_impl(ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__Client_resume_impl(ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__Client_retry_now_impl(ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__Client_retry_transfer_impl(ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__Client_select_display_impl(ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__Client_select_output_impl(ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__Client_select_quality_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__Client_send_shell_impl(ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__Client_session_impl(ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__Client_sign_machine_impl(ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__Client_sign_revocation_impl(ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__Client_sign_share_impl(ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__Client_stop_impl(ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__Client_trust_impl(ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__Client_turn_wheel_impl(ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__Client_type_text_impl(ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__Client_watch_impl(ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__Client_watch_numbers_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4060,70 +4191,86 @@ impl flutter_rust_bridge::IntoDart for crate::api::AppEvent {
                 data.into_into_dart().into_dart(),
             ]
             .into_dart(),
+            crate::api::AppEvent::NumbersReady { machine } => {
+                [9.into_dart(), machine.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::AppEvent::Numbers { machine, op, data } => [
+                10.into_dart(),
+                machine.into_into_dart().into_dart(),
+                op.into_into_dart().into_dart(),
+                data.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::AppEvent::NoNumbers { machine, reason } => [
+                11.into_dart(),
+                machine.into_into_dart().into_dart(),
+                reason.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
             crate::api::AppEvent::Config { config } => {
-                [9.into_dart(), config.into_into_dart().into_dart()].into_dart()
+                [12.into_dart(), config.into_into_dart().into_dart()].into_dart()
             }
             crate::api::AppEvent::ProcessEnded { pid, name, failure } => [
-                10.into_dart(),
+                13.into_dart(),
                 pid.into_into_dart().into_dart(),
                 name.into_into_dart().into_dart(),
                 failure.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::AppEvent::Stats { stats } => {
-                [11.into_dart(), stats.into_into_dart().into_dart()].into_dart()
+                [14.into_dart(), stats.into_into_dart().into_dart()].into_dart()
             }
             crate::api::AppEvent::Shell { op, header, data } => [
-                12.into_dart(),
+                15.into_dart(),
                 op.into_into_dart().into_dart(),
                 header.into_into_dart().into_dart(),
                 data.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::AppEvent::Files { files } => {
-                [13.into_dart(), files.into_into_dart().into_dart()].into_dart()
+                [16.into_dart(), files.into_into_dart().into_dart()].into_dart()
             }
             crate::api::AppEvent::Clipboard { text, pushed } => [
-                14.into_dart(),
+                17.into_dart(),
                 text.into_into_dart().into_dart(),
                 pushed.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::AppEvent::Picture { png, pushed } => [
-                15.into_dart(),
+                18.into_dart(),
                 png.into_into_dart().into_dart(),
                 pushed.into_into_dart().into_dart(),
             ]
             .into_dart(),
-            crate::api::AppEvent::PictureComing => [16.into_dart()].into_dart(),
+            crate::api::AppEvent::PictureComing => [19.into_dart()].into_dart(),
             crate::api::AppEvent::PictureTooLarge { pushed } => {
-                [17.into_dart(), pushed.into_into_dart().into_dart()].into_dart()
+                [20.into_dart(), pushed.into_into_dart().into_dart()].into_dart()
             }
             crate::api::AppEvent::PicturePasted { failure } => {
-                [18.into_dart(), failure.into_into_dart().into_dart()].into_dart()
+                [21.into_dart(), failure.into_into_dart().into_dart()].into_dart()
             }
             crate::api::AppEvent::VideoFailed { reason } => {
-                [19.into_dart(), reason.into_into_dart().into_dart()].into_dart()
-            }
-            crate::api::AppEvent::SoundFailed { reason } => {
-                [20.into_dart(), reason.into_into_dart().into_dart()].into_dart()
-            }
-            crate::api::AppEvent::Offline => [21.into_dart()].into_dart(),
-            crate::api::AppEvent::Refused { reason } => {
                 [22.into_dart(), reason.into_into_dart().into_dart()].into_dart()
             }
-            crate::api::AppEvent::Connected => [23.into_dart()].into_dart(),
+            crate::api::AppEvent::SoundFailed { reason } => {
+                [23.into_dart(), reason.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::AppEvent::Offline => [24.into_dart()].into_dart(),
+            crate::api::AppEvent::Refused { reason } => {
+                [25.into_dart(), reason.into_into_dart().into_dart()].into_dart()
+            }
+            crate::api::AppEvent::Connected => [26.into_dart()].into_dart(),
             crate::api::AppEvent::Reconnecting { reason } => {
-                [24.into_dart(), reason.into_into_dart().into_dart()].into_dart()
+                [27.into_dart(), reason.into_into_dart().into_dart()].into_dart()
             }
             crate::api::AppEvent::OwnerSeen { email, key } => [
-                25.into_dart(),
+                28.into_dart(),
                 email.into_into_dart().into_dart(),
                 key.into_into_dart().into_dart(),
             ]
             .into_dart(),
             crate::api::AppEvent::SignedOut { reason, over } => [
-                26.into_dart(),
+                29.into_dart(),
                 reason.into_into_dart().into_dart(),
                 over.into_into_dart().into_dart(),
             ]
@@ -4587,80 +4734,95 @@ impl SseEncode for crate::api::AppEvent {
                 <u8>::sse_encode(op, serializer);
                 <String>::sse_encode(data, serializer);
             }
-            crate::api::AppEvent::Config { config } => {
+            crate::api::AppEvent::NumbersReady { machine } => {
                 <i32>::sse_encode(9, serializer);
+                <String>::sse_encode(machine, serializer);
+            }
+            crate::api::AppEvent::Numbers { machine, op, data } => {
+                <i32>::sse_encode(10, serializer);
+                <String>::sse_encode(machine, serializer);
+                <u8>::sse_encode(op, serializer);
+                <String>::sse_encode(data, serializer);
+            }
+            crate::api::AppEvent::NoNumbers { machine, reason } => {
+                <i32>::sse_encode(11, serializer);
+                <String>::sse_encode(machine, serializer);
+                <Option<String>>::sse_encode(reason, serializer);
+            }
+            crate::api::AppEvent::Config { config } => {
+                <i32>::sse_encode(12, serializer);
                 <String>::sse_encode(config, serializer);
             }
             crate::api::AppEvent::ProcessEnded { pid, name, failure } => {
-                <i32>::sse_encode(10, serializer);
+                <i32>::sse_encode(13, serializer);
                 <i64>::sse_encode(pid, serializer);
                 <String>::sse_encode(name, serializer);
                 <Option<String>>::sse_encode(failure, serializer);
             }
             crate::api::AppEvent::Stats { stats } => {
-                <i32>::sse_encode(11, serializer);
+                <i32>::sse_encode(14, serializer);
                 <crate::api::Stats>::sse_encode(stats, serializer);
             }
             crate::api::AppEvent::Shell { op, header, data } => {
-                <i32>::sse_encode(12, serializer);
+                <i32>::sse_encode(15, serializer);
                 <u8>::sse_encode(op, serializer);
                 <String>::sse_encode(header, serializer);
                 <Vec<u8>>::sse_encode(data, serializer);
             }
             crate::api::AppEvent::Files { files } => {
-                <i32>::sse_encode(13, serializer);
+                <i32>::sse_encode(16, serializer);
                 <crate::api::FilesNow>::sse_encode(files, serializer);
             }
             crate::api::AppEvent::Clipboard { text, pushed } => {
-                <i32>::sse_encode(14, serializer);
+                <i32>::sse_encode(17, serializer);
                 <String>::sse_encode(text, serializer);
                 <bool>::sse_encode(pushed, serializer);
             }
             crate::api::AppEvent::Picture { png, pushed } => {
-                <i32>::sse_encode(15, serializer);
+                <i32>::sse_encode(18, serializer);
                 <Vec<u8>>::sse_encode(png, serializer);
                 <bool>::sse_encode(pushed, serializer);
             }
             crate::api::AppEvent::PictureComing => {
-                <i32>::sse_encode(16, serializer);
+                <i32>::sse_encode(19, serializer);
             }
             crate::api::AppEvent::PictureTooLarge { pushed } => {
-                <i32>::sse_encode(17, serializer);
+                <i32>::sse_encode(20, serializer);
                 <bool>::sse_encode(pushed, serializer);
             }
             crate::api::AppEvent::PicturePasted { failure } => {
-                <i32>::sse_encode(18, serializer);
+                <i32>::sse_encode(21, serializer);
                 <Option<String>>::sse_encode(failure, serializer);
             }
             crate::api::AppEvent::VideoFailed { reason } => {
-                <i32>::sse_encode(19, serializer);
-                <String>::sse_encode(reason, serializer);
-            }
-            crate::api::AppEvent::SoundFailed { reason } => {
-                <i32>::sse_encode(20, serializer);
-                <String>::sse_encode(reason, serializer);
-            }
-            crate::api::AppEvent::Offline => {
-                <i32>::sse_encode(21, serializer);
-            }
-            crate::api::AppEvent::Refused { reason } => {
                 <i32>::sse_encode(22, serializer);
                 <String>::sse_encode(reason, serializer);
             }
-            crate::api::AppEvent::Connected => {
+            crate::api::AppEvent::SoundFailed { reason } => {
                 <i32>::sse_encode(23, serializer);
+                <String>::sse_encode(reason, serializer);
+            }
+            crate::api::AppEvent::Offline => {
+                <i32>::sse_encode(24, serializer);
+            }
+            crate::api::AppEvent::Refused { reason } => {
+                <i32>::sse_encode(25, serializer);
+                <String>::sse_encode(reason, serializer);
+            }
+            crate::api::AppEvent::Connected => {
+                <i32>::sse_encode(26, serializer);
             }
             crate::api::AppEvent::Reconnecting { reason } => {
-                <i32>::sse_encode(24, serializer);
+                <i32>::sse_encode(27, serializer);
                 <String>::sse_encode(reason, serializer);
             }
             crate::api::AppEvent::OwnerSeen { email, key } => {
-                <i32>::sse_encode(25, serializer);
+                <i32>::sse_encode(28, serializer);
                 <String>::sse_encode(email, serializer);
                 <String>::sse_encode(key, serializer);
             }
             crate::api::AppEvent::SignedOut { reason, over } => {
-                <i32>::sse_encode(26, serializer);
+                <i32>::sse_encode(29, serializer);
                 <String>::sse_encode(reason, serializer);
                 <bool>::sse_encode(over, serializer);
             }

@@ -241,6 +241,13 @@ impl ViewSession {
         self.keys.as_ref().map(|keys| keys.role)
     }
 
+    /// Whether that's the answer to this request, and not to one before it.
+    /// Says nothing about whether it holds up.
+    pub fn is_answered_by(&self, answer: &Answer) -> bool {
+        let join = to_base64(&sha256(self.join.statement.as_bytes()));
+        statement::parse(&answer.statement, "hawk-accept-v1").is_some_and(|fields| fields.get("join") == Some(&join.as_str()))
+    }
+
     /// Checks the machine's answer and derives the session's keys from it.
     pub fn accept(&mut self, answer: &Answer) -> Result<Role, SessionError> {
         if !statement::verify(&self.machine.key, &answer.statement, &answer.signature) {

@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `chord`, `files`, `input`, `issued_after`, `lock`, `sign`, `with`
+// These functions are ignored because they are not marked as `pub`: `chord`, `files`, `input`, `issued_after`, `lock`, `metrics_header`, `sign`, `with`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
@@ -30,6 +30,10 @@ abstract class Client implements RustOpaqueInterface {
 
   /// Asks how the machine is doing. Answered with [`AppEvent::Metrics`].
   void askMetrics({required int op, String? range});
+
+  /// Asks one of those how it's doing, as [`Client::ask_metrics`]. Answered
+  /// with [`AppEvent::Numbers`].
+  void askNumbers({required String machine, required int op, String? range});
 
   /// Asks what it can play on. Answered with [`AppEvent::Outputs`].
   void askOutputs();
@@ -240,6 +244,10 @@ abstract class Client implements RustOpaqueInterface {
   /// Without `screen`, only for the shells: its pictures aren't decoded.
   void watch({required String machine, required bool screen});
 
+  /// Whether to have the numbers of every machine that's online and shares
+  /// them, beside those of the open view.
+  void watchNumbers({required bool wanted});
+
   /// Writes a whole file, over one that's there.
   Future<void> writeFile({required LocalFile to, required String text});
 }
@@ -302,6 +310,23 @@ sealed class AppEvent with _$AppEvent {
   /// machine/service/metrics.hpp.
   const factory AppEvent.metrics({required int op, required String data}) =
       AppEvent_Metrics;
+
+  /// After [`Client::watch_numbers`], this one takes [`Client::ask_numbers`].
+  /// It knows of nothing it was asked before.
+  const factory AppEvent.numbersReady({required String machine}) =
+      AppEvent_NumbersReady;
+
+  /// The same as [`AppEvent::Metrics`], from one of all the machines.
+  const factory AppEvent.numbers({
+    required String machine,
+    required int op,
+    required String data,
+  }) = AppEvent_Numbers;
+
+  /// It has none for us, and why; without a reason, the relay is too old to
+  /// pass them on.
+  const factory AppEvent.noNumbers({required String machine, String? reason}) =
+      AppEvent_NoNumbers;
 
   /// Its config, as JSON: asked for, or as it is after a change.
   const factory AppEvent.config({required String config}) = AppEvent_Config;

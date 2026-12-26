@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use hawk_client::api::{Api, ApiError, Compatibility, LogIn, RelayAddress};
 use hawk_client::account::Identity;
-use hawk_client::client::{Client, News, Settings};
+use hawk_client::client::{Client, News, Numbers, Settings};
 use hawk_client::crypto::{AesKey, counter_nonce, to_base64};
 use hawk_client::enrollment::Code;
 use hawk_client::protocol::{Command, Event, InputEvent, Machine};
@@ -187,6 +187,18 @@ async fn endorse(api: &Api, owner: &Identity, machine: &Machine, code: &Code) {
     api.submit(Method::POST, &path, &json!({ "signature": endorsement.signature })).await.unwrap();
 }
 
+/// The next viewer's request, and the types of what the machine heard first.
+async fn joined(machine: &mut FakeMachine) -> (Vec<String>, Value) {
+    let mut before = Vec::new();
+    loop {
+        let message = soon(machine.next()).await.expect("the relay hung up");
+        if message["type"] == "viewer_join" {
+            return (before, message);
+        }
+        before.push(message["type"].as_str().unwrap().to_owned());
+    }
+}
+
 /// A network between a client and the relay, to cut.
 struct Link {
     port: u16,
@@ -267,6 +279,41 @@ async fn a_cut_link_comes_back_with_its_view() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn a_machines_numbers_come_without_watching_it() {
+    let relay = Relay::start();
+    let api = Arc::new(relay.api(Some(relay.pin)));
+    api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
+    let (mut machine, code) = enroll(&relay, &api, &me.identity).await;
+    let owner = Identity::from_pkcs8(me.identity.to_pkcs8(), me.identity.public_key()).unwrap();
+    let (client, mut told) = Client::start(Arc::clone(&api), me.identity, Settings::default());
+    let mine = news(&mut told, |news| if let News::Machines(mut all) = news { all.pop() } else { None }).await;
+    endorse(&api, &owner, &mine, &code).await;
+    client.watch_numbers(true);
+
+    let (before, request) = joined(&mut machine).await;
+    assert!(!before.contains(&"start_capture".to_owned()), "{before:?}");
+    let viewer = machine.accept(&request).await;
+    let numbers = |news| if let News::Numbers { machine, numbers } = news { Some((machine, numbers)) } else { None };
+    // The key wasn't vouched for yet when it was first tried.
+    while news(&mut told, numbers).await != (mine.id.clone(), Numbers::Ready) {}
+    client.ask_numbers(&mine.id, 1, json!({}));
+    machine.hear("metrics").await;
+    let sealed = viewer.seal_metrics(1, 18, &json!({ "cpu": 12.5 }), &[]);
+    machine.say(json!({ "type": "metrics", "viewer": viewer.id, "sealed": sealed })).await;
+    let (_, Numbers::Message(sample)) = news(&mut told, numbers).await else { panic!("no numbers") };
+    assert_eq!((sample.op, &sample.header["cpu"]), (18, &json!(12.5)));
+
+    // Opening the machine itself is another view, and only that one captures.
+    client.watch(&mine.id);
+    let (before, request) = joined(&mut machine).await;
+    assert!(before.contains(&"start_capture".to_owned()), "{before:?}");
+    machine.accept(&request).await;
+    news(&mut told, |news| matches!(news, News::View(Update::Accepted { .. })).then_some(())).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
 async fn an_owner_installs_an_update_without_a_view() {
     let relay = Relay::start();
     let api = Arc::new(relay.api(Some(relay.pin)));
@@ -313,7 +360,7 @@ async fn a_client_signs_in_and_views_a_machine() {
     let (mut machine, code) = enroll(&relay, &api, &me.identity).await;
 
     let (mut sender, mut receiver) = socket::connect(&api).await.unwrap();
-    let Event::Snapshot { machines } = next_event(&mut receiver).await else { panic!("no snapshot first") };
+    let Event::Snapshot { machines, .. } = next_event(&mut receiver).await else { panic!("no snapshot first") };
     assert_eq!((machines[0].hostname.as_str(), machines[0].online), ("TEST-PC", true));
     assert_eq!(trust::check(&me.identity, &machines[0], None), Err(trust::TrustError::Unendorsed));
     endorse(&api, &me.identity, &machines[0], &code).await;
@@ -420,7 +467,7 @@ async fn the_relay_takes_what_an_owner_signs() {
     let me = api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
     let (_machine, code) = enroll(&relay, &api, &me.identity).await;
     let (_sender, mut receiver) = socket::connect(&api).await.unwrap();
-    let Event::Snapshot { machines } = next_event(&mut receiver).await else { panic!("no snapshot first") };
+    let Event::Snapshot { machines, .. } = next_event(&mut receiver).await else { panic!("no snapshot first") };
     endorse(&api, &me.identity, &machines[0], &code).await;
 
     // Someone else, invited by the relay's admin.
@@ -451,7 +498,7 @@ async fn the_relay_takes_what_an_owner_signs() {
     api.submit(Method::PUT, &shares, &share("control", ends, &me.identity, 1001)).await.unwrap();
 
     let (_sender, mut seen) = socket::connect(&theirs).await.unwrap();
-    let Event::Snapshot { machines: shared } = next_event(&mut seen).await else { panic!("no snapshot first") };
+    let Event::Snapshot { machines: shared, .. } = next_event(&mut seen).await else { panic!("no snapshot first") };
     assert!(shared[0].role.can_control() && shared[0].single_view);
     assert_eq!(shared[0].access_expires_at, ends);
     trust::check(&friend.identity, &shared[0], Some(me.identity.public_key())).unwrap();

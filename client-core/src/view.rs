@@ -77,6 +77,13 @@ impl View {
         (Self { session, waiting: VecDeque::new(), display: None }, command)
     }
 
+    /// Only for how the machine is doing ([`Request::Metrics`]).
+    pub fn start_numbers(identity: &Identity, machine: TrustedMachine) -> (Self, Command) {
+        let (view, _) = Self::start(identity, machine);
+        let command = Command::start_numbers(view.machine_id(), view.session.join().clone());
+        (view, command)
+    }
+
     pub fn machine_id(&self) -> &str {
         self.session.machine_id()
     }
@@ -92,6 +99,8 @@ impl View {
         let session = &mut self.session;
         let ours = |machine: &str| machine == session.machine_id();
         Ok(match event {
+            // One to a view of the same machine that this one took over from.
+            Event::ViewAccepted { device_id, answer } if ours(device_id) && !session.is_answered_by(answer) => None,
             Event::ViewAccepted { device_id, answer } if ours(device_id) => {
                 let role = session.accept(answer)?;
                 Some(Update::Accepted { role, answer: answer.clone() })

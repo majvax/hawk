@@ -13,10 +13,11 @@ use crate::account::Identity;
 use crate::api::{Api, Compatibility};
 use crate::crypto::random;
 use crate::protocol::{Command, Event, Machine};
-use crate::session::{Frame, SessionError};
+use crate::session::{Frame, Message, SessionError};
 use crate::socket::{self, Incoming, Receiver, Sender, SocketError};
 use crate::trust;
 use crate::view::{Update, View};
+use fleet::Fleet;
 
 /// Reconnecting waits 1 s, then 2, 4 and so on up to this, give or take a
 /// quarter so that a restarted relay doesn't get everyone at once.
@@ -71,11 +72,25 @@ pub enum News {
     Refused(String),
     /// The machine being viewed isn't this user's any more.
     Removed,
+    /// How one of the machines is doing, after [`Client::watch_numbers`].
+    Numbers { machine: String, numbers: Numbers },
     /// The session is over: sign in again. Nothing follows.
     SignedOut,
     /// The relay speaks another version, perhaps since it was updated.
     /// Nothing follows.
     Incompatible(Compatibility),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Numbers {
+    /// It takes [`Client::ask_numbers`] from now on, and knows of none before.
+    Ready,
+    Message(Message),
+    /// It has none for us, and why. It's asked again when its sharing or keys
+    /// change.
+    Refused(String),
+    /// The relay is too old to pass on more than the open view's.
+    Unsupported,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -95,6 +110,8 @@ enum Ask {
     InstallUpdate(String),
     RetryNow,
     Trust(String, Vec<u8>),
+    WatchNumbers(bool),
+    Numbers(String, u8, serde_json::Value),
 }
 
 /// Dropping every clone closes the connection.
@@ -117,6 +134,7 @@ impl Client {
             wanted: None,
             view: None,
             refused: None,
+            fleet: Fleet::default(),
             attempt: 0,
         };
         tokio::spawn(connection.run());
@@ -143,6 +161,19 @@ impl Client {
         let (done, answer) = oneshot::channel();
         self.ask(Ask::Act(Box::new(act), done));
         async { answer.await.unwrap_or(Err(ActError::NotWatching)) }
+    }
+
+    /// Whether to have the numbers of every machine that's online and shares
+    /// them, beside the open view: that one's come with it as before. Told with
+    /// [`News::Numbers`].
+    pub fn watch_numbers(&self, on: bool) {
+        self.ask(Ask::WatchNumbers(on));
+    }
+
+    /// Asks one of those how it's doing, as [`crate::session::Request::Metrics`]. Lost if it
+    /// isn't [`Numbers::Ready`].
+    pub fn ask_numbers(&self, machine: &str, op: u8, header: serde_json::Value) {
+        self.ask(Ask::Numbers(machine.to_owned(), op, header));
     }
 
     /// Has one of this user's own machines install [`Machine::update_available`].
@@ -193,6 +224,7 @@ struct Connection {
     view: Option<View>,
     /// What the wanted machine looked like when its view was turned down.
     refused: Option<Admission>,
+    fleet: Fleet,
     attempt: u32,
 }
 
@@ -233,6 +265,7 @@ impl Connection {
                 Err(end) => return end,
             };
             self.view = None;
+            self.fleet.disconnected();
             let wait = wait_before(self.attempt);
             self.attempt += 1;
             if let Err(end) = self.tell(News::Reconnecting { wait, reason }).await {
@@ -291,7 +324,10 @@ impl Connection {
                     Ask::Trust(email, key) => {
                         self.settings.owners.insert(email, key);
                         self.refused = None;
+                        self.fleet.forgive();
                     }
+                    Ask::WatchNumbers(on) => self.fleet.switch(on),
+                    Ask::Numbers(..) => {}
                 },
             }
         }
@@ -334,6 +370,7 @@ impl Connection {
                     ping = true;
                 }
             }
+            commands.extend(self.settle_fleet().await?);
             let sending = async {
                 if ping {
                     sender.ping().await?;
@@ -361,6 +398,7 @@ impl Connection {
                 let mut commands: Vec<Command> = self.view.take().map(View::stop).into_iter().collect();
                 self.wanted = machine;
                 self.refused = None;
+                self.fleet.unsettled = true;
                 commands.extend(self.resume().await?);
                 Ok(commands)
             }
@@ -381,24 +419,46 @@ impl Connection {
             Ask::Trust(email, key) => {
                 self.settings.owners.insert(email, key);
                 self.refused = None;
+                self.fleet.forgive();
                 Ok(self.resume().await?.into_iter().collect())
             }
+            Ask::WatchNumbers(on) => {
+                self.fleet.switch(on);
+                if on && !self.fleet.able {
+                    self.tell_unsupported().await?;
+                }
+                Ok(Vec::new())
+            }
+            Ask::Numbers(machine, op, header) => Ok(self.fleet.ask(&machine, op, &header).into_iter().collect()),
         }
     }
 
     async fn on_event(&mut self, event: Event) -> Result<Vec<Command>, End> {
         match event {
-            Event::Snapshot { machines } => {
+            Event::Snapshot { machines, numbers } => {
                 self.attempt = 0; // the relay let us in
                 self.machines = machines;
+                self.fleet.able = numbers;
+                if self.fleet.on && !numbers {
+                    self.tell_unsupported().await?;
+                }
             }
             Event::MachineUpdated { machine } => {
                 self.machines.retain(|known| known.id != machine.id);
                 self.machines.push(*machine);
             }
             Event::MachineRemoved { id } => self.machines.retain(|known| known.id != id),
-            event => return self.on_view_event(&event).await,
+            event => {
+                if let Some((machine, numbers)) = self.fleet.on_event(&event, &self.machines) {
+                    if let Some(numbers) = numbers {
+                        self.tell(News::Numbers { machine, numbers }).await?;
+                    }
+                    return Ok(std::mem::take(&mut self.fleet.stopped));
+                }
+                return self.on_view_event(&event).await;
+            }
         }
+        self.fleet.unsettled = true;
         self.machines.sort_by_cached_key(|machine| (machine.name.to_lowercase(), machine.id.clone()));
         self.tell(News::Machines(self.machines.clone())).await?;
         Ok(self.resume().await?.into_iter().collect())
@@ -458,9 +518,67 @@ impl Connection {
             self.tell(News::OwnerSeen { email, key }).await?;
         }
         self.refused = None;
+        // The relay turns a view of its numbers into this one.
+        self.fleet.views.remove(&trusted.id);
         let (view, join) = View::start(&self.identity, trusted);
         self.view = Some(view);
         Ok(Some(join))
+    }
+
+    /// Opens the views for numbers that are missing, and stops those nobody
+    /// needs.
+    async fn settle_fleet(&mut self) -> Result<Vec<Command>, End> {
+        let mut commands = Vec::new();
+        if !std::mem::take(&mut self.fleet.unsettled) {
+            return Ok(commands);
+        }
+        let wanted = |machine: &Machine| self.fleet.wants(machine) && self.wanted.as_ref() != Some(&machine.id);
+        let missing: Vec<Machine> = self
+            .machines
+            .iter()
+            .filter(|machine| wanted(machine) && !self.fleet.views.contains_key(&machine.id))
+            .cloned()
+            .collect();
+        let unneeded: Vec<String> = self
+            .fleet
+            .views
+            .keys()
+            .filter(|id| !self.machines.iter().any(|machine| machine.id == **id && wanted(machine)))
+            .cloned()
+            .collect();
+        for id in unneeded {
+            // Gone with the machine, if that's why.
+            let there = self.machines.iter().any(|machine| machine.id == id && machine.online);
+            commands.extend(self.fleet.views.remove(&id).filter(|_| there).map(View::stop));
+        }
+        for machine in missing {
+            let known = self.settings.owners.get(&machine.owner_email).map(Vec::as_slice);
+            match trust::check(&self.identity, &machine, known) {
+                Ok(mut trusted) => {
+                    if let Some(key) = trusted.first_seen_owner.take() {
+                        let email = machine.owner_email.clone();
+                        self.settings.owners.insert(email.clone(), key.clone());
+                        self.tell(News::OwnerSeen { email, key }).await?;
+                    }
+                    let (view, join) = View::start_numbers(&self.identity, trusted);
+                    self.fleet.views.insert(machine.id, view);
+                    commands.push(join);
+                }
+                Err(error) => {
+                    self.fleet.refused.insert(machine.id.clone(), admission(&machine));
+                    let numbers = Numbers::Refused(error.to_string());
+                    self.tell(News::Numbers { machine: machine.id, numbers }).await?;
+                }
+            }
+        }
+        Ok(commands)
+    }
+
+    async fn tell_unsupported(&self) -> Result<(), End> {
+        for machine in &self.machines {
+            self.tell(News::Numbers { machine: machine.id.clone(), numbers: Numbers::Unsupported }).await?;
+        }
+        Ok(())
     }
 
     async fn refuse(&mut self, reason: String) -> Result<(), End> {
@@ -480,5 +598,6 @@ impl Connection {
     }
 }
 
+mod fleet;
 #[cfg(test)]
 mod tests;
