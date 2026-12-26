@@ -1,6 +1,6 @@
 # Managing many machines
 
-*Status: not built as a whole. Most of what it needs is.*
+*Status: under way. Steps 1 and 2 are built, 3 is in review.*
 
 Someone who looks after a family's PCs, a school's or a company's needs more
 than one good remote session: to see how all of them are doing, to be told
@@ -10,12 +10,12 @@ of the pieces, one machine at a time.
 
 | | Now | Missing |
 |---|---|---|
-| See | Live numbers and history per machine | All machines on one page; hardware and software lists |
-| Be told | Alerts, while a dashboard or the app is open | Alerts with nobody connected |
+| See | Live numbers and history, of one machine or all on one page | Hardware and software lists |
+| Be told | Alerts decided on the machine, by email, ntfy, Discord, Slack or a webhook | SMS; the app's own notifications while it's closed |
 | Reach | Screen, terminal, files, processes, power | Waking a PC that's off (#7) |
 | Change | Config per machine, signed updates of Hawk | The same settings for a group; Windows updates; installing software |
 | Do | A terminal on one machine | A script on many, now or on a schedule, with its results kept |
-| Organize | A flat list | Groups, tags, search |
+| Organize | Tags of one's own, and a search | Groups that settings and jobs apply to |
 | Who may | An owner and shares, signed | An admin for every machine of a managed relay (#27); teams |
 | Account for | The activity log | Reports: uptime, storage running out, what was done |
 
@@ -34,16 +34,23 @@ power over every PC, which makes them the best thing to break into. Here:
 - On a managed relay (#27) the admin's key is one more key the machine accepts
   when it's enrolled, and whoever installs it is told.
 
-**Alerts with nobody connected** are the hard part: something that's awake has
-to decide. The machine can, since it has the numbers and the thresholds. It
-then sends a sealed alert that waits on the relay, and the relay tells the
-person's phone "a machine has something to say", without knowing what.
+**What shows on the machine is its owner's choice.** An overlay there can ask
+for consent, list who is watching, say who manages the machine and show debug
+numbers. It's on by default, and so is each of its parts, but none is
+required: someone reaching their own computers can turn off any of them, or
+all. The activity log and the machine's own record stay either way.
+
+**Alerts with nobody connected** are decided by the machine, since it has the
+numbers and its owner's limits. It asks the relay to pass on what happened, by
+ways the owner set up. That much isn't sealed: an email or a webhook couldn't
+be. The owner can have any way say only that something's up. The app's own
+notifications can do better, and carry a sealed one.
 
 ## In order
 
-1. **All machines on one page:** state, live numbers and history of every
+1. *(built)* **All machines on one page:** state, live numbers and history of every
    machine. Linux machines report theirs too.
-2. **Groups, tags and search.**
+2. *(built)* **Tags and search.**
 3. **Alerts decided on the machine**, that reach a phone or a mailbox.
 4. **Inventory:** hardware, system, installed programs.
 5. **Signed jobs:** a script on one machine, a group, or a schedule.
