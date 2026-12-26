@@ -59,6 +59,9 @@ pub enum AppEvent {
     Elevated { elevated: bool },
     /// The picture's size, once it's known or when it changes.
     VideoSize { width: u32, height: u32 },
+    /// The machine's displays, and the one it shows, or `all` for every one in
+    /// one picture. Not told by an older one.
+    Displays { displays: Vec<PcDisplay>, current: String },
     Stats { stats: Stats },
     /// From the machine's shells: an op, a JSON header and bytes, as in
     /// machine/service/shell.hpp.
@@ -100,6 +103,17 @@ pub struct Stats {
     pub round_trip_ms: Option<f64>,
     /// Sound received and not heard yet. None while the PC is quiet.
     pub sound_ms: Option<f64>,
+}
+
+/// One of a machine's displays: where it sits on the desktop, in pixels.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PcDisplay {
+    pub id: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub primary: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -386,6 +400,13 @@ impl Client {
     #[frb(sync)]
     pub fn read_clipboard(&self) {
         view::act(&self.connection, |view| view.read_clipboard());
+    }
+
+    /// Shows that display to everyone watching. Answered with
+    /// [`AppEvent::Displays`].
+    #[frb(sync)]
+    pub fn select_display(&self, id: String) {
+        view::act(&self.connection, move |view| view.select_display(&id));
     }
 
     /// The machine's drop folder, again. Answered, as all about files, with

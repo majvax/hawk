@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::Receiver;
 use tokio::time::MissedTickBehavior;
 
-use crate::api::{AppEvent, Machine, lock};
+use crate::api::{AppEvent, Machine, PcDisplay, lock};
 use crate::files::{self, Files};
 use crate::sound::Sound;
 use crate::video::{Picture, Video};
@@ -199,6 +199,15 @@ fn on_news(news: News, screen: &Mutex<Screen>, start_files: impl FnOnce() -> Fil
             Some(AppEvent::Shell { op: message.op, header: message.header.to_string(), data: message.data })
         }
         News::View(Update::Clipboard { text, pushed }) => Some(AppEvent::Clipboard { text, pushed }),
+        News::View(Update::Displays { displays, current }) => {
+            let display = |display: protocol::Display| {
+                let (width, height) = (i32::try_from(display.width).ok()?, i32::try_from(display.height).ok()?);
+                let sized = width > 0 && height > 0;
+                let (id, x, y, primary) = (display.id, display.x, display.y, display.primary);
+                sized.then_some(PcDisplay { id, x, y, width, height, primary })
+            };
+            Some(AppEvent::Displays { displays: displays.into_iter().filter_map(display).collect(), current })
+        }
         News::View(Update::Message(Reply::File, message)) => {
             if let Some(files) = &screen.files {
                 files.handle(message);

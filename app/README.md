@@ -31,6 +31,14 @@ only draws the texture.
 On Linux it's the system's FFmpeg (4 to 9), on the processor for now, and
 Flutter copies the pixels. Without FFmpeg, the app says to install it.
 
+## Displays
+
+With more than one display on the PC, *Choose the display* in the More menu
+draws them where they sit, to pick one or all in one picture. It needs control,
+and changes what everyone watching sees.
+
+<img src="displays.png" width="300" alt="Two displays to pick from: a tall one on the left, and the wide one being shown">
+
 ## Sound
 
 The PC's sound plays with its screen, unless you turn it off with the button in
@@ -175,5 +183,4 @@ the last line there. That's still to measure.
 
 ## Not there yet
 
-No pictures on the clipboard or choice of display, and the rest is still the
-web dashboard's.
+No pictures on the clipboard, and the rest is still the web dashboard's.

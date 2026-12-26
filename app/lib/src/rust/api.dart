@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `files`, `input`, `lock`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -97,6 +97,10 @@ abstract class Client implements RustOpaqueInterface {
   /// owner's key is another one is refused.
   Stream<AppEvent> run({required Map<String, String> owners});
 
+  /// Shows that display to everyone watching. Answered with
+  /// [`AppEvent::Displays`].
+  void selectDisplay({required String id});
+
   /// To the machine's shells, as [`AppEvent::Shell`] is from them.
   void sendShell({
     required int op,
@@ -150,6 +154,13 @@ sealed class AppEvent with _$AppEvent {
   /// The picture's size, once it's known or when it changes.
   const factory AppEvent.videoSize({required int width, required int height}) =
       AppEvent_VideoSize;
+
+  /// The machine's displays, and the one it shows, or `all` for every one in
+  /// one picture. Not told by an older one.
+  const factory AppEvent.displays({
+    required List<PcDisplay> displays,
+    required String current,
+  }) = AppEvent_Displays;
   const factory AppEvent.stats({required Stats stats}) = AppEvent_Stats;
 
   /// From the machine's shells: an op, a JSON header and bytes, as in
@@ -355,6 +366,46 @@ class Machine {
 }
 
 enum MouseButton { left, right, middle }
+
+/// One of a machine's displays: where it sits on the desktop, in pixels.
+class PcDisplay {
+  final String id;
+  final int x;
+  final int y;
+  final int width;
+  final int height;
+  final bool primary;
+
+  const PcDisplay({
+    required this.id,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    required this.primary,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      x.hashCode ^
+      y.hashCode ^
+      width.hashCode ^
+      height.hashCode ^
+      primary.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PcDisplay &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          x == other.x &&
+          y == other.y &&
+          width == other.width &&
+          height == other.height &&
+          primary == other.primary;
+}
 
 @freezed
 sealed class Placed with _$Placed {

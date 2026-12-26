@@ -61,7 +61,7 @@ impl FakeMachine {
             .say(json!({
                 "type": "hello", "machine_id": hostname, "enroll_code_hash": to_base64(&sha256(code.as_bytes())),
                 "public_key": to_base64(&public), "key_storage": "software",
-                "binding": to_base64(&binding(code, "hawk-enroll-machine-v1\0", &public)), "protocol": 11, "sleep": true, "hibernate": true,
+                "binding": to_base64(&binding(code, "hawk-enroll-machine-v1\0", &public)), "protocol": 12, "sleep": true, "hibernate": true,
             }))
             .await;
         let nonce = from_base64(machine.hear("challenge").await["nonce"].as_str().unwrap()).unwrap();

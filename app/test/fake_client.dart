@@ -131,6 +131,9 @@ class FakeClient implements Client {
   void paste({required String text}) => calls.add('paste $text');
 
   @override
+  void selectDisplay({required String id}) => calls.add('show $id');
+
+  @override
   void readClipboard() => calls.add('read the clipboard');
 
   @override
