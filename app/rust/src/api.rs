@@ -20,6 +20,7 @@ use serde_json::json;
 
 use crate::files::{self, Files};
 use crate::frb_generated::StreamSink;
+use crate::pictures;
 use crate::vault;
 use crate::view::{self, Screen};
 
@@ -85,9 +86,9 @@ pub enum AppEvent {
     Machines { machines: Vec<Machine> },
     /// The machine let us in. `can_shell` is off too if its config says so.
     /// So is `files`. `clipboard` is whether its clipboard is shared with us
-    /// at all.
+    /// at all, and `pictures` whether that goes for pictures too.
     /// `metrics` is whether we may read how it's doing.
-    Watching { can_control: bool, can_shell: bool, clipboard: bool, files: bool, metrics: bool },
+    Watching { can_control: bool, can_shell: bool, clipboard: bool, pictures: bool, files: bool, metrics: bool },
     /// Whether input gets through; if not, ask for a code and step up.
     Elevated { elevated: bool },
     /// The picture's size, once it's known or when it changes.
@@ -119,6 +120,14 @@ pub enum AppEvent {
     /// The machine's clipboard: asked for, or pushed because its owner lets
     /// every copy made there go out. Empty when it holds no text.
     Clipboard { text: String, pushed: bool },
+    /// The same for a picture, as PNG. One that was asked for and takes a while
+    /// is announced.
+    Picture { png: Vec<u8>, pushed: bool },
+    PictureComing,
+    /// The machine's clipboard has a picture that's too large to send.
+    PictureTooLarge { pushed: bool },
+    /// [`Client::paste_picture`]'s is on the machine's clipboard, or why not.
+    PicturePasted { failure: Option<String> },
     /// This device can't show the video, and why.
     VideoFailed { reason: String },
     /// This device can't play the sound, and why. The video goes on.
@@ -637,7 +646,18 @@ impl Client {
         view::act(&self.connection, move |view| view.paste(&text));
     }
 
-    /// Answered with [`AppEvent::Clipboard`].
+    /// Puts a PNG on the machine's clipboard. Fails for one it wouldn't take;
+    /// otherwise answered with [`AppEvent::PicturePasted`].
+    pub fn paste_picture(&self, png: Vec<u8>) -> Result<()> {
+        if let Some(problem) = pictures::problem(&png) {
+            return Err(anyhow!(problem));
+        }
+        lock(&self.screen).pictures.as_mut().context("the PC doesn't take pictures now")?.paste(png);
+        Ok(())
+    }
+
+    /// Answered with [`AppEvent::Clipboard`], or [`AppEvent::Picture`] and the
+    /// others about pictures.
     #[frb(sync)]
     pub fn read_clipboard(&self) {
         view::act(&self.connection, |view| view.read_clipboard());

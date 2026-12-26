@@ -56,7 +56,7 @@ extension AppEventPatterns on AppEvent {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( AppEvent_Machines value)?  machines,TResult Function( AppEvent_Watching value)?  watching,TResult Function( AppEvent_Elevated value)?  elevated,TResult Function( AppEvent_VideoSize value)?  videoSize,TResult Function( AppEvent_Displays value)?  displays,TResult Function( AppEvent_Quality value)?  quality,TResult Function( AppEvent_Sas value)?  sas,TResult Function( AppEvent_Outputs value)?  outputs,TResult Function( AppEvent_Metrics value)?  metrics,TResult Function( AppEvent_Config value)?  config,TResult Function( AppEvent_ProcessEnded value)?  processEnded,TResult Function( AppEvent_Stats value)?  stats,TResult Function( AppEvent_Shell value)?  shell,TResult Function( AppEvent_Files value)?  files,TResult Function( AppEvent_Clipboard value)?  clipboard,TResult Function( AppEvent_VideoFailed value)?  videoFailed,TResult Function( AppEvent_SoundFailed value)?  soundFailed,TResult Function( AppEvent_Offline value)?  offline,TResult Function( AppEvent_Refused value)?  refused,TResult Function( AppEvent_Connected value)?  connected,TResult Function( AppEvent_Reconnecting value)?  reconnecting,TResult Function( AppEvent_OwnerSeen value)?  ownerSeen,TResult Function( AppEvent_SignedOut value)?  signedOut,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( AppEvent_Machines value)?  machines,TResult Function( AppEvent_Watching value)?  watching,TResult Function( AppEvent_Elevated value)?  elevated,TResult Function( AppEvent_VideoSize value)?  videoSize,TResult Function( AppEvent_Displays value)?  displays,TResult Function( AppEvent_Quality value)?  quality,TResult Function( AppEvent_Sas value)?  sas,TResult Function( AppEvent_Outputs value)?  outputs,TResult Function( AppEvent_Metrics value)?  metrics,TResult Function( AppEvent_Config value)?  config,TResult Function( AppEvent_ProcessEnded value)?  processEnded,TResult Function( AppEvent_Stats value)?  stats,TResult Function( AppEvent_Shell value)?  shell,TResult Function( AppEvent_Files value)?  files,TResult Function( AppEvent_Clipboard value)?  clipboard,TResult Function( AppEvent_Picture value)?  picture,TResult Function( AppEvent_PictureComing value)?  pictureComing,TResult Function( AppEvent_PictureTooLarge value)?  pictureTooLarge,TResult Function( AppEvent_PicturePasted value)?  picturePasted,TResult Function( AppEvent_VideoFailed value)?  videoFailed,TResult Function( AppEvent_SoundFailed value)?  soundFailed,TResult Function( AppEvent_Offline value)?  offline,TResult Function( AppEvent_Refused value)?  refused,TResult Function( AppEvent_Connected value)?  connected,TResult Function( AppEvent_Reconnecting value)?  reconnecting,TResult Function( AppEvent_OwnerSeen value)?  ownerSeen,TResult Function( AppEvent_SignedOut value)?  signedOut,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case AppEvent_Machines() when machines != null:
@@ -74,7 +74,11 @@ return processEnded(_that);case AppEvent_Stats() when stats != null:
 return stats(_that);case AppEvent_Shell() when shell != null:
 return shell(_that);case AppEvent_Files() when files != null:
 return files(_that);case AppEvent_Clipboard() when clipboard != null:
-return clipboard(_that);case AppEvent_VideoFailed() when videoFailed != null:
+return clipboard(_that);case AppEvent_Picture() when picture != null:
+return picture(_that);case AppEvent_PictureComing() when pictureComing != null:
+return pictureComing(_that);case AppEvent_PictureTooLarge() when pictureTooLarge != null:
+return pictureTooLarge(_that);case AppEvent_PicturePasted() when picturePasted != null:
+return picturePasted(_that);case AppEvent_VideoFailed() when videoFailed != null:
 return videoFailed(_that);case AppEvent_SoundFailed() when soundFailed != null:
 return soundFailed(_that);case AppEvent_Offline() when offline != null:
 return offline(_that);case AppEvent_Refused() when refused != null:
@@ -100,7 +104,7 @@ return signedOut(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( AppEvent_Machines value)  machines,required TResult Function( AppEvent_Watching value)  watching,required TResult Function( AppEvent_Elevated value)  elevated,required TResult Function( AppEvent_VideoSize value)  videoSize,required TResult Function( AppEvent_Displays value)  displays,required TResult Function( AppEvent_Quality value)  quality,required TResult Function( AppEvent_Sas value)  sas,required TResult Function( AppEvent_Outputs value)  outputs,required TResult Function( AppEvent_Metrics value)  metrics,required TResult Function( AppEvent_Config value)  config,required TResult Function( AppEvent_ProcessEnded value)  processEnded,required TResult Function( AppEvent_Stats value)  stats,required TResult Function( AppEvent_Shell value)  shell,required TResult Function( AppEvent_Files value)  files,required TResult Function( AppEvent_Clipboard value)  clipboard,required TResult Function( AppEvent_VideoFailed value)  videoFailed,required TResult Function( AppEvent_SoundFailed value)  soundFailed,required TResult Function( AppEvent_Offline value)  offline,required TResult Function( AppEvent_Refused value)  refused,required TResult Function( AppEvent_Connected value)  connected,required TResult Function( AppEvent_Reconnecting value)  reconnecting,required TResult Function( AppEvent_OwnerSeen value)  ownerSeen,required TResult Function( AppEvent_SignedOut value)  signedOut,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( AppEvent_Machines value)  machines,required TResult Function( AppEvent_Watching value)  watching,required TResult Function( AppEvent_Elevated value)  elevated,required TResult Function( AppEvent_VideoSize value)  videoSize,required TResult Function( AppEvent_Displays value)  displays,required TResult Function( AppEvent_Quality value)  quality,required TResult Function( AppEvent_Sas value)  sas,required TResult Function( AppEvent_Outputs value)  outputs,required TResult Function( AppEvent_Metrics value)  metrics,required TResult Function( AppEvent_Config value)  config,required TResult Function( AppEvent_ProcessEnded value)  processEnded,required TResult Function( AppEvent_Stats value)  stats,required TResult Function( AppEvent_Shell value)  shell,required TResult Function( AppEvent_Files value)  files,required TResult Function( AppEvent_Clipboard value)  clipboard,required TResult Function( AppEvent_Picture value)  picture,required TResult Function( AppEvent_PictureComing value)  pictureComing,required TResult Function( AppEvent_PictureTooLarge value)  pictureTooLarge,required TResult Function( AppEvent_PicturePasted value)  picturePasted,required TResult Function( AppEvent_VideoFailed value)  videoFailed,required TResult Function( AppEvent_SoundFailed value)  soundFailed,required TResult Function( AppEvent_Offline value)  offline,required TResult Function( AppEvent_Refused value)  refused,required TResult Function( AppEvent_Connected value)  connected,required TResult Function( AppEvent_Reconnecting value)  reconnecting,required TResult Function( AppEvent_OwnerSeen value)  ownerSeen,required TResult Function( AppEvent_SignedOut value)  signedOut,}){
 final _that = this;
 switch (_that) {
 case AppEvent_Machines():
@@ -118,7 +122,11 @@ return processEnded(_that);case AppEvent_Stats():
 return stats(_that);case AppEvent_Shell():
 return shell(_that);case AppEvent_Files():
 return files(_that);case AppEvent_Clipboard():
-return clipboard(_that);case AppEvent_VideoFailed():
+return clipboard(_that);case AppEvent_Picture():
+return picture(_that);case AppEvent_PictureComing():
+return pictureComing(_that);case AppEvent_PictureTooLarge():
+return pictureTooLarge(_that);case AppEvent_PicturePasted():
+return picturePasted(_that);case AppEvent_VideoFailed():
 return videoFailed(_that);case AppEvent_SoundFailed():
 return soundFailed(_that);case AppEvent_Offline():
 return offline(_that);case AppEvent_Refused():
@@ -140,7 +148,7 @@ return signedOut(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( AppEvent_Machines value)?  machines,TResult? Function( AppEvent_Watching value)?  watching,TResult? Function( AppEvent_Elevated value)?  elevated,TResult? Function( AppEvent_VideoSize value)?  videoSize,TResult? Function( AppEvent_Displays value)?  displays,TResult? Function( AppEvent_Quality value)?  quality,TResult? Function( AppEvent_Sas value)?  sas,TResult? Function( AppEvent_Outputs value)?  outputs,TResult? Function( AppEvent_Metrics value)?  metrics,TResult? Function( AppEvent_Config value)?  config,TResult? Function( AppEvent_ProcessEnded value)?  processEnded,TResult? Function( AppEvent_Stats value)?  stats,TResult? Function( AppEvent_Shell value)?  shell,TResult? Function( AppEvent_Files value)?  files,TResult? Function( AppEvent_Clipboard value)?  clipboard,TResult? Function( AppEvent_VideoFailed value)?  videoFailed,TResult? Function( AppEvent_SoundFailed value)?  soundFailed,TResult? Function( AppEvent_Offline value)?  offline,TResult? Function( AppEvent_Refused value)?  refused,TResult? Function( AppEvent_Connected value)?  connected,TResult? Function( AppEvent_Reconnecting value)?  reconnecting,TResult? Function( AppEvent_OwnerSeen value)?  ownerSeen,TResult? Function( AppEvent_SignedOut value)?  signedOut,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( AppEvent_Machines value)?  machines,TResult? Function( AppEvent_Watching value)?  watching,TResult? Function( AppEvent_Elevated value)?  elevated,TResult? Function( AppEvent_VideoSize value)?  videoSize,TResult? Function( AppEvent_Displays value)?  displays,TResult? Function( AppEvent_Quality value)?  quality,TResult? Function( AppEvent_Sas value)?  sas,TResult? Function( AppEvent_Outputs value)?  outputs,TResult? Function( AppEvent_Metrics value)?  metrics,TResult? Function( AppEvent_Config value)?  config,TResult? Function( AppEvent_ProcessEnded value)?  processEnded,TResult? Function( AppEvent_Stats value)?  stats,TResult? Function( AppEvent_Shell value)?  shell,TResult? Function( AppEvent_Files value)?  files,TResult? Function( AppEvent_Clipboard value)?  clipboard,TResult? Function( AppEvent_Picture value)?  picture,TResult? Function( AppEvent_PictureComing value)?  pictureComing,TResult? Function( AppEvent_PictureTooLarge value)?  pictureTooLarge,TResult? Function( AppEvent_PicturePasted value)?  picturePasted,TResult? Function( AppEvent_VideoFailed value)?  videoFailed,TResult? Function( AppEvent_SoundFailed value)?  soundFailed,TResult? Function( AppEvent_Offline value)?  offline,TResult? Function( AppEvent_Refused value)?  refused,TResult? Function( AppEvent_Connected value)?  connected,TResult? Function( AppEvent_Reconnecting value)?  reconnecting,TResult? Function( AppEvent_OwnerSeen value)?  ownerSeen,TResult? Function( AppEvent_SignedOut value)?  signedOut,}){
 final _that = this;
 switch (_that) {
 case AppEvent_Machines() when machines != null:
@@ -158,7 +166,11 @@ return processEnded(_that);case AppEvent_Stats() when stats != null:
 return stats(_that);case AppEvent_Shell() when shell != null:
 return shell(_that);case AppEvent_Files() when files != null:
 return files(_that);case AppEvent_Clipboard() when clipboard != null:
-return clipboard(_that);case AppEvent_VideoFailed() when videoFailed != null:
+return clipboard(_that);case AppEvent_Picture() when picture != null:
+return picture(_that);case AppEvent_PictureComing() when pictureComing != null:
+return pictureComing(_that);case AppEvent_PictureTooLarge() when pictureTooLarge != null:
+return pictureTooLarge(_that);case AppEvent_PicturePasted() when picturePasted != null:
+return picturePasted(_that);case AppEvent_VideoFailed() when videoFailed != null:
 return videoFailed(_that);case AppEvent_SoundFailed() when soundFailed != null:
 return soundFailed(_that);case AppEvent_Offline() when offline != null:
 return offline(_that);case AppEvent_Refused() when refused != null:
@@ -183,11 +195,11 @@ return signedOut(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<Machine> machines)?  machines,TResult Function( bool canControl,  bool canShell,  bool clipboard,  bool files,  bool metrics)?  watching,TResult Function( bool elevated)?  elevated,TResult Function( int width,  int height)?  videoSize,TResult Function( List<PcDisplay> displays,  String current)?  displays,TResult Function( String preset,  int bitrate,  int fps)?  quality,TResult Function( String? failure)?  sas,TResult Function( List<SoundOutput> outputs,  String selected,  bool sound,  String error)?  outputs,TResult Function( int op,  String data)?  metrics,TResult Function( String config)?  config,TResult Function( PlatformInt64 pid,  String name,  String? failure)?  processEnded,TResult Function( Stats stats)?  stats,TResult Function( int op,  String header,  Uint8List data)?  shell,TResult Function( FilesNow files)?  files,TResult Function( String text,  bool pushed)?  clipboard,TResult Function( String reason)?  videoFailed,TResult Function( String reason)?  soundFailed,TResult Function()?  offline,TResult Function( String reason)?  refused,TResult Function()?  connected,TResult Function( String reason)?  reconnecting,TResult Function( String email,  String key)?  ownerSeen,TResult Function( String reason,  bool over)?  signedOut,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<Machine> machines)?  machines,TResult Function( bool canControl,  bool canShell,  bool clipboard,  bool pictures,  bool files,  bool metrics)?  watching,TResult Function( bool elevated)?  elevated,TResult Function( int width,  int height)?  videoSize,TResult Function( List<PcDisplay> displays,  String current)?  displays,TResult Function( String preset,  int bitrate,  int fps)?  quality,TResult Function( String? failure)?  sas,TResult Function( List<SoundOutput> outputs,  String selected,  bool sound,  String error)?  outputs,TResult Function( int op,  String data)?  metrics,TResult Function( String config)?  config,TResult Function( PlatformInt64 pid,  String name,  String? failure)?  processEnded,TResult Function( Stats stats)?  stats,TResult Function( int op,  String header,  Uint8List data)?  shell,TResult Function( FilesNow files)?  files,TResult Function( String text,  bool pushed)?  clipboard,TResult Function( Uint8List png,  bool pushed)?  picture,TResult Function()?  pictureComing,TResult Function( bool pushed)?  pictureTooLarge,TResult Function( String? failure)?  picturePasted,TResult Function( String reason)?  videoFailed,TResult Function( String reason)?  soundFailed,TResult Function()?  offline,TResult Function( String reason)?  refused,TResult Function()?  connected,TResult Function( String reason)?  reconnecting,TResult Function( String email,  String key)?  ownerSeen,TResult Function( String reason,  bool over)?  signedOut,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case AppEvent_Machines() when machines != null:
 return machines(_that.machines);case AppEvent_Watching() when watching != null:
-return watching(_that.canControl,_that.canShell,_that.clipboard,_that.files,_that.metrics);case AppEvent_Elevated() when elevated != null:
+return watching(_that.canControl,_that.canShell,_that.clipboard,_that.pictures,_that.files,_that.metrics);case AppEvent_Elevated() when elevated != null:
 return elevated(_that.elevated);case AppEvent_VideoSize() when videoSize != null:
 return videoSize(_that.width,_that.height);case AppEvent_Displays() when displays != null:
 return displays(_that.displays,_that.current);case AppEvent_Quality() when quality != null:
@@ -200,7 +212,11 @@ return processEnded(_that.pid,_that.name,_that.failure);case AppEvent_Stats() wh
 return stats(_that.stats);case AppEvent_Shell() when shell != null:
 return shell(_that.op,_that.header,_that.data);case AppEvent_Files() when files != null:
 return files(_that.files);case AppEvent_Clipboard() when clipboard != null:
-return clipboard(_that.text,_that.pushed);case AppEvent_VideoFailed() when videoFailed != null:
+return clipboard(_that.text,_that.pushed);case AppEvent_Picture() when picture != null:
+return picture(_that.png,_that.pushed);case AppEvent_PictureComing() when pictureComing != null:
+return pictureComing();case AppEvent_PictureTooLarge() when pictureTooLarge != null:
+return pictureTooLarge(_that.pushed);case AppEvent_PicturePasted() when picturePasted != null:
+return picturePasted(_that.failure);case AppEvent_VideoFailed() when videoFailed != null:
 return videoFailed(_that.reason);case AppEvent_SoundFailed() when soundFailed != null:
 return soundFailed(_that.reason);case AppEvent_Offline() when offline != null:
 return offline();case AppEvent_Refused() when refused != null:
@@ -226,11 +242,11 @@ return signedOut(_that.reason,_that.over);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<Machine> machines)  machines,required TResult Function( bool canControl,  bool canShell,  bool clipboard,  bool files,  bool metrics)  watching,required TResult Function( bool elevated)  elevated,required TResult Function( int width,  int height)  videoSize,required TResult Function( List<PcDisplay> displays,  String current)  displays,required TResult Function( String preset,  int bitrate,  int fps)  quality,required TResult Function( String? failure)  sas,required TResult Function( List<SoundOutput> outputs,  String selected,  bool sound,  String error)  outputs,required TResult Function( int op,  String data)  metrics,required TResult Function( String config)  config,required TResult Function( PlatformInt64 pid,  String name,  String? failure)  processEnded,required TResult Function( Stats stats)  stats,required TResult Function( int op,  String header,  Uint8List data)  shell,required TResult Function( FilesNow files)  files,required TResult Function( String text,  bool pushed)  clipboard,required TResult Function( String reason)  videoFailed,required TResult Function( String reason)  soundFailed,required TResult Function()  offline,required TResult Function( String reason)  refused,required TResult Function()  connected,required TResult Function( String reason)  reconnecting,required TResult Function( String email,  String key)  ownerSeen,required TResult Function( String reason,  bool over)  signedOut,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<Machine> machines)  machines,required TResult Function( bool canControl,  bool canShell,  bool clipboard,  bool pictures,  bool files,  bool metrics)  watching,required TResult Function( bool elevated)  elevated,required TResult Function( int width,  int height)  videoSize,required TResult Function( List<PcDisplay> displays,  String current)  displays,required TResult Function( String preset,  int bitrate,  int fps)  quality,required TResult Function( String? failure)  sas,required TResult Function( List<SoundOutput> outputs,  String selected,  bool sound,  String error)  outputs,required TResult Function( int op,  String data)  metrics,required TResult Function( String config)  config,required TResult Function( PlatformInt64 pid,  String name,  String? failure)  processEnded,required TResult Function( Stats stats)  stats,required TResult Function( int op,  String header,  Uint8List data)  shell,required TResult Function( FilesNow files)  files,required TResult Function( String text,  bool pushed)  clipboard,required TResult Function( Uint8List png,  bool pushed)  picture,required TResult Function()  pictureComing,required TResult Function( bool pushed)  pictureTooLarge,required TResult Function( String? failure)  picturePasted,required TResult Function( String reason)  videoFailed,required TResult Function( String reason)  soundFailed,required TResult Function()  offline,required TResult Function( String reason)  refused,required TResult Function()  connected,required TResult Function( String reason)  reconnecting,required TResult Function( String email,  String key)  ownerSeen,required TResult Function( String reason,  bool over)  signedOut,}) {final _that = this;
 switch (_that) {
 case AppEvent_Machines():
 return machines(_that.machines);case AppEvent_Watching():
-return watching(_that.canControl,_that.canShell,_that.clipboard,_that.files,_that.metrics);case AppEvent_Elevated():
+return watching(_that.canControl,_that.canShell,_that.clipboard,_that.pictures,_that.files,_that.metrics);case AppEvent_Elevated():
 return elevated(_that.elevated);case AppEvent_VideoSize():
 return videoSize(_that.width,_that.height);case AppEvent_Displays():
 return displays(_that.displays,_that.current);case AppEvent_Quality():
@@ -243,7 +259,11 @@ return processEnded(_that.pid,_that.name,_that.failure);case AppEvent_Stats():
 return stats(_that.stats);case AppEvent_Shell():
 return shell(_that.op,_that.header,_that.data);case AppEvent_Files():
 return files(_that.files);case AppEvent_Clipboard():
-return clipboard(_that.text,_that.pushed);case AppEvent_VideoFailed():
+return clipboard(_that.text,_that.pushed);case AppEvent_Picture():
+return picture(_that.png,_that.pushed);case AppEvent_PictureComing():
+return pictureComing();case AppEvent_PictureTooLarge():
+return pictureTooLarge(_that.pushed);case AppEvent_PicturePasted():
+return picturePasted(_that.failure);case AppEvent_VideoFailed():
 return videoFailed(_that.reason);case AppEvent_SoundFailed():
 return soundFailed(_that.reason);case AppEvent_Offline():
 return offline();case AppEvent_Refused():
@@ -265,11 +285,11 @@ return signedOut(_that.reason,_that.over);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<Machine> machines)?  machines,TResult? Function( bool canControl,  bool canShell,  bool clipboard,  bool files,  bool metrics)?  watching,TResult? Function( bool elevated)?  elevated,TResult? Function( int width,  int height)?  videoSize,TResult? Function( List<PcDisplay> displays,  String current)?  displays,TResult? Function( String preset,  int bitrate,  int fps)?  quality,TResult? Function( String? failure)?  sas,TResult? Function( List<SoundOutput> outputs,  String selected,  bool sound,  String error)?  outputs,TResult? Function( int op,  String data)?  metrics,TResult? Function( String config)?  config,TResult? Function( PlatformInt64 pid,  String name,  String? failure)?  processEnded,TResult? Function( Stats stats)?  stats,TResult? Function( int op,  String header,  Uint8List data)?  shell,TResult? Function( FilesNow files)?  files,TResult? Function( String text,  bool pushed)?  clipboard,TResult? Function( String reason)?  videoFailed,TResult? Function( String reason)?  soundFailed,TResult? Function()?  offline,TResult? Function( String reason)?  refused,TResult? Function()?  connected,TResult? Function( String reason)?  reconnecting,TResult? Function( String email,  String key)?  ownerSeen,TResult? Function( String reason,  bool over)?  signedOut,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<Machine> machines)?  machines,TResult? Function( bool canControl,  bool canShell,  bool clipboard,  bool pictures,  bool files,  bool metrics)?  watching,TResult? Function( bool elevated)?  elevated,TResult? Function( int width,  int height)?  videoSize,TResult? Function( List<PcDisplay> displays,  String current)?  displays,TResult? Function( String preset,  int bitrate,  int fps)?  quality,TResult? Function( String? failure)?  sas,TResult? Function( List<SoundOutput> outputs,  String selected,  bool sound,  String error)?  outputs,TResult? Function( int op,  String data)?  metrics,TResult? Function( String config)?  config,TResult? Function( PlatformInt64 pid,  String name,  String? failure)?  processEnded,TResult? Function( Stats stats)?  stats,TResult? Function( int op,  String header,  Uint8List data)?  shell,TResult? Function( FilesNow files)?  files,TResult? Function( String text,  bool pushed)?  clipboard,TResult? Function( Uint8List png,  bool pushed)?  picture,TResult? Function()?  pictureComing,TResult? Function( bool pushed)?  pictureTooLarge,TResult? Function( String? failure)?  picturePasted,TResult? Function( String reason)?  videoFailed,TResult? Function( String reason)?  soundFailed,TResult? Function()?  offline,TResult? Function( String reason)?  refused,TResult? Function()?  connected,TResult? Function( String reason)?  reconnecting,TResult? Function( String email,  String key)?  ownerSeen,TResult? Function( String reason,  bool over)?  signedOut,}) {final _that = this;
 switch (_that) {
 case AppEvent_Machines() when machines != null:
 return machines(_that.machines);case AppEvent_Watching() when watching != null:
-return watching(_that.canControl,_that.canShell,_that.clipboard,_that.files,_that.metrics);case AppEvent_Elevated() when elevated != null:
+return watching(_that.canControl,_that.canShell,_that.clipboard,_that.pictures,_that.files,_that.metrics);case AppEvent_Elevated() when elevated != null:
 return elevated(_that.elevated);case AppEvent_VideoSize() when videoSize != null:
 return videoSize(_that.width,_that.height);case AppEvent_Displays() when displays != null:
 return displays(_that.displays,_that.current);case AppEvent_Quality() when quality != null:
@@ -282,7 +302,11 @@ return processEnded(_that.pid,_that.name,_that.failure);case AppEvent_Stats() wh
 return stats(_that.stats);case AppEvent_Shell() when shell != null:
 return shell(_that.op,_that.header,_that.data);case AppEvent_Files() when files != null:
 return files(_that.files);case AppEvent_Clipboard() when clipboard != null:
-return clipboard(_that.text,_that.pushed);case AppEvent_VideoFailed() when videoFailed != null:
+return clipboard(_that.text,_that.pushed);case AppEvent_Picture() when picture != null:
+return picture(_that.png,_that.pushed);case AppEvent_PictureComing() when pictureComing != null:
+return pictureComing();case AppEvent_PictureTooLarge() when pictureTooLarge != null:
+return pictureTooLarge(_that.pushed);case AppEvent_PicturePasted() when picturePasted != null:
+return picturePasted(_that.failure);case AppEvent_VideoFailed() when videoFailed != null:
 return videoFailed(_that.reason);case AppEvent_SoundFailed() when soundFailed != null:
 return soundFailed(_that.reason);case AppEvent_Offline() when offline != null:
 return offline();case AppEvent_Refused() when refused != null:
@@ -376,12 +400,13 @@ as List<Machine>,
 
 
 class AppEvent_Watching extends AppEvent {
-  const AppEvent_Watching({required this.canControl, required this.canShell, required this.clipboard, required this.files, required this.metrics}): super._();
+  const AppEvent_Watching({required this.canControl, required this.canShell, required this.clipboard, required this.pictures, required this.files, required this.metrics}): super._();
   
 
  final  bool canControl;
  final  bool canShell;
  final  bool clipboard;
+ final  bool pictures;
  final  bool files;
  final  bool metrics;
 
@@ -395,18 +420,18 @@ $AppEvent_WatchingCopyWith<AppEvent_Watching> get copyWith => _$AppEvent_Watchin
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_Watching&&(identical(other.canControl, canControl) || other.canControl == canControl)&&(identical(other.canShell, canShell) || other.canShell == canShell)&&(identical(other.clipboard, clipboard) || other.clipboard == clipboard)&&(identical(other.files, files) || other.files == files)&&(identical(other.metrics, metrics) || other.metrics == metrics));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_Watching&&(identical(other.canControl, canControl) || other.canControl == canControl)&&(identical(other.canShell, canShell) || other.canShell == canShell)&&(identical(other.clipboard, clipboard) || other.clipboard == clipboard)&&(identical(other.pictures, pictures) || other.pictures == pictures)&&(identical(other.files, files) || other.files == files)&&(identical(other.metrics, metrics) || other.metrics == metrics));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,canControl,canShell,clipboard,files,metrics);
+    return Object.hash(runtimeType,canControl,canShell,clipboard,pictures,files,metrics);
 }
 
 @override
 String toString() {
-    return 'AppEvent.watching(canControl: $canControl, canShell: $canShell, clipboard: $clipboard, files: $files, metrics: $metrics)';
+    return 'AppEvent.watching(canControl: $canControl, canShell: $canShell, clipboard: $clipboard, pictures: $pictures, files: $files, metrics: $metrics)';
 }
 
 
@@ -417,7 +442,7 @@ abstract mixin class $AppEvent_WatchingCopyWith<$Res> implements $AppEventCopyWi
   factory $AppEvent_WatchingCopyWith(AppEvent_Watching value, $Res Function(AppEvent_Watching) _then) = _$AppEvent_WatchingCopyWithImpl;
 @useResult
 $Res call({
- bool canControl, bool canShell, bool clipboard, bool files, bool metrics
+ bool canControl, bool canShell, bool clipboard, bool pictures, bool files, bool metrics
 });
 
 
@@ -434,11 +459,12 @@ class _$AppEvent_WatchingCopyWithImpl<$Res>
 
 /// Create a copy of AppEvent
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? canControl = null,Object? canShell = null,Object? clipboard = null,Object? files = null,Object? metrics = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? canControl = null,Object? canShell = null,Object? clipboard = null,Object? pictures = null,Object? files = null,Object? metrics = null,}) {
   return _then(AppEvent_Watching(
 canControl: null == canControl ? _self.canControl : canControl // ignore: cast_nullable_to_non_nullable
 as bool,canShell: null == canShell ? _self.canShell : canShell // ignore: cast_nullable_to_non_nullable
 as bool,clipboard: null == clipboard ? _self.clipboard : clipboard // ignore: cast_nullable_to_non_nullable
+as bool,pictures: null == pictures ? _self.pictures : pictures // ignore: cast_nullable_to_non_nullable
 as bool,files: null == files ? _self.files : files // ignore: cast_nullable_to_non_nullable
 as bool,metrics: null == metrics ? _self.metrics : metrics // ignore: cast_nullable_to_non_nullable
 as bool,
@@ -1364,6 +1390,244 @@ class _$AppEvent_ClipboardCopyWithImpl<$Res>
 text: null == text ? _self.text : text // ignore: cast_nullable_to_non_nullable
 as String,pushed: null == pushed ? _self.pushed : pushed // ignore: cast_nullable_to_non_nullable
 as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class AppEvent_Picture extends AppEvent {
+  const AppEvent_Picture({required this.png, required this.pushed}): super._();
+  
+
+ final  Uint8List png;
+ final  bool pushed;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AppEvent_PictureCopyWith<AppEvent_Picture> get copyWith => _$AppEvent_PictureCopyWithImpl<AppEvent_Picture>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_Picture&&const DeepCollectionEquality().equals(other.png, png)&&(identical(other.pushed, pushed) || other.pushed == pushed));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(png),pushed);
+}
+
+@override
+String toString() {
+    return 'AppEvent.picture(png: $png, pushed: $pushed)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AppEvent_PictureCopyWith<$Res> implements $AppEventCopyWith<$Res> {
+  factory $AppEvent_PictureCopyWith(AppEvent_Picture value, $Res Function(AppEvent_Picture) _then) = _$AppEvent_PictureCopyWithImpl;
+@useResult
+$Res call({
+ Uint8List png, bool pushed
+});
+
+
+
+
+}
+/// @nodoc
+class _$AppEvent_PictureCopyWithImpl<$Res>
+    implements $AppEvent_PictureCopyWith<$Res> {
+  _$AppEvent_PictureCopyWithImpl(this._self, this._then);
+
+  final AppEvent_Picture _self;
+  final $Res Function(AppEvent_Picture) _then;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? png = null,Object? pushed = null,}) {
+  return _then(AppEvent_Picture(
+png: null == png ? _self.png : png // ignore: cast_nullable_to_non_nullable
+as Uint8List,pushed: null == pushed ? _self.pushed : pushed // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class AppEvent_PictureComing extends AppEvent {
+  const AppEvent_PictureComing(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_PictureComing);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'AppEvent.pictureComing()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class AppEvent_PictureTooLarge extends AppEvent {
+  const AppEvent_PictureTooLarge({required this.pushed}): super._();
+  
+
+ final  bool pushed;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AppEvent_PictureTooLargeCopyWith<AppEvent_PictureTooLarge> get copyWith => _$AppEvent_PictureTooLargeCopyWithImpl<AppEvent_PictureTooLarge>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_PictureTooLarge&&(identical(other.pushed, pushed) || other.pushed == pushed));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,pushed);
+}
+
+@override
+String toString() {
+    return 'AppEvent.pictureTooLarge(pushed: $pushed)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AppEvent_PictureTooLargeCopyWith<$Res> implements $AppEventCopyWith<$Res> {
+  factory $AppEvent_PictureTooLargeCopyWith(AppEvent_PictureTooLarge value, $Res Function(AppEvent_PictureTooLarge) _then) = _$AppEvent_PictureTooLargeCopyWithImpl;
+@useResult
+$Res call({
+ bool pushed
+});
+
+
+
+
+}
+/// @nodoc
+class _$AppEvent_PictureTooLargeCopyWithImpl<$Res>
+    implements $AppEvent_PictureTooLargeCopyWith<$Res> {
+  _$AppEvent_PictureTooLargeCopyWithImpl(this._self, this._then);
+
+  final AppEvent_PictureTooLarge _self;
+  final $Res Function(AppEvent_PictureTooLarge) _then;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? pushed = null,}) {
+  return _then(AppEvent_PictureTooLarge(
+pushed: null == pushed ? _self.pushed : pushed // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class AppEvent_PicturePasted extends AppEvent {
+  const AppEvent_PicturePasted({this.failure}): super._();
+  
+
+ final  String? failure;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$AppEvent_PicturePastedCopyWith<AppEvent_PicturePasted> get copyWith => _$AppEvent_PicturePastedCopyWithImpl<AppEvent_PicturePasted>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is AppEvent_PicturePasted&&(identical(other.failure, failure) || other.failure == failure));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,failure);
+}
+
+@override
+String toString() {
+    return 'AppEvent.picturePasted(failure: $failure)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $AppEvent_PicturePastedCopyWith<$Res> implements $AppEventCopyWith<$Res> {
+  factory $AppEvent_PicturePastedCopyWith(AppEvent_PicturePasted value, $Res Function(AppEvent_PicturePasted) _then) = _$AppEvent_PicturePastedCopyWithImpl;
+@useResult
+$Res call({
+ String? failure
+});
+
+
+
+
+}
+/// @nodoc
+class _$AppEvent_PicturePastedCopyWithImpl<$Res>
+    implements $AppEvent_PicturePastedCopyWith<$Res> {
+  _$AppEvent_PicturePastedCopyWithImpl(this._self, this._then);
+
+  final AppEvent_PicturePasted _self;
+  final $Res Function(AppEvent_PicturePasted) _then;
+
+/// Create a copy of AppEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? failure = freezed,}) {
+  return _then(AppEvent_PicturePasted(
+failure: freezed == failure ? _self.failure : failure // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 

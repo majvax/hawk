@@ -42,6 +42,9 @@ class FlutterWindow : public Win32Window {
   // For app/lib/full_screen.dart.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
 
+  // For app/lib/picture_clipboard.dart.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> clipboard_;
+
   // How the window was before it filled the screen.
   bool full_screen_ = false;
   LONG_PTR style_ = 0;

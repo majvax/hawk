@@ -4,6 +4,7 @@
 
 #include "flutter/generated_plugin_registrant.h"
 #include "video_texture.h"
+#include "clipboard_channel.h"
 #include "window_channel.h"
 
 struct _MyApplication {
@@ -49,6 +50,7 @@ static void my_application_activate(GApplication* application) {
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
   video_texture_register(view);
   window_channel_register(view, window);
+  clipboard_channel_register(view);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }

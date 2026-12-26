@@ -19,6 +19,7 @@ files.
 | `lib/files_pane.dart`, `lib/local_files.dart` | The drop folder and its transfers, as in `dashboard/src/pages/FilesPanel.tsx`; the system's file dialogs |
 | `lib/activity.dart`, `lib/sharing.dart`, `lib/machine_settings.dart` | A machine's tabs, as in `dashboard/src/activity.ts` and `dashboard/src/pages/MachineAccess.tsx`: change them together |
 | `lib/live_tabs.dart`, `lib/metrics.dart`, `lib/machine_config.dart` | Those that need a connection, as in `dashboard/src/analytics/` and `dashboard/src/machineConfig.ts`: change them together |
+| `lib/picture_clipboard.dart`, `linux/runner/clipboard_channel.cc`, `windows/runner/picture_clipboard.cpp`, `Pictures.kt`, `rust/src/pictures.rs` | Pictures on the clipboard |
 | `lib/full_screen.dart`, `linux/runner/window_channel.cc`, `windows/runner/flutter_window.cpp` | Filling the screen |
 | `lib/alerts.dart`, `lib/alert_watch.dart` | What's worth a warning, as in `dashboard/src/analytics/alerts.ts` and `useAlerts.ts`: change them together |
 | `lib/add_machine.dart`, `lib/enrollment.dart` | Adding a PC, as in `dashboard/src/pages/Machines.tsx` and `dashboard/src/setupFile.ts`: change them together |
@@ -194,7 +195,7 @@ the way out of it. Leaving the PC ends it too.
 
 ## Clipboard
 
-Text goes both ways, by the same rules as in the dashboard: the machine's config
+Text and pictures go both ways, by the same rules as in the dashboard: the machine's config
 says who may read its clipboard, and pasting needs control.
 
 - **Ctrl+V** on the screen puts your clipboard on the PC's, then pastes it
@@ -204,7 +205,8 @@ says who may read its clipboard, and pasting needs control.
 
 <img src="more.png" width="560" alt="The More menu at the end of the bar: Paste my clipboard, Copy the PC's clipboard to mine">
 
-At most 256 KB, and no pictures yet: for those, use the dashboard.
+At most 256 KB of text, or a picture of 8 MB as PNG and 8K. A picture goes if there's no text with it, and only if
+`clipboard.images` is on in the machine's config. Other kinds of picture on your clipboard are turned into PNG first.
 
 ## Files
 
@@ -331,4 +333,5 @@ the last line there. That's still to measure.
 
 ## Not there yet
 
-Still only in the web dashboard: pictures on the clipboard, alerts as notifications, and passkeys. In full screen, the system's own shortcuts, such as Alt+Tab, stay with this computer.
+Still only in the web dashboard: alerts as notifications, and passkeys. In full screen, the system's own shortcuts,
+such as Alt+Tab, stay with this computer.

@@ -156,6 +156,15 @@ class FakeClient implements Client {
   @override
   void paste({required String text}) => calls.add('paste $text');
 
+  /// Why it doesn't take pictures.
+  String? pictureProblem;
+
+  @override
+  Future<void> pastePicture({required List<int> png}) async {
+    if (pictureProblem case final problem?) throw problem;
+    calls.add('paste a picture of ${png.length} bytes');
+  }
+
   @override
   void selectQuality({required String preset}) => calls.add('quality $preset');
 

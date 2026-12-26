@@ -16,6 +16,7 @@ import 'kept.dart';
 import 'main.dart';
 import 'metrics.dart';
 import 'outputs.dart';
+import 'picture_clipboard.dart';
 import 'power.dart';
 import 'quality.dart';
 import 'relay.dart';
@@ -122,7 +123,13 @@ class _ViewPageState extends State<ViewPage> {
 
   /// The machine's clipboard can be read, and with control written.
   bool _clipboard = false;
+
+  /// So can pictures on it.
+  bool _pictures = false;
   bool _pasting = false;
+
+  /// Told why not, or null once the picture is there.
+  Completer<String?>? _picturePasted;
 
   /// Runs while the machine's clipboard is asked for.
   Timer? _asked;
@@ -158,6 +165,7 @@ class _ViewPageState extends State<ViewPage> {
 
   @override
   void dispose() {
+    _picturePasted?.complete('the view was closed');
     _asked?.cancel();
     _sasAsked?.cancel();
     _lifecycle.dispose();
@@ -219,12 +227,20 @@ class _ViewPageState extends State<ViewPage> {
 
   void _onEvent(AppEvent event) {
     switch (event) {
-      case AppEvent_Watching(:final canControl, :final canShell, :final clipboard, :final files, :final metrics):
+      case AppEvent_Watching(
+        :final canControl,
+        :final canShell,
+        :final clipboard,
+        :final pictures,
+        :final files,
+        :final metrics,
+      ):
         if (widget.sampling && metrics) widget.client.askMetrics(op: MetricsOp.subscribe);
         setState(() {
           _canControl = canControl;
           _canShell = canShell;
           _clipboard = clipboard;
+          _pictures = pictures;
           _canSendFiles = files;
           _notice = null;
           _watching = true;
@@ -271,6 +287,20 @@ class _ViewPageState extends State<ViewPage> {
         _say('This device can\'t play the sound: $reason');
       case AppEvent_Clipboard(:final text, :final pushed):
         unawaited(_onClipboard(text, pushed: pushed));
+      case AppEvent_Picture(:final png, :final pushed):
+        unawaited(_onPicture(png, pushed: pushed));
+      case AppEvent_PictureComing():
+        _asked?.cancel();
+        _say('Getting a picture from the PC…');
+      case AppEvent_PictureTooLarge(:final pushed):
+        if (!pushed) _asked?.cancel();
+        _say(
+          '${pushed ? 'The picture copied on the PC' : 'The picture on the PC\'s clipboard'} is too large to send: '
+          'the most is 8 MB, and 8K.',
+        );
+      case AppEvent_PicturePasted(:final failure):
+        _picturePasted?.complete(failure);
+        _picturePasted = null;
       case AppEvent_Offline():
         _stopped(_offline);
       case AppEvent_Refused(:final reason):
@@ -292,7 +322,7 @@ class _ViewPageState extends State<ViewPage> {
     _notice = notice;
     // The next view says again whether it's confirmed, before or after it's
     // let in.
-    _watching = _elevated = _clipboard = false;
+    _watching = _elevated = _clipboard = _pictures = false;
     _displays = const [];
     _quality = null;
     _outputs.value = null;
@@ -300,26 +330,34 @@ class _ViewPageState extends State<ViewPage> {
   });
 
   void _say(String text) => ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
+    ..clearSnackBars()
     ..showSnackBar(SnackBar(content: Text(text)));
 
   // --- Clipboard -------------------------------------------------------------
 
   /// Puts what's on this device's clipboard on the machine's, and pastes it
-  /// there. With no text here, `own` pastes what the machine has already.
+  /// there. With nothing here, `own` pastes what the machine has already.
   Future<void> _paste({bool own = false}) async {
     if (_pasting) return;
     _pasting = true;
     try {
       final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text ?? '';
       if (!mounted) return;
-      if (text.isEmpty && !own) return _say('Your clipboard has no text.');
+      final picture = text.isEmpty && _pictures ? await readPicture() : null;
+      if (!mounted) return;
+      if (text.isEmpty && picture == null && !own) {
+        return _say(_pictures ? 'Your clipboard has no text or picture.' : 'Your clipboard has no text.');
+      }
       final size = utf8.encode(text).length;
       if (size > _mostText) {
         return _say('Your clipboard holds ${size ~/ 1024} KB of text. A PC takes ${_mostText ~/ 1024} KB at most.');
       }
       if (text.isNotEmpty) {
         widget.client.paste(text: text);
+        await Future<void>.delayed(_beforePasting);
+      }
+      if (picture != null) {
+        if (!await _sendPicture(picture)) return;
         await Future<void>.delayed(_beforePasting);
       }
       if (!mounted || !_elevated) return;
@@ -335,6 +373,36 @@ class _ViewPageState extends State<ViewPage> {
     }
   }
 
+  /// Whether it's on the machine's clipboard now.
+  Future<bool> _sendPicture(Uint8List png) async {
+    _say('Sending the picture to the PC…');
+    final pasted = _picturePasted = Completer();
+    String? failure;
+    try {
+      await widget.client.pastePicture(png: png);
+      failure = await pasted.future;
+    } catch (error) {
+      failure = describe(error);
+    }
+    if (!mounted) return false;
+    _say(failure == null ? 'The picture is on the PC\'s clipboard.' : 'The picture wasn\'t pasted: $failure.');
+    return failure == null;
+  }
+
+  Future<void> _onPicture(Uint8List png, {required bool pushed}) async {
+    if (!pushed) _asked?.cancel();
+    try {
+      await writePicture(png);
+      if (mounted) {
+        _say(
+          pushed ? 'Picture copied on the PC, and to your clipboard.' : 'The PC\'s picture is on your clipboard now.',
+        );
+      }
+    } on PlatformException catch (error) {
+      if (mounted) _say('The PC\'s picture can\'t be put on your clipboard: ${error.message}');
+    }
+  }
+
   void _askForClipboard() {
     widget.client.readClipboard();
     _asked?.cancel();
@@ -344,7 +412,7 @@ class _ViewPageState extends State<ViewPage> {
   Future<void> _onClipboard(String text, {required bool pushed}) async {
     if (!pushed) _asked?.cancel();
     if (text.isEmpty) {
-      if (!pushed) _say('The PC\'s clipboard has no text.');
+      if (!pushed) _say('The PC\'s clipboard has no text${_pictures ? ' or picture' : ''}.');
       return;
     }
     try {
