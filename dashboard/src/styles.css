@@ -3023,8 +3023,21 @@ a.btn {
   gap: 6px 14px;
 }
 
+/* Under its rule, past the checkbox. */
+.alert-rule .tell {
+  flex-basis: 100%;
+  padding: 0 0 4px 21px;
+}
+
 .alert-rule .tell .check {
   min-width: 0;
+}
+
+/* What's watched above its numbers, which then fit on one line. */
+@media (max-width: 560px) {
+  .alert-rules .alert-rule > .check {
+    flex-basis: 100%;
+  }
 }
 
 .alert-log,
