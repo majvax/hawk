@@ -1,14 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'kept.dart';
 import 'machines_page.dart';
 import 'main.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Relay, email and password, then a code if the account wants one. Nothing
-/// is kept: a prototype has no keychain yet.
+/// Relay, email and password, then a code if the account wants one. The
+/// password isn't kept, only what it unlocks (kept.dart).
 class SignInPage extends StatefulWidget {
   const SignInPage({super.key, this.message});
 
@@ -20,9 +23,9 @@ class SignInPage extends StatefulWidget {
 }
 
 class _SignInPageState extends State<SignInPage> {
-  final _relay = TextEditingController();
-  final _pin = TextEditingController();
-  final _email = TextEditingController();
+  final _relay = TextEditingController(text: kept.relay);
+  final _pin = TextEditingController(text: kept.pin);
+  final _email = TextEditingController(text: kept.email);
   final _password = TextEditingController();
   final _code = TextEditingController();
   Client? _waitingForCode;
@@ -82,7 +85,16 @@ class _SignInPageState extends State<SignInPage> {
   void _enter(Client client) {
     if (!mounted) return;
     TextInput.finishAutofillContext();
-    final page = MachinesPage(client: client, account: _email.text.trim());
+    final account = _email.text.trim();
+    // Before the machines page runs the client, which takes its session.
+    final keeping = kept.signedIn(client, pin: _pin.text.trim(), email: account);
+    final messages = ScaffoldMessenger.of(context);
+    unawaited(
+      keeping.catchError((Object error) {
+        messages.showSnackBar(SnackBar(content: Text('You\'ll have to sign in again next time: ${describe(error)}.')));
+      }),
+    );
+    final page = MachinesPage(client: client, account: account);
     Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => page));
   }
 
@@ -192,11 +204,18 @@ class _SignInPageState extends State<SignInPage> {
                   hint: 'relay.example.com',
                   keyboard: TextInputType.url,
                   // On a phone, the keyboard would come up over the page.
-                  autofocus: !Hawk.isTouch(context),
+                  autofocus: !Hawk.isTouch(context) && kept.email.isEmpty,
                 ),
                 _field(_pin, 'Relay pin', hint: 'only if it\'s self-signed'),
                 _field(_email, 'Email', keyboard: TextInputType.emailAddress, autofill: AutofillHints.username),
-                _field(_password, 'Password', autofill: AutofillHints.password, secret: true, last: true),
+                _field(
+                  _password,
+                  'Password',
+                  autofill: AutofillHints.password,
+                  secret: true,
+                  last: true,
+                  autofocus: !Hawk.isTouch(context) && kept.email.isNotEmpty,
+                ),
               ],
               if (_message != null) ErrorNote(_message!),
               HawkButton(_busy ? 'Unlocking…' : 'Log in', look: Look.primary, onPressed: _busy ? null : _submit),

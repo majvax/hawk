@@ -106,7 +106,9 @@ impl Pty {
         let child = command.spawn()?;
         drop(command); // its copies of the program's side, or the end of it never shows
 
-        let terminal = Arc::new(Terminal { master: AsyncFd::new(master)?, size: Mutex::new(size) });
+        // SAFETY: it's owned, so it stays open, and the same one, until dropped.
+        let master = unsafe { AsyncFd::register(master) }?;
+        let terminal = Arc::new(Terminal { master, size: Mutex::new(size) });
         let (input, typed) = mpsc::unbounded_channel();
         let (flowing, may_read) = watch::channel(true);
         let (open, closed) = oneshot::channel();

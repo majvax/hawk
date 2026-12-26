@@ -6,7 +6,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 
-/** Gives the decoder in Rust a Surface to draw on, and Flutter its texture. */
+/** Gives the decoder in Rust a Surface to draw on, and Flutter its texture and a [Vault]. */
 class MainActivity : FlutterActivity() {
     private var producer: TextureRegistry.SurfaceProducer? = null
 
@@ -20,6 +20,21 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 else -> result.notImplemented()
+            }
+        }
+        val vault = Vault(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/vault").setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "load" -> result.success(vault.load())
+                    "store" -> {
+                        vault.store(call.arguments<String>()!!)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (error: Exception) {
+                result.error("vault", error.message ?: error.toString(), null)
             }
         }
     }

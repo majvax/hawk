@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use hawk_client::api::Compatibility;
 use hawk_client::client::{Client as Connection, News};
+use hawk_client::crypto::to_base64;
 use hawk_client::protocol::{self, Command};
 use hawk_client::session::{Reply, SessionError};
 use hawk_client::view::{Update, View};
@@ -155,12 +156,11 @@ fn on_news(news: News, screen: &Mutex<Screen>) -> Option<AppEvent> {
         }
         News::Connected => Some(AppEvent::Connected),
         News::Machines(machines) => Some(list(&machines)),
-        News::SignedOut => Some(AppEvent::SignedOut { reason: "the session is over: sign in again".into() }),
+        News::SignedOut => Some(AppEvent::SignedOut { reason: "the session is over: sign in again".into(), over: true }),
         News::Incompatible(how) => {
-            Some(AppEvent::SignedOut { reason: incompatible(how).unwrap_or_default().into() })
+            Some(AppEvent::SignedOut { reason: incompatible(how).unwrap_or_default().into(), over: false })
         }
-        // The key is trusted until the app closes: a prototype has nowhere
-        // to keep it.
-        News::OwnerSeen { .. } | News::Connecting | News::View(_) => None,
+        News::OwnerSeen { email, key } => Some(AppEvent::OwnerSeen { email, key: to_base64(&key) }),
+        News::Connecting | News::View(_) => None,
     }
 }

@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'kept.dart';
+import 'machines_page.dart';
 import 'sign_in_page.dart';
+import 'src/rust/api.dart';
 import 'src/rust/frb_generated.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -17,7 +22,7 @@ Future<void> main() async {
 }
 
 class HawkApp extends StatelessWidget {
-  const HawkApp({super.key, this.home = const SignInPage()});
+  const HawkApp({super.key, this.home = const StartPage()});
 
   final Widget home;
 
@@ -26,6 +31,43 @@ class HawkApp extends StatelessWidget {
     value: systemBars,
     child: MaterialApp(title: 'Hawk', debugShowCheckedModeBanner: false, theme: hawkTheme(), home: home),
   );
+}
+
+/// While the system hands over what was kept, perhaps asking to unlock it.
+/// Then the machines, or signing in.
+class StartPage extends StatefulWidget {
+  const StartPage({super.key, this.resume = _resume});
+
+  static Client _resume(String session) => Client.resume(session: session);
+
+  final Client Function(String session) resume;
+
+  @override
+  State<StartPage> createState() => _StartPageState();
+}
+
+class _StartPageState extends State<StartPage> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_start());
+  }
+
+  Future<void> _start() async {
+    Widget page = const SignInPage();
+    try {
+      await kept.load();
+      if (kept.session case final session?) {
+        page = MachinesPage(client: widget.resume(session), account: kept.email);
+      }
+    } catch (error) {
+      debugPrint('Not signed in from before: ${describe(error)}');
+    }
+    if (mounted) unawaited(Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => page)));
+  }
+
+  @override
+  Widget build(BuildContext context) => const Scaffold(body: Center(child: Logo(size: 120)));
 }
 
 /// What a failure from the Rust side says, without the wrapping.

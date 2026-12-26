@@ -146,7 +146,7 @@ class _ViewPageState extends State<ViewPage> {
         // Connected again, but there may be nothing to come back to.
         final online = machines.any((machine) => machine.id == widget.machine.id && machine.online);
         if (_notice == _reconnecting && !online) setState(() => _notice = _offline);
-      case AppEvent_Connected() || AppEvent_SignedOut():
+      case AppEvent_Connected() || AppEvent_SignedOut() || AppEvent_OwnerSeen():
         break;
     }
   }
