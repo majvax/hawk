@@ -1,7 +1,7 @@
 """The website's opening shot, made in Blender from nothing but this file and
-two pictures from the docs. See website/README.md.
+the pictures of website/screens. website/render-film.sh runs it; see README.md.
 
-    blender -b --factory-startup -P website/film.py -- --cut wide --out /tmp/wide
+    blender -b --factory-startup -P website/film.py -- --cut wide --screens /tmp/screens --out /tmp/wide
 
 One take of 181 frames. The camera rests on frames 0, 60, 120 and 180, where
 the page's four texts are:
@@ -13,6 +13,7 @@ the page's four texts are:
 
 import argparse
 import math
+import random
 import re
 import sys
 from pathlib import Path
@@ -21,7 +22,6 @@ import bpy
 from mathutils import Vector
 
 HERE = Path(__file__).resolve().parent
-IMAGES = HERE.parent / "docs/images"
 LAST = 180
 
 ACCENT = (0.0, 0.665, 0.738, 1)  # #00d5df
@@ -34,6 +34,7 @@ PHONE_AT = Vector((0, -10, 0))
 parser = argparse.ArgumentParser()
 parser.add_argument("--cut", choices=["wide", "tall"], default="wide")
 parser.add_argument("--out", required=True)
+parser.add_argument("--screens", type=Path, required=True, help="where desktop.png and phone.png are")
 parser.add_argument("--frames", default=f"0-{LAST}", help="e.g. 0-180, or 0,60,120")
 parser.add_argument("--samples", type=int, default=64)
 parser.add_argument("--percent", type=int, default=100)
@@ -79,7 +80,7 @@ def glow(name, color, strength, image=None):
 
 def floor_surface():
     """Wet black stone, with the hairlines of the console's grid."""
-    material = surface("floor", (0.006, 0.007, 0.008), roughness=0.2, coat=0.3)
+    material = surface("floor", (0.010, 0.012, 0.014), roughness=0.2, coat=0.6)
     nodes, links = material.node_tree.nodes, material.node_tree.links
     shader = next(node for node in nodes if node.type == "BSDF_PRINCIPLED")
 
@@ -102,14 +103,14 @@ def floor_surface():
         beside = math_node("PINGPONG", split.outputs[axis], 1.0)
         lines.append(math_node("LESS_THAN", beside, 0.007))
     grid = math_node("MAXIMUM", *lines)
-    links.new(math_node("MULTIPLY", grid, 0.035), shader.inputs["Emission Strength"])
+    links.new(math_node("MULTIPLY", grid, 0.05), shader.inputs["Emission Strength"])
     shader.inputs["Emission Color"].default_value = (0.6, 0.75, 0.8, 1)
 
     noise = nodes.new("ShaderNodeTexNoise")
     noise.inputs["Scale"].default_value = 0.55
     noise.inputs["Detail"].default_value = 6
     links.new(where, noise.inputs["Vector"])
-    links.new(math_node("ADD", math_node("MULTIPLY", noise.outputs[0], 0.34), 0.02), shader.inputs["Roughness"])
+    links.new(math_node("ADD", math_node("MULTIPLY", noise.outputs[0], 0.3), 0.04), shader.inputs["Roughness"])
     return material
 
 
@@ -208,6 +209,9 @@ def empty(name, at):
     return made
 
 
+lamps = []
+
+
 def light(name, at, towards, size, power, color=(1, 1, 1)):
     lamp = bpy.data.lights.new(name, "AREA")
     lamp.shape, lamp.size, lamp.size_y = "RECTANGLE", *size
@@ -218,67 +222,139 @@ def light(name, at, towards, size, power, color=(1, 1, 1)):
     # It lights and is reflected, but isn't itself in the picture.
     made.visible_camera = False
     scene.collection.objects.link(made)
+    lamps.append(made)
     return made
 
 
 # ---- the set -------------------------------------------------------------------------
 
 FLOAT = 0.35  # how far the mark hovers over the floor
-metal = surface("metal", (0.035, 0.04, 0.045), metallic=1.0, roughness=0.3)
-case = surface("case", (0.02, 0.022, 0.025), metallic=0.9, roughness=0.34)
-shell = surface("shell", (0.03, 0.034, 0.038), metallic=1.0, roughness=0.26)
-live = glow("live", ACCENT, 9)
+metal = surface("metal", (0.075, 0.085, 0.095), metallic=0.75, roughness=0.36, coat=0.25)
+case = surface("case", (0.03, 0.033, 0.037), metallic=0.9, roughness=0.32)
+shell = surface("shell", (0.30, 0.33, 0.36), metallic=1.0, roughness=0.3)
+# Brighter than this it would only turn white.
+live = glow("live", ACCENT, 7)
 
 ground = bpy.data.meshes.new("ground")
 ground.from_pydata([(-90, -90, 0), (90, -90, 0), (90, 90, 0), (-90, 90, 0)], [], [(0, 1, 2, 3)])
 ground.materials.append(floor_surface())
-scene.collection.objects.link(bpy.data.objects.new("ground", ground))
+floor = bpy.data.objects.new("ground", ground)
+scene.collection.objects.link(floor)
 
 # Two plates with the light between them: what's live wears the accent.
-plate("front", metal, 0.34, 0.035, 0, -0.2)
-plate("back", metal, 0.34, 0.035, 0, 0.2)
-plate("seam", live, 0.07, 0.001, -0.035, 0)
+plate("front", metal, 0.34, 0.04, 0, -0.23)
+plate("back", metal, 0.34, 0.04, 0, 0.23)
+plate("seam", live, 0.13, 0.001, -0.03, 0)
 
 HEIGHT = FLOAT + on_mark(SLOT).y  # the line's height: the slot's
 LINE_X = on_mark(SLOT).x
 
-# The monitor's picture is the desktop in the app's screenshot, without the
-# app around it; the phone's is the whole screenshot.
-desktop = glow("desktop", (1, 1, 1, 1), 1.5, IMAGES / "linux-screen.png")
-handheld = glow("handheld", (1, 1, 1, 1), 1.1, IMAGES / "linux-phone.png")
+desktop = glow("desktop", (1, 1, 1, 1), 1.6, args.screens / "desktop.png")
+handheld = glow("handheld", (1, 1, 1, 1), 1.5, args.screens / "phone.png")
 
 pc = empty("pc", (LINE_X, PC_AT.y, 0))
-box("panel", (6.6, 0.16, 3.85), case, 0.04, pc, (0, 0.09, HEIGHT))
-view = screen("view", 6.4, 6.4 * 702 / 1262, desktop, pc, (0, -0.001, HEIGHT))
-for loop, (u, v) in zip(view.data.uv_layers[0].data, [(9, 768), (1271, 768), (1271, 66), (9, 66)]):
-    loop.uv = (u / 1280, 1 - v / 800)
-box("neck", (0.5, 0.14, HEIGHT - 1.9), case, 0.03, pc, (0, 0.32, (HEIGHT - 1.9) / 2))
-box("foot", (2.6, 1.3, 0.08), case, 0.02, pc, (0, 0.3, 0.04))
+box("panel", (7.0, 0.14, 7.0 * 9 / 16), case, 0.04, pc, (0, 0.08, HEIGHT))
+screen("view", 6.84, 6.84 * 9 / 16, desktop, pc, (0, -0.001, HEIGHT))
+box("neck", (0.42, 0.14, HEIGHT - 1.9), case, 0.03, pc, (0, 0.3, (HEIGHT - 1.9) / 2))
+box("foot", (2.4, 1.3, 0.07), case, 0.02, pc, (0, 0.3, 0.035))
 
+# Held sideways, as one does to see a whole desktop.
 phone = empty("phone", (LINE_X, PHONE_AT.y, HEIGHT))
-TALLNESS = 889 / 400
-box("body", (1.94, 0.15, 1.8 * TALLNESS + 0.14), case, 0.05, phone, (0, 0.078, 0))
-screen("glass", 1.8, 1.8 * TALLNESS, handheld, phone, (0, -0.001, 0))
+PHONE = 4.4
+box("body", (PHONE + 0.16, 0.15, PHONE * 1080 / 2340 + 0.16), case, 0.06, phone, (0, 0.078, 0))
+screen("glass", PHONE, PHONE * 1080 / 2340, handheld, phone, (0, -0.001, 0))
 
-scene.world = bpy.data.worlds.new("night")
-scene.world.use_nodes = True
-background = next(node for node in scene.world.node_tree.nodes if node.type == "BACKGROUND")
-background.inputs["Color"].default_value = (0.0012, 0.0016, 0.002, 1)
 
-light("over", (0, -2, 15), (0, 0, 0), (14, 5), 380, (0.86, 0.94, 1))
-light("edge", (-11, 5, 7), (0, 0, 3.5), (0.7, 9), 900, (0.35, 0.95, 1))
-light("fill", (12, -10, 6), (0, 0, 3), (1.2, 8), 520, (1, 0.96, 0.92))
-sweep = light("sweep", (-9, -9, 5), (0, 0, 3.4), (0.5, 7), 620)
-light("behind", (6, 24, 9), (0, 8, 3), (12, 1), 500, (0.7, 0.9, 1))
+HAZE = [  # towards, how wide in degrees, colour
+    ((0.55, 0.83, 0.13), 28, (0.004, 0.024, 0.030)),
+    ((0.86, 0.5, 0.08), 26, (0.003, 0.017, 0.022)),
+    ((0.6, 0.8, 0.05), 62, (0.001, 0.005, 0.007)),
+    ((1, -0.25, 0.02), 38, (0.003, 0.015, 0.020)),
+    ((0.12, -1, 0.02), 32, (0.016, 0.009, 0.030)),
+]
+
+
+def night():
+    """Black overhead, and a little light along the horizon for what's dark to
+    stand out against."""
+    scene.world = bpy.data.worlds.new("night")
+    scene.world.use_nodes = True
+    nodes, links = scene.world.node_tree.nodes, scene.world.node_tree.links
+    background = next(node for node in nodes if node.type == "BACKGROUND")
+    split = nodes.new("ShaderNodeSeparateXYZ")
+    links.new(nodes.new("ShaderNodeTexCoord").outputs["Generated"], split.inputs[0])
+    ramp = nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.interpolation = "EASE"
+    low, high = ramp.color_ramp.elements
+    low.position, low.color = 0.0, (0.0105, 0.0165, 0.0205, 1)
+    high.position, high.color = 0.34, (0.0009, 0.0012, 0.0016, 1)
+    links.new(split.outputs["Z"], ramp.inputs[0])
+    # And a haze behind what each of the shots is about.
+    sky = ramp.outputs[0]
+    for towards, size, color in HAZE:
+        near = nodes.new("ShaderNodeVectorMath")
+        near.operation = "DOT_PRODUCT"
+        links.new(nodes.new("ShaderNodeTexCoord").outputs["Generated"], near.inputs[0])
+        near.inputs[1].default_value = Vector(towards).normalized()
+        falloff = nodes.new("ShaderNodeMapRange")
+        falloff.interpolation_type = "SMOOTHERSTEP"
+        falloff.inputs["From Min"].default_value = math.cos(math.radians(size))
+        falloff.inputs["From Max"].default_value = 1
+        links.new(near.outputs["Value"], falloff.inputs["Value"])
+        added = nodes.new("ShaderNodeMix")
+        added.data_type, added.blend_type = "RGBA", "ADD"
+        added.clamp_factor = True
+        links.new(falloff.outputs[0], added.inputs["Factor"])
+        links.new(sky, added.inputs["A"])
+        added.inputs["B"].default_value = (*color, 1)
+        sky = added.outputs["Result"]
+    links.new(sky, background.inputs["Color"])
+
+
+night()
+# Long soft lights, close to the mark's own planes: a flat side is only seen
+# by what slides along it.
+light("over", (0, -3.5, 13), (0, 0, 2), (16, 3), 1100, (0.86, 0.94, 1))
+light("front", (-8.5, -7, 8.5), (1.4, 0, 2.6), (1.6, 9), 1900, (0.9, 0.96, 1))
+light("edge", (9.5, 4.5, 6), (1.5, 0, 3.4), (0.8, 10), 2600, (0.45, 0.93, 1))
+light("back", (-8, 7, 6), (0, 0, 3.4), (0.8, 9), 900, (0.6, 0.95, 1))
+sweep = light("sweep", (-9, -9, 5), (0, 0, 3.4), (0.35, 8), 900)
+# The floor mirrors what stands on it, not the lamps.
+apart = bpy.data.collections.new("all but the floor")
+apart.objects.link(floor)
+apart.collection_objects[0].light_linking.link_state = "EXCLUDE"
+for lamp in lamps:
+    lamp.light_linking.receiver_collection = apart
+
+
+def dust():
+    """A little of it in the air: what's near or far of the focus goes soft."""
+    rng = random.Random(7)
+    mesh = bpy.data.meshes.new("mote")
+    side = 0.011
+    mesh.from_pydata(
+        [(side, 0, 0), (-side, 0, 0), (0, side, 0), (0, -side, 0), (0, 0, side), (0, 0, -side)],
+        [],
+        [(0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4), (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5)],
+    )
+    mesh.materials.append(glow("mote", (0.35, 0.75, 0.85, 1), 0.55))
+    for index in range(420):
+        mote = bpy.data.objects.new(f"mote{index}", mesh)
+        mote.location = (rng.uniform(-15, 13), rng.uniform(-13, 14), rng.uniform(0.2, 9))
+        mote.scale = (rng.uniform(0.5, 1.5),) * 3
+        scene.collection.objects.link(mote)
+
+
+dust()
 
 
 # ---- what passes through -------------------------------------------------------------
 
 # Each packet is a lit core and the two halves of a box that shuts around it.
-SIDE = 0.27
+SIDE = 0.34
 packets = []
-for index in range(34):
-    core = box(f"core{index}", (SIDE * 0.62,) * 3, live)
+for index in range(26):
+    core = box(f"core{index}", (SIDE * 0.6,) * 3, live)
     halves = [box(f"half{index}{side}", (SIDE, SIDE / 2 - 0.004, SIDE), shell, 0.012) for side in "ab"]
     packets.append((core, halves))
 
@@ -298,12 +374,15 @@ def place_packets(frame):
         along = (index * spacing + jitter + frame / LAST * 0.62) % 1
         y = START + (END - START) * along
         # Shut soon after the PC, opened just before the phone.
-        shut = smooth(3.1, 4.6, START - y) * smooth(1.6, 2.7, y - END)
+        shut = smooth(4.6, 6.0, START - y) * smooth(1.6, 2.7, y - END)
         size = smooth(0, 0.5, START - y) * smooth(0, 0.35, y - END)
+        # Nothing moves before the PC wakes, from it outwards; and all have
+        # arrived by the end.
+        size *= smooth(along, along + 0.25, (frame - 32) / 24) * (1 - smooth(142, 156, frame))
         core.location = (LINE_X, y, HEIGHT)
         core.scale = (size,) * 3
         for side, half in zip((-1, 1), halves):
-            gap = SIDE / 4 + (1 - shut) * 0.34
+            gap = SIDE / 4 + (1 - shut) * 0.3
             half.location = (LINE_X, y + side * gap, HEIGHT)
             half.scale = (size,) * 3
 
@@ -323,25 +402,25 @@ X, Z = LINE_X, HEIGHT
 # sits off the middle, to leave the texts their place.
 if WIDE:
     SHOTS = {
-        0: ((-4.6, -8.6, 1.5), (0.2, 0, 3.5), 34, (-0.17, 0.02)),
-        28: ((-9.5, -11.5, 3.4), (0.1, 0.4, 3.4), 33, (-0.13, 0.02)),
-        60: ((-19.5, -10.5, 8.6), (-0.4, 0.3, 2.7), 33, (-0.1, 0.09)),
-        92: ((-7.6, 6.4, 6.2), (X, 2.4, Z - 0.1), 32, (-0.1, 0.0)),
-        120: ((X - 2.1, 5.3, Z + 0.95), (X + 0.15, 0.4, Z - 0.1), 30, (-0.14, 0.0)),
-        136: ((X - 0.16, 2.9, Z + 0.34), (X, -2, Z + 0.04), 24, (0, 0)),
-        150: ((X - 0.02, 0.1, Z + 0.3), (X, -6, Z + 0.05), 24, (0, 0)),
-        180: ((X - 0.2, -4.2, Z + 0.15), (X, -10, Z), 38, (-0.2, 0)),
+        0: ((-7.2, -12.4, 1.0), (0.3, 0, 3.6), 35, (-0.19, 0.0)),
+        28: ((-12, -13.4, 2.6), (0.1, 0.2, 3.5), 34, (-0.13, 0.03)),
+        60: ((-23, -13.5, 7.8), (0, 0, 2.9), 31, (0.0, 0.12)),
+        92: ((-11.5, 1.5, 5.4), (X, 2.9, Z - 0.1), 33, (-0.02, 0.09)),
+        120: ((-5.6, 5.6, Z + 1.0), (X, 3.4, Z - 0.05), 30, (0.0, 0.12)),
+        138: ((X - 0.5, 4.3, Z + 0.5), (X, -2, Z + 0.04), 24, (0, 0.02)),
+        152: ((X, 0.2, Z + 0.12), (X, -6, Z + 0.02), 24, (0, 0)),
+        180: ((X - 1.5, -2.6, Z + 0.45), (X, -10, Z), 33, (-0.17, 0.055)),
     }
 else:
     SHOTS = {
-        0: ((-4.2, -12.5, 1.7), (0, 0, 3.3), 30, (0, -0.13)),
-        28: ((-9.5, -14.5, 3.6), (0, 0.4, 3.3), 30, (0, -0.13)),
-        60: ((-24, -17, 12.5), (0, 0.4, 2.2), 31, (0, -0.12)),
-        92: ((-8.5, 7.6, 6.8), (X, 2.4, Z), 27, (0, -0.1)),
-        120: ((X - 2.1, 6.2, Z + 1.1), (X + 0.1, 0.4, Z), 25, (0, -0.1)),
-        136: ((X - 0.16, 2.9, Z + 0.34), (X, -2, Z + 0.04), 22, (0, -0.03)),
-        150: ((X - 0.02, 0.1, Z + 0.3), (X, -6, Z + 0.05), 22, (0, 0)),
-        180: ((X - 0.1, -2.6, Z + 0.1), (X, -10, Z), 34, (0, -0.15)),
+        0: ((-6.2, -17.5, 1.3), (0.1, 0, 3.4), 30, (0, -0.13)),
+        28: ((-11, -17, 3.0), (0, 0.4, 3.3), 30, (0, -0.13)),
+        60: ((-13.5, -27.5, 14), (0.3, 0, 2.4), 24, (0, -0.14)),
+        92: ((-14, 0.5, 6.6), (X, 2.2, Z), 26, (0, -0.12)),
+        120: ((-8.4, 5.0, Z + 1.5), (X, 1.9, Z), 24, (0, -0.12)),
+        138: ((X - 0.5, 4.3, Z + 0.5), (X, -2, Z + 0.04), 22, (0, -0.03)),
+        152: ((X, 0.2, Z + 0.12), (X, -6, Z + 0.02), 21, (0, -0.03)),
+        180: ((X - 0.9, -1.0, Z + 0.35), (X, -10, Z), 20.5, (0, -0.13)),
     }
 
 
@@ -387,9 +466,18 @@ def set_frame(frame):
 
     # The PC and the phone turn to the camera as it goes by, and back to the
     # line while nobody looks.
-    pc.rotation_euler.z = -0.62 * (1 - smooth(66, 96, frame))
-    phone.rotation_euler.z = -0.78 + (math.pi + 0.78) * smooth(72, 112, frame)
-    sweep.location.x = -9 + 15 * smooth(0, 60, frame)
+    pc.rotation_euler.z = -0.72 * (1 - smooth(66, 92, frame)) - 0.42 * smooth(80, 104, frame)
+    phone.rotation_euler.z = -0.95 + (math.pi + 0.95) * smooth(72, 112, frame)
+    # First there's the relay alone. The PC comes up out of the floor with its
+    # screen lighting, and the phone from the side.
+    up = smooth(6, 40, frame)
+    pc.location.y = PC_AT.y + 5 * (1 - up)
+    pc.location.z = PC_AT.z - 9 * (1 - up)
+    phone.location.x = LINE_X + 10 * (1 - smooth(22, 56, frame))
+    for material, strength, wakes in ((desktop, 1.6, 12), (handheld, 1.5, 34)):
+        lit = next(node for node in material.node_tree.nodes if node.type == "EMISSION")
+        lit.inputs["Strength"].default_value = strength * smooth(wakes, wakes + 12, frame)
+    sweep.location.x = -10 + 18 * smooth(0, 56, frame)
     sweep.rotation_euler = (Vector((0, 0, 3.4)) - sweep.location).to_track_quat("-Z", "Y").to_euler()
     place_packets(frame)
 
