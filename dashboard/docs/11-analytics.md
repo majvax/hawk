@@ -4,6 +4,30 @@ A machine's **Analytics** and **Processes** tabs show its health: what
 it's busy with, how full it is, and what's running. They work without
 watching the screen.
 
+## All your machines at once
+
+**Overview**, the first page, shows every machine together:
+
+![The overview: totals, a lane of charts for each machine, and their disks](images/overview.png)
+
+- **Totals** of the machines online now: average CPU and which is busiest,
+  memory, storage and which disk is fullest, and network traffic.
+- **A lane for each machine**, with CPU, memory and network on the same
+  stretch of time, from the last five minutes to ninety days. Point at any
+  chart, or use the arrow keys, and every lane shows its numbers at that
+  moment. All the network charts have one scale, so a busy machine looks
+  busy. A gap is a time the machine was off.
+- **Every disk**, the fullest first.
+
+On a phone each machine's charts are under its name.
+
+The numbers come from each machine while the page is open, end to end
+encrypted as in its **Analytics** tab: the relay passes them on and can't
+read them. This starts no screen capture, and doesn't count as watching the
+machine. A machine shared with you shows its numbers if its owner allowed
+analytics, and its owner sees in the activity log that you looked. It needs
+a relay as new as the dashboard; the machines need no update.
+
 ## What's measured
 
 | | |
@@ -48,7 +72,7 @@ hundred points; ranges longer than the machine keeps
 times the machine was off.
 
 Above the charts, **sparklines** show each number over the last few
-minutes, CPU and memory again in the machine list. Your browser keeps
+minutes. Your browser keeps
 them, for the machines you've watched since the page opened; hovering or a
 screen reader gives the current, lowest and highest values.
 

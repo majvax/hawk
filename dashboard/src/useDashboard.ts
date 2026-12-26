@@ -260,6 +260,8 @@ export interface Dashboard {
   // with the range it shows, and null once it's gone.
   fleet: FleetState;
   watchFleet: (range: MetricsRange | null) => void;
+  // Whether the relay can pass them on for more than the machine in use.
+  fleetAble: boolean;
   // Owned machines whose enrollment this browser checked: "mismatch" means
   // the key the machine answered with isn't bound to the code made here.
   enrollmentChecks: Record<string, EnrollmentCheck>;
@@ -592,6 +594,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   // Every machine's numbers, a few times a second at most: many machines
   // each say something every second.
   const [fleetState, setFleetState] = useState<FleetState>({});
+  const [fleetAble, setFleetAble] = useState(true);
   const latestFleetRef = useRef<FleetState>({});
   const fleetTimerRef = useRef<number | null>(null);
   const fleet = useRef<Fleet | null>(null);
@@ -1064,6 +1067,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
       switch (payload.type) {
         case "snapshot": {
           fleet.current?.connected(payload.numbers === true);
+          setFleetAble(payload.numbers === true);
           setMachines(sortByName(payload.machines));
           // Fresh socket: resume the view that was open, if it's still ours.
           if (viewing === null) break;
@@ -1793,6 +1797,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
     sparks,
     fleet: wholeFleet,
     watchFleet,
+    fleetAble,
     enrollmentChecks,
     elevated,
     elevate,
