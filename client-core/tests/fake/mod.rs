@@ -135,7 +135,7 @@ impl FakeMachine {
         let id = join["viewer"].as_u64().unwrap();
         self.say(json!({
             "type": "viewer_accept", "viewer": id, "statement": answer.statement, "signature": answer.signature,
-            "wrapped_key": to_base64(&wrapped), "clipboard": "sync", "files": true,
+            "wrapped_key": to_base64(&wrapped), "clipboard": "sync", "files": true, "analytics": true,
         }))
         .await;
         Viewer { id, keys }
@@ -177,9 +177,32 @@ impl Viewer {
     /// is its own.
     #[allow(dead_code)] // Only by the pretend PC.
     pub fn seal_file(&self, counter: u64, op: u8, header: &Value, data: &[u8]) -> String {
+        self.seal_message(3, counter, b"hawk-file-v1", op, header, data)
+    }
+
+    /// The same of the metrics channel (machine/service/metrics.hpp).
+    #[allow(dead_code)] // Only by the pretend PC.
+    pub fn seal_metrics(&self, counter: u64, op: u8, header: &Value, data: &[u8]) -> String {
+        self.seal_message(5, counter, b"hawk-metrics-v1", op, header, data)
+    }
+
+    /// The whole config, in the header.
+    #[allow(dead_code)] // Only by the pretend PC.
+    pub fn seal_config(&self, counter: u64, config: &Value) -> String {
+        self.seal_message(7, counter, b"hawk-config-v1", 1, config, &[])
+    }
+
+    /// `counter` is the clipboard's.
+    #[allow(dead_code)] // Only by the pretend PC.
+    pub fn seal_process_ended(&self, counter: u64, ended: bool, about: &Value) -> String {
+        let plain = [&[if ended { 1 } else { 2 }], about.to_string().as_bytes()].concat();
+        self.seal(2, counter, &plain, b"hawk-end-process-v1")
+    }
+
+    fn seal_message(&self, key: usize, counter: u64, kind: &[u8], op: u8, header: &Value, data: &[u8]) -> String {
         let header = header.to_string();
         let length = u16::try_from(header.len()).unwrap().to_be_bytes();
-        self.seal(3, counter, &[&[op], length.as_slice(), header.as_bytes(), data].concat(), b"hawk-file-v1")
+        self.seal(key, counter, &[&[op], length.as_slice(), header.as_bytes(), data].concat(), kind)
     }
 
     fn seal(&self, key: usize, counter: u64, plain: &[u8], kind: &[u8]) -> String {

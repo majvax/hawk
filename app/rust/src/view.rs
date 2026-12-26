@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 use hawk_client::api::Compatibility;
 use hawk_client::client::{Client as Connection, News};
 use hawk_client::crypto::to_base64;
-use hawk_client::protocol::{self, ClipboardAccess, Command};
+use hawk_client::protocol::{self, ClipboardAccess, Command, Role};
 use hawk_client::session::{Reply, Request, SessionError};
-use hawk_client::view::{Update, View};
+use hawk_client::view::{ProcessEnded, Update, View};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::Receiver;
 use tokio::time::MissedTickBehavior;
@@ -98,6 +98,9 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
             can_press_sas: machine.role.can_control() && machine.sas,
             version: machine.version.clone(),
             has_metrics: machine.has_metrics(),
+            can_see_metrics: machine.has_metrics() && (machine.role == Role::Owner || machine.analytics),
+            can_see_config: machine.role.can_control() && machine.has_config(),
+            can_end_processes: machine.role != Role::View && machine.end_process,
             public_key: machine.public_key.clone(),
             verified: machine.endorsement.is_some(),
             key_storage: machine.key_storage.clone(),
@@ -201,10 +204,20 @@ fn on_news(news: News, screen: &Mutex<Screen>, start_files: impl FnOnce() -> Fil
                 can_control: role.can_control(),
                 can_shell: role.can_open_shells() && answer.shell,
                 clipboard: answer.clipboard != ClipboardAccess::Off,
+                metrics: answer.analytics,
             })
         }
         News::View(Update::Message(Reply::Shell, message)) => {
             Some(AppEvent::Shell { op: message.op, header: message.header.to_string(), data: message.data })
+        }
+        News::View(Update::Message(Reply::Metrics, message)) => {
+            let data = if message.data.is_empty() { message.header.to_string() } else { String::from_utf8(message.data).ok()? };
+            Some(AppEvent::Metrics { op: message.op, data })
+        }
+        News::View(Update::Message(Reply::Config, message)) => Some(AppEvent::Config { config: message.header.to_string() }),
+        News::View(Update::ProcessEnded(answer)) => {
+            let ProcessEnded { ended, pid, name, error, .. } = answer;
+            Some(AppEvent::ProcessEnded { pid: pid.into(), name, failure: (!ended).then_some(error) })
         }
         News::View(Update::Clipboard { text, pushed }) => Some(AppEvent::Clipboard { text, pushed }),
         News::View(Update::Quality { preset, bitrate, fps }) => Some(AppEvent::Quality { preset, bitrate, fps }),

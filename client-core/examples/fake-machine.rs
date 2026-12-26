@@ -265,6 +265,120 @@ fn quality(preset: &str) -> Value {
     json!({ "type": "quality", "preset": preset, "bitrate": 8_000_000, "fps": FPS })
 }
 
+/// How a PC is doing, made up: machine/service/metrics.hpp has the real one.
+struct Health {
+    processes: Vec<(u64, &'static str, &'static str, f64, u64)>,
+    history_days: Value,
+}
+
+impl Health {
+    const GB: f64 = 1_073_741_824.0;
+
+    fn new() -> Self {
+        let processes = vec![
+            (4, "System", "SYSTEM", 0.4, 9),
+            (1200, "editor.exe", "you", 2.1, 412),
+            (1312, "browser.exe", "you", 7.8, 1630),
+            (1408, "player.exe", "you", 3.2, 268),
+            (2044, "svchost.exe", "SYSTEM", 0.6, 74),
+        ];
+        Self { processes, history_days: json!(90) }
+    }
+
+    fn now() -> i64 {
+        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        i64::try_from(time.as_secs()).unwrap_or_default()
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn load(at: i64) -> f64 {
+        let at = (at % 100_000) as f64;
+        31.0 + 12.0 * (at / 37.0).sin() + 7.0 * (at / 5.0).sin()
+    }
+
+    fn sample(&self) -> Value {
+        let (now, gb) = (Self::now(), Self::GB);
+        let load = Self::load(now);
+        let cores: Vec<_> = (0..8).map(|core| Self::load(now + core * 31)).collect();
+        json!({
+            "t": now * 1000, "cpu": load, "cores": cores, "mem_total": 32.0 * gb, "mem_used": (11.0 + load / 20.0) * gb,
+            "commit_used": 18.0 * gb, "commit_limit": 40.0 * gb, "net_rx": load * 40e3, "net_tx": load * 9e3,
+            "gpus": [{ "name": "Pretend GPU", "util": load / 2.0, "dedicated_used": 3.0 * gb, "dedicated_total": 12.0 * gb,
+                       "shared_used": 0, "temp": 48.0 + load / 5.0 }],
+            "adapters": [{ "name": "Ethernet", "rx": 0, "tx": 0 }], "disk_read": load * 12e4, "disk_write": load * 7e4,
+            "volumes": [{ "name": "C:", "label": "System", "total": 512.0 * gb, "free": 60.0 * gb }],
+            "uptime": 273_840, "processes": self.processes.len(),
+        })
+    }
+
+    fn answer(&self, op: u8, header: &Value) -> Vec<(u8, Value)> {
+        match op {
+            1 => {
+                let info = json!({
+                    "hostname": "FAKE-PC", "os": "Windows 11 Pro", "memory": 32.0 * Self::GB, "gpus": [], "history_days": 90,
+                    "cpu": { "name": "Pretend CPU", "cores": 4, "threads": 8 }, "ranges": ["5m", "1h", "24h", "7d", "30d", "90d"],
+                });
+                vec![(17, info), (18, self.sample())]
+            }
+            3 => {
+                let range = header["range"].as_str().unwrap_or_default();
+                let step = match range {
+                    "5m" => 1,
+                    "1h" => 10,
+                    "24h" => 240,
+                    "7d" => 1800,
+                    "30d" => 7200,
+                    _ => 21600,
+                };
+                let now = Self::now();
+                let times: Vec<i64> = (0..360).rev().map(|point| now - point * step).collect();
+                let of = |by: f64| times.iter().map(|at| Self::load(at / step) * by).collect::<Vec<_>>();
+                let memory: Vec<_> = times.iter().map(|at| (11.0 + Self::load(at / step) / 20.0) * Self::GB).collect();
+                vec![(19, json!({
+                    "range": range, "step": step, "t": times, "cpu": of(1.0), "mem": memory, "gpu": of(0.5),
+                    "vram": of(1e8), "rx": of(40e3), "tx": of(9e3), "read": of(12e4), "write": of(7e4),
+                }))]
+            }
+            4 => {
+                let list: Vec<_> = self.processes.iter().map(|(pid, name, user, cpu, megabytes)| json!({
+                    "pid": pid, "parent": 0, "name": name, "user": user, "cpu": cpu, "memory": megabytes << 20,
+                    "private_bytes": 0, "threads": 12, "handles": 0, "session": 1, "started": 1000 + pid,
+                })).collect();
+                vec![(20, json!({ "t": Self::now(), "processes": list }))]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Ends one, unless it's Windows itself.
+    fn end(&mut self, target: &Value) -> (bool, Value) {
+        let found = self.processes.iter().position(|process| target["pid"] == process.0 && target["started"] == 1000 + process.0);
+        let mut about = json!({ "pid": target["pid"], "started": target["started"], "name": "", "error": "" });
+        let Some(found) = found else {
+            about["error"] = json!("it's not running any more");
+            return (false, about);
+        };
+        about["name"] = json!(self.processes[found].1);
+        if self.processes[found].0 == 4 {
+            about["error"] = json!("Windows can't run without it");
+            return (false, about);
+        }
+        self.processes.remove(found);
+        (true, about)
+    }
+
+    fn config(&self, saved: bool) -> Value {
+        json!({ "version": format!("v{}", self.history_days), "writable": true, "saved": saved, "error": "", "settings": [
+            { "key": "clipboard.mode", "type": "choice", "description": "Whether viewers share its clipboard.",
+              "choices": ["off", "pull", "sync"], "apply": "live", "locked": false, "value": "sync", "default": "pull" },
+            { "key": "metrics.history_days", "type": "integer", "description": "How long it keeps its history.",
+              "min": 1, "max": 365, "unit": "days", "apply": "restart", "locked": false, "value": self.history_days, "default": 90 },
+            { "key": "shell.enabled", "type": "boolean", "description": "Whether it opens shells.",
+              "apply": "live", "locked": true, "value": false, "default": false },
+        ] })
+    }
+}
+
 async fn play(
     machine: &mut FakeMachine,
     pictures: &[(bool, Vec<u8>)],
@@ -280,6 +394,10 @@ async fn play(
     let start = clock.tick().await;
     let mut capturing = false;
     let mut display = "DISPLAY1".to_owned();
+    let (mut health, mut health_answers) = (Health::new(), 0);
+    // Who gets a sample each second.
+    let mut following = HashSet::<u64>::new();
+    let mut second = tokio::time::interval(Duration::from_secs(1));
     let (mut clipboard, mut answers) = (b"copied on the pretend PC".to_vec(), 0);
     let mut next = (0..pictures.len()).cycle();
     let mut next_sound = sound.iter().cycle();
@@ -293,6 +411,13 @@ async fn play(
             now = beat.tick(), if capturing && !sound.is_empty() => {
                 let timestamp = i64::try_from((now - start).as_micros()).unwrap_or_default();
                 machine.send_sound(timestamp, next_sound.next().map_or(&[], Vec::as_slice)).await;
+            }
+            _ = second.tick(), if !following.is_empty() => {
+                for viewer in viewers.values().filter(|viewer| following.contains(&viewer.id)) {
+                    health_answers += 1;
+                    let sealed = viewer.seal_metrics(health_answers, 18, &json!({}), health.sample().to_string().as_bytes());
+                    machine.say(json!({ "type": "metrics", "viewer": viewer.id, "sealed": sealed })).await;
+                }
             }
             message = machine.next() => {
                 let Some(message) = message else { return };
@@ -315,6 +440,7 @@ async fn play(
                     "viewer_left" => {
                         println!("viewer {viewer} left");
                         viewers.remove(&viewer);
+                        following.remove(&viewer);
                     }
                     "input" => {
                         if let Some(viewer) = viewers.get(&viewer) {
@@ -343,6 +469,44 @@ async fn play(
                             let sealed = viewer.seal_file(file_answers, op, &header, &data);
                             machine.say(json!({ "type": "file", "viewer": viewer.id, "sealed": sealed })).await;
                         }
+                    }
+                    "metrics" => {
+                        let Some(viewer) = viewers.get(&viewer) else { continue };
+                        let Some(asked) = Message::parse(&viewer.open(&message, b"hawk-metrics-v1")) else { continue };
+                        match asked.op {
+                            1 => println!("health followed: {}", following.insert(viewer.id)),
+                            2 => println!("health left: {}", following.remove(&viewer.id)),
+                            _ => {}
+                        }
+                        for (op, answer) in health.answer(asked.op, &asked.header) {
+                            health_answers += 1;
+                            let sealed = viewer.seal_metrics(health_answers, op, &json!({}), answer.to_string().as_bytes());
+                            machine.say(json!({ "type": "metrics", "viewer": viewer.id, "sealed": sealed })).await;
+                        }
+                    }
+                    kind @ ("config_get" | "config_set") => {
+                        let Some(viewer) = viewers.get(&viewer) else { continue };
+                        let set = kind == "config_set";
+                        if set {
+                            let change: Value =
+                                serde_json::from_slice(&viewer.open(&message, b"hawk-config-set-v1")).unwrap_or_default();
+                            println!("config {change}");
+                            if let Some(days) = change["changes"].get("metrics.history_days") {
+                                health.history_days = days.clone();
+                            }
+                        }
+                        health_answers += 1;
+                        let sealed = viewer.seal_config(health_answers, &health.config(set));
+                        machine.say(json!({ "type": "config", "viewer": viewer.id, "sealed": sealed })).await;
+                    }
+                    "end_process" => {
+                        let Some(viewer) = viewers.get(&viewer) else { continue };
+                        let target = serde_json::from_slice(&viewer.open(&message, b"hawk-end-process-v1")).unwrap_or_default();
+                        let (ended, about) = health.end(&target);
+                        println!("end {about}");
+                        answers += 1;
+                        let sealed = viewer.seal_process_ended(answers, ended, &about);
+                        machine.say(json!({ "type": "end_process", "viewer": viewer.id, "sealed": sealed })).await;
                     }
                     "display" => {
                         let Some(viewer) = viewers.get(&viewer) else { continue };

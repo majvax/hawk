@@ -28,7 +28,14 @@ abstract class Client implements RustOpaqueInterface {
     String? body,
   });
 
+  /// Asks how the machine is doing. Answered with [`AppEvent::Metrics`].
+  void askMetrics({required int op, String? range});
+
   void cancelTransfer({required String id});
+
+  /// Changes it: JSON with the `version` it was made against and the
+  /// `changes`. Answered the same.
+  void changeConfig({required String change});
 
   /// `pin` is the relay's key, for one with a self-signed certificate.
   static Client create({required String relay, String? pin}) =>
@@ -43,6 +50,10 @@ abstract class Client implements RustOpaqueInterface {
     required PlatformInt64 size,
     required LocalFile to,
   });
+
+  /// `started` tells it from another that got its number since. Answered
+  /// with [`AppEvent::ProcessEnded`].
+  void endProcess({required PlatformInt64 pid, required PlatformInt64 started});
 
   Future<void> enterCode({required String code});
 
@@ -96,6 +107,9 @@ abstract class Client implements RustOpaqueInterface {
 
   /// Answered with [`AppEvent::Clipboard`].
   void readClipboard();
+
+  /// Answered with [`AppEvent::Config`].
+  void readConfig();
 
   /// The relay's address, always written the same.
   String relay();
@@ -187,11 +201,13 @@ sealed class AppEvent with _$AppEvent {
   /// The machine let us in. `can_shell` is off too if its config says so.
   /// So is `files`. `clipboard` is whether its clipboard is shared with us
   /// at all.
+  /// `metrics` is whether we may read how it's doing.
   const factory AppEvent.watching({
     required bool canControl,
     required bool canShell,
     required bool clipboard,
     required bool files,
+    required bool metrics,
   }) = AppEvent_Watching;
 
   /// Whether input gets through; if not, ask for a code and step up.
@@ -218,6 +234,21 @@ sealed class AppEvent with _$AppEvent {
 
   /// Ctrl+Alt+Del was pressed, or why not.
   const factory AppEvent.sas({String? failure}) = AppEvent_Sas;
+
+  /// How the machine is doing, as JSON, by the ops of
+  /// machine/service/metrics.hpp.
+  const factory AppEvent.metrics({required int op, required String data}) =
+      AppEvent_Metrics;
+
+  /// Its config, as JSON: asked for, or as it is after a change.
+  const factory AppEvent.config({required String config}) = AppEvent_Config;
+
+  /// Whether [`Client::end_process`] did, and if not why.
+  const factory AppEvent.processEnded({
+    required PlatformInt64 pid,
+    required String name,
+    String? failure,
+  }) = AppEvent_ProcessEnded;
   const factory AppEvent.stats({required Stats stats}) = AppEvent_Stats;
 
   /// From the machine's shells: an op, a JSON header and bytes, as in
@@ -358,6 +389,11 @@ class Machine {
   /// Whether its health can be shared.
   final bool hasMetrics;
 
+  /// Whether this account may read it, or the config, or end processes.
+  final bool canSeeMetrics;
+  final bool canSeeConfig;
+  final bool canEndProcesses;
+
   /// Base64: what [`Client::sign_machine`] vouches for.
   final String? publicKey;
 
@@ -398,6 +434,9 @@ class Machine {
     required this.canPressSas,
     this.version,
     required this.hasMetrics,
+    required this.canSeeMetrics,
+    required this.canSeeConfig,
+    required this.canEndProcesses,
     this.publicKey,
     required this.verified,
     this.keyStorage,
@@ -426,6 +465,9 @@ class Machine {
       canPressSas.hashCode ^
       version.hashCode ^
       hasMetrics.hashCode ^
+      canSeeMetrics.hashCode ^
+      canSeeConfig.hashCode ^
+      canEndProcesses.hashCode ^
       publicKey.hashCode ^
       verified.hashCode ^
       keyStorage.hashCode ^
@@ -456,6 +498,9 @@ class Machine {
           canPressSas == other.canPressSas &&
           version == other.version &&
           hasMetrics == other.hasMetrics &&
+          canSeeMetrics == other.canSeeMetrics &&
+          canSeeConfig == other.canSeeConfig &&
+          canEndProcesses == other.canEndProcesses &&
           publicKey == other.publicKey &&
           verified == other.verified &&
           keyStorage == other.keyStorage &&

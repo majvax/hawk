@@ -18,6 +18,7 @@ files.
 | `lib/shells.dart` | The terminal's shells, as in `dashboard/src/shell/`: change them together |
 | `lib/files_pane.dart`, `lib/local_files.dart` | The drop folder and its transfers, as in `dashboard/src/pages/FilesPanel.tsx`; the system's file dialogs |
 | `lib/activity.dart`, `lib/sharing.dart`, `lib/machine_settings.dart` | A machine's tabs, as in `dashboard/src/activity.ts` and `dashboard/src/pages/MachineAccess.tsx`: change them together |
+| `lib/live_tabs.dart`, `lib/metrics.dart`, `lib/machine_config.dart` | Those that need a connection, as in `dashboard/src/analytics/` and `dashboard/src/machineConfig.ts`: change them together |
 | `lib/kept.dart` | What's kept between runs |
 | `test/` | Every screen, against a pretend relay |
 | `lib/src/rust/`, `rust/src/frb_generated.rs` | Made by flutter_rust_bridge from `rust/src/api.rs` |
@@ -36,9 +37,24 @@ Flutter copies the pixels. Without FFmpeg, the app says to install it.
 
 | Tab | What it's for |
 | --- | --- |
+| Analytics | Its processor, memory, graphics card, network, disks and temperatures, live or up to 90 days back |
+| Processes | What runs on it, and ending one of them |
+| Config | Its settings. The owner changes them |
 | Activity | What happened on it: views, shells, files, power, shares. Pick what kind and how far back |
 | Sharing | Who else gets in, for how long, and to do what. For its owner |
 | Machine | Its name, its key's fingerprint, and removing it. For its owner |
+
+![A PC's analytics: charts of its processor and memory, and small ones of everything else](analytics.png)
+
+The first three come from the PC itself, over a connection to it like the screen's, so whoever else has access sees
+you watching. With a share for one viewing, the app asks before it uses that up. Touch a chart, or point at it, to read
+what was then.
+
+<img src="processes.png" width="300" alt="The processes of a PC on a phone, with what each uses and a way to end it">
+
+![A PC's config: each setting with what it does, one of them changed and not saved yet](config.png)
+
+### Sharing
 
 ![Sharing a PC: two people with what each may do, and the form to add someone](sharing.png)
 
@@ -237,5 +253,5 @@ the last line there. That's still to measure.
 
 ## Not there yet
 
-No pictures on the clipboard. Adding a PC, its config, analytics and processes, and your account's settings are still in
-the web dashboard.
+No pictures on the clipboard. Adding a PC, warnings about its health, and your account's settings are still in the web
+dashboard.

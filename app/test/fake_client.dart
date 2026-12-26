@@ -190,6 +190,18 @@ class FakeClient implements Client {
   String fingerprint({required String key}) => 'F00D BEEF of $key';
 
   @override
+  void askMetrics({required int op, String? range}) => calls.add('metrics $op${range == null ? '' : ' $range'}');
+
+  @override
+  void readConfig() => calls.add('config');
+
+  @override
+  void changeConfig({required String change}) => calls.add('config $change');
+
+  @override
+  void endProcess({required int pid, required int started}) => calls.add('end $pid $started');
+
+  @override
   void trust({required String email, required String key}) => calls.add('trust $email $key');
 
   @override
@@ -215,6 +227,7 @@ Machine machine(
   bool hasScreen = true,
   List<String>? watching = const [],
   bool verified = true,
+  bool singleView = false,
 }) => Machine(
   id: name,
   name: name,
@@ -233,10 +246,13 @@ Machine machine(
   canPressSas: hasScreen && (role == 'owner' || role == 'control'),
   version: '1.0.0',
   hasMetrics: hasScreen,
+  canSeeMetrics: hasScreen,
+  canSeeConfig: hasScreen,
+  canEndProcesses: hasScreen,
   publicKey: 'key of $name',
   verified: verified,
   keyStorage: 'tpm',
   lastSeen: online ? null : 1766600000,
-  singleView: false,
+  singleView: singleView,
   watching: role == 'owner' ? watching : null,
 );
