@@ -1979,6 +1979,58 @@ void main() {
     expect(find.text('Signed out elsewhere.'), findsOneWidget);
   });
 
+  testWidgets('a warning as the system\'s notification', (tester) async {
+    const channel = MethodChannel('hawk/notifications');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final shown = <Object?>[];
+    var allowed = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'allow') return allowed;
+      shown.add(call.arguments);
+      return null;
+    });
+    kept.setAlerts('Old laptop', const Rules({AlertKind.offline: (on: true, limit: 30, seconds: 60)}));
+    kept.setAlerts('Studio', const Rules({AlertKind.offline: (on: true, limit: 60, seconds: 60)}));
+    final client = await open(tester, desktop, few);
+    await press(tester, 'Studio');
+    await press(tester, 'ALERTS');
+    const box = 'Also as this device\'s notifications';
+    await press(tester, box);
+    expect(find.textContaining('blocked for Hawk'), findsOneWidget);
+    expect(kept.notifies, isFalse);
+    allowed = true;
+    await press(tester, box);
+    expect(find.textContaining('blocked for Hawk'), findsNothing);
+    expect(kept.notifies, isTrue);
+    await press(tester, 'CANCEL');
+    await tester.pump(const Duration(seconds: 32));
+    await tester.pump();
+    expect(shown, [
+      {'tag': 'Old laptop offline', 'title': 'Old laptop: Offline', 'body': 'Offline for 30 s', 'open': 'Old laptop'},
+    ]);
+
+    Future<void> pressed() async {
+      final call = channel.codec.encodeMethodCall(const MethodCall('pressed', 'Old laptop'));
+      await messenger.handlePlatformMessage(channel.name, call, null);
+      await tester.pumpAndSettle();
+    }
+
+    await pressed();
+    expect(find.text('LAST SEEN'), findsOneWidget);
+    // Back online isn't worth one.
+    client.show([machine('Old laptop'), ...few.take(3)]);
+    await tester.pump(const Duration(seconds: 12));
+    expect(find.text('Back online'), findsOneWidget);
+    expect(shown, hasLength(1));
+    // Nor is a view left for it.
+    await press(tester, 'Studio');
+    await press(tester, 'CONNECT');
+    await pressed();
+    expect(client.calls, isNot(contains('stop')));
+    kept.signedOut(byThem: true).ignore();
+    expect(kept.notifies, isFalse);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('an update waits for its owner', (tester) async {
     final client = await open(tester, phone, [machine('Living room PC', update: '1.1.0'), machine('linux-box')]);
     await press(tester, 'Living room PC');

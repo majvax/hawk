@@ -7,6 +7,7 @@ import 'alerts.dart';
 import 'controls.dart';
 import 'kept.dart';
 import 'metrics.dart';
+import 'notifications.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -109,6 +110,10 @@ class AlertWatch extends ChangeNotifier {
         late final AlertToast toast;
         toast = AlertToast._(machine, change, Timer(_shownFor, () => dismiss(toast)));
         toasts.add(toast);
+        if (change.fired && kept.notifies) {
+          final about = (title: '${machine.name}: ${change.kind.label}', tag: '${machine.id} ${change.kind.name}');
+          unawaited(notify(tag: about.tag, title: about.title, body: change.message, open: machine.id));
+        }
       }
       changed |= changes.isNotEmpty || state.active.length != before;
     }
@@ -254,6 +259,8 @@ class _AlertsDialogState extends State<AlertsDialog> {
   late final _limits = {
     for (final kind in AlertKind.values) kind: TextEditingController(text: '${widget.rules[kind].limit}'),
   };
+  bool _notifies = kept.notifies;
+  bool _forbidden = false;
   late final _seconds = TextEditingController(text: '${widget.rules[AlertKind.cpu].seconds}');
 
   @override
@@ -264,6 +271,17 @@ class _AlertsDialogState extends State<AlertsDialog> {
   }
 
   static void _dispose(TextEditingController controller) => controller.dispose();
+
+  /// For every machine, and at once: the system may ask first.
+  Future<void> _setNotifies(bool on) async {
+    final allowed = on && await allowNotifications();
+    kept.notifies = allowed;
+    if (!mounted) return;
+    setState(() {
+      _notifies = allowed;
+      _forbidden = on && !allowed;
+    });
+  }
 
   /// What isn't a number is as it was; [Rules.parse] keeps it in range.
   void _save() => Navigator.pop(
@@ -294,6 +312,16 @@ class _AlertsDialogState extends State<AlertsDialog> {
             'Offline is checked for every machine.',
           ),
           for (final kind in AlertKind.values) _rule(kind, enabled: samples || !kind.needsSamples),
+          Check('Also as this device\'s notifications', value: _notifies, onChanged: _setNotifies),
+          Text(
+            _forbidden
+                ? 'They\'re blocked for Hawk in this device\'s settings.'
+                : Hawk.isTouch(context)
+                ? 'For every machine, while the app is open. Android cuts it off a few seconds after you leave it, so '
+                      'the rest comes when you\'re back.'
+                : 'For every machine, while the app is open, also behind other windows.',
+            style: TextStyle(fontSize: 12, color: _forbidden ? Hawk.warn : Hawk.fg2),
+          ),
           HawkButton(
             'Turn all off',
             look: Look.ghost,

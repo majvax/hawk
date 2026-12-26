@@ -21,6 +21,7 @@ files.
 | `lib/live_tabs.dart`, `lib/metrics.dart`, `lib/machine_config.dart` | Those that need a connection, as in `dashboard/src/analytics/` and `dashboard/src/machineConfig.ts`: change them together |
 | `lib/picture_clipboard.dart`, `linux/runner/clipboard_channel.cc`, `windows/runner/picture_clipboard.cpp`, `Pictures.kt`, `rust/src/pictures.rs` | Pictures on the clipboard |
 | `lib/full_screen.dart`, `linux/runner/window_channel.cc`, `windows/runner/flutter_window.cpp` | Filling the screen |
+| `lib/notifications.dart`, `linux/runner/notification_channel.cc`, `windows/runner/notifications.cpp`, `Notifications.kt` | The system's notifications |
 | `lib/alerts.dart`, `lib/alert_watch.dart` | What's worth a warning, as in `dashboard/src/analytics/alerts.ts` and `useAlerts.ts`: change them together |
 | `lib/add_machine.dart`, `lib/enrollment.dart` | Adding a PC, as in `dashboard/src/pages/Machines.tsx` and `dashboard/src/setupFile.ts`: change them together |
 | `lib/admin_page.dart` | The relay's accounts, for its admin, as in `dashboard/src/pages/Admin.tsx`: change them together |
@@ -99,7 +100,11 @@ The relay asks for a fresh two-factor code before it changes any of this, if you
 *Alerts* on a machine's page sets what's worth a warning: a busy processor, memory or a disk nearly full, too hot, or
 offline. They're checked while the app is open. Offline is checked for every machine; the rest only for the one you're
 connected to, or whose Analytics, Processes or Config you have open, since only you can read its numbers. The rules are
-this device's own, and logging out forgets them. They don't show as the system's notifications yet.
+this device's own, and logging out forgets them.
+
+*Also as this device's notifications* shows them outside the app too, for every machine; pressing one opens the
+machine's page. Android asks if Hawk may. It also cuts the app off a few seconds after you leave it: what happens then is
+told when you're back.
 
 When one of your PCs has an update ready, its page has *Update to* and the version. The PC checks the release's
 signature, installs it and restarts its service.
@@ -333,5 +338,5 @@ the last line there. That's still to measure.
 
 ## Not there yet
 
-Still only in the web dashboard: alerts as notifications, and passkeys. In full screen, the system's own shortcuts,
+Still only in the web dashboard: passkeys. In full screen, the system's own shortcuts,
 such as Alt+Tab, stay with this computer.

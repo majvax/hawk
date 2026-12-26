@@ -101,7 +101,7 @@ class Kept {
       ..._all,
       'session': null,
       if (byThem) 'email': null,
-      if (byThem) ...{'shells': null, 'alerts': null},
+      if (byThem) ...{'shells': null, 'alerts': null, 'notify': null},
     };
     return _store();
   }
@@ -192,6 +192,14 @@ class Kept {
 
   void setAlerts(String machine, Rules rules) {
     _all['alerts'] = {..._map(_all, 'alerts'), machine: rules.toJson()};
+    // It's only a convenience.
+    _store().ignore();
+  }
+
+  /// Whether what fires is also told as the system's notification.
+  bool get notifies => _all['notify'] == true;
+  set notifies(bool notifies) {
+    _all['notify'] = notifies;
     // It's only a convenience.
     _store().ignore();
   }

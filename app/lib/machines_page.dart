@@ -16,6 +16,7 @@ import 'live_tabs.dart';
 import 'kept.dart';
 import 'machine_settings.dart';
 import 'machine_table.dart';
+import 'notifications.dart';
 import 'main.dart';
 import 'metrics.dart';
 import 'relay.dart';
@@ -98,6 +99,7 @@ class _MachinesPageState extends State<MachinesPage> {
     _connect();
     unawaited(_meet());
     _alerts.addListener(_onAlerts);
+    onNotificationPressed(_openPressed);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) Overlay.of(context).insert(_toasts);
     });
@@ -112,6 +114,7 @@ class _MachinesPageState extends State<MachinesPage> {
     _connected.dispose();
     if (_toasts.mounted) _toasts.remove();
     _toasts.dispose();
+    onNotificationPressed(null);
     _alerts.dispose();
     super.dispose();
   }
@@ -122,6 +125,11 @@ class _MachinesPageState extends State<MachinesPage> {
     _page = _Page.machines;
     _selected = machine.id;
   });
+
+  /// Not out of a view of another one: its own toast is there too.
+  void _openPressed(String id) {
+    if (_machine(id) case final machine? when !_viewing) _open(machine);
+  }
 
   Future<void> _setAlerts(Machine machine) async {
     final dialog = AlertsDialog(machine: machine, rules: _alerts.rules(machine.id));

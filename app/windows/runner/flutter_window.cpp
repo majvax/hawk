@@ -3,6 +3,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include <optional>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -74,6 +75,33 @@ bool FlutterWindow::OnCreate() {
       result->Error("clipboard", "Windows didn't take it");
     }
   });
+  notifications_ = std::make_unique<Notifications>(GetHandle());
+  notifier_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "hawk/notifications",
+      &flutter::StandardMethodCodec::GetInstance());
+  notifier_->SetMethodCallHandler([this](const auto& call, auto result) {
+    if (call.method_name() == "allow") {
+      result->Success(flutter::EncodableValue(true));
+      return;
+    }
+    const auto* about = std::get_if<flutter::EncodableMap>(call.arguments());
+    if (call.method_name() != "show" || !about) {
+      result->NotImplemented();
+      return;
+    }
+    const auto text = [about](const char* key) {
+      const auto found = about->find(flutter::EncodableValue(key));
+      const auto* value = found == about->end()
+                              ? nullptr
+                              : std::get_if<std::string>(&found->second);
+      return value ? *value : std::string();
+    };
+    if (notifications_->Show(text("title"), text("body"), text("open"))) {
+      result->Success();
+    } else {
+      result->Error("notifications", "Windows didn't take it");
+    }
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -93,6 +121,8 @@ void FlutterWindow::OnDestroy() {
   video_texture_ = nullptr;
   channel_ = nullptr;
   clipboard_ = nullptr;
+  notifier_ = nullptr;
+  notifications_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -144,6 +174,18 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case Notifications::kMessage:
+      if (const auto open = notifications_
+                                ? notifications_->OnMessage(lparam)
+                                : std::nullopt) {
+        if (::IsIconic(hwnd)) {
+          ::ShowWindow(hwnd, SW_RESTORE);
+        }
+        ::SetForegroundWindow(hwnd);
+        notifier_->InvokeMethod(
+            "pressed", std::make_unique<flutter::EncodableValue>(*open));
+      }
+      return 0;
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;

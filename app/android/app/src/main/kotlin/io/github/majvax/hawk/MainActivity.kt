@@ -8,11 +8,12 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 
-/** Gives the decoder in Rust a Surface to draw on, and Flutter its texture, a [Vault], [Documents] and [Pictures]. */
+/** Gives the decoder in Rust a Surface to draw on, and Flutter its texture, a [Vault], [Documents], [Pictures] and [Notifications]. */
 class MainActivity : FlutterActivity() {
     private var producer: TextureRegistry.SurfaceProducer? = null
     private val documents = Documents(this)
     private var pictures: Pictures? = null
+    private var notifications: Notifications? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -31,6 +32,8 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/documents").setMethodCallHandler(documents)
         pictures = Pictures(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/clipboard").setMethodCallHandler(pictures)
+        val notifier = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/notifications")
+        notifications = Notifications(this, notifier).also(notifier::setMethodCallHandler)
         val vault = Vault(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/vault").setMethodCallHandler { call, result ->
             try {
@@ -53,12 +56,22 @@ class MainActivity : FlutterActivity() {
         if (!documents.onResult(requestCode, resultCode, data)) super.onActivityResult(requestCode, resultCode, data)
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        if (notifications?.onAnswer(requestCode) != true) super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        notifications?.onIntent(intent)
+    }
+
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         setSurface(null)
         producer?.release()
         producer = null
         pictures?.close()
         pictures = null
+        notifications = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
