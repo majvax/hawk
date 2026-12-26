@@ -5,11 +5,11 @@
 import { describe, expect, test } from "bun:test";
 
 import vectors from "../../../client-core/tests/vectors.json";
-import { fingerprint, fromBase64, statement, utf8, verify } from "./crypto.js";
+import { fingerprint, fromBase64, statement, toBase64, utf8, verify } from "./crypto.js";
 import type { InputEvent } from "../protocol.js";
 
 (globalThis as { window?: unknown }).window ??= globalThis;
-const { ViewSession, signGrant, signRevocation } = await import("./e2e.js");
+const { ViewSession, binding, codeHash, signGrant, signRevocation } = await import("./e2e.js");
 const { authKeyFor } = await import("./keys.js");
 type ViewSession = (typeof ViewSession)["prototype"];
 
@@ -93,6 +93,15 @@ describe("formats shared with the native client", () => {
       session.sealClipboardImagePut(put!.op, put!.header, utf8(put!.text)),
     ];
     expect(await Promise.all(messages)).toEqual(view.messages.map(({ sealed }) => sealed));
+  });
+
+  test("a code binds the same keys", async () => {
+    const { code, hash, ownerBinding, machineBinding } = vectors.enrollment;
+    expect(await codeHash(code.toLowerCase())).toBe(hash);
+    const bound = async (context: string, key: string): Promise<string> =>
+      toBase64(await binding(code, context, fromBase64(key)));
+    expect(await bound("hawk-enroll-owner-v1", machine.ownerPublicKey)).toBe(ownerBinding);
+    expect(await bound("hawk-enroll-machine-v1", machine.publicKey)).toBe(machineBinding);
   });
 
   test("sharing signs the same", async () => {

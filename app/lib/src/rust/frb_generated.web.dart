@@ -85,6 +85,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Stats dco_decode_box_autoadd_stats(dynamic raw);
 
   @protected
+  Enrollment dco_decode_enrollment(dynamic raw);
+
+  @protected
   double dco_decode_f_64(dynamic raw);
 
   @protected
@@ -249,6 +252,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Stats sse_decode_box_autoadd_stats(SseDeserializer deserializer);
+
+  @protected
+  Enrollment sse_decode_enrollment(SseDeserializer deserializer);
 
   @protected
   double sse_decode_f_64(SseDeserializer deserializer);
@@ -439,6 +445,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_stats(Stats self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_enrollment(Enrollment self, SseSerializer serializer);
 
   @protected
   void sse_encode_f_64(double self, SseSerializer serializer);

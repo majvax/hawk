@@ -34,7 +34,8 @@ class SystemVault implements Vault {
 }
 
 /// The session, so that nobody signs in each time; what to fill in when they
-/// do; the keys of other people's PCs; the last shell picked on each; whether
+/// do; the keys of other people's PCs; the codes made to add one's own; the
+/// last shell picked on each; whether
 /// their sound is on; and how fingers drive them.
 ///
 /// Changes show at once, and are stored after. The futures say how that went.
@@ -59,7 +60,8 @@ class Kept {
       // The key from before is the one to go by.
       owners[relay] = {...?owners[relay], ..._map(_map(before, 'owners'), relay)};
     }
-    _all = {...before, ..._all, 'owners': owners};
+    final codes = {..._map(before, 'codes'), ..._map(_all, 'codes')};
+    _all = {...before, ..._all, 'owners': owners, 'codes': codes};
     _loaded = true;
   }
 
@@ -122,6 +124,33 @@ class Kept {
       relay: {..._map(verified, relay), email: key},
     };
     return ownerSeen(relay, email, key);
+  }
+
+  /// Longer than an enrollment code lives, so a slow install still gets checked.
+  static const _codesFor = Duration(days: 7);
+
+  /// The enrollment codes made here, by what the relay knows them by, until the
+  /// machine that used one is verified.
+  Map<String, Object?> get _codes => {
+    for (final MapEntry(key: hash, :value) in _map(_all, 'codes').entries)
+      if (value case {'made': final int made} when _now - made < _codesFor.inMilliseconds) hash: value,
+  };
+
+  int get _now => DateTime.now().millisecondsSinceEpoch;
+
+  Future<void> codeMade(String hash, String code) {
+    _all['codes'] = {
+      ..._codes,
+      hash: {'code': code, 'made': _now},
+    };
+    return _store();
+  }
+
+  String? code(String hash) => _map(_codes, hash)['code'] as String?;
+
+  Future<void> codeDone(String hash) {
+    _all['codes'] = _codes..remove(hash);
+    return _store();
   }
 
   /// Whether the PCs' sound is off here.

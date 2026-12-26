@@ -18,6 +18,7 @@ pub mod account;
 pub mod api;
 pub mod client;
 pub mod crypto;
+pub mod enrollment;
 pub mod protocol;
 pub mod session;
 pub mod socket;

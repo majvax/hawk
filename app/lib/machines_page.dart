@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'activity.dart';
+import 'add_machine.dart';
 import 'controls.dart';
+import 'enrollment.dart';
 import 'format.dart';
 import 'live_tabs.dart';
 import 'kept.dart';
 import 'machine_settings.dart';
 import 'main.dart';
+import 'relay.dart';
 import 'sharing.dart';
 import 'sign_in_page.dart';
 import 'src/rust/api.dart';
@@ -53,6 +56,13 @@ class _MachinesPageState extends State<MachinesPage> {
   _Tab _tab = _Tab.activity;
   bool _viewing = false;
 
+  /// The code on show, and the machine that used it.
+  NewCode? _code;
+  String? _added;
+  String? _addError;
+  bool _adding = false;
+  final _checks = <String, KeyCheck>{};
+
   @override
   void initState() {
     super.initState();
@@ -78,6 +88,7 @@ class _MachinesPageState extends State<MachinesPage> {
           _connected.value = false;
         case AppEvent_Machines(:final machines):
           setState(() => _machines = machines);
+          machines.forEach(_checkKey);
         case AppEvent_OwnerSeen(:final email, :final key):
           tryKeeping(kept.ownerSeen(widget.client.relay(), email, key));
         case AppEvent_SignedOut(:final reason, :final over):
@@ -111,6 +122,67 @@ class _MachinesPageState extends State<MachinesPage> {
     _leave(null);
   }
 
+  Future<void> _add() async {
+    setState(() {
+      _adding = true;
+      _addError = null;
+    });
+    final client = widget.client;
+    try {
+      final made = client.newEnrollment();
+      // First: a machine that uses it is checked against it, whenever that is.
+      tryKeeping(kept.codeMade(made.hash, made.code));
+      final body = {'codeHash': made.hash, 'ownerBinding': made.ownerBinding};
+      final answer = await confirmed(context, client, () => client.send('POST', '/api/machines/enroll', body));
+      if (answer case {'expiresAt': final int expiresAt, 'relayPin': final String? pin} when mounted) {
+        setState(() {
+          _code = (code: made.code, hash: made.hash, expiresAt: expiresAt, pin: pin);
+          _added = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _addError = describe(error));
+    } finally {
+      if (mounted) setState(() => _adding = false);
+    }
+  }
+
+  /// A new machine that used a code made here proves its key with it. Then the
+  /// key gets this account's word, so that it can be watched.
+  void _checkKey(Machine machine) {
+    if (machine.role != 'owner' || machine.verified || _checks.containsKey(machine.id)) return;
+    final (hash, key, proof) = (machine.enrollCode, machine.publicKey, machine.enrollProof);
+    if (hash == null || key == null || proof == null) return;
+    final code = kept.code(hash);
+    if (code == null) return;
+    final matches = widget.client.enrolledWith(code: code, key: key, proof: proof);
+    setState(() {
+      _checks[machine.id] = matches ? KeyCheck.matches : KeyCheck.mismatch;
+      if (hash == _code?.hash) _added = machine.id;
+    });
+    if (matches) unawaited(_vouch(machine, key, hash));
+  }
+
+  Future<void> _vouch(Machine machine, String key, String hash) async {
+    final path = '/api/machines/${Uri.encodeComponent(machine.id)}/endorsement';
+    try {
+      final signed = widget.client.signMachine(machine: machine.id, key: key);
+      final done = await confirmed(
+        context,
+        widget.client,
+        () async {
+          await widget.client.send('POST', path, {'signature': signed.signature});
+          return true;
+        },
+        why: '${machine.name} connected with your code, and its key matches. Vouch for it, so that it can be watched.',
+      );
+      if (done == true) tryKeeping(kept.codeDone(hash));
+    } catch (error) {
+      // Its Machine tab has a button to try again.
+      debugPrint('Not verified: ${describe(error)}');
+    }
+  }
+
   /// There's one view at a time: a tab lets go of its own first, and takes it
   /// again once the page is gone.
   Future<void> _watch(Machine machine, {Pane pane = Pane.screen}) async {
@@ -140,7 +212,7 @@ class _MachinesPageState extends State<MachinesPage> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= Hawk.wide;
-    final selected = _machines.where((machine) => machine.id == _selected).firstOrNull;
+    final selected = _machine(_selected);
     // On a phone the machine takes the list's place, and Back brings it back.
     final Widget body = switch (selected) {
       _ when wide => Row(
@@ -151,13 +223,15 @@ class _MachinesPageState extends State<MachinesPage> {
           Expanded(child: FocusTraversalGroup(child: selected == null ? _overview() : _pane(selected, wide: true))),
         ],
       ),
+      null when _code != null => ListView(padding: EdgeInsets.zero, children: [_addMachine()]),
       null => _rail(wide: false),
       _ => _pane(selected, wide: false),
     };
     return PopScope(
-      canPop: wide || selected == null,
+      canPop: wide || (selected == null && _code == null),
       onPopInvokedWithResult: (popped, _) {
-        if (!popped) setState(() => _selected = null);
+        if (popped) return;
+        setState(() => selected == null ? _code = null : _selected = null);
       },
       child: Scaffold(
         backgroundColor: Hawk.rail,
@@ -178,6 +252,25 @@ class _MachinesPageState extends State<MachinesPage> {
       ),
     );
   }
+
+  Machine? _machine(String? id) => _machines.where((machine) => machine.id == id).firstOrNull;
+
+  Widget _addMachine() => AddMachine(
+    // Each code's own.
+    key: ValueKey(_code!.hash),
+    client: widget.client,
+    code: _code!,
+    added: _machine(_added),
+    check: _checks[_added],
+    onOpen: () => setState(() {
+      _code = null;
+      _selected = _added;
+    }),
+    onDone: () => setState(() => _code = null),
+  );
+
+  Widget _addButton({Look look = Look.plain, bool small = false}) =>
+      HawkButton('Add machine', look: look, small: small, onPressed: _adding ? null : _add);
 
   Widget _topBar({required bool wide}) => Bar(
     height: Hawk.isTouch(context) ? 52 : 40,
@@ -250,6 +343,7 @@ class _MachinesPageState extends State<MachinesPage> {
           child: ListView(
             padding: EdgeInsets.zero,
             children: [
+              if (!wide) ?_addFailure(),
               if (wide)
                 _RailItem(
                   name: 'Overview',
@@ -269,7 +363,12 @@ class _MachinesPageState extends State<MachinesPage> {
                   onTap: () => setState(() => _selected = machine.id),
                 ),
               if (!wide && _machines.isEmpty && _connected.value)
-                const Padding(padding: EdgeInsets.all(16), child: _NoMachines()),
+                Padding(padding: const EdgeInsets.all(16), child: _noMachines())
+              else if (!wide)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Align(alignment: Alignment.centerLeft, child: _addButton()),
+                ),
             ],
           ),
         ),
@@ -292,22 +391,47 @@ class _MachinesPageState extends State<MachinesPage> {
     return ListView(
       padding: EdgeInsets.zero,
       children: [
+        if (_code != null) _addMachine(),
         Container(
           height: 52,
           padding: const EdgeInsets.symmetric(horizontal: 14),
-          alignment: Alignment.centerLeft,
-          child: Text('Overview', style: Theme.of(context).textTheme.titleLarge),
+          child: Row(
+            children: [
+              Expanded(child: Text('Overview', style: Theme.of(context).textTheme.titleLarge)),
+              _addButton(),
+            ],
+          ),
         ),
+        ?_addFailure(),
         MetricStrip([
           (label: 'Online', value: '$_online', dot: _online > 0 ? Hawk.ok : Hawk.idle),
           (label: 'Offline', value: '${_machines.length - _online}', dot: null),
           (label: 'Yours', value: '$mine', dot: null),
           (label: 'Shared with you', value: '${_machines.length - mine}', dot: null),
         ]),
-        if (_machines.isEmpty && _connected.value) const Padding(padding: EdgeInsets.all(14), child: _NoMachines()),
+        if (_machines.isEmpty && _connected.value) Padding(padding: const EdgeInsets.all(14), child: _noMachines()),
       ],
     );
   }
+
+  Widget? _addFailure() => switch (_addError) {
+    final error? => Padding(padding: const EdgeInsets.all(14), child: ErrorNote(error)),
+    null => null,
+  };
+
+  Widget _noMachines() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: 12,
+    children: [
+      Text('No machines yet', style: Theme.of(context).textTheme.titleMedium),
+      const Text(
+        'Add a PC by enrolling it with a one-time code, or ask someone on this server to share one of theirs with '
+        'your account.',
+        style: TextStyle(color: Hawk.fg2, height: 1.5),
+      ),
+      _addButton(look: Look.primary),
+    ],
+  );
 
   Widget _pane(Machine machine, {required bool wide}) {
     final watching = machine.watching;
@@ -317,6 +441,7 @@ class _MachinesPageState extends State<MachinesPage> {
     return ListView(
       padding: EdgeInsets.zero,
       children: [
+        if (wide && _code != null) _addMachine(),
         Padding(
           padding: EdgeInsets.fromLTRB(wide ? 14 : 4, 8, 14, 8),
           child: Row(
@@ -393,7 +518,7 @@ class _MachinesPageState extends State<MachinesPage> {
             ),
             _Tab.activity => ActivityList(client: widget.client, machine: machine.id),
             _Tab.sharing => SharingPanel(client: widget.client, machine: machine),
-            _Tab.machine => MachineSettings(client: widget.client, machine: machine),
+            _Tab.machine => MachineSettings(client: widget.client, machine: machine, check: _checks[machine.id]),
             _ => const SizedBox(),
           },
         ),
@@ -420,9 +545,11 @@ class _MachinesPageState extends State<MachinesPage> {
     _ => 'Offline',
   };
 
-  Tag? _tag(Machine machine) => switch (machine.watching?.length ?? 0) {
-    0 => null,
-    final watching => Tag('$watching watching'),
+  Tag? _tag(Machine machine) => switch (machine) {
+    Machine(role: 'owner', keyStorage: null) => const Tag('Re-enroll', tone: Hawk.err),
+    Machine(publicKey: _?, verified: false) => const Tag('Unverified', tone: Hawk.warn),
+    Machine(watching: [_, ...] && final watching) => Tag('${watching.length} watching'),
+    _ => null,
   };
 }
 
@@ -433,23 +560,6 @@ String roleName(String role) => switch (role) {
   'dev' => 'Shell only',
   _ => role,
 };
-
-class _NoMachines extends StatelessWidget {
-  const _NoMachines();
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    spacing: 6,
-    children: [
-      Text('No machines yet', style: Theme.of(context).textTheme.titleMedium),
-      const Text(
-        'Add a PC from the web dashboard, or ask someone on this server to share one of theirs with your account.',
-        style: TextStyle(color: Hawk.fg2, height: 1.5),
-      ),
-    ],
-  );
-}
 
 class _RailItem extends StatelessWidget {
   const _RailItem({

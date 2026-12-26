@@ -75,7 +75,8 @@ export async function codeHash(code: string): Promise<string> {
   return toBase64(await sha256(utf8(canonicalCode(code))));
 }
 
-async function binding(code: string, context: string, publicKey: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+// What proves to whoever has the code that a key is theirs.
+export async function binding(code: string, context: string, publicKey: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
   return hmac(await enrollmentKey(code), concat(utf8(`${context}\0`), publicKey));
 }
 

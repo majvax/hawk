@@ -7,11 +7,11 @@ it says is taken on trust. Formats are in `relay/src/e2e.rs`,
 - **Identity keys:** every account has an ECDSA P-256 key. Its private half
   is stored on the relay encrypted under the password-derived wrapping key,
   and kept in each signed-in browser as a non-extractable WebCrypto key.
-- **Enrollment:** the machine and the owner's browser each MAC their own
+- **Enrollment:** the machine and the owner's browser or app each MAC their own
   public key with the enrollment code, which the relay never sees. The
-  machine pins the owner's key only if its MAC checks out; the browser that
-  made the code checks the machine's MAC, then signs the machine's key (an
-  endorsement). From another browser, the owner can compare the machine's
+  machine pins the owner's key only if its MAC checks out; the browser
+  or app that made the code checks the machine's MAC, then signs the machine's key (an
+  endorsement). From another one, the owner can compare the machine's
   fingerprint (logged by the service as `machine key fingerprint`) instead.
 - **Trust:** viewers trust the machine's key through the owner's
   endorsement. The owner trusts their own key; everyone else pins the

@@ -11,13 +11,14 @@ use hawk_client::account::Identity;
 use hawk_client::api::{Api, ApiError, LogIn, Method, PendingLogIn, RelayAddress};
 use hawk_client::client::{Client as Connection, Settings};
 use hawk_client::crypto::{fingerprint, from_base64, to_base64};
+use hawk_client::enrollment::Code;
 use hawk_client::protocol::{self, Command, InputEvent};
 use hawk_client::session::Request;
 use hawk_client::statement;
 use hawk_client::tls::Pin;
 use serde_json::json;
 
-use crate::files::Files;
+use crate::files::{self, Files};
 use crate::frb_generated::StreamSink;
 use crate::vault;
 use crate::view::{self, Screen};
@@ -59,6 +60,10 @@ pub struct Machine {
     /// Where it keeps the key: `tpm` or `software`. None if it must be enrolled
     /// again.
     pub key_storage: Option<String>,
+    /// For [`Client::enrolled_with`], from when it's added until it's verified:
+    /// what its one-time code is known by, and its proof that it had it.
+    pub enroll_code: Option<String>,
+    pub enroll_proof: Option<String>,
     /// Unix seconds.
     pub last_seen: Option<i64>,
     /// Unix seconds, when a temporary share ends.
@@ -219,6 +224,16 @@ pub enum LocalFile {
     Path(String),
     /// Android's: open, and no longer the caller's to close.
     Descriptor(i32),
+}
+
+/// What a new machine is added with.
+#[derive(Clone)]
+pub struct Enrollment {
+    /// Never for the relay.
+    pub code: String,
+    /// What the relay knows it by.
+    pub hash: String,
+    pub owner_binding: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -401,6 +416,27 @@ impl Client {
             step_up: matches!(error, ApiError::Refused { step_up: true, .. }),
             message: error.to_string(),
         })
+    }
+
+    /// A new one-time code, for the relay to be told of. Only its hash and the
+    /// binding go there.
+    #[frb(sync)]
+    pub fn new_enrollment(&self) -> Result<Enrollment> {
+        let identity = lock(&self.identity).clone().ok_or_else(|| anyhow!("sign in first"))?;
+        let code = Code::generate();
+        let owner_binding = code.owner_binding(identity.public_key());
+        Ok(Enrollment { code: code.to_string(), hash: code.hash(), owner_binding })
+    }
+
+    /// Whether the machine with this key had that code, going by its proof.
+    #[frb(sync)]
+    pub fn enrolled_with(&self, code: String, key: String, proof: String) -> bool {
+        Code::parse(&code).was_used_by(&key, &proof)
+    }
+
+    /// Writes a whole file, over one that's there.
+    pub async fn write_file(&self, to: LocalFile, text: String) -> Result<()> {
+        files::write_whole(to, text.as_bytes())
     }
 
     /// The owner's word that `recipient` (a key, base64) may use that machine

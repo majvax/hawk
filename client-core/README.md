@@ -51,6 +51,9 @@ ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=60 -t 8 -c:v libx264 -profile:v 
 HAWK_EMAIL=… HAWK_PASSWORD=… cargo run -p hawk-client --example fake-machine -- relay.example.com test.h264
 ```
 
+`--code CODE` joins with a code from *Add machine* instead, as a real PC does. It
+then needs no account, and stays in the list when it's stopped.
+
 `--sound FILE` plays sound too (the file's format is in the example), and
 `--files FOLDER` lets files be sent to that folder and fetched from it.
 

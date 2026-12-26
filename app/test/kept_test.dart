@@ -69,6 +69,48 @@ void main() {
     });
   });
 
+  test('a code stays until its machine is verified, or for a week', () async {
+    final vault = FakeVault();
+    final kept = Kept(vault)..load();
+    await kept.codeMade('one', 'CODE1');
+    await kept.codeMade('two', 'CODE2');
+    final later = Kept(vault);
+    await later.load();
+    expect((later.code('one'), later.code('two'), later.code('three')), ('CODE1', 'CODE2', null));
+    await later.codeDone('one');
+    expect((later.code('one'), later.code('two')), (null, 'CODE2'));
+
+    final day = const Duration(days: 1).inMilliseconds;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final codes = {
+      'recent': {'code': 'RECENT', 'made': now - 6 * day},
+      'old': {'code': 'OLD', 'made': now - 8 * day},
+      'odd': 5,
+    };
+    final old = Kept(vault..text = jsonEncode({'codes': codes}));
+    await old.load();
+    expect((old.code('recent'), old.code('old'), old.code('odd')), ('RECENT', null, null));
+    await old.codeMade('new', 'NEW');
+    expect((vault.all['codes']! as Map).keys, ['recent', 'new']);
+  });
+
+  test('a code made while the keyring was locked isn\'t lost', () async {
+    final vault = FakeVault(
+      jsonEncode({
+        'codes': {
+          'before': {'code': 'BEFORE', 'made': DateTime.now().millisecondsSinceEpoch},
+        },
+      }),
+    );
+    vault.locked = true;
+    final kept = Kept(vault);
+    await expectLater(kept.codeMade('now', 'NOW'), throwsA(anything));
+    expect(kept.code('now'), 'NOW');
+    vault.locked = false;
+    await kept.codeMade('next', 'NEXT');
+    expect((vault.all['codes']! as Map).keys, ['before', 'now', 'next']);
+  });
+
   test('a store with something else in it is as good as empty', () async {
     for (final text in ['', 'nonsense', '[]', '{"owners": 3, "shells": {"m1": 1}, "email": 5}']) {
       final kept = Kept(FakeVault(text));

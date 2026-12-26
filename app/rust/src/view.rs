@@ -104,6 +104,8 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
             public_key: machine.public_key.clone(),
             verified: machine.endorsement.is_some(),
             key_storage: machine.key_storage.clone(),
+            enroll_code: machine.enroll_code_hash.clone(),
+            enroll_proof: machine.enroll_binding.clone(),
             last_seen: machine.last_seen_at,
             access_ends: machine.access_expires_at,
             single_view: machine.single_view,

@@ -183,6 +183,23 @@ class FakeClient implements Client {
       Signed(statement: 'revoke $machine from $recipient after $before', signature: 'signed');
 
   @override
+  Enrollment newEnrollment() =>
+      const Enrollment(code: '01234-56789-ABCDE-FGHJK-MNPQR', hash: 'the hash', ownerBinding: 'the binding');
+
+  /// Whether machines have the codes they say they used.
+  bool honest = true;
+
+  @override
+  bool enrolledWith({required String code, required String key, required String proof}) =>
+      honest && code == newEnrollment().code && proof == 'proof of the hash';
+
+  /// What was written, by where.
+  final written = <LocalFile, String>{};
+
+  @override
+  Future<void> writeFile({required LocalFile to, required String text}) async => written[to] = text;
+
+  @override
   Signed signMachine({required String machine, required String key}) =>
       Signed(statement: '$machine has $key', signature: 'signed $key');
 
@@ -227,6 +244,7 @@ Machine machine(
   bool hasScreen = true,
   List<String>? watching = const [],
   bool verified = true,
+  String? enrollCode,
   bool singleView = false,
 }) => Machine(
   id: name,
@@ -252,6 +270,8 @@ Machine machine(
   publicKey: 'key of $name',
   verified: verified,
   keyStorage: 'tpm',
+  enrollCode: enrollCode,
+  enrollProof: enrollCode == null ? null : 'proof of $enrollCode',
   lastSeen: online ? null : 1766600000,
   singleView: singleView,
   watching: role == 'owner' ? watching : null,

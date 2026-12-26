@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 
 import 'src/rust/api.dart';
+import 'theme.dart';
 import 'widgets.dart';
 
 typedef Json = Map<String, Object?>;
@@ -17,14 +18,18 @@ extension Relay on Client {
   }
 }
 
-/// Does what may need a fresh code first. Null when it's not given.
-Future<T?> confirmed<T>(BuildContext context, Client client, Future<T> Function() act) async {
+/// Does what may need a fresh code first. Null when it's not given. [why] is
+/// for what nobody just asked for.
+Future<T?> confirmed<T>(BuildContext context, Client client, Future<T> Function() act, {String? why}) async {
   try {
     return await act();
   } on RelayError catch (error) {
     if (!error.stepUp || !context.mounted) rethrow;
   }
-  final code = await showDialog<String>(context: context, builder: (_) => const CodeDialog());
+  final code = await showDialog<String>(
+    context: context,
+    builder: (_) => CodeDialog(why: why),
+  );
   if (code == null) return null;
   await client.stepUp(code: code);
   return act();
@@ -32,7 +37,9 @@ Future<T?> confirmed<T>(BuildContext context, Client client, Future<T> Function(
 
 /// Gives back a code from the authenticator.
 class CodeDialog extends StatefulWidget {
-  const CodeDialog({super.key});
+  const CodeDialog({super.key, this.why});
+
+  final String? why;
 
   @override
   State<CodeDialog> createState() => _CodeDialogState();
@@ -52,14 +59,22 @@ class _CodeDialogState extends State<CodeDialog> {
   @override
   Widget build(BuildContext context) => HawkDialog(
     title: 'Confirm it\'s you',
-    body: Field(
-      label: 'Code from your authenticator app',
-      controller: _code,
-      keyboard: TextInputType.number,
-      autofill: AutofillHints.oneTimeCode,
-      autofocus: true,
-      last: true,
-      onSubmitted: _submit,
+    body: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        if (widget.why case final why?) Text(why, style: const TextStyle(color: Hawk.fg2, height: 1.5)),
+        Field(
+          label: 'Code from your authenticator app',
+          controller: _code,
+          keyboard: TextInputType.number,
+          autofill: AutofillHints.oneTimeCode,
+          autofocus: true,
+          last: true,
+          onSubmitted: _submit,
+        ),
+      ],
     ),
     actions: [
       HawkButton('Cancel', look: Look.ghost, onPressed: () => Navigator.pop(context)),

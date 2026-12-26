@@ -168,6 +168,12 @@ fn from_descriptor(_descriptor: i32) -> Result<File> {
     anyhow::bail!("this system has no file descriptors")
 }
 
+pub fn write_whole(to: LocalFile, data: &[u8]) -> Result<()> {
+    let mut place = Place::create(&new_id(), to)?;
+    place.file.write_all(data)?;
+    Ok(place.finish()?)
+}
+
 /// Where a download is written.
 struct Place {
     file: File,
@@ -1079,6 +1085,17 @@ mod tests {
         machine.files.list();
         machine.until(|now| now.remote.is_empty() && failed(now));
         assert!(machine.folder.is_empty());
+    }
+
+    #[test]
+    fn a_text_takes_the_place_of_the_one_there() {
+        let folder = Folder::new();
+        for text in ["the first, longer", "the second"] {
+            write_whole(folder.path("setup.json"), text.as_bytes()).unwrap();
+            assert_eq!(std::fs::read_to_string(folder.0.join("setup.json")).unwrap(), text);
+        }
+        assert_eq!(folder.names(), ["setup.json"]);
+        assert!(write_whole(folder.path("missing/setup.json"), b"").is_err());
     }
 
     #[cfg(unix)]
