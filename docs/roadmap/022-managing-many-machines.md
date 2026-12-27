@@ -27,10 +27,9 @@ power over every PC, which makes them the best thing to break into. Here:
 - Numbers, inventories and script output stay sealed for the people who may
   see them. A machine keeps its own history, and a viewer's app puts the
   machines together.
-- A script is signed by the person who sends it. The machine checks that
-  signature and what they're allowed, as it does for a session, and keeps a
-  record of its own. The relay only holds the sealed job until the machine
-  is back online.
+- A script goes to a machine over its sender's own session, or signed by them
+  if it's off. The machine checks who they are and what they're allowed, and
+  keeps a record of its own. The relay only ever holds it sealed.
 - On a managed relay (#27) the admin's key is one more key the machine accepts
   when it's enrolled, and whoever installs it is told.
 
@@ -54,8 +53,8 @@ notifications can do better, and carry a sealed one.
 3. *(built)* **Alerts decided on the machine**, that reach a phone or a mailbox.
 4. *(built)* **Inventory:** hardware, system, installed programs, of one machine at a
    time. Looking for a program on all of them is still to do.
-5. **Signed jobs:** a script on one machine, a group, or a schedule.
+5. **[Scripts](023-scripts-on-many-machines.md)** on one machine, a group, or a schedule.
 6. **Managed relays** (#27): the admin's key at enrolment, and teams.
-7. **Settings for a group**, Windows updates, installing software: signed jobs
+7. **Settings for a group**, Windows updates, installing software: scripts
    with a page of their own.
 8. **Reports.**
