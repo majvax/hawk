@@ -378,6 +378,14 @@ async fn a_phone_hears_alerts_with_the_app_closed() {
     api.submit(Method::DELETE, &format!("/api/alert-ways/{id}"), &json!({})).await.unwrap();
     assert_eq!(soon(listening.next()).await, Heard::Connected(false));
     assert_eq!(soon(listening.next()).await, Heard::Removed);
+
+    // One whose user signs out removes itself.
+    let added: Value = api.post("/api/alert-ways", &json!({ "kind": "app", "name": "Phone" })).await.unwrap();
+    let mut leaving = Alerts::new(address, Some(relay.pin), added["token"].as_str().unwrap().to_owned());
+    soon(leaving.leave()).await;
+    let left: Value = api.get("/api/alert-ways").await.unwrap();
+    assert_eq!(left["ways"], json!([]));
+    assert_eq!(soon(leaving.next()).await, Heard::Removed);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -18,6 +18,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tracing::{debug, error, warn};
 
 use crate::AppState;
+use crate::audit::{Details, Event, Kind};
 use crate::auth;
 use crate::error::ApiError;
 
@@ -155,10 +156,30 @@ pub async fn socket(ws: WebSocketUpgrade, State(state): State<AppState>, headers
     }
 }
 
-/// The phone has shown this one.
 #[derive(Deserialize)]
-struct Got {
-    got: i64,
+#[serde(rename_all = "lowercase")]
+enum Answer {
+    /// It has shown this one.
+    Got(i64),
+    /// Its user signed out: it isn't to be told any more.
+    Leave(bool),
+}
+
+async fn remove(state: &AppState, way: &str) -> Result<(), ApiError> {
+    let id = way.to_owned();
+    let removed = state
+        .db
+        .call(move |conn| {
+            conn.query_row("DELETE FROM alert_ways WHERE id = ?1 RETURNING user_id, name", [id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
+            .optional()
+        })
+        .await?;
+    if let Some((user_id, name)) = removed {
+        state.audit.record(Event::new(Kind::AlertWayRemoved).by(user_id).details(Details::name(name)));
+    }
+    Ok(())
 }
 
 async fn serve(state: &AppState, mut socket: WebSocket, way: &str, bell: &Arc<Notify>) -> &'static str {
@@ -204,7 +225,16 @@ async fn serve(state: &AppState, mut socket: WebSocket, way: &str, bell: &Arc<No
                 let Some(Ok(message)) = message else { return "it left" };
                 heard = Instant::now();
                 let Message::Text(text) = message else { continue };
-                let Ok(Got { got }) = serde_json::from_str(&text) else { return "it made no sense" };
+                let got = match serde_json::from_str(&text) {
+                    Ok(Answer::Got(got)) => got,
+                    Ok(Answer::Leave(true)) => {
+                        if let Err(error) = remove(state, way).await {
+                            error!(?error, "a phone that left couldn't be removed");
+                        }
+                        return "its user signed out";
+                    }
+                    _ => return "it made no sense",
+                };
                 let id = way.to_owned();
                 let done = state.db.call(move |conn| {
                     conn.execute("DELETE FROM alert_inbox WHERE way_id = ?1 AND id = ?2", params![id, got])

@@ -13,15 +13,15 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Keeps one text between runs (lib/kept.dart), encrypted with a key that
- * can't be taken out of the phone's Keystore.
+ * Keeps a text between runs (lib/kept.dart, and what [PhoneAlerts] needs),
+ * encrypted with a key that can't be taken out of the phone's Keystore.
  */
-class Vault(context: Context) {
+class Vault(context: Context, private val entry: String = "app") {
     private val file = context.getSharedPreferences("vault", Context.MODE_PRIVATE)
     private val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     fun load(): String? {
-        val sealed = Base64.decode(file.getString(ENTRY, null) ?: return null, Base64.NO_WRAP)
+        val sealed = Base64.decode(file.getString(entry, null) ?: return null, Base64.NO_WRAP)
         return try {
             val cipher = Cipher.getInstance(CIPHER)
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, sealed, 0, IV_SIZE))
@@ -42,9 +42,13 @@ class Vault(context: Context) {
                 keys.deleteEntry(KEY)
                 seal(text)
             }
-        check(file.edit().putString(ENTRY, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()) {
+        check(file.edit().putString(entry, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()) {
             "the phone's storage is full"
         }
+    }
+
+    fun clear() {
+        file.edit().remove(entry).commit()
     }
 
     private fun seal(text: String): ByteArray {
@@ -69,7 +73,6 @@ class Vault(context: Context) {
     }
 
     private companion object {
-        const val ENTRY = "app"
         const val KEY = "vault"
         const val CIPHER = "AES/GCM/NoPadding"
         const val IV_SIZE = 12

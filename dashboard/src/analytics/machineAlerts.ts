@@ -38,7 +38,7 @@ export interface OfflineRule {
   over: boolean;
 }
 
-export type WayKind = "email" | "webhook" | "discord" | "slack" | "ntfy" | "sms";
+export type WayKind = "email" | "webhook" | "discord" | "slack" | "ntfy" | "sms" | "app";
 
 export interface AlertWay {
   id: string;
@@ -114,7 +114,8 @@ export const usableWays = (ways: AlertWay[]): AlertWay[] => ways.filter((way) =>
 export const offered = (kind: WayKind, view: AlertWays | null): boolean =>
   kind === "email" ? view?.email === true : kind === "sms" ? view?.sms === true : true;
 
-export const wayLabel = (kind: WayKind): string => WAY_KINDS.find((way) => way.kind === kind)?.label ?? kind;
+// A phone adds itself, so it isn't one to choose.
+export const wayLabel = (kind: WayKind): string => kind === "app" ? "Phone app" : WAY_KINDS.find((way) => way.kind === kind)?.label ?? kind;
 
 export const toggled = (list: readonly string[], id: string, on: boolean): string[] =>
   on ? [...list.filter((other) => other !== id), id] : list.filter((other) => other !== id);

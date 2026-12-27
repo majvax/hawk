@@ -2312,6 +2312,71 @@ void main() {
     expect(find.text('Signed out elsewhere.'), findsOneWidget);
   });
 
+  testWidgets('a phone told with the app closed', (tester) async {
+    sized(tester, phone);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final asked = <(String, Object?)>[];
+    String? way;
+    var allowed = false;
+    messenger.setMockMethodCallHandler(const MethodChannel('hawk/notifications'), (_) async => allowed);
+    messenger.setMockMethodCallHandler(const MethodChannel('hawk/phone-alerts'), (call) async {
+      if (call.method == 'state') return {'phone': 'Google Pixel 9', 'way': way, 'unlimited': false};
+      asked.add((call.method, call.arguments));
+      return null;
+    });
+    final client = FakeClient();
+    client.answers['GET /api/alert-ways'] = {'ways': <Object>[], 'email': false, 'app': true};
+    client.answers['POST /api/alert-ways'] = {'id': 'p', 'confirmed': true, 'token': 'secret'};
+    await tester.pumpWidget(
+      HawkApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: AlertWaysSection(client: client)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await press(tester, 'TELL THIS PHONE');
+    expect(find.textContaining('blocked for Hawk'), findsOneWidget);
+    expect(client.sent, isEmpty);
+    allowed = true;
+    way = 'p';
+    client.answers['GET /api/alert-ways'] = {
+      'ways': [
+        {'id': 'p', 'kind': 'app', 'name': 'Google Pixel 9'},
+        {'id': 'q', 'kind': 'app', 'name': 'Tablet'},
+      ],
+      'email': false,
+      'app': true,
+    };
+    await press(tester, 'TELL THIS PHONE');
+    expect(client.sent.last.$1, 'POST /api/alert-ways');
+    expect(client.sent.last.$2, {'kind': 'app', 'name': 'Google Pixel 9'});
+    final (method, config) = asked.single;
+    expect(method, 'start');
+    expect(jsonDecode(config! as String), {
+      'way': 'p',
+      'relay': 'https://relay.example.com',
+      'pin': null,
+      'token': 'secret',
+    });
+    expect(find.textContaining('this phone'), findsOneWidget);
+    expect(find.text('TELL THIS PHONE'), findsNothing);
+    await picture(tester, 'alert-phone');
+    await press(tester, 'ALLOW IT');
+    expect(asked.last.$1, 'unlimit');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a notification that starts the app opens its machine', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('hawk/notifications'),
+      (call) async => call.method == 'opened' ? 'Studio' : null,
+    );
+    await open(tester, phone, few);
+    await tester.pumpAndSettle();
+    expect(find.text('Old laptop'), findsNothing);
+    expect(find.text('Studio'), findsWidgets);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('a warning as the system\'s notification', (tester) async {
     const channel = MethodChannel('hawk/notifications');
     final messenger = tester.binding.defaultBinaryMessenger;

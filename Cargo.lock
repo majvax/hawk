@@ -2408,6 +2408,7 @@ dependencies = [
  "ndk",
  "opusic-sys",
  "secret-service",
+ "serde",
  "serde_json",
  "tokio",
  "windows 0.61.3",
