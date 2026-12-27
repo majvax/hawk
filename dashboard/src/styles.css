@@ -2843,6 +2843,46 @@ a.btn {
   color: var(--fg);
 }
 
+/* It takes what the others leave, and is cut to that. */
+.processes-table td.program {
+  width: 100%;
+  max-width: 0;
+}
+
+.processes-table td.program ~ td {
+  white-space: nowrap;
+}
+
+.processes-table :is(.program, .version) .truncate {
+  display: block;
+}
+
+.processes-table .version .truncate {
+  max-width: min(200px, 28vw);
+}
+
+/* What a machine is made of. */
+.hardware {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+}
+
+.hardware .metric {
+  align-content: start;
+  padding: 10px 12px;
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+}
+
+.hardware .metric-value {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 /* A number with its share underlined, growing from the right edge. */
 .cell-bar {
   display: inline-block;

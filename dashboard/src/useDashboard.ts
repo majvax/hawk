@@ -209,6 +209,7 @@ export interface MetricsActions {
   watch: (on: boolean) => void;
   history: (range: MetricsRange) => void;
   processes: () => void;
+  inventory: () => void;
   // The machine's own alerts (machineAlerts.ts). Setting them is its owner's,
   // and false when there's no view to send them on.
   alerts: () => void;
@@ -1639,6 +1640,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
     watch: (on) => metricsManagerRef.current?.watch(on),
     history: (range) => metricsManagerRef.current?.requestHistory(range),
     processes: () => metricsManagerRef.current?.requestProcesses(),
+    inventory: () => metricsManagerRef.current?.requestInventory(),
     alerts: () => metricsManagerRef.current?.requestAlerts(),
     setAlerts: (rules) => metricsManagerRef.current?.setAlerts(rules) ?? false,
   }).current;

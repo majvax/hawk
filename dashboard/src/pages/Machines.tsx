@@ -43,6 +43,7 @@ import { AnalyticsPanel, type ProcessEnding, ProcessesPanel, Sparkline } from ".
 import { ANSWER_TIMEOUT_MS, ConfigPanel } from "./ConfigPanel.js";
 import { FilesPanel } from "./FilesPanel.js";
 import { FleetPage } from "./Fleet.js";
+import { InventoryPanel } from "./InventoryPanel.js";
 import { ALL_DISPLAYS, type Displays, displayLabel, placeDisplays } from "../stream/displays.js";
 import { QUALITY_PRESETS, describeQuality } from "../stream/quality.js";
 import { NO_FILTER, filterMachines, isFiltering } from "../machineFilter.js";
@@ -303,13 +304,20 @@ export function MachinesPage({
                 )}
               </ToolTab>
             )}
-            {(detailTab === "analytics" || detailTab === "processes") && (
+            {(detailTab === "analytics" || detailTab === "processes" || detailTab === "inventory") && (
               <AnalyticsTab dashboard={dashboard} machine={selected} viewing={viewing} onConnect={connect}>
                 {detailTab === "analytics" ? (
                   <AnalyticsPanel
                     metrics={dashboard.metrics}
                     actions={dashboard.metricsActions}
                     sparks={dashboard.sparks.series(selected.id)}
+                  />
+                ) : detailTab === "inventory" ? (
+                  <InventoryPanel
+                    key={selected.id}
+                    machine={selected.name}
+                    metrics={dashboard.metrics}
+                    actions={dashboard.metricsActions}
                   />
                 ) : (
                   <ProcessesPanel metrics={dashboard.metrics} actions={dashboard.metricsActions} ending={ending} />
@@ -1660,6 +1668,7 @@ type DetailTab =
   | "files"
   | "analytics"
   | "processes"
+  | "inventory"
   | "config"
   | "alerts"
   | "activity"
@@ -1678,7 +1687,7 @@ function tabsFor(machine: Machine): [DetailTab, string][] {
   if (canShell(role) && has("shell")) tabs.push(["terminal", "Terminal"]);
   if (canFiles(role) && has("files")) tabs.push(["files", "Files"]);
   if ((role === "owner" || machine.analytics === true) && has("metrics")) {
-    tabs.push(["analytics", "Analytics"], ["processes", "Processes"]);
+    tabs.push(["analytics", "Analytics"], ["processes", "Processes"], ["inventory", "Inventory"]);
   }
   if (roleCanControl(role) && has("config")) tabs.push(["config", "Config"]);
   if (role === "owner") tabs.push(["alerts", "Alerts"]);
