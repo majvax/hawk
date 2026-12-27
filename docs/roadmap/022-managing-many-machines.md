@@ -1,6 +1,6 @@
 # Managing many machines
 
-*Status: under way. Steps 1 and 2 are built, 3 is in review.*
+*Status: under way. Steps 1 to 3 are built.*
 
 Someone who looks after a family's PCs, a school's or a company's needs more
 than one good remote session: to see how all of them are doing, to be told
