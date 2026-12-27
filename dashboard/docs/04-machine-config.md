@@ -56,7 +56,7 @@ system = false           # let the owner open shells as SYSTEM
 keep_minutes = 480       # how long a shell goes on after its viewer leaves
 
 [[metrics]]
-enabled = true           # the Analytics and Processes tabs
+enabled = true           # the Analytics, Processes and Inventory tabs
 history_days = 7         # how long the machine keeps its history, 1 to 90
 
 [[locked]]               # what the Config tab may only read; see below
@@ -182,14 +182,14 @@ Gives a terminal on the machine to the owner and to **Shell only** shares.
 
 ## Metrics
 
-The machine's health for the **Analytics** and **Processes** tabs. On by
-default: nothing leaves the machine unless someone allowed asks for it.
+The machine's health for the **Analytics** and **Processes** tabs, and what's
+in it for **Inventory**. On by default: nothing leaves the machine unless someone allowed asks for it.
 
 - The machine samples itself once a second and keeps the history itself,
   in `C:\ProgramData\HawkService\metrics`: every second for the last
   hour, every minute for `history_days` (about 100 KB a day). Nothing is
   stored on the relay.
-- `enabled = false` stops the sampling and closes both tabs for everyone.
+- `enabled = false` stops the sampling and closes these tabs for everyone.
 - See [Analytics](/docs/analytics) for what's measured and who can see it.
 
 ## Displays

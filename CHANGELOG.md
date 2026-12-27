@@ -27,6 +27,10 @@ Each release's section becomes its release notes (see
   with no other service. Turn it on in the app: *Settings*, *Alerts*, *Tell this
   phone*. Update the relay and the app. See
   [Analytics](/docs/analytics#on-an-android-phone).
+- **What's in each machine.** A new **Inventory** tab lists its hardware and the
+  programs installed on it, with a filter and a way to save them for a
+  spreadsheet, in the native app too. Update the machines and the relay's
+  dashboard. See [Analytics](/docs/analytics#whats-in-a-machine).
 - **Choose the relay's web pages.** Installing a relay now asks which pages it
   serves: the dashboard as before, a new website with what Hawk is and the
   docs, both, or none for the apps only. In a script, `--frontend`; in a
