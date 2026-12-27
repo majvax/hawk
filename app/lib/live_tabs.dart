@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'analytics_pane.dart';
 import 'config_pane.dart';
+import 'inventory.dart';
+import 'inventory_pane.dart';
+import 'local_files.dart';
 import 'machine_alerts.dart';
 import 'machine_config.dart';
 import 'main.dart';
@@ -15,11 +18,11 @@ import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-enum LiveTab { analytics, processes, config, alerts }
+enum LiveTab { analytics, processes, inventory, config, alerts }
 
 /// What the machine itself tells: its health, its processes and its config.
 /// They come over a view of it, as in the dashboard, only without the picture.
-/// One view serves all three, for as long as this is on the page.
+/// One view serves them all, for as long as this is on the page.
 class LiveTabs extends StatefulWidget {
   const LiveTabs({
     super.key,
@@ -115,10 +118,11 @@ class _LiveTabsState extends State<LiveTabs> {
     _sample();
     if (_watching && widget.tab == LiveTab.config) _readConfig();
     _askAlerts();
+    _askInventory();
   }
 
   void _sample() {
-    final live = _watching && _allowed && (widget.sampling || widget.tab == LiveTab.analytics || _forAlerts);
+    final live = _watching && _allowed && (widget.sampling || widget.tab == LiveTab.analytics || _asksFirst);
     if (live != _subscribed) {
       _subscribed = live;
       _client.askMetrics(op: live ? MetricsOp.subscribe : MetricsOp.unsubscribe);
@@ -126,8 +130,26 @@ class _LiveTabsState extends State<LiveTabs> {
     }
   }
 
-  /// Its first answer to being subscribed to says whether it can.
   bool get _forAlerts => widget.tab == LiveTab.alerts;
+
+  /// These need its first answer to being subscribed to: it says whether it
+  /// can.
+  bool get _asksFirst => _forAlerts || widget.tab == LiveTab.inventory;
+
+  void _askInventory() {
+    if (widget.tab == LiveTab.inventory && _watching && _metrics.info?.inventory == true) {
+      _client.askMetrics(op: MetricsOp.inventory);
+    }
+  }
+
+  Future<void> _savePrograms(String csv) async {
+    final name = csvName(_machine.name);
+    try {
+      if (await saveText(_client, name, csv) && mounted) setState(() => _note = 'Saved $name.');
+    } catch (error) {
+      if (mounted) setState(() => _note = describe(error));
+    }
+  }
 
   void _askAlerts() {
     if (_forAlerts && _watching && _metrics.info?.alerts == true) _client.askMetrics(op: MetricsOp.alerts);
@@ -186,7 +208,10 @@ class _LiveTabsState extends State<LiveTabs> {
         setState(() => _elevated = elevated);
       case AppEvent_Metrics(:final op, :final data):
         setState(() => _metrics.handle(op, data));
-        if (op == MetricsOp.info) _askAlerts();
+        if (op == MetricsOp.info) {
+          _askAlerts();
+          _askInventory();
+        }
         if (op == MetricsOp.alertsNow || op == MetricsOp.error) _alerting?.cancel();
       case AppEvent_Config(:final config):
         final parsed = MachineConfig.parse(config);
@@ -280,6 +305,15 @@ class _LiveTabsState extends State<LiveTabs> {
         _metrics.info?.alerts == false
             ? 'This machine\'s Hawk can\'t watch its own numbers yet. Update it to use this.'
             : 'Asking the machine…',
+      );
+    }
+    if (widget.tab == LiveTab.inventory) {
+      final inventory = _metrics.inventory;
+      if (inventory != null) return InventoryPane(inventory: inventory, note: _note, onSave: _savePrograms);
+      return _line(
+        _metrics.info?.inventory == false
+            ? 'This machine\'s Hawk can\'t tell what\'s in it yet. Update it to use this.'
+            : _metrics.error ?? 'Asking the machine…',
       );
     }
     if (widget.tab == LiveTab.analytics) return AnalyticsPane(metrics: _metrics, onAsk: _askHistory);

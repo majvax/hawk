@@ -36,6 +36,7 @@ import 'widgets.dart';
 enum _Tab {
   analytics('Analytics', LiveTab.analytics),
   processes('Processes', LiveTab.processes),
+  inventory('Inventory', LiveTab.inventory),
   config('Config', LiveTab.config),
   alerts('Alerts', LiveTab.alerts),
   activity('Activity'),
@@ -328,7 +329,7 @@ class _MachinesPageState extends State<MachinesPage> {
   }
 
   static List<_Tab> _tabs(Machine machine) => [
-    if (machine.canSeeMetrics) ...[_Tab.analytics, _Tab.processes],
+    if (machine.canSeeMetrics) ...[_Tab.analytics, _Tab.processes, _Tab.inventory],
     if (machine.canSeeConfig) _Tab.config,
     if (machine.role == 'owner') _Tab.alerts,
     _Tab.activity,
