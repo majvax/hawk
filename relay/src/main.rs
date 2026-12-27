@@ -28,6 +28,7 @@ mod registry;
 mod e2e;
 mod routes;
 mod sign_in_alerts;
+mod sms;
 #[cfg(unix)]
 mod terminal;
 mod totp;
@@ -647,6 +648,7 @@ async fn main() -> Result<(), String> {
         )
         .route("/api/alert-ways", get(machine_alerts::list).post(machine_alerts::add))
         .route("/api/alert-ways/{id}", delete(machine_alerts::remove))
+        .route("/api/alert-ways/{id}/confirm", post(machine_alerts::confirm))
         .route("/api/alert-ways/{id}/test", post(machine_alerts::test))
         .route("/api/machines/{id}/endorsement", post(machines::endorse))
         .route("/api/machines/{id}/shares", get(machines::list_shares).put(machines::share))

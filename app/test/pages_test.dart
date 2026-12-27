@@ -2185,6 +2185,45 @@ void main() {
       expect(client.sent.last, ('DELETE /api/alert-ways/b', null));
     }, variant: TargetPlatformVariant.only(platform));
 
+    testWidgets('a number to text on a $name', (tester) async {
+      sized(tester, size);
+      final client = FakeClient();
+      Map<String, Object?> number({required bool confirmed}) => {
+        'ways': [
+          {'id': 'n', 'kind': 'sms', 'name': 'Mobile', 'host': '…678', 'confirmed': confirmed},
+        ],
+        'email': false,
+        'sms': true,
+      };
+      client.answers['GET /api/alert-ways'] = {'ways': <Object>[], 'email': false, 'sms': true};
+      await tester.pumpWidget(
+        HawkApp(
+          home: Scaffold(
+            body: SingleChildScrollView(child: AlertWaysSection(client: client)),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ntfy').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Text message').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, '+33 6 12 34 56 78');
+      client.answers['GET /api/alert-ways'] = number(confirmed: false);
+      await press(tester, 'ADD');
+      expect(client.sent.last.$2, {'kind': 'sms', 'name': 'Text message', 'address': '+33 6 12 34 56 78'});
+      expect(find.textContaining('not confirmed yet'), findsOneWidget);
+      expect(find.text('TEST'), findsNothing);
+      await picture(tester, 'alert-number-$name');
+      await tester.enterText(find.byType(TextField).first, '123456');
+      client.answers['GET /api/alert-ways'] = number(confirmed: true);
+      await press(tester, 'CONFIRM');
+      expect(client.sent.last.$1, 'POST /api/alert-ways/n/confirm');
+      expect(client.sent.last.$2, {'code': '123456'});
+      expect(find.text('CONFIRM'), findsNothing);
+      expect(find.text('TEST'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(platform));
+
     testWidgets('a warning: set, fired, and cleared', (tester) async {
       const watching = AppEvent.watching(
         canControl: true,

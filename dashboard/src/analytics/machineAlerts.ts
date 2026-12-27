@@ -38,13 +38,14 @@ export interface OfflineRule {
   over: boolean;
 }
 
-export type WayKind = "email" | "webhook" | "discord" | "slack" | "ntfy";
+export type WayKind = "email" | "webhook" | "discord" | "slack" | "ntfy" | "sms";
 
 export interface AlertWay {
   id: string;
   kind: WayKind;
   name: string;
-  host: string | null; // the rest of the address stays on the relay
+  host: string | null; // or a number's last digits: the rest stays on the relay
+  confirmed?: boolean; // false for a number whose code hasn't been typed in
   lastAt: number | null; // unix seconds
   lastError: string | null;
 }
@@ -52,6 +53,7 @@ export interface AlertWay {
 export interface AlertWays {
   ways: AlertWay[];
   email: boolean; // whether the relay can send this account email
+  sms?: boolean; // whether it sends text messages
   private: boolean; // whether it calls addresses in its own network
 }
 
@@ -80,6 +82,12 @@ export const WAY_KINDS: readonly { kind: WayKind; label: string; hint: string; e
     example: "https://ntfy.sh/your-topic",
   },
   {
+    kind: "sms",
+    label: "Text message",
+    hint: "Your number, with its country. It gets a code to type in here.",
+    example: "+33 6 12 34 56 78",
+  },
+  {
     kind: "discord",
     label: "Discord",
     hint: "In Discord: the channel's settings, Integrations, Webhooks, Copy webhook URL.",
@@ -98,6 +106,13 @@ export const WAY_KINDS: readonly { kind: WayKind; label: string; hint: string; e
     example: "https://example.com/hook",
   },
 ];
+
+// The ones that can be told: a number that isn't confirmed can't.
+export const usableWays = (ways: AlertWay[]): AlertWay[] => ways.filter((way) => way.confirmed !== false);
+
+// What this server can do for this account.
+export const offered = (kind: WayKind, view: AlertWays | null): boolean =>
+  kind === "email" ? view?.email === true : kind === "sms" ? view?.sms === true : true;
 
 export const wayLabel = (kind: WayKind): string => WAY_KINDS.find((way) => way.kind === kind)?.label ?? kind;
 

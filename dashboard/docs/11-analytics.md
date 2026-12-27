@@ -120,8 +120,11 @@ anyone is looking. That takes two steps.
 |---|---|
 | **Email** | A server that [sends email](/docs/relay#email). It goes to your account's own address. |
 | **ntfy** | The address of a topic, for [ntfy](https://ntfy.sh)'s app on your phone. Whoever knows the topic can read it: choose a name nobody would guess. |
+| **Text message** | A server that [sends them](/docs/relay#text-messages). Give your number with its country, like `+33 6 12 34 56 78`, then type in the code it's sent. |
 | **Discord**, **Slack** | The address of a webhook, made in the channel's or the app's settings. |
 | **Webhook** | Any `https://` address. It gets a `POST` with JSON, below. |
+
+<img src="images/alert-ways.png" alt="Ways to be told in Settings: email, ntfy, a Discord channel, and a phone number waiting for the code it was sent" />
 
 **Send a test** tells you at once whether it works.
 
@@ -145,7 +148,7 @@ of CPU, 5 of memory, 2 of free space, 5 °C) for 10 seconds, so a number
 hovering at the line doesn't keep telling you. Near the ends of the scale the
 margin stops at 0% or 100%: CPU over 1% is over at 0%, free space under 99% at
 100% free. You're told that too, unless you turn it off. At most 40 messages
-an hour go out for one account.
+an hour go out for one account, and at most 20 text messages a day.
 
 **Who reads them:** unlike the numbers themselves, an alert isn't end-to-end
 encrypted. The server passes it on, and so does the service you chose. Tick a

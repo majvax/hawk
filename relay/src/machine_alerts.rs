@@ -1,6 +1,6 @@
 //! Telling a machine's owner that something is up with it, while nobody
-//! looks: by email, or by calling an address of theirs (a webhook, Discord,
-//! Slack, ntfy).
+//! looks: by email, by text message (sms.rs), or by calling an address of
+//! theirs (a webhook, Discord, Slack, ntfy).
 //!
 //! What's worth telling is the machine's to decide, from its owner's rules,
 //! which never come here: it asks for ways by their ids, each with what
@@ -40,6 +40,7 @@ use crate::api;
 use crate::audit::{Client, Details, Event, Kind};
 use crate::auth::{self, CurrentUser, SteppedUp};
 use crate::error::ApiError;
+use crate::sms::{self, Purpose, Texts};
 
 const MOST_WAYS: usize = 8;
 const LONGEST_NAME: usize = 40;
@@ -48,7 +49,7 @@ const LONGEST_TEXT: usize = 200;
 /// Everything one account's machines may say in an hour. A machine that
 /// can't make up its mind stops there.
 const PER_HOUR: usize = 40;
-const TIMEOUT: Duration = Duration::from_secs(10);
+pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// An address that didn't answer is called again after these.
 const AGAIN: [Duration; 2] = [Duration::from_secs(30), Duration::from_secs(300)];
 /// How often machines are looked over for some that went offline.
@@ -56,6 +57,10 @@ const LOOK_EVERY: Duration = Duration::from_secs(15);
 /// A machine takes seconds to come back from a dropped connection.
 const LEAST_OFFLINE: u32 = 60;
 const MOST_OFFLINE: u32 = 86_400;
+/// A number that's been added is good once the code sent to it is typed in,
+/// in this many seconds and tries.
+const CODE_TTL: i64 = 600;
+const CODE_TRIES: i64 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -67,10 +72,11 @@ pub enum WayKind {
     Discord,
     Slack,
     Ntfy,
+    Sms,
 }
 
 impl WayKind {
-    const ALL: [Self; 5] = [Self::Email, Self::Webhook, Self::Discord, Self::Slack, Self::Ntfy];
+    const ALL: [Self; 6] = [Self::Email, Self::Webhook, Self::Discord, Self::Slack, Self::Ntfy, Self::Sms];
 
     fn name(self) -> &'static str {
         match self {
@@ -79,6 +85,7 @@ impl WayKind {
             Self::Discord => "discord",
             Self::Slack => "slack",
             Self::Ntfy => "ntfy",
+            Self::Sms => "sms",
         }
     }
 
@@ -89,15 +96,20 @@ impl WayKind {
 
 struct Way {
     id: String,
+    user_id: i64,
     kind: WayKind,
     name: String,
-    /// The email address, or the sealed address to call.
+    /// The email address, or the sealed address to call or number to text.
     to: Vec<u8>,
 }
 
 /// What an address is bound to when sealed. It's often a secret by itself.
 fn address_context(id: &str) -> Vec<u8> {
     format!("alert way {id}").into_bytes()
+}
+
+fn code_context(id: &str) -> Vec<u8> {
+    format!("alert way code {id}").into_bytes()
 }
 
 // --- What's said --------------------------------------------------------------------------------
@@ -139,7 +151,7 @@ impl Said {
     fn body(&self, kind: WayKind) -> (&'static str, String) {
         let sentence = self.sentence();
         let body = match kind {
-            WayKind::Ntfy | WayKind::Email => return ("text/plain; charset=utf-8", sentence),
+            WayKind::Ntfy | WayKind::Email | WayKind::Sms => return ("text/plain; charset=utf-8", sentence),
             // A machine's name could call everyone in the channel.
             WayKind::Discord => json!({ "content": sentence, "allowed_mentions": { "parse": [] } }),
             WayKind::Slack => {
@@ -200,7 +212,7 @@ fn is_public(address: IpAddr) -> bool {
 /// Resolves names, and keeps the addresses that may be called. Here rather
 /// than before the call: a name can change its mind in between.
 #[derive(Clone)]
-struct Resolver {
+pub struct Resolver {
     private: bool,
 }
 
@@ -228,23 +240,29 @@ impl tower_service::Service<Name> for Resolver {
 
 const PRIVATE_REFUSED: &str = "this server's admin hasn't allowed alerts to private addresses";
 
+pub type Http = HttpClient<HttpsConnector<HttpConnector<Resolver>>, Full<Bytes>>;
+
+/// With `private`, any address may be called, and over plain HTTP too.
+pub fn http_client(private: bool) -> Result<Http, String> {
+    let mut connector = HttpConnector::new_with_resolver(Resolver { private });
+    connector.enforce_http(false);
+    connector.set_connect_timeout(Some(TIMEOUT));
+    let builder = HttpsConnectorBuilder::new()
+        .with_provider_and_platform_verifier(rustls::crypto::ring::default_provider())
+        .map_err(|error| format!("setting up HTTPS: {error}"))?;
+    // Something at home rarely has a certificate.
+    let builder = if private { builder.https_or_http() } else { builder.https_only() };
+    Ok(HttpClient::builder(TokioExecutor::new()).build(builder.enable_http1().wrap_connector(connector)))
+}
+
 struct Caller {
-    http: HttpClient<HttpsConnector<HttpConnector<Resolver>>, Full<Bytes>>,
+    http: Http,
     private: bool,
 }
 
 impl Caller {
     fn new(private: bool) -> Result<Self, String> {
-        let mut connector = HttpConnector::new_with_resolver(Resolver { private });
-        connector.enforce_http(false);
-        connector.set_connect_timeout(Some(TIMEOUT));
-        let builder = HttpsConnectorBuilder::new()
-            .with_provider_and_platform_verifier(rustls::crypto::ring::default_provider())
-            .map_err(|error| format!("setting up HTTPS: {error}"))?;
-        // Something at home rarely has a certificate.
-        let builder = if private { builder.https_or_http() } else { builder.https_only() };
-        let connector = builder.enable_http1().wrap_connector(connector);
-        Ok(Self { http: HttpClient::builder(TokioExecutor::new()).build(connector), private })
+        Ok(Self { http: http_client(private)?, private })
     }
 
     /// An address someone gives, if it may be called.
@@ -302,17 +320,19 @@ impl Caller {
 /// What this part of the relay keeps in memory.
 pub struct Teller {
     caller: Caller,
+    /// None when the admin has no service that sends them.
+    texts: Option<Texts>,
     said: Mutex<HashMap<i64, Vec<Instant>>>,
     started: i64,
 }
 
 impl Teller {
     pub fn from_env() -> Result<Self, String> {
-        Self::new(std::env::var("HAWK_ALERTS_PRIVATE").is_ok_and(|on| on == "1"))
+        Self::new(std::env::var("HAWK_ALERTS_PRIVATE").is_ok_and(|on| on == "1"), Texts::from_env()?)
     }
 
-    pub fn new(private: bool) -> Result<Self, String> {
-        Ok(Self { caller: Caller::new(private)?, said: Mutex::default(), started: auth::now() })
+    pub fn new(private: bool, texts: Option<Texts>) -> Result<Self, String> {
+        Ok(Self { caller: Caller::new(private)?, texts, said: Mutex::default(), started: auth::now() })
     }
 
     /// Whether this account's machines may say one more thing, counting it.
@@ -330,6 +350,8 @@ impl Teller {
     }
 }
 
+const NO_TEXTS: &str = "this server doesn't send text messages";
+
 /// Tells one way, once.
 async fn tell(state: &AppState, way: &Way, said: &Said) -> Result<(), String> {
     if way.kind == WayKind::Email {
@@ -339,6 +361,11 @@ async fn tell(state: &AppState, way: &Way, said: &Said) -> Result<(), String> {
     }
     let address = state.secret_key.open(&way.to, &address_context(&way.id));
     let address = address.and_then(|address| String::from_utf8(address).ok()).ok_or("its address can't be read")?;
+    if way.kind == WayKind::Sms {
+        let texts = state.alerts.texts.as_ref().ok_or(NO_TEXTS)?;
+        texts.take(way.user_id, Purpose::Alert)?;
+        return texts.send(&address, &said.sentence()).await;
+    }
     state.alerts.caller.post(way.kind, &address, said).await
 }
 
@@ -486,15 +513,16 @@ fn describe_seconds(seconds: i64) -> String {
 
 // --- Storage ------------------------------------------------------------------------------------
 
+/// The ones that can be used: not a number that's still to be confirmed.
 fn ways_of(conn: &Connection, user_id: i64) -> rusqlite::Result<Vec<Way>> {
     let mut statement = conn.prepare(
         "SELECT w.id, w.kind, w.name, CASE w.kind WHEN 'email' THEN CAST(u.email AS BLOB) ELSE w.address END
            FROM alert_ways w JOIN users u ON u.id = w.user_id
-          WHERE w.user_id = ?1 AND u.disabled = 0 ORDER BY w.created_at, w.id",
+          WHERE w.user_id = ?1 AND w.code IS NULL AND u.disabled = 0 ORDER BY w.created_at, w.id",
     )?;
     let ways = statement.query_map([user_id], |row| {
         let kind = WayKind::from_name(&row.get::<_, String>(1)?).unwrap_or(WayKind::Webhook);
-        Ok(Way { id: row.get(0)?, kind, name: row.get(2)?, to: row.get(3)? })
+        Ok(Way { id: row.get(0)?, user_id, kind, name: row.get(2)?, to: row.get(3)? })
     })?;
     ways.collect()
 }
@@ -546,9 +574,11 @@ pub struct WayView {
     id: String,
     kind: WayKind,
     name: String,
-    /// The host it calls. The rest of the address stays here: with most of
-    /// them, whoever has it can write there.
+    /// The host it calls, or the end of a number. The rest of the address
+    /// stays here: with most of them, whoever has it can write there.
     host: Option<String>,
+    /// Not yet for a number whose code hasn't been typed in.
+    confirmed: bool,
     last_at: Option<i64>,
     last_error: Option<String>,
 }
@@ -559,6 +589,8 @@ pub struct WaysView {
     ways: Vec<WayView>,
     /// Whether this server can send this account email.
     email: bool,
+    /// Whether this server can send text messages.
+    sms: bool,
     /// Whether addresses in the server's own network can be called.
     private: bool,
 }
@@ -573,7 +605,7 @@ pub async fn list(State(state): State<AppState>, current: CurrentUser) -> Result
         .db
         .call(move |conn| {
             let mut statement = conn.prepare(
-                "SELECT id, kind, name, host, last_at, last_error FROM alert_ways
+                "SELECT id, kind, name, host, last_at, last_error, code IS NULL FROM alert_ways
                   WHERE user_id = ?1 ORDER BY created_at, id",
             )?;
             let ways = statement.query_map([user_id], |row| {
@@ -584,13 +616,15 @@ pub async fn list(State(state): State<AppState>, current: CurrentUser) -> Result
                     host: row.get(3)?,
                     last_at: row.get(4)?,
                     last_error: row.get(5)?,
+                    confirmed: row.get(6)?,
                 })
             })?;
             ways.collect::<rusqlite::Result<Vec<_>>>()
         })
         .await?;
     let email = can_email(&state, &current);
-    Ok(Json(WaysView { ways: rows, email, private: state.alerts.caller.private }))
+    let sms = state.alerts.texts.is_some();
+    Ok(Json(WaysView { ways: rows, email, sms, private: state.alerts.caller.private }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -602,7 +636,7 @@ pub struct NewWay {
 }
 
 /// Adds a way. It's where this account's news will go, so it takes a fresh
-/// second factor.
+/// second factor. A number is sent a code first, for `confirm`.
 pub async fn add(
     State(state): State<AppState>,
     client: Client,
@@ -614,7 +648,18 @@ pub async fn add(
         return Err(ApiError::bad_request(format!("the name must be 1 to {LONGEST_NAME} characters")));
     }
     let id = uuid::Uuid::new_v4().to_string();
-    let (host, address) = if body.kind == WayKind::Email {
+    let mut to_confirm = None;
+    let (host, address) = if body.kind == WayKind::Sms {
+        if state.alerts.texts.is_none() {
+            return Err(ApiError::Conflict(NO_TEXTS.into()));
+        }
+        let number = sms::number(&body.address)
+            .ok_or_else(|| ApiError::bad_request("write the number with its country, like +33 6 12 34 56 78"))?;
+        let sealed = state.secret_key.seal(number.as_bytes(), &address_context(&id));
+        let host = sms::masked(&number);
+        to_confirm = Some((number, new_code()));
+        (Some(host), sealed)
+    } else if body.kind == WayKind::Email {
         if !can_email(&state, &current) {
             return Err(ApiError::Conflict(match &state.mailer {
                 None => "this server doesn't send email".into(),
@@ -628,23 +673,85 @@ pub async fn add(
     };
     let (user_id, kind, now) = (current.user.id, body.kind.name(), auth::now());
     let (new, named) = (id.clone(), name.clone());
+    let code = to_confirm.as_ref().map(|(_, code)| state.secret_key.seal(code.as_bytes(), &code_context(&id)));
     let added = state
         .db
         .call(move |conn| {
             conn.execute(
-                "INSERT INTO alert_ways (id, user_id, kind, name, host, address, created_at)
-                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7
+                "INSERT INTO alert_ways (id, user_id, kind, name, host, address, created_at, code, code_until)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?9, ?10
                   WHERE (SELECT count(*) FROM alert_ways WHERE user_id = ?2) < ?8",
-                params![new, user_id, kind, named, host, address, now, MOST_WAYS as i64],
+                params![new, user_id, kind, named, host, address, now, MOST_WAYS as i64, code, now + CODE_TTL],
             )
         })
         .await?;
     if added == 0 {
         return Err(ApiError::Conflict(format!("an account can have up to {MOST_WAYS} ways to be told")));
     }
+    let confirmed = to_confirm.is_none();
+    if let Some((number, code)) = to_confirm
+        && let Err(why) = send_code(&state, user_id, &number, &code).await
+    {
+        let id = id.clone();
+        state.db.call(move |conn| conn.execute("DELETE FROM alert_ways WHERE id = ?1", [id])).await?;
+        return Err(ApiError::Conflict(why));
+    }
     let event = Event::new(Kind::AlertWayAdded).by(user_id).client(&client);
     state.audit.record(event.details(Details::name(name)));
-    Ok(Json(json!({ "id": id })))
+    Ok(Json(json!({ "id": id, "confirmed": confirmed })))
+}
+
+/// Six digits.
+fn new_code() -> String {
+    let mut bytes = [0u8; 8];
+    getrandom::fill(&mut bytes).expect("OS random number generator unavailable");
+    format!("{:06}", u64::from_le_bytes(bytes) % 1_000_000)
+}
+
+async fn send_code(state: &AppState, user_id: i64, number: &str, code: &str) -> Result<(), String> {
+    let texts = state.alerts.texts.as_ref().ok_or(NO_TEXTS)?;
+    texts.take(user_id, Purpose::Code)?;
+    let text = format!("{code} is your code to get Hawk's alerts at this number. If you didn't ask for it, ignore this.");
+    texts.send(number, &text).await
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TypedCode {
+    code: String,
+}
+
+/// Whoever added a number has it: they know the code sent there.
+pub async fn confirm(
+    State(state): State<AppState>,
+    current: CurrentUser,
+    Path(id): Path<String>,
+    Json(body): Json<TypedCode>,
+) -> Result<StatusCode, ApiError> {
+    let (user_id, way) = (current.user.id, id.clone());
+    // The try is counted before it's looked at, so that many at once don't
+    // get more of them.
+    let sealed = state
+        .db
+        .call(move |conn| {
+            conn.query_row(
+                "UPDATE alert_ways SET code_tries = code_tries + 1
+                  WHERE id = ?1 AND user_id = ?2 AND code IS NOT NULL AND code_tries < ?3 AND code_until > ?4
+                  RETURNING code",
+                params![way, user_id, CODE_TRIES, auth::now()],
+                |row| row.get::<_, Vec<u8>>(0),
+            )
+            .optional()
+        })
+        .await?;
+    let Some(sealed) = sealed else {
+        return Err(ApiError::Conflict("this code doesn't work any more: remove the number and add it again".into()));
+    };
+    let typed: String = body.code.chars().filter(|char| !char.is_whitespace()).collect();
+    if state.secret_key.open(&sealed, &code_context(&id)).as_deref() != Some(typed.as_bytes()) {
+        return Err(ApiError::Conflict("that isn't the code".into()));
+    }
+    state.db.call(move |conn| conn.execute("UPDATE alert_ways SET code = NULL WHERE id = ?1", [id])).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn remove(
@@ -837,7 +944,7 @@ mod tests {
     /// Owner 1 with "m1", and someone else, 2, each with a way to be told.
     async fn setting(address: &str) -> AppState {
         let (mut state, _) = test_state();
-        state.alerts = Arc::new(Teller::new(true).unwrap());
+        state.alerts = Arc::new(Teller::new(true, None).unwrap());
         let sealed = |id: &str| state.secret_key.seal(address.as_bytes(), &address_context(id));
         let (mine, theirs) = (sealed("mine"), sealed("theirs"));
         state
@@ -893,10 +1000,102 @@ mod tests {
         heard.recv().await.unwrap();
         assert!(heard.try_recv().is_err());
 
-        let teller = Teller::new(false).unwrap();
+        let teller = Teller::new(false, None).unwrap();
         assert!((0..PER_HOUR).all(|_| teller.may_say(1)));
         assert!(!teller.may_say(1));
         assert!(teller.may_say(2));
+    }
+
+    fn signed_in(id: i64) -> CurrentUser {
+        CurrentUser {
+            user: crate::db::User { id, email: "you@example.com".into(), is_admin: false },
+            session_id: 1,
+            step_up_at: None,
+            account: crate::db::AccountFlags { mfa: false, email_verified: true, mfa_required: false, passkeys: false },
+        }
+    }
+
+    /// The stand-in as the service that sends text messages.
+    async fn with_texts(status: &'static str) -> (AppState, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        let (address, heard) = stand_in(status).await;
+        let mut state = setting("http://127.0.0.1:1/").await;
+        let service = address.replace("http://", "http://AC1:token@");
+        let texts = Texts::new(&service, "+15550001111".into(), 100).unwrap();
+        state.alerts = Arc::new(Teller::new(true, Some(texts)).unwrap());
+        (state, heard)
+    }
+
+    async fn add_number(state: &AppState) -> Result<String, ApiError> {
+        let new = NewWay { kind: WayKind::Sms, name: "Mobile".into(), address: "+33 6 12 34 56 78".into() };
+        let Json(added) = add(State(state.clone()), Client::default(), SteppedUp(signed_in(1)), Json(new)).await?;
+        assert_eq!(added["confirmed"], false);
+        Ok(added["id"].as_str().unwrap().to_owned())
+    }
+
+    async fn type_code(state: &AppState, user_id: i64, id: &str, code: &str) -> bool {
+        let code = Json(TypedCode { code: code.into() });
+        confirm(State(state.clone()), signed_in(user_id), Path(id.to_owned()), code).await.is_ok()
+    }
+
+    /// The code in what was sent to the service.
+    fn code_in(request: &str) -> String {
+        let body = request.split_once("&Body=").unwrap().1;
+        body[..6].to_owned()
+    }
+
+    fn another(code: &str) -> String {
+        format!("{:06}", (code.parse::<u32>().unwrap() + 1) % 1_000_000)
+    }
+
+    #[tokio::test]
+    async fn a_number_is_told_once_its_code_is_typed_in() {
+        let (state, mut heard) = with_texts("201 Created").await;
+        let id = add_number(&state).await.unwrap();
+        let request = heard.recv().await.unwrap();
+        assert!(request.to_lowercase().contains("\r\nauthorization: basic qumxonrva2vu\r\n"), "{request}");
+        assert!(request.contains("\r\n\r\nTo=%2B33612345678&From=%2B15550001111&Body="), "{request}");
+        let code = code_in(&request);
+
+        // Not before: it may be anyone's.
+        on_alert(&state, "m1", 1, auth::now(), false, vec![asked(&id, "CPU over 90%")]).await;
+        assert!(test(State(state.clone()), signed_in(1), Path(id.clone())).await.is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(200), heard.recv()).await.is_err());
+
+        assert!(!type_code(&state, 1, &id, &another(&code)).await);
+        assert!(!type_code(&state, 2, &id, &code).await, "someone else's");
+        assert!(type_code(&state, 1, &id, &format!(" {code} ")).await);
+        let Json(view) = list(State(state.clone()), signed_in(1)).await.unwrap();
+        let way = view.ways.iter().find(|way| way.id == id).unwrap();
+        assert!(view.sms && way.confirmed);
+        assert_eq!(way.host.as_deref(), Some("…678"));
+
+        on_alert(&state, "m1", 1, auth::now(), false, vec![asked(&id, "CPU over 90%")]).await;
+        assert!(heard.recv().await.unwrap().ends_with("&Body=Desk%3A+CPU+over+90%25"));
+    }
+
+    #[tokio::test]
+    async fn a_code_cannot_be_guessed_or_used_late() {
+        let (state, mut heard) = with_texts("201 Created").await;
+        let id = add_number(&state).await.unwrap();
+        let code = code_in(&heard.recv().await.unwrap());
+        for _ in 0..CODE_TRIES {
+            assert!(!type_code(&state, 1, &id, &another(&code)).await);
+        }
+        assert!(!type_code(&state, 1, &id, &code).await);
+
+        let id = add_number(&state).await.unwrap();
+        let code = code_in(&heard.recv().await.unwrap());
+        state.db.call(|conn| conn.execute("UPDATE alert_ways SET code_until = 1", [])).await.unwrap();
+        assert!(!type_code(&state, 1, &id, &code).await);
+    }
+
+    #[tokio::test]
+    async fn a_number_that_cannot_be_reached_is_not_kept() {
+        let (state, _heard) = with_texts("400 Bad Request").await;
+        let Err(ApiError::Conflict(why)) = add_number(&state).await else { panic!("it was added") };
+        assert!(why.contains("400"), "{why}");
+        let Json(view) = list(State(state.clone()), signed_in(1)).await.unwrap();
+        assert_eq!(view.ways.len(), 1, "only the one from before");
     }
 
     #[tokio::test]

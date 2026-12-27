@@ -3,14 +3,16 @@
 // own Alerts tab.
 import { type FormEvent, type JSX, useCallback, useEffect, useState } from "react";
 
-import { type AlertWay, type AlertWays, WAY_KINDS, type WayKind, wayLabel } from "../analytics/machineAlerts.js";
-import { ApiError, addAlertWay, getAlertWays, removeAlertWay, testAlertWay } from "../api.js";
+import { type AlertWay, type AlertWays, WAY_KINDS, type WayKind, offered, wayLabel } from "../analytics/machineAlerts.js";
+import { ApiError, addAlertWay, confirmAlertWay, getAlertWays, removeAlertWay, testAlertWay } from "../api.js";
 import { Alert, Tag, errorMessage } from "../ui.js";
 
 function WayRow({ way, onChanged }: { way: AlertWay; onChanged: () => Promise<void> }): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
+  const [code, setCode] = useState("");
+  const confirmed = way.confirmed !== false;
 
   const run = async (action: () => Promise<void>): Promise<boolean> => {
     setBusy(true);
@@ -35,14 +37,16 @@ function WayRow({ way, onChanged }: { way: AlertWay; onChanged: () => Promise<vo
         <Tag>{wayLabel(way.kind)}</Tag>
         {way.host !== null && <span className="muted mono way-host">{way.host}</span>}
         <span className="way-actions">
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={busy}
-            onClick={() => void run(() => testAlertWay(way.id)).then(setSent)}
-          >
-            Send a test
-          </button>
+          {confirmed && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              onClick={() => void run(() => testAlertWay(way.id)).then(setSent)}
+            >
+              Send a test
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-sm btn-danger"
@@ -53,6 +57,32 @@ function WayRow({ way, onChanged }: { way: AlertWay; onChanged: () => Promise<vo
           </button>
         </span>
       </div>
+      {!confirmed && (
+        <form
+          className="way-line"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void run(() => confirmAlertWay(way.id, code)).then(() => setCode(""));
+          }}
+        >
+          <label className="way-code">
+            <span>The code it was sent</span>
+            <input
+              className="input mono"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              required
+              maxLength={8}
+              placeholder="123456"
+              value={code}
+              onChange={(event) => setCode(event.target.value)}
+            />
+          </label>
+          <button type="submit" className="btn btn-sm btn-primary" disabled={busy}>
+            Confirm
+          </button>
+        </form>
+      )}
       {error !== null && <Alert>{error}</Alert>}
       {sent && <Alert ok>Sent. It should be there in a moment.</Alert>}
       {error === null && !sent && way.lastError !== null && (
@@ -124,7 +154,7 @@ export function AlertWaysSection(): JSX.Element | null {
               <span className="label">Tell me by</span>
               <select className="input" value={kind} onChange={(event) => setKind(event.target.value as WayKind)}>
                 {WAY_KINDS.map((way) => (
-                  <option key={way.kind} value={way.kind} disabled={way.kind === "email" && view?.email !== true}>
+                  <option key={way.kind} value={way.kind} disabled={!offered(way.kind, view)}>
                     {way.label}
                   </option>
                 ))}
@@ -143,12 +173,12 @@ export function AlertWaysSection(): JSX.Element | null {
           </div>
           {kind !== "email" && (
             <label className="field">
-              <span className="label">Address</span>
+              <span className="label">{kind === "sms" ? "Number" : "Address"}</span>
               <input
                 className="input mono"
-                type="url"
+                type={kind === "sms" ? "tel" : "url"}
                 required
-                autoComplete="off"
+                autoComplete={kind === "sms" ? "tel" : "off"}
                 spellCheck={false}
                 placeholder={about?.example}
                 value={address}
@@ -161,6 +191,9 @@ export function AlertWaysSection(): JSX.Element | null {
             <span className="field-hint">
               Email needs a server that sends it, and an address you've confirmed.
             </span>
+          )}
+          {view !== null && view.sms !== true && (
+            <span className="field-hint">Text messages need a server that sends them.</span>
           )}
           {error !== null && <Alert>{error}</Alert>}
           <div>

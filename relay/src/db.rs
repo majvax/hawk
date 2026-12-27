@@ -315,6 +315,11 @@ const MIGRATIONS: &[&str] = &["
     -- whether they've been told.
     ALTER TABLE machines ADD COLUMN offline_rule TEXT;
     ALTER TABLE machines ADD COLUMN offline_told INTEGER NOT NULL DEFAULT 0;
+", "
+    -- The code sent to a phone number, sealed, until it's been typed in.
+    ALTER TABLE alert_ways ADD COLUMN code BLOB;
+    ALTER TABLE alert_ways ADD COLUMN code_until INTEGER;
+    ALTER TABLE alert_ways ADD COLUMN code_tries INTEGER NOT NULL DEFAULT 0;
 "];
 
 #[derive(Clone)]
