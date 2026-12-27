@@ -12,8 +12,10 @@ no new way in. A script goes where a shell already may, by the same rules.
 1. You write a script or pick a saved one, choose the machines, and send it.
 2. Your browser or app opens a session with each machine, as **Overview** does
    for its numbers, and sends the script over it, sealed.
-3. The machine checks who you are, runs it, and keeps the output.
-4. You read the output from the machine, over a session, whenever you like.
+3. The machine checks who you are, runs it, and sends the output back over the
+   same session as it comes. Your browser or app opens it: all machines on one
+   page.
+4. The machine keeps the output too, for when you come back later.
 
 A schedule is kept and run by the machine itself, so it goes on with the relay
 down. The results stay there too.
@@ -23,6 +25,24 @@ down. The results stay there too.
 | The relay | That an account sent a machine a script, and when. Not its name, text or output |
 | The machine | All of it, in a record of its own that a viewer can't erase |
 | Others with a share | Nothing, unless theirs allows a shell |
+
+## Reading the results
+
+Ten machines can fail in ten ways, so one page has them all, opened and
+readable, with no machine to visit:
+
+- **Failed first**, then still running, then done, with a count of each.
+- **The same output is one entry:** *7 machines: done*, *2 machines: "no space
+  left on device"*, *1 machine: "permission denied"*. Names, times and numbers
+  that differ don't split a group.
+- Each entry shows its last lines, where the error usually is, and opens to
+  the whole output of each machine.
+- **Search** through all of it, **send again to those that failed**, and save it
+  all as one file.
+
+A machine that has gone off since can't be asked for its output. So from step 3
+on, the relay also keeps a copy sealed for your account, which only your
+browser and app can open.
 
 ## Who may
 
@@ -67,9 +87,10 @@ machine and signed by the sender.
 
 ## In order
 
-1. Run now on machines that are online, on Linux and Windows, with the results.
+1. Run now on machines that are online, on Linux and Windows, with all results
+   on one page.
 2. Schedules.
-3. Saved scripts, sealed with the account's own key.
+3. Saved scripts and a copy of the results, sealed with the account's own key.
 4. Waiting for machines that are off.
 
 Installing programs, Windows updates and settings for a group then build on
