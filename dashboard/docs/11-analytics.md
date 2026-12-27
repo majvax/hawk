@@ -120,6 +120,7 @@ anyone is looking. That takes two steps.
 |---|---|
 | **Email** | A server that [sends email](/docs/relay#email). It goes to your account's own address. |
 | **ntfy** | The address of a topic, for [ntfy](https://ntfy.sh)'s app on your phone. Whoever knows the topic can read it: choose a name nobody would guess. |
+| **An Android phone** | Hawk's app on it, [set there](#on-an-android-phone). No other service is involved. |
 | **Text message** | A server that [sends them](/docs/relay#text-messages). Give your number with its country, like `+33 6 12 34 56 78`, then type in the code it's sent. |
 | **Discord**, **Slack** | The address of a webhook, made in the channel's or the app's settings. |
 | **Webhook** | Any `https://` address. It gets a `POST` with JSON, below. |
@@ -171,6 +172,23 @@ A webhook gets this, `event` being `alert`, `over` or `test`:
 `machine` is null for a test, `details` without details. Redirects aren't
 followed, and an address that doesn't answer is tried twice more within
 minutes.
+
+### On an Android phone
+
+In the app, open **Settings**, then **Alerts**, and press **Tell this phone**.
+It's then one of your ways to be told, to tick on each machine's **Alerts**
+tab, and it hears from your relay with the app closed and after a restart too.
+
+<img src="images/phone-alerts.png" width="300" alt="The app's alert settings on a phone that's being told, with a button to let it run in the background" />
+
+- The app keeps a small connection to your relay for that. Android shows a
+  quiet notification meanwhile, which you can hide in the phone's settings
+  without losing the alerts.
+- Press **Allow it** to let Hawk run in the background. Otherwise Android may
+  hold alerts back while the phone lies still.
+- What comes while the phone has no network waits on the relay: the last
+  twenty, for a week.
+- **Remove**, there or in the dashboard, ends it. So does logging out.
 
 ### In the browser
 
