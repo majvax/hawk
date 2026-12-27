@@ -22,6 +22,7 @@ mod mail;
 mod metrics;
 mod mfa;
 mod passkeys;
+mod phone_alerts;
 mod protocol;
 mod quality;
 mod registry;
@@ -654,6 +655,7 @@ async fn main() -> Result<(), String> {
         .route("/api/machines/{id}/shares", get(machines::list_shares).put(machines::share))
         .route("/api/machines/{id}/shares/{user_id}", delete(machines::unshare))
         .route("/v1/ws", get(routes::device_socket))
+        .route("/v1/alerts", get(phone_alerts::socket))
         .route("/v1/dashboard", get(routes::dashboard_socket));
     // On the relay's own port only when it has no listener of its own.
     if metrics_config.enabled() && metrics_config.addr.is_none() {

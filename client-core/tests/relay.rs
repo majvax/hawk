@@ -12,6 +12,7 @@ use std::process::{Child, Command as Process, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
+use hawk_client::alerts::{Alerts, Heard};
 use hawk_client::api::{Api, ApiError, Compatibility, LogIn, RelayAddress};
 use hawk_client::account::Identity;
 use hawk_client::client::{Client, News, Numbers, Settings};
@@ -329,6 +330,54 @@ async fn tags_come_back_with_the_machine() {
     while news(&mut told, tagged).await.tags != Some(vec!["Work".into(), "Home".into()]) {}
     assert!(api.submit(Method::PUT, &path(&mine.id), &json!({ "tags": [""] })).await.is_err());
     assert!(api.submit(Method::PUT, &path("another"), &json!({ "tags": ["Work"] })).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn a_phone_hears_alerts_with_the_app_closed() {
+    let relay = Relay::start();
+    let api = relay.api(Some(relay.pin));
+    api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    let Ok(LogIn::Done(_)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
+    let added: Value = api.post("/api/alert-ways", &json!({ "kind": "app", "name": "Phone" })).await.unwrap();
+    let (id, token) = (added["id"].as_str().unwrap(), added["token"].as_str().unwrap());
+    let ring = || async { api.submit(Method::POST, &format!("/api/alert-ways/{id}/test"), &json!({})).await.unwrap() };
+
+    let link = Link::to(&relay).await;
+    let address = RelayAddress::parse(&format!("https://localhost:{}", link.port)).unwrap();
+    let phone = || Alerts::new(address.clone(), Some(relay.pin), token.to_owned());
+    let is_test = |heard| matches!(heard, Heard::Alert(alert) if alert.title == "Hawk" && alert.machine.is_empty());
+
+    // One from before it was there, and one that comes while it is.
+    ring().await;
+    let mut listening = phone();
+    assert_eq!(soon(listening.next()).await, Heard::Connected(true));
+    assert!(is_test(soon(listening.next()).await));
+    ring().await;
+    assert!(is_test(soon(listening.next()).await));
+
+    // The app died before it was shown, so it comes again, but not the first.
+    drop(listening);
+    let mut listening = phone();
+    assert_eq!(soon(listening.next()).await, Heard::Connected(true));
+    assert!(is_test(soon(listening.next()).await));
+    assert!(tokio::time::timeout(Duration::from_millis(300), listening.next()).await.is_err());
+
+    // What's told while the link is down waits.
+    link.cut.send_replace(());
+    ring().await;
+    assert_eq!(soon(listening.next()).await, Heard::Connected(false));
+    listening.again().notify_one();
+    assert_eq!(soon(listening.next()).await, Heard::Connected(true));
+    assert!(is_test(soon(listening.next()).await));
+
+    // The token opens nothing else, and nothing once the phone is removed.
+    let thief = Api::new(RelayAddress::parse(&relay.address).unwrap(), Some(relay.pin), Some(token.into())).unwrap();
+    assert!(thief.get::<Value>("/api/alert-ways").await.is_err());
+    assert!(hawk_client::socket::connect(&thief).await.is_err());
+    api.submit(Method::DELETE, &format!("/api/alert-ways/{id}"), &json!({})).await.unwrap();
+    assert_eq!(soon(listening.next()).await, Heard::Connected(false));
+    assert_eq!(soon(listening.next()).await, Heard::Removed);
 }
 
 #[tokio::test(flavor = "multi_thread")]

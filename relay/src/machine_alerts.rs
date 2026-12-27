@@ -1,6 +1,7 @@
 //! Telling a machine's owner that something is up with it, while nobody
 //! looks: by email, by text message (sms.rs), or by calling an address of
-//! theirs (a webhook, Discord, Slack, ntfy).
+//! theirs (a webhook, Discord, Slack, ntfy), or in the app on a phone
+//! (phone_alerts.rs).
 //!
 //! What's worth telling is the machine's to decide, from its owner's rules,
 //! which never come here: it asks for ways by their ids, each with what
@@ -40,6 +41,7 @@ use crate::api;
 use crate::audit::{Client, Details, Event, Kind};
 use crate::auth::{self, CurrentUser, SteppedUp};
 use crate::error::ApiError;
+use crate::phone_alerts::{self, Phones, Told};
 use crate::sms::{self, Purpose, Texts};
 
 const MOST_WAYS: usize = 8;
@@ -73,10 +75,13 @@ pub enum WayKind {
     Slack,
     Ntfy,
     Sms,
+    /// The app on a phone, listening.
+    App,
 }
 
 impl WayKind {
-    const ALL: [Self; 6] = [Self::Email, Self::Webhook, Self::Discord, Self::Slack, Self::Ntfy, Self::Sms];
+    const ALL: [Self; 7] =
+        [Self::Email, Self::Webhook, Self::Discord, Self::Slack, Self::Ntfy, Self::Sms, Self::App];
 
     fn name(self) -> &'static str {
         match self {
@@ -86,6 +91,7 @@ impl WayKind {
             Self::Slack => "slack",
             Self::Ntfy => "ntfy",
             Self::Sms => "sms",
+            Self::App => "app",
         }
     }
 
@@ -143,6 +149,16 @@ impl Said {
         }
     }
 
+    fn on_a_phone(&self) -> Told {
+        let (title, text) = match (self.what, &self.text) {
+            (What::Test, _) => ("Hawk".to_owned(), self.sentence()),
+            (_, Some(text)) => (self.machine.clone(), text.clone()),
+            (What::Alert, None) => (self.machine.clone(), "Needs attention".to_owned()),
+            (What::Over, None) => (self.machine.clone(), "Back to normal".to_owned()),
+        };
+        Told { machine: self.machine_id.clone(), title, text, at: self.at }
+    }
+
     fn time(&self) -> String {
         OffsetDateTime::from_unix_timestamp(self.at).ok().and_then(|at| at.format(&Rfc3339).ok()).unwrap_or_default()
     }
@@ -151,7 +167,7 @@ impl Said {
     fn body(&self, kind: WayKind) -> (&'static str, String) {
         let sentence = self.sentence();
         let body = match kind {
-            WayKind::Ntfy | WayKind::Email | WayKind::Sms => return ("text/plain; charset=utf-8", sentence),
+            WayKind::Ntfy | WayKind::Email | WayKind::Sms | WayKind::App => return ("text/plain; charset=utf-8", sentence),
             // A machine's name could call everyone in the channel.
             WayKind::Discord => json!({ "content": sentence, "allowed_mentions": { "parse": [] } }),
             WayKind::Slack => {
@@ -322,6 +338,7 @@ pub struct Teller {
     caller: Caller,
     /// None when the admin has no service that sends them.
     texts: Option<Texts>,
+    pub phones: Phones,
     said: Mutex<HashMap<i64, Vec<Instant>>>,
     started: i64,
 }
@@ -332,7 +349,7 @@ impl Teller {
     }
 
     pub fn new(private: bool, texts: Option<Texts>) -> Result<Self, String> {
-        Ok(Self { caller: Caller::new(private)?, texts, said: Mutex::default(), started: auth::now() })
+        Ok(Self { caller: Caller::new(private)?, texts, phones: Phones::default(), said: Mutex::default(), started: auth::now() })
     }
 
     /// Whether this account's machines may say one more thing, counting it.
@@ -358,6 +375,9 @@ async fn tell(state: &AppState, way: &Way, said: &Said) -> Result<(), String> {
         let mailer = state.mailer.as_ref().ok_or("this server doesn't send email")?;
         let to = String::from_utf8_lossy(&way.to);
         return mailer.send_alert(&to, &said.sentence(), &said.time()).await;
+    }
+    if way.kind == WayKind::App {
+        return phone_alerts::tell(state, &way.id, &said.on_a_phone()).await;
     }
     let address = state.secret_key.open(&way.to, &address_context(&way.id));
     let address = address.and_then(|address| String::from_utf8(address).ok()).ok_or("its address can't be read")?;
@@ -591,6 +611,8 @@ pub struct WaysView {
     email: bool,
     /// Whether this server can send text messages.
     sms: bool,
+    /// Whether it can tell the app on a phone: an older one doesn't say.
+    app: bool,
     /// Whether addresses in the server's own network can be called.
     private: bool,
 }
@@ -624,7 +646,7 @@ pub async fn list(State(state): State<AppState>, current: CurrentUser) -> Result
         .await?;
     let email = can_email(&state, &current);
     let sms = state.alerts.texts.is_some();
-    Ok(Json(WaysView { ways: rows, email, sms, private: state.alerts.caller.private }))
+    Ok(Json(WaysView { ways: rows, email, sms, app: true, private: state.alerts.caller.private }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -636,7 +658,8 @@ pub struct NewWay {
 }
 
 /// Adds a way. It's where this account's news will go, so it takes a fresh
-/// second factor. A number is sent a code first, for `confirm`.
+/// second factor. A number is sent a code first, for `confirm`; a phone gets
+/// the token to listen with, once.
 pub async fn add(
     State(state): State<AppState>,
     client: Client,
@@ -649,6 +672,7 @@ pub async fn add(
     }
     let id = uuid::Uuid::new_v4().to_string();
     let mut to_confirm = None;
+    let token = (body.kind == WayKind::App).then(auth::random_token);
     let (host, address) = if body.kind == WayKind::Sms {
         if state.alerts.texts.is_none() {
             return Err(ApiError::Conflict(NO_TEXTS.into()));
@@ -659,6 +683,8 @@ pub async fn add(
         let host = sms::masked(&number);
         to_confirm = Some((number, new_code()));
         (Some(host), sealed)
+    } else if body.kind == WayKind::App {
+        (None, Vec::new())
     } else if body.kind == WayKind::Email {
         if !can_email(&state, &current) {
             return Err(ApiError::Conflict(match &state.mailer {
@@ -673,15 +699,18 @@ pub async fn add(
     };
     let (user_id, kind, now) = (current.user.id, body.kind.name(), auth::now());
     let (new, named) = (id.clone(), name.clone());
+    let token_hash = token.as_deref().map(auth::token_hash);
     let code = to_confirm.as_ref().map(|(_, code)| state.secret_key.seal(code.as_bytes(), &code_context(&id)));
     let added = state
         .db
         .call(move |conn| {
             conn.execute(
-                "INSERT INTO alert_ways (id, user_id, kind, name, host, address, created_at, code, code_until)
-                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?9, ?10
+                "INSERT INTO alert_ways (id, user_id, kind, name, host, address, created_at, code, code_until, token_hash)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?9, ?10, ?11
                   WHERE (SELECT count(*) FROM alert_ways WHERE user_id = ?2) < ?8",
-                params![new, user_id, kind, named, host, address, now, MOST_WAYS as i64, code, now + CODE_TTL],
+                params![
+                    new, user_id, kind, named, host, address, now, MOST_WAYS as i64, code, now + CODE_TTL, token_hash,
+                ],
             )
         })
         .await?;
@@ -698,7 +727,7 @@ pub async fn add(
     }
     let event = Event::new(Kind::AlertWayAdded).by(user_id).client(&client);
     state.audit.record(event.details(Details::name(name)));
-    Ok(Json(json!({ "id": id, "confirmed": confirmed })))
+    Ok(Json(json!({ "id": id, "confirmed": confirmed, "token": token })))
 }
 
 /// Six digits.
@@ -761,6 +790,7 @@ pub async fn remove(
     Path(id): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     let user_id = current.user.id;
+    let way = id.clone();
     let name = state
         .db
         .call(move |conn| {
@@ -773,6 +803,8 @@ pub async fn remove(
         })
         .await?
         .ok_or(ApiError::NotFound)?;
+    // A phone that listens is let go.
+    state.alerts.phones.ring(&way);
     let event = Event::new(Kind::AlertWayRemoved).by(user_id).client(&client);
     state.audit.record(event.details(Details::name(name)));
     Ok(StatusCode::NO_CONTENT)

@@ -320,6 +320,18 @@ const MIGRATIONS: &[&str] = &["
     ALTER TABLE alert_ways ADD COLUMN code BLOB;
     ALTER TABLE alert_ways ADD COLUMN code_until INTEGER;
     ALTER TABLE alert_ways ADD COLUMN code_tries INTEGER NOT NULL DEFAULT 0;
+", "
+    -- What a phone listens with (phone_alerts.rs), and what waits for it,
+    -- sealed.
+    ALTER TABLE alert_ways ADD COLUMN token_hash BLOB;
+    CREATE UNIQUE INDEX alert_ways_token_hash ON alert_ways (token_hash);
+    CREATE TABLE alert_inbox (
+        id     INTEGER PRIMARY KEY AUTOINCREMENT,
+        way_id TEXT NOT NULL REFERENCES alert_ways(id) ON DELETE CASCADE,
+        sealed BLOB NOT NULL,
+        at     INTEGER NOT NULL
+    );
+    CREATE INDEX alert_inbox_way_id ON alert_inbox (way_id, id);
 "];
 
 #[derive(Clone)]

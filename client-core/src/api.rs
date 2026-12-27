@@ -123,6 +123,11 @@ impl RelayAddress {
         format!("{}/v1/dashboard", self.origin().replacen("http", "ws", 1))
     }
 
+    /// Where a phone hears about alerts.
+    pub(crate) fn alerts_socket(&self) -> String {
+        format!("{}/v1/alerts", self.origin().replacen("http", "ws", 1))
+    }
+
     /// Where machines connect.
     pub fn machine_socket(&self) -> String {
         format!("{}/v1/ws", self.origin().replacen("http", "ws", 1))
