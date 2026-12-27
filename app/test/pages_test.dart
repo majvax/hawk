@@ -1905,6 +1905,76 @@ void main() {
       ]);
     }, variant: TargetPlatformVariant.only(platform));
 
+    testWidgets('what\'s in a machine on a $name', (tester) async {
+      final dialogs = localFiles = FakeLocalFiles();
+      final client = await open(tester, size, few);
+      await press(tester, 'Living room PC');
+      await press(tester, 'INVENTORY');
+      client.events.add(watching);
+      await tester.pumpAndSettle();
+      // It's asked once it said it can.
+      expect(client.calls, contains('metrics 1'));
+      expect(client.calls, isNot(contains('metrics 7')));
+      sendMetrics(client, 17, {'hostname': 'living-room-pc', 'inventory': true});
+      await tester.pumpAndSettle();
+      expect(client.calls.last, 'metrics 7');
+      Map<String, Object?> program(String name, String version, String about, int megabytes, {bool needed = false}) => {
+        'name': name,
+        'version': version,
+        'about': about,
+        'from': 'pacman',
+        'size': megabytes * 1048576,
+        'installed': 1798329600 - megabytes * 86400,
+        if (needed) 'needed': true,
+      };
+      sendMetrics(client, 25, {
+        'os': 'Arch Linux (Linux 7.3.10)',
+        'arch': 'x86_64',
+        'maker': 'Example',
+        'model': 'Workstation 14',
+        'board': '',
+        'firmware': 'Example 1.24 08/12/2026',
+        'cpu': {'name': 'Example 8-Core Processor', 'cores': 8, 'threads': 16},
+        'memory': 32 * 1073741824,
+        'graphics': ['Example GPU'],
+        'disks': [
+          {'model': 'Example NVMe', 'size': 1000204886016, 'kind': 'nvme'},
+          {'model': '', 'size': 8001563222016, 'kind': 'hdd'},
+        ],
+        'programs': [
+          program('blender', '5.1.2-1', '3D graphics creation suite', 812),
+          program('firefox', '151.0-1', 'Fast, private and safe web browser', 281),
+          program('git', '2.55.1-1', 'The fast distributed version control system', 31),
+          program('krita', '6.0.1-1', 'Edit and paint images', 242),
+          program('zlib', '1.3.2-1', 'Compression library', 1, needed: true),
+        ],
+        'more': 0,
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('BOARD'), findsNothing);
+      expect(find.text('Disk, 7.3 TB Hard disk'), findsOneWidget);
+      expect(find.text('4 programs'), findsOneWidget);
+      await picture(tester, 'inventory-$name');
+
+      double top(String program) => tester.getTopLeft(find.textContaining(program)).dy;
+      expect(top('blender'), lessThan(top('firefox')));
+      await press(tester, 'SIZE');
+      expect(top('firefox'), lessThan(top('krita')));
+      await press(tester, 'With the 1 that others need');
+      expect(find.text('5 programs'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, 'library');
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 5 programs'), findsOneWidget);
+      await press(tester, 'SAVE AS CSV');
+      expect(dialogs.saved, ['Living-room-PC-programs.csv']);
+      expect(client.written.values.single, contains('zlib,1.3.2-1,Compression library,pacman,1048576,2026-12-26,yes'));
+
+      // One that's older.
+      sendMetrics(client, 17, {'hostname': 'living-room-pc'});
+      await tester.pumpAndSettle();
+      expect(find.textContaining('zlib'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(platform));
+
     testWidgets('a machine\'s processes on a $name', (tester) async {
       final client = await open(tester, size, few);
       await press(tester, 'Living room PC');
@@ -2258,6 +2328,8 @@ void main() {
       await picture(tester, 'alerts-$name');
       await press(tester, 'SAVE');
       // The numbers come for the rule now, whatever the tab.
+      await tester.drag(find.text('ALERTS').first, const Offset(400, 0));
+      await tester.pumpAndSettle();
       await press(tester, 'PROCESSES');
       expect(client.calls, allOf(contains('metrics 1'), isNot(contains('metrics 2'))));
       expect(kept.alerts('Living room PC').toJson()['cpu'], {'on': true, 'limit': 90, 'seconds': 5});

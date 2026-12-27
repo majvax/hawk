@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hawk/chart.dart';
+import 'package:hawk/inventory.dart';
 import 'package:hawk/machine_config.dart';
 import 'package:hawk/metrics.dart';
 import 'package:hawk/processes_pane.dart';
@@ -74,6 +75,39 @@ void main() {
     expect(pids(sortProcesses(all, by: SortBy.name, descending: false)), [4, 8, 12]);
     expect(pids(sortProcesses(all, filter: ' B.ex')), [8]);
     expect(pids(sortProcesses(all, filter: '12')), [12]);
+  });
+
+  // dashboard/src/analytics/inventory.test.ts in Dart.
+  test('installed programs, in order and for a spreadsheet', () {
+    final all = [
+      Program({'name': 'zlib', 'version': '1.10', 'from': 'pacman', 'size': 10, 'needed': true}),
+      Program({
+        'name': 'Firefox',
+        'version': '1.9',
+        'about': 'Browse the web',
+        'from': 'pacman',
+        'size': 300,
+        'installed': 1798329600,
+      }),
+      Program({'name': 'notes', 'version': '2.0', 'from': 'flatpak'}),
+    ];
+    List<String> names(List<Program> programs) => [for (final program in programs) program.name];
+    expect(names(sortPrograms(all)), ['Firefox', 'notes', 'zlib']);
+    expect(names(sortPrograms(all, needed: false, descending: true)), ['notes', 'Firefox']);
+    expect(names(sortPrograms(all, filter: ' WEB ')), ['Firefox']);
+    expect(names(sortPrograms(all, by: ProgramKey.version)), ['Firefox', 'zlib', 'notes']);
+    // Of an unknown size: last either way.
+    expect(names(sortPrograms(all, by: ProgramKey.size)), ['zlib', 'Firefox', 'notes']);
+    expect(names(sortPrograms(all, by: ProgramKey.size, descending: true)), ['Firefox', 'zlib', 'notes']);
+
+    final odd = Program({'name': '=cmd("x")', 'version': '-1', 'from': 'windows', 'needed': true});
+    expect(programsCsv([all[1], odd]).split('\r\n'), [
+      'Name,Version,About,From,Bytes,Installed,Needed by another',
+      'Firefox,1.9,Browse the web,pacman,300,2026-12-27,no',
+      '"\'=cmd(""x"")",\'-1,,windows,,,yes',
+      '',
+    ]);
+    expect(csvName('Build server / 2'), 'Build-server-2-programs.csv');
   });
 
   // dashboard/src/machineConfig.test.ts in Dart.

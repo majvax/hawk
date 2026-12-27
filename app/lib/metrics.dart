@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'inventory.dart';
 import 'machine_alerts.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
@@ -15,12 +16,14 @@ abstract final class MetricsOp {
   static const history = 3;
   static const processes = 4;
   static const alerts = 5;
+  static const inventory = 7;
   static const info = 17;
   static const sample = 18;
   static const historyData = 19;
   static const processList = 20;
   static const error = 23;
   static const alertsNow = 24;
+  static const inventoryData = 25;
 }
 
 double _number(Object? value) => value is num ? value.toDouble() : 0;
@@ -38,6 +41,7 @@ class MachineInfo {
       cores = _whole((json['cpu'] as Json?)?['cores']),
       threads = _whole((json['cpu'] as Json?)?['threads']),
       alerts = json['alerts'] == true,
+      inventory = json['inventory'] == true,
       ranges = [for (final name in json['ranges'] as List? ?? const []) ?HistoryRange.values.asNameMap()['last$name']];
 
   final String hostname;
@@ -49,6 +53,9 @@ class MachineInfo {
 
   /// It can watch its own numbers.
   final bool alerts;
+
+  /// It can say what's in it.
+  final bool inventory;
 }
 
 /// How far back the machine tells, and how often it's asked again meanwhile.
@@ -243,6 +250,7 @@ class Metrics {
 
   /// Its own rules and what came of them.
   MachineAlerts? alerts;
+  Inventory? inventory;
   String? error;
 
   Sample? get latest => samples.lastOrNull;
@@ -266,6 +274,9 @@ class Metrics {
           processes = [for (final process in _list(json['processes'])) Process(process)];
         case MetricsOp.alertsNow:
           alerts = MachineAlerts(json);
+          error = null;
+        case MetricsOp.inventoryData:
+          inventory = Inventory(json);
           error = null;
         case MetricsOp.error:
           error = json['message'] is String ? _text(json['message']) : 'the machine refused the request';
