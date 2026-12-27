@@ -1,8 +1,9 @@
 # Analytics
 
 A machine's **Analytics** and **Processes** tabs show its health: what
-it's busy with, how full it is, and what's running. They work without
-watching the screen.
+it's busy with, how full it is, and what's running. Its **Inventory** tab
+shows [what's in it](#whats-in-a-machine). They work without watching the
+screen.
 
 ## All your machines at once
 
@@ -48,6 +49,25 @@ from the kernel. Graphics cards show there if their driver says how busy they
 are, which AMD's does; the kernel's own threads aren't listed. It keeps 30 days
 of history, or as many as you say with `hawk-agent run --history-days` (up to
 90; 0 measures nothing).
+
+## What's in a machine
+
+The **Inventory** tab lists what a machine is made of (maker and model,
+processor, memory, graphics cards, disks, firmware) and the programs
+installed on it, with their version, size and when they were installed:
+
+![A machine's inventory: its hardware, and a list of installed programs](images/inventory.png)
+
+- **Windows:** what *Installed apps* in its settings shows, for the computer and
+  for whoever is signed in. Apps from the Microsoft Store aren't in it yet.
+- **Linux:** the packages of pacman, apt or rpm, and Flatpak apps. Those only
+  there because another needs them are hidden until you tick them, where pacman
+  or apt says so.
+- **Save as CSV** puts the programs on show in a file for a spreadsheet.
+
+The machine reads all this when you open the tab, and sends it to you
+encrypted. The relay can't read it, and it isn't kept anywhere. Whoever may
+see a machine's analytics may see this too.
 
 ## Temperatures
 

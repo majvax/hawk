@@ -1,6 +1,6 @@
 # Managing many machines
 
-*Status: under way. Steps 1 to 3 are built.*
+*Status: under way. Steps 1 to 4 are built.*
 
 Someone who looks after a family's PCs, a school's or a company's needs more
 than one good remote session: to see how all of them are doing, to be told
@@ -10,7 +10,7 @@ of the pieces, one machine at a time.
 
 | | Now | Missing |
 |---|---|---|
-| See | Live numbers and history, of one machine or all on one page | Hardware and software lists |
+| See | Live numbers and history, of one machine or all on one page; hardware and programs of each | Which machines have a program, or an old version of it |
 | Be told | Alerts decided on the machine, by email, text message, ntfy, Discord, Slack, a webhook, or in the app on an Android phone, closed or not | Alerts sealed for the phone, so the relay can't read them |
 | Reach | Screen, terminal, files, processes, power | Waking a PC that's off (#7) |
 | Change | Config per machine, signed updates of Hawk | The same settings for a group; Windows updates; installing software |
@@ -51,8 +51,9 @@ notifications can do better, and carry a sealed one.
 1. *(built)* **All machines on one page:** state, live numbers and history of every
    machine. Linux machines report theirs too.
 2. *(built)* **Tags and search.**
-3. **Alerts decided on the machine**, that reach a phone or a mailbox.
-4. **Inventory:** hardware, system, installed programs.
+3. *(built)* **Alerts decided on the machine**, that reach a phone or a mailbox.
+4. *(built)* **Inventory:** hardware, system, installed programs, of one machine at a
+   time. Looking for a program on all of them is still to do.
 5. **Signed jobs:** a script on one machine, a group, or a schedule.
 6. **Managed relays** (#27): the admin's key at enrolment, and teams.
 7. **Settings for a group**, Windows updates, installing software: signed jobs
