@@ -7,6 +7,7 @@ use bytes::Bytes;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use reqwest::header::{AUTHORIZATION, HeaderValue};
+use rustls::ClientConfig;
 use tokio::net::TcpStream;
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -18,7 +19,7 @@ use crate::protocol::{Command, Event};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
-type Stream = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub(crate) type Stream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SocketError {
@@ -61,17 +62,20 @@ pub struct Receiver {
 /// of the machines.
 pub async fn connect(api: &Api) -> Result<(Sender, Receiver), SocketError> {
     let token = api.token().ok_or(SocketError::SignedOut)?;
-    let mut request = api.relay().socket().into_client_request()?;
-    let mut bearer =
-        HeaderValue::from_str(&format!("Bearer {}", token.as_str())).map_err(|_| SocketError::SignedOut)?;
+    let (sink, stream) = open(api.relay().socket(), &token, &api.tls).await?.split();
+    Ok((Sender(sink), Receiver { stream, heard: Instant::now() }))
+}
+
+pub(crate) async fn open(address: String, token: &str, tls: &ClientConfig) -> Result<Stream, SocketError> {
+    let mut request = address.into_client_request()?;
+    let mut bearer = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| SocketError::SignedOut)?;
     bearer.set_sensitive(true);
     request.headers_mut().insert(AUTHORIZATION, bearer);
-    let connector = Connector::Rustls(Arc::new(api.tls.clone()));
+    let connector = Connector::Rustls(Arc::new(tls.clone()));
     // No Nagle: input goes out as it happens.
     let connecting = connect_async_tls_with_config(request, None, true, Some(connector));
     let (stream, _) = tokio::time::timeout(CONNECT_TIMEOUT, connecting).await.map_err(|_| SocketError::TimedOut)??;
-    let (sink, stream) = stream.split();
-    Ok((Sender(sink), Receiver { stream, heard: Instant::now() }))
+    Ok(stream)
 }
 
 impl Sender {
