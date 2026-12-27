@@ -1,0 +1,76 @@
+# Scripts on many machines
+
+*Status: planned. Step 5 of [managing many machines](022-managing-many-machines.md).*
+
+Run a script on one machine, on all with a tag, or every night, and see how it
+went on each. It's the most useful part of looking after many computers and
+the most dangerous: whoever can send one runs anything everywhere. So it adds
+no new way in. A script goes where a shell already may, by the same rules.
+
+## How it works
+
+1. You write a script or pick a saved one, choose the machines, and send it.
+2. Your browser or app opens a session with each machine, as **Overview** does
+   for its numbers, and sends the script over it, sealed.
+3. The machine checks who you are, runs it, and keeps the output.
+4. You read the output from the machine, over a session, whenever you like.
+
+A schedule is kept and run by the machine itself, so it goes on with the relay
+down. The results stay there too.
+
+| Who | Sees |
+|---|---|
+| The relay | That an account sent a machine a script, and when. Not its name, text or output |
+| The machine | All of it, in a record of its own that a viewer can't erase |
+| Others with a share | Nothing, unless theirs allows a shell |
+
+## Who may
+
+- **The owner**, and a share that includes a shell, for as long as it lasts. A
+  schedule is the owner's only: it would outlive the share.
+- **A fresh code**, for accounts with a second factor, as for a shell.
+- **As whom:** the user the agent runs as on Linux, and whoever is signed in on
+  Windows. As SYSTEM only where the machine's config already allows such shells
+  (`shell.system`).
+- **Off** with `jobs.enabled = false` in the machine's config, and wherever
+  `shell.enabled` is false. Both are for the machine to lock, as now.
+
+## Against mistakes
+
+Most harm will come from an honest script sent to the wrong machines.
+
+- The machines are listed by name before it's sent, never only a tag or a
+  count. More than one asks again.
+- *Try on one first* sends it to one machine, and to the rest when you've seen
+  how it went.
+- A time limit, ten minutes unless you say otherwise. Then it's stopped with
+  everything it started. **Stop** does the same on all of them.
+- One at a time on each machine, and a few waiting.
+- Sent twice by a bad connection, it runs once: each has an id the machine
+  remembers.
+- The script can be 64 KB, and the last 256 KB of output is kept, for the last
+  hundred runs.
+
+## Machines that are off
+
+A session needs the machine to be there. For one that's off, the script would
+wait on the relay, so it can't be a session's: it has to be sealed for the
+machine and signed by the sender.
+
+- The machine publishes a key for this, signed with its own, and changes it
+  now and then. The relay can't swap it for one of its own.
+- The sender signs the machine's id, the script's hash and id, and a last day
+  to run it, a week away at most. The relay can hold it back or drop it, not
+  change it, send it elsewhere or run it again.
+- The machine checks the signature and that the sender still may, when it
+  runs and not when it was sent: access taken away meanwhile counts.
+
+## In order
+
+1. Run now on machines that are online, on Linux and Windows, with the results.
+2. Schedules.
+3. Saved scripts, sealed with the account's own key.
+4. Waiting for machines that are off.
+
+Installing programs, Windows updates and settings for a group then build on
+it, as scripts of Hawk's own with a page for each.
