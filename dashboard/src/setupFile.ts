@@ -20,7 +20,11 @@ export function setupFile(enrollment: EnrollmentCode, relay: string): { name: st
 
 export function saveSetupFile(enrollment: EnrollmentCode, relay: string): void {
   const { name, text } = setupFile(enrollment, relay);
-  const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
+  saveText(name, text, "application/json");
+}
+
+export function saveText(name: string, text: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const link = document.createElement("a");
   link.href = url;
   link.download = name;

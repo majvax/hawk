@@ -1,3 +1,4 @@
+import type { Inventory } from "./inventory.js";
 import type { MachineAlerts, MachineRules } from "./machineAlerts.js";
 
 // A machine's analytics, the dashboard's side (machine/service/metrics.hpp has
@@ -12,12 +13,14 @@ export const METRICS_OP = {
   processes: 4,
   alerts: 5,
   setAlerts: 6,
+  inventory: 7,
   info: 17,
   sample: 18,
   historyData: 19,
   processList: 20,
   error: 23,
   alertsNow: 24,
+  inventoryData: 25,
 } as const;
 
 export type MetricsRange = "5m" | "1h" | "24h" | "7d" | "30d" | "90d";
@@ -32,6 +35,8 @@ export interface MachineInfo {
   ranges: MetricsRange[];
   // It can watch its own numbers (machineAlerts.ts); absent from an older one.
   alerts?: boolean;
+  // It can say what's in it (inventory.ts).
+  inventory?: boolean;
 }
 
 export interface GpuSample {
@@ -105,6 +110,7 @@ export interface MetricsState {
   history: Partial<Record<MetricsRange, History>>;
   processes: { t: number; rows: ProcessRow[] } | null;
   alerts: MachineAlerts | null; // its own rules and what came of them, once asked
+  inventory: Inventory | null; // once asked
   error: string | null;
 }
 
@@ -116,6 +122,7 @@ export const EMPTY_METRICS: MetricsState = {
   history: {},
   processes: null,
   alerts: null,
+  inventory: null,
   error: null,
 };
 
@@ -158,6 +165,10 @@ export class MetricsManager {
 
   requestProcesses(): void {
     this.sender?.(METRICS_OP.processes, {});
+  }
+
+  requestInventory(): void {
+    this.sender?.(METRICS_OP.inventory, {});
   }
 
   requestAlerts(): void {
@@ -208,6 +219,9 @@ export class MetricsManager {
       }
       case METRICS_OP.alertsNow:
         this.update({ alerts: body as MachineAlerts, error: null });
+        break;
+      case METRICS_OP.inventoryData:
+        this.update({ inventory: body as Inventory, error: null });
         break;
       case METRICS_OP.error: {
         const message = (header as { message?: unknown } | null)?.message;
