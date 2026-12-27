@@ -1,6 +1,7 @@
 #include "metrics.hpp"
 
 #include "alerts.hpp"
+#include "inventory.hpp"
 #include "win_util.hpp"
 
 // clang-format off
@@ -83,7 +84,8 @@ struct MachineInfo {
     std::vector<GpuInfo>     gpus;
     std::uint32_t            history_days = 0;
     std::vector<std::string> ranges;
-    bool                     alerts = true;  // it can watch its own numbers (alerts.hpp)
+    bool                     alerts = true;     // it can watch its own numbers (alerts.hpp)
+    bool                     inventory = true;  // it can say what's in it (inventory.hpp)
 };
 
 struct GpuSample {
@@ -1385,6 +1387,21 @@ std::string MetricsRecorder::info_json() const {
     return glz::write_json(impl_->info).value_or("{}");
 }
 
+std::string MetricsRecorder::inventory_json() const {
+    const auto&     info = impl_->info;
+    InventoryBasics basics{.hostname = info.hostname,
+                           .os = info.os,
+                           .cpu = info.cpu.name,
+                           .cores = info.cpu.cores,
+                           .threads = info.cpu.threads,
+                           .memory = info.memory,
+                           .graphics = {}};
+    for (const auto& gpu : info.gpus) {
+        basics.graphics.push_back(gpu.name);
+    }
+    return service::inventory_json(basics);
+}
+
 std::string MetricsRecorder::sample_json() const {
     const std::lock_guard lock(impl_->mutex);
     return glz::write_json(impl_->latest).value_or("{}");
@@ -1496,6 +1513,9 @@ struct MetricsChannel::Impl {
             }
             case metrics_op::processes:
                 send(viewer, metrics_op::process_list, recorder.processes_json());
+                break;
+            case metrics_op::inventory:
+                send(viewer, metrics_op::inventory_data, recorder.inventory_json());
                 break;
             case metrics_op::alerts:
                 send(viewer, metrics_op::alerts_now, recorder.alerts_json());

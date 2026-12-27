@@ -341,6 +341,9 @@ async fn the_numbers_through_a_real_relay() {
     let listed = viewer.numbers(4, json!({})).await;
     let agent = |process: &&Value| process["name"] == "hawk-agent";
     assert!(listed["processes"].as_array().unwrap().iter().find(agent).unwrap()["memory"].as_u64().unwrap() > 0);
+    assert_eq!(info["inventory"], true);
+    let inside = viewer.numbers(7, json!({})).await;
+    assert!(inside["memory"] == info["memory"] && inside["programs"].is_array(), "{}", inside["os"]);
 }
 
 /// Somewhere to be told, on this computer: the body of every call to it.
