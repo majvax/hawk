@@ -3073,6 +3073,17 @@ a.btn {
   gap: 8px;
 }
 
+.way-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.way-code .input {
+  width: 110px;
+}
+
 .way-host {
   overflow-wrap: anywhere;
 }

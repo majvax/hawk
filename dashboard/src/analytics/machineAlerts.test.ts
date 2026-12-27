@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { type AlertWay, type MachineRules, silentRules, toggled, withKnownWays } from "./machineAlerts.js";
+import { type AlertWay, type MachineRules, offered, silentRules, toggled, usableWays, withKnownWays } from "./machineAlerts.js";
 
 const rule = (enabled: boolean, tell: string[]) => ({ enabled, limit: 90, seconds: 10, tell });
 const rules: MachineRules = {
@@ -29,5 +29,19 @@ describe("alerts decided on the machine", () => {
   test("toggling a way never doubles it", () => {
     expect(toggled(["a"], "a", true)).toEqual(["a"]);
     expect(toggled(["a", "b"], "a", false)).toEqual(["b"]);
+  });
+
+  test("a number is used once it's confirmed", () => {
+    const number: AlertWay = { ...way, id: "sms", kind: "sms", host: "…678", confirmed: false };
+    expect(usableWays([way, number])).toEqual([way]);
+    expect(usableWays([way, { ...number, confirmed: true }]).length).toBe(2);
+  });
+
+  test("a server only offers what it can send", () => {
+    const view = { ways: [], email: false, private: false };
+    expect(offered("sms", view)).toBe(false); // an older one doesn't say
+    expect(offered("sms", { ...view, sms: true })).toBe(true);
+    expect(offered("email", view)).toBe(false);
+    expect(offered("ntfy", null)).toBe(true);
   });
 });

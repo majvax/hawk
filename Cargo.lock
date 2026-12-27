@@ -2453,6 +2453,7 @@ dependencies = [
  "hyper-util",
  "instant-acme",
  "lettre",
+ "percent-encoding",
  "ratatui",
  "rcgen",
  "ring",

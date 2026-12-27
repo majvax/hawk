@@ -182,6 +182,7 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `HAWK_SECRET_KEY_PATH` | `secret.key` beside the database | The key two-factor secrets are encrypted with. |
 | `HAWK_SMTP_URL` | none | Mail server, to send verification links and security notices. See [Email](#email). |
 | `HAWK_MAIL_FROM` | none | Sender address, e.g. `Hawk <hawk@example.com>`. |
+| `HAWK_SMS_URL`, `HAWK_SMS_FROM`, `HAWK_SMS_PER_DAY` | none | A service that sends alerts as text messages. See [Text messages](#text-messages). |
 | `HAWK_ALERTS_PRIVATE` | off | `1` lets [alerts](/docs/analytics#alerts) call addresses in the relay's own network, and over plain `http`: a home automation server, your own ntfy. Every account can then make the relay call them, so leave it off if you don't trust them all. |
 | `HAWK_FRONTEND` | `dashboard` | The pages to serve: `dashboard`, `website`, both with a comma, or `none`. See [Web pages](#web-pages). |
 | `FRONTEND_DIST` | `../dashboard/dist` | The built dashboard. |
@@ -290,6 +291,31 @@ nothing is sent and email addresses are taken as given.
 
 Mail is sent in the background. If it doesn't arrive, look for
 `mail: sending failed` in the relay's log.
+
+## Text messages
+
+Optional. With an account at [Twilio](https://www.twilio.com), or a service
+that takes the same request, people can get their machines'
+[alerts](/docs/analytics#alerts) as text messages. You pay for each one.
+
+```sh
+HAWK_SMS_URL='https://ACCOUNT_SID:AUTH_TOKEN@api.twilio.com/2010-04-01/Accounts/ACCOUNT_SID/Messages.json'
+HAWK_SMS_FROM='+15550001111'
+# What the whole relay may send in a day; 100 unless you say otherwise.
+HAWK_SMS_PER_DAY=100
+```
+
+The relay posts a form to that address with `To`, `From` and `Body`, and the
+user and password in it as basic authentication. With hawk-setup, add these to
+the relay's `relay.env`; updates keep them.
+
+A number is only used once its code has been typed in, so nobody can have the
+relay write to someone else more than that once. One account can cause 5 codes
+and 20 alerts a day. At Twilio, also allow only the countries you need, under
+the geographic permissions of messaging.
+
+If a message doesn't arrive, look for `text message service` in the relay's
+log: it has the service's error code.
 
 ## Manage it from the terminal
 

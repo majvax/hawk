@@ -11,6 +11,7 @@ import {
   type RuleKind,
   silentRules,
   toggled,
+  usableWays,
   wayLabel,
   withKnownWays,
 } from "../analytics/machineAlerts.js";
@@ -310,7 +311,7 @@ export function MachineAlertsPanel({
 
   useEffect(() => {
     getAlertWays().then(
-      (view) => setWays(view.ways),
+      (view) => setWays(usableWays(view.ways)),
       (caught: unknown) =>
         setError(
           caught instanceof ApiError && caught.status === 404

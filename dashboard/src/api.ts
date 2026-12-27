@@ -247,6 +247,9 @@ export const answerSignInAlert = (id: number, mine: boolean) =>
 export const getAlertWays = () => request<AlertWays>("GET", "/api/alert-ways");
 export const addAlertWay = (kind: WayKind, name: string, address: string) =>
   request<{ id: string }>("POST", "/api/alert-ways", { kind, name, address });
+// The code a new number was sent.
+export const confirmAlertWay = (id: string, code: string) =>
+  request<void>("POST", `/api/alert-ways/${id}/confirm`, { code });
 export const removeAlertWay = (id: string) => request<void>("DELETE", `/api/alert-ways/${id}`);
 export const testAlertWay = (id: string) => request<void>("POST", `/api/alert-ways/${id}/test`);
 export const getOfflineAlert = (machineId: string) =>

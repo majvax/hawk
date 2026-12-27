@@ -18,8 +18,8 @@ Each release's section becomes its release notes (see
   a machine with you, or has it from you, doesn't see them. In the native app
   too. Update the relay. See [Using a machine](/docs/using#many-machines).
 - **Alerts with nothing open.** A machine now watches its own processor, memory,
-  disks and temperature and tells you, by email, ntfy, Discord, Slack or a
-  webhook; the relay does when one goes offline. Choose who's told for each,
+  disks and temperature and tells you, by email, text message, ntfy, Discord,
+  Slack or a webhook; the relay does when one goes offline. Choose who's told for each,
   and which of them only hear that something's up. Set them in Settings and on
   a machine's new **Alerts** tab, in the native app too. Update the relay, then
   the machines. See [Analytics](/docs/analytics#alerts).

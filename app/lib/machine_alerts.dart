@@ -94,6 +94,7 @@ enum WayKind {
     'The address of a topic. Anyone who knows it can read it, so choose a name nobody would guess.',
     'https://ntfy.sh/your-topic',
   ),
+  sms('Text message', 'Your number, with its country. It gets a code to type in here.', '+33 6 12 34 56 78'),
   discord(
     'Discord',
     'In Discord: the channel\'s settings, Integrations, Webhooks, Copy webhook URL.',
@@ -122,20 +123,25 @@ class AlertWay {
       kind = WayKind.values.asNameMap()[json['kind']] ?? WayKind.webhook,
       name = json['name']! as String,
       host = json['host'] as String?,
+      confirmed = json['confirmed'] != false,
       lastError = json['lastError'] as String?;
 
   final String id;
   final WayKind kind;
   final String name;
   final String? host;
+
+  /// Not yet for a number whose code hasn't been typed in.
+  final bool confirmed;
   final String? lastError;
 }
 
-Future<({List<AlertWay> ways, bool email})> _loadWays(Client client) async {
+Future<({List<AlertWay> ways, bool email, bool sms})> _loadWays(Client client) async {
   final view = await client.get(_waysPath) as Json?;
   return (
     ways: [for (final way in (view?['ways'] as List? ?? const []).cast<Json>()) AlertWay(way)],
     email: view?['email'] == true,
+    sms: view?['sms'] == true,
   );
 }
 
@@ -155,8 +161,10 @@ class AlertWaysSection extends StatefulWidget {
 class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
   final _name = TextEditingController();
   final _address = TextEditingController();
+  final _code = TextEditingController();
   List<AlertWay>? _ways;
   bool _email = false;
+  bool _sms = false;
   WayKind _kind = WayKind.ntfy;
 
   /// The one a test just went to.
@@ -175,16 +183,18 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
   void dispose() {
     _name.dispose();
     _address.dispose();
+    _code.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
     try {
-      final (:ways, :email) = await _loadWays(client);
+      final (:ways, :email, :sms) = await _loadWays(client);
       if (!mounted) return;
       setState(() {
         _ways = ways;
         _email = email;
+        _sms = sms;
       });
     } catch (_) {
       // An older relay.
@@ -211,6 +221,12 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
     await _load();
   }
 
+  Future<void> _confirm(AlertWay way) async {
+    final right = await sending('POST', '$_waysPath/${way.id}/confirm', {'code': _code.text.trim()});
+    _code.clear();
+    if (right) await _load();
+  }
+
   Future<void> _remove(AlertWay way) async {
     await sending('DELETE', '$_waysPath/${way.id}');
     await _load();
@@ -235,18 +251,33 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
                 tag: Tag(way.kind.label),
                 details: [
                   ?way.host,
+                  if (!way.confirmed) 'not confirmed yet',
                   if (way.lastError case final failure?) 'the last one didn\'t get through: $failure',
                 ].join('  '),
                 action: Wrap(
                   spacing: 8,
                   runSpacing: 6,
                   children: [
-                    HawkButton('Test', small: true, onPressed: busy ? null : () => _test(way)),
+                    if (way.confirmed) HawkButton('Test', small: true, onPressed: busy ? null : () => _test(way)),
                     HawkButton('Remove', small: true, look: Look.danger, onPressed: busy ? null : () => _remove(way)),
                   ],
                 ),
               ),
           ]),
+        // One at a time: the last one added is the one that has a fresh code.
+        if (ways.where((way) => !way.confirmed).lastOrNull case final way?) ...[
+          Field(
+            label: 'The code sent to ${way.name}',
+            controller: _code,
+            hint: '123456',
+            keyboard: TextInputType.number,
+            onSubmitted: () => _confirm(way),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: HawkButton('Confirm', look: Look.primary, onPressed: busy ? null : () => _confirm(way)),
+          ),
+        ],
         if (_tested case final name?) DoneNote('Sent to $name. It should be there in a moment.'),
         Align(
           alignment: Alignment.centerLeft,
@@ -254,7 +285,7 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
             label: 'Tell me by',
             options: [
               for (final kind in WayKind.values)
-                if (kind != WayKind.email || _email) (kind, kind.label),
+                if ((kind != WayKind.email || _email) && (kind != WayKind.sms || _sms)) (kind, kind.label),
             ],
             value: _kind,
             onChanged: (kind) => setState(() => _kind = kind),
@@ -262,9 +293,16 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
         ),
         Field(label: 'Name', controller: _name, hint: _kind.label, onSubmitted: _add),
         if (_kind.example case final example?)
-          Field(label: 'Address', controller: _address, hint: example, keyboard: TextInputType.url, onSubmitted: _add),
+          Field(
+            label: _kind == WayKind.sms ? 'Number' : 'Address',
+            controller: _address,
+            hint: example,
+            keyboard: _kind == WayKind.sms ? TextInputType.phone : TextInputType.url,
+            onSubmitted: _add,
+          ),
         Prose(_kind.about),
         if (!_email) const Prose('Email needs a server that sends it, and an address you\'ve confirmed.'),
+        if (!_sms) const Prose('Text messages need a server that sends them.'),
         if (error case final error?) ErrorNote(error),
         Align(
           alignment: Alignment.centerLeft,
@@ -384,8 +422,8 @@ class _MachineAlertsPaneState extends State<MachineAlertsPane> with Asking {
 
   Future<void> _load() async {
     try {
-      final (:ways, email: _) = await _loadWays(client);
-      if (mounted) setState(() => _ways = ways);
+      final ways = (await _loadWays(client)).ways;
+      if (mounted) setState(() => _ways = [...ways.where((way) => way.confirmed)]);
     } catch (failure) {
       // An older one has nothing there.
       if (mounted) setState(() => error = 'This server can\'t pass alerts on: ${describe(failure)}');

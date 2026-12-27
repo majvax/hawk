@@ -849,7 +849,7 @@ pub(crate) mod tests {
             audit,
             passkeys: Arc::new(crate::passkeys::Passkeys::new(None)),
             account_refusals: Arc::default(),
-            alerts: Arc::new(crate::machine_alerts::Teller::new(false).unwrap()),
+            alerts: Arc::new(crate::machine_alerts::Teller::new(false, None).unwrap()),
         };
         (state, events)
     }
