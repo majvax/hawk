@@ -70,6 +70,7 @@ add_executable(hawk-service
     service/file_names.cpp
     service/files.cpp
     service/folder.cpp
+    service/inventory.cpp
     service/shell.cpp
     service/updater.cpp
     service/machine_identity.cpp
@@ -138,6 +139,16 @@ target_include_directories(hawk-alerts-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}
 target_link_libraries(hawk-alerts-test PRIVATE glaze::glaze)
 target_set_warning(hawk-alerts-test OFF)
 
+# What's on the computer: `hawk-inventory-test`, by CI.
+add_executable(hawk-inventory-test EXCLUDE_FROM_ALL
+    tests/inventory.cpp
+    service/inventory.cpp
+)
+target_include_directories(hawk-inventory-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(hawk-inventory-test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(hawk-inventory-test PRIVATE glaze::glaze wtsapi32)
+target_set_warning(hawk-inventory-test OFF)
+
 # Standalone per-session helper: captures the desktop via DXGI Desktop
 # Duplication and replays the viewer's input with SendInput. Must run as an
 # ordinary process in the interactive user's own session — a Session 0
@@ -199,4 +210,5 @@ if(MINGW)
     target_link_options(hawk-capture PRIVATE -static)
     target_link_options(hawk-folder-test PRIVATE -static)
     target_link_options(hawk-alerts-test PRIVATE -static)
+    target_link_options(hawk-inventory-test PRIVATE -static)
 endif()

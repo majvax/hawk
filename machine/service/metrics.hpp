@@ -25,6 +25,7 @@
 //   processes   {}                 processes body: {processes: [...]}
 //   alerts      {}                 alerts_now body: {rules, log, active}, see alerts.hpp
 //   set_alerts  {rules}            the same; only the owner's
+//   inventory   {}                 inventory_data body: hardware and programs, see inventory.cpp
 //                                  error     {message}
 //
 // History: one point a second for the last hour, in memory; one a minute
@@ -44,6 +45,7 @@ inline constexpr std::uint8_t history = 3;
 inline constexpr std::uint8_t processes = 4;
 inline constexpr std::uint8_t alerts = 5;
 inline constexpr std::uint8_t set_alerts = 6;
+inline constexpr std::uint8_t inventory = 7;
 
 inline constexpr std::uint8_t info = 17;
 inline constexpr std::uint8_t sample = 18;
@@ -51,6 +53,7 @@ inline constexpr std::uint8_t history_data = 19;
 inline constexpr std::uint8_t process_list = 20;
 inline constexpr std::uint8_t error = 23;
 inline constexpr std::uint8_t alerts_now = 24;
+inline constexpr std::uint8_t inventory_data = 25;
 }  // namespace metrics_op
 
 // Samples the machine once a second for as long as it exists, whether or
@@ -74,6 +77,8 @@ public:
     [[nodiscard]] std::string sample_json() const;
     [[nodiscard]] std::optional<std::string> history_json(std::string_view range) const;
     [[nodiscard]] std::string processes_json();
+    // What it's made of and what's installed on it (inventory.hpp).
+    [[nodiscard]] std::string inventory_json() const;
 
     // The machine's own alerts (alerts.hpp), as a viewer is shown them.
     [[nodiscard]] std::string alerts_json() const;

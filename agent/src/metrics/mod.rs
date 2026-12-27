@@ -2,6 +2,7 @@
 //! the relay. machine/service/metrics.hpp does the same on Windows; the
 //! messages are described there.
 
+mod inventory;
 mod read;
 
 use std::collections::VecDeque;
@@ -32,12 +33,14 @@ pub mod op {
     pub const PROCESSES: u8 = 4;
     pub const ALERTS: u8 = 5;
     pub const SET_ALERTS: u8 = 6;
+    pub const INVENTORY: u8 = 7;
     pub const INFO: u8 = 17;
     pub const SAMPLE: u8 = 18;
     pub const HISTORY_DATA: u8 = 19;
     pub const PROCESS_LIST: u8 = 20;
     pub const ERROR: u8 = 23;
     pub const ALERTS_NOW: u8 = 24;
+    pub const INVENTORY_DATA: u8 = 25;
 }
 
 const EVERY: Duration = Duration::from_secs(1);
@@ -240,7 +243,7 @@ fn ranges(days: u32) -> impl Iterator<Item = &'static Range> {
     RANGES.iter().filter(move |range| range.seconds || range.span <= i64::from(days) * DAY)
 }
 
-/// Where the thread that samples sends a list of processes.
+/// Where lists go that take a moment: of processes, or of what's installed.
 pub type Lists = UnboundedSender<(u64, Message)>;
 
 pub struct Metrics {
@@ -318,7 +321,7 @@ impl Metrics {
         self.alerts().told();
     }
 
-    /// Answers a viewer; a list of processes comes to `lists` instead.
+    /// Answers a viewer; what takes longer comes to `lists` instead.
     pub fn answer(&self, viewer: u64, owner: bool, asked: &Message, lists: &Lists) -> Vec<Message> {
         match asked.op {
             op::SUBSCRIBE => {
@@ -346,6 +349,14 @@ impl Metrics {
                     Ok(()) => vec![message(op::ALERTS_NOW, &alerts.shown())],
                     Err(why) => vec![refused(why)],
                 }
+            }
+            op::INVENTORY => {
+                // It may take a moment, and programs of their own.
+                let (info, lists) = (self.info.clone(), lists.clone());
+                std::thread::spawn(move || {
+                    let _ = lists.send((viewer, message(op::INVENTORY_DATA, &inventory::read(&info))));
+                });
+                Vec::new()
             }
             op::PROCESSES => {
                 let _ = self.wanted.send((viewer, lists.clone()));

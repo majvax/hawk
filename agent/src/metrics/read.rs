@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::unix_millis;
 use crate::alerts::Reading;
 
-const SECTOR: u64 = 512;
+pub const SECTOR: u64 = 512;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Info {
@@ -23,6 +23,8 @@ pub struct Info {
     pub ranges: Vec<&'static str>,
     /// It can be told what's worth an alert (crate::alerts).
     pub alerts: bool,
+    /// It can say what's in it (inventory.rs).
+    pub inventory: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -123,15 +125,15 @@ fn tenth(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
 }
 
-fn text(path: impl AsRef<Path>) -> String {
+pub fn text(path: impl AsRef<Path>) -> String {
     fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).trim_end().to_owned()).unwrap_or_default()
 }
 
-fn number(path: impl AsRef<Path>) -> Option<u64> {
+pub fn number(path: impl AsRef<Path>) -> Option<u64> {
     text(path).parse().ok()
 }
 
-fn names(folder: &str) -> Vec<String> {
+pub fn names(folder: &str) -> Vec<String> {
     let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     entries.filter_map(|entry| entry.file_name().into_string().ok()).collect()
 }
@@ -279,6 +281,28 @@ fn os_name() -> String {
     format!("{} (Linux {kernel})", name.unwrap_or("Linux").trim_matches('"'))
 }
 
+fn pci_ids() -> String {
+    ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids"].iter().map(text).find(|ids| !ids.is_empty()).unwrap_or_default()
+}
+
+fn card_folders() -> Vec<String> {
+    let mut cards = names("/sys/class/drm");
+    cards.retain(|name| name.strip_prefix("card").is_some_and(|n| n.bytes().all(|byte| byte.is_ascii_digit())));
+    cards.sort();
+    cards
+}
+
+/// The names of all graphics cards, whether or not they say how busy they are.
+pub fn graphics() -> Vec<String> {
+    let ids = pci_ids();
+    let id = |card: &str, name: &str| {
+        let id = text(Path::new("/sys/class/drm").join(card).join("device").join(name));
+        id.strip_prefix("0x").map(str::to_owned)
+    };
+    let name = |card: &String| pci_name(&ids, &id(card, "vendor")?, &id(card, "device")?);
+    card_folders().iter().filter_map(name).collect()
+}
+
 /// A graphics card that says how busy it is, which amdgpu's do.
 struct Card {
     name: String,
@@ -287,20 +311,17 @@ struct Card {
 }
 
 fn cards() -> Vec<Card> {
-    let mut cards = names("/sys/class/drm");
-    cards.retain(|name| name.strip_prefix("card").is_some_and(|n| n.bytes().all(|byte| byte.is_ascii_digit())));
-    cards.sort();
-    let ids = ["/usr/share/hwdata/pci.ids", "/usr/share/misc/pci.ids"].iter().map(text).find(|ids| !ids.is_empty());
+    let ids = pci_ids();
     let card = |name: String| {
         let device = Path::new("/sys/class/drm").join(name).join("device");
         number(device.join("gpu_busy_percent"))?;
         let id = |file| text(device.join(file)).trim_start_matches("0x").to_owned();
-        let name = ids.as_deref().and_then(|ids| pci_name(ids, &id("vendor"), &id("device")));
+        let name = pci_name(&ids, &id("vendor"), &id("device"));
         let sensor = fs::read_dir(device.join("hwmon")).ok().and_then(|mut found| found.next()?.ok());
         let temperature = sensor.map(|sensor| sensor.path().join("temp1_input"));
         Some(Card { name: name.unwrap_or_else(|| "Graphics".to_owned()), device, temperature })
     };
-    cards.into_iter().filter_map(card).collect()
+    card_folders().into_iter().filter_map(card).collect()
 }
 
 /// What the list of PCI devices calls one: vendors start a line, and their
@@ -378,6 +399,7 @@ impl Reader {
             history_days,
             ranges,
             alerts: true,
+            inventory: true,
         }
     }
 
