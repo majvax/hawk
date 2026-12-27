@@ -195,6 +195,9 @@ export function AlertWaysSection(): JSX.Element | null {
           {view !== null && view.sms !== true && (
             <span className="field-hint">Text messages need a server that sends them.</span>
           )}
+          <span className="field-hint">
+            An Android phone can also be told directly: in Hawk's app, open Settings, then Alerts.
+          </span>
           {error !== null && <Alert>{error}</Alert>}
           <div>
             <button type="submit" className="btn btn-primary" disabled={busy || view === null}>

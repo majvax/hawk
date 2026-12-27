@@ -5,7 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'account.dart';
 import 'controls.dart';
 import 'format.dart';
+import 'kept.dart';
 import 'main.dart';
+import 'notifications.dart';
+import 'phone_alerts.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
@@ -105,7 +108,10 @@ enum WayKind {
     'The address of an incoming webhook, from your Slack app\'s settings.',
     'https://hooks.slack.com/services/…',
   ),
-  webhook('Webhook', 'Called with a POST and JSON: event, machine, message, details, at.', 'https://example.com/hook');
+  webhook('Webhook', 'Called with a POST and JSON: event, machine, message, details, at.', 'https://example.com/hook'),
+
+  /// Not to choose: a phone adds itself.
+  app('Phone app', '', null);
 
   const WayKind(this.label, this.about, this.example);
 
@@ -136,12 +142,13 @@ class AlertWay {
   final String? lastError;
 }
 
-Future<({List<AlertWay> ways, bool email, bool sms})> _loadWays(Client client) async {
+Future<({List<AlertWay> ways, bool email, bool sms, bool app})> _loadWays(Client client) async {
   final view = await client.get(_waysPath) as Json?;
   return (
     ways: [for (final way in (view?['ways'] as List? ?? const []).cast<Json>()) AlertWay(way)],
     email: view?['email'] == true,
     sms: view?['sms'] == true,
+    app: view?['app'] == true,
   );
 }
 
@@ -165,6 +172,10 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
   List<AlertWay>? _ways;
   bool _email = false;
   bool _sms = false;
+  bool _app = false;
+
+  /// Null where the app can't be told once it's closed.
+  PhoneState? _phone;
   WayKind _kind = WayKind.ntfy;
 
   /// The one a test just went to.
@@ -177,10 +188,15 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
   void initState() {
     super.initState();
     unawaited(_load());
+    // Back from the system's question about the battery.
+    _lifecycle = AppLifecycleListener(onResume: () => unawaited(_look()));
   }
+
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _name.dispose();
     _address.dispose();
     _code.dispose();
@@ -189,16 +205,38 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
 
   Future<void> _load() async {
     try {
-      final (:ways, :email, :sms) = await _loadWays(client);
+      final (:ways, :email, :sms, :app) = await _loadWays(client);
       if (!mounted) return;
       setState(() {
         _ways = ways;
         _email = email;
         _sms = sms;
+        _app = app;
       });
+      await _look();
     } catch (_) {
       // An older relay.
     }
+  }
+
+  Future<void> _look() async {
+    final phone = await phoneAlerts.state();
+    if (mounted) setState(() => _phone = phone);
+  }
+
+  bool _isThisPhone(AlertWay way) => way.kind == WayKind.app && way.id == _phone?.way;
+
+  Future<void> _addPhone(PhoneState phone) async {
+    if (!await allowNotifications()) {
+      setState(() => error = 'Notifications are blocked for Hawk: allow them in the phone\'s settings first.');
+      return;
+    }
+    final way = {'kind': WayKind.app.name, 'name': phone.name};
+    final added = await doing(() => client.send('POST', _waysPath, way));
+    if (added case {'id': final String id, 'token': final String token}) {
+      await phoneAlerts.start(way: id, relay: client.relay(), pin: kept.pin, token: token);
+    }
+    await _load();
   }
 
   Future<void> _add() async {
@@ -232,6 +270,32 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
     await _load();
   }
 
+  /// Telling this phone while the app is closed.
+  List<Widget> _thisPhone(List<AlertWay> ways, PhoneState phone) {
+    Widget button(String text, VoidCallback pressed, {Look look = Look.plain}) => Align(
+      alignment: Alignment.centerLeft,
+      child: HawkButton(text, look: look, onPressed: busy ? null : pressed),
+    );
+    if (!ways.any(_isThisPhone)) {
+      return [
+        const Prose(
+          'This phone can be told directly, with the app closed. It then keeps a small connection to your relay, and '
+          'no other service is involved. Android shows a quiet notification for as long.',
+        ),
+        button('Tell this phone', () => _addPhone(phone), look: Look.primary),
+      ];
+    }
+    return [
+      if (!phone.unlimited) ...[
+        const Prose(
+          'To save battery, Android holds alerts back while the phone lies still. Let Hawk run in the background to '
+          'get them at once.',
+        ),
+        button('Allow it', () => unawaited(phoneAlerts.unlimit())),
+      ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final ways = _ways;
@@ -250,6 +314,7 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
                 title: way.name,
                 tag: Tag(way.kind.label),
                 details: [
+                  if (_isThisPhone(way)) 'this phone',
                   ?way.host,
                   if (!way.confirmed) 'not confirmed yet',
                   if (way.lastError case final failure?) 'the last one didn\'t get through: $failure',
@@ -278,6 +343,7 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
             child: HawkButton('Confirm', look: Look.primary, onPressed: busy ? null : () => _confirm(way)),
           ),
         ],
+        if (_phone case final phone? when _app) ..._thisPhone(ways, phone),
         if (_tested case final name?) DoneNote('Sent to $name. It should be there in a moment.'),
         Align(
           alignment: Alignment.centerLeft,
@@ -285,7 +351,13 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
             label: 'Tell me by',
             options: [
               for (final kind in WayKind.values)
-                if ((kind != WayKind.email || _email) && (kind != WayKind.sms || _sms)) (kind, kind.label),
+                if (switch (kind) {
+                  WayKind.email => _email,
+                  WayKind.sms => _sms,
+                  WayKind.app => false,
+                  _ => true,
+                })
+                  (kind, kind.label),
             ],
             value: _kind,
             onChanged: (kind) => setState(() => _kind = kind),

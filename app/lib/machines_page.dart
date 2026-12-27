@@ -20,6 +20,7 @@ import 'machine_filter.dart';
 import 'machine_settings.dart';
 import 'notifications.dart';
 import 'main.dart';
+import 'phone_alerts.dart';
 import 'metrics.dart';
 import 'relay.dart';
 import 'settings_page.dart';
@@ -114,6 +115,12 @@ class _MachinesPageState extends State<MachinesPage> {
     unawaited(_meet());
     _alerts.addListener(_onAlerts);
     onNotificationPressed(_openPressed);
+    unawaited(
+      openedByNotification().then((id) {
+        _toOpen = id;
+        if (_machines.isNotEmpty) _openAsked();
+      }),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) Overlay.of(context).insert(_toasts);
     });
@@ -150,6 +157,14 @@ class _MachinesPageState extends State<MachinesPage> {
   });
 
   /// Not out of a view of another one: its own toast is there too.
+  /// What a notification asked for before the machines were there.
+  String? _toOpen;
+
+  void _openAsked() {
+    if (_toOpen case final id? when mounted) _openPressed(id);
+    _toOpen = null;
+  }
+
   void _openPressed(String id) {
     if (_machine(id) case final machine? when !_viewing) _open(machine);
   }
@@ -189,6 +204,7 @@ class _MachinesPageState extends State<MachinesPage> {
           _connected.value = false;
         case AppEvent_Machines(:final machines):
           setState(() => _machines = machines);
+          _openAsked();
           machines.forEach(_checkKey);
         case AppEvent_OwnerSeen(:final email, :final key):
           tryKeeping(kept.ownerSeen(widget.client.relay(), email, key));
@@ -216,6 +232,7 @@ class _MachinesPageState extends State<MachinesPage> {
   Future<void> _signOut() async {
     // First, so that it's forgotten even if the app is closed now.
     tryKeeping(kept.signedOut(byThem: true));
+    unawaited(phoneAlerts.leave());
     try {
       await widget.client.logOut();
     } catch (error) {

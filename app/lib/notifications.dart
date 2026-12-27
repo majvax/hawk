@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// The system's notifications. Its other sides are
@@ -37,3 +38,16 @@ void onNotificationPressed(ValueChanged<String>? pressed) => _channel.setMethodC
           if (call.arguments case final String open when call.method == 'pressed') pressed(open);
         },
 );
+
+/// What the notification that started the app is to open, asked for once. Only
+/// a phone tells while the app is closed.
+Future<String?> openedByNotification() async {
+  if (defaultTargetPlatform != TargetPlatform.android) return null;
+  try {
+    return await _channel.invokeMethod<String>('opened');
+  } on PlatformException {
+    return null;
+  } on MissingPluginException {
+    return null;
+  }
+}

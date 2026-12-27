@@ -18,6 +18,7 @@ use crate::tls::{self, Pin};
 
 /// Longer than two of the relay's pings.
 const QUIET: Duration = Duration::from_secs(150);
+const LEAVING: Duration = Duration::from_secs(10);
 const FIRST_WAIT: Duration = Duration::from_secs(5);
 /// Asking more often would wear the battery while the relay is away.
 const LONGEST_WAIT: Duration = Duration::from_secs(600);
@@ -113,6 +114,23 @@ impl Alerts {
                 _ => self.socket = None,
             }
         }
+    }
+
+    /// Has the relay forget this phone, if it can be reached now.
+    pub async fn leave(&mut self) {
+        let told = async {
+            if self.socket.is_none() {
+                self.socket = open(self.relay.alerts_socket(), &self.token, &self.tls).await.ok();
+            }
+            if let Some(socket) = &mut self.socket {
+                let leave = serde_json::json!({ "leave": true }).to_string();
+                let _ = socket.send(Message::Text(leave.into())).await;
+                // It hangs up once it has.
+                while let Some(Ok(_)) = socket.next().await {}
+            }
+        };
+        let _ = tokio::time::timeout(LEAVING, told).await;
+        self.socket = None;
     }
 
     /// Waits first, unless it's the first time or the last connection was

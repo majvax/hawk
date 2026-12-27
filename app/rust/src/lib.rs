@@ -5,6 +5,8 @@
 pub mod api;
 mod files;
 mod frb_generated;
+#[cfg(any(target_os = "android", test))]
+mod listen;
 mod pictures;
 mod sound;
 mod source;

@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -17,16 +18,23 @@ class Notifications(private val activity: Activity, private val channel: MethodC
     private val manager = activity.getSystemService(NotificationManager::class.java)
     private var asking: MethodChannel.Result? = null
 
+    /** What the app was opened with, until Dart asks. */
+    private var opened = activity.intent?.getStringExtra(OPEN)
+
     init {
-        manager.createNotificationChannel(NotificationChannel(ALERTS, "Alerts", NotificationManager.IMPORTANCE_HIGH))
+        prepare(activity)
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "allow" -> allow(result)
             "show" -> {
-                show(call.argument("tag")!!, call.argument("title")!!, call.argument("body")!!, call.argument("open")!!)
+                show(activity, call.argument("tag")!!, call.argument("title")!!, call.argument("body")!!, call.argument("open")!!)
                 result.success(null)
+            }
+            "opened" -> {
+                result.success(opened)
+                opened = null
             }
             else -> result.notImplemented()
         }
@@ -51,32 +59,41 @@ class Notifications(private val activity: Activity, private val channel: MethodC
         return true
     }
 
-    private fun show(tag: String, title: String, body: String, open: String) {
-        val pressed =
-            PendingIntent.getActivity(
-                activity,
-                tag.hashCode(),
-                Intent(activity, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(OPEN, open),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-        val notification =
-            Notification.Builder(activity, ALERTS)
-                .setSmallIcon(R.drawable.notification)
-                .setContentTitle(title)
-                .setContentText(body)
-                .setContentIntent(pressed)
-                .setAutoCancel(true)
-                .build()
-        manager.notify(tag, 0, notification)
-    }
-
     fun onIntent(intent: Intent) {
         intent.getStringExtra(OPEN)?.let { channel.invokeMethod("pressed", it) }
     }
 
-    private companion object {
-        const val ALERTS = "alerts"
-        const val OPEN = "open"
-        const val ASK = 3
+    companion object {
+        private const val ALERTS = "alerts"
+        private const val OPEN = "open"
+        private const val ASK = 3
+
+        fun prepare(context: Context) {
+            val channel = NotificationChannel(ALERTS, "Alerts", NotificationManager.IMPORTANCE_HIGH)
+            context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+        }
+
+        /** [at] is when it happened, in milliseconds. */
+        fun show(context: Context, tag: String, title: String, body: String, open: String, at: Long = System.currentTimeMillis()) {
+            val pressed =
+                PendingIntent.getActivity(
+                    context,
+                    tag.hashCode(),
+                    Intent(context, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra(OPEN, open),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+            val notification =
+                Notification.Builder(context, ALERTS)
+                    .setSmallIcon(R.drawable.notification)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(Notification.BigTextStyle().bigText(body))
+                    .setWhen(at)
+                    .setShowWhen(true)
+                    .setContentIntent(pressed)
+                    .setAutoCancel(true)
+                    .build()
+            context.getSystemService(NotificationManager::class.java).notify(tag, 0, notification)
+        }
     }
 }
