@@ -17,5 +17,7 @@ for page in $(sed -n 's/.*{ slug: "\([a-z-]*\)", doc:.*/\1/p' ../src/pages/Docs.
   cp index.html "docs/$page/index.html"
 done
 cp index.html 404.html
+# What a link to it shows (dashboard/website/index.html).
+cp ../website/share.jpg .
 # Files that start with an underscore are served too.
 touch .nojekyll
