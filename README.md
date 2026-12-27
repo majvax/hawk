@@ -1,5 +1,9 @@
 # Hawk
 
+[<img src="dashboard/website/share.jpg" alt="A PC's screen travelling as blocks through Hawk's mark to a phone">](https://majvax.github.io/hawk/)
+
+**[Website](https://majvax.github.io/hawk/)** · **[Docs](https://majvax.github.io/hawk/docs)**
+
 A self-hosted, private remote desktop: control your own Windows PCs from any
 browser, without exposing your home network or relying on a third party. The
 PC and the browser both connect *out* to a relay you run, and what passes
