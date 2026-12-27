@@ -11,7 +11,7 @@ of the pieces, one machine at a time.
 | | Now | Missing |
 |---|---|---|
 | See | Live numbers and history, of one machine or all on one page | Hardware and software lists |
-| Be told | Alerts decided on the machine, by email, ntfy, Discord, Slack or a webhook | SMS; the app's own notifications while it's closed |
+| Be told | Alerts decided on the machine, by email, text message, ntfy, Discord, Slack or a webhook | The app's own notifications while it's closed |
 | Reach | Screen, terminal, files, processes, power | Waking a PC that's off (#7) |
 | Change | Config per machine, signed updates of Hawk | The same settings for a group; Windows updates; installing software |
 | Do | A terminal on one machine | A script on many, now or on a schedule, with its results kept |
