@@ -19,10 +19,14 @@ Each release's section becomes its release notes (see
   too. Update the relay. See [Using a machine](/docs/using#many-machines).
 - **Alerts with nothing open.** A machine now watches its own processor, memory,
   disks and temperature and tells you, by email, text message, ntfy, Discord,
-  Slack or a webhook; the relay does when one goes offline. Choose who's told for each,
-  and which of them only hear that something's up. Set them in Settings and on
-  a machine's new **Alerts** tab, in the native app too. Update the relay, then
-  the machines. See [Analytics](/docs/analytics#alerts).
+  Slack or a webhook; the relay does when one goes offline. Choose who's told
+  for each, and which of them only hear that something's up. Set them in Settings
+  and on a machine's new **Alerts** tab, in the native app too. Update the relay,
+  then the machines. See [Analytics](/docs/analytics#alerts).
+- **Alerts on your Android phone with the app closed**, straight from your relay
+  with no other service. Turn it on in the app: *Settings*, *Alerts*, *Tell this
+  phone*. Update the relay and the app. See
+  [Analytics](/docs/analytics#on-an-android-phone).
 - **Choose the relay's web pages.** Installing a relay now asks which pages it
   serves: the dashboard as before, a new website with what Hawk is and the
   docs, both, or none for the apps only. In a script, `--frontend`; in a

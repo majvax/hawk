@@ -23,6 +23,7 @@ files.
 | `lib/full_screen.dart`, `linux/runner/window_channel.cc`, `windows/runner/flutter_window.cpp` | Filling the screen |
 | `lib/notifications.dart`, `linux/runner/notification_channel.cc`, `windows/runner/notifications.cpp`, `Notifications.kt` | The system's notifications |
 | `lib/machine_alerts.dart` | What a machine tells with no app open, and by which ways, as in `dashboard/src/analytics/machineAlerts.ts` |
+| `lib/phone_alerts.dart` | Alerts on an Android phone with the app closed: `AlertsService.kt` listens, through `rust/src/listen.rs` |
 | `lib/alerts.dart`, `lib/alert_watch.dart` | What's worth a warning, as in `dashboard/src/analytics/alerts.ts` and `useAlerts.ts`: change them together |
 | `lib/add_machine.dart`, `lib/enrollment.dart` | Adding a PC, as in `dashboard/src/pages/Machines.tsx` and `dashboard/src/setupFile.ts`: change them together |
 | `lib/admin_page.dart` | The relay's accounts, for its admin, as in `dashboard/src/pages/Admin.tsx`: change them together |
@@ -118,6 +119,9 @@ The relay asks for a fresh two-factor code before it changes any of this, if you
 webhook), and a machine's *Alerts* tab what each one tells. The machine checks that by itself, and the relay passes it on.
 
 <img src="alerts-tab.png" width="300" alt="A PC's Alerts tab on a phone: offline for five minutes and a busy processor tell the phone">
+
+On an Android phone, *Tell this phone* makes it one of those ways. A foreground service then keeps a connection to the
+relay (`/v1/alerts`), with a token that's only good for that, and starts again with the phone.
 
 *Set up* at the end of that tab, or *Alerts* on a machine that's shared with you, sets what this app warns of itself: a busy processor, memory or a disk nearly full, too hot, or
 offline. They're checked while the app is open. Offline is checked for every machine; the rest only for the one you're

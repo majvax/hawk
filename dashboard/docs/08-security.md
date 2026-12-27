@@ -59,6 +59,9 @@ have to trust with your screen.
   for that way. The relay only uses ways the owner's own account set up,
   whatever the machine asks for, and keeps their addresses encrypted. It
   doesn't call addresses in its own network unless its admin allows it.
+- **A phone that's told of alerts listens with a key of its own**, which opens
+  nothing else: no machine, no account. The relay keeps only its hash, and what
+  waits for the phone encrypted. Removing the phone in Settings ends it.
 - **It connects out only.** Nothing listens on the PC, so there's nothing
   to reach from outside.
 - **It pins the relay's key**, so a rogue certificate authority or an
