@@ -403,6 +403,13 @@ const MIGRATIONS: &[&str] = &["
         PRIMARY KEY (person, fleet_id)
     ) WITHOUT ROWID;
     CREATE INDEX fleet_people_fleet_id ON fleet_people (fleet_id);
+    -- Shares for one visit that had it: the change that gave it.
+    CREATE TABLE fleet_used (
+        fleet_id TEXT    NOT NULL REFERENCES fleets(id) ON DELETE CASCADE,
+        share    TEXT    NOT NULL,
+        once     INTEGER NOT NULL,
+        PRIMARY KEY (fleet_id, share, once)
+    ) WITHOUT ROWID;
 "];
 
 #[derive(Clone)]
