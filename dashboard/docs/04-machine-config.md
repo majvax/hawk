@@ -29,25 +29,30 @@ feature **off**, and the log says why
 ## On Linux
 
 A [Linux computer](/docs/machine#linux-computers) has the same file, with the
-same rules, in `~/.local/state/hawk-agent/config.toml`. `hawk-agent` reads it
-when it starts:
+same rules, in `/etc/hawk-agent/config.toml`. `hawk-agent` reads it when it
+starts:
 
 ```sh
-systemctl --user restart hawk-agent
+sudo systemctl restart hawk-agent
 ```
 
 It has the tables for what it can do so far: `[[stream]]`, `[[displays]]`,
 `[[shell]]`, `[[jobs]]`, `[[metrics]]`, `[[relay]]` and `[[locked]]`. What
 differs:
 
-- **A table or a setting it doesn't have is a mistake**, `[[clipboard]]` and
-  `shell.system` included. An unknown table also locks every setting.
+- **A table or a setting it doesn't have is a mistake**, `[[clipboard]]`
+  included. An unknown table also locks every setting.
 - **`shell.command`** is empty for your login shell. Anything else is a command
   line that shell runs, such as `tmux new -A -s hawk`.
+- **`shell.user`** is whose shells and scripts they are while nobody is signed in
+  at the screen, as on a server. Never root; empty for nobody, as on Windows. Only
+  a Linux machine has it. Locking `shell.enabled` or `shell.command` locks it too.
+- **`shell.system`** lets the owner, and never a share, open shells and run
+  scripts as **root**, as it does SYSTEM on Windows.
 - **`relay.url`** is where its relay is, which enrolling writes there.
 - **The primary display** is the one at the top left, at 0,0.
 - **A file others can write to** is ignored, and shells are off.
-- Its log is `journalctl --user -u hawk-agent`.
+- Its log is `journalctl -u hawk-agent`.
 
 ## A full example
 

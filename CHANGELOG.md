@@ -83,9 +83,9 @@ Each release's section becomes its release notes (see
   Hyprland, Sway and desktops like them its screen, mouse and keyboard, from
   the dashboard or your phone. Its analytics and processes too, with up to 90
   days of history kept on it. What viewers may do is up to its own config file,
-  as on Windows: shells and scripts are off until you turn them on. It runs as
-  your own user, not root. No sound,
-  clipboard or files yet, and no screen on GNOME or KDE. Update the
+  as on Windows: shells and scripts are off until you turn them on. One command
+  installs it as a service, and shells are the signed-in user's, or root's for the
+  owner alone if you allow that. No sound, clipboard or files yet, and no screen on GNOME or KDE. Update the
   relay first. See [Linux computers](/docs/machine#linux-computers).
 - **Passkeys can be made in Edge and Chrome.** They refused what the relay
   asked for ("Requested protection policy is inconsistent…"), whatever the

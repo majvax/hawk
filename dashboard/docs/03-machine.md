@@ -107,37 +107,47 @@ trust it: remove the machine and enroll it again with a new code.
 
 On Linux you get a **terminal**, and on some desktops the **screen**, with
 the mouse and keyboard, and its [**analytics**](/docs/analytics). There's no
-sound, clipboard or files yet. It runs one program, `hawk-agent`, as your own user.
+sound, clipboard or files yet. One program does it, `hawk-agent`, which runs as a
+service, as on Windows.
 
 ![A Linux desktop in the app, with two terminals side by side](images/linux-screen.png)
 
 ![A Linux computer's terminal in the dashboard, with a few commands run](images/linux-terminal.png)
 
-1. Download `hawk-agent-<version>-linux-x64` (or `arm64`) from the releases
-   and put it where your programs are:
+1. Download `hawk-agent-<version>-linux-x64` (or `arm64`) from the releases,
+   and in that folder:
 
    ```sh
-   install -Dm755 hawk-agent-*-linux-x64 ~/.local/bin/hawk-agent
+   install -m755 hawk-agent-*-linux-x64 hawk-agent
    ```
 
 2. In the dashboard, **Machines → Add machine**, and run the Linux command it
-   shows, as your own user:
+   shows, in the same folder:
 
    ```sh
-   hawk-agent enroll --relay relay.example.com --pin wqsPIpg8...xW0= --code 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J
+   sudo ./hawk-agent install --relay relay.example.com --pin wqsPIpg8...xW0= --code 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J
    ```
 
    **Shells and scripts are off**, as on Windows. Add `--shell on` to have them,
    or turn them on later in its [config file](#its-config-file).
 
-3. Try it with `hawk-agent run`, or have it start by itself:
+That's all: it runs now, and whenever the computer does. It needs systemd, which
+most distributions have. Its log is `journalctl -u hawk-agent`.
 
-   ```sh
-   mkdir -p ~/.config/systemd/user
-   hawk-agent unit > ~/.config/systemd/user/hawk-agent.service
-   systemctl --user enable --now hawk-agent
-   loginctl enable-linger    # also while you're not signed in
-   ```
+### Whose shells they are
+
+The service is root's, and what it starts isn't:
+
+- **Shells and scripts are the signed-in user's**, whoever sits at the screen, as on
+  Windows. That user can't read this machine's key or change its config file
+  without `sudo`.
+- **While nobody is signed in**, as on a server, they're those of the user in
+  `shell.user`. That's you, if you installed it with `sudo`; `--user NAME` picks
+  another. With none there, there are no shells until somebody signs in.
+- **Root's are for the owner only**, never a share, and off unless
+  `system = true` under `[[shell]]` allows them.
+
+![Choosing root for a new shell on a Linux machine, with a warning](images/linux-root-shell.png)
 
 ### The screen
 
@@ -149,16 +159,22 @@ It needs:
 - **`ffmpeg`** 5.1 or later, from your distribution. It encodes with the
   graphics card if it can, otherwise with the processor.
 
-`hawk-agent run` says which it is: `the screen can be watched`, or why not. It
-finds the desktop by itself, also when you sign in after it started, within 15
-seconds.
+Its log says which it is: `the screen can be watched`, or why not. It finds the
+desktop by itself once you sign in, within 15 seconds.
 
 - **Nobody is asked first**, so that you can get in while you're away. The
   agent itself decides who may: you, and whoever you share the computer with.
-- **To keep it to shells**, add `--no-screen`: `ExecStart=... run --no-screen`
-  in the service file.
-- **The sign-in screen isn't there**: the agent is your user's program, and
-  starts showing the desktop once you're signed in.
+- **To keep it to shells**, run `sudo systemctl edit hawk-agent`, add this, and
+  restart it:
+
+  ```ini
+  [Service]
+  ExecStart=
+  ExecStart=/usr/local/bin/hawk-agent run --no-screen
+  ```
+
+- **The sign-in screen isn't there**: it shows the desktop once somebody is
+  signed in, and follows when another user takes over the screen.
 - **Several screens** are shown one at a time. *All displays* changes nothing
   yet.
 
@@ -168,42 +184,42 @@ seconds.
 
 What viewers may do is decided on the computer, by the same
 [config file](/docs/machine-config#on-linux) as on Windows, with the same
-defaults and the same locked settings. It's in
-`~/.local/state/hawk-agent/config.toml`, and the owner sees it in the
-**Config** tab.
+defaults and the same locked settings. It's `/etc/hawk-agent/config.toml`, which
+only root can change, and the owner sees it in the **Config** tab.
 
 To turn shells on, set `enabled = true` under `[[shell]]`, then restart it:
 
 ```sh
-systemctl --user restart hawk-agent
+sudo systemctl restart hawk-agent
 ```
 
 ![A Linux machine's Config tab, with the locked settings marked](images/linux-config.png)
 
 ### Good to know
 
-- **Shells are your user's**, with your login shell and its history, once
-  they're turned on. They go on for 8 hours without anyone watching
-  (`keep_minutes`), and end with the agent, so also when it restarts.
+- **Shells** have that user's login shell and its history. They go on for 8 hours
+  without anyone watching (`keep_minutes`), and end with the service, so also
+  when it restarts.
 - **Sharing** has the same [levels](/docs/sharing#access-levels) as on
   Windows. Without a screen there's only *Shell only* to offer.
-- **Whoever has a shell, or control, can do whatever you can** on that
-  computer, which includes editing its config file. Locked settings are locked
-  in the dashboard, not from them.
-- **[Scripts](/docs/using#scripts)** run as your user too, for whoever has a
+- **Whoever has a shell, or control, can do whatever that user can.** If they may
+  use `sudo` without a password, that's everything, this config file included.
+- **[Scripts](/docs/using#scripts)** run as that user too, for whoever has a
   shell. `enabled = false` under `[[jobs]]` keeps them off. Those
-  [on a schedule](/docs/using#on-a-schedule) run while the agent does, by the
+  [on a schedule](/docs/using#on-a-schedule) run while the service does, by the
   computer's own clock.
-- **As root** it refuses to run, unless you add `--allow-root`: every shell
-  would be a root shell.
-- **Its key** is in `~/.local/state/hawk-agent`, which only your user can
-  read. It isn't kept in a TPM, so the dashboard shows *Software*.
-- **Verify it** with `hawk-agent fingerprint`, if the dashboard asks.
-- **It doesn't update itself** yet: replace the file, and restart it with
-  `systemctl --user restart hawk-agent`.
-- **Remove it** in the dashboard, then
-  `systemctl --user disable --now hawk-agent` and delete the program, the
-  service file and that folder.
+- **Its key** is in `/var/lib/hawk-agent`, which only root can read. It isn't
+  kept in a TPM, so the dashboard shows *Software*.
+- **Verify it** with `sudo hawk-agent fingerprint`, if the dashboard asks.
+- **It doesn't update itself** yet: download the new one, and run
+  `sudo ./hawk-agent install` with nothing else. It stays enrolled, and keeps its
+  config.
+- **Remove it** in the dashboard, then `sudo hawk-agent uninstall`. That deletes
+  the program, its key and its config too.
+- **Without systemd**, enroll it with `sudo ./hawk-agent enroll` and the same
+  options, and have your init system start `hawk-agent run` as root. Run as an
+  ordinary user, it does everything as that user, and keeps its key and config in
+  `~/.local/state/hawk-agent`: whoever has a shell there can change them.
 
 ## Where things are on the PC
 

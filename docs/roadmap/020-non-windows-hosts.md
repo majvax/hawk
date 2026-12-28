@@ -5,9 +5,9 @@ screen, mouse and keyboard on Hyprland, Sway and other wlroots desktops,
 through [`hawk-agent`](../../agent/README.md). A machine lists what it has in
 its hello (`features`), and the relay and dashboard leave out the rest, so
 sound, clipboard and files can be added one at a time. It works as a Windows
-machine does: the same config file, defaults, locked settings and share levels.
-Still open: running as a system service, so that a shell can't change them;
-GNOME and KDE, through the portal, and macOS. What follows was written before
+machine does: the same config file, defaults, locked settings and share levels,
+and a service that starts shells and shows the desktop as the signed-in user.
+Still open: GNOME and KDE, through the portal, and macOS. What follows was written before
 any of it.
 
 The relay, the dashboard, the protocol, the account and sharing model and

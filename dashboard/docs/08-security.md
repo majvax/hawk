@@ -47,10 +47,12 @@ have to trust with your screen.
 ## The machine side
 
 - **The service runs as SYSTEM**, so it can capture the lock screen and
-  UAC prompts. That's what makes them controllable remotely.
+  UAC prompts. That's what makes them controllable remotely. On Linux it runs as
+  root, and the screen is shown by a helper that runs as the signed-in user and has
+  none of the machine's keys.
 - **Shells and files run as the signed-in user.** The one exception is off
   unless it's turned on at the PC: `shell.system` lets the owner, never a
-  share, open shells as SYSTEM. The machine checks both itself, for every
+  share, open shells as SYSTEM, or as root on Linux. The machine checks both itself, for every
   shell, and writes who opened it to its own log. The relay's activity log
   only says that a shell was used, not that it was SYSTEM's.
 - **A shell left running belongs to the account that opened it**, by its
@@ -76,7 +78,8 @@ have to trust with your screen.
   service. Either way the machine refuses PID 0 and 4, Windows' own
   processes (`csrss`, `wininit`, `smss`, `lsass`, `services`, `winlogon`,
   `svchost`, `dwm`, `fontdrvhost`, System), anything marked critical or protected, and Hawk itself, and it
-  names the process by PID and start time, so a reused PID is never hit.
+  names the process by PID and start time, so a reused PID is never hit. A Linux
+  machine refuses PID 1 and Hawk itself.
 - **A machine checks its own alerts.** Its numbers are sealed for you, so the
   relay can't hold them against a limit; the machine does, and only its owner
   sets the limits. What it then asks the relay to pass on ("CPU over 90%") the

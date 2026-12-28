@@ -1,8 +1,9 @@
 # Agent
 
 `hawk-agent` makes a Linux computer a Hawk machine: its terminal, how
-busy it is, and its screen on desktops that allow it. It runs as an ordinary user, and every shell
-is that user's. How to install it is in `/docs/machine` in the dashboard
+busy it is, and its screen on desktops that allow it. It's a system service, and
+what it starts for viewers is the signed-in user's. How to install it is in
+`/docs/machine` in the dashboard
 ([dashboard/docs/03-machine.md](../dashboard/docs/03-machine.md)).
 
 To the relay and the viewers it's what `machine/service` is on Windows: it
@@ -14,6 +15,8 @@ What each share may do, and what's on by default, is the same on both.
 | File | |
 |---|---|
 | `src/unix.rs` | The commands. |
+| `src/service.rs`, `hawk-agent.service` | Installing it, and removing it. |
+| `src/account.rs` | Who is signed in, and starting programs as them. |
 | `src/state.rs` | This machine's key and what it remembers, on disk. |
 | `src/config.rs` | What its owner allows (`config.toml`), and changing it from the dashboard. |
 | `src/access.rs` | Who the owner's signatures let in. |
@@ -22,6 +25,7 @@ What each share may do, and what's on by default, is the same on both.
 | `src/scripts.rs` | Scripts sent to it, and what they printed. As in `machine/service/scripts.cpp`: change them together. |
 | `src/waiting.rs` | Scripts left for it while it was off. As in `machine/service/waiting.cpp`: change them together. |
 | `src/schedule.rs` | When those that run by themselves are due. As in `machine/service/schedule.hpp`. |
+| `src/desk.rs` | The screen, through a helper that runs as whoever is signed in. |
 | `src/screen/wayland.rs` | The desktop: its screens, and what it says. |
 | `src/screen/capture.rs` | Taking pictures while someone watches. |
 | `src/screen/ffmpeg.rs`, `flv.rs` | Encoding them. |
@@ -32,6 +36,20 @@ What each share may do, and what's on by default, is the same on both.
 It lists what it has as its features: `shell`, `metrics`, `config`, and `screen`
 when there's a desktop to show. The relay offers viewers nothing else. Whether
 its config lets anyone use them, it says as each viewer joins.
+
+## Accounts
+
+- **The service is root's**, so that a shell can't read the machine's key or
+  change its config: `/var/lib/hawk-agent` and `/etc/hawk-agent`.
+- **Who is signed in** is whoever has the session shown on `seat0`, from logind's
+  files in `/run/systemd`. While nobody has, it's `shell.user`, which Windows has
+  no such thing for: a Linux server has nobody at its screen, ever. Never root.
+- **Changing user is the last thing before a program starts** (`Account::enter`),
+  with nothing of the service's environment left.
+- **The desktop is only its user's.** So the service starts itself again as them
+  (`hawk-agent desktop`), and the two talk over a pipe. That helper is started and
+  ended as people sign in and out, and holds no keys.
+- **Run as an ordinary user**, everything is that user's, as in the tests.
 
 ## The screen
 
@@ -65,3 +83,6 @@ HAWK_RELAY_BIN=target/debug/hawk-relay cargo test -p hawk-agent -- --include-ign
 The last tests go through a real relay: a shell, as your own user, and the
 screen of a desktop started for it (`tests/relay.rs` says how). They never see
 the desktop you're using.
+
+`tests/service/run.sh` installs the service in a container with a systemd of its
+own, and has somebody sign in at its screen. It needs `podman`.
