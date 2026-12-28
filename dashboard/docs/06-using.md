@@ -356,6 +356,25 @@ hundred runs, with the last 256 KB of what they printed. **Find earlier ones**
 asks the machines that are online for theirs. Other people never see yours,
 except a machine's owner, who sees every script run on it and can stop it.
 
+### When a machine is off
+
+As soon as a script ends, its machine also leaves a copy of the results on your
+relay. So they're on the Scripts page of every device you sign in to, the native
+app too, whether the machine is still on or not.
+
+![The Scripts page with all seven machines offline: the results of last night's backup are there, with the two machines that ran out of space first](images/script-copies.png)
+
+- **Only you can read them.** The machine encrypts them for the account that sent
+  the script. The relay, its admin and the machine's owner can't open that copy.
+- **Schedules too.** One made before your relay and machines had this keeps no
+  copies until you **Change** it and save it again.
+- **There's room for** the last hundred runs of each machine, and 64 MB in all
+  unless your relay's admin [set it otherwise](/docs/relay#environment-variables). The oldest go
+  first.
+- **Remove the copy** deletes a script's results from the relay. The machines keep
+  theirs.
+- A machine that loses its connection sends its copy once it's back.
+
 Good to know:
 
 - **It gets no input.** A script that asks a question gets no answer, so use

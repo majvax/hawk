@@ -24,6 +24,12 @@ Each release's section becomes its release notes (see
   read them. A browser that's already signed in asks for your password once.
   Update the relay; the machines need no update. See
   [Saved scripts](/docs/using#saved-scripts).
+- **Results from machines that are off.** A machine now leaves a copy of how your
+  script went on the relay, encrypted so only you can open it. Read last night's
+  results in the morning, whatever has been turned off since, in the native app
+  too. `HAWK_RESULTS_MB` sets how much each account can keep (64 MB). Update the
+  relay, then the machines. See
+  [When a machine is off](/docs/using#when-a-machine-is-off).
 - **All your machines on one page.** The overview now shows every machine's CPU,
   memory and network on one time line, from the last five minutes to ninety
   days, with totals and every disk, the fullest first. Point at a moment to

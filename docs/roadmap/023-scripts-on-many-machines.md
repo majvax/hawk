@@ -1,6 +1,6 @@
 # Scripts on many machines
 
-*Status: under way. Steps 1 and 2 are built, and saved scripts. Step 5 of [managing many machines](022-managing-many-machines.md).*
+*Status: under way. Steps 1 to 4 are built. Step 5 of [managing many machines](022-managing-many-machines.md).*
 
 Run a script on one machine, on all with a tag, or every night, and see how it
 went on each. It's the most useful part of looking after many computers and
@@ -22,7 +22,7 @@ down. The results stay there too.
 
 | Who | Sees |
 |---|---|
-| The relay | That an account sent a machine a script, and when. Not its name, text or output |
+| The relay | That an account sent a machine a script, when, and how much it printed. Not its name, text or output |
 | The machine | All of it, in a record of its own that a viewer can't erase |
 | Others with a share | Nothing, unless theirs allows a shell |
 
@@ -40,9 +40,9 @@ readable, with no machine to visit:
 - **Search** through all of it, **send again to those that failed**, and save it
   all as one file.
 
-A machine that has gone off since can't be asked for its output. So from step 4
-on, the relay also keeps a copy sealed for your account, which only your
-browser and app can open.
+A machine that has gone off since can't be asked for its output. So the relay
+also keeps a copy sealed for your account, which only your browser and app can
+open.
 
 ## Who may
 
@@ -100,6 +100,21 @@ Most harm will come from an honest script sent to the wrong machines.
 - Saving says which version it was made from, so two devices don't overwrite each
   other.
 
+## A copy of the results
+
+- The machine sends it as soon as a script ends, so runs nobody watched have one
+  too. It's sent until the relay answers that it has it.
+- Whoever sends a script or a schedule hands the machine a random key, and the same
+  key sealed with their account's. The machine seals with the first and sends the
+  second along. So the account needs no key pair of its own, only someone who had
+  the key can have made a copy, and a machine can open nothing but its own.
+- The key is bound to the machine, and each part to its run, so the relay can't
+  pass one off as another.
+- The relay takes one only for an account that has access to that machine. A machine
+  gets an eighth of an account's room at most, so a shared one can't push out the
+  rest.
+- Reading one asks for no code: it does nothing on any machine.
+
 ## Machines that are off
 
 A session needs the machine to be there. For one that's off, the script would
@@ -120,7 +135,7 @@ machine and signed by the sender.
    on one page.
 2. *(built)* Schedules, kept and run by the machine.
 3. *(built)* Saved scripts, sealed with the account's own key.
-4. A copy of the results, sealed the same way.
+4. *(built)* A copy of the results on the relay, sealed by the machine.
 5. Waiting for machines that are off.
 
 Installing programs, Windows updates and settings for a group then build on

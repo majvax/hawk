@@ -81,7 +81,8 @@ believed about the client's address; see
 relay, by address; accounts have lists of their own, which
 `hawk-relay clear-networks <email>` clears; see [Address lists](../docs/004-security.md#address-lists)),
 `HAWK_AUDIT_RETENTION_DAYS` (how many days the audit log keeps events,
-default 90, `0` for forever; pruned hourly), `HAWK_BACKUP_DIR`,
+default 90, `0` for forever; pruned hourly), `HAWK_RESULTS_MB` (what each
+account's copies of scripts' results may come to, default 64, `0` for none), `HAWK_BACKUP_DIR`,
 `HAWK_BACKUP_INTERVAL` and `HAWK_BACKUP_KEEP` (scheduled backups, below),
 `HAWK_METRICS_TOKEN` and `HAWK_METRICS_ADDR` (metrics, below), and
 `HAWK_SERVER_ROOT` (the directory the default paths are relative to;

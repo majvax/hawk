@@ -12,6 +12,11 @@ have to trust with your screen.
   identity key, so only you can open them. The relay sees how many there are,
   how long they are, and when you saved them. It could hand you an older version
   of one: the date beside it is from inside the encryption.
+- **Read how your scripts went.** The machine encrypts the copy it leaves on the
+  relay with a key your browser made for that machine and handed to it, encrypted.
+  The relay sees which machine it's from, when it came, which copies are of the same
+  script, and how much was printed. It could lose one, but not change it or pass it
+  off as another's.
 - **Learn your password.** Your browser derives what it sends from it.
   The relay stores a hash of that, and your identity key encrypted.
 - **Give anyone access to your machine.** The machine checks your signed
