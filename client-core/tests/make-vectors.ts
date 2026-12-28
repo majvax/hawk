@@ -16,6 +16,7 @@ import {
   exportPrivateKey,
   exportPublicKey,
   fingerprint,
+  fromBase64,
   generateExchangeKey,
   generateSigningKey,
   hkdf,
@@ -31,6 +32,7 @@ import {
 const { ViewSession, binding, codeHash, signGrant, signRevocation } = await import("../../dashboard/src/security/e2e.js");
 const { signUp, storeKeyOf } = await import("../../dashboard/src/security/keys.js");
 const { sealSaved } = await import("../../dashboard/src/scripts/saved.js");
+const { boundTo, handKey } = await import("../../dashboard/src/scripts/copies.js");
 
 // --- An account, as signUp uploads it --------------------------------------
 
@@ -65,6 +67,21 @@ const saved = {
   header: { name: keep.name, language: keep.language, minutes: 30, account: "system", at: 1_800_000_000_000 },
   script: keep.script,
   sealed: await sealSaved(await storeKeyOf(accountKey), "0123456789abcdef", keep, 1_800_000_000_000),
+};
+
+// --- How a script went, with this script as the machine --------------------
+
+const handed = await handKey(await storeKeyOf(accountKey), "machine-1");
+const resultKey = await aesKey(fromBase64(handed.key));
+const about = { id: "run-1", name: "Nightly bäckup", state: "done", code: 3, length: 13, from: 0 };
+const result = {
+  machine: "machine-1",
+  run: "run-1",
+  handed,
+  about,
+  output: "it failed: é\n",
+  sealedAbout: toBase64(await seal(resultKey, utf8(JSON.stringify(about)), boundTo("run-1", "about"))),
+  sealedOutput: toBase64(await seal(resultKey, utf8("it failed: é\n"), boundTo("run-1", "output"))),
 };
 
 // --- A view, with this script as the machine -------------------------------
@@ -220,6 +237,7 @@ const vectors = {
     wrappedKey: upload.wrappedKey,
   },
   saved,
+  result,
   machine: {
     id: machine,
     publicKey: toBase64(machineKey),

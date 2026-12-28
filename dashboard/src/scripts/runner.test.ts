@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 
 import type { DashboardCommand, DashboardEvent, Machine } from "../protocol.js";
-import { PART_BYTES, SCRIPT_OP } from "./protocol.js";
-import { type RunnerState, NOTHING_SENT, ScriptRunner } from "./runner.js";
+import type { Copy, Handed } from "./copies.js";
+import { PART_BYTES, SCRIPT_OP, parseRun } from "./protocol.js";
+import { type RunnerOptions, type RunnerState, NOTHING_SENT, ScriptRunner } from "./runner.js";
 
 const machine = (id: string, overrides: Partial<Machine> = {}): Machine =>
   ({ id, name: id, hostname: id, online: true, singleView: false, role: "owner", scripts: ["shell"], ...overrides }) as Machine;
@@ -12,7 +13,12 @@ const machine = (id: string, overrides: Partial<Machine> = {}): Machine =>
 const settled = () => new Promise((resolve) => setTimeout(resolve, 25));
 
 // A relay and its machines, as far as the runner sees them.
-function world({ confirms = true, elevated = true, numbers = true } = {}) {
+function world({
+  confirms = true,
+  elevated = true,
+  numbers = true,
+  hand,
+}: { confirms?: boolean; elevated?: boolean; numbers?: boolean; hand?: RunnerOptions["hand"] } = {}) {
   let hear: ((event: DashboardEvent) => void) | null = null;
   let cutOff: (() => void) | null = null;
   let asked = 0;
@@ -68,6 +74,7 @@ function world({ confirms = true, elevated = true, numbers = true } = {}) {
       return confirms;
     },
     onChange: (next) => (state = next),
+    hand,
   });
   const answer = (deviceId: string, op: number, header: object, data = "") =>
     say({ type: "shell", deviceId, sealed: JSON.stringify([op, header, data]) });
@@ -331,5 +338,105 @@ describe("the script runner", () => {
     answer("a", SCRIPT_OP.scheduled, { id: "schedules", last: true }, "[]");
     await settled();
     expect(state().schedules.map(({ id, machines: on }) => [id, on.map(({ machineId }) => machineId)])).toEqual([["one", ["b"]]]);
+  });
+});
+
+describe("copies on the relay", () => {
+  const copy = (machineId: string, id: string, output: string | Error, more: object = {}): Copy => {
+    const run = { id, name: "Nightly", state: "done", code: 3, sent: 5, length: 9, from: 0, mine: true, ...more };
+    return {
+      machineId,
+      run: parseRun(run)!,
+      read: async () => {
+        if (output instanceof Error) throw output;
+        return new TextEncoder().encode(output);
+      },
+    };
+  };
+
+  test("each machine is handed a key of its own, for what's sent and what's scheduled", async () => {
+    const handed = (id: string): Handed => ({ key: `for ${id}`, sealed: "s" });
+    const { runner, machines, order, take } = world({ hand: async (id) => handed(id) });
+    runner.run({ ...order, machines: ["a", "b"] }, machines);
+    const when = { every: "days", days: [1], hour: 3, minute: 0 } as never;
+    runner.schedule({ ...order, system: false, when, catchUp: true, machines: ["a"] }, machines);
+    await settled();
+    const got = take().map(({ machine: to, op, header }) => [to, op, header.copy]);
+    expect(got).toContainEqual(["a", SCRIPT_OP.run, handed("a")]);
+    expect(got).toContainEqual(["b", SCRIPT_OP.run, handed("b")]);
+    expect(got).toContainEqual(["a", SCRIPT_OP.schedule, handed("a")]);
+  });
+
+  test("a script is sent without one rather than not at all", async () => {
+    const { runner, machines, order, take } = world({ hand: () => Promise.reject(new Error("no relay")) });
+    runner.run({ ...order, machines: ["a"] }, machines);
+    await settled();
+    const [sent] = take();
+    expect(sent?.op).toBe(SCRIPT_OP.run);
+    expect(sent?.header).not.toHaveProperty("copy");
+  });
+
+  test("an earlier one is read without its machine", async () => {
+    const { runner, state, result, other } = world();
+    const off = [machine("a", { online: false }), machine("b", { online: false })];
+    runner.showCopies([copy("a", "x", "it failed"), copy("gone", "x", "?"), copy("b", "x", "", { length: 0 })], off);
+    expect(state().sent).toMatchObject([{ id: "x", name: "Nightly", script: null, copied: true }]);
+    expect(result("a")).toMatchObject({ phase: "done", code: 3, loaded: false, output: "" });
+    expect(result("b")).toMatchObject({ loaded: true });
+    runner.read("x");
+    await settled();
+    expect(result("a")).toMatchObject({ loaded: true, output: "it failed", cut: false });
+    expect(other).toEqual([]);
+
+    runner.forgetCopies("x");
+    expect(state().sent).toEqual([]);
+  });
+
+  test("one that's waited for comes from the relay once its machine is gone", async () => {
+    const { runner, machines, order, say, answer, result, take } = world();
+    const id = runner.run({ ...order, machines: ["a", "b"] }, machines);
+    await settled();
+    answer("a", SCRIPT_OP.state, { id, state: "running", length: 0, from: 0 });
+    answer("a", SCRIPT_OP.output, { id, offset: 0 }, "it ");
+    answer("b", SCRIPT_OP.state, { id, state: "running", length: 0, from: 0 });
+    await settled();
+    // Both still talk to us: they'll say the rest themselves.
+    runner.showCopies([copy("b", id, "a copy")], machines);
+    await settled();
+    expect(result("b")).toMatchObject({ phase: "running", output: "" });
+
+    const off = machine("a", { online: false });
+    say({ type: "machine_updated", machine: off });
+    await settled();
+    expect(result("a")).toMatchObject({ phase: "running", away: true });
+    runner.showCopies([copy("a", id, "it failed", { from: 4 })], [off, machine("b")]);
+    await settled();
+    expect(result("a")).toMatchObject({ phase: "done", away: false, output: "it failed", loaded: true, cut: true });
+
+    // Back again, it isn't asked for what's here.
+    take();
+    say({ type: "machine_updated", machine: machine("a") });
+    await settled();
+    expect(take().filter(({ machine: to }) => to === "a")).toEqual([]);
+    runner.forgetCopies(id);
+    expect(result("a")).toMatchObject({ output: "it failed" });
+  });
+
+  test("the machine is asked for one that can't be read", async () => {
+    const { runner, machines, result, take, answer } = world();
+    const lost = [copy("a", "x", new Error("not found"))];
+    runner.showCopies(lost, machines);
+    // Not by itself: that can take a code.
+    runner.readCopies("x");
+    await settled();
+    expect(take()).toEqual([]);
+    runner.showCopies(lost, machines);
+    runner.read("x");
+    await settled();
+    expect(take()).toMatchObject([{ machine: "a", op: SCRIPT_OP.watch, header: { id: "x", offset: 0 } }]);
+    answer("a", SCRIPT_OP.state, { id: "x", state: "done", code: 3, length: 4, from: 0 });
+    answer("a", SCRIPT_OP.output, { id: "x", offset: 0 }, "here");
+    await settled();
+    expect(result("a")).toMatchObject({ loaded: true, output: "here" });
   });
 });
