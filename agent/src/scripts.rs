@@ -1,6 +1,6 @@
 //! Scripts sent to this machine (docs/roadmap/023): run one at a time, as
-//! this user, with the output kept for whoever sent them. They come over the
-//! shell channel, from whoever may open a shell.
+//! whoever is signed in (account.rs), with the output kept for whoever sent
+//! them. They come over the shell channel, from whoever may open a shell.
 //!
 //!   viewer -> machine                         machine -> viewer
 //!   run   {id, name, language, minutes,       state  {id, state, ...}
@@ -42,6 +42,9 @@
 //! One can also be left for this machine while it's off (waiting.rs).
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -59,10 +62,12 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
 use crate::access::{Access, Admission};
+use crate::account::{Account, Accounts};
+use crate::config::Config;
 use crate::hub::Message;
-use crate::pty::{CHUNK, exit_code, plain_environment};
+use crate::pty::{CHUNK, exit_code};
 use crate::schedule::{self, When};
-use crate::shells::Reply;
+use crate::shells::{NOBODY, Reply, SYSTEM};
 use crate::state::ScriptFolder;
 use crate::waiting::{Left, Mailbox, Taken, Verdict};
 
@@ -112,8 +117,11 @@ const MAX_HANDED: usize = 170;
 const UNHEARD: Duration = Duration::from_secs(120);
 /// How long a script has to end once it's asked to.
 const GRACE: Duration = Duration::from_secs(3);
+/// Where a script is while it runs as someone else. Gone with the service.
+const LENT: &str = "/run/hawk-agent";
 /// Of the listing, in one message: well under [`CHUNK`].
 const LISTED_AT_ONCE: usize = 20;
+const NOT_AS_ROOT: &str = "this machine doesn't let you run scripts as root";
 const NO_SCHEDULE: &str = "this machine doesn't have that schedule any more";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +170,9 @@ pub struct Record {
     /// What to seal a copy for the relay with, until it has one.
     #[serde(default)]
     copy: Option<Handed>,
+    /// As root rather than whoever is signed in.
+    #[serde(default)]
+    system: bool,
 }
 
 /// A script that runs by itself, as it's kept on disk.
@@ -182,6 +193,8 @@ struct Schedule {
     script: String,
     #[serde(default)]
     copy: Option<Handed>,
+    #[serde(default)]
+    system: bool,
 }
 
 /// The end of what a script printed.
@@ -262,7 +275,9 @@ enum What {
 
 pub struct Scripts {
     folder: ScriptFolder,
-    home: PathBuf,
+    accounts: Accounts,
+    /// Whether the owner may have them run as root.
+    system: bool,
     /// By number, in the order they came.
     runs: BTreeMap<u64, Run>,
     waiting: VecDeque<u64>,
@@ -307,6 +322,7 @@ struct Header {
     catch_up: bool,
     paused: bool,
     copy: Option<Handed>,
+    account: Option<String>,
 }
 
 pub fn now() -> i64 {
@@ -330,19 +346,24 @@ fn tidy(name: &str) -> String {
     if name.is_empty() { "Script".to_owned() } else { name.to_owned() }
 }
 
+/// As the protocol has it: said only for root.
+fn account(system: bool) -> Option<&'static str> {
+    system.then_some(SYSTEM)
+}
+
 impl Record {
     /// As viewers get it. Never whose it is, but whether it's theirs.
     fn shown(&self, mine: bool) -> Value {
         json!({
             "id": self.id, "name": self.name, "language": self.language, "minutes": self.minutes, "state": self.state,
             "code": self.code, "message": self.message, "sent": self.sent, "started": self.started, "ended": self.ended,
-            "length": self.length, "mine": mine, "schedule": self.schedule,
+            "length": self.length, "mine": mine, "schedule": self.schedule, "account": account(self.system),
         })
     }
 }
 
 impl Scripts {
-    pub fn new(folder: ScriptFolder, home: PathBuf) -> Self {
+    pub fn new(folder: ScriptFolder, accounts: Accounts, config: &Config) -> Self {
         let (tell, events) = mpsc::channel(32);
         let mut runs = BTreeMap::new();
         for (serial, mut record) in folder.load::<Record>() {
@@ -356,7 +377,8 @@ impl Scripts {
         let mailbox = folder.mailbox();
         Self {
             folder,
-            home,
+            accounts,
+            system: config.root_shells(),
             runs,
             schedules,
             waiting: VecDeque::new(),
@@ -450,6 +472,10 @@ impl Scripts {
         found.find(|(_, run)| run.record.by == who.key).or(any).map(|(serial, _)| *serial)
     }
 
+    fn may_be_root(&self, who: &Admission) -> bool {
+        self.system && who.role == "owner"
+    }
+
     fn receive(
         &mut self,
         viewer: u64,
@@ -463,8 +489,11 @@ impl Scripts {
         if let Some((serial, _)) = sent_before {
             return self.watch(*serial, viewer, who, 0);
         }
+        let system = header.account.as_deref() == Some(SYSTEM);
         let refused = if who.single_view.is_some() {
             Some("a share for one viewing can't run scripts")
+        } else if system && !self.may_be_root(who) {
+            Some(NOT_AS_ROOT)
         } else if !LANGUAGES.contains(&header.language.as_str()) {
             Some("this machine doesn't run that kind of script")
         } else if header.length == 0 || header.length > MAX_SCRIPT {
@@ -494,6 +523,7 @@ impl Scripts {
             length: 0,
             schedule: None,
             copy: header.copy.clone().filter(|copy| copy.key().is_ok() && copy.sealed.len() <= MAX_HANDED),
+            system,
         };
         let key = (viewer, header.id.clone());
         let schedule = scheduled.then(|| (header.when.clone(), header.catch_up, header.paused));
@@ -561,7 +591,8 @@ impl Scripts {
             let (verdict, news) = self.mailbox.check(&held, machine, access, now);
             dealt.news |= news;
             let problem = match verdict {
-                Verdict::Now(_) if self.is_full() => {
+                // Until there's room, or somebody signs in.
+                Verdict::Now(taken) if self.is_full() || !self.has_account(&taken.header) => {
                     self.held.push(held);
                     continue;
                 }
@@ -583,9 +614,16 @@ impl Scripts {
         dealt
     }
 
+    fn has_account(&self, header: &hawk_client::waiting::Header) -> bool {
+        header.account.as_deref() == Some(SYSTEM) || self.accounts.user().is_some()
+    }
+
     fn take(&mut self, Taken { order, who, header, script }: Taken) -> Vec<Reply> {
+        let system = header.account.as_deref() == Some(SYSTEM);
         let refused = if !LANGUAGES.contains(&header.language.as_str()) {
             Some("this machine doesn't run that kind of script")
+        } else if system && !self.may_be_root(&who) {
+            Some(NOT_AS_ROOT)
         } else if script.is_empty() || script.len() > MAX_SCRIPT {
             Some("a script is 64 KB at most, and not empty")
         } else {
@@ -607,6 +645,7 @@ impl Scripts {
             length: 0,
             schedule: None,
             copy: header.copy.filter(|copy| copy.key().is_ok() && copy.sealed.len() <= MAX_HANDED),
+            system,
         };
         tracing::info!("the script {:?} was left here", record.name);
         let serial = if known { Err("it ran before".to_owned()) } else { self.put_in_line(record, who, &script) };
@@ -664,7 +703,7 @@ impl Scripts {
         (when, catch_up, paused): (When, bool, bool),
         script: Vec<u8>,
     ) -> Vec<Reply> {
-        let Record { id, by, name, language, minutes, copy, .. } = record;
+        let Record { id, by, name, language, minutes, copy, system, .. } = record;
         let known = self.numbered(&id);
         let Ok(script) = String::from_utf8(script) else {
             return vec![error(viewer, &id, "a script that's scheduled has to be text")];
@@ -674,7 +713,7 @@ impl Scripts {
         }
         let number = known.unwrap_or_else(|| self.schedules.keys().next_back().map_or(1, |last| last + 1));
         let taken = schedule::wall(now(), &TimeZone::system());
-        let schedule = Schedule { id, by, name, language, minutes, when, catch_up, paused, taken, script, copy };
+        let schedule = Schedule { id, by, name, language, minutes, when, catch_up, paused, taken, script, copy, system };
         if let Err(why) = self.folder.save_schedule(number, &schedule) {
             return vec![error(viewer, &schedule.id, &format!("couldn't keep the schedule: {why}"))];
         }
@@ -739,7 +778,7 @@ impl Scripts {
             json!({
                 "id": schedule.id, "name": schedule.name, "language": schedule.language, "minutes": schedule.minutes,
                 "when": schedule.when, "catch_up": schedule.catch_up, "paused": schedule.paused, "next": next,
-                "latest": latest.map(|run| run.record.shown(true)),
+                "account": account(schedule.system), "latest": latest.map(|run| run.record.shown(true)),
             })
         };
         let shown: Vec<Value> = schedules.iter().map(shown).collect();
@@ -760,6 +799,10 @@ impl Scripts {
                 schedule.taken = here;
             }
             let Some((turn, missed)) = schedule::due(&schedule.when, schedule.taken, now, &zone) else { continue };
+            // It waits for somebody to sign in.
+            if schedule.catch_up && !schedule.system && self.accounts.user().is_none() {
+                continue;
+            }
             schedule.taken = turn;
             let schedule = schedule.clone();
             if missed && !schedule.catch_up {
@@ -800,6 +843,7 @@ impl Scripts {
             length: 0,
             schedule: Some(schedule.id.clone()),
             copy: schedule.copy.clone(),
+            system: schedule.system,
         };
         let owner = Admission {
             key: schedule.by.clone(),
@@ -822,7 +866,15 @@ impl Scripts {
         {
             let Some(run) = self.runs.get_mut(&serial) else { continue };
             let limit = Duration::from_secs(u64::from(run.record.minutes) * 60);
-            let started = start(&self.folder.script(serial), &self.home, limit, serial, &self.tell, &mut self.tasks);
+            let system = run.record.system;
+            let account = match if system { self.accounts.root() } else { self.accounts.user() } {
+                _ if system && !self.system => Err("this machine doesn't let scripts run as root any more"),
+                Some(account) => Ok(account),
+                None => Err(if system { "this machine's agent doesn't run as root" } else { NOBODY }),
+            };
+            let started = account.map_err(str::to_owned).and_then(|account| {
+                start(&self.folder.script(serial), &account, limit, serial, &self.tell, &mut self.tasks)
+            });
             match started {
                 Ok(stop) => {
                     run.stop = Some(stop);
@@ -1070,9 +1122,36 @@ fn interpreter(script: &[u8]) -> Option<(PathBuf, Option<String>)> {
     (!path.is_empty()).then(|| (path.into(), (!argument.is_empty()).then(|| argument.to_owned())))
 }
 
+/// The script where `account` can read it, for as long as this is kept: what
+/// the agent remembers is root's.
+struct Lent(PathBuf, bool);
+
+impl Lent {
+    fn to(account: &Account, script: &Path, text: &[u8], serial: u64) -> std::io::Result<Self> {
+        if account.is_own() {
+            return Ok(Self(script.to_owned(), false));
+        }
+        std::fs::DirBuilder::new().recursive(true).mode(0o711).create(LENT)?;
+        let lent = Self(Path::new(LENT).join(format!("{serial}.script")), true);
+        let _ = std::fs::remove_file(&lent.0);
+        let mut file = OpenOptions::new().write(true).create_new(true).mode(0o400).open(&lent.0)?;
+        file.write_all(text)?;
+        std::os::unix::fs::fchown(&file, Some(account.uid), None)?;
+        Ok(lent)
+    }
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        if self.1 {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
 fn start(
     script: &Path,
-    home: &Path,
+    account: &Account,
     limit: Duration,
     serial: u64,
     tell: &mpsc::Sender<Event>,
@@ -1087,8 +1166,9 @@ fn start(
     // One pipe for both, so that errors stay where they were printed.
     let (output, printed) = std::io::pipe().map_err(couldnt)?;
     let mut command = Command::new(&program);
-    command.args(argument).arg(script).current_dir(home);
-    plain_environment(&mut command, home);
+    let lent = Lent::to(account, script, &text, serial).map_err(|why| format!("couldn't keep the script: {why}"))?;
+    command.args(argument).arg(&lent.0);
+    account.enter(&mut command);
     command.env("TERM", "dumb");
     command.stdin(Stdio::null()).stdout(printed.try_clone().map_err(couldnt)?).stderr(printed);
     // SAFETY: it runs between fork and exec, where only system calls are
@@ -1106,6 +1186,7 @@ fn start(
     let tell = tell.clone();
     tasks.spawn(async move {
         let (state, code) = follow(child, output, limit, stopped, serial, &tell).await;
+        drop(lent);
         let _ = tell.send(Event { serial, what: What::Ended(state, code) }).await;
     });
     Ok(stop)
@@ -1195,7 +1276,9 @@ async fn end(child: &mut Child, group: Option<Pid>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::Folder;
+    use crate::account::tests::me as myself;
+    use crate::config::Config;
+    use crate::state::{Folder, Paths};
     use crate::state::tests::Scratch;
 
     type Told = (u64, u8, Value, Vec<u8>);
@@ -1217,8 +1300,8 @@ mod tests {
     impl Setting {
         fn new(name: &str) -> Self {
             let scratch = Scratch::new(name);
-            let folder = Folder::open(&scratch.0).unwrap();
-            let scripts = Scripts::new(folder.scripts().unwrap(), "/".into());
+            let folder = Folder::open(&Paths::within(scratch.0.clone())).unwrap();
+            let scripts = Scripts::new(folder.scripts().unwrap(), myself(), &Config::default());
             Self { scripts, folder, _scratch: scratch }
         }
 
@@ -1269,7 +1352,7 @@ mod tests {
         assert_eq!(sent[1].2["state"], "running");
         let (header, seen) = setting.over("a").await;
         assert_eq!((&header["state"], &header["code"]), (&json!("done"), &json!(3)));
-        assert_eq!(seen, "out\nerr\n/\nnot a tty\n[]\n");
+        assert_eq!(seen, "out\nerr\n/proc\nnot a tty\n[]\n");
         assert_eq!(header["length"], seen.len());
 
         // By what its first line says, with an argument.
@@ -1318,11 +1401,11 @@ mod tests {
         assert!(setting.scripts.next_copy().is_none());
         setting.scripts.drop_viewers();
         assert_eq!(setting.scripts.next_copy().unwrap()["run"], "a");
-        setting.scripts = Scripts::new(setting.folder.scripts().unwrap(), "/".into());
+        setting.scripts = Scripts::new(setting.folder.scripts().unwrap(), myself(), &Config::default());
         assert_eq!(setting.scripts.next_copy().unwrap()["run"], "a");
         setting.scripts.copied("a");
         assert!(setting.scripts.next_copy().is_none());
-        setting.scripts = Scripts::new(setting.folder.scripts().unwrap(), "/".into());
+        setting.scripts = Scripts::new(setting.folder.scripts().unwrap(), myself(), &Config::default());
         assert!(setting.scripts.next_copy().is_none());
     }
 
@@ -1362,7 +1445,7 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(20), event).await.unwrap();
         // The relay hands it over again, to a machine that restarted and has
         // forgotten the run.
-        setting.scripts = Scripts::new(setting.folder.scripts().unwrap(), "/".into());
+        setting.scripts = Scripts::new(setting.folder.scripts().unwrap(), myself(), &Config::default());
         setting.scripts.runs.clear();
         assert_eq!(setting.scripts.publish(NOW).unwrap(), key);
         setting.scripts.hold(one);
@@ -1411,7 +1494,7 @@ mod tests {
         folder.save_script(9, b"echo before; sleep 300").unwrap();
         let (tell, mut events) = mpsc::channel(8);
         let limit = Duration::from_millis(300);
-        let _stop = start(&folder.script(9), Path::new("/"), limit, 9, &tell, &mut setting.scripts.tasks).unwrap();
+        let _stop = start(&folder.script(9), &myself().user().unwrap(), limit, 9, &tell, &mut setting.scripts.tasks).unwrap();
         assert!(matches!(events.recv().await.unwrap().what, What::Output(text) if text == b"before\n"));
         assert!(matches!(events.recv().await.unwrap().what, What::Ended(State::TimedOut, None)));
     }
@@ -1477,11 +1560,11 @@ mod tests {
         setting.send("b", "sleep 300");
         setting.send("c", "echo never");
         let closing = tokio::time::Instant::now();
-        let next = Scripts::new(setting.folder.scripts().unwrap(), "/".into());
+        let next = Scripts::new(setting.folder.scripts().unwrap(), myself(), &Config::default());
         std::mem::replace(&mut setting.scripts, next).close().await;
         assert!(closing.elapsed() < GRACE);
 
-        let mut setting = Setting { scripts: Scripts::new(setting.folder.scripts().unwrap(), "/".into()), ..setting };
+        let mut setting = Setting { scripts: Scripts::new(setting.folder.scripts().unwrap(), myself(), &Config::default()), ..setting };
         let listed = |setting: &mut Setting, who: &Admission| -> Value {
             let page = setting.ask(1, who, op::RUNS, json!({ "id": "runs" }), &[]).pop().unwrap();
             assert_eq!((page.1, &page.2["last"]), (op::LISTED, &json!(true)));
@@ -1548,7 +1631,7 @@ mod tests {
         assert_eq!(setting.over(&record.id).await.1, "by itself\n");
 
         // Still there after a restart, and it doesn't run again.
-        let mut setting = Setting { scripts: Scripts::new(setting.folder.scripts().unwrap(), "/".into()), ..setting };
+        let mut setting = Setting { scripts: Scripts::new(setting.folder.scripts().unwrap(), myself(), &Config::default()), ..setting };
         setting.scripts.tick(&access, next + 2000);
         assert_eq!(setting.scripts.runs.len(), 1);
         let all = listed(&setting.ask(1, &owner, op::SCHEDULES, json!({ "id": "all" }), &[])[0]);
@@ -1560,7 +1643,7 @@ mod tests {
         assert!(listed(&setting.ask(1, &owner, op::UNSCHEDULE, json!({ "id": "a" }), &[])[0]).is_empty());
         setting.scripts.tick(&access, next + 3 * 24 * 60 * 60 * 1000);
         assert_eq!(setting.scripts.runs.len(), 1);
-        assert!(Scripts::new(setting.folder.scripts().unwrap(), "/".into()).schedules.is_empty());
+        assert!(Scripts::new(setting.folder.scripts().unwrap(), myself(), &Config::default()).schedules.is_empty());
     }
 
     #[tokio::test]

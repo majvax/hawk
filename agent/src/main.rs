@@ -1,12 +1,14 @@
 //! hawk-agent: makes a Linux computer a Hawk machine, with its shells, its
-//! numbers, and the screen of some desktops (docs/roadmap/020). It runs as an
-//! ordinary user, and every shell is that user's.
+//! numbers, and the screen of some desktops (docs/roadmap/020). It runs as a
+//! service, and what it starts for viewers is the signed-in user's.
 //!
 //! It speaks to the relay and the viewers as machine/service does on Windows,
 //! and checks the owner's signatures the same way: change them together.
 //!
 //! - `state`: this machine's key, and what it remembers.
+//! - `account`: whose the shells, scripts and screen are.
 //! - `config`: what its owner allows here.
+//! - `desk`, `screen`: the desktop, from the agent and as its user.
 //! - `access`: who the owner lets in.
 //! - `hub`: the viewers here now, and the encryption with each.
 //! - `shells`, `pty`, `history`: the shells.
@@ -16,13 +18,18 @@
 //! - `metrics`: how busy the computer is, and has been.
 //! - `alerts`: when that's worth telling somebody.
 //! - `relay`: the connection.
+//! - `service`: installing it.
 
 #[cfg(target_os = "linux")]
 mod access;
 #[cfg(target_os = "linux")]
+mod account;
+#[cfg(target_os = "linux")]
 mod alerts;
 #[cfg(target_os = "linux")]
 mod config;
+#[cfg(target_os = "linux")]
+mod desk;
 #[cfg(target_os = "linux")]
 mod history;
 #[cfg(target_os = "linux")]
@@ -39,6 +46,8 @@ mod screen;
 mod schedule;
 #[cfg(target_os = "linux")]
 mod scripts;
+#[cfg(target_os = "linux")]
+mod service;
 #[cfg(target_os = "linux")]
 mod shells;
 #[cfg(target_os = "linux")]

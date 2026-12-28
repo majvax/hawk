@@ -79,7 +79,7 @@ const SETTINGS: &[Setting] = &[
     Setting {
         key: "shell.enabled",
         kind: Kind::Flag(false),
-        description: "A shell for the owner and shell-only shares, as this machine's user.",
+        description: "A shell for the owner and shell-only shares, as whoever is signed in.",
         live: false,
         locked: true,
         broken: Some(Value::Flag(false)),
@@ -91,6 +91,23 @@ const SETTINGS: &[Setting] = &[
         live: false,
         locked: true,
         broken: None,
+    },
+    Setting {
+        key: "shell.user",
+        kind: Kind::Text { check: user },
+        description: "The user shells and scripts run as while nobody is signed in at the machine's screen, as on a \
+                      server. Empty: nobody, so there are none then.",
+        live: false,
+        locked: true,
+        broken: None,
+    },
+    Setting {
+        key: "shell.system",
+        kind: Kind::Flag(false),
+        description: "Let the owner, and never a share, open shells and run scripts as root.",
+        live: false,
+        locked: true,
+        broken: Some(Value::Flag(false)),
     },
     Setting {
         key: "shell.keep_minutes",
@@ -137,6 +154,11 @@ const SETTINGS: &[Setting] = &[
 
 fn any(_: &str) -> Result<(), &'static str> {
     Ok(())
+}
+
+fn user(name: &str) -> Result<(), &'static str> {
+    let good = name.len() <= 256 && !name.starts_with('-') && !name.contains([':', '/', ' ', '\t']);
+    if good && !matches!(name, "root" | "0") { Ok(()) } else { Err("has to be a user's name, and not root") }
 }
 
 fn relay(url: &str) -> Result<(), &'static str> {
@@ -231,6 +253,15 @@ impl Config {
         Some(self.text("shell.command").trim()).filter(|command| !command.is_empty())
     }
 
+    /// Who they're for while nobody is signed in.
+    pub fn shell_user(&self) -> Option<&str> {
+        Some(self.text("shell.user")).filter(|name| !name.is_empty())
+    }
+
+    pub fn root_shells(&self) -> bool {
+        self.shells() && self.flag("shell.system")
+    }
+
     pub fn keep_minutes(&self) -> u64 {
         self.number("shell.keep_minutes")
     }
@@ -256,12 +287,16 @@ impl Config {
     }
 
     /// Whether the dashboard may only read it. A list that locks shells locks
-    /// scripts too: one written before those can't have left them out on
-    /// purpose.
+    /// scripts too, and one that locks what a shell is, whose it is.
     fn is_locked(&self, setting: &Setting) -> bool {
         let Some(locked) = &self.locked else { return setting.locked };
         let listed = |key: &str| locked.iter().any(|name| name == key);
-        listed(setting.key) || setting.key == "jobs.enabled" && listed("shell.enabled")
+        listed(setting.key)
+            || match setting.key {
+                "jobs.enabled" => listed("shell.enabled"),
+                "shell.system" | "shell.user" => listed("shell.enabled") || listed("shell.command"),
+                _ => false,
+            }
     }
 
     fn lock_all(&mut self) {
@@ -413,15 +448,27 @@ fn edit(text: &str, changes: &BTreeMap<String, Value>) -> Result<(String, Config
 
 /// What a new machine's says before its owner changes anything.
 const NEW: &str = r#"# Hawk machine settings. Changes take effect when the agent restarts:
-#   systemctl --user restart hawk-agent
-# Nothing on the relay can widen what this file allows.
+#   sudo systemctl restart hawk-agent
+# Only root can change this file, and nothing on the relay can widen what
+# it allows.
 
-# A shell, and scripts, for the owner and "shell only" shares. Off unless
-# turned on here.
+# A shell, and scripts, for the owner and "shell only" shares, as whoever is
+# signed in at the screen. Off unless turned on here.
 [[shell]]
 enabled = false
 command = ""         # empty: the user's login shell
+user = ""            # whose they are while nobody is signed in, as on a server
 "#;
+
+/// What was said while setting it up; the rest stays as it is.
+#[derive(Debug, Default)]
+pub struct Wanted {
+    pub relay: Option<RelayAddress>,
+    pub shells: Option<bool>,
+    pub user: Option<String>,
+    /// Who is setting it up, for a file that names no user.
+    pub installer: Option<String>,
+}
 
 /// Where it is.
 #[derive(Debug, Clone)]
@@ -460,14 +507,18 @@ impl ConfigFile {
         config
     }
 
-    /// What a machine being enrolled is to have in it: where its relay is, and
-    /// whether to have shells, if that was said. For [`Self::save`].
-    pub fn set_up(&self, relay: &RelayAddress, shells: Option<bool>) -> Result<String, String> {
+    /// What a machine being set up is to have in it. For [`Self::save`].
+    pub fn set_up(&self, wanted: &Wanted) -> Result<String, String> {
         let failed = |why: String| format!("{}: {why}", self.0.display());
         let text = self.text().map_err(failed)?.unwrap_or_else(|| NEW.to_owned());
         let mut document = document(&text).map_err(failed)?;
-        let shells = shells.map(|on| ("shell.enabled", Value::Flag(on)));
-        for (key, value) in shells.into_iter().chain([("relay.url", Value::Text(relay.machine_socket()))]) {
+        let unnamed = Config::read(&document).0.shell_user().is_none();
+        let changes = [
+            ("shell.enabled", wanted.shells.map(Value::Flag)),
+            ("shell.user", wanted.user.clone().or_else(|| wanted.installer.clone().filter(|_| unnamed)).map(Value::Text)),
+            ("relay.url", wanted.relay.as_ref().map(|relay| Value::Text(relay.machine_socket()))),
+        ];
+        for (key, value) in changes.into_iter().filter_map(|(key, value)| Some((key, value?))) {
             set(&mut document, find(key).expect("it's a setting"), &value).map_err(failed)?;
         }
         let text = document.to_string();
@@ -476,6 +527,9 @@ impl ConfigFile {
     }
 
     pub fn save(&self, text: &str) -> Result<(), String> {
+        if let Some(folder) = self.0.parent() {
+            fs::create_dir_all(folder).map_err(|error| format!("{}: {error}", folder.display()))?;
+        }
         write(&self.0, text.as_bytes())
     }
 
@@ -556,7 +610,8 @@ mod tests {
         assert_eq!((config.quality(), config.keep_minutes(), config.history_days()), ("auto", 480, Some(7)));
 
         let set_up = |relay: &RelayAddress, shells| {
-            file.save(&file.set_up(relay, shells).unwrap()).unwrap();
+            let wanted = Wanted { relay: Some(relay.clone()), shells, ..Wanted::default() };
+            file.save(&file.set_up(&wanted).unwrap()).unwrap();
             file.load()
         };
         let relay = RelayAddress::parse("relay.example.com:8443").unwrap();
@@ -567,6 +622,15 @@ mod tests {
         let other = RelayAddress::parse("ws://localhost:8080").unwrap();
         let again = set_up(&other, None);
         assert!(again.shells() && again.relay() == Some(other));
+        // Who installs it, unless it says someone or is told.
+        for (user, installer, named) in [(None, "sam", "sam"), (None, "kim", "sam"), (Some("kim"), "sam", "kim")] {
+            let wanted =
+                Wanted { user: user.map(str::to_owned), installer: Some(installer.to_owned()), ..Wanted::default() };
+            file.save(&file.set_up(&wanted).unwrap()).unwrap();
+            assert_eq!(file.load().shell_user(), Some(named));
+        }
+        assert!(file.set_up(&Wanted { user: Some("root".into()), ..Wanted::default() }).is_err());
+        assert!(file.load().shells() && !file.load().root_shells());
         let text = fs::read_to_string(&file.0).unwrap();
         assert!(text.contains("# empty: the user's login shell") && text.matches("[[relay]]").count() == 1, "{text}");
         assert_eq!(fs::metadata(&file.0).unwrap().mode() & 0o777, 0o600);
@@ -582,9 +646,10 @@ mod tests {
             file.load()
         };
         for shell in ["enabled = true\nkeep_minutes = 99999", "enabled = \"true\"", "enabled = true\nenable = 1",
-                      "enabled = true\n[[shell]]\nenabled = true", "enabled = true\ncommand = 3"] {
+                      "enabled = true\n[[shell]]\nenabled = true", "enabled = true\ncommand = 3",
+                      "enabled = true\nsystem = 1", "enabled = true\nuser = \"root\""] {
             let config = load(&format!("[[metrics]]\nhistory_days = 9\n[[shell]]\n{shell}\n"));
-            assert!(!config.shells() && config.history_days() == Some(9), "{shell}");
+            assert!(!config.shells() && !config.root_shells() && config.history_days() == Some(9), "{shell}");
         }
         assert!(!load("[shell]\nenabled = true\n").shells());
         assert!(!load("[[shell]]\nenabled = true\n[[jobs]]\nenabled = 1\n").scripts());
@@ -617,7 +682,7 @@ mod tests {
     #[test]
     fn only_what_is_not_locked_changes_and_only_to_what_it_can_be() {
         let refused = |text: &str, change: Json| edit(text, &changes(change)).unwrap_err();
-        for key in ["shell.enabled", "jobs.enabled"] {
+        for key in ["shell.enabled", "shell.system", "jobs.enabled"] {
             assert!(refused("", json!({ key: true })).contains("locked"), "{key}");
         }
         assert!(refused("", json!({ "relay.url": "wss://evil.example" })).contains("locked"));
@@ -626,7 +691,9 @@ mod tests {
         // The machine's own list replaces that one.
         assert!(edit("[[locked]]\nkeys = []\n", &changes(json!({ "shell.enabled": true }))).unwrap().1.shells());
         assert!(refused("[[locked]]\nkeys = [\"stream.quality\"]\n", json!({ "stream.quality": "low" })).contains("locked"));
-        assert!(refused("[[locked]]\nkeys = [\"shell.enabled\"]\n", json!({ "jobs.enabled": true })).contains("locked"));
+        for change in [json!({ "jobs.enabled": true }), json!({ "shell.system": true }), json!({ "shell.user": "kim" })] {
+            assert!(refused("[[locked]]\nkeys = [\"shell.enabled\"]\n", change).contains("locked"));
+        }
 
         assert_eq!(refused("", json!({})), "nothing to change");
         for change in [json!({ "metrics.history_days": 0 }), json!({ "metrics.history_days": "9" }),

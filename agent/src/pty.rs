@@ -1,15 +1,15 @@
-//! A program on a pseudoterminal of its own, as this user.
+//! A program on a pseudoterminal of its own.
 
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::process::ExitStatusExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use rustix::fs::{Mode, OFlags};
+use rustix::fs::{Gid, Mode, OFlags, Uid, fchown, fstat};
 use rustix::process::{Pid, Signal, kill_process_group};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{InputModes, OptionalActions, Winsize, tcgetattr, tcsetattr, tcsetwinsize};
@@ -18,18 +18,14 @@ use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinSet;
 
+use crate::account::Account;
+
 /// The most output in one message.
 pub const CHUNK: usize = 16 * 1024;
 /// Input a program hasn't read yet; past this, more is dropped.
 const MAX_UNREAD_INPUT: usize = 4 * 1024 * 1024;
 /// How long a program has to end after its terminal is gone.
 const GRACE: Duration = Duration::from_secs(2);
-/// What only concerns the agent, or would tell a program it's the service.
-const NOT_PASSED_ON: [&str; 9] = [
-    "INVOCATION_ID", "JOURNAL_STREAM", "LISTEN_FDNAMES", "LISTEN_FDS", "LISTEN_PID", "MANAGERPID", "NOTIFY_SOCKET",
-    "STATE_DIRECTORY", "SYSTEMD_EXEC_PID",
-];
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum Event {
     Output(Vec<u8>),
@@ -38,14 +34,14 @@ pub enum Event {
     Exited(i32),
 }
 
-/// What to run, and where.
+/// What to run, and as whom.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
     /// A shell.
     pub path: PathBuf,
     /// What it runs, rather than waiting to be told.
     pub command: Option<String>,
-    pub home: PathBuf,
+    pub account: Account,
 }
 
 /// Dropping it hangs up: the program is told its terminal is gone, as when a
@@ -81,6 +77,11 @@ impl Pty {
         unlockpt(&master)?;
         let name = ptsname(&master, Vec::new())?;
         let slave = rustix::fs::open(name, OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC, Mode::empty())?;
+        if !program.account.is_own() {
+            // As signing in does: programs open it again by its name.
+            let group = Gid::from_raw(fstat(&slave)?.st_gid);
+            fchown(&slave, Some(Uid::from_raw(program.account.uid)), Some(group))?;
+        }
         let mut modes = tcgetattr(&slave)?;
         modes.input_modes |= InputModes::IUTF8; // backspace takes a whole character
         tcsetattr(&slave, OptionalActions::Now, &modes)?;
@@ -91,11 +92,11 @@ impl Pty {
         // A login shell, which reads the user's profile: a service's own
         // environment has next to nothing in it.
         let name = program.path.file_name().unwrap_or_default().to_string_lossy();
-        command.arg0(format!("-{name}")).current_dir(&program.home);
+        command.arg0(format!("-{name}"));
         if let Some(line) = &program.command {
             command.arg("-c").arg(line);
         }
-        plain_environment(&mut command, &program.home);
+        program.account.enter(&mut command);
         command.env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("SHELL", &program.path);
         command.stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
         // SAFETY: it runs between fork and exec, where only system calls are
@@ -253,14 +254,6 @@ async fn run<F: Future<Output = ()> + Send>(
         () = rest => {}
         _ = &mut closed => {}
     }
-}
-
-/// The agent's own, without what makes it a service.
-pub fn plain_environment(command: &mut Command, home: &Path) {
-    for variable in NOT_PASSED_ON {
-        command.env_remove(variable);
-    }
-    command.env("HOME", home);
 }
 
 /// As shells say it: 128 and the signal, for a program one ended.

@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -552,6 +553,20 @@ pub fn started_at(pid: u32) -> Option<(String, i64)> {
     let stat = Stat::parse(&text(format!("/proc/{pid}/stat")))?;
     let name = full_name(&stat.name, &fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default());
     Some((name, started(stat.started)))
+}
+
+/// Who may send it a signal: whoever started it, and whoever it can become.
+pub fn signalled_by(pid: u32) -> Vec<u32> {
+    let status = text(format!("/proc/{pid}/status"));
+    let uids = status.lines().find_map(|line| line.strip_prefix("Uid:")).unwrap_or_default();
+    let uids: Vec<u32> = uids.split_whitespace().filter_map(|uid| uid.parse().ok()).collect();
+    // Real, effective, saved, and for files.
+    if let [real, _, saved, _] = uids[..] { vec![real, saved] } else { Vec::new() }
+}
+
+pub fn is_this_program(pid: u32) -> bool {
+    let file = |of: &str| fs::metadata(format!("/proc/{of}/exe")).ok().map(|file| (file.dev(), file.ino()));
+    file("self").is_some_and(|this| file(&pid.to_string()) == Some(this))
 }
 
 /// /proc/N/stat, as far as it's needed.

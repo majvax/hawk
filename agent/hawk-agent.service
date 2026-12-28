@@ -1,11 +1,21 @@
+# Written by `hawk-agent install`, and again by the next one: put changes of
+# your own in `systemctl edit hawk-agent`.
 [Unit]
 Description=Hawk agent: this computer's screen and shells, for its owner
+After=network.target systemd-logind.service
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart="@PROGRAM@" run
+ExecStart=/usr/local/bin/hawk-agent run
 Restart=on-failure
 RestartSec=10
+StateDirectory=hawk-agent
+StateDirectoryMode=0700
+ConfigurationDirectory=hawk-agent
+RuntimeDirectory=hawk-agent
+RuntimeDirectoryMode=0711
+# One program running out of memory in a shell isn't the end of all of them.
+OOMPolicy=continue
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target

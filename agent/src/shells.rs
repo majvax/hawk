@@ -15,6 +15,8 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 
 use crate::access::{Access, Admission};
+use crate::account::{Account, Accounts};
+use crate::config::Config;
 use crate::history::History;
 use crate::hub::Message;
 use crate::pty::{self, CHUNK, Program, Pty};
@@ -46,6 +48,10 @@ const MAX_SIZE: (u16, u16) = (1000, 500);
 /// The user's login shell, or the config's command, as the dashboard asks for
 /// it.
 const LOGIN: &str = "default";
+/// Whom one can be opened as, in the protocol's words.
+const USER: &str = "user";
+pub const SYSTEM: &str = "system";
+pub const NOBODY: &str = "nobody is signed in on this computer, and its config names no user for it";
 /// The ones in /etc/shells worth offering; it also lists things that aren't
 /// for sitting in front of. Not `sh`, unless it's the login shell: where it's
 /// bash, it cuts the user's bash history down to its own limit of 500 lines.
@@ -66,17 +72,10 @@ pub struct Event {
     what: pty::Event,
 }
 
-/// The user the agent runs as: every shell is theirs.
-#[derive(Debug, Clone)]
-pub struct User {
-    pub name: String,
-    pub home: PathBuf,
-    /// By the id the dashboard asks for.
-    shells: BTreeMap<String, PathBuf>,
-}
-
 struct Shell {
     serial: u64,
+    /// As root.
+    system: bool,
     name: String,
     owner: Admission,
     viewer: Option<u64>,
@@ -93,8 +92,10 @@ struct Shell {
 }
 
 pub struct Shells {
-    user: User,
-    /// What [`LOGIN`] runs, in the login shell, if the config says so.
+    accounts: Accounts,
+    /// Whether the owner may open them as root.
+    system: bool,
+    /// What [`LOGIN`] runs, in the user's login shell, if the config says so.
     command: Option<String>,
     keep: Duration,
     shells: HashMap<Key, Shell>,
@@ -127,30 +128,13 @@ fn message(op: u8, header: &serde_json::Value, data: &[u8]) -> Message {
     Message { op, header: header.to_string().into_bytes(), data: data.to_vec() }
 }
 
-impl User {
-    /// From /etc/passwd; from the environment for an account that's
-    /// elsewhere (LDAP), where a login set the same things.
-    pub fn current() -> Result<Self, String> {
-        let id = rustix::process::geteuid().as_raw().to_string();
-        let accounts = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
-        let entry = accounts.lines().map(|line| line.split(':').collect::<Vec<_>>()).find(|entry| entry.get(2) == Some(&id.as_str()));
-        let known = |at: usize, variable: &str| {
-            let entry = entry.as_ref().and_then(|entry| entry.get(at)).map(|value| (*value).to_owned());
-            entry.or_else(|| std::env::var(variable).ok()).filter(|value| !value.is_empty())
-        };
-        let name = known(0, "USER").ok_or("this user has no name")?;
-        let home = known(5, "HOME").map(PathBuf::from).filter(|home| home.is_dir()).unwrap_or_else(|| "/".into());
-        let login = known(6, "SHELL").unwrap_or_else(|| "/bin/sh".to_owned());
-        let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
-        Ok(Self { name, home, shells: offered(Path::new(&login), &listed, Path::is_file) })
-    }
-}
-
 fn base_name(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-fn offered(login: &Path, listed: &str, exists: impl Fn(&Path) -> bool) -> BTreeMap<String, PathBuf> {
+/// The shells of `account` by the id the dashboard asks for, of those `listed`
+/// in /etc/shells. With `command` its login shell is one of the others too.
+fn offered(login: &Path, command: bool, listed: &str, exists: impl Fn(&Path) -> bool) -> BTreeMap<String, PathBuf> {
     let mut shells = BTreeMap::new();
     let mut name = base_name(login);
     // An account that isn't to be logged in to has one of these.
@@ -158,6 +142,11 @@ fn offered(login: &Path, listed: &str, exists: impl Fn(&Path) -> bool) -> BTreeM
         name.clear();
     } else {
         shells.insert(LOGIN.to_owned(), login.to_owned());
+    }
+    if command {
+        let login = shells.entry(LOGIN.to_owned()).or_insert_with(|| "/bin/sh".into()).clone();
+        name = base_name(&login);
+        shells.insert(name.clone(), login);
     }
     for path in listed.lines().map(str::trim).filter(|line| line.starts_with('/')).map(Path::new) {
         let other = base_name(path);
@@ -169,14 +158,30 @@ fn offered(login: &Path, listed: &str, exists: impl Fn(&Path) -> bool) -> BTreeM
 }
 
 impl Shells {
-    pub fn new(mut user: User, command: Option<&str>, keep: Duration) -> Self {
+    pub fn new(accounts: Accounts, config: &Config) -> Self {
         let (tell, events) = mpsc::channel(32);
-        if command.is_some() {
-            // The login shell by itself is one of the others then.
-            let login = user.shells.entry(LOGIN.to_owned()).or_insert_with(|| "/bin/sh".into()).clone();
-            user.shells.entry(base_name(&login)).or_insert(login);
+        Self {
+            accounts,
+            system: config.root_shells(),
+            command: config.shell_command().map(str::to_owned),
+            keep: Duration::from_secs(config.keep_minutes() * 60),
+            shells: HashMap::new(),
+            serial: 0,
+            tasks: JoinSet::new(),
+            tell,
+            events,
         }
-        Self { user, command: command.map(str::to_owned), keep, shells: HashMap::new(), serial: 0, tasks: JoinSet::new(), tell, events }
+    }
+
+    /// Who they're for now.
+    pub fn user(&self) -> Option<Account> {
+        self.accounts.user()
+    }
+
+    /// Both the config and who asks have to allow it, every time: what a
+    /// dashboard was told doesn't count.
+    fn may_be_root(&self, who: &Admission) -> bool {
+        self.system && who.role == "owner"
     }
 
     /// For [`Self::on_event`]. Dropping the future loses nothing.
@@ -227,11 +232,13 @@ impl Shells {
             }
             _ => {}
         }
+        let may_be_root = self.may_be_root(who);
         let key = (who.key.clone(), header.id.clone());
         let Some(shell) = self.shells.get_mut(&key) else {
             return if asked.op == op::ATTACH { failed("that shell has ended") } else { Vec::new() };
         };
         match asked.op {
+            op::ATTACH if shell.system && !may_be_root => return failed("the machine doesn't allow shells as root"),
             op::ATTACH => return shell.attach(viewer, who, &header.id),
             // Another viewer of the same account may have it: closing it is
             // still this one's to ask, and nothing else.
@@ -259,29 +266,55 @@ impl Shells {
             .iter()
             .filter(|((owner, _), _)| *owner == who.key)
             .map(|((_, id), shell)| {
-                json!({ "id": id, "name": shell.name, "account": "user", "bits": null,
+                json!({ "id": id, "name": shell.name, "account": if shell.system { SYSTEM } else { USER }, "bits": null,
                         "attached": shell.viewer.is_some_and(|other| other != viewer) })
             })
             .collect();
-        let mut shells: Vec<_> = self.user.shells.iter().collect();
+        let (user, root) = (self.accounts.user(), self.accounts.root().filter(|_| self.may_be_root(who)));
+        // By id: its name, and who may have it.
+        let mut shells: BTreeMap<String, (String, Vec<&str>)> = BTreeMap::new();
+        for (account, kind) in [(&user, USER), (&root, SYSTEM)] {
+            for (id, path) in account.iter().flat_map(|account| self.shells_of(account, kind == SYSTEM)) {
+                let name = self.name(&id, &path, kind == SYSTEM);
+                shells.entry(id).or_insert_with(|| (name, Vec::new())).1.push(kind);
+            }
+        }
+        let mut shells: Vec<_> = shells.into_iter().collect();
         shells.sort_by_key(|(id, _)| *id != LOGIN); // it goes first
         let shells: Vec<_> = shells
             .into_iter()
-            .map(|(id, path)| json!({ "id": id, "name": self.name(id, path), "accounts": ["user"], "bits": [] }))
+            .map(|(id, (name, accounts))| json!({ "id": id, "name": name, "accounts": accounts, "bits": [] }))
             .collect();
-        let keep = self.keep.as_secs() / 60;
-        json!({ "user": self.user.name, "shells": shells, "running": running, "keep_minutes": keep })
+        let (user, keep) = (user.map(|user| user.name), self.keep.as_secs() / 60);
+        json!({ "user": user, "system": "root", "shells": shells, "running": running, "keep_minutes": keep })
             .to_string()
             .into_bytes()
     }
 
-    fn command(&self, id: &str) -> Option<&str> {
-        self.command.as_deref().filter(|_| id == LOGIN)
+    fn shells_of(&self, account: &Account, system: bool) -> BTreeMap<String, PathBuf> {
+        let listed = std::fs::read_to_string("/etc/shells").unwrap_or_default();
+        offered(&account.login, self.command.is_some() && !system, &listed, Path::is_file)
     }
 
-    fn name(&self, id: &str, path: &Path) -> String {
-        let program = self.command(id).and_then(|command| command.split_whitespace().next());
+    /// Never root's: that's what the config says for the user.
+    fn command(&self, id: &str, system: bool) -> Option<&str> {
+        self.command.as_deref().filter(|_| id == LOGIN && !system)
+    }
+
+    fn name(&self, id: &str, path: &Path, system: bool) -> String {
+        let program = self.command(id, system).and_then(|command| command.split_whitespace().next());
         base_name(program.map_or(path, Path::new))
+    }
+
+    /// Whom a shell is asked for as, if they may have that.
+    fn account(&self, who: &Admission, wanted: Option<&str>) -> Result<(Account, bool), &'static str> {
+        match wanted.unwrap_or(USER) {
+            USER => Ok((self.accounts.user().ok_or(NOBODY)?, false)),
+            SYSTEM if !self.system => Err("the machine's config doesn't allow shells as root"),
+            SYSTEM if !self.may_be_root(who) => Err("only the machine's owner can open a shell as root"),
+            SYSTEM => Ok((self.accounts.root().ok_or("this machine's agent doesn't run as root")?, true)),
+            _ => Err("the machine doesn't know that account"),
+        }
     }
 
     /// False if it's open already.
@@ -294,17 +327,12 @@ impl Shells {
         if mine >= MAX_PER_ACCOUNT || self.shells.len() >= MAX_SHELLS {
             return Err("too many shells open; close one first".to_owned());
         }
-        if header.account.as_deref().is_some_and(|account| account != "user") {
-            return Err(format!("this machine only opens shells as {}", self.user.name));
-        }
+        let (account, system) = self.account(who, header.account.as_deref())?;
         // One of ours by name, never a path or a command.
         let wanted = header.shell.as_deref().unwrap_or(LOGIN);
-        let path = self.user.shells.get(wanted).ok_or("the machine doesn't have that shell")?;
-        let program = Program {
-            path: path.clone(),
-            command: self.command(wanted).map(str::to_owned),
-            home: self.user.home.clone(),
-        };
+        let path = self.shells_of(&account, system).remove(wanted).ok_or("the machine doesn't have that shell")?;
+        let (name, user) = (self.name(wanted, &path, system), account.name.clone());
+        let program = Program { command: self.command(wanted, system).map(str::to_owned), path, account };
         self.serial += 1;
         let (serial, tell, told) = (self.serial, self.tell.clone(), key.clone());
         let pty = Pty::start(&program, header.size(), &mut self.tasks, move |what| {
@@ -313,11 +341,11 @@ impl Shells {
                 let _ = tell.send(event).await;
             }
         })
-        .map_err(|error| format!("couldn't start {}: {error}", path.display()))?;
-        let name = self.name(wanted, path);
-        tracing::info!("viewer {viewer} opened a {name}");
+        .map_err(|error| format!("couldn't start {name}: {error}"))?;
+        tracing::info!("viewer {viewer} opened a {name} as {user}");
         let shell = Shell {
             serial,
+            system,
             name,
             owner: who.clone(),
             viewer: Some(viewer),
@@ -413,6 +441,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::account::tests::me;
     use serde_json::Value;
 
     fn who(key: &str) -> Admission {
@@ -420,16 +449,9 @@ mod tests {
     }
 
     fn shells(keep: u64) -> Shells {
-        Shells::new(user(), None, Duration::from_secs(keep))
-    }
-
-    fn user() -> User {
-        User {
-            name: "me".into(),
-            // Nothing can be written there, a shell's history included.
-            home: "/proc".into(),
-            shells: [(LOGIN.to_owned(), PathBuf::from("/bin/sh"))].into(),
-        }
+        let mut shells = Shells::new(me(), &Config::default());
+        shells.keep = Duration::from_secs(keep);
+        shells
     }
 
     fn ask(shells: &mut Shells, viewer: u64, op: u8, header: Value, data: &[u8]) -> Vec<(u64, u8, Value, Vec<u8>)> {
@@ -478,10 +500,11 @@ mod tests {
 
     #[tokio::test]
     async fn the_config_may_say_what_it_runs() {
-        let mut shells = Shells::new(user(), Some("echo ran $((1 + 1))x; exit 3"), Duration::from_secs(60));
+        let mut shells = shells(60);
+        shells.command = Some("echo ran $((1 + 1))x; exit 3".into());
         let listed: Value = serde_json::from_slice(&shells.choices(1, &who("me"))).unwrap();
         let names: Vec<_> = listed["shells"].as_array().unwrap().iter().map(|shell| shell["name"].clone()).collect();
-        assert_eq!(names, ["echo", "sh"], "the login shell can still be chosen");
+        assert!(names[0] == "echo" && names.contains(&json!("sh")), "the login shell can still be chosen: {names:?}");
         open(&mut shells, 1, "a");
         let (seen, code) = until(&mut shells, "never").await;
         assert!(seen.contains("ran 2x") && code == Some(3), "{seen}");
@@ -569,11 +592,32 @@ mod tests {
         assert!(shells.shells.is_empty(), "nothing is kept with keep at 0");
     }
 
+    /// The config and the owner have to agree, and then the agent has to be
+    /// able to. Trying it as root is tests/service.rs's.
+    #[test]
+    fn root_is_for_the_owner_where_the_config_says_so() {
+        let mut shells = shells(60);
+        let guest = Admission { role: "dev", ..who("guest") };
+        let refused = |shells: &Shells, who: &Admission| shells.account(who, Some(SYSTEM)).unwrap_err();
+        assert!(refused(&shells, &who("me")).contains("config"));
+        shells.system = true;
+        assert!(refused(&shells, &guest).contains("owner"));
+        assert!(refused(&shells, &who("me")).contains("doesn't run as root"));
+        shells.accounts = Accounts::Service { otherwise: None };
+        assert_eq!(shells.account(&who("me"), Some(SYSTEM)).unwrap().0.uid, 0);
+        assert!(shells.account(&who("me"), Some("root")).is_err());
+        let accounts = |who: &Admission| {
+            let listed: Value = serde_json::from_slice(&shells.choices(1, who)).unwrap();
+            listed["shells"].as_array().unwrap().iter().any(|shell| shell["accounts"].as_array().unwrap().contains(&json!(SYSTEM)))
+        };
+        assert!(accounts(&who("me")) && !accounts(&guest));
+    }
+
     #[test]
     fn the_login_shell_goes_first_and_the_rest_are_shells() {
         let listed = "# comment\n/bin/sh\n/bin/bash\n/usr/bin/bash\n/usr/bin/git-shell\n/bin/zsh\n";
         let names = |login: &str| {
-            offered(Path::new(login), listed, |path| path != Path::new("/bin/zsh")).into_iter().collect::<Vec<_>>()
+            offered(Path::new(login), false, listed, |path| path != Path::new("/bin/zsh")).into_iter().collect::<Vec<_>>()
         };
         assert_eq!(names("/usr/bin/bash"), [(LOGIN.into(), "/usr/bin/bash".into())]);
         assert_eq!(names("/usr/sbin/nologin"), [("bash".into(), "/bin/bash".into())]);

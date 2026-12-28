@@ -387,19 +387,32 @@ pub struct Target {
     pub started: i64,
 }
 
-/// Asks a process to end; its name, or why it won't.
-pub fn end(target: Target) -> Result<String, String> {
+/// Asks a process to end; its name, or why it won't. With `only`, one that this
+/// user could end themselves: the service itself could end any.
+pub fn end(target: Target, only: Option<u32>) -> Result<String, String> {
     let gone = || "it has already ended".to_owned();
     if target.pid == std::process::id() {
         return Err("that's Hawk itself: it would end this connection".to_owned());
     }
-    let pid = i32::try_from(target.pid).ok().and_then(Pid::from_raw).filter(|pid| !pid.is_init()).ok_or_else(gone)?;
+    let pid = i32::try_from(target.pid).ok().and_then(Pid::from_raw).ok_or_else(gone)?;
+    if pid.is_init() {
+        return Err("the computer can't run without it".to_owned());
+    }
     // Holds on to this one, whoever gets its number next.
     let process = rustix::process::pidfd_open(pid, PidfdFlags::empty()).map_err(|_| gone())?;
+    let (whose, hawk) = (read::signalled_by(target.pid), read::is_this_program(target.pid));
+    // Last, as it says that what was read is of the one that was meant.
     let (name, _) = read::started_at(target.pid).filter(|(_, started)| *started == target.started).ok_or_else(gone)?;
+    if hawk {
+        return Err("it's part of Hawk, which shows this computer's screen".to_owned());
+    }
+    let others = || "it belongs to another user".to_owned();
+    if only.is_some_and(|user| !whose.contains(&user)) {
+        return Err(others());
+    }
     match rustix::process::pidfd_send_signal(process, Signal::TERM) {
         Ok(()) => Ok(name),
-        Err(rustix::io::Errno::PERM) => Err("it belongs to another user".to_owned()),
+        Err(rustix::io::Errno::PERM) => Err(others()),
         Err(_) => Err(gone()),
     }
 }
@@ -459,14 +472,18 @@ mod tests {
     fn only_the_process_that_was_meant_is_ended() {
         let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
         let (_, started) = read::started_at(child.id()).unwrap();
-        assert!(end(Target { pid: child.id(), started: started - 5000 }).is_err());
+        assert!(end(Target { pid: child.id(), started: started - 5000 }, None).is_err());
         assert_eq!(child.try_wait().unwrap(), None);
         // Its name is the shell's until it has started.
         std::thread::sleep(Duration::from_millis(50));
-        assert_eq!(end(Target { pid: child.id(), started }).as_deref(), Ok("sleep"));
+        let (target, mine) = (Target { pid: child.id(), started }, rustix::process::getuid().as_raw());
+        assert!(end(target, Some(mine + 1)).unwrap_err().contains("another user"));
+        assert_eq!(child.try_wait().unwrap(), None);
+        assert_eq!(end(target, Some(mine)).as_deref(), Ok("sleep"));
         assert!(!child.wait().unwrap().success());
-        assert!(end(Target { pid: child.id(), started }).is_err());
+        assert!(end(target, None).is_err());
         let me = std::process::id();
-        assert!(end(Target { pid: me, started: read::started_at(me).unwrap().1 }).is_err());
+        assert!(end(Target { pid: me, started: read::started_at(me).unwrap().1 }, None).is_err());
+        assert!(end(Target { pid: 1, started: read::started_at(1).unwrap().1 }, None).is_err());
     }
 }

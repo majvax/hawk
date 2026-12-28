@@ -1,29 +1,28 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use hawk_client::api::RelayAddress;
 use hawk_client::crypto::fingerprint;
 use hawk_client::tls::Pin;
 use tokio::signal::unix::{SignalKind, signal};
-use tokio::sync::watch;
 
+use crate::account::{Account, Accounts};
+use crate::config::Wanted;
+use crate::desk::{self, Desk};
 use crate::metrics::Metrics;
 use crate::relay::{self, Agent, features};
-use crate::screen;
 use crate::scripts::Scripts;
-use crate::shells::{Shells, User};
-use crate::state::{self, Folder};
+use crate::service;
+use crate::shells::Shells;
+use crate::state::{Folder, Paths};
 
-const LOOK_FOR_SCREEN: Duration = Duration::from_secs(15);
-
-/// Shows this computer's screen, and opens shells on it, for its owner's Hawk and for whoever they share it with.
+/// Makes this computer a machine in its owner's Hawk: its screen, shells and health, for them and whoever they share it with.
 #[derive(Parser)]
 #[command(name = "hawk-agent", version)]
 struct Cli {
-    /// Where to keep this machine's key and config [default: ~/.local/state/hawk-agent]
-    #[arg(long, global = true, value_name = "FOLDER")]
+    /// Where to keep this machine's key and config, rather than in /var/lib/hawk-agent and /etc/hawk-agent
+    #[arg(long, global = true, value_name = "FOLDER", hide = true)]
     state: Option<PathBuf>,
     #[command(subcommand)]
     command: Command,
@@ -31,93 +30,57 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Adds this computer to your account
-    Enroll(Enroll),
-    /// Connects to the relay and stays connected
+    /// Adds this computer to your account and has it start by itself; again, to change something or put a newer version in place
+    Install(Setup),
+    /// Removes the service, this machine's key and its config
+    Uninstall {
+        /// Keep the key and the config, to install it again
+        #[arg(long)]
+        keep_data: bool,
+    },
+    /// Adds this computer to your account, without the service
+    Enroll(Setup),
+    /// Connects to the relay and stays connected: what the service does
     Run {
         /// Never show the screen, nor take the mouse and keyboard
         #[arg(long)]
         no_screen: bool,
-        #[command(flatten)]
-        root: Root,
+        /// Even as root, start everything as the user this runs as
+        #[arg(long, hide = true)]
+        as_self: bool,
     },
     /// Shows this machine's key fingerprint, to compare with the dashboard
     Fingerprint,
-    /// Prints a systemd user service that runs this program
-    Unit,
+    /// The helper that shows the signed-in user's screen
+    #[command(hide = true)]
+    Desktop,
 }
 
 #[derive(Args)]
-struct Enroll {
+struct Setup {
     /// The relay's address, as the dashboard shows it
     #[arg(long)]
-    relay: String,
+    relay: Option<String>,
     /// The relay's TLS key pin, as the dashboard shows it
-    #[arg(long)]
+    #[arg(long, requires = "code")]
     pin: Option<String>,
-    /// The one-time code from "Add machine"
-    #[arg(long)]
-    code: String,
+    /// The one-time code from "Add machine". Not needed again
+    #[arg(long, requires = "relay")]
+    code: Option<String>,
     /// Shells and scripts, for the owner and "shell only" shares. Off on a new
-    /// machine; left as it is on one that was enrolled before
+    /// machine; left as it is otherwise
     #[arg(long)]
     shell: Option<Switch>,
-    #[command(flatten)]
-    root: Root,
+    /// Whose shells and scripts they are while nobody is signed in at the
+    /// screen [default: who runs this with sudo]
+    #[arg(long, value_name = "NAME")]
+    user: Option<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Switch {
     On,
     Off,
-}
-
-#[derive(Args)]
-struct Root {
-    /// Run as root, which makes every shell a root shell
-    #[arg(long)]
-    allow_root: bool,
-}
-
-impl Root {
-    fn check(&self) -> Result<(), String> {
-        if rustix::process::geteuid().is_root() && !self.allow_root {
-            return Err("as root, every shell would be a root shell. Run it as the user the shells should be, \
-                        or add --allow-root"
-                .to_owned());
-        }
-        Ok(())
-    }
-}
-
-/// Whether there's a screen to show. The agent may start before anyone has
-/// signed in to a desktop, and go on after they left it.
-async fn watch_for_screen(allowed: bool) -> watch::Receiver<bool> {
-    let (sender, mut there) = watch::channel(false);
-    if allowed {
-        there.mark_unchanged();
-        std::thread::spawn(move || {
-            let mut said = None;
-            loop {
-                let found = screen::is_there();
-                let news = found.as_ref().err().cloned();
-                if said.as_ref() != Some(&news) {
-                    match &news {
-                        None => tracing::info!("the screen can be watched"),
-                        Some(why) => tracing::info!("no screen to watch: {why}"),
-                    }
-                    said = Some(news);
-                }
-                if sender.send(found.is_ok()).is_err() {
-                    return;
-                }
-                std::thread::sleep(LOOK_FOR_SCREEN);
-            }
-        });
-        // Trying the encoders out takes a moment.
-        let _ = there.changed().await;
-    }
-    there
 }
 
 pub fn main() -> ExitCode {
@@ -138,74 +101,129 @@ pub fn main() -> ExitCode {
     }
 }
 
+fn runtime() -> Result<tokio::runtime::Runtime, String> {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|error| error.to_string())
+}
+
+/// Whoever ran sudo or doas, unless that was root.
+fn installer() -> Option<String> {
+    let name = ["SUDO_USER", "DOAS_USER"].iter().find_map(|name| std::env::var(name).ok())?;
+    Account::find(&name).filter(|account| account.uid != 0).map(|account| account.name)
+}
+
+/// Enrolls it if there's a code, and changes what was said in its config.
+fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
+    let folder = Folder::open(paths)?;
+    if setup.code.is_none() && folder.machine()?.is_none() {
+        return Err("this computer isn't enrolled yet: get a code from \"Add machine\" in the dashboard, and add \
+                    --relay and --code"
+            .to_owned());
+    }
+    if let Some(name) = &setup.user {
+        Account::find(name).ok_or_else(|| format!("there's no user {name}"))?;
+    }
+    let relay = setup.relay.as_deref().map(RelayAddress::parse).transpose().map_err(|error| error.to_string())?;
+    let pin = setup.pin.as_deref().map(|pin| Pin::parse(pin).ok_or("that isn't a relay's key pin")).transpose()?;
+    let wanted = Wanted {
+        relay: relay.clone(),
+        shells: setup.shell.map(|shell| matches!(shell, Switch::On)),
+        user: setup.user.clone(),
+        installer: installer(),
+    };
+    // Before the code is used up on it.
+    let file = folder.config();
+    let text = file.set_up(&wanted)?;
+    if let (Some(relay), Some(code)) = (&relay, &setup.code) {
+        // Whether there's a screen, it says once it runs.
+        let machine = runtime()?.block_on(relay::enroll(relay, pin, code, features(false)))?;
+        folder.enroll(&machine)?;
+        println!("Enrolled. This machine's key fingerprint: {}", fingerprint(machine.key.public_key()));
+    }
+    file.save(&text)?;
+    let config = file.load();
+    let who = config.shell_user().map_or("only while someone is signed in at its screen".to_owned(), |name| {
+        format!("as whoever is signed in at its screen, or else as {name}")
+    });
+    let shells = if config.shells() { format!("on, {who}") } else { "off".to_owned() };
+    println!("Shells and scripts are {shells}. That, and the rest it allows: {}", file.0.display());
+    Ok(())
+}
+
 fn start(cli: Cli) -> Result<(), String> {
-    let path = || cli.state.clone().map_or_else(state::default_path, Ok);
-    let runtime =
-        || tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|error| error.to_string());
+    let paths = || cli.state.clone().map_or_else(Paths::usual, |state| Ok(Paths::within(state)));
     match cli.command {
-        Command::Enroll(wanted) => {
-            wanted.root.check()?;
-            let relay = RelayAddress::parse(&wanted.relay).map_err(|error| error.to_string())?;
-            let pin = match &wanted.pin {
-                Some(pin) => Some(Pin::parse(pin).ok_or("that isn't a relay's key pin")?),
-                None => None,
-            };
-            let folder = Folder::open(&path()?)?;
-            // Before the code is used up on it.
-            let file = folder.config();
-            let text = file.set_up(&relay, wanted.shell.map(|shell| matches!(shell, Switch::On)))?;
-            let machine =
-                runtime()?.block_on(relay::enroll(&relay, pin, &wanted.code, features(screen::is_there().is_ok())))?;
-            folder.enroll(&machine)?;
-            file.save(&text)?;
-            println!("Enrolled. This machine's key fingerprint: {}", fingerprint(machine.key.public_key()));
-            let shells = if file.load().shells() { "on" } else { "off" };
-            println!("Shells and scripts are {shells}. That, and the rest it allows: {}", file.0.display());
+        Command::Install(setup) => {
+            service::check()?;
+            let paths = Paths::usual()?;
+            service::meanwhile(|| {
+                set_up(&paths, &setup)?;
+                service::install()
+            })?;
+            println!("It's running, and starts with this computer. Its log: journalctl -u hawk-agent");
+            Ok(())
+        }
+        Command::Uninstall { keep_data } => {
+            service::check()?;
+            service::uninstall(&Paths::usual()?, keep_data)?;
+            println!("Removed. If it's still in your dashboard, remove it there too.");
+            Ok(())
+        }
+        Command::Enroll(setup) => {
+            set_up(&paths()?, &setup)?;
             println!("Now start it: hawk-agent run");
             Ok(())
         }
-        Command::Run { no_screen, root } => {
-            root.check()?;
-            let folder = Folder::open(&path()?)?;
-            let machine = folder.machine()?.ok_or("this computer isn't enrolled yet; see hawk-agent enroll --help")?;
-            let config = folder.config().load();
-            if let Some(relay) = config.relay().filter(|relay| !relay.is_encrypted()) {
-                tracing::warn!("{relay} isn't encrypted: what viewers see and send still is, end to end, but who they are isn't");
-            }
-            let user = User::current()?;
-            let shells = if config.shells() { "on" } else { "off" };
-            tracing::info!("running as {}, with shells {shells}; key fingerprint {}", user.name, fingerprint(machine.key.public_key()));
-            runtime()?.block_on(async {
-                let on = |kind| signal(kind).map_err(|error| error.to_string());
-                let (mut terminate, mut interrupt) = (on(SignalKind::terminate())?, on(SignalKind::interrupt())?);
-                let there = watch_for_screen(!no_screen).await;
-                let metrics = config.history_days().map(|days| Metrics::start(folder.metrics(), folder.alerts(), days));
-                let scripts = if config.scripts() { Some(Scripts::new(folder.scripts()?, user.home.clone())) } else { None };
-                let shells = Shells::new(user, config.shell_command(), Duration::from_secs(config.keep_minutes() * 60));
-                let agent = Agent::new(folder, machine, config, shells, scripts, there, metrics)?;
-                agent
-                    .run(async {
-                        tokio::select! {
-                            _ = terminate.recv() => {}
-                            _ = interrupt.recv() => {}
-                        }
-                    })
-                    .await;
-                Ok(())
-            })
-        }
+        Command::Run { no_screen, as_self } => run(&paths()?, no_screen, as_self),
         Command::Fingerprint => {
             // Not through Folder: that would refuse while the agent runs.
-            let machine = Folder::peek(&path()?)?.ok_or("this computer isn't enrolled yet")?;
+            let machine = Folder::peek(&paths()?.state)?.ok_or(if rustix::process::geteuid().is_root() {
+                "this computer isn't enrolled yet"
+            } else {
+                "you haven't enrolled this computer yourself; for the service's, run this with sudo"
+            })?;
             println!("{}", fingerprint(machine.key.public_key()));
             Ok(())
         }
-        Command::Unit => {
-            let program = std::env::current_exe().map_err(|error| error.to_string())?;
-            let program = program.to_str().filter(|path| !path.contains(['"', '\\', '%', '$', '\n']));
-            let program = program.ok_or("this program's path has characters systemd would misread; move it")?;
-            print!("{}", include_str!("../hawk-agent.service").replace("@PROGRAM@", program));
-            Ok(())
-        }
+        Command::Desktop => runtime()?.block_on(desk::help()),
     }
+}
+
+fn run(paths: &Paths, no_screen: bool, as_self: bool) -> Result<(), String> {
+    let folder = Folder::open(paths)?;
+    let machine = folder.machine()?.ok_or("this computer isn't enrolled yet; see hawk-agent install --help")?;
+    let config = folder.config().load();
+    if let Some(relay) = config.relay().filter(|relay| !relay.is_encrypted()) {
+        tracing::warn!("{relay} isn't encrypted: what viewers see and send still is, end to end, but who they are isn't");
+    }
+    let accounts = if as_self || !rustix::process::geteuid().is_root() {
+        Accounts::Own(Account::own()?)
+    } else {
+        Accounts::Service { otherwise: config.shell_user().map(str::to_owned) }
+    };
+    let shells = if config.shells() { "on" } else { "off" };
+    let who = match &accounts {
+        Accounts::Own(account) => format!("as {}", account.name),
+        Accounts::Service { .. } => "as a service".to_owned(),
+    };
+    tracing::info!("running {who}, with shells {shells}; key fingerprint {}", fingerprint(machine.key.public_key()));
+    runtime()?.block_on(async {
+        let on = |kind| signal(kind).map_err(|error| error.to_string());
+        let (mut terminate, mut interrupt) = (on(SignalKind::terminate())?, on(SignalKind::interrupt())?);
+        let mut desk = Desk::start(accounts.clone(), !no_screen);
+        desk.settle().await;
+        let metrics = config.history_days().map(|days| Metrics::start(folder.metrics(), folder.alerts(), days));
+        let scripts =
+            if config.scripts() { Some(Scripts::new(folder.scripts()?, accounts.clone(), &config)) } else { None };
+        let shells = Shells::new(accounts, &config);
+        let agent = Agent::new(folder, machine, config, shells, scripts, desk, metrics)?;
+        agent
+            .run(async {
+                tokio::select! {
+                    _ = terminate.recv() => {}
+                    _ = interrupt.recv() => {}
+                }
+            })
+            .await;
+        Ok(())
+    })
 }

@@ -12,6 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rustix::fs::sendfile;
+use serde::{Deserialize, Serialize};
 
 use super::flv;
 
@@ -51,7 +52,7 @@ pub struct Turn {
     pub quarters: u8,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rate {
     pub bitrate: u32,
     pub fps: u32,
