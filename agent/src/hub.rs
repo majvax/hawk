@@ -359,6 +359,7 @@ pub enum Command {
     Bitrate { bitrate: u32 },
     Ping { viewer: u64, nonce: String },
     Revocations { revocations: Vec<Signed> },
+    ScriptResultKept { run: String },
     #[serde(untagged)]
     Other(IgnoredAny),
 }

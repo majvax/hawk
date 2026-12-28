@@ -440,6 +440,7 @@ impl Agent {
                 () = next_notice(&mut noticed) => self.tell_alerts(&mut link).await?,
                 _ = tick.tick() => {
                     self.turn_away(&mut views, &mut link).await?;
+                    self.leave_copy(&mut link).await?;
                     views.attend();
                     if views.hub.is_empty() && *self.screen.borrow() != screen {
                         return Err(Ended::Changed);
@@ -582,6 +583,12 @@ impl Agent {
                     None => Ok(()),
                 }
             }
+            Command::ScriptResultKept { run } => {
+                if let Some(scripts) = &mut self.scripts {
+                    scripts.copied(&run);
+                }
+                self.leave_copy(link).await
+            }
             Command::Challenge { .. } | Command::Enrolled { .. } | Command::Other(_) => Ok(()),
         }
     }
@@ -592,7 +599,14 @@ impl Agent {
         self.still_in(hub, viewer).then_some(event)
     }
 
-    /// Whether the owner's signatures still allow them here, right now.
+    /// Has the relay keep how a script went, for whoever sent it.
+    async fn leave_copy(&mut self, link: &mut Link) -> Result<(), Ended> {
+        match self.scripts.as_mut().and_then(Scripts::next_copy) {
+            Some(copy) => link.say(&copy).await,
+            None => Ok(()),
+        }
+    }
+
     /// Has the relay pass on every alert it hasn't had.
     async fn tell_alerts(&self, link: &mut Link) -> Result<(), Ended> {
         let Some(metrics) = &self.metrics else { return Ok(()) };
@@ -605,6 +619,7 @@ impl Agent {
         Ok(())
     }
 
+    /// Whether the owner's signatures still allow them here, right now.
     fn still_in(&self, hub: &Hub, viewer: u64) -> bool {
         hub.admission(viewer).is_some_and(|who| self.access.ended(who, unix_seconds()).is_none())
     }

@@ -4,7 +4,7 @@
 //!
 //!   viewer -> machine                         machine -> viewer
 //!   run   {id, name, language, minutes,       state  {id, state, ...}
-//!          length} + the script's start       output {id, offset} + bytes
+//!          length, copy?} + its start        output {id, offset} + bytes
 //!   part  {id, offset} + the rest of it       runs   {id, last} + JSON
 //!   watch {id, offset}                        error  {id, message}
 //!   ack   {id, received}
@@ -16,7 +16,8 @@
 //!
 //!   schedule   {id, name, language,           scheduled {id, last} + JSON
 //!               minutes, when, catch_up,      script    {id, offset, length}
-//!               paused, length} + its start             + bytes
+//!               paused, length, copy?}                  + bytes
+//!               + its start
 //!   schedules  {id}
 //!   unschedule {id}
 //!   pause      {id, paused}
@@ -33,12 +34,18 @@
 //! sent twice, it runs once. A program is never held up by who watches it:
 //! only the last [`KEEP`] bytes are kept, and offsets skip what's gone (a
 //! state's `from` is where what's left starts).
+//!
+//! With `copy` ([`Handed`]), on a run or a schedule, this machine also leaves
+//! a copy of how it went on the relay, sealed for that account, for when this
+//! machine is off. It's sent until the relay says it has it.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use hawk_client::crypto::to_base64;
+use hawk_client::results::{Handed, Part};
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
@@ -96,6 +103,10 @@ const MAX_SCHEDULES: usize = 20;
 const MAX_SCHEDULE_ID: usize = 24;
 const MAX_NAME: usize = 80;
 const MAX_MINUTES: u32 = 24 * 60;
+/// The key a copy goes with, in base64.
+const MAX_HANDED: usize = 170;
+/// Without a word from the relay, a copy is sent again after this.
+const UNHEARD: Duration = Duration::from_secs(120);
 /// How long a script has to end once it's asked to.
 const GRACE: Duration = Duration::from_secs(3);
 /// Of the listing, in one message: well under [`CHUNK`].
@@ -145,6 +156,9 @@ pub struct Record {
     /// Whose turn it was, if nobody sent it just then.
     #[serde(default)]
     pub schedule: Option<String>,
+    /// What to seal a copy for the relay with, until it has one.
+    #[serde(default)]
+    copy: Option<Handed>,
 }
 
 /// A script that runs by itself, as it's kept on disk.
@@ -163,6 +177,8 @@ struct Schedule {
     /// Its last turn, run or not; or when it was set, on the wall.
     taken: DateTime,
     script: String,
+    #[serde(default)]
+    copy: Option<Handed>,
 }
 
 /// The end of what a script printed.
@@ -255,6 +271,8 @@ pub struct Scripts {
     tasks: JoinSet<()>,
     tell: mpsc::Sender<Event>,
     events: mpsc::Receiver<Event>,
+    /// The copy the relay hasn't answered yet, and since when.
+    copying: Option<(u64, Instant)>,
 }
 
 #[derive(Default, Deserialize)]
@@ -270,6 +288,7 @@ struct Header {
     when: When,
     catch_up: bool,
     paused: bool,
+    copy: Option<Handed>,
 }
 
 pub fn now() -> i64 {
@@ -327,6 +346,7 @@ impl Scripts {
             tasks: JoinSet::new(),
             tell,
             events,
+            copying: None,
         }
     }
 
@@ -451,6 +471,7 @@ impl Scripts {
             ended: None,
             length: 0,
             schedule: None,
+            copy: header.copy.clone().filter(|copy| copy.key().is_ok() && copy.sealed.len() <= MAX_HANDED),
         };
         let key = (viewer, header.id.clone());
         let schedule = scheduled.then(|| (header.when.clone(), header.catch_up, header.paused));
@@ -521,7 +542,7 @@ impl Scripts {
         (when, catch_up, paused): (When, bool, bool),
         script: Vec<u8>,
     ) -> Vec<Reply> {
-        let Record { id, by, name, language, minutes, .. } = record;
+        let Record { id, by, name, language, minutes, copy, .. } = record;
         let known = self.numbered(&id);
         let Ok(script) = String::from_utf8(script) else {
             return vec![error(viewer, &id, "a script that's scheduled has to be text")];
@@ -531,7 +552,7 @@ impl Scripts {
         }
         let number = known.unwrap_or_else(|| self.schedules.keys().next_back().map_or(1, |last| last + 1));
         let taken = schedule::wall(now(), &TimeZone::system());
-        let schedule = Schedule { id, by, name, language, minutes, when, catch_up, paused, taken, script };
+        let schedule = Schedule { id, by, name, language, minutes, when, catch_up, paused, taken, script, copy };
         if let Err(why) = self.folder.save_schedule(number, &schedule) {
             return vec![error(viewer, &schedule.id, &format!("couldn't keep the schedule: {why}"))];
         }
@@ -656,6 +677,7 @@ impl Scripts {
             ended: None,
             length: 0,
             schedule: Some(schedule.id.clone()),
+            copy: schedule.copy.clone(),
         };
         let owner = Admission {
             key: schedule.by.clone(),
@@ -782,8 +804,46 @@ impl Scripts {
         }
     }
 
+    /// A copy of a run that's over, for the relay to keep: one at a time,
+    /// the oldest first, each until [`Self::copied`].
+    pub fn next_copy(&mut self) -> Option<Value> {
+        if self.copying.is_some_and(|(_, since)| since.elapsed() < UNHEARD) {
+            return None;
+        }
+        let (serial, run) =
+            self.runs.iter().find(|(_, run)| run.record.state.is_over() && run.record.copy.is_some())?;
+        let (record, handed) = (&run.record, run.record.copy.as_ref()?);
+        let output = self.folder.output(*serial);
+        let mut about = record.shown(true);
+        about["from"] = json!(record.length.saturating_sub(output.len() as u64));
+        let key = handed.key().ok()?;
+        let seal = |part, plain: &[u8]| to_base64(&key.seal(&record.id, part, plain));
+        let copy = json!({
+            "type": "script_result", "to": record.by, "run": record.id, "key": handed.sealed,
+            "about": seal(Part::About, about.to_string().as_bytes()), "output": seal(Part::Output, &output),
+        });
+        self.copying = Some((*serial, Instant::now()));
+        Some(copy)
+    }
+
+    /// The relay has it, or never will. What it was sealed with isn't needed
+    /// here any more.
+    pub fn copied(&mut self, id: &str) {
+        let Some((serial, _)) = self.copying else { return };
+        let Some(run) = self.runs.get_mut(&serial) else {
+            self.copying = None; // forgotten meanwhile
+            return;
+        };
+        if run.record.id == id {
+            self.copying = None;
+            run.record.copy = None;
+            save(&self.folder, serial, &run.record);
+        }
+    }
+
     /// The connection is gone, and its viewers with it.
     pub fn drop_viewers(&mut self) {
+        self.copying = None;
         self.uploads.clear();
         for run in self.runs.values_mut() {
             run.watchers.clear();
@@ -1095,6 +1155,51 @@ mod tests {
         setting.send("c", "#!/no/such/thing\n");
         let failed = &setting.scripts.runs.values().last().unwrap().record;
         assert!(failed.state == State::Failed && failed.message.as_ref().unwrap().contains("/no/such/thing"));
+    }
+
+    #[tokio::test]
+    async fn a_copy_is_offered_until_the_relay_has_it() {
+        let me = hawk_client::account::Identity::generate();
+        let handed = Handed::new(&me, "pc");
+        let mut setting = Setting::new("copy");
+        let run = |setting: &mut Setting, id: &str, copy: Value| {
+            let script = "echo out; exit 3";
+            let header = json!({
+                "id": id, "name": "Test", "language": "shell", "minutes": 1, "length": script.len(), "copy": copy,
+            });
+            setting.ask(1, &who("me", "dev"), op::RUN, header, script.as_bytes());
+        };
+        run(&mut setting, "a", json!(handed));
+        assert!(setting.scripts.next_copy().is_none(), "it isn't over");
+        setting.over("a").await;
+        // Nobody asked for one, or not in a way that works.
+        run(&mut setting, "b", json!(null));
+        setting.over("b").await;
+        run(&mut setting, "c", json!({ "key": "short", "sealed": "" }));
+        setting.over("c").await;
+
+        let copy = setting.scripts.next_copy().unwrap();
+        assert_eq!((&copy["to"], &copy["run"], &copy["key"]), (&json!("me"), &json!("a"), &json!(handed.sealed)));
+        let open = |part, name: &str| {
+            let sealed = hawk_client::crypto::from_base64(copy[name].as_str().unwrap()).unwrap();
+            handed.key().unwrap().open("a", part, &sealed).unwrap()
+        };
+        let about: Value = serde_json::from_slice(&open(Part::About, "about")).unwrap();
+        assert_eq!((&about["code"], &about["length"], &about["from"]), (&json!(3), &json!(4), &json!(0)));
+        assert_eq!(open(Part::Output, "output"), b"out\n");
+
+        // One at a time; again on another connection, or once restarted.
+        assert!(setting.scripts.next_copy().is_none());
+        setting.scripts.copied("another");
+        assert!(setting.scripts.next_copy().is_none());
+        setting.scripts.drop_viewers();
+        assert_eq!(setting.scripts.next_copy().unwrap()["run"], "a");
+        setting.scripts = Scripts::new(setting.folder.scripts().unwrap(), "/".into());
+        assert_eq!(setting.scripts.next_copy().unwrap()["run"], "a");
+        setting.scripts.copied("a");
+        assert!(setting.scripts.next_copy().is_none());
+        setting.scripts = Scripts::new(setting.folder.scripts().unwrap(), "/".into());
+        assert!(setting.scripts.next_copy().is_none());
     }
 
     #[tokio::test]
