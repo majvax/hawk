@@ -28,6 +28,7 @@ mod quality;
 mod registry;
 mod e2e;
 mod routes;
+mod saved_scripts;
 mod sign_in_alerts;
 mod sms;
 #[cfg(unix)]
@@ -627,6 +628,8 @@ async fn main() -> Result<(), String> {
         .route("/api/account/mfa/passkey", post(passkeys::register_finish))
         .route("/api/account/mfa/recovery-codes", post(mfa::regenerate_recovery_codes))
         .route("/api/account/mfa/{id}", delete(mfa::remove_factor))
+        .route("/api/account/scripts", get(saved_scripts::list))
+        .route("/api/account/scripts/{id}", put(saved_scripts::save).delete(saved_scripts::remove))
         .route("/api/users/lookup", post(api::lookup_user_key))
         .route("/api/sessions", get(api::list_sessions))
         .route("/api/sessions/revoke-others", post(api::revoke_other_sessions))
