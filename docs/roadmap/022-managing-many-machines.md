@@ -16,7 +16,7 @@ of the pieces, one machine at a time.
 | Change | Config per machine, signed updates of Hawk | The same settings for a group; Windows updates; installing software |
 | Do | A terminal on one machine; a script on many that are online or on a schedule, with all results on one page | Scripts for machines that are off |
 | Organize | Tags of one's own, and a search | Groups that settings and jobs apply to |
-| Who may | An owner and shares, signed | An admin for every machine of a managed relay (#27); teams |
+| Who may | An owner and shares, signed | [Fleets and groups](024-fleets-and-permissions.md) (#27) |
 | Account for | The activity log | Reports: uptime, storage running out, what was done |
 
 ## What stays
@@ -30,8 +30,9 @@ power over every PC, which makes them the best thing to break into. Here:
 - A script goes to a machine over its sender's own session, or signed by them
   if it's off. The machine checks who they are and what they're allowed, and
   keeps a record of its own. The relay only ever holds it sealed.
-- On a managed relay (#27) the admin's key is one more key the machine accepts
-  when it's enrolled, and whoever installs it is told.
+- Who may reach a machine is signed by someone allowed to say so, never by the
+  relay ([fleets and groups](024-fleets-and-permissions.md)). Whoever installs one is
+  told which fleet it joins.
 
 **What shows on the machine is its owner's choice.** An overlay there can ask
 for consent, list who is watching, say who manages the machine and show debug
@@ -55,7 +56,7 @@ notifications can do better, and carry a sealed one.
    time. Looking for a program on all of them is still to do.
 5. **[Scripts](023-scripts-on-many-machines.md)** on one machine, a group, or a schedule.
    *(built)* now, on machines that are online, and on a schedule.
-6. **Managed relays** (#27): the admin's key at enrolment, and teams.
+6. **[Fleets, groups and permissions](024-fleets-and-permissions.md)** (#27).
 7. **Settings for a group**, Windows updates, installing software: scripts
    with a page of their own.
 8. **Reports.**
