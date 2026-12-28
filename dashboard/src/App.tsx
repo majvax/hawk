@@ -5,12 +5,14 @@ import { type Identity, currentIdentity, logOut } from "./security/keys.js";
 import { AdminPage } from "./pages/Admin.js";
 import { LoginPage, RelayPage, SignupPage, UnlockPage, VerifyEmailPage } from "./pages/Auth.js";
 import { MachinesPage, formatBitrate } from "./pages/Machines.js";
+import { ScriptsPage } from "./pages/Scripts.js";
 import { SettingsPage } from "./pages/Settings.js";
 import { SignInBanner, useSignInAlerts } from "./pages/SignIns.js";
 import { MfaSetupPage } from "./pages/TwoFactor.js";
 import { type AppUpdate, installAppUpdate, onAppUpdate } from "./desktop.js";
 import { STANDALONE, activeRelay, checkRelayProtocol, docsUrl, leaveRelay, relayIsTls } from "./relay.js";
-import { hasFeature } from "./protocol.js";
+import { canShell, hasFeature } from "./protocol.js";
+import { useScripts } from "./scripts/useScripts.js";
 import { StepUpProvider } from "./security/stepUp.js";
 import { Dot, Logo, type Tone, errorMessage } from "./ui.js";
 import { type ConnectionStatus, type Dashboard, useDashboard } from "./useDashboard.js";
@@ -18,7 +20,7 @@ import { type ConnectionStatus, type Dashboard, useDashboard } from "./useDashbo
 // The dashboard's own address: "/" is the website's on a relay that has both.
 const HOME = "/dashboard";
 
-type Tab = "machines" | "settings" | "admin";
+type Tab = "machines" | "scripts" | "settings" | "admin";
 
 function inviteTokenFromPath(): string | null {
   const match = /^\/invite\/([A-Za-z0-9_-]+)$/.exec(window.location.pathname);
@@ -114,6 +116,7 @@ function SignedOutOrIn(): JSX.Element {
 
 const TABS: [Tab, string][] = [
   ["machines", "Machines"],
+  ["scripts", "Scripts"],
   ["settings", "Settings"],
   ["admin", "Admin"],
 ];
@@ -144,6 +147,14 @@ function Console({
   // Owned here rather than by the machines page so the status bar can show
   // the relay link from any tab, and a live view survives switching tabs.
   const dashboard = useDashboard(identity, onSessionEnded);
+  // Likewise: a script goes on, and its results come in, from any tab.
+  const scripts = useScripts(identity);
+  const shown: Record<Tab, boolean> = {
+    machines: true,
+    scripts: tab === "scripts" || dashboard.machines.some((machine) => canShell(machine.role)),
+    settings: true,
+    admin: user.isAdmin,
+  };
 
   return (
     <div className="shell">
@@ -153,7 +164,7 @@ function Console({
           <span className="brand-name">HAWK</span>
         </div>
         <nav className="nav">
-          {TABS.filter(([id]) => id !== "admin" || user.isAdmin).map(([id, label]) => (
+          {TABS.filter(([id]) => shown[id]).map(([id, label]) => (
             <button
               key={id}
               type="button"
@@ -230,6 +241,10 @@ function Console({
           live view. */}
       <main className="view fixed" hidden={tab !== "machines"}>
         <MachinesPage dashboard={dashboard} identity={identity} visible={tab === "machines"} />
+      </main>
+      {/* So does a script that's half written. */}
+      <main className="view" hidden={tab !== "scripts"}>
+        <ScriptsPage machines={dashboard.machines} scripts={scripts} />
       </main>
       {tab === "settings" && (
         <main className="view">
