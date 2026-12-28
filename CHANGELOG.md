@@ -82,7 +82,9 @@ Each release's section becomes its release notes (see
   machines, encrypted end to end as on Windows: its terminal, and with
   Hyprland, Sway and desktops like them its screen, mouse and keyboard, from
   the dashboard or your phone. Its analytics and processes too, with up to 90
-  days of history kept on it. It runs as your own user, not root. No sound,
+  days of history kept on it. What viewers may do is up to its own config file,
+  as on Windows: shells and scripts are off until you turn them on. It runs as
+  your own user, not root. No sound,
   clipboard or files yet, and no screen on GNOME or KDE. Update the
   relay first. See [Linux computers](/docs/machine#linux-computers).
 - **Passkeys can be made in Edge and Chrome.** They refused what the relay
