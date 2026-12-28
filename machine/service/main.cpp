@@ -5,6 +5,7 @@
 #include "e2e.hpp"
 #include "clipboard_images.hpp"
 #include "files.hpp"
+#include "scripts.hpp"
 #include "shell.hpp"
 #include "machine_identity.hpp"
 #include "machine_key.hpp"
@@ -91,6 +92,8 @@ struct HelloMessage {
     // What the Power menu may offer besides restart and shut down.
     bool                       sleep = false;
     bool                       hibernate = false;
+    // The kinds of script it runs (scripts.hpp).
+    std::vector<std::string>   scripts;
 };
 
 // The update this machine's updater is holding for the owner, if any.
@@ -194,7 +197,7 @@ struct glz::meta<HelloMessage> {
         object("type", &T::type, "machine_id", &T::machine_id, "machine", &T::machine, "enroll_code_hash",
                &T::enroll_code_hash, "public_key", &T::public_key, "key_storage", &T::key_storage, "binding",
                &T::binding, "version", &T::version, "protocol", &T::protocol, "sleep", &T::sleep,
-               "hibernate", &T::hibernate);
+               "hibernate", &T::hibernate, "scripts", &T::scripts);
 };
 
 template <>
@@ -404,7 +407,7 @@ bool DiscardFailedEnrollment(std::expected<Session, SessionProblem>& session) {
     return true;
 }
 
-[[nodiscard]] std::string BuildHelloMessage(const Session& session) {
+[[nodiscard]] std::string BuildHelloMessage(const Session& session, bool scripts) {
     std::array<char, MAX_COMPUTERNAME_LENGTH + 1> name_buffer{};
     auto name_length = static_cast<DWORD>(name_buffer.size());
     GetComputerNameA(name_buffer.data(), &name_length);
@@ -419,6 +422,7 @@ bool DiscardFailedEnrollment(std::expected<Session, SessionProblem>& session) {
         .binding = std::nullopt,
         .sleep = states.sleep,
         .hibernate = states.hibernate,
+        .scripts = scripts ? svc::script_languages() : std::vector<std::string>{},
     };
     if (session.enroll_code.has_value()) {
         auto public_key = session.key.public_key();
@@ -530,6 +534,7 @@ struct Connection {
     std::unique_ptr<svc::FileTransfers>& files;
     std::unique_ptr<svc::ClipboardImages>& images;
     svc::ShellSessions*                  shells;  // null with [[shell]] off; outlives the connection
+    svc::Scripts*                        scripts;  // null with [[jobs]] or [[shell]] off; likewise
     std::unique_ptr<svc::MetricsChannel>& metrics;
     svc::MetricsRecorder*                recorder;  // null with [[metrics]] off
     // Changed by the owner from the dashboard: what applies live is
@@ -921,6 +926,15 @@ void OpenViewerHub(Connection& connection) {
     if (connection.shells != nullptr) {
         connection.shells->connect(*connection.hub);
     }
+    if (connection.scripts != nullptr) {
+        svc::ViewerHub& hub = *connection.hub;
+        connection.scripts->connect({
+            .sender = [&hub](std::uint64_t viewer) { return hub.shell_owner(viewer); },
+            .is_owner = [&hub](std::uint64_t viewer) { return hub.may_open_system_shell(viewer); },
+            .may_keep = [&hub](const svc::ViewerHub::ShellOwner& owner) { return hub.may_keep_shell(owner); },
+            .send = [&hub](std::uint64_t viewer, const svc::ChannelMessage& message) { hub.send_shell(viewer, message); },
+        });
+    }
     if (connection.recorder != nullptr) {
         connection.metrics = std::make_unique<svc::MetricsChannel>(
             *connection.recorder, *connection.hub,
@@ -934,7 +948,7 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         spdlog::warn("relay: received unparseable message: {}", text);
         return;
     }
-    auto& [client, capture, session, hub, files, images, shells, metrics, recorder, config, updater, capture_wanted,
+    auto& [client, capture, session, hub, files, images, shells, scripts, metrics, recorder, config, updater, capture_wanted,
            capture_audio, relay_audio, audio_device, quality_choice, auto_bitrate, encoding, encoder_pending,
            display_choice, display_pending] =
         connection;
@@ -995,6 +1009,9 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         if (shells != nullptr) {
             shells->drop_viewer(command.viewer);
         }
+        if (scripts != nullptr) {
+            scripts->drop_viewer(command.viewer);
+        }
         if (metrics != nullptr) {
             metrics->drop_viewer(command.viewer);
         }
@@ -1031,8 +1048,14 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
             files->handle(command.viewer, std::move(*message));
         }
     } else if (command.type == "shell") {
-        if (auto message = hub->shell(command.viewer, command.sealed); message.has_value() && shells != nullptr) {
-            shells->handle(command.viewer, std::move(*message));
+        if (auto message = hub->shell(command.viewer, command.sealed); message.has_value()) {
+            if (svc::script_op::is_request(message->op)) {
+                if (scripts != nullptr) {
+                    scripts->handle(command.viewer, std::move(*message));
+                }
+            } else if (shells != nullptr) {
+                shells->handle(command.viewer, std::move(*message));
+            }
         }
     } else if (command.type == "metrics") {
         if (auto message = hub->metrics(command.viewer, command.sealed); message.has_value() && metrics != nullptr) {
@@ -1205,6 +1228,10 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
     // Likewise: a shell goes on while the relay is unreachable, for its
     // viewer to come back to.
     const auto shells = config.shell.enabled ? std::make_unique<svc::ShellSessions>(config.shell) : nullptr;
+    const auto scripts = config.shell.enabled && config.jobs.enabled
+                             ? std::make_unique<svc::Scripts>(svc::ScriptsOptions{
+                                   .folder = R"(C:\ProgramData\HawkService\scripts)", .system = config.shell.system})
+                             : nullptr;
 
     const std::string& relay_url = config.relay.url;
     if (relay_url.empty()) {
@@ -1265,7 +1292,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
             spdlog::info("relay: machine key fingerprint {}", svc::fingerprint(*public_key));
         }
 
-        if (auto sent = client.send_text(BuildHelloMessage(*session)); !sent.has_value()) {
+        if (auto sent = client.send_text(BuildHelloMessage(*session, scripts != nullptr)); !sent.has_value()) {
             spdlog::warn("relay: failed to send hello message: {}", net::to_string(sent.error()));
         }
 
@@ -1280,6 +1307,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
                                                        .files = files,
                                                        .images = images,
                                                        .shells = shells.get(),
+                                                       .scripts = scripts.get(),
                                                        .metrics = metrics,
                                                        .recorder = recorder.get(),
                                                        .config = config,
@@ -1321,6 +1349,9 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
         images.reset();
         if (shells != nullptr) {
             shells->disconnect();
+        }
+        if (scripts != nullptr) {
+            scripts->disconnect();
         }
         metrics.reset();
         hub.reset();
@@ -1467,6 +1498,8 @@ int RemoveIdentity() {
         std::error_code ignored;
         std::filesystem::remove(data / file, ignored);
     }
+    std::error_code ignored;
+    std::filesystem::remove_all(data / "scripts", ignored);
     return result;
 }
 

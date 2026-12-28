@@ -1,0 +1,1260 @@
+#include "scripts.hpp"
+
+#include "accounts.hpp"
+#include "win_util.hpp"
+
+#include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
+#include <userenv.h>
+
+#include <glaze/glaze.hpp>
+#include <spdlog/spdlog.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <charconv>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <deque>
+#include <expected>
+#include <format>
+#include <fstream>
+#include <future>
+#include <iterator>
+#include <map>
+#include <mutex>
+#include <set>
+#include <span>
+#include <string_view>
+#include <system_error>
+#include <thread>
+#include <utility>
+#include <variant>
+
+namespace hawk::service {
+
+namespace {
+
+namespace fs = std::filesystem;
+using win::UniqueHandle;
+
+constexpr std::size_t kChunk = 16 * 1024;
+constexpr std::size_t kMaxScript = 64 * 1024;
+// The last of the output, which is where an error usually is.
+constexpr std::size_t kKeep = 256 * 1024;
+// Sent to a viewer and not yet acknowledged.
+constexpr std::uint64_t kWindow = 128 * 1024;
+constexpr std::size_t   kMaxWaiting = 5;
+constexpr std::size_t   kMaxUploads = 4;
+// Runs remembered, output and all.
+constexpr std::size_t   kMaxRuns = 100;
+constexpr std::size_t   kMaxName = 80;
+constexpr std::size_t   kMaxId = 40;
+constexpr std::uint32_t kMaxMinutes = 24 * 60;
+// Of the listing, in one message: well under kChunk.
+constexpr std::size_t kListedAtOnce = 20;
+// Output on its way from the program to the worker, in chunks.
+constexpr std::size_t kMaxUnread = 32;
+constexpr auto        kLook = std::chrono::milliseconds(50);
+
+constexpr std::string_view kSystem = "system";
+
+constexpr std::string_view kWaiting = "waiting";
+constexpr std::string_view kRunning = "running";
+constexpr std::string_view kDone = "done";  // by itself, well or not: `code` says
+constexpr std::string_view kTimedOut = "timed_out";
+constexpr std::string_view kStopped = "stopped";
+constexpr std::string_view kFailed = "failed";            // it couldn't be started
+constexpr std::string_view kInterrupted = "interrupted";  // the service or the PC went down
+
+struct ScriptRequest {
+    std::string                id;
+    std::string                name;
+    std::string                language;
+    std::uint32_t              minutes = 0;
+    std::uint64_t              length = 0;
+    std::uint64_t              offset = 0;
+    std::uint64_t              received = 0;
+    std::optional<std::string> account;
+};
+
+// One run, as it's kept on disk.
+struct ScriptRecord {
+    std::string                 id;
+    std::string                 by;  // the identity key of the account that sent it
+    std::string                 name;
+    std::string                 language;
+    std::uint32_t               minutes = 0;
+    std::optional<std::string>  account;  // "system", or left out
+    std::string                 state;
+    std::optional<std::int32_t> code;
+    std::optional<std::string>  message;  // why, where the state and the code don't say
+    std::int64_t                sent = 0;  // unix milliseconds
+    std::optional<std::int64_t> started;
+    std::optional<std::int64_t> ended;
+    std::uint64_t               length = 0;  // bytes it printed; more than are kept, maybe
+};
+
+// As viewers get it. Never whose it is, but whether it's theirs.
+struct ScriptShown {
+    std::string                  id;
+    std::string                  name;
+    std::string                  language;
+    std::uint32_t                minutes = 0;
+    std::optional<std::string>   account;
+    std::string                  state;
+    std::optional<std::int32_t>  code;
+    std::optional<std::string>   message;
+    std::int64_t                 sent = 0;
+    std::optional<std::int64_t>  started;
+    std::optional<std::int64_t>  ended;
+    std::uint64_t                length = 0;
+    bool                         mine = false;
+    std::optional<std::uint64_t> from;
+};
+
+struct ScriptReply {
+    std::string                  id;
+    std::optional<std::uint64_t> offset;
+    std::optional<bool>          last;
+    std::optional<std::string>   message;
+};
+
+}  // namespace
+
+}  // namespace hawk::service
+
+template <>
+struct glz::meta<hawk::service::ScriptRequest> {
+    using T                     = hawk::service::ScriptRequest;
+    static constexpr auto value =
+        object("id", &T::id, "name", &T::name, "language", &T::language, "minutes", &T::minutes, "length", &T::length,
+               "offset", &T::offset, "received", &T::received, "account", &T::account);
+};
+
+template <>
+struct glz::meta<hawk::service::ScriptRecord> {
+    using T                     = hawk::service::ScriptRecord;
+    static constexpr auto value =
+        object("id", &T::id, "by", &T::by, "name", &T::name, "language", &T::language, "minutes", &T::minutes,
+               "account", &T::account, "state", &T::state, "code", &T::code, "message", &T::message, "sent", &T::sent,
+               "started", &T::started, "ended", &T::ended, "length", &T::length);
+};
+
+template <>
+struct glz::meta<hawk::service::ScriptShown> {
+    using T                     = hawk::service::ScriptShown;
+    static constexpr auto value =
+        object("id", &T::id, "name", &T::name, "language", &T::language, "minutes", &T::minutes, "account",
+               &T::account, "state", &T::state, "code", &T::code, "message", &T::message, "sent", &T::sent, "started",
+               &T::started, "ended", &T::ended, "length", &T::length, "mine", &T::mine, "from", &T::from);
+};
+
+template <>
+struct glz::meta<hawk::service::ScriptReply> {
+    using T                     = hawk::service::ScriptReply;
+    static constexpr auto value =
+        object("id", &T::id, "offset", &T::offset, "last", &T::last, "message", &T::message);
+};
+
+namespace hawk::service {
+
+namespace {
+
+[[nodiscard]] std::int64_t now_ms() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+[[nodiscard]] bool is_over(const ScriptRecord& record) {
+    return record.state != kWaiting && record.state != kRunning;
+}
+
+[[nodiscard]] bool is_valid_id(std::string_view id) {
+    return !id.empty() && id.size() <= kMaxId && std::ranges::all_of(id, [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-';
+    });
+}
+
+// A name to show, whatever was sent as one.
+[[nodiscard]] std::string tidy(std::string_view name) {
+    std::string tidied;
+    std::size_t letters = 0;
+    for (const char c : name) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte < 0x20 || byte == 0x7f) {
+            continue;
+        }
+        const bool starts_letter = (byte & 0xc0) != 0x80;
+        if (starts_letter && ++letters > kMaxName) {
+            break;
+        }
+        tidied += c;
+    }
+    const auto first = tidied.find_first_not_of(' ');
+    if (first == std::string::npos || !win::to_wide(tidied).has_value()) {
+        return "Script";
+    }
+    return tidied.substr(first, tidied.find_last_not_of(' ') - first + 1);
+}
+
+[[nodiscard]] std::wstring installed(std::string_view language) {
+    const auto shell = std::ranges::find(win::kKnownShells, language, &win::KnownShell::id);
+    return shell == win::kKnownShells.end() ? std::wstring{} : win::find_shell(*shell, 64);
+}
+
+// --- Files -------------------------------------------------------------------
+
+// Frees what the security functions allocate.
+struct LocalMemory {
+    void* memory = nullptr;
+    LocalMemory() = default;
+    ~LocalMemory() { LocalFree(memory); }
+    LocalMemory(const LocalMemory&) = delete;
+    LocalMemory& operator=(const LocalMemory&) = delete;
+    LocalMemory(LocalMemory&&) = delete;
+    LocalMemory& operator=(LocalMemory&&) = delete;
+};
+
+// A token's user, as text ("S-1-5-..."); empty if it can't be told.
+[[nodiscard]] std::wstring sid_of(HANDLE token) {
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    std::vector<std::byte> buffer(size);
+    LocalMemory            text;
+    if (size == 0 || GetTokenInformation(token, TokenUser, buffer.data(), size, &size) == FALSE ||
+        ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid,
+                               reinterpret_cast<LPWSTR*>(&text.memory)) == FALSE) {
+        return {};
+    }
+    return static_cast<const wchar_t*>(text.memory);
+}
+
+[[nodiscard]] std::wstring own_sid() {
+    HANDLE raw = nullptr;
+    if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw) == FALSE) {
+        return {};
+    }
+    const UniqueHandle token(raw);
+    return sid_of(token.get());
+}
+
+// A folder for SYSTEM, the administrators and this process alone, and for
+// `reader` to read. One that's there already has to be one of theirs, and
+// not a link: any user can create files in ProgramData.
+[[nodiscard]] std::expected<void, std::string> make_folder(const fs::path& path, const std::wstring& reader = {}) {
+    const std::wstring self = own_sid();
+    std::wstring       rules = L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+    if (self.empty()) {
+        return std::unexpected(std::string("this account can't be told"));
+    }
+    rules += L"(A;OICI;FA;;;" + self + L")";
+    if (!reader.empty() && reader != self) {
+        rules += L"(A;OICI;FRFX;;;" + reader + L")";
+    }
+    LocalMemory descriptor;
+    if (ConvertStringSecurityDescriptorToSecurityDescriptorW(rules.c_str(), SDDL_REVISION_1,
+                                                             &descriptor.memory, nullptr) == FALSE) {
+        return std::unexpected(std::format("its access rules are wrong (error {})", GetLastError()));
+    }
+    SECURITY_ATTRIBUTES attributes{.nLength = sizeof(SECURITY_ATTRIBUTES),
+                                   .lpSecurityDescriptor = descriptor.memory,
+                                   .bInheritHandle = FALSE};
+    if (CreateDirectoryW(path.c_str(), &attributes) != FALSE) {
+        return {};
+    }
+    if (const DWORD error = GetLastError(); error != ERROR_ALREADY_EXISTS) {
+        return std::unexpected(std::format("can't create {} (error {})", win::to_utf8(path.wstring()), error));
+    }
+    const UniqueHandle folder(CreateFileW(path.c_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
+                                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                          OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                                          nullptr));
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!folder || GetFileInformationByHandle(folder.get(), &info) == FALSE ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+        (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        return std::unexpected(win::to_utf8(path.wstring()) + " isn't a folder");
+    }
+    PSID        owner = nullptr;
+    LocalMemory current;
+    LocalMemory owner_text;
+    if (GetSecurityInfo(folder.get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr,
+                        &current.memory) != ERROR_SUCCESS ||
+        ConvertSidToStringSidW(owner, reinterpret_cast<LPWSTR*>(&owner_text.memory)) == FALSE) {
+        return std::unexpected("can't tell whose " + win::to_utf8(path.wstring()) + " is");
+    }
+    if (IsWellKnownSid(owner, WinLocalSystemSid) == FALSE && IsWellKnownSid(owner, WinBuiltinAdministratorsSid) == FALSE &&
+        self != static_cast<const wchar_t*>(owner_text.memory)) {
+        return std::unexpected(win::to_utf8(path.wstring()) + " isn't owned by SYSTEM or the administrators");
+    }
+    return {};
+}
+
+[[nodiscard]] bool write_file(const fs::path& path, std::string_view contents) {
+    const UniqueHandle file(
+        CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr));
+    DWORD written = 0;
+    return file && WriteFile(file.get(), contents.data(), static_cast<DWORD>(contents.size()), &written, nullptr) != FALSE &&
+           written == contents.size();
+}
+
+// Written beside it, then in its place: never half of it.
+[[nodiscard]] bool replace_file(const fs::path& path, std::string_view contents) {
+    const auto temporary = fs::path(path).concat(".tmp");
+    return write_file(temporary, contents) &&
+           MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE;
+}
+
+// Empty if it's gone.
+[[nodiscard]] std::string read_file(const fs::path& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+}
+
+// --- Running one -------------------------------------------------------------
+
+// The end of what a script printed.
+struct Tail {
+    std::string   kept;
+    std::uint64_t start = 0;  // bytes before it that are gone
+
+    void append(std::string_view data) {
+        kept.append(data);
+        // Now and then rather than every time: it moves everything kept.
+        if (kept.size() > kKeep * 2) {
+            trim();
+        }
+    }
+
+    void trim() {
+        if (kept.size() > kKeep) {
+            const auto extra = kept.size() - kKeep;
+            kept.erase(0, extra);
+            start += extra;
+        }
+    }
+
+    [[nodiscard]] std::uint64_t end() const { return start + kept.size(); }
+};
+
+struct Program {
+    UniqueHandle process;
+    UniqueHandle job;
+    UniqueHandle output;
+    UniqueHandle stop;  // manual-reset; set to end it early
+};
+
+[[nodiscard]] std::wstring quoted_for_powershell(const std::wstring& text) {
+    std::wstring quoted = L"'";
+    for (const wchar_t c : text) {
+        quoted += c;
+        if (c == L'\'') {
+            quoted += c;
+        }
+    }
+    return quoted + L"'";
+}
+
+// What runs the script at `path`. No profile, so that it does the same on
+// every PC; and everything it prints is UTF-8.
+[[nodiscard]] std::wstring command_line(std::string_view language, const std::wstring& program, const fs::path& path) {
+    if (language == "cmd") {
+        return std::format(L"\"{}\" /d /q /s /c \"chcp 65001>nul & call \"{}\"\"", program, path.wstring());
+    }
+    // Read here, as text: PowerShell looks through every folder above a
+    // file it's given, and this account can't read those.
+    return std::format(
+        L"\"{}\" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \""
+        L"$ProgressPreference='SilentlyContinue';"
+        L"[Console]::OutputEncoding=New-Object Text.UTF8Encoding $false;"
+        L"try{{$hawkScript=[ScriptBlock]::Create([IO.File]::ReadAllText({}))}}"
+        L"catch{{[Console]::Error.WriteLine($_.Exception.InnerException.Message);exit 1}};"
+        L"& $hawkScript;exit $LASTEXITCODE\"",
+        program, quoted_for_powershell(path.wstring()));
+}
+
+// Batch files are read line by line, and labels are missed without the CR.
+[[nodiscard]] std::string with_line_ends(std::string_view script) {
+    std::string text;
+    for (std::size_t i = 0; i < script.size(); ++i) {
+        if (script[i] == '\n' && (i == 0 || script[i - 1] != '\r')) {
+            text += '\r';
+        }
+        text += script[i];
+    }
+    return text;
+}
+
+// Starts it in a job of its own, with nothing to read and one pipe for all
+// it prints, so that errors stay where they were printed. `token` is null
+// for this process's own account.
+[[nodiscard]] std::expected<Program, std::string> launch(HANDLE token, bool system, const std::wstring& program,
+                                                         std::wstring command) {
+    const auto failed = [](std::string_view what) {
+        return std::unexpected(std::format("{} (Win32 error {})", what, GetLastError()));
+    };
+    SECURITY_ATTRIBUTES inherited{.nLength = sizeof(SECURITY_ATTRIBUTES),
+                                  .lpSecurityDescriptor = nullptr,
+                                  .bInheritHandle = TRUE};
+    Program started;
+    HANDLE  read = nullptr;
+    HANDLE  write = nullptr;
+    if (CreatePipe(&read, &write, &inherited, 64 * 1024) == FALSE) {
+        return failed("couldn't make a pipe for its output");
+    }
+    started.output.reset(read);
+    const UniqueHandle printed(write);
+    SetHandleInformation(read, HANDLE_FLAG_INHERIT, 0);
+    const UniqueHandle nothing(
+        CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherited, OPEN_EXISTING, 0, nullptr));
+    if (!nothing) {
+        return failed("couldn't open NUL");
+    }
+
+    started.stop.reset(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    started.job.reset(CreateJobObjectW(nullptr, nullptr));
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!started.stop || !started.job ||
+        SetInformationJobObject(started.job.get(), JobObjectExtendedLimitInformation, &limits, sizeof(limits)) == FALSE) {
+        return failed("couldn't create a job for it");
+    }
+
+    // Only these two: the service has other handles a script must not get.
+    std::array<HANDLE, 2> handles{nothing.get(), printed.get()};
+    SIZE_T                size = 0;
+    InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+    std::vector<std::byte> buffer(size);
+    auto*                  list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(buffer.data());
+    if (InitializeProcThreadAttributeList(list, 1, 0, &size) == FALSE) {
+        return failed("couldn't set up the process attributes");
+    }
+    if (UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles.data(),
+                                  handles.size() * sizeof(HANDLE), nullptr, nullptr) == FALSE) {
+        DeleteProcThreadAttributeList(list);
+        return failed("couldn't set up the process attributes");
+    }
+
+    // The account's own environment, from the user's own folder. SYSTEM has
+    // none worth starting in: System32, as Windows' own tools do.
+    void*        environment = nullptr;
+    std::wstring directory = win::system_directory(64);
+    if (token != nullptr) {
+        CreateEnvironmentBlock(&environment, token, FALSE);
+        std::array<wchar_t, MAX_PATH> profile{};
+        auto                          length = static_cast<DWORD>(profile.size());
+        if (!system && GetUserProfileDirectoryW(token, profile.data(), &length) != FALSE) {
+            directory = profile.data();
+        }
+    }
+
+    STARTUPINFOEXW startup{};
+    startup.StartupInfo.cb = sizeof(startup);
+    startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    startup.StartupInfo.hStdInput = nothing.get();
+    startup.StartupInfo.hStdOutput = printed.get();
+    startup.StartupInfo.hStdError = printed.get();
+    std::wstring desktop = L"winsta0\\default";
+    // SYSTEM's stays in the service's session, on its own desktop.
+    startup.StartupInfo.lpDesktop = token == nullptr || system ? nullptr : desktop.data();
+    startup.lpAttributeList = list;
+    constexpr DWORD kFlags =
+        EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | CREATE_NO_WINDOW;
+    PROCESS_INFORMATION process{};
+    const BOOL          created =
+        token != nullptr ? CreateProcessAsUserW(token, program.c_str(), command.data(), nullptr, nullptr, TRUE, kFlags,
+                                                environment, directory.c_str(), &startup.StartupInfo, &process)
+                         : CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, TRUE, kFlags, nullptr,
+                                          directory.c_str(), &startup.StartupInfo, &process);
+    const DWORD error = GetLastError();
+    DeleteProcThreadAttributeList(list);
+    if (environment != nullptr) {
+        DestroyEnvironmentBlock(environment);
+    }
+    if (created == FALSE) {
+        return std::unexpected(std::format("couldn't start {} (Win32 error {})", win::to_utf8(program), error));
+    }
+    const UniqueHandle thread(process.hThread);
+    started.process.reset(process.hProcess);
+    if (AssignProcessToJobObject(started.job.get(), process.hProcess) == FALSE) {
+        TerminateProcess(process.hProcess, 1);
+        return failed("couldn't put it in its job");
+    }
+    ResumeThread(thread.get());
+    return started;
+}
+
+// --- What the worker is told -------------------------------------------------
+
+struct Request {
+    std::uint64_t  viewer = 0;
+    ChannelMessage message;
+};
+
+struct Drop {
+    std::uint64_t viewer = 0;
+};
+
+struct Connect {
+    std::optional<ScriptViewers> viewers;
+    std::promise<void>*          done = nullptr;
+};
+
+struct Printed {
+    std::uint64_t serial = 0;
+    std::string   data;
+};
+
+// Nothing comes after it.
+struct Ended {
+    std::uint64_t               serial = 0;
+    std::string_view            state;
+    std::optional<std::int32_t> code;
+};
+
+using Event = std::variant<Request, Drop, Connect, Printed, Ended>;
+
+struct Watcher {
+    std::uint64_t sent = 0;
+    std::uint64_t acked = 0;
+    bool          mine = false;  // who sent it, and not this PC's owner looking on
+};
+
+struct Run {
+    ScriptRecord record;
+    // Who sent it, and on what terms, until it's over.
+    std::optional<ViewerHub::ShellOwner> terms;
+    std::string                          script;  // until it starts
+    std::optional<Tail>                  output;  // none when it's over and nobody reads it: it's on disk
+    std::map<std::uint64_t, Watcher>     watchers;
+    std::optional<std::string>           reason;  // why it's being stopped, if anyone but its sender did
+};
+
+struct Upload {
+    ScriptRecord record;
+    std::size_t  length = 0;
+    std::string  script;
+};
+
+}  // namespace
+
+std::vector<std::string> script_languages() {
+    std::vector<std::string> languages;
+    for (const auto& shell : win::kKnownShells) {
+        if (!win::find_shell(shell, 64).empty()) {
+            languages.emplace_back(shell.id);
+        }
+    }
+    return languages;
+}
+
+struct Scripts::Impl {
+    ScriptsOptions options;
+    // Why nothing can be run or kept, if so.
+    std::optional<std::string> broken;
+
+    std::mutex              mutex;
+    std::condition_variable wake;
+    std::condition_variable room;  // for more output
+    std::deque<Event>       queue;
+    std::size_t             unread = 0;  // Printed ones in it
+    bool                    stopping = false;
+
+    // Worker thread only, from here on.
+    std::optional<ScriptViewers>                             viewers;
+    std::map<std::uint64_t, Run>                             runs;  // by number, in the order they came
+    std::deque<std::uint64_t>                                waiting;
+    std::optional<std::uint64_t>                             running;
+    std::map<std::pair<std::uint64_t, std::string>, Upload>  uploads;  // by viewer and the run's id
+    Program                                                  program;  // the running one's
+    std::jthread                                             follower;
+
+    std::jthread worker;
+
+    explicit Impl(ScriptsOptions given) : options(std::move(given)) {
+        if (auto made = make_folder(options.folder); !made.has_value()) {
+            broken = "scripts can't be kept here: " + made.error();
+            spdlog::error("scripts: {}", *broken);
+        } else {
+            load();
+        }
+        worker = std::jthread([this] { work(); });
+    }
+
+    ~Impl() {
+        {
+            const std::lock_guard lock(mutex);
+            stopping = true;
+        }
+        wake.notify_all();
+        room.notify_all();
+        worker.join();
+    }
+
+    Impl(const Impl&) = delete;
+    Impl& operator=(const Impl&) = delete;
+    Impl(Impl&&) = delete;
+    Impl& operator=(Impl&&) = delete;
+
+    void push(Event event) {
+        {
+            const std::lock_guard lock(mutex);
+            queue.push_back(std::move(event));
+        }
+        wake.notify_one();
+    }
+
+    void set_viewers(std::optional<ScriptViewers> next) {
+        std::promise<void> done;
+        push(Connect{.viewers = std::move(next), .done = &done});
+        done.get_future().wait();
+    }
+
+    void work() {
+        for (;;) {
+            std::deque<Event> events;
+            {
+                std::unique_lock lock(mutex);
+                wake.wait_for(lock, std::chrono::milliseconds(500), [this] { return stopping || !queue.empty(); });
+                if (stopping) {
+                    break;
+                }
+                std::swap(events, queue);
+                unread = 0;
+            }
+            room.notify_all();
+            for (auto& event : events) {
+                std::visit([this](auto& what) { on(what); }, event);
+            }
+            reap();
+        }
+        close();
+    }
+
+    // Ends the one that runs, and says so of those that never did.
+    void close() {
+        if (follower.joinable()) {
+            SetEvent(program.stop.get());
+            follower.join();
+        }
+        std::deque<Event> events;
+        {
+            const std::lock_guard lock(mutex);
+            std::swap(events, queue);
+        }
+        for (auto& event : events) {
+            if (auto* printed = std::get_if<Printed>(&event)) {
+                on(*printed);
+            } else if (auto* connect = std::get_if<Connect>(&event)) {
+                on(*connect);
+            } else if (auto* ended = std::get_if<Ended>(&event); ended != nullptr && ended->state != kStopped) {
+                finish(ended->serial, ended->state, ended->code);  // just in time
+            }
+        }
+        waiting.clear();
+        for (auto& [serial, run] : runs) {
+            if (!is_over(run.record)) {
+                finish(serial, kInterrupted, std::nullopt);
+            }
+        }
+    }
+
+    // --- On disk ---
+
+    [[nodiscard]] fs::path file(std::uint64_t serial, std::string_view kind) const {
+        return options.folder / std::format("{}.{}", serial, kind);
+    }
+
+    [[nodiscard]] fs::path workplace(std::uint64_t serial) const { return options.folder / std::to_string(serial); }
+
+    void load() {
+        std::error_code error;
+        for (const auto& entry : fs::directory_iterator(options.folder, error)) {
+            const std::string name = win::to_utf8(entry.path().filename().wstring());
+            std::uint64_t     serial = 0;
+            const auto [end, bad] = std::from_chars(name.data(), name.data() + name.size(), serial);
+            if (bad != std::errc{}) {
+                continue;
+            }
+            const std::string_view rest(end, name.data() + name.size());
+            if (rest.empty()) {
+                std::error_code ignored;
+                fs::remove_all(entry.path(), ignored);  // what a run left when the service went down
+                continue;
+            }
+            if (rest != ".json") {
+                continue;
+            }
+            ScriptRecord record;
+            if (glz::read<glz::opts{.error_on_unknown_keys = false}>(record, read_file(entry.path()))) {
+                spdlog::warn("scripts: passing over {}, which doesn't parse", name);
+                continue;
+            }
+            Run run;
+            run.record = std::move(record);
+            runs.emplace(serial, std::move(run));
+        }
+        for (auto& [serial, run] : runs) {
+            if (!is_over(run.record)) {
+                run.record.state = kInterrupted;
+                static_cast<void>(save(serial, run.record));
+            }
+        }
+    }
+
+    [[nodiscard]] bool save(std::uint64_t serial, const ScriptRecord& record) {
+        const auto json = glz::write_json(record);
+        const bool saved = json.has_value() && replace_file(file(serial, "json"), *json);
+        if (!saved) {
+            spdlog::error("scripts: couldn't keep a script's record (error {})", GetLastError());
+        }
+        return saved;
+    }
+
+    void forget(std::uint64_t serial) {
+        std::error_code ignored;
+        fs::remove(file(serial, "json"), ignored);
+        fs::remove(file(serial, "out"), ignored);
+    }
+
+    // --- Telling viewers ---
+
+    void send(std::uint64_t viewer, std::uint8_t op, std::string header, std::string_view data = {}) {
+        if (viewers.has_value()) {
+            const auto bytes = std::as_bytes(std::span(data));
+            ChannelMessage message{.op = op, .header = std::move(header), .data = {}};
+            message.data.assign(bytes.begin(), bytes.end());
+            viewers->send(viewer, message);
+        }
+    }
+
+    void reply(std::uint64_t viewer, std::uint8_t op, const ScriptReply& header, std::string_view data = {}) {
+        send(viewer, op, glz::write_json(header).value_or("{}"), data);
+    }
+
+    void refuse(std::uint64_t viewer, const std::string& id, std::string message) {
+        spdlog::info("scripts: viewer {}: {}", viewer, message);
+        reply(viewer, script_op::error, {.id = id, .offset = {}, .last = {}, .message = std::move(message)});
+    }
+
+    [[nodiscard]] static ScriptShown shown(const ScriptRecord& record, bool mine) {
+        return {.id = record.id,
+                .name = record.name,
+                .language = record.language,
+                .minutes = record.minutes,
+                .account = record.account,
+                .state = record.state,
+                .code = record.code,
+                .message = record.message,
+                .sent = record.sent,
+                .started = record.started,
+                .ended = record.ended,
+                .length = record.length,
+                .mine = mine,
+                .from = std::nullopt};
+    }
+
+    void tell_state(const Run& run, std::uint64_t viewer, bool mine) {
+        auto state = shown(run.record, mine);
+        state.from = run.output.has_value() ? run.output->start : 0;
+        send(viewer, script_op::state, glz::write_json(state).value_or("{}"));
+    }
+
+    void tell_state(const Run& run) {
+        for (const auto& [viewer, watcher] : run.watchers) {
+            tell_state(run, viewer, watcher.mine);
+        }
+    }
+
+    // As much of the output as each viewer has room for.
+    void pump(Run& run) {
+        if (!run.output.has_value()) {
+            return;
+        }
+        const Tail& output = *run.output;
+        for (auto& [viewer, watcher] : run.watchers) {
+            while (watcher.sent - watcher.acked < kWindow && watcher.sent < output.end()) {
+                const auto offset = std::max(watcher.sent, output.start);
+                const auto data = std::string_view(output.kept).substr(offset - output.start, kChunk);
+                reply(viewer, script_op::output,
+                      {.id = run.record.id, .offset = offset, .last = {}, .message = {}}, data);
+                // What was skipped was never sent, so it's not waited for.
+                watcher.acked += offset - watcher.sent;
+                watcher.sent = offset + data.size();
+            }
+        }
+    }
+
+    // Lets go of an output that's on disk and that nobody is reading.
+    static void rest(Run& run) {
+        const auto end = run.output.has_value() ? run.output->end() : 0;
+        if (is_over(run.record) &&
+            std::ranges::all_of(run.watchers, [end](const auto& entry) { return entry.second.sent >= end; })) {
+            run.output.reset();
+            run.watchers.clear();
+        }
+    }
+
+    // --- Events ---
+
+    void on(Connect& change) {
+        // Another connection numbers its viewers anew.
+        uploads.clear();
+        for (auto& [serial, run] : runs) {
+            run.watchers.clear();
+            rest(run);
+        }
+        viewers = std::move(change.viewers);
+        change.done->set_value();
+    }
+
+    void on(const Drop& drop) {
+        std::erase_if(uploads, [&](const auto& entry) { return entry.first.first == drop.viewer; });
+        for (auto& [serial, run] : runs) {
+            if (run.watchers.erase(drop.viewer) > 0) {
+                rest(run);
+            }
+        }
+    }
+
+    void on(const Printed& printed) {
+        const auto found = runs.find(printed.serial);
+        if (found == runs.end()) {
+            return;
+        }
+        Run& run = found->second;
+        if (!run.output.has_value()) {
+            run.output.emplace();
+        }
+        run.output->append(printed.data);
+        run.record.length = run.output->end();
+        pump(run);
+    }
+
+    void on(const Ended& ended) {
+        follower.join();
+        program = {};
+        finish(ended.serial, ended.state, ended.code);
+        start_next();
+    }
+
+    void on(Request& request) {
+        ScriptRequest header;
+        if (glz::read<glz::opts{.error_on_unknown_keys = false}>(header, request.message.header) ||
+            !is_valid_id(header.id) || !viewers.has_value()) {
+            return;
+        }
+        const auto viewer = request.viewer;
+        // It may have left since, or lost its access.
+        const auto who = viewers->sender(viewer);
+        if (!who.has_value()) {
+            return;
+        }
+        const auto&            bytes = request.message.data;
+        const std::string_view data(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        switch (request.message.op) {
+            case script_op::run:
+                receive(viewer, *who, header, data);
+                break;
+            case script_op::part: {
+                const auto found = uploads.find({viewer, header.id});
+                if (found == uploads.end()) {
+                    break;
+                }
+                if (found->second.script.size() != header.offset) {
+                    uploads.erase(found);
+                    refuse(viewer, header.id, "part of the script went missing; send it again");
+                    break;
+                }
+                found->second.script.append(data);
+                received(viewer, *who, header.id);
+                break;
+            }
+            case script_op::runs:
+                list(viewer, *who, header.id);
+                break;
+            case script_op::watch:
+                if (const auto serial = find(viewer, *who, header.id); serial.has_value()) {
+                    watch(*serial, viewer, *who, header.offset);
+                } else {
+                    refuse(viewer, header.id, "this machine doesn't have that run any more");
+                }
+                break;
+            case script_op::ack:
+                if (const auto serial = find(viewer, *who, header.id); serial.has_value()) {
+                    Run& run = runs.at(*serial);
+                    if (const auto watcher = run.watchers.find(viewer); watcher != run.watchers.end()) {
+                        watcher->second.acked =
+                            std::clamp(header.received, watcher->second.acked, watcher->second.sent);
+                    }
+                    pump(run);
+                    rest(run);
+                }
+                break;
+            case script_op::stop:
+                if (const auto serial = find(viewer, *who, header.id); serial.has_value()) {
+                    const bool mine = runs.at(*serial).record.by == who->key;
+                    stop(*serial, mine ? std::nullopt : std::optional<std::string>("this machine's owner stopped it"));
+                }
+                break;
+            default:
+                break;
+        }
+    }
+
+    // Stops what its sender may no longer have here. An expired share ends
+    // it with the relay unreachable too.
+    void reap() {
+        const auto               now = now_ms() / 1000;
+        std::vector<std::uint64_t> ended;
+        for (const auto& [serial, run] : runs) {
+            if (run.terms.has_value() && ((run.terms->not_after.has_value() && now >= *run.terms->not_after) ||
+                                          (viewers.has_value() && !viewers->may_keep(*run.terms)))) {
+                ended.push_back(serial);
+            }
+        }
+        for (const auto serial : ended) {
+            stop(serial, "its sender's access to this machine ended");
+        }
+    }
+
+    // --- Runs ---
+
+    // A run this account sent; or anyone's, for the owner.
+    [[nodiscard]] std::optional<std::uint64_t> find(std::uint64_t viewer, const ViewerHub::ShellOwner& who,
+                                                    std::string_view id) {
+        std::optional<std::uint64_t> any;
+        for (auto it = runs.rbegin(); it != runs.rend(); ++it) {
+            if (it->second.record.id != id) {
+                continue;
+            }
+            if (it->second.record.by == who.key) {
+                return it->first;
+            }
+            if (!any.has_value()) {
+                any = it->first;
+            }
+        }
+        return any.has_value() && viewers->is_owner(viewer) ? any : std::nullopt;
+    }
+
+    void receive(std::uint64_t viewer, const ViewerHub::ShellOwner& who, const ScriptRequest& header,
+                 std::string_view script) {
+        for (const auto& [serial, run] : runs) {
+            if (run.record.by == who.key && run.record.id == header.id) {
+                watch(serial, viewer, who, 0);
+                return;
+            }
+        }
+        const bool as_system = header.account == kSystem;
+        const auto uploading = std::ranges::count_if(uploads, [&](const auto& it) { return it.first.first == viewer; });
+        if (broken.has_value()) {
+            refuse(viewer, header.id, *broken);
+        } else if (who.single_view) {
+            refuse(viewer, header.id, "a share for one viewing can't run scripts");
+        } else if (installed(header.language).empty()) {
+            refuse(viewer, header.id, "this machine doesn't run that kind of script");
+        } else if (as_system && !(options.system && viewers->is_owner(viewer))) {
+            refuse(viewer, header.id, "this machine doesn't let you run scripts as SYSTEM");
+        } else if (header.length == 0 || header.length > kMaxScript) {
+            refuse(viewer, header.id, "a script is 64 KB at most, and not empty");
+        } else if (static_cast<std::size_t>(uploading) >= kMaxUploads) {
+            refuse(viewer, header.id, "too many scripts at once");
+        } else {
+            ScriptRecord record{.id = header.id,
+                                .by = who.key,
+                                .name = tidy(header.name),
+                                .language = header.language,
+                                .minutes = std::clamp(header.minutes, 1U, kMaxMinutes),
+                                .account = as_system ? std::optional<std::string>(kSystem) : std::nullopt,
+                                .state = std::string(kWaiting),
+                                .code = std::nullopt,
+                                .message = std::nullopt,
+                                .sent = now_ms(),
+                                .started = std::nullopt,
+                                .ended = std::nullopt,
+                                .length = 0};
+            uploads.insert_or_assign({viewer, header.id},
+                                     Upload{.record = std::move(record),
+                                            .length = static_cast<std::size_t>(header.length),
+                                            .script = std::string(script)});
+            received(viewer, who, header.id);
+        }
+    }
+
+    // Puts it in line once all of it is here.
+    void received(std::uint64_t viewer, const ViewerHub::ShellOwner& who, const std::string& id) {
+        const auto found = uploads.find({viewer, id});
+        if (found->second.script.size() < found->second.length) {
+            return;
+        }
+        Upload upload = std::move(found->second);
+        uploads.erase(found);
+        if (upload.script.size() > upload.length) {
+            refuse(viewer, id, "the script isn't the length it was said to be");
+            return;
+        }
+        if (waiting.size() >= kMaxWaiting) {
+            refuse(viewer, id, "too many scripts are waiting on this machine");
+            return;
+        }
+        const std::uint64_t serial = runs.empty() ? 1 : runs.rbegin()->first + 1;
+        if (!save(serial, upload.record)) {
+            refuse(viewer, id, "couldn't keep the script");
+            return;
+        }
+        spdlog::info("scripts: viewer {} sent \"{}\"", viewer, upload.record.name);
+        Run run;
+        run.record = std::move(upload.record);
+        run.terms = who;
+        run.script = std::move(upload.script);
+        run.output.emplace();
+        runs.emplace(serial, std::move(run));
+        waiting.push_back(serial);
+        forget_old();
+        watch(serial, viewer, who, 0);
+        start_next();
+    }
+
+    // The oldest that are over.
+    void forget_old() {
+        for (auto it = runs.begin(); it != runs.end() && runs.size() > kMaxRuns;) {
+            if (is_over(it->second.record)) {
+                forget(it->first);
+                it = runs.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
+    // Its state, then its output from `offset` on, as it comes.
+    void watch(std::uint64_t serial, std::uint64_t viewer, const ViewerHub::ShellOwner& who, std::uint64_t offset) {
+        Run& run = runs.at(serial);
+        if (!run.output.has_value()) {
+            Tail tail{.kept = read_file(file(serial, "out")), .start = 0};
+            tail.start = run.record.length - std::min<std::uint64_t>(run.record.length, tail.kept.size());
+            run.output = std::move(tail);
+        }
+        const auto from = std::min(offset, run.output->end());
+        const bool mine = run.record.by == who.key;
+        run.watchers.insert_or_assign(viewer, Watcher{.sent = from, .acked = from, .mine = mine});
+        tell_state(run, viewer, mine);
+        pump(run);
+        rest(run);
+    }
+
+    void list(std::uint64_t viewer, const ViewerHub::ShellOwner& who, const std::string& id) {
+        const bool                            owner = viewers->is_owner(viewer);
+        std::vector<std::vector<ScriptShown>> pages(1);
+        for (auto it = runs.rbegin(); it != runs.rend(); ++it) {
+            const auto& record = it->second.record;
+            if (!owner && record.by != who.key) {
+                continue;
+            }
+            if (pages.back().size() == kListedAtOnce) {
+                pages.emplace_back();
+            }
+            pages.back().push_back(shown(record, record.by == who.key));
+        }
+        for (std::size_t i = 0; i < pages.size(); ++i) {
+            reply(viewer, script_op::listed, {.id = id, .offset = {}, .last = i + 1 == pages.size(), .message = {}},
+                  glz::write_json(pages[i]).value_or("[]"));
+        }
+    }
+
+    void stop(std::uint64_t serial, std::optional<std::string> reason) {
+        Run& run = runs.at(serial);
+        if (is_over(run.record)) {
+            return;
+        }
+        run.reason = std::move(reason);
+        if (running == serial) {
+            run.terms.reset();             // once is enough
+            SetEvent(program.stop.get());  // and Ended comes when it has
+            return;
+        }
+        std::erase(waiting, serial);
+        finish(serial, kStopped, std::nullopt);
+    }
+
+    void finish(std::uint64_t serial, std::string_view state, std::optional<std::int32_t> code) {
+        Run& run = runs.at(serial);
+        run.record.state = state;
+        run.record.code = code;
+        run.record.ended = now_ms();
+        if (state == kStopped) {
+            run.record.message = std::exchange(run.reason, std::nullopt);
+        }
+        run.terms.reset();
+        run.script.clear();
+        if (!run.output.has_value()) {
+            run.output.emplace();
+        }
+        run.output->trim();
+        if (!replace_file(file(serial, "out"), run.output->kept)) {
+            spdlog::error("scripts: couldn't keep a script's output (error {})", GetLastError());
+        }
+        static_cast<void>(save(serial, run.record));
+        std::error_code ignored;
+        fs::remove_all(workplace(serial), ignored);
+        spdlog::info("scripts: \"{}\" is over: {}{}", run.record.name, state,
+                     code.has_value() ? std::format(", exit code {}", *code) : "");
+        tell_state(run);
+        rest(run);
+        if (running == serial) {
+            running.reset();
+        }
+    }
+
+    void start_next() {
+        while (!running.has_value() && !waiting.empty()) {
+            const auto serial = waiting.front();
+            waiting.pop_front();
+            Run& run = runs.at(serial);
+            auto started = start(serial, run);
+            if (!started.has_value()) {
+                run.record.message = started.error();
+                finish(serial, kFailed, std::nullopt);
+                continue;
+            }
+            run.script.clear();
+            run.record.state = kRunning;
+            run.record.started = now_ms();
+            static_cast<void>(save(serial, run.record));
+            running = serial;
+            program = std::move(*started);
+            const auto limit = std::chrono::minutes(run.record.minutes);
+            follower = std::jthread([this, serial, limit] { follow(serial, limit); });
+            tell_state(run);
+        }
+    }
+
+    [[nodiscard]] std::expected<Program, std::string> start(std::uint64_t serial, const Run& run) {
+        const bool   system = run.record.account == kSystem;
+        win::Account account;
+        if (!options.as_self) {
+            account = system ? win::system_account() : win::signed_in_user();
+            if (!account.token) {
+                return std::unexpected(std::string(system ? "SYSTEM's account isn't available"
+                                                          : "nobody is signed in on this PC to run it as"));
+            }
+        }
+        const std::wstring program_path = installed(run.record.language);
+        if (program_path.empty()) {
+            return std::unexpected(std::string("this machine doesn't run that kind of script any more"));
+        }
+        // In a folder of its own, which only that account can read, and
+        // can't change.
+        const fs::path place = workplace(serial);
+        if (auto made = make_folder(place, account.token ? sid_of(account.token.get()) : std::wstring{});
+            !made.has_value()) {
+            return std::unexpected("couldn't keep the script: " + made.error());
+        }
+        const bool     batch = run.record.language == "cmd";
+        const fs::path path = place / (batch ? "script.cmd" : "script.ps1");
+        if (!write_file(path, batch ? with_line_ends(run.script) : run.script)) {
+            return std::unexpected(std::format("couldn't keep the script (Win32 error {})", GetLastError()));
+        }
+        return launch(account.token.get(), system, program_path, command_line(run.record.language, program_path, path));
+    }
+
+    // --- The follower's thread ---
+
+    // Waits while the worker is behind: the program does too, once its pipe
+    // is full.
+    void said(std::uint64_t serial, std::string data) {
+        std::unique_lock lock(mutex);
+        room.wait(lock, [this] { return stopping || unread < kMaxUnread; });
+        queue.emplace_back(Printed{.serial = serial, .data = std::move(data)});
+        ++unread;
+        lock.unlock();
+        wake.notify_one();
+    }
+
+    // Passes on what's there to read, up to about `most` bytes; false when
+    // there was nothing.
+    bool drain(std::uint64_t serial, std::size_t most) {
+        bool any = false;
+        while (most > 0) {
+            DWORD there = 0;
+            if (PeekNamedPipe(program.output.get(), nullptr, 0, nullptr, &there, nullptr) == FALSE || there == 0) {
+                break;
+            }
+            std::string data(std::min<std::size_t>({there, kChunk, most}), '\0');
+            DWORD       read = 0;
+            if (ReadFile(program.output.get(), data.data(), static_cast<DWORD>(data.size()), &read, nullptr) == FALSE ||
+                read == 0) {
+                break;
+            }
+            data.resize(read);
+            most -= read;
+            said(serial, std::move(data));
+            any = true;
+        }
+        return any;
+    }
+
+    void follow(std::uint64_t serial, std::chrono::minutes limit) {
+        const auto                  deadline = std::chrono::steady_clock::now() + limit;
+        const std::array<HANDLE, 2> waits{program.stop.get(), program.process.get()};
+        std::string_view            state = kDone;
+        std::optional<std::int32_t> code;
+        for (;;) {
+            const bool  busy = drain(serial, kChunk * 4);
+            const DWORD what = WaitForMultipleObjects(static_cast<DWORD>(waits.size()), waits.data(), FALSE,
+                                                      busy ? 0 : static_cast<DWORD>(kLook.count()));
+            if (what == WAIT_OBJECT_0) {
+                state = kStopped;
+                break;
+            }
+            if (what == WAIT_OBJECT_0 + 1) {
+                DWORD raw = 0;
+                GetExitCodeProcess(program.process.get(), &raw);
+                code = static_cast<std::int32_t>(raw);
+                break;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                state = kTimedOut;
+                break;
+            }
+        }
+        if (state == kDone) {
+            // Something it started and left running stays, as on Linux.
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION none{};
+            SetInformationJobObject(program.job.get(), JobObjectExtendedLimitInformation, &none, sizeof(none));
+        } else {
+            TerminateJobObject(program.job.get(), 1);
+            WaitForSingleObject(program.process.get(), 3000);
+        }
+        // The last of what it printed; not whatever such a one goes on to.
+        drain(serial, kKeep);
+        push(Ended{.serial = serial, .state = state, .code = code});
+    }
+};
+
+Scripts::Scripts(ScriptsOptions options) : impl_(std::make_unique<Impl>(std::move(options))) {}
+
+Scripts::~Scripts() = default;
+
+void Scripts::connect(ScriptViewers viewers) {
+    impl_->set_viewers(std::move(viewers));
+}
+
+void Scripts::disconnect() {
+    impl_->set_viewers(std::nullopt);
+}
+
+void Scripts::handle(std::uint64_t viewer, ChannelMessage message) {
+    impl_->push(Request{.viewer = viewer, .message = std::move(message)});
+}
+
+void Scripts::drop_viewer(std::uint64_t viewer) {
+    impl_->push(Drop{.viewer = viewer});
+}
+
+}  // namespace hawk::service

@@ -70,6 +70,12 @@ struct ShellConfig {
     std::uint32_t keep_minutes = 8 * 60;
 };
 
+struct JobsConfig {
+    // Scripts sent from the dashboard, for whoever may open a shell here:
+    // nobody, while shell.enabled is off.
+    bool enabled = true;
+};
+
 struct RelayConfig {
     // Where the relay is. The installer writes it; the default is a relay
     // on this same PC, for development.
@@ -133,6 +139,7 @@ struct MachineConfig {
     ClipboardConfig clipboard;
     FilesConfig     files;
     ShellConfig     shell;
+    JobsConfig      jobs;
     RelayConfig     relay;
     UpdateConfig    update;
     MetricsConfig   metrics;
@@ -171,6 +178,9 @@ struct MachineConfig {
 //   command = "powershell.exe -NoLogo"
 //   system = false       # the owner may open shells as SYSTEM
 //   keep_minutes = 480   # how long one goes on without its viewer; 0: not
+//
+//   [[jobs]]
+//   enabled = true       # scripts, where shells are enabled
 //
 //   [[relay]]
 //   url = "wss://relay.example.com/v1/ws"
@@ -231,8 +241,9 @@ struct Setting {
 
 // Whether the dashboard may only read `key` under `config`'s [[locked]]
 // list. True for a key that isn't a setting. A list that locks another
-// shell setting locks shell.system too, named or not: one written before
-// that setting existed can't have left it out on purpose.
+// shell setting locks shell.system too, named or not, and one that locks
+// shell.enabled locks jobs.enabled: a list written before those existed
+// can't have left them out on purpose.
 [[nodiscard]] bool is_locked(const MachineConfig& config, std::string_view key);
 
 }  // namespace hawk::service
