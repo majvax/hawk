@@ -24,6 +24,7 @@ use crate::hub::{self, Channel, Command, Hub, Message};
 use crate::metrics::{self, Lists, Metrics};
 use crate::screen::input::{self, Held, Input};
 use crate::screen::{Event, Rate, Screen};
+use crate::scripts::{self, Scripts};
 use crate::shells::{Reply, Shells};
 use crate::state::{Folder, Machine};
 
@@ -200,6 +201,8 @@ pub struct Agent {
     machine: Machine,
     access: Access,
     shells: Shells,
+    /// None where they're turned off.
+    scripts: Option<Scripts>,
     /// Whether there's a screen to watch, as of a moment ago.
     screen: watch::Receiver<bool>,
     metrics: Option<Metrics>,
@@ -309,19 +312,23 @@ impl Agent {
         folder: Folder,
         machine: Machine,
         shells: Shells,
+        scripts: Option<Scripts>,
         screen: watch::Receiver<bool>,
         metrics: Option<Metrics>,
     ) -> Result<Self, String> {
         let access = folder.access()?;
-        Ok(Self { folder, machine, access, shells, screen, metrics })
+        Ok(Self { folder, machine, access, shells, scripts, screen, metrics })
     }
 
-    /// Stays connected until `stop`, then ends every shell.
+    /// Stays connected until `stop`, then ends every shell and script.
     pub async fn run(mut self, stop: impl Future<Output = ()>) {
         let connected = async {
             loop {
                 let ended = self.connection().await;
                 self.shells.drop_viewers();
+                if let Some(scripts) = &mut self.scripts {
+                    scripts.drop_viewers();
+                }
                 let wait = match ended {
                     Ended::Refused => {
                         tracing::error!(
@@ -342,7 +349,12 @@ impl Agent {
             () = connected => {}
             () = stop => {}
         }
-        self.shells.close().await;
+        let scripts = async {
+            if let Some(scripts) = self.scripts {
+                scripts.close().await;
+            }
+        };
+        tokio::join!(self.shells.close(), scripts);
     }
 
     /// Waits for `future` while the shells go on without a connection.
@@ -355,8 +367,28 @@ impl Agent {
                 event = self.shells.next_event() => {
                     self.shells.on_event(event);
                 }
-                _ = tick.tick() => self.shells.reap(&self.access, unix_seconds()),
+                event = next_script_event(&mut self.scripts) => drop(self.on_script_event(event)),
+                _ = tick.tick() => drop(self.reap()),
             }
+        }
+    }
+
+    fn on_script_event(&mut self, event: scripts::Event) -> Vec<Reply> {
+        self.scripts.as_mut().map(|scripts| scripts.on_event(event)).unwrap_or_default()
+    }
+
+    /// Ends the shells and scripts there's no reason left to have, or that
+    /// the owner's signatures no longer allow.
+    fn reap(&mut self) -> Vec<Reply> {
+        let now = unix_seconds();
+        self.shells.reap(&self.access, now);
+        self.scripts.as_mut().map(|scripts| scripts.reap(&self.access, now)).unwrap_or_default()
+    }
+
+    fn drop_viewer(&mut self, viewer: u64) {
+        self.shells.drop_viewer(viewer);
+        if let Some(scripts) = &mut self.scripts {
+            scripts.drop_viewer(viewer);
         }
     }
 
@@ -371,7 +403,9 @@ impl Agent {
         let (relay, pin) = (self.machine.relay.clone(), self.machine.pin);
         let mut link = self.meanwhile(async move { Link::open(&relay, pin).await }).await?;
         let screen = *self.screen.borrow_and_update();
-        link.introduce(&self.machine.key, &features(screen, self.metrics.is_some()), json!({ "machine": self.machine.id })).await?;
+        link.introduce(&self.machine.key, &features(screen, self.metrics.is_some()), json!({
+            "machine": self.machine.id, "scripts": if self.scripts.is_some() { &scripts::LANGUAGES[..] } else { &[] },
+        })).await?;
         tracing::info!("connected to {}", self.machine.relay);
 
         let (lists, mut listed) = unbounded_channel();
@@ -393,6 +427,10 @@ impl Agent {
                 event = self.shells.next_event() => {
                     let reply = self.shells.on_event(event);
                     send(&mut link, &mut views.hub, Channel::Shell, reply).await?;
+                }
+                event = next_script_event(&mut self.scripts) => {
+                    let replies = self.on_script_event(event);
+                    send(&mut link, &mut views.hub, Channel::Shell, replies).await?;
                 }
                 Some(list) = listed.recv() => send(&mut link, &mut views.hub, Channel::Metrics, [list]).await?,
                 sample = next_sample(&mut samples), if !views.counting.is_empty() => {
@@ -434,7 +472,7 @@ impl Agent {
                 let refused = hub.admission(viewer).is_none();
                 link.say(&answer).await?;
                 if refused {
-                    self.shells.drop_viewer(viewer);
+                    self.drop_viewer(viewer);
                     views.let_go(viewer);
                     rekey(views, link).await?;
                 } else if let Some(screen) = &views.screen {
@@ -449,7 +487,7 @@ impl Agent {
                 {
                     self.save();
                 }
-                self.shells.drop_viewer(viewer);
+                self.drop_viewer(viewer);
                 views.let_go(viewer);
                 rekey(views, link).await
             }
@@ -511,7 +549,10 @@ impl Agent {
                 let Some(who) = hub.admission(viewer).filter(|who| self.access.ended(who, now).is_none()) else {
                     return Ok(());
                 };
-                let replies = self.shells.handle(viewer, who, message);
+                let replies = match (&mut self.scripts, message.op) {
+                    (Some(scripts), scripts::op::RUN..=scripts::op::RUNS) => scripts.handle(viewer, who, message),
+                    _ => self.shells.handle(viewer, who, message),
+                };
                 send(link, hub, Channel::Shell, replies).await
             }
             Command::Metrics { viewer, sealed } => {
@@ -568,20 +609,20 @@ impl Agent {
         hub.admission(viewer).is_some_and(|who| self.access.ended(who, unix_seconds()).is_none())
     }
 
-    /// Ends what the owner's signatures no longer allow: viewers and shells.
+    /// Ends what the owner's signatures no longer allow: viewers, shells and scripts.
     async fn turn_away(&mut self, views: &mut Views, link: &mut Link) -> Result<(), Ended> {
         let now = unix_seconds();
         let refused = views.hub.turn_away(&self.access, now);
         for (viewer, rejection) in &refused {
-            self.shells.drop_viewer(*viewer);
+            self.drop_viewer(*viewer);
             views.let_go(*viewer);
             link.say(rejection).await?;
         }
         if !refused.is_empty() {
             rekey(views, link).await?;
         }
-        self.shells.reap(&self.access, now);
-        Ok(())
+        let replies = self.reap();
+        send(link, &mut views.hub, Channel::Shell, replies).await
     }
 
     fn save(&self) {
@@ -629,6 +670,13 @@ async fn next_notice(noticed: &mut Option<watch::Receiver<()>>) {
         return;
     }
     std::future::pending().await
+}
+
+async fn next_script_event(scripts: &mut Option<Scripts>) -> scripts::Event {
+    match scripts {
+        Some(scripts) => scripts.next_event().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// The next one, for as long as there are any.

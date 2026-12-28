@@ -1,7 +1,8 @@
 //! What the agent keeps between runs, in a folder only its user can read:
 //! which machine it is and its key (`machine.json`), and what the owner's
 //! signatures have said so far (`access.json`), and how busy the computer has
-//! been (`metrics.bin`) and when to say so (`alerts.json`).
+//! been (`metrics.bin`) and when to say so (`alerts.json`), and the scripts it
+//! was sent, with what came of them (`scripts/`).
 
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Write};
@@ -20,6 +21,7 @@ const ACCESS: &str = "access.json";
 const LOCK: &str = "lock";
 const METRICS: &str = "metrics.bin";
 const ALERTS: &str = "alerts.json";
+const SCRIPTS: &str = "scripts";
 
 /// An enrolled machine.
 pub struct Machine {
@@ -114,6 +116,10 @@ impl Folder {
                 _ => {}
             }
         }
+        match fs::remove_dir_all(self.path.join(SCRIPTS)) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(format!("{SCRIPTS}: {error}")),
+            _ => {}
+        }
         self.write(
             MACHINE,
             &Stored {
@@ -137,6 +143,17 @@ impl Folder {
         self.path.join(ALERTS)
     }
 
+    /// And the scripts it was sent.
+    pub fn scripts(&self) -> Result<ScriptFolder, String> {
+        let path = self.path.join(SCRIPTS);
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(ScriptFolder { path })
+    }
+
     /// Nothing yet is fine. Something unreadable isn't: it could be hiding
     /// that a share was revoked.
     pub fn access<T: DeserializeOwned + Default>(&self) -> Result<T, String> {
@@ -147,19 +164,77 @@ impl Folder {
         self.write(ACCESS, access)
     }
 
-    /// Whole or not at all, whatever happens meanwhile.
     fn write(&self, name: &str, value: &impl Serialize) -> Result<(), String> {
-        let (path, temporary) = (self.path.join(name), self.path.join(format!("{name}.tmp")));
-        let json = serde_json::to_vec_pretty(value).expect("the state is plain data");
-        let written = || {
-            let mut file =
-                OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&temporary)?;
-            file.write_all(&json)?;
-            file.sync_all()?;
-            fs::rename(&temporary, &path)
-        };
-        written().map_err(|error| format!("{}: {error}", path.display()))
+        write(&self.path.join(name), &serde_json::to_vec_pretty(value).expect("the state is plain data"))
     }
+}
+
+/// Runs by number: what's known of each (`.json`), the script itself, and
+/// what it printed (`.out`).
+pub struct ScriptFolder {
+    path: PathBuf,
+}
+
+impl ScriptFolder {
+    fn file(&self, run: u64, kind: &str) -> PathBuf {
+        self.path.join(format!("{run}.{kind}"))
+    }
+
+    /// Those that can be read, in no order.
+    pub fn load<T: DeserializeOwned>(&self) -> Vec<(u64, T)> {
+        let files = fs::read_dir(&self.path).into_iter().flatten().flatten().map(|entry| entry.path());
+        let run = |path: PathBuf| {
+            let number = path.file_name()?.to_str()?.strip_suffix(".json")?.parse().ok()?;
+            match read(&path) {
+                Ok(run) => Some((number, run?)),
+                Err(error) => {
+                    tracing::warn!("passing over a script's record: {error}");
+                    None
+                }
+            }
+        };
+        files.filter_map(run).collect()
+    }
+
+    pub fn save(&self, run: u64, record: &impl Serialize) -> Result<(), String> {
+        write(&self.file(run, "json"), &serde_json::to_vec_pretty(record).expect("a record is plain data"))
+    }
+
+    pub fn script(&self, run: u64) -> PathBuf {
+        self.file(run, "script")
+    }
+
+    pub fn save_script(&self, run: u64, script: &[u8]) -> Result<(), String> {
+        write(&self.script(run), script)
+    }
+
+    /// Empty if it's gone.
+    pub fn output(&self, run: u64) -> Vec<u8> {
+        fs::read(self.file(run, "out")).unwrap_or_default()
+    }
+
+    pub fn save_output(&self, run: u64, output: &[u8]) -> Result<(), String> {
+        write(&self.file(run, "out"), output)
+    }
+
+    pub fn remove(&self, run: u64) {
+        for kind in ["json", "script", "out"] {
+            let _ = fs::remove_file(self.file(run, kind));
+        }
+    }
+}
+
+/// Whole or not at all, whatever happens meanwhile.
+fn write(path: &Path, contents: &[u8]) -> Result<(), String> {
+    let mut temporary = path.as_os_str().to_owned();
+    temporary.push(".tmp");
+    let written = || {
+        let mut file = OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&temporary)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        fs::rename(&temporary, path)
+    };
+    written().map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
