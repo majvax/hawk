@@ -13,6 +13,8 @@
 //! - [`session`]: one encrypted view of a machine.
 //! - [`socket`]: the live connection, and [`view`] what to do with it.
 //! - [`saved`]: scripts the relay keeps for the account, sealed.
+//! - [`results`]: how scripts went, as machines leave it there.
+//! - [`waiting`]: scripts left there for machines that are off.
 //! - [`alerts`]: what a phone hears with the app closed.
 //! - [`client`]: both of those kept up across dropped links. Apps start here.
 
@@ -31,3 +33,4 @@ pub mod statement;
 pub mod tls;
 pub mod trust;
 pub mod view;
+pub mod waiting;

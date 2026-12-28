@@ -31,6 +31,9 @@ pub struct Handed {
 pub enum Part {
     About,
     Output,
+    /// What's known of one the machine hasn't had yet ([`crate::waiting`]):
+    /// from the account itself.
+    Waiting,
 }
 
 fn key_bound_to(machine: &str) -> Vec<u8> {
@@ -41,6 +44,7 @@ fn bound_to(run: &str, part: Part) -> Vec<u8> {
     let part = match part {
         Part::About => "about",
         Part::Output => "output",
+        Part::Waiting => "waiting",
     };
     format!("hawk-result-v1\0{part}\0{run}").into_bytes()
 }

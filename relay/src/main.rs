@@ -36,6 +36,7 @@ mod sms;
 mod terminal;
 mod totp;
 mod trusted_devices;
+mod waiting_scripts;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -637,6 +638,8 @@ async fn main() -> Result<(), String> {
         .route("/api/account/results", get(script_results::list))
         .route("/api/account/results/{run}", delete(script_results::remove))
         .route("/api/account/results/{machine}/{run}", get(script_results::output))
+        .route("/api/account/waiting", get(waiting_scripts::list))
+        .route("/api/machines/{id}/waiting/{run}", put(waiting_scripts::leave).delete(waiting_scripts::remove))
         .route("/api/users/lookup", post(api::lookup_user_key))
         .route("/api/sessions", get(api::list_sessions))
         .route("/api/sessions/revoke-others", post(api::revoke_other_sessions))
