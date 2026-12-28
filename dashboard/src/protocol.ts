@@ -117,6 +117,9 @@ export interface Machine {
   // What the machine has, online or not; absent or null for everything, as
   // every Windows machine does. A Linux one lists only "shell".
   features?: string[] | null;
+  // While online: the kinds of script it runs for this user's role (dev or
+  // owner); see scripts/protocol.ts.
+  scripts?: string[];
   // What this account tagged it with; nobody else sees them. Absent from a
   // relay that doesn't know tags.
   tags?: string[];
@@ -132,7 +135,8 @@ export function hasFeature(machine: Machine, feature: Feature): boolean {
 export type PowerAction = "lock" | "sign_out" | "restart" | "shut_down" | "sleep" | "hibernate";
 
 export type DashboardEvent =
-  // `numbers`: the relay knows views that are only for a machine's analytics.
+  // `numbers`: the relay knows views that are only for a machine's analytics,
+  // or for scripts.
   | { type: "snapshot"; machines: Machine[]; numbers?: boolean }
   | { type: "machine_updated"; machine: Machine }
   | { type: "machine_removed"; id: string }
