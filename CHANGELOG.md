@@ -19,6 +19,11 @@ Each release's section becomes its release notes (see
   went last, on every machine at once, and change, pause or remove it. In the
   native app too. See
   [On a schedule](/docs/using#on-a-schedule).
+- **Saved scripts.** Keep a script to use again, on every device you sign in to
+  and in the native app. They're encrypted with your own key, so the relay can't
+  read them. A browser that's already signed in asks for your password once.
+  Update the relay; the machines need no update. See
+  [Saved scripts](/docs/using#saved-scripts).
 - **All your machines on one page.** The overview now shows every machine's CPU,
   memory and network on one time line, from the last five minutes to ninety
   days, with totals and every disk, the fullest first. Point at a moment to

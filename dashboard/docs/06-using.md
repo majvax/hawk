@@ -370,6 +370,27 @@ Good to know:
   [config file](/docs/machine-config#shell) allows shells as SYSTEM.
 - **With two-factor on**, you're asked for a fresh code once, as for a shell.
 
+### Saved scripts
+
+**Save for later**, under the form, keeps a script with its name, kind and time
+limit, but not the machines. It's then under **Saved** on every device you sign
+in to, and in the native app. **Use** puts it in the form, to run now or on a
+schedule.
+
+![The Saved tab: three scripts with their kind, when they were saved and their first line. One of them is in the form, ready to run on seven machines](images/saved-scripts.png)
+
+- **Only you can read them.** They're encrypted before they leave your browser,
+  names too, and nobody you share a machine with sees them. A browser that was
+  signed in before Hawk had this asks for your password once.
+- **Changing one changes nothing that was already sent.** A schedule keeps the
+  script it was made with: change the schedule too.
+- **Changed on two devices at once,** the second is told so, and can be saved as
+  a new one.
+- You can keep 200, 2 MB in all.
+
+Don't write passwords into a script, saved or not: the machines it runs on keep a
+copy with its output.
+
 ### On a schedule
 
 Under **When**, choose **On a schedule** to have a script run by itself: on days of

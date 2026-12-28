@@ -8,6 +8,10 @@ have to trust with your screen.
 - **Read your screen, input, clipboard, files or shells.** They're
   encrypted between your browser and the machine with AES-256-GCM, under
   keys only the two of them hold. The keys change when a viewer leaves.
+- **Read the scripts you save.** They're encrypted with a key that comes from your
+  identity key, so only you can open them. The relay sees how many there are,
+  how long they are, and when you saved them. It could hand you an older version
+  of one: the date beside it is from inside the encryption.
 - **Learn your password.** Your browser derives what it sends from it.
   The relay stores a hash of that, and your identity key encrypted.
 - **Give anyone access to your machine.** The machine checks your signed

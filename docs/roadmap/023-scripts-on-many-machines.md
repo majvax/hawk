@@ -1,6 +1,6 @@
 # Scripts on many machines
 
-*Status: under way. Steps 1 and 2 are built. Step 5 of [managing many machines](022-managing-many-machines.md).*
+*Status: under way. Steps 1 and 2 are built, and saved scripts. Step 5 of [managing many machines](022-managing-many-machines.md).*
 
 Run a script on one machine, on all with a tag, or every night, and see how it
 went on each. It's the most useful part of looking after many computers and
@@ -40,7 +40,7 @@ readable, with no machine to visit:
 - **Search** through all of it, **send again to those that failed**, and save it
   all as one file.
 
-A machine that has gone off since can't be asked for its output. So from step 3
+A machine that has gone off since can't be asked for its output. So from step 4
 on, the relay also keeps a copy sealed for your account, which only your
 browser and app can open.
 
@@ -87,6 +87,19 @@ Most harm will come from an honest script sent to the wrong machines.
 - Not built: telling you when one fails. It would be one more kind of
   [alert](022-managing-many-machines.md), decided on the machine.
 
+## Saved scripts
+
+- Sealed with a key drawn from the account's identity key, which the relay only
+  has wrapped. It's the same wherever the account is signed in, and stays when
+  the password changes.
+- A browser keeps it beside the identity key, where a page can use it but not
+  read it out. One that was signed in before there was one asks for the password
+  once.
+- The seal has the script's id in it, so the relay can't pass one off as
+  another. It can hold back a newer version; the date shown comes from the seal.
+- Saving says which version it was made from, so two devices don't overwrite each
+  other.
+
 ## Machines that are off
 
 A session needs the machine to be there. For one that's off, the script would
@@ -106,8 +119,9 @@ machine and signed by the sender.
 1. *(built)* Run now on machines that are online, on Linux and Windows, with all results
    on one page.
 2. *(built)* Schedules, kept and run by the machine.
-3. Saved scripts and a copy of the results, sealed with the account's own key.
-4. Waiting for machines that are off.
+3. *(built)* Saved scripts, sealed with the account's own key.
+4. A copy of the results, sealed the same way.
+5. Waiting for machines that are off.
 
 Installing programs, Windows updates and settings for a group then build on
 it, as scripts of Hawk's own with a page for each.
