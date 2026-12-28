@@ -96,7 +96,7 @@ impl Mailer {
             format!(
                 "{what}\n\nAccount: {to}\nServer: {base}\n\n\
                  If this was you, there's nothing to do. If it wasn't, sign in, check your sessions and \
-                 second factors in Settings, and change your password; or ask the server's admin for help.\n",
+                 second factors in Settings, and change your password; or ask the relay's admin for help.\n",
                 base = self.base_url
             ),
         );

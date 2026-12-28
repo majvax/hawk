@@ -5864,7 +5864,7 @@ class ClientImpl extends RustOpaque implements Client {
   void moveMouse({required double x, required double y}) =>
       RustLib.instance.api.crateApiClientMoveMouse(that: this, x: x, y: y);
 
-  /// The PC's sound, in this view and the next ones.
+  /// The machine's sound, in this view and the next ones.
   void mute({required bool muted}) =>
       RustLib.instance.api.crateApiClientMute(that: this, muted: muted);
 
@@ -5953,7 +5953,7 @@ class ClientImpl extends RustOpaque implements Client {
   /// Connects, once after signing in, and stays connected. Reports through
   /// `events` until [`AppEvent::SignedOut`] or [`Client::log_out`].
   ///
-  /// `owners` has the keys of [`AppEvent::OwnerSeen`], by email. A PC whose
+  /// `owners` has the keys of [`AppEvent::OwnerSeen`], by email. A machine whose
   /// owner's key is another one is refused.
   Stream<AppEvent> run({required Map<String, String> owners}) =>
       RustLib.instance.api.crateApiClientRun(that: this, owners: owners);
@@ -5963,7 +5963,7 @@ class ClientImpl extends RustOpaque implements Client {
   Stream<ScriptEvent> runScripts({required Map<String, String> owners}) =>
       RustLib.instance.api.crateApiClientRunScripts(that: this, owners: owners);
 
-  /// `header` is JSON (client-core/src/saved.rs). `replaces` is the version
+  /// `header` is JSON (client/src/saved.rs). `replaces` is the version
   /// it was made from; none for a new one. False if that isn't the latest any
   /// more.
   Future<bool> saveScript({

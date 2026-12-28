@@ -141,7 +141,7 @@ mod system {
         }
         .map(|()| String::from_utf8(take(answer)).ok())
         .or_else(|error| {
-            // It's from another account or PC, and will stay unreadable.
+            // It's from another account or machine, and will stay unreadable.
             log::warn!("can't decrypt what was kept: {error}");
             Ok(None)
         })

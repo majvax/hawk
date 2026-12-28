@@ -78,7 +78,7 @@ pub const END_PROCESS_PROTOCOL: u32 = 11;
 /// choose which one the stream shows.
 pub const DISPLAYS_PROTOCOL: u32 = 12;
 
-/// More screens than any PC drives; and longer than any display's name.
+/// More screens than any machine drives; and longer than any display's name.
 pub const MAX_DISPLAYS: usize = 16;
 pub const MAX_DISPLAY_ID_LEN: usize = 31;
 
@@ -136,7 +136,7 @@ pub enum DeviceMessage {
         /// The protocol the machine speaks; absent from one older than it.
         #[serde(default)]
         protocol: Option<u32>,
-        /// Whether the PC can be put to sleep, and hibernated.
+        /// Whether the machine can be put to sleep, and hibernated.
         #[serde(default)]
         sleep: bool,
         #[serde(default)]
@@ -620,7 +620,7 @@ pub struct MachineView {
     /// While online: the machine takes power actions, and this user's role
     /// may ask for them.
     pub power: bool,
-    /// While online: power actions this PC can also do, for this user's role.
+    /// While online: power actions this machine can also do, for this user's role.
     pub sleep: bool,
     pub hibernate: bool,
     /// While online: the machine lists its output devices, and lets

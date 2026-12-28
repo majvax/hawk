@@ -252,7 +252,7 @@ impl Passkeys {
     }
 
     fn relying_party(&self) -> Result<&RelyingParty, ApiError> {
-        self.rp.as_ref().ok_or_else(|| ApiError::bad_request("passkeys aren't set up on this server"))
+        self.rp.as_ref().ok_or_else(|| ApiError::bad_request("passkeys aren't set up on this relay"))
     }
 
     fn map(&self) -> std::sync::MutexGuard<'_, HashMap<Ceremony, Pending>> {

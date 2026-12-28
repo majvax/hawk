@@ -137,7 +137,7 @@ export function LoginPage({ onLogin }: { onLogin: (entered: Entered) => void }):
         {busy ? "Unlocking…" : "Log in"}
       </button>
       <p className="auth-foot">
-        Accounts are by invitation only. Ask this server's admin for an invite link. Your password never leaves this
+        Accounts are by invitation only. Ask this relay's admin for an invite link. Your password never leaves this
         browser: it unlocks the key your screen is encrypted with. Setting up? Read the{" "}
         <a href={docsUrl("/docs")} target={STANDALONE ? "_blank" : undefined} rel="noopener">
           docs
@@ -307,8 +307,8 @@ function SecondStep({
       <p className="prose">
         Signing in as <span className="mono">{email}</span>.{" "}
         {withPasskey !== null
-          ? "Use your passkey, or enter the code your authenticator app shows for this server."
-          : "Enter the code your authenticator app shows for this server."}
+          ? "Use your passkey, or enter the code your authenticator app shows for this relay."
+          : "Enter the code your authenticator app shows for this relay."}
       </p>
       {rememberDays !== null && (
         <label className="check">

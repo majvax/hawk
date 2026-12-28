@@ -1,10 +1,10 @@
 // The formats shared with the native client: this dashboard still produces
-// and accepts what's in client-core/tests/vectors.json, which the Rust code
+// and accepts what's in client/tests/vectors.json, which the Rust code
 // is tested against too. When a format changes on purpose, make the file
-// again (see client-core/tests/make-vectors.ts).
+// again (see client/tests/make-vectors.ts).
 import { describe, expect, test } from "bun:test";
 
-import vectors from "../../../client-core/tests/vectors.json";
+import vectors from "../../../client/tests/vectors.json";
 import { fingerprint, fromBase64, statement, toBase64, unseal, utf8, verify } from "./crypto.js";
 import type { InputEvent } from "../protocol.js";
 

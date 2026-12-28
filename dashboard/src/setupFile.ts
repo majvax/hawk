@@ -1,7 +1,7 @@
 import type { EnrollmentCode } from "./api.js";
 
 // What hawk-setup needs to add a machine, as a file it finds beside itself
-// (installer/src/setup_file.rs reads it). Made here and not by the relay,
+// (setup/src/setup_file.rs reads it). Made here and not by the relay,
 // which must never see the code.
 export function setupFile(enrollment: EnrollmentCode, relay: string): { name: string; text: string } {
   const contents = {

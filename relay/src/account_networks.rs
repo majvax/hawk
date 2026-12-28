@@ -52,7 +52,7 @@ impl AccountNetworks {
 pub fn refused(address: Address) -> ApiError {
     ApiError::AddressRefused(match address.0 {
         Some(address) => format!("this account can't be used from your address, {address}"),
-        None => "this account is limited to certain addresses, and this server couldn't tell yours".to_owned(),
+        None => "this account is limited to certain addresses, and this relay couldn't tell yours".to_owned(),
     })
 }
 
@@ -127,7 +127,7 @@ pub async fn set(
     if networks.check(address).is_err() {
         return Err(ApiError::bad_request(match address.0 {
             Some(address) => format!("that would lock you out: it doesn't allow your own address, {address}"),
-            None => "that would lock you out: this server can't tell your address".to_owned(),
+            None => "that would lock you out: this relay can't tell your address".to_owned(),
         }));
     }
     let user_id = current.user.id;

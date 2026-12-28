@@ -75,7 +75,7 @@ The relay can serve two sets of pages, and you choose which are installed:
 | `--frontend` | At the relay's address |
 |---|---|
 | `dashboard` (the default) | The dashboard, with these docs at `/docs`. |
-| `website` | The website: what Hawk is, and these docs. PCs are used from the app, or a dashboard hosted elsewhere. |
+| `website` | The website: what Hawk is, and these docs. Machines are used from the app, or a dashboard hosted elsewhere. |
 | `dashboard,website` | The website at `/`, and the dashboard at `/dashboard`. |
 | `none` | No pages, only what the apps and machines talk to. |
 
@@ -329,7 +329,7 @@ sudo /opt/hawk/hawk-relay status
 In Docker: `docker compose exec relay hawk-relay status`.
 
 **`hawk-relay manage`** puts all of it on one screen that keeps itself up to
-date: an overview, the users, the PCs and what happened lately. The keys are
+date: an overview, the users, the machines and what happened lately. The keys are
 at the bottom: invite someone, disable an account, reset someone's
 two-factor, back up, update. It asks before it changes anything.
 
@@ -337,8 +337,8 @@ two-factor, back up, update. It asks before it changes anything.
 |---|---|
 | `manage` | The screen. |
 | `status` | Version, address, certificate and when it expires, pin, connections, backups. |
-| `users` | The accounts: PCs online, two-factor, disabled or not. |
-| `machines` | Every PC, whose it is, whether it's online and its release. |
+| `users` | The accounts: machines online, two-factor, disabled or not. |
+| `machines` | Every machine, whose it is, whether it's online and its release. |
 | `activity` | The last 100 things that happened. The dashboard's **Admin → Activity** has the rest. |
 | `invite` | Makes an invite link, for one new account. |
 | `disable <email>`, `enable <email>` | Signs someone out and keeps them out, or lets them back in. Not the last admin. |

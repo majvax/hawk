@@ -8,7 +8,7 @@ const enrollment = {
   relayPin: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 };
 
-// installer/src/setup_file.rs reads exactly this: change both together.
+// setup/src/setup_file.rs reads exactly this: change both together.
 test("writes what hawk-setup reads", () => {
   expect(setupFile(enrollment, "relay.example.com:8443")).toEqual({
     name: "hawk-setup-relay.example.com-8443.json",

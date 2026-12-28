@@ -48,11 +48,11 @@ pub fn problem(png: &[u8]) -> Option<String> {
     if png.len() > MOST_BYTES {
         #[allow(clippy::cast_precision_loss)]
         let size = png.len() as f64 / 1024.0 / 1024.0;
-        return Some(format!("the picture is {size:.1} MB, and a PC takes 8 MB at most"));
+        return Some(format!("the picture is {size:.1} MB, and a machine takes 8 MB at most"));
     }
     let fits = |side: u32| (1..=MOST_SIDE).contains(&side);
     let fits = fits(width) && fits(height) && u64::from(width) * u64::from(height) <= MOST_PIXELS;
-    (!fits).then(|| format!("the picture is {width}×{height}, and a PC takes 8K at most"))
+    (!fits).then(|| format!("the picture is {width}×{height}, and a machine takes 8K at most"))
 }
 
 struct Incoming {
@@ -105,7 +105,7 @@ impl Pictures {
     pub fn give_up(&mut self, now: Instant) -> Option<AppEvent> {
         let late = self.pasting.take_if(|pasting| pasting.until <= now)?;
         self.cancel(&late.id);
-        Some(pasted(Some("the PC didn't take it in time")))
+        Some(pasted(Some("the machine didn't take it in time")))
     }
 
     /// The view is over.
@@ -132,7 +132,7 @@ impl Pictures {
             }
             ERROR if ours => {
                 self.pasting = None;
-                return Some(pasted(Some(header["message"].as_str().unwrap_or("the PC refused it"))));
+                return Some(pasted(Some(header["message"].as_str().unwrap_or("the machine refused it"))));
             }
             _ => {}
         }

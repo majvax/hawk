@@ -60,7 +60,7 @@ impl IntoResponse for ApiError {
             ),
             Self::MfaSetupRequired => (
                 StatusCode::FORBIDDEN,
-                json!({ "error": "this server requires two-factor authentication: set it up first", "mfaSetup": true }),
+                json!({ "error": "this relay requires two-factor authentication: set it up first", "mfaSetup": true }),
             ),
             Self::Internal(detail) => {
                 // Details go to the log, never to the client.

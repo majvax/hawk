@@ -287,7 +287,7 @@ impl Screen {
         let titles = [
             "1 Overview".to_owned(),
             format!("2 Users {users}"),
-            format!("3 PCs {online}/{pcs}"),
+            format!("3 machines {online}/{pcs}"),
             "4 Activity".to_owned(),
         ];
         let tabs = Tabs::new(titles)
@@ -337,13 +337,13 @@ impl Screen {
             Row::new(cells).style(style)
         });
         let widths = [Constraint::Fill(3), Constraint::Length(10), Constraint::Length(10), Constraint::Fill(3)];
-        let table = table(["Email", "PCs online", "Since", ""], widths, rows.collect());
+        let table = table(["Email", "machines online", "Since", ""], widths, rows.collect());
         frame.render_stateful_widget(table, area, &mut self.chosen[Tab::Users.index()]);
     }
 
     fn draw_machines(&mut self, frame: &mut Frame, area: Rect, now: i64) {
         if self.machines.is_empty() {
-            frame.render_widget(Paragraph::new("No PCs yet."), area);
+            frame.render_widget(Paragraph::new("No machines yet."), area);
             return;
         }
         let rows = self.machines.iter().map(|machine| {
@@ -470,7 +470,7 @@ enum Answered {
     Action(Request, Result<serde_json::Value, String>),
 }
 
-/// Asks away from the keys. Answers come cleaned: nobody's PC is called
+/// Asks away from the keys. Answers come cleaned: nobody's machine is called
 /// something that moves the cursor.
 fn ask(sockets: &Arc<Vec<PathBuf>>, request: &Request) -> Result<serde_json::Value, String> {
     super::ask(sockets, request).map(super::clean)
@@ -666,7 +666,7 @@ mod tests {
     fn shows_each_tab() {
         let mut screen = with_users(json!([user("bob@example.com", true)]));
         let users = drawn(&mut screen, 90, 14);
-        for shown in ["2 Users 2", "3 PCs 1/3", "bob@example.com", "disabled", "d enable", "t reset two-factor"] {
+        for shown in ["2 Users 2", "3 machines 1/3", "bob@example.com", "disabled", "d enable", "t reset two-factor"] {
             assert!(users.contains(shown), "{shown:?} in\n{users}");
         }
 

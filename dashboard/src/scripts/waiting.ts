@@ -1,6 +1,6 @@
 // Scripts left on the relay for machines that are off, until they're back.
 // Each machine signs a key to seal them for, its mailbox, and whoever leaves
-// one signs what they sealed. client-core/src/waiting.rs has the formats, and
+// one signs what they sealed. client/src/waiting.rs has the formats, and
 // what they're for: change them together.
 import * as api from "../api.js";
 import type { Machine } from "../protocol.js";

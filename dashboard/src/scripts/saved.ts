@@ -1,5 +1,5 @@
 // Scripts the account keeps on the relay, which can't read them. How they're
-// sealed is client-core/src/saved.rs's too: change them together.
+// sealed is client/src/saved.rs's too: change them together.
 import * as api from "../api.js";
 import { concat, fromBase64, fromUtf8, seal, toBase64, unseal, utf8 } from "../security/crypto.js";
 

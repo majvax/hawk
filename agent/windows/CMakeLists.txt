@@ -160,8 +160,8 @@ add_executable(hawk-scripts-test EXCLUDE_FROM_ALL
 )
 target_include_directories(hawk-scripts-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(hawk-scripts-test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
-# What the dashboard seals has to open here (client-core/tests/make-vectors.ts).
-target_compile_definitions(hawk-scripts-test PRIVATE HAWK_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../../client-core/tests/vectors.json")
+# What the dashboard seals has to open here (client/tests/make-vectors.ts).
+target_compile_definitions(hawk-scripts-test PRIVATE HAWK_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../../client/tests/vectors.json")
 target_link_libraries(hawk-scripts-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 bcrypt crypt32 wtsapi32 userenv shell32 ole32)
 target_set_warning(hawk-scripts-test OFF)
 

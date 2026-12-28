@@ -289,7 +289,7 @@ export function FleetPage({
           <div className="block">
             <h2>No machines yet</h2>
             <p className="prose">
-              Add a PC by enrolling it with a one-time code, or ask someone on this server to share one of
+              Add a machine by enrolling it with a one-time code, or ask someone on this relay to share one of
               theirs with your account.
             </p>
             <div>

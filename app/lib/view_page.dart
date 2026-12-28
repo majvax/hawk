@@ -64,7 +64,7 @@ class _ViewPageState extends State<ViewPage> {
   static const _blank = '\u200b\u200b';
 
   static const _reconnecting = 'Lost the relay. Reconnecting…';
-  static const _offline = 'This PC is offline.';
+  static const _offline = 'This machine is offline.';
 
   /// What a machine takes at once (dashboard/src/protocol.ts).
   static const _mostText = 256 * 1024;
@@ -273,7 +273,7 @@ class _ViewPageState extends State<ViewPage> {
         _sasAsked?.cancel();
         _say(
           failure == null
-              ? 'Pressed Ctrl+Alt+Del: the PC shows its sign-in or security screen.'
+              ? 'Pressed Ctrl+Alt+Del: the machine shows its sign-in or security screen.'
               : 'Ctrl+Alt+Del wasn\'t pressed. $failure',
         );
       case AppEvent_Stats(:final stats):
@@ -291,11 +291,11 @@ class _ViewPageState extends State<ViewPage> {
         unawaited(_onPicture(png, pushed: pushed));
       case AppEvent_PictureComing():
         _asked?.cancel();
-        _say('Getting a picture from the PC…');
+        _say('Getting a picture from the machine…');
       case AppEvent_PictureTooLarge(:final pushed):
         if (!pushed) _asked?.cancel();
         _say(
-          '${pushed ? 'The picture copied on the PC' : 'The picture on the PC\'s clipboard'} is too large to send: '
+          '${pushed ? 'The picture copied on the machine' : 'The picture on the machine\'s clipboard'} is too large to send: '
           'the most is 8 MB, and 8K.',
         );
       case AppEvent_PicturePasted(:final failure):
@@ -352,7 +352,9 @@ class _ViewPageState extends State<ViewPage> {
       }
       final size = utf8.encode(text).length;
       if (size > _mostText) {
-        return _say('Your clipboard holds ${size ~/ 1024} KB of text. A PC takes ${_mostText ~/ 1024} KB at most.');
+        return _say(
+          'Your clipboard holds ${size ~/ 1024} KB of text. A machine takes ${_mostText ~/ 1024} KB at most.',
+        );
       }
       if (text.isNotEmpty) {
         widget.client.paste(text: text);
@@ -377,7 +379,7 @@ class _ViewPageState extends State<ViewPage> {
 
   /// Whether it's on the machine's clipboard now.
   Future<bool> _sendPicture(Uint8List png) async {
-    _say('Sending the picture to the PC…');
+    _say('Sending the picture to the machine…');
     final pasted = _picturePasted = Completer();
     String? failure;
     try {
@@ -387,7 +389,7 @@ class _ViewPageState extends State<ViewPage> {
       failure = describe(error);
     }
     if (!mounted) return false;
-    _say(failure == null ? 'The picture is on the PC\'s clipboard.' : 'The picture wasn\'t pasted: $failure.');
+    _say(failure == null ? 'The picture is on the machine\'s clipboard.' : 'The picture wasn\'t pasted: $failure.');
     return failure == null;
   }
 
@@ -397,31 +399,34 @@ class _ViewPageState extends State<ViewPage> {
       await writePicture(png);
       if (mounted) {
         _say(
-          pushed ? 'Picture copied on the PC, and to your clipboard.' : 'The PC\'s picture is on your clipboard now.',
+          pushed
+              ? 'Picture copied on the machine, and to your clipboard.'
+              : 'The machine\'s picture is on your clipboard now.',
         );
       }
     } on PlatformException catch (error) {
-      if (mounted) _say('The PC\'s picture can\'t be put on your clipboard: ${error.message}');
+      if (mounted) _say('The machine\'s picture can\'t be put on your clipboard: ${error.message}');
     }
   }
 
   void _askForClipboard() {
     widget.client.readClipboard();
     _asked?.cancel();
-    _asked = Timer(const Duration(seconds: 5), () => _say('The PC didn\'t send its clipboard.'));
+    _asked = Timer(const Duration(seconds: 5), () => _say('The machine didn\'t send its clipboard.'));
   }
 
   Future<void> _onClipboard(String text, {required bool pushed}) async {
     if (!pushed) _asked?.cancel();
     if (text.isEmpty) {
-      if (!pushed) _say('The PC\'s clipboard has no text${_pictures ? ' or picture' : ''}.');
+      if (!pushed) _say('The machine\'s clipboard has no text${_pictures ? ' or picture' : ''}.');
       return;
     }
     try {
       await Clipboard.setData(ClipboardData(text: text));
-      if (mounted) _say(pushed ? 'Copied on the PC, and to your clipboard.' : 'The PC\'s clipboard is on yours now.');
+      if (!mounted) return;
+      _say(pushed ? 'Copied on the machine, and to your clipboard.' : 'The machine\'s clipboard is on yours now.');
     } on PlatformException catch (error) {
-      if (mounted) _say('The PC\'s clipboard can\'t be put on yours: ${error.message}');
+      if (mounted) _say('The machine\'s clipboard can\'t be put on yours: ${error.message}');
     }
   }
 
@@ -629,7 +634,7 @@ class _ViewPageState extends State<ViewPage> {
     );
     if (chosen == null || !mounted) return;
     // It may have gone while the question was up.
-    if (!_watching || !_elevated) return _say('The PC isn\'t connected right now.');
+    if (!_watching || !_elevated) return _say('The machine isn\'t connected right now.');
     if (chosen is! Power) return _pressSas();
     widget.client.power(action: chosen.action);
     _say(chosen.sent(widget.machine.name));
@@ -638,12 +643,12 @@ class _ViewPageState extends State<ViewPage> {
   void _pressSas() {
     widget.client.pressSas();
     _sasAsked?.cancel();
-    _sasAsked = Timer(const Duration(seconds: 5), () => _say('The PC didn\'t answer Ctrl+Alt+Del.'));
+    _sasAsked = Timer(const Duration(seconds: 5), () => _say('The machine didn\'t answer Ctrl+Alt+Del.'));
   }
 
   // --- Dropped files ---------------------------------------------------------
 
-  /// Where on the PC's screen files held there would go; null when it's to the
+  /// Where on the machine's screen files held there would go; null when it's to the
   /// drop folder.
   Offset? _placeOf(Offset position) {
     final picture = _pictureKey.currentContext?.findRenderObject() as RenderBox?;
@@ -655,7 +660,7 @@ class _ViewPageState extends State<ViewPage> {
 
   void _onDrag(DropEventDetails drag) {
     final place = _placeOf(drag.globalPosition);
-    // The PC's own pointer shows what they'd be dropped on.
+    // The machine's own pointer shows what they'd be dropped on.
     if (place != null) widget.client.moveMouse(x: place.dx, y: place.dy);
     if (_dropping && _placing == (place != null)) return;
     setState(() {
@@ -669,7 +674,7 @@ class _ViewPageState extends State<ViewPage> {
   void _followDrops(List<Transfer> transfers) {
     for (final transfer in transfers) {
       if (transfer.placed case Placed_Not(:final field0) when _told.add(transfer.id)) {
-        _say('${transfer.name} went to the PC\'s drop folder instead: $field0.');
+        _say('${transfer.name} went to the machine\'s drop folder instead: $field0.');
       }
     }
   }
@@ -679,8 +684,8 @@ class _ViewPageState extends State<ViewPage> {
   Future<void> _onDrop(List<DropItem> dropped, Offset position) async {
     if (dropped.isEmpty) return;
     final place = _placeOf(position);
-    if (!widget.machine.canSendFiles) return _say('Files can\'t be sent to this PC from here.');
-    if (!_watching) return _say('The PC isn\'t connected right now.');
+    if (!widget.machine.canSendFiles) return _say('Files can\'t be sent to this machine from here.');
+    if (!_watching) return _say('The machine isn\'t connected right now.');
     if (!_canSendFiles) return _show(Pane.files); // It says why.
     if (!_elevated) {
       _show(Pane.files);
@@ -831,7 +836,7 @@ class _ViewPageState extends State<ViewPage> {
       if (controlling)
         cell(
           'Keyboard',
-          'Type on the PC',
+          'Type on the machine',
           _toggleKeyboard,
           on: _typingShown,
           icon: tight ? Icons.keyboard_hide_outlined : null,
@@ -969,7 +974,7 @@ class _ViewPageState extends State<ViewPage> {
       if (_displays.length > 1 && _canControl) item(Icons.monitor, 'Choose the display', _chooseDisplay),
       if (_quality != null && _canControl) item(Icons.tune, 'Quality', _chooseQuality),
       if (_clipboard && driving) item(Icons.content_paste, 'Paste my clipboard', _paste),
-      if (_clipboard) item(Icons.content_copy, 'Copy the PC\'s clipboard to mine', _askForClipboard),
+      if (_clipboard) item(Icons.content_copy, 'Copy the machine\'s clipboard to mine', _askForClipboard),
       if (_texture != null && !wide)
         kept.muted
             ? item(Icons.volume_up_outlined, 'Turn the sound on', _toggleSound)

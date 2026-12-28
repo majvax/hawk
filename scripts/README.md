@@ -5,7 +5,7 @@ release tooling (see [Releasing](../docs/009-releasing.md)).
 
 The PowerShell scripts below are the developer's way to run a build from
 `bin\` as the Windows agent. Installs from a release use `hawk-setup` instead
-([installer/](../installer/README.md)), which also locks down `C:\ProgramData\HawkAgent`,
+([setup/](../setup/README.md)), which also locks down `C:\ProgramData\HawkAgent`,
 registers updates and can uninstall cleanly. All require an **elevated**
 PowerShell prompt (right-click → Run as administrator). Run them on the
 Windows machine you are capturing, not the relay host.

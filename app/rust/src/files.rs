@@ -619,7 +619,7 @@ fn offer(send: &Send, transfer: &mut Active, folders: Option<bool>) {
             transfer.state = TransferState::Queued;
             return;
         }
-        let why = "this PC's Hawk takes no folders yet: update it, or make an archive of this one";
+        let why = "this machine's Hawk takes no folders yet: update it, or make an archive of this one";
         return transfer.fail(why, true);
     }
     let Way::Up { sha256, .. } = &transfer.way else { return };

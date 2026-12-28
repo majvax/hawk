@@ -1,4 +1,4 @@
-// hawk-setup's window (installer/src/gui.rs): installs the
+// hawk-setup's window (setup/src/gui.rs): installs the
 // agent or the desktop app, and updates or removes what's there. Every
 // action is a command in gui.rs, the same code the command line runs; its
 // progress arrives as "progress" events, one line at a time.
@@ -41,7 +41,7 @@ interface Check {
   detail: string;
 }
 
-// What the dashboard saved under Add machine (installer/src/setup_file.rs).
+// What the dashboard saved under Add machine (setup/src/setup_file.rs).
 interface SetupFile {
   relay: string;
   pin: string | null;

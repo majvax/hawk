@@ -54,7 +54,7 @@
 //
 // With `copy` {key, sealed}, on a run or a schedule, this PC also leaves a
 // copy of how it went on the relay, for when this PC is off: sealed with that
-// key, which goes along sealed for the account (client-core/src/results.rs).
+// key, which goes along sealed for the account (client/src/results.rs).
 // It's sent until the relay says it has it.
 //
 // One can also be left for this PC while it's off (waiting.hpp).

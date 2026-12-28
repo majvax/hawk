@@ -138,7 +138,7 @@ export function AlertWaysSection(): JSX.Element | null {
           How to tell you that something is up with one of your machines, with no dashboard open. Choose what each
           machine tells, and by which of these, on its Alerts tab.
         </p>
-        <p>What's sent is read by this server and by the service that carries it.</p>
+        <p>What's sent is read by this relay and by the service that carries it.</p>
       </div>
       <div className="section-main form-grid">
         {view !== null && view.ways.length > 0 && (
@@ -189,11 +189,11 @@ export function AlertWaysSection(): JSX.Element | null {
           <span className="field-hint">{about?.hint}</span>
           {view !== null && !view.email && (
             <span className="field-hint">
-              Email needs a server that sends it, and an address you've confirmed.
+              Email needs a relay that sends it, and an address you've confirmed.
             </span>
           )}
           {view !== null && view.sms !== true && (
-            <span className="field-hint">Text messages need a server that sends them.</span>
+            <span className="field-hint">Text messages need a relay that sends them.</span>
           )}
           <span className="field-hint">
             An Android phone can also be told directly: in Hawk's app, open Settings, then Alerts.

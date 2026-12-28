@@ -35,7 +35,7 @@ class SystemVault implements Vault {
 }
 
 /// The session, so that nobody signs in each time; what to fill in when they
-/// do; the keys of other people's PCs; the codes made to add one's own; the
+/// do; the keys of other people's machines; the codes made to add one's own; the
 /// last shell picked on each; what to warn about; whether their sound is on; and
 /// how fingers drive them.
 ///
@@ -159,7 +159,7 @@ class Kept {
     return _store();
   }
 
-  /// Whether the PCs' sound is off here.
+  /// Whether the machines' sound is off here.
   bool get muted => _all['muted'] == true;
   set muted(bool muted) {
     _all['muted'] = muted;
@@ -178,7 +178,7 @@ class Kept {
     _store().ignore();
   }
 
-  /// Whether fingers drive a PC as a touchpad, or click where they touch. Null
+  /// Whether fingers drive a machine as a touchpad, or click where they touch. Null
   /// until it's chosen.
   bool? get trackpad => _all['trackpad'] as bool?;
   set trackpad(bool? trackpad) {

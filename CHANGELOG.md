@@ -5,6 +5,12 @@ Each release's section becomes its release notes (see
 
 ## Unreleased
 
+- **One name for each part.** What runs on a machine is now the **agent**,
+  `hawk-agent`, on Windows as on Linux: it was `hawk-service` there. *Shell only*
+  shares are called *Terminal only*. **On Windows, start over:** uninstall with the
+  `hawk-setup` you have, then install with the new one (`install agent` instead of
+  `install machine`) and a new code. Nothing is moved over, the config file
+  included.
 - **A script on many machines.** Write it once on the new **Scripts** page,
   choose the machines, Linux or Windows, and read what they all said in one
   place: what failed first, and those that said the same together. Try it on one
@@ -78,7 +84,7 @@ Each release's section becomes its release notes (see
   to `hawk-setup.exe` and the setup window offers to use it, naming the relay
   first; in a script, `--setup-file FILE`. Your browser makes the file, so
   the relay still never sees the code.
-- **Linux computers.** Run the new `hawk-agent` on one and it's in your
+- **Linux machines.** Run the new `hawk-agent` on one and it's in your
   machines, encrypted end to end as on Windows: its terminal, and with
   Hyprland, Sway and desktops like them its screen, mouse and keyboard, from
   the dashboard or your phone. Its analytics and processes too, with up to 90
@@ -86,7 +92,7 @@ Each release's section becomes its release notes (see
   as on Windows: shells and scripts are off until you turn them on. One command
   installs it as a service, and shells are the signed-in user's, or root's for the
   owner alone if you allow that. No sound, clipboard or files yet, and no screen on GNOME or KDE. Update the
-  relay first. See [Linux computers](/docs/machine#linux-computers).
+  relay first. See [Linux machines](/docs/machine#linux-machines).
 - **Passkeys can be made in Edge and Chrome.** They refused what the relay
   asked for ("Requested protection policy is inconsistent…"), whatever the
   security key or device. Update the relay; the dashboard and passkeys made

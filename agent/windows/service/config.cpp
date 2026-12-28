@@ -43,7 +43,7 @@ struct ShellTable {
     std::optional<std::uint32_t> keep_minutes;
 };
 
-struct JobsTable {
+struct ScriptsTable {
     std::optional<bool> enabled;
 };
 
@@ -84,7 +84,7 @@ struct ConfigFile {
     std::vector<ClipboardTable> clipboard;
     std::vector<FilesTable>     files;
     std::vector<ShellTable>     shell;
-    std::vector<JobsTable>      jobs;
+    std::vector<ScriptsTable>      scripts;
     std::vector<RelayTable>     relay;
     std::vector<UpdateTable>    update;
     std::vector<MetricsTable>   metrics;
@@ -112,8 +112,8 @@ struct glz::meta<hawk::service::FilesTable> {
 };
 
 template <>
-struct glz::meta<hawk::service::JobsTable> {
-    using T                     = hawk::service::JobsTable;
+struct glz::meta<hawk::service::ScriptsTable> {
+    using T                     = hawk::service::ScriptsTable;
     static constexpr auto value = object("enabled", &T::enabled);
 };
 
@@ -170,7 +170,7 @@ struct glz::meta<hawk::service::LockedTable> {
 template <>
 struct glz::meta<hawk::service::ConfigFile> {
     using T                     = hawk::service::ConfigFile;
-    static constexpr auto value = object("clipboard", &T::clipboard, "files", &T::files, "shell", &T::shell, "jobs", &T::jobs, "relay",
+    static constexpr auto value = object("clipboard", &T::clipboard, "files", &T::files, "shell", &T::shell, "scripts", &T::scripts, "relay",
                                          &T::relay, "update", &T::update, "metrics", &T::metrics, "audio", &T::audio,
                                          "stream", &T::stream, "displays", &T::displays, "locked", &T::locked);
 };
@@ -272,10 +272,10 @@ using Checked = std::expected<T, std::string>;
     return config;
 }
 
-[[nodiscard]] Checked<JobsConfig> jobs_config(const std::vector<JobsTable>& tables) {
-    JobsConfig config;
+[[nodiscard]] Checked<ScriptsConfig> scripts_config(const std::vector<ScriptsTable>& tables) {
+    ScriptsConfig config;
     if (tables.size() > 1) {
-        return std::unexpected(more_than_one("jobs"));
+        return std::unexpected(more_than_one("scripts"));
     }
     if (!tables.empty()) {
         config.enabled = tables.front().enabled.value_or(config.enabled);
@@ -494,11 +494,11 @@ MachineConfig load_machine_config() {
         spdlog::error("config: {}; the shell is off until {} is fixed", shell.error(), kConfigPath.string());
         config.shell.enabled = false;
     }
-    if (auto jobs = jobs_config(parsed.jobs); jobs.has_value()) {
-        config.jobs = *jobs;
+    if (auto scripts = scripts_config(parsed.scripts); scripts.has_value()) {
+        config.scripts = *scripts;
     } else {
-        spdlog::error("config: {}; scripts are off until {} is fixed", jobs.error(), kConfigPath.string());
-        config.jobs.enabled = false;
+        spdlog::error("config: {}; scripts are off until {} is fixed", scripts.error(), kConfigPath.string());
+        config.scripts.enabled = false;
     }
     if (auto relay = relay_config(parsed.relay); relay.has_value()) {
         config.relay = *relay;
@@ -556,7 +556,7 @@ std::expected<MachineConfig, std::string> parse_machine_config(std::string_view 
     auto clipboard = clipboard_config(parsed.clipboard);
     auto files = files_config(parsed.files);
     auto shell = shell_config(parsed.shell);
-    auto jobs = jobs_config(parsed.jobs);
+    auto scripts = scripts_config(parsed.scripts);
     auto relay = relay_config(parsed.relay);
     auto update = update_config(parsed.update);
     auto metrics = metrics_config(parsed.metrics);
@@ -566,7 +566,7 @@ std::expected<MachineConfig, std::string> parse_machine_config(std::string_view 
     auto locked = locked_keys(parsed.locked);
     for (const std::string* error :
          {clipboard ? nullptr : &clipboard.error(), files ? nullptr : &files.error(), shell ? nullptr : &shell.error(),
-          jobs ? nullptr : &jobs.error(), relay ? nullptr : &relay.error(), update ? nullptr : &update.error(), metrics ? nullptr : &metrics.error(),
+          scripts ? nullptr : &scripts.error(), relay ? nullptr : &relay.error(), update ? nullptr : &update.error(), metrics ? nullptr : &metrics.error(),
           audio ? nullptr : &audio.error(), stream ? nullptr : &stream.error(),
           displays ? nullptr : &displays.error(), locked ? nullptr : &locked.error()}) {
         if (error != nullptr) {
@@ -576,7 +576,7 @@ std::expected<MachineConfig, std::string> parse_machine_config(std::string_view 
     config.clipboard = *clipboard;
     config.files = *files;
     config.shell = *shell;
-    config.jobs = *jobs;
+    config.scripts = *scripts;
     config.relay = *relay;
     config.update = *update;
     config.metrics = *metrics;
@@ -671,7 +671,7 @@ constexpr std::array kSettings{
             .value = [](const MachineConfig& c) -> SettingValue { return c.files.max_size; }},
     Setting{.key = "shell.enabled",
             .type = SettingType::boolean,
-            .description = "A shell for the owner and shell-only shares, as the signed-in user.",
+            .description = "A shell for the owner and terminal-only shares, as the signed-in user.",
             .locked = true,
             .value = [](const MachineConfig& c) -> SettingValue { return c.shell.enabled; }},
     Setting{.key = "shell.command",
@@ -691,12 +691,12 @@ constexpr std::array kSettings{
             .max = max_shell_keep_minutes,
             .unit = "minutes",
             .value = [](const MachineConfig& c) -> SettingValue { return std::uint64_t{c.shell.keep_minutes}; }},
-    Setting{.key = "jobs.enabled",
+    Setting{.key = "scripts.enabled",
             .type = SettingType::boolean,
             .description = "Scripts sent from the dashboard, for the owner and shares with a shell. Off wherever "
                            "shell.enabled is.",
             .locked = true,
-            .value = [](const MachineConfig& c) -> SettingValue { return c.jobs.enabled; }},
+            .value = [](const MachineConfig& c) -> SettingValue { return c.scripts.enabled; }},
     Setting{.key = "metrics.enabled",
             .type = SettingType::boolean,
             .description = "Sample this PC's health and keep its history here, for the Analytics tab.",
@@ -765,7 +765,7 @@ bool is_locked(const MachineConfig& config, std::string_view key) {
         return std::ranges::find(*config.locked, name) != config.locked->end();
     };
     return listed(key) || (key == "shell.system" && (listed("shell.enabled") || listed("shell.command"))) ||
-           (key == "jobs.enabled" && listed("shell.enabled"));
+           (key == "scripts.enabled" && listed("shell.enabled"));
 }
 
 }  // namespace hawk::service

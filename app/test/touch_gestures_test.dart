@@ -392,7 +392,7 @@ void main() {
       expect(f.of<ZoomBy>().last.to.dy, 200);
     });
 
-    test('watching only, two fingers move the picture and nothing reaches the PC', () {
+    test('watching only, two fingers move the picture and nothing reaches the machine', () {
       final two = Fingers(TouchMode.view)
         ..down(1, 100, 100)
         ..down(2, 200, 100);

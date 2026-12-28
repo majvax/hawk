@@ -7,7 +7,7 @@ import 'dart:ui';
 
 /// How the fingers are read.
 enum TouchMode {
-  /// The screen is a laptop's touchpad. A drag moves the PC's pointer by how
+  /// The screen is a laptop's touchpad. A drag moves the machine's pointer by how
   /// far the finger went (further for a quick flick), a tap clicks where the
   /// pointer is, two fingers tapped right-click, a finger held then dragged
   /// drags, and two fingers dragged scroll.
@@ -17,12 +17,12 @@ enum TouchMode {
   /// right-clicks, and two fingers dragged scroll.
   direct,
 
-  /// Nothing goes to the PC: one finger moves the zoomed picture.
+  /// Nothing goes to the machine: one finger moves the zoomed picture.
   view,
 }
 
 // In every mode, two fingers pinched zoom the picture on this screen (never
-// the PC's), and moving them meanwhile moves it.
+// the machine's), and moving them meanwhile moves it.
 
 sealed class GestureAction {
   const GestureAction();
@@ -91,7 +91,7 @@ const scrollSlop = 12.0;
 /// Finger travel for one notch, about three lines of text.
 const wheelNotch = 48.0;
 
-/// Scrolling goes out in quarter notches: smooth where the PC's programs take
+/// Scrolling goes out in quarter notches: smooth where the machine's programs take
 /// less than a notch, and not a message per pixel.
 const wheelStep = 0.25;
 

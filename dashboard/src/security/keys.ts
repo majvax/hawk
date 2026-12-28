@@ -64,7 +64,7 @@ type Account = Pick<api.User, "id" | "email">;
 
 // What the account's own things on the relay are sealed with. It comes from
 // the identity key, so it stays when the password changes. As
-// Identity::store_key in client-core/src/account.rs.
+// Identity::store_key in client/src/account.rs.
 export const storeKeyOf = async (pkcs8: Uint8Array<ArrayBuffer>): Promise<CryptoKey> =>
   aesKey(await hkdf(await privateValue(pkcs8), NO_SALT, "hawk-account-store-v1", 32));
 

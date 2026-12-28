@@ -1,4 +1,4 @@
-# Installer
+# Setup
 
 `hawk-setup` installs, updates and removes every part, from the project's
 releases: the agent and the desktop app on Windows, the relay on

@@ -1,4 +1,4 @@
-//! A pretend PC, to try an app on without a Windows machine: it enrolls
+//! A pretend machine, to try an app on without a Windows machine: it enrolls
 //! itself with a relay, plays an H.264 file to whoever watches, and prints
 //! what they type and click. For development relays only: it adds a machine
 //! to the account each time it runs, and removes it when stopped.
@@ -14,7 +14,7 @@
 //!
 //! `--files FOLDER` is its drop folder: files can be sent there and fetched.
 //!
-//! `--code CODE` joins with a code from *Add machine* instead, as a real PC
+//! `--code CODE` joins with a code from *Add machine* instead, as a real machine
 //! would: it needs no account, and stays in the list when stopped.
 //!
 //! `--invite TOKEN` creates the account first, and `--pin PIN` is for a
@@ -293,7 +293,7 @@ fn quality(preset: &str) -> Value {
     json!({ "type": "quality", "preset": preset, "bitrate": 8_000_000, "fps": FPS })
 }
 
-/// How a PC is doing, made up: agent/windows/service/metrics.hpp has the real one.
+/// How a machine is doing, made up: agent/windows/service/metrics.hpp has the real one.
 struct Health {
     processes: Vec<(u64, &'static str, &'static str, f64, u64)>,
     history_days: Value,
@@ -429,7 +429,7 @@ async fn play(
     // Who gets a sample each second.
     let mut following = HashSet::<u64>::new();
     let mut second = tokio::time::interval(Duration::from_secs(1));
-    let (mut clipboard, mut answers) = (b"copied on the pretend PC".to_vec(), 0);
+    let (mut clipboard, mut answers) = (b"copied on the pretend machine".to_vec(), 0);
     let (mut coming, mut picture_answers) = (Vec::new(), 0);
     let mut next = (0..pictures.len()).cycle();
     let mut next_sound = sound.iter().cycle();

@@ -1,5 +1,5 @@
 //! Scripts that were left for this computer while it was off, which the relay
-//! hands over once it's back (client-core/src/waiting.rs has how they're
+//! hands over once it's back (client/src/waiting.rs has how they're
 //! sealed and signed).
 //!
 //! relay -> machine: waiting_script {run, statement, signature, grant, sealed}

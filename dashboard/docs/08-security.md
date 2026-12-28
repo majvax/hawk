@@ -51,7 +51,7 @@ have to trust with your screen.
   root, and the screen is shown by a helper that runs as the signed-in user and has
   none of the machine's keys.
 - **Shells and files run as the signed-in user.** The one exception is off
-  unless it's turned on at the PC: `shell.system` lets the owner, never a
+  unless it's turned on at the machine: `shell.system` lets the owner, never a
   share, open shells as SYSTEM, or as root on Linux. The machine checks both itself, for every
   shell, and writes who opened it to its own log. The relay's activity log
   only says that a shell was used, not that it was SYSTEM's.
@@ -90,7 +90,7 @@ have to trust with your screen.
 - **A phone that's told of alerts listens with a key of its own**, which opens
   nothing else: no machine, no account. The relay keeps only its hash, and what
   waits for the phone encrypted. Removing the phone in Settings ends it.
-- **It connects out only.** Nothing listens on the PC, so there's nothing
+- **It connects out only.** Nothing listens on the machine, so there's nothing
   to reach from outside.
 - **It pins the relay's key**, so a rogue certificate authority or an
   intercepting proxy can't pose as your relay.
@@ -110,7 +110,7 @@ uses: on it, your password is enough to sign in.
 
 Prefer a **passkey** to an authenticator app where you can. A code can be
 typed into a look-alike page and passed on within its 30 seconds; a
-passkey can't be: the browser binds it to this server's domain and signs
+passkey can't be: the browser binds it to this relay's domain and signs
 the page's address into every answer, so a passkey used on a phishing page
 gives that page nothing it can use here. The relay keeps only its public
 key, so a copy of the database doesn't give it away either. It checks the

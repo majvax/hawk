@@ -1,7 +1,7 @@
 //! Scripts an account keeps to use again, on whatever it signs in with.
 //!
 //! They're sealed before they get here, name and all, with a key that comes
-//! from the account's identity key (client-core/src/saved.rs and
+//! from the account's identity key (client/src/saved.rs and
 //! dashboard/src/scripts/saved.ts). The relay sees how many there are, how
 //! long, and when each was saved.
 //!

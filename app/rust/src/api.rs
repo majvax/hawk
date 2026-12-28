@@ -153,7 +153,7 @@ pub enum AppEvent {
     VideoFailed { reason: String },
     /// This device can't play the sound, and why. The video goes on.
     SoundFailed { reason: String },
-    /// The PC being viewed went offline. Its view starts again by itself.
+    /// The machine being viewed went offline. Its view starts again by itself.
     Offline,
     /// The view was turned down, and why.
     Refused { reason: String },
@@ -204,7 +204,7 @@ pub struct Stats {
     pub decode_ms: f64,
     /// To the machine and back, through the relay.
     pub round_trip_ms: Option<f64>,
-    /// Sound received and not heard yet. None while the PC is quiet.
+    /// Sound received and not heard yet. None while the machine is quiet.
     pub sound_ms: Option<f64>,
 }
 
@@ -350,7 +350,7 @@ pub struct SavedScript {
 }
 
 /// What a machine is to seal a copy of a script's results with
-/// (client-core/src/results.rs).
+/// (client/src/results.rs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HandedKey {
     pub key: String,
@@ -561,7 +561,7 @@ impl Client {
     /// Connects, once after signing in, and stays connected. Reports through
     /// `events` until [`AppEvent::SignedOut`] or [`Client::log_out`].
     ///
-    /// `owners` has the keys of [`AppEvent::OwnerSeen`], by email. A PC whose
+    /// `owners` has the keys of [`AppEvent::OwnerSeen`], by email. A machine whose
     /// owner's key is another one is refused.
     pub async fn run(&self, owners: HashMap<String, String>, events: StreamSink<AppEvent>) {
         let Some(identity) = lock(&self.identity).clone() else {
@@ -646,7 +646,7 @@ impl Client {
         Ok(Some(rows.into_iter().map(open).collect()))
     }
 
-    /// `header` is JSON (client-core/src/saved.rs). `replaces` is the version
+    /// `header` is JSON (client/src/saved.rs). `replaces` is the version
     /// it was made from; none for a new one. False if that isn't the latest any
     /// more.
     pub async fn save_script(
@@ -909,7 +909,7 @@ impl Client {
         lock(&self.screen).reset(false);
     }
 
-    /// The PC's sound, in this view and the next ones.
+    /// The machine's sound, in this view and the next ones.
     #[frb(sync)]
     pub fn mute(&self, muted: bool) {
         lock(&self.screen).muted.store(muted, Ordering::Relaxed);
@@ -981,7 +981,7 @@ impl Client {
         if let Some(problem) = pictures::problem(&png) {
             return Err(anyhow!(problem));
         }
-        lock(&self.screen).pictures.as_mut().context("the PC doesn't take pictures now")?.paste(png);
+        lock(&self.screen).pictures.as_mut().context("the machine doesn't take pictures now")?.paste(png);
         Ok(())
     }
 

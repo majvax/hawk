@@ -11,11 +11,11 @@ at least once.
 |---|---|---|---|---|
 | **View only** | ✓ | | | |
 | **Can control** | ✓ | ✓ | ✓ | |
-| **Shell only** | | | ✓ | ✓ |
+| **Terminal only** | | | ✓ | ✓ |
 | Owner | ✓ | ✓ | ✓ | ✓ |
 
 Files and shells also have to be allowed by the machine's
-[config file](/docs/machine-config). **Shell only** gets no video at all,
+[config file](/docs/machine-config). **Terminal only** gets no video at all,
 which makes it usable over a slow connection. A shell comes with
 [scripts](/docs/using#scripts), unless the machine turns them off.
 

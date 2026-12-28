@@ -70,7 +70,7 @@ struct ShellConfig {
     std::uint32_t keep_minutes = 8 * 60;
 };
 
-struct JobsConfig {
+struct ScriptsConfig {
     // Scripts sent from the dashboard, for whoever may open a shell here:
     // nobody, while shell.enabled is off.
     bool enabled = true;
@@ -139,7 +139,7 @@ struct MachineConfig {
     ClipboardConfig clipboard;
     FilesConfig     files;
     ShellConfig     shell;
-    JobsConfig      jobs;
+    ScriptsConfig      scripts;
     RelayConfig     relay;
     UpdateConfig    update;
     MetricsConfig   metrics;
@@ -179,7 +179,7 @@ struct MachineConfig {
 //   system = false       # the owner may open shells as SYSTEM
 //   keep_minutes = 480   # how long one goes on without its viewer; 0: not
 //
-//   [[jobs]]
+//   [[scripts]]
 //   enabled = true       # scripts, where shells are enabled
 //
 //   [[relay]]
@@ -242,7 +242,7 @@ struct Setting {
 // Whether the dashboard may only read `key` under `config`'s [[locked]]
 // list. True for a key that isn't a setting. A list that locks another
 // shell setting locks shell.system too, named or not, and one that locks
-// shell.enabled locks jobs.enabled: a list written before those existed
+// shell.enabled locks scripts.enabled: a list written before those existed
 // can't have left them out on purpose.
 [[nodiscard]] bool is_locked(const MachineConfig& config, std::string_view key);
 

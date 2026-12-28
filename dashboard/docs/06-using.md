@@ -6,8 +6,8 @@ not. Select one to open it. Its tabs depend on what you're allowed to do:
 | Tab | Who gets it |
 |---|---|
 | **Screen** | Owner, *View only*, *Can control* |
-| **Terminal** | Owner, *Shell only* |
-| **Files** | Owner, *Can control*, *Shell only* |
+| **Terminal** | Owner, *Terminal only* |
+| **Files** | Owner, *Can control*, *Terminal only* |
 | **Config** | Owner (to change it), *Can control* (to read it) |
 | **Sharing**, **Machine** | Owner |
 
@@ -287,7 +287,7 @@ also lists what's in that folder, to download.
 - Files dropped on the screen stay in the drop folder, and you're told, if
   what's there takes none, if another window or folder is there by the time
   they've arrived, or if your connection dropped meanwhile. That's also where
-  they go with the *Shell only* role.
+  they go with the *Terminal only* role.
 - **Whole folders** can be dropped too. They arrive under their name, with
   everything in them, once all of it is there. One that stays in the drop folder
   isn't listed in the tab, and can't be downloaded.
@@ -305,13 +305,12 @@ File transfer is off unless the machine's
 
 ## Terminal
 
-What follows is about Windows PCs. On Linux, shells are always those of the
-user the agent runs as; see [Linux computers](/docs/machine#linux-computers).
-
 A shell on the machine, running as the signed-in user, with no video at
 all: it works over a slow connection. **New shell** opens one; each is a
-tab. The arrow beside it chooses which shell, in 64 or 32 bits, and this
-browser remembers it for each machine.
+tab. The arrow beside it chooses which shell (on Windows, in 64 or 32 bits), and
+this browser remembers it for each machine. While nobody is signed in there are
+none, unless a Linux machine [names a user](/docs/machine#whose-shells-they-are)
+for then.
 
 Shells keep running when you leave or the connection drops, 8 hours unless
 the machine's config says otherwise, so a long job or a program like Claude
@@ -463,7 +462,7 @@ it already printed.
 ### Turning scripts off
 
 Machines need a version that runs scripts, and shells turned on.
-[`[[jobs]]`](/docs/machine-config#scripts) in the config file keeps scripts off
+[`[[scripts]]`](/docs/machine-config#scripts) in the config file keeps scripts off
 while leaving shells on. Schedules don't run meanwhile either.
 
 ## Config

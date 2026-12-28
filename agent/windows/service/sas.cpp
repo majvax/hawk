@@ -12,7 +12,7 @@ namespace {
 // "Disable or enable software Secure Attention Sequence": SendSAS from a
 // service does nothing unless this is 1 (services) or 3 (services and ease
 // of access apps). hawk-setup turns services on when it installs the
-// machine (allow_software_sas in installer/src/machine.rs).
+// machine (allow_software_sas in setup/src/machine.rs).
 constexpr const wchar_t* kPolicyKey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System";
 constexpr const wchar_t* kPolicyValue = L"SoftwareSASGeneration";
 constexpr DWORD          kServices = 1;
@@ -59,7 +59,7 @@ std::expected<void, std::string> send_sas() {
     if (!policy.has_value() || (*policy != kServices && *policy != kServicesAndEaseOfAccess)) {
         return std::unexpected(std::format(
             "Windows on this machine doesn't let services press Ctrl+Alt+Del (SoftwareSASGeneration is {}). "
-            "Run hawk-setup install machine on it again, or set the policy \"Disable or enable software Secure "
+            "Run hawk-setup install agent on it again, or set the policy \"Disable or enable software Secure "
             "Attention Sequence\" to Services.",
             policy.has_value() ? std::to_string(*policy) : policy.error()));
     }

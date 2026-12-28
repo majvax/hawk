@@ -11,7 +11,7 @@
 #include <string>
 #include <string_view>
 
-// Reading what accounts sign (client-core/src/statement.rs): a context line,
+// Reading what accounts sign (client/src/statement.rs): a context line,
 // then key=value lines.
 namespace hawk::service {
 

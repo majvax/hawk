@@ -58,7 +58,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   owner: "Owner",
   control: "Can control",
   view: "View only",
-  dev: "Shell only",
+  dev: "Terminal only",
 };
 
 

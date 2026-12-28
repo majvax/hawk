@@ -67,7 +67,7 @@ pub async fn device_socket(
 const PROOF_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How often a connected machine is pinged, and how long one may then stay
-/// silent. A PC that goes to sleep or loses its network says nothing, and a
+/// silent. A machine that goes to sleep or loses its network says nothing, and a
 /// connection nobody writes to never fails, so it would show as online for
 /// good.
 const MACHINE_PING_EVERY: Duration = Duration::from_secs(20);
@@ -959,7 +959,7 @@ fn close(code: u16, reason: &'static str) -> Message {
 mod tests {
     use super::*;
 
-    /// A PC that went to sleep is given up on; one that keeps answering, or
+    /// A machine that went to sleep is given up on; one that keeps answering, or
     /// that never answered a ping at all, isn't.
     #[tokio::test(start_paused = true)]
     async fn a_silent_machine_is_given_up_on() {
