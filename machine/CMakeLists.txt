@@ -71,6 +71,7 @@ add_executable(hawk-service
     service/files.cpp
     service/folder.cpp
     service/inventory.cpp
+    service/scripts.cpp
     service/shell.cpp
     service/updater.cpp
     service/machine_identity.cpp
@@ -149,6 +150,16 @@ target_compile_definitions(hawk-inventory-test PRIVATE UNICODE _UNICODE NOMINMAX
 target_link_libraries(hawk-inventory-test PRIVATE glaze::glaze wtsapi32)
 target_set_warning(hawk-inventory-test OFF)
 
+# Scripts sent to the computer, run on this one: `hawk-scripts-test`, by CI.
+add_executable(hawk-scripts-test EXCLUDE_FROM_ALL
+    tests/scripts.cpp
+    service/scripts.cpp
+)
+target_include_directories(hawk-scripts-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(hawk-scripts-test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(hawk-scripts-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 wtsapi32 userenv shell32 ole32)
+target_set_warning(hawk-scripts-test OFF)
+
 # Standalone per-session helper: captures the desktop via DXGI Desktop
 # Duplication and replays the viewer's input with SendInput. Must run as an
 # ordinary process in the interactive user's own session — a Session 0
@@ -211,4 +222,5 @@ if(MINGW)
     target_link_options(hawk-folder-test PRIVATE -static)
     target_link_options(hawk-alerts-test PRIVATE -static)
     target_link_options(hawk-inventory-test PRIVATE -static)
+    target_link_options(hawk-scripts-test PRIVATE -static)
 endif()
