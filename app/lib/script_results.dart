@@ -11,6 +11,12 @@ enum Phase {
 
   /// It never will run it.
   refused,
+
+  /// It's off or not ready, and the script waits for it on the relay.
+  left,
+
+  /// It has had it from there, and hasn't said more.
+  taken,
   waiting,
   running,
 
@@ -37,7 +43,7 @@ enum Phase {
     _ => null,
   };
 
-  bool get isGoing => this == sending || this == waiting || this == running;
+  bool get isGoing => this == sending || this == taken || this == waiting || this == running;
 }
 
 /// How one machine did.
@@ -52,6 +58,9 @@ class ScriptResult {
   int? code;
   String? message;
   DateTime? started, ended;
+
+  /// How long it waits on the relay.
+  DateTime? until;
   String output = '';
 
   /// The start of its output is gone.
@@ -61,7 +70,8 @@ class ScriptResult {
   bool loaded = true;
 
   Bucket get bucket => switch (phase) {
-    Phase.sending || Phase.waiting || Phase.running => Bucket.running,
+    Phase.sending || Phase.taken || Phase.waiting || Phase.running => Bucket.running,
+    Phase.left => Bucket.waiting,
     Phase.done when code == 0 => Bucket.done,
     _ => Bucket.failed,
   };
@@ -69,6 +79,8 @@ class ScriptResult {
   /// How it's going, in a few words.
   String get outcome => switch (phase) {
     Phase.sending => away ? 'Out of reach, sent once it\'s back' : 'Sending',
+    Phase.left => 'Not picked up yet, waits until ${until?.toLocal().toString().substring(0, 16)}',
+    Phase.taken => 'The machine has it',
     Phase.waiting => 'Waiting for another script',
     Phase.running => away ? 'Running, out of reach' : 'Running',
     Phase.done => code == 0 ? 'Done' : 'Exit code ${code ?? 'unknown'}',
@@ -101,6 +113,7 @@ class SentScript {
     required this.mine,
     this.script,
     this.schedule,
+    this.wait,
     this.rest = const [],
   });
 
@@ -118,13 +131,16 @@ class SentScript {
   /// Whose turn it was, if nobody sent it just then.
   final String? schedule;
 
+  /// How long it waits for a machine that's off; null for not at all.
+  final Duration? wait;
+
   /// The ids of machines it was meant for too, once it's been seen on the
   /// first.
   List<String> rest;
   final results = <ScriptResult>[];
 }
 
-enum Bucket { failed, running, done }
+enum Bucket { failed, running, waiting, done }
 
 // Colours and cursor moves, which only mean something to a terminal.
 final _escapes = RegExp('\x1b(?:\\[[0-?]*[ -/]*[@-~]|\\][^\x07\x1b]*(?:\x07|\x1b\\\\)|[@-_])');
@@ -161,7 +177,9 @@ List<ResultGroup> grouped(Iterable<ScriptResult> results) {
   for (final result in results) {
     final (bucket, title) = (result.bucket, result.outcome);
     // One that's still going says something else every moment.
-    final said = bucket == Bucket.running ? '' : '${result.message ?? ''}\n${result.loaded ? gist(result) : '?'}';
+    final said = bucket == Bucket.running || bucket == Bucket.waiting
+        ? ''
+        : '${result.message ?? ''}\n${result.loaded ? gist(result) : '?'}';
     final entry = groups.putIfAbsent(
       '${bucket.name}\n$title\n$said',
       () => (bucket: bucket, title: title, results: []),

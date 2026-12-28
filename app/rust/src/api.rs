@@ -18,6 +18,8 @@ use hawk_client::saved;
 use hawk_client::session::Request;
 use hawk_client::statement;
 use hawk_client::tls::Pin;
+use hawk_client::trust;
+use hawk_client::waiting::{self, Header, Mailbox};
 use serde_json::json;
 
 use crate::files::{self, Files};
@@ -366,6 +368,38 @@ pub struct ResultCopy {
     pub about: String,
 }
 
+/// What to leave for a machine that's off, but for its id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeftScript {
+    pub name: String,
+    pub language: String,
+    pub minutes: u32,
+    pub system: bool,
+    pub script: String,
+}
+
+/// One of this account's that a machine hasn't taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingScript {
+    pub machine: String,
+    pub run: String,
+    /// JSON, as a machine tells of a run; none if it doesn't open.
+    pub about: Option<String>,
+    /// Unix seconds: its last.
+    pub until: i64,
+    /// Why it came to nothing, if it did.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingScripts {
+    pub scripts: Vec<WaitingScript>,
+    /// The kinds of script each machine can be left while it's off.
+    pub takes: HashMap<String, Vec<String>>,
+    /// As [`AppEvent::OwnerSeen`]: keys by email.
+    pub owners_seen: HashMap<String, String>,
+}
+
 /// A statement and its signature, for the relay to pass on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signed {
@@ -400,6 +434,10 @@ pub struct Client {
     connection: Arc<Mutex<Option<Connection>>>,
     /// Another, for scripts: a machine keeps one view for each.
     scripts: Mutex<Option<Connection>>,
+    /// As the relay last told of them.
+    machines: Mutex<Vec<protocol::Machine>>,
+    /// Where to leave scripts, by machine: signed by it, and its key trusted.
+    mailboxes: Mutex<HashMap<String, Mailbox>>,
     screen: Mutex<Screen>,
 }
 
@@ -442,6 +480,8 @@ impl Client {
             identity: Mutex::new(identity),
             connection: Arc::default(),
             scripts: Mutex::default(),
+            machines: Mutex::default(),
+            mailboxes: Mutex::default(),
             screen: Mutex::new(Screen::default()),
         })
     }
@@ -530,7 +570,7 @@ impl Client {
         };
         let (connection, news) = Connection::start(self.api.clone(), identity, settings(owners));
         *lock(&self.connection) = Some(connection);
-        view::run(news, &self.connection, &self.screen, |event| events.add(event).is_ok()).await;
+        view::run(news, &self.connection, &self.screen, &self.machines, |event| events.add(event).is_ok()).await;
         *lock(&self.connection) = None;
     }
 
@@ -667,6 +707,82 @@ impl Client {
             opener.open(&run, Part::Output, &from_base64(&sealed.output)?)
         };
         open().map_err(|_| RelayError { message: "it isn't what the machine sealed".into(), step_up: false })
+    }
+
+    /// What waits for machines that are off, and which can be left any. None
+    /// from a relay that's too old to hold any. `owners` as for
+    /// [`Client::run`], which has to have told of the machines.
+    pub async fn waiting_scripts(&self, owners: HashMap<String, String>) -> Result<Option<WaitingScripts>, RelayError> {
+        #[derive(serde::Deserialize)]
+        struct Address {
+            machine: String,
+            statement: String,
+            signature: String,
+        }
+        #[derive(serde::Deserialize)]
+        struct Row {
+            machine: String,
+            run: String,
+            key: String,
+            about: String,
+            until: i64,
+            problem: Option<String>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Listed {
+            mailboxes: Vec<Address>,
+            scripts: Vec<Row>,
+        }
+        let listed: Listed = match self.api.get("/api/account/waiting").await {
+            Err(ApiError::Refused { status: 404, .. }) => return Ok(None),
+            listed => listed?,
+        };
+        let identity = self.identity()?;
+        let owners = settings(owners).owners;
+        let (mut mailboxes, mut owners_seen) = (HashMap::new(), HashMap::new());
+        let machines = lock(&self.machines).clone();
+        for Address { machine, statement, signature } in listed.mailboxes {
+            let Some(known) = machines.iter().find(|known| known.id == machine) else { continue };
+            let pinned = owners.get(&known.owner_email).map(Vec::as_slice);
+            let Ok(trusted) = trust::check(&identity, known, pinned) else { continue };
+            if let Some(key) = &trusted.first_seen_owner {
+                owners_seen.insert(known.owner_email.clone(), to_base64(key));
+            }
+            let signed = statement::Signed { statement, signature };
+            if let Some(mailbox) = Mailbox::read(&machine, trusted.key(), &signed) {
+                mailboxes.insert(machine, mailbox);
+            }
+        }
+        let open = |Row { machine, run, key, about, until, problem }| {
+            let about = waiting::about(&identity, &machine, &run, &key, &about).ok().map(|about| about.to_string());
+            WaitingScript { machine, run, about, until, problem }
+        };
+        let scripts = listed.scripts.into_iter().map(open).collect();
+        let takes = mailboxes.iter().map(|(machine, mailbox)| (machine.clone(), mailbox.scripts.clone())).collect();
+        *lock(&self.mailboxes) = mailboxes;
+        Ok(Some(WaitingScripts { scripts, takes, owners_seen }))
+    }
+
+    /// Leaves one on the relay for a machine that's off, until then (unix
+    /// seconds): one of those [`Client::waiting_scripts`] said takes some.
+    pub async fn leave_script(
+        &self,
+        machine: String,
+        run: String,
+        script: LeftScript,
+        until: i64,
+    ) -> Result<(), RelayError> {
+        let wrong = |message: &str| RelayError { message: message.to_owned(), step_up: false };
+        let mailbox = lock(&self.mailboxes).get(&machine).cloned();
+        let mailbox = mailbox.ok_or_else(|| wrong("It's off, and hasn't said where to leave scripts for it."))?;
+        let LeftScript { name, language, minutes, system, script } = script;
+        let header = Header { name, language, minutes, account: system.then(|| "system".to_owned()), copy: None };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+        let now = i64::try_from(now).unwrap_or_default();
+        let left = waiting::leave(&self.identity()?, &mailbox, &run, &header, script.as_bytes(), now, until)
+            .map_err(|_| wrong("It couldn't be sealed for that machine."))?;
+        self.api.text(Method::PUT, &format!("/api/machines/{machine}/waiting/{run}"), Some(&left)).await?;
+        Ok(())
     }
 
     /// Signs out every other session. The account's key stays the same.

@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `chord`, `files`, `identity`, `input`, `issued_after`, `lock`, `metrics_header`, `settings`, `sign`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -99,6 +99,15 @@ abstract class Client implements RustOpaqueInterface {
 
   /// False for http://, which the app should warn about.
   bool isEncrypted();
+
+  /// Leaves one on the relay for a machine that's off, until then (unix
+  /// seconds): one of those [`Client::waiting_scripts`] said takes some.
+  Future<void> leaveScript({
+    required String machine,
+    required String run,
+    required LeftScript script,
+    required PlatformInt64 until,
+  });
 
   /// The machine's drop folder, again. Answered, as all about files, with
   /// [`AppEvent::Files`].
@@ -288,6 +297,11 @@ abstract class Client implements RustOpaqueInterface {
   /// Transfers last until the view is left.
   /// Gives back the transfer's id.
   Future<String> upload({required String name, required LocalFile from});
+
+  /// What waits for machines that are off, and which can be left any. None
+  /// from a relay that's too old to hold any. `owners` as for
+  /// [`Client::run`], which has to have told of the machines.
+  Future<WaitingScripts?> waitingScripts({required Map<String, String> owners});
 
   /// Without `screen`, only for the shells: its pictures aren't decoded.
   void watch({required String machine, required bool screen});
@@ -545,6 +559,42 @@ class HandedKey {
           runtimeType == other.runtimeType &&
           key == other.key &&
           sealed == other.sealed;
+}
+
+/// What to leave for a machine that's off, but for its id.
+class LeftScript {
+  final String name;
+  final String language;
+  final int minutes;
+  final bool system;
+  final String script;
+
+  const LeftScript({
+    required this.name,
+    required this.language,
+    required this.minutes,
+    required this.system,
+    required this.script,
+  });
+
+  @override
+  int get hashCode =>
+      name.hashCode ^
+      language.hashCode ^
+      minutes.hashCode ^
+      system.hashCode ^
+      script.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LeftScript &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          language == other.language &&
+          minutes == other.minutes &&
+          system == other.system &&
+          script == other.script;
 }
 
 @freezed
@@ -1177,4 +1227,74 @@ enum TransferState {
   done,
   failed,
   cancelled,
+}
+
+/// One of this account's that a machine hasn't taken.
+class WaitingScript {
+  final String machine;
+  final String run;
+
+  /// JSON, as a machine tells of a run; none if it doesn't open.
+  final String? about;
+
+  /// Unix seconds: its last.
+  final PlatformInt64 until;
+
+  /// Why it came to nothing, if it did.
+  final String? problem;
+
+  const WaitingScript({
+    required this.machine,
+    required this.run,
+    this.about,
+    required this.until,
+    this.problem,
+  });
+
+  @override
+  int get hashCode =>
+      machine.hashCode ^
+      run.hashCode ^
+      about.hashCode ^
+      until.hashCode ^
+      problem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WaitingScript &&
+          runtimeType == other.runtimeType &&
+          machine == other.machine &&
+          run == other.run &&
+          about == other.about &&
+          until == other.until &&
+          problem == other.problem;
+}
+
+class WaitingScripts {
+  final List<WaitingScript> scripts;
+
+  /// The kinds of script each machine can be left while it's off.
+  final Map<String, List<String>> takes;
+
+  /// As [`AppEvent::OwnerSeen`]: keys by email.
+  final Map<String, String> ownersSeen;
+
+  const WaitingScripts({
+    required this.scripts,
+    required this.takes,
+    required this.ownersSeen,
+  });
+
+  @override
+  int get hashCode => scripts.hashCode ^ takes.hashCode ^ ownersSeen.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WaitingScripts &&
+          runtimeType == other.runtimeType &&
+          scripts == other.scripts &&
+          takes == other.takes &&
+          ownersSeen == other.ownersSeen;
 }

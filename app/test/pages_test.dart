@@ -2996,6 +2996,49 @@ void main() {
     expect(client.shell, isEmpty);
   }, variant: both);
 
+  testWidgets('a script waits for a machine that\'s off', (tester) async {
+    final size = debugDefaultTargetPlatformOverride == TargetPlatform.android ? phone : desktop;
+    Machine linux(String name, {bool online = true}) =>
+        machine(name, hasScreen: false, online: online, scripts: online ? const ['shell'] : const []);
+    final machines = [linux('db-1'), linux('db-2', online: false), linux('web-1'), machine('Studio', online: false)];
+    final client = await open(tester, size, machines);
+    client
+      ..waiting = {}
+      ..takes = const {
+        'db-2': ['shell'],
+      };
+    await press(tester, 'SCRIPTS');
+    expect(find.text('off, can wait'), findsOneWidget);
+    expect(find.text('offline'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'apt-get upgrade -y\n');
+    await press(tester, 'ALL 3 OF THESE');
+    expect(find.textContaining('which can\'t read it'), findsOneWidget);
+    await press(tester, 'RUN ON 3 MACHINES…');
+    expect(find.textContaining('1 of them is off: it waits up to a day'), findsOneWidget);
+    await picture(tester, 'scripts-waiting-review-${size.width.round()}');
+    await press(tester, 'RUN ON ALL 3 NOW');
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    expect(client.waiting!.keys.single.$1, 'db-2');
+    expect(find.text('1 waiting'), findsOneWidget);
+    await picture(tester, 'scripts-waiting-${size.width.round()}');
+    await press(tester, 'STOP');
+    await press(tester, 'STOP ON 3 MACHINES?');
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    expect(client.sent.last.$1, startsWith('DELETE /api/machines/db-2/waiting/'));
+
+    // It's all there is to do for those that are off.
+    await press(tester, 'NONE OF THESE');
+    await press(tester, 'db-2');
+    await press(tester, 'LEAVE IT FOR DB-2');
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    expect(client.waiting, hasLength(2));
+    expect(find.text('TAKE IT BACK'), findsOneWidget);
+    expect(find.text('It printed nothing.'), findsNothing);
+    client.scripts!.add(const ScriptEvent.refused(machine: 'db-1', reason: 'gone'));
+    client.scripts!.add(const ScriptEvent.refused(machine: 'web-1', reason: 'gone'));
+    await tester.pump(const Duration(seconds: 6));
+  }, variant: both);
+
   testWidgets('a script goes to machines by name, and says how it went on each', (tester) async {
     final size = debugDefaultTargetPlatformOverride == TargetPlatform.android ? phone : desktop;
     Machine linux(String name) => machine(name, hasScreen: false, scripts: const ['shell']);

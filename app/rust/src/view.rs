@@ -145,6 +145,7 @@ pub async fn run(
     mut news: Receiver<News>,
     connection: &Arc<Mutex<Option<Connection>>>,
     screen: &Mutex<Screen>,
+    machines: &Mutex<Vec<protocol::Machine>>,
     report: impl Fn(AppEvent) -> bool,
 ) {
     let mut second = tokio::time::interval(Duration::from_secs(1));
@@ -177,7 +178,12 @@ pub async fn run(
                     round_trip = pinged.take().map(|sent| sent.elapsed());
                     Vec::new()
                 }
-                Some(news) => on_news(news, screen, start_files, start_pictures).into_iter().collect(),
+                Some(news) => {
+                    if let News::Machines(all) = &news {
+                        lock(machines).clone_from(all);
+                    }
+                    on_news(news, screen, start_files, start_pictures).into_iter().collect()
+                }
             },
             Some(files) = from_files.recv() => vec![files],
             _ = second.tick() => {

@@ -70,7 +70,7 @@ class Setting {
     return heard;
   }
 
-  SentScript run({String script = 'echo hi', Machine? first, bool system = false}) {
+  SentScript run({String script = 'echo hi', Machine? first, bool system = false, Duration? wait}) {
     final order = ScriptOrder(
       name: 'Try',
       language: 'shell',
@@ -78,6 +78,7 @@ class Setting {
       system: system,
       script: script,
       machines: machines,
+      wait: wait,
     );
     final id = runner.run(order, first: first);
     return runner.sent.firstWhere((sent) => sent.id == id);
@@ -374,6 +375,159 @@ void main() {
       setting.tell(ScriptEvent.machines(machines: setting.machines));
       setting.letIn('a');
       expect(setting.heard().single.$3, {'id': 'x', 'offset': 0});
+      setting.runner.dispose();
+    });
+  });
+
+  WaitingScript waits(String machine, String run, {String? problem}) => WaitingScript(
+    machine: machine,
+    run: run,
+    about: jsonEncode({'id': run, 'name': 'Tidy up', 'language': 'shell', 'state': 'waiting', 'sent': 5}),
+    until: 2000000000,
+    problem: problem,
+  );
+
+  test('one for a machine that\'s off waits on the relay, until it has it', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a', 'b']);
+      setting.client.waiting = {};
+      setting.machines[1] = Setting.linux('b', online: false);
+      final sent = setting.run(wait: const Duration(hours: 1));
+      setting.pass();
+      expect(setting.client.waiting!.keys, [('b', sent.id)]);
+      expect([for (final result in sent.results) result.bucket], [Bucket.running, Bucket.waiting]);
+      expect(summary(sent.results), '1 running, 1 waiting');
+      expect(setting.runner.isExpecting(setting.machines), isFalse);
+
+      // It's back, and the relay doesn't have it any more.
+      setting.machines[1] = Setting.linux('b');
+      expect(setting.runner.isExpecting(setting.machines), isTrue);
+      setting.client.waiting!.clear();
+      setting.tell(ScriptEvent.machines(machines: setting.machines));
+      unawaited(setting.runner.loadWaiting(setting.machines));
+      setting.pass();
+      expect(sent.results.last.phase, Phase.taken);
+      expect(setting.client.reached, ['a', 'b']);
+      setting.letIn('b');
+      final (_, op, header, _) = setting.heard().single;
+      expect(op, ScriptOp.watch);
+      expect(header, {'id': sent.id, 'offset': 0});
+      setting
+        ..say('b', ScriptOp.state, {'id': sent.id, 'state': 'done', 'code': 0, 'length': 3, 'from': 0})
+        ..say('b', ScriptOp.output, {'id': sent.id, 'offset': 0}, 'hi\n');
+      expect((sent.results.last.phase, sent.results.last.output, sent.results.last.loaded), (Phase.done, 'hi\n', true));
+      setting.runner.dispose();
+    });
+  });
+
+  test('leaving one asks for a code when the relay wants one, and says why it can\'t be', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a', 'b']);
+      setting.client
+        ..waiting = {}
+        ..leaveError = const RelayError(message: 'a code first', stepUp: true);
+      setting.machines
+        ..[0] = Setting.linux('a', online: false)
+        ..[1] = Setting.linux('b', online: false);
+      setting.run(wait: const Duration(days: 1));
+      setting.pass();
+      expect((setting.asked, setting.client.waiting!.length), (1, 2));
+
+      setting.client.leaveError = const RelayError(message: 'it takes no more', stepUp: false);
+      final sent = setting.run(wait: const Duration(days: 1));
+      setting.pass();
+      expect((sent.results.first.phase, sent.results.first.message), (Phase.refused, 'it takes no more'));
+      expect(sent.results.last.phase, Phase.left);
+      setting.runner.dispose();
+    });
+  });
+
+  test('nobody is asked for a code for one they left earlier, until they want it read', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a']);
+      setting.client.waiting = {('a', 'x'): waits('a', 'x')};
+      unawaited(setting.runner.loadWaiting([Setting.linux('a', online: false)]));
+      setting.pass();
+      final sent = setting.runner.sent.single;
+      expect((sent.name, sent.results.single.phase, setting.client.scripts), ('Tidy up', Phase.left, null));
+
+      setting.client.waiting!.clear();
+      unawaited(setting.runner.loadWaiting(setting.machines));
+      setting
+        ..pass()
+        ..tell(ScriptEvent.machines(machines: setting.machines))
+        ..tell(const ScriptEvent.elevated(machine: 'a', elevated: false));
+      expect(setting.asked, 0);
+      expect(setting.client.reached, isEmpty);
+      expect(sent.results.single.phase, Phase.taken);
+
+      setting.runner.read(sent);
+      setting.pass();
+      expect(setting.client.reached, ['a']);
+      setting.tell(const ScriptEvent.elevated(machine: 'a', elevated: false));
+      expect(setting.asked, 1);
+      setting.runner.dispose();
+    });
+  });
+
+  test('how it went comes from the relay\'s copy, without a code', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a']);
+      setting.client
+        ..waiting = {('a', 'x'): waits('a', 'x')}
+        ..copies = [];
+      unawaited(setting.runner.loadWaiting([Setting.linux('a', online: false)]));
+      setting.pass();
+      setting.client
+        ..waiting!.clear()
+        ..copies = [copy('a', 'x')]
+        ..copiedOutput['x'] = 'it failed';
+      unawaited(setting.runner.loadWaiting(setting.machines));
+      setting.pass();
+      unawaited(setting.runner.loadCopies(setting.machines));
+      setting.pass();
+      final result = setting.runner.sent.single.results.single;
+      expect((result.phase, result.code, result.output, setting.asked), (Phase.done, 3, 'it failed', 0));
+      setting.runner.dispose();
+    });
+  });
+
+  test('one that waits is taken back, and one that came to nothing says why', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a', 'b']);
+      final off = [Setting.linux('a', online: false), Setting.linux('b', online: false)];
+      setting.client.waiting = {('a', 'x'): waits('a', 'x', problem: 'expired'), ('b', 'x'): waits('b', 'x')};
+      unawaited(setting.runner.loadWaiting(off));
+      setting.pass();
+      final sent = setting.runner.sent.single;
+      expect((sent.results.first.outcome, sent.results.first.message), ('Not sent', 'It wasn\'t back in time.'));
+      setting.runner.stop(sent);
+      setting.pass();
+      expect(sent.results.last.phase, Phase.stopped);
+      expect(setting.client.sent.last.$1, 'DELETE /api/machines/b/waiting/x');
+
+      expect(setting.runner.isCopied(sent), isTrue);
+      unawaited(setting.runner.removeCopies(sent));
+      setting.pass();
+      expect([for (final result in sent.results) result.machineId], ['b']);
+      expect(setting.client.sent.last.$1, 'DELETE /api/machines/a/waiting/x');
+      setting.runner.dispose();
+    });
+  });
+
+  test('one that\'s left while the relay is asked isn\'t gone from it', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a']);
+      setting.machines[0] = Setting.linux('a', online: false);
+      setting.client.waiting = {};
+      final answer = Completer<WaitingScripts?>();
+      setting.client.waitingAnswer = answer;
+      unawaited(setting.runner.loadWaiting(setting.machines));
+      final sent = setting.run(wait: const Duration(days: 1));
+      setting.pass();
+      answer.complete(const WaitingScripts(scripts: [], takes: {}, ownersSeen: {}));
+      setting.pass();
+      expect(sent.results.single.phase, Phase.left);
       setting.runner.dispose();
     });
   });
