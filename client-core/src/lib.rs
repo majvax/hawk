@@ -23,6 +23,7 @@ pub mod client;
 pub mod crypto;
 pub mod enrollment;
 pub mod protocol;
+pub mod results;
 pub mod saved;
 pub mod session;
 pub mod socket;

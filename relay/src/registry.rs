@@ -1021,6 +1021,14 @@ impl Registry {
         }
     }
 
+    /// Only to the connection that sent it.
+    pub fn script_result_kept(&self, machine_id: &str, connection: u64, run: String) {
+        let inner = self.lock();
+        if let Some(device) = inner.devices.get(machine_id).filter(|device| device.connection == connection) {
+            device.send(DeviceCommand::ScriptResultKept { run });
+        }
+    }
+
     /// The machine's updater found a release it's holding for the owner, or
     /// no longer has one.
     pub fn set_update_available(&self, machine_id: &str, connection: u64, available: Option<String>) {

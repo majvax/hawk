@@ -1,6 +1,7 @@
 //! SQLite persistence: accounts, sessions and invites. Live connection state
 //! stays in the registry; only what must survive a restart lives here.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -9,6 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::account_networks::AccountNetworks;
 use crate::client_ip::Network;
 use crate::saved_scripts::{self, Saved};
+use crate::script_results;
 use crate::sign_in_alerts::{self, AlertView, News, Place};
 use crate::trusted_devices::{self, DeviceView};
 
@@ -344,6 +346,20 @@ const MIGRATIONS: &[&str] = &["
         at      INTEGER NOT NULL,
         PRIMARY KEY (user_id, id)
     );
+", "
+    -- Copies of how scripts went, sealed by the machine for the account that
+    -- sent them (script_results.rs).
+    CREATE TABLE script_results (
+        seq        INTEGER PRIMARY KEY,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        machine_id INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+        run        TEXT    NOT NULL,
+        key        BLOB    NOT NULL,
+        about      BLOB    NOT NULL,
+        output     BLOB    NOT NULL,
+        UNIQUE (user_id, machine_id, run)
+    );
+    CREATE INDEX script_results_machine_id ON script_results (machine_id);
 "];
 
 #[derive(Clone)]
@@ -2030,6 +2046,105 @@ pub fn remove_saved_script(conn: &Connection, user_id: i64, id: &str) -> rusqlit
     Ok(())
 }
 
+/// Keeps a copy of how a script went for the account with this identity key,
+/// and lets go of the oldest it has no more room for, though never of the
+/// last. False if that account
+/// has no access to the machine (any more).
+pub fn keep_script_result(
+    conn: &Connection,
+    machine: &str,
+    public_key: &[u8],
+    copy: &script_results::Copy,
+    most_bytes: i64,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let tx = conn.unchecked_transaction()?;
+    let users: Vec<i64> = tx
+        .prepare("SELECT id FROM users WHERE public_key = ?1 AND disabled = 0")?
+        .query_map([public_key], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    let mut allowed = None;
+    for user in users {
+        if machine_for_user(&tx, machine, user, now)?.is_some() {
+            allowed = Some(user);
+        }
+    }
+    let Some(user_id) = allowed else { return Ok(false) };
+    let machine_id: i64 = tx.query_row("SELECT id FROM machines WHERE public_id = ?1", [machine], |row| row.get(0))?;
+    tx.execute(
+        "INSERT INTO script_results (user_id, machine_id, run, key, about, output) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (user_id, machine_id, run)
+         DO UPDATE SET key = excluded.key, about = excluded.about, output = excluded.output",
+        params![user_id, machine_id, copy.run, copy.key, copy.about, copy.output],
+    )?;
+    let trim = |machine: Option<i64>, count: i64, bytes: i64| {
+        tx.execute(
+            "DELETE FROM script_results WHERE seq IN (
+                 SELECT seq FROM (
+                     SELECT seq, ROW_NUMBER() OVER newest AS count,
+                            SUM(LENGTH(key) + LENGTH(about) + LENGTH(output)) OVER newest AS bytes
+                       FROM script_results
+                      WHERE user_id = ?1 AND (?2 IS NULL OR machine_id = ?2)
+                     WINDOW newest AS (ORDER BY seq DESC))
+                  WHERE count > ?3 OR (bytes > ?4 AND count > 1))",
+            params![user_id, machine, count, bytes],
+        )
+    };
+    trim(Some(machine_id), script_results::MOST_OF_A_MACHINE, most_bytes / script_results::SHARE_OF_A_MACHINE)?;
+    trim(None, script_results::MOST, most_bytes)?;
+    tx.commit()?;
+    Ok(true)
+}
+
+/// Those from machines the account still has access to, the newest first.
+pub fn script_results(conn: &Connection, user_id: i64, now: i64) -> rusqlite::Result<Vec<script_results::Row>> {
+    let mine: HashSet<String> =
+        accessible_machines(conn, user_id, now)?.into_iter().map(|machine| machine.public_id).collect();
+    let mut rows: Vec<script_results::Row> = conn
+        .prepare(
+            "SELECT m.public_id, r.run, r.key, r.about, LENGTH(r.output)
+               FROM script_results r JOIN machines m ON m.id = r.machine_id
+              WHERE r.user_id = ?1 ORDER BY r.seq DESC",
+        )?
+        .query_map([user_id], |row| {
+            Ok(script_results::Row {
+                machine: row.get(0)?,
+                run: row.get(1)?,
+                key: row.get(2)?,
+                about: row.get(3)?,
+                size: row.get(4)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    rows.retain(|row| mine.contains(&row.machine));
+    Ok(rows)
+}
+
+pub fn script_result_output(
+    conn: &Connection,
+    user_id: i64,
+    machine: &str,
+    run: &str,
+    now: i64,
+) -> rusqlite::Result<Option<Vec<u8>>> {
+    if machine_for_user(conn, machine, user_id, now)?.is_none() {
+        return Ok(None);
+    }
+    conn.query_row(
+        "SELECT r.output FROM script_results r JOIN machines m ON m.id = r.machine_id
+          WHERE r.user_id = ?1 AND m.public_id = ?2 AND r.run = ?3",
+        params![user_id, machine, run],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+/// From every machine it ran on.
+pub fn remove_script_results(conn: &Connection, user_id: i64, run: &str) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM script_results WHERE user_id = ?1 AND run = ?2", params![user_id, run])?;
+    Ok(())
+}
+
 /// Deletes an owned machine (its shares go by cascade) and returns its
 /// name. None if `owner_id` doesn't own it.
 pub fn delete_machine(conn: &Connection, public_id: &str, owner_id: i64) -> rusqlite::Result<Option<String>> {
@@ -2415,6 +2530,80 @@ mod tests {
         conn.execute("PRAGMA foreign_keys = ON", []).unwrap();
         conn.execute("DELETE FROM users WHERE id = 1", []).unwrap();
         assert!(kept(1).is_empty());
+    }
+
+    #[test]
+    fn script_results_are_kept_for_who_sent_them_and_make_room() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute("PRAGMA foreign_keys = ON", []).unwrap();
+        for id in [1_u8, 2, 3] {
+            conn.execute(
+                "INSERT INTO users (id, email, password_hash, created_at, public_key) VALUES (?1, ?2, '', 0, ?3)",
+                params![id, format!("{id}@example.com"), [id]],
+            )
+            .unwrap();
+        }
+        for id in [1_u8, 2] {
+            conn.execute(
+                "INSERT INTO machines (id, public_id, owner_id, name, hostname, key_fingerprint, created_at)
+                 VALUES (?1, ?2, 1, 'PC', 'PC', ?3, 0)",
+                params![id, format!("m{id}"), [id]],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO machine_shares (machine_id, user_id, role, created_at, expires_at) VALUES (1, 2, 'dev', 0, 100)",
+            [],
+        )
+        .unwrap();
+        let keep = |machine: &str, by: u8, run: &str, output: &[u8], most, now| {
+            let copy = script_results::Copy {
+                run: run.into(),
+                key: vec![1],
+                about: vec![2],
+                output: output.to_vec(),
+            };
+            keep_script_result(&conn, machine, &[by], &copy, most, now).unwrap()
+        };
+        let runs = |user, now| {
+            let rows = script_results(&conn, user, now).unwrap();
+            rows.into_iter().map(|row| format!("{} {} {}", row.machine, row.run, row.size)).collect::<Vec<_>>()
+        };
+        assert!(keep("m1", 1, "a", b"mine", 8000, 5));
+        assert!(keep("m1", 2, "a", b"a friend's", 8000, 5));
+        // Sent twice, after an answer that got lost.
+        assert!(keep("m1", 1, "a", b"again", 8000, 5));
+        // Not for an account that has nothing to do with the machine, or no more.
+        assert!(!keep("m1", 3, "a", b"x", 8000, 5));
+        assert!(!keep("m1", 2, "b", b"x", 8000, 100));
+        assert!(!keep("m1", 9, "b", b"x", 8000, 5));
+        assert_eq!((runs(1, 5), runs(2, 5)), (vec!["m1 a 5".to_owned()], vec!["m1 a 10".to_owned()]));
+        assert_eq!(script_result_output(&conn, 1, "m1", "a", 5).unwrap().unwrap(), b"again");
+        assert_eq!(script_result_output(&conn, 3, "m1", "a", 5).unwrap(), None);
+        // The share is over, and so is reading what it left.
+        assert!(runs(2, 100).is_empty() && script_result_output(&conn, 2, "m1", "a", 100).unwrap().is_none());
+
+        // One machine only gets part of the room, and the account all of it.
+        let part = usize::try_from(8000 / script_results::SHARE_OF_A_MACHINE).unwrap();
+        assert!(keep("m1", 1, "large", &vec![0; part - 2], 8000, 5));
+        assert_eq!(runs(1, 5), [format!("m1 large {}", part - 2)]);
+        assert!(keep("m2", 1, "b", b"x", 8000, 5));
+        assert_eq!(runs(1, 5).len(), 2);
+        assert!(keep("m2", 1, "c", b"x", 8000, 5));
+        assert_eq!(runs(1, 5)[..2], ["m2 c 1", "m2 b 1"]);
+        for n in 0..=script_results::MOST_OF_A_MACHINE {
+            assert!(keep("m2", 1, &n.to_string(), b"x", 1_000_000, 5));
+        }
+        let kept = runs(1, 5);
+        assert_eq!(kept.len() - 1, usize::try_from(script_results::MOST_OF_A_MACHINE).unwrap());
+        assert!(!kept.contains(&"m2 0 1".to_owned()) && kept.contains(&"m2 1 1".to_owned()));
+        assert_eq!(runs(2, 5).len(), 1);
+
+        remove_script_results(&conn, 1, "large").unwrap();
+        assert!(!runs(1, 5).iter().any(|run| run.starts_with("m1")));
+        conn.execute("DELETE FROM machines WHERE id = 2", []).unwrap();
+        assert!(runs(1, 5).is_empty());
     }
 
     /// The rebuild that lets shares be dev keeps every share already there.
