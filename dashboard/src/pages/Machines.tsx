@@ -560,8 +560,8 @@ function Enrollment({ enrollment, onDone }: { enrollment: EnrollmentCode; onDone
           </span>
           <CodeBlock value={installCommand(enrollment)} />
           <span className="field-hint">
-            On Linux, in the folder with <code>hawk-agent</code>. Shells and scripts are off unless you add{" "}
-            <code>--shell on</code>:
+            On Linux, in the folder with <code>hawk-agent</code>. Shells and files are off unless you add{" "}
+            <code>--shell on</code>, <code>--files on</code>:
           </span>
           <CodeBlock value={installCommand(enrollment, "sudo ./hawk-agent install")} />
           {enrollment.relayPin !== null && (

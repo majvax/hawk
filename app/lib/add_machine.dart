@@ -104,7 +104,7 @@ class _AddMachineState extends State<AddMachine> {
               const Prose('Or from an elevated terminal, for a script or a PC without a screen:'),
               Copyable(installCommand(code, relay), name: 'command for Windows'),
               const Prose(
-                'On Linux, in the folder with hawk-agent. Shells and scripts are off unless you add --shell on:',
+                'On Linux, in the folder with hawk-agent. Shells and files are off unless you add --shell on, --files on:',
               ),
               Copyable(installCommand(code, relay, program: 'sudo ./hawk-agent install'), name: 'command for Linux'),
               if (code.pin != null)

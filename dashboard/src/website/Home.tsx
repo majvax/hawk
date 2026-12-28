@@ -222,7 +222,7 @@ function Trust(): JSX.Element {
 
 const PLATFORMS: [string, string, string][] = [
   ["Windows PC", "Control it", "Screen, sound, terminal, files, clipboard, stats and power"],
-  ["Linux PC", "Control it", "Terminal, and the screen on Hyprland, Sway and desktops like them"],
+  ["Linux PC", "Control it", "Terminal, files, and the screen on Hyprland, Sway and desktops like them"],
   ["Any browser", "Use it from", "Nothing to install, phones included"],
   ["Windows and Linux app", "Use it from", "The same dashboard in a window of its own"],
   ["Android app", "Use it from", "In the source, not released yet"],

@@ -276,11 +276,12 @@ What's allowed depends on the machine's
 **Drop files on the screen** and they go where you let go, as if you'd
 dragged them on the machine itself: onto its desktop, into an open folder, or
 to a program that takes files. The machine's pointer follows yours while you
-drag. This needs control, on a machine and dashboard new enough for it.
+drag. This needs control, on a Windows machine and a dashboard new enough for
+it. On [Linux](/docs/machine#files) they go to the drop folder.
 
-**Send files** in the *Files* tab puts them in the machine's drop folder (the
-signed-in user's `Downloads\Hawk` unless the config says otherwise). The tab
-also lists what's in that folder, to download.
+**Send files** in the *Files* tab, or dropping them on it, puts them in the
+machine's drop folder (`Hawk` in the signed-in user's downloads, unless the config
+says otherwise). The tab also lists what's in that folder, to download.
 
 ![The Files tab: two files dropped where they were let go, the same two kept in the drop folder because what was there takes no files, and the folder's files to download](images/files.png)
 

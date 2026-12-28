@@ -105,9 +105,9 @@ trust it: remove the machine and enroll it again with a new code.
 
 ## Linux machines
 
-On Linux you get a **terminal**, and on some desktops the **screen**, with
-the mouse and keyboard, and its [**analytics**](/docs/analytics). There's no
-sound, clipboard or files yet. The agent is one program,
+On Linux you get a **terminal**, **[files](#files)**, its
+[**analytics**](/docs/analytics), and on some desktops the **screen**, with the
+mouse and keyboard. There's no sound or clipboard yet. The agent is one program,
 `hawk-agent`, which runs as a service, as on Windows.
 
 ![A Linux desktop in the app, with two terminals side by side](images/linux-screen.png)
@@ -128,8 +128,9 @@ sound, clipboard or files yet. The agent is one program,
    sudo ./hawk-agent install --relay relay.example.com --pin wqsPIpg8...xW0= --code 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J
    ```
 
-   **Shells and scripts are off**, as on Windows. Add `--shell on` to have them,
-   or turn them on later in its [config file](#its-config-file).
+   **Shells, scripts and files are off**, as on Windows. Add `--shell on` or
+   `--files on` to have them, or turn them on later in its
+   [config file](#its-config-file).
 
 That's all: it runs now, and whenever the machine does. It needs systemd, which
 most distributions have. Its log is `journalctl -u hawk-agent`.
@@ -138,7 +139,7 @@ most distributions have. Its log is `journalctl -u hawk-agent`.
 
 The agent runs as root, and what it starts doesn't:
 
-- **Shells and scripts are the signed-in user's**, whoever sits at the screen, as on
+- **Shells, scripts and files are the signed-in user's**, whoever sits at the screen, as on
   Windows. That user can't read this machine's key or change its config file
   without `sudo`.
 - **While nobody is signed in**, as on a server, they're those of the user in
@@ -149,13 +150,33 @@ The agent runs as root, and what it starts doesn't:
 
 ![Choosing root for a new shell on a Linux machine, with a warning](images/linux-root-shell.png)
 
+### Files
+
+The *Files* tab sends files to the machine, and downloads those in its drop
+folder: `Hawk`, in the signed-in user's downloads. Drop files or whole folders on
+the tab, or press **Send files**. It works without a desktop too.
+
+![The Files tab of a Linux server: a file and a folder just sent, and the files to download](images/linux-files.png)
+
+They're off until you turn them on: `sudo ./hawk-agent install --files on`, or
+`enabled = true` under [`[[files]]`](/docs/machine-config#files).
+
+- **Another folder** is `drop_dir`. Only what's directly in it can be downloaded,
+  no links or folders.
+- **Everything is done as that user**, never as root: they can read and write what's
+  sent, and nothing goes where they couldn't put it themselves.
+- **Dropped on the screen**, files go to that folder as well, not to what's under
+  the pointer.
+- **They're never executable**, and never replace one that's there: the new one
+  becomes `name (1).ext`.
+
 ### The screen
 
 It needs:
 
 - **Hyprland, Sway** or another desktop with wlroots' protocols
   (`wlr-screencopy`, `virtual-pointer` and `virtual-keyboard`). GNOME and KDE
-  don't have them, and neither does X11: there you get the terminal alone.
+  don't have them, and neither does X11: there you get the rest without it.
 - **`ffmpeg`** 5.1 or later, from your distribution. It encodes with the
   graphics card if it can, otherwise with the processor.
 
