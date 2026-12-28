@@ -4,9 +4,9 @@ import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// What can be done to a PC, in the dashboard's words
+/// What can be done to a machine, in the dashboard's words
 /// (dashboard/src/pages/Machines.tsx): change them together. What closes
-/// apps, or that the PC may not come back from by itself, has a warning.
+/// apps, or that the machine may not come back from by itself, has a warning.
 enum Power {
   lock(PowerAction.lock, 'Lock', null),
   signOut(PowerAction.signOut, 'Sign out', 'Signs out whoever is using it; unsaved work is lost.'),

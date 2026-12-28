@@ -2,7 +2,7 @@
 
 Some things are decided by the machine itself, never by the relay:
 whether its clipboard can be read, whether files can be sent to it, and
-whether it gives out shells. They're set in a file on the PC:
+whether it gives out shells. They're set in a file on the machine:
 
 ```
 C:\ProgramData\HawkAgent\config.toml
@@ -28,7 +28,7 @@ feature **off**, and the log says why
 
 ## On Linux
 
-A [Linux computer](/docs/machine#linux-computers) has the same file, with the
+A [Linux machine](/docs/machine#linux-machines) has the same file, with the
 same rules, in `/etc/hawk-agent/config.toml`. `hawk-agent` reads it when it
 starts:
 
@@ -37,7 +37,7 @@ sudo systemctl restart hawk-agent
 ```
 
 It has the tables for what it can do so far: `[[stream]]`, `[[displays]]`,
-`[[shell]]`, `[[jobs]]`, `[[metrics]]`, `[[relay]]` and `[[locked]]`. What
+`[[shell]]`, `[[scripts]]`, `[[metrics]]`, `[[relay]]` and `[[locked]]`. What
 differs:
 
 - **A table or a setting it doesn't have is a mistake**, `[[clipboard]]`
@@ -83,7 +83,7 @@ command = "powershell.exe -NoLogo"   # or pwsh.exe, cmd.exe, ...
 system = false           # let the owner open shells as SYSTEM
 keep_minutes = 480       # how long a shell goes on after its viewer leaves
 
-[[jobs]]
+[[scripts]]
 enabled = true           # scripts, where shells are on
 
 [[metrics]]
@@ -91,7 +91,7 @@ enabled = true           # the Analytics, Processes and Inventory tabs
 history_days = 7         # how long the machine keeps its history, 1 to 90
 
 [[locked]]               # what the Config tab may only read; see below
-keys = ["shell.enabled", "shell.command", "shell.system", "jobs.enabled", "files.enabled",
+keys = ["shell.enabled", "shell.command", "shell.system", "scripts.enabled", "files.enabled",
         "files.drop_dir", "relay.url", "update.manifest_url", "update.public_key"]
 ```
 
@@ -119,7 +119,7 @@ it).
 
 **Locked settings** can only be changed at the machine. By default those
 are the ones that widen what the machine allows: `shell.enabled`,
-`shell.command`, `shell.system`, `jobs.enabled`, `files.enabled`, `files.drop_dir`, `relay.url`,
+`shell.command`, `shell.system`, `scripts.enabled`, `files.enabled`, `files.drop_dir`, `relay.url`,
 `update.manifest_url`, `update.public_key` and `displays.shareable`. A
 `[[locked]]` table
 replaces that list: add `clipboard.mode` to keep the clipboard as you set
@@ -127,7 +127,7 @@ it here, or leave `keys = []` to let the owner change everything from the
 dashboard. A name in it that isn't a setting locks everything, so a typo
 can't unlock anything, and a list that has `shell.enabled` or
 `shell.command` locks `shell.system` too. One that has `shell.enabled` also
-locks `jobs.enabled`.
+locks `scripts.enabled`.
 
 ## Audio
 
@@ -187,7 +187,7 @@ go, which they could also do with the mouse.
 
 ## Shell
 
-Gives a terminal on the machine to the owner and to **Shell only** shares.
+Gives a terminal on the machine to the owner and to **Terminal only** shares.
 
 - The viewer picks an installed shell: Windows PowerShell, PowerShell 7
   (from its normal installer, in Program Files) or Command Prompt, in 64 or
@@ -215,8 +215,8 @@ Gives a terminal on the machine to the owner and to **Shell only** shares.
 ## Scripts
 
 [Scripts](/docs/using#scripts) run for whoever may open a shell: the owner and
-**Shell only** shares, but not one-viewing shares. They need `shell.enabled`,
-and `enabled = false` in `[[jobs]]` turns them off while shells stay on.
+**Terminal only** shares, but not one-viewing shares. They need `shell.enabled`,
+and `enabled = false` in `[[scripts]]` turns them off while shells stay on.
 
 - They run **as the signed-in user**, and fail with nobody signed in. As SYSTEM
   only when the owner asks for it and `shell.system` is on.

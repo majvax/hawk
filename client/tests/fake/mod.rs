@@ -153,7 +153,7 @@ impl FakeMachine {
     }
 
     /// `packet` is 20 ms of Opus.
-    #[allow(dead_code)] // Only by the pretend PC.
+    #[allow(dead_code)] // Only by the pretend machine.
     pub async fn send_sound(&mut self, timestamp: i64, packet: &[u8]) {
         self.send(2, timestamp, packet).await;
     }
@@ -174,20 +174,20 @@ impl FakeMachine {
 impl Viewer {
     /// Text of the machine's clipboard, for the viewer who asked. `counter`
     /// goes up by one each time.
-    #[allow(dead_code)] // Only by the pretend PC.
+    #[allow(dead_code)] // Only by the pretend machine.
     pub fn seal_clipboard(&self, counter: u64, text: &[u8]) -> String {
         self.seal(2, counter, &[b"\x03", text].concat(), b"hawk-clipboard-v1")
     }
 
     /// A message of the file channel (agent/windows/service/files.hpp). `counter`
     /// is its own.
-    #[allow(dead_code)] // Only by the pretend PC.
+    #[allow(dead_code)] // Only by the pretend machine.
     pub fn seal_file(&self, counter: u64, op: u8, header: &Value, data: &[u8]) -> String {
         self.seal_message(3, counter, b"hawk-file-v1", op, header, data)
     }
 
     /// The same of the metrics channel (agent/windows/service/metrics.hpp).
-    #[allow(dead_code)] // Only by the pretend PC.
+    #[allow(dead_code)] // Only by the pretend machine.
     pub fn seal_metrics(&self, counter: u64, op: u8, header: &Value, data: &[u8]) -> String {
         self.seal_message(5, counter, b"hawk-metrics-v1", op, header, data)
     }
@@ -199,31 +199,31 @@ impl Viewer {
     }
 
     /// A chunk of its clipboard's picture.
-    #[allow(dead_code)] // Only by the pretend PC.
+    #[allow(dead_code)] // Only by the pretend machine.
     pub fn seal_picture(&self, counter: u64, header: &Value, data: &[u8]) -> String {
         self.seal_message(8, counter, b"hawk-clipboard-image-v1", 17, header, data)
     }
 
     /// How a paste of one is going. `counter` is the clipboard's.
-    #[allow(dead_code)] // Only by the pretend PC.
+    #[allow(dead_code)] // Only by the pretend machine.
     pub fn seal_picture_reply(&self, counter: u64, op: u8, header: &Value) -> String {
         self.seal_message(2, counter, b"hawk-clipboard-image-reply-v1", op, header, &[])
     }
 
     /// The devices it can play on, in the header.
-    #[allow(dead_code)] // Only by the pretend PC.
+    #[allow(dead_code)] // Only by the pretend machine.
     pub fn seal_outputs(&self, counter: u64, outputs: &Value) -> String {
         self.seal_message(6, counter, b"hawk-audio-v1", 0, outputs, &[])
     }
 
     /// The whole config, in the header.
-    #[allow(dead_code)] // Only by the pretend PC.
+    #[allow(dead_code)] // Only by the pretend machine.
     pub fn seal_config(&self, counter: u64, config: &Value) -> String {
         self.seal_message(7, counter, b"hawk-config-v1", 1, config, &[])
     }
 
     /// `counter` is the clipboard's.
-    #[allow(dead_code)] // Only by the pretend PC.
+    #[allow(dead_code)] // Only by the pretend machine.
     pub fn seal_process_ended(&self, counter: u64, ended: bool, about: &Value) -> String {
         let plain = [&[if ended { 1 } else { 2 }], about.to_string().as_bytes()].concat();
         self.seal(2, counter, &plain, b"hawk-end-process-v1")

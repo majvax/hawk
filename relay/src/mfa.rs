@@ -418,7 +418,7 @@ pub async fn remove_factor(
         .await?
         .ok_or(ApiError::NotFound)?;
     let (removed, remaining) = outcome.map_err(|()| {
-        ApiError::Conflict("this server requires a second factor: add another before removing this one".into())
+        ApiError::Conflict("this relay requires a second factor: add another before removing this one".into())
     })?;
 
     state.registry.close_other_sessions(user_id, keep);

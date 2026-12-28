@@ -280,7 +280,7 @@ export const forgetTrustedDevices = () => request<void>("DELETE", "/api/account/
 export function describeUserAgent(userAgent: string | null): string {
   if (userAgent === null) return "Unknown browser";
   const browsers: [RegExp, string][] = [
-    [/^Hawk\//, "Hawk app"], // client-core/src/api.rs
+    [/^Hawk\//, "Hawk app"], // client/src/api.rs
     [/Edg\//, "Edge"],
     [/OPR\/|Opera/, "Opera"],
     [/Firefox\//, "Firefox"],

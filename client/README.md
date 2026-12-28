@@ -1,4 +1,4 @@
-# Client core
+# Client
 
 `hawk-client` is the client side of Hawk with no UI, in Rust: what the native
 apps for Android, Windows, Linux and later iPhone will share (see
@@ -41,7 +41,7 @@ cargo run -p hawk-client --example hawk-view -- relay.example.com "My PC" --reco
 ffplay out.h264
 ```
 
-With no PC at hand, the `fake-machine` example enrolls a pretend one that
+With no machine at hand, the `fake-machine` example enrolls a pretend one that
 plays a video and prints what's typed on it, and removes it when stopped. It
 says it has two displays and takes a quality, though the video stays the same:
 
@@ -51,7 +51,7 @@ ffmpeg -f lavfi -i testsrc2=size=1920x1080:rate=60 -t 8 -c:v libx264 -profile:v 
 HAWK_EMAIL=… HAWK_PASSWORD=… cargo run -p hawk-client --example fake-machine -- relay.example.com test.h264
 ```
 
-`--code CODE` joins with a code from *Add machine* instead, as a real PC does. It
+`--code CODE` joins with a code from *Add machine* instead, as a real machine does. It
 then needs no account, and stays in the list when it's stopped.
 
 `--sound FILE` plays sound too (the file's format is in the example), and
@@ -76,4 +76,4 @@ HAWK_RELAY_BIN=target/debug/hawk-relay cargo test -p hawk-client -- --include-ig
 `tests/vectors.json` holds messages made by the dashboard's own code. Both
 this crate and the dashboard (`bun test`) are checked against it, so neither
 can drift from the other unnoticed. After changing a format on purpose, make
-it again with `bun client-core/tests/make-vectors.ts`.
+it again with `bun client/tests/make-vectors.ts`.

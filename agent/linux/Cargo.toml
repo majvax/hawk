@@ -9,7 +9,7 @@ publish.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 clap = { version = "4", features = ["derive"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
-hawk-client = { path = "../../client-core" }
+hawk-client = { path = "../../client" }
 jiff = { version = "0.2.38", default-features = false, features = ["serde", "std", "tz-system", "tzdb-zoneinfo"] }
 p256 = { version = "0.14", default-features = false, features = ["ecdh"] }
 ring = "0.17"

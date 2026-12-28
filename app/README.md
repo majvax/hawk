@@ -27,13 +27,13 @@ files.
 | `lib/inventory.dart` | What's in a machine, as in `dashboard/src/analytics/inventory.ts` |
 | `lib/phone_alerts.dart` | Alerts on an Android phone with the app closed: `AlertsService.kt` listens, through `rust/src/listen.rs` |
 | `lib/alerts.dart`, `lib/alert_watch.dart` | What's worth a warning, as in `dashboard/src/analytics/alerts.ts` and `useAlerts.ts`: change them together |
-| `lib/add_machine.dart`, `lib/enrollment.dart` | Adding a PC, as in `dashboard/src/pages/Machines.tsx` and `dashboard/src/setupFile.ts`: change them together |
+| `lib/add_machine.dart`, `lib/enrollment.dart` | Adding a machine, as in `dashboard/src/pages/Machines.tsx` and `dashboard/src/setupFile.ts`: change them together |
 | `lib/admin_page.dart` | The relay's accounts, for its admin, as in `dashboard/src/pages/Admin.tsx`: change them together |
 | `lib/settings_page.dart`, `lib/two_factor.dart`, `lib/banners.dart` | The account, as in `dashboard/src/pages/Settings.tsx`, `TwoFactor.tsx` and `SignIns.tsx`: change them together |
 | `lib/kept.dart` | What's kept between runs |
 | `test/` | Every screen, against a pretend relay |
 | `lib/src/rust/`, `rust/src/frb_generated.rs` | Made by flutter_rust_bridge from `rust/src/api.rs` |
-| `rust/` | `hawk-bridge`: [client-core](../client-core/README.md) for Dart, the video decoders and the sound |
+| `rust/` | `hawk-bridge`: [client](../client/README.md) for Dart, the video decoders and the sound |
 | `android/`, `windows/`, `linux/` | Each platform's shell, which gives the decoder a texture |
 
 Video never goes through Dart. Frames go from the socket to the graphics
@@ -44,18 +44,18 @@ only draws the texture.
 On Linux it's the system's FFmpeg (4 to 9), on the processor for now, and
 Flutter copies the pixels. Without FFmpeg, the app says to install it.
 
-## Adding a PC
+## Adding a machine
 
-![Adding a PC: the one-time code, the setup file, and the same values to enter by hand](add-machine.png)
+![Adding a machine: the one-time code, the setup file, and the same values to enter by hand](add-machine.png)
 
 *Add machine* makes a code that works once, for an hour. Save the setup file and put it beside `hawk-setup.exe` on the
-PC, or enter the values there yourself.
+machine, or enter the values there yourself.
 
-The code is made on your device and the relay never gets it. Once the PC connects, the app checks the PC's key against
+The code is made on your device and the relay never gets it. Once the machine connects, the app checks the machine's key against
 the code and vouches for it with your account's key; before that, nobody can watch it. The app remembers the code for a
 week, so it doesn't have to stay open meanwhile. If the key doesn't match, it says so and doesn't vouch for it.
 
-With two-factor on, making the code and vouching for the PC each need a fresh code from your authenticator, unless you
+With two-factor on, making the code and vouching for the machine each need a fresh code from your authenticator, unless you
 gave one in the last five minutes.
 
 ## The overview
@@ -92,29 +92,29 @@ same here and in the dashboard, and nobody you share machines with sees them. An
 | Sharing | Who else gets in, for how long, and to do what. For its owner |
 | Machine | Its name, its key's fingerprint, and removing it. For its owner |
 
-<img src="inventory-tab.png" width="300" alt="A PC's Inventory tab on a phone: its model, system, processor, memory, graphics card and disks">
+<img src="inventory-tab.png" width="300" alt="A machine's Inventory tab on a phone: its model, system, processor, memory, graphics card and disks">
 
-![A PC's analytics: charts of its processor and memory, and small ones of everything else](analytics.png)
+![A machine's analytics: charts of its processor and memory, and small ones of everything else](analytics.png)
 
-The first three come from the PC itself, over a connection to it like the screen's, so whoever else has access sees
+The first three come from the machine itself, over a connection to it like the screen's, so whoever else has access sees
 you watching. With a share for one viewing, the app asks before it uses that up. Touch a chart, or point at it, to read
 what was then.
 
-<img src="processes.png" width="300" alt="The processes of a PC on a phone, with what each uses and a way to end it">
+<img src="processes.png" width="300" alt="The processes of a machine on a phone, with what each uses and a way to end it">
 
-![A PC's config: each setting with what it does, one of them changed and not saved yet](config.png)
+![A machine's config: each setting with what it does, one of them changed and not saved yet](config.png)
 
 ### Sharing
 
-![Sharing a PC: two people with what each may do, and the form to add someone](sharing.png)
+![Sharing a machine: two people with what each may do, and the form to add someone](sharing.png)
 
-The app signs each share, and taking one back, with your account's key. The PC checks that itself, so the relay can't
+The app signs each share, and taking one back, with your account's key. The machine checks that itself, so the relay can't
 let anyone in. The first time you share with someone, the app keeps their key. If the relay later gives another one,
 nothing is signed until you've compared fingerprints with them and confirmed it.
 
 The relay asks for a fresh two-factor code before it changes any of this, if you have two-factor on.
 
-<img src="activity.png" width="300" alt="A PC's activity on a phone: a view that ended, how long it took and how much was downloaded">
+<img src="activity.png" width="300" alt="A machine's activity on a phone: a view that ended, how long it took and how much was downloaded">
 
 ## Alerts and updates
 
@@ -123,7 +123,7 @@ The relay asks for a fresh two-factor code before it changes any of this, if you
 *Alerts* in *Settings* has the ways to tell you about your machines with the app closed (email, ntfy, Discord, Slack, a
 webhook), and a machine's *Alerts* tab what each one tells. The machine checks that by itself, and the relay passes it on.
 
-<img src="alerts-tab.png" width="300" alt="A PC's Alerts tab on a phone: offline for five minutes and a busy processor tell the phone">
+<img src="alerts-tab.png" width="300" alt="A machine's Alerts tab on a phone: offline for five minutes and a busy processor tell the phone">
 
 On an Android phone, *Tell this phone* makes it one of those ways. A foreground service then keeps a connection to the
 relay (`/v1/alerts`), with a token that's only good for that, and starts again with the phone.
@@ -137,7 +137,7 @@ this device's own, and logging out forgets them.
 machine's page. Android asks if Hawk may. It also cuts the app off a few seconds after you leave it: what happens then is
 told when you're back.
 
-When one of your PCs has an update ready, its page has *Update to* and the version. The PC checks the release's
+When one of your machines has an update ready, its page has *Update to* and the version. The machine checks the release's
 signature, installs it and restarts its service.
 
 ## Settings
@@ -166,7 +166,7 @@ An invite link opens in a browser: making an account isn't in the app yet.
 
 ## Touch
 
-A bar under the screen sets how your fingers drive the PC, as in the web
+A bar under the screen sets how your fingers drive the machine, as in the web
 dashboard, and the app remembers it:
 
 - **Trackpad**, the default on a phone: the whole screen is a laptop's touchpad.
@@ -182,11 +182,11 @@ two fingers, zooms back out.
 `Ctrl`, `Alt`, `Shift` and `Win` stay held for the next key: `Ctrl` then `c` is
 Ctrl+C. Tapped twice, one is pressed on its own.
 
-<img src="touch.png" width="300" alt="The PC's screen zoomed in on a phone, its pointer drawn, with the row of extra keys above the phone's keyboard">
+<img src="touch.png" width="300" alt="The machine's screen zoomed in on a phone, its pointer drawn, with the row of extra keys above the phone's keyboard">
 
 ## Displays
 
-With more than one display on the PC, *Choose the display* in the More menu
+With more than one display on the machine, *Choose the display* in the More menu
 draws them where they sit, to pick one or all in one picture. It needs control,
 and changes what everyone watching sees.
 
@@ -200,16 +200,16 @@ changes for everyone watching.
 
 ## Power
 
-*Power* in the More menu locks the PC, signs out, restarts it, shuts it down or
+*Power* in the More menu locks the machine, signs out, restarts it, shuts it down or
 puts it to sleep, where it can, and presses Ctrl+Alt+Del. It needs control, and
-what closes apps or leaves the PC off asks first. With a keyboard,
-**Ctrl+Alt+End** presses Ctrl+Alt+Del on the PC.
+what closes apps or leaves the machine off asks first. With a keyboard,
+**Ctrl+Alt+End** presses Ctrl+Alt+Del on the machine.
 
 <img src="power.png" width="300" alt="The power menu: Send Ctrl+Alt+Del, Lock, Sign out, Sleep, Restart, Shut down">
 
 ## Sound
 
-The PC's sound plays with its screen, unless you turn it off with the button in
+The machine's sound plays with its screen, unless you turn it off with the button in
 the bar; the app remembers that. A phone is silent while the app is in the
 background, and its volume keys set how loud it is.
 
@@ -219,39 +219,39 @@ answer for (`rust/src/sound/`). It keeps 80 ms ready for when the network is
 late, like the dashboard's default mode, so it can be a little behind the
 picture.
 
-If the PC has several outputs, such as speakers and a headset, *Sound output* in the ⋮ menu picks the one you hear.
+If the machine has several outputs, such as speakers and a headset, *Sound output* in the ⋮ menu picks the one you hear.
 It's the same for everyone watching, and picking one needs control.
 
-<img src="outputs.png" width="300" alt="The outputs of a PC: its default, its speakers and a headset">
+<img src="outputs.png" width="300" alt="The outputs of a machine: its default, its speakers and a headset">
 
 ## Full screen
 
 The button in the bar, or *Full screen* in the ⋮ menu on a phone, fills the screen with the app. The bar stays, with
-the way out of it. Leaving the PC ends it too.
+the way out of it. Leaving the machine ends it too.
 
 ## Clipboard
 
 Text and pictures go both ways, by the same rules as in the dashboard: the machine's config
 says who may read its clipboard, and pasting needs control.
 
-- **Ctrl+V** on the screen puts your clipboard on the PC's, then pastes it
+- **Ctrl+V** on the screen puts your clipboard on the machine's, then pastes it
   there. Without a keyboard: More → *Paste my clipboard*.
-- **More → Copy the PC's clipboard to mine** reads it once. If the machine's
+- **More → Copy the machine's clipboard to mine** reads it once. If the machine's
   owner chose `sync`, every copy made there reaches yours by itself.
 
-<img src="more.png" width="560" alt="The More menu at the end of the bar: Paste my clipboard, Copy the PC's clipboard to mine">
+<img src="more.png" width="560" alt="The More menu at the end of the bar: Paste my clipboard, Copy the machine's clipboard to mine, Sound output and Power">
 
 At most 256 KB of text, or a picture of 8 MB as PNG and 8K. A picture goes if there's no text with it, and only if
 `clipboard.images` is on in the machine's config. Other kinds of picture on your clipboard are turned into PNG first.
 
 ## Files
 
-*Files* in the bar (in the More menu on a phone) shows the PC's drop folder, as
+*Files* in the bar (in the More menu on a phone) shows the machine's drop folder, as
 in the dashboard: files you send land there, and whatever is in it can be
 fetched. The machine's config must allow it, and it asks for a code if you have
 two-factor on.
 
-<img src="files.png" width="300" alt="Files on a phone: a download at 33%, one sent, one that failed with a Retry button, and the PC's drop folder">
+<img src="files.png" width="300" alt="Files on a phone: a download at 33%, one sent, one that failed with a Retry button, and the machine's drop folder">
 
 You choose what to send and where to save in the system's own dialogs, so on
 Android the app needs no access to your files. Two go each way at a time, and
@@ -259,11 +259,11 @@ each is checked once whole. If the view drops, they go on where they were when
 it's back. Leaving the view gives them up, and removes what was only partly
 fetched.
 
-On a computer, files dropped on the PC's screen go where you let go: its
-desktop, an open folder, or a program that takes files. The PC's pointer
+On a computer, files dropped on the machine's screen go where you let go: its
+desktop, an open folder, or a program that takes files. The machine's pointer
 follows yours while you drag. If they can't go there, the app says why and they
 stay in the drop folder, where files dropped on the rest of the view go too, and
-all of them on a PC whose Hawk is older than this.
+all of them on a machine whose Hawk is older than this.
 
 Whole folders go too, and arrive under their name with everything in them. Links
 to files are sent as the files; links to folders, and broken ones, are left out,
@@ -290,19 +290,19 @@ Keyring, KWallet...). The password isn't kept. On Linux without a keyring the
 app says so, and you sign in each time.
 
 Whoever can use your unlocked phone or computer can open the app as you, as
-with a browser signed in to the dashboard. Taking control of a PC and opening
+with a browser signed in to the dashboard. Taking control of a machine and opening
 a shell still ask for a code if you have two-factor on. For a device you lost,
 end its session from the dashboard: Settings → Sessions.
 
-The keys of people who share a PC with you are kept as well, when first seen.
-If one isn't the same later, the app refuses that PC: the person may have a new
+The keys of people who share a machine with you are kept as well, when first seen.
+If one isn't the same later, the app refuses that machine: the person may have a new
 key, or someone may be posing as them. As in the dashboard, there's no way yet
 to accept a new one.
 
 ## The terminal
 
 The same shells as in the dashboard: they go on for a while after you leave,
-and one started on the PC can be continued on the phone. On a phone, a row
+and one started on the machine can be continued on the phone. On a phone, a row
 above the keyboard has the keys it lacks; Ctrl and Alt there are for the next
 key only.
 
@@ -346,15 +346,15 @@ In a wide window:
 
 - **fps**: pictures shown, out of those received, in the last second.
 - **decode**: from a frame being decrypted to its picture being handed to Flutter.
-- **round trip**: to the PC and back, through the relay.
-- **sound**: how much is queued ahead of what you hear. Not there while the PC
+- **round trip**: to the machine and back, through the relay.
+- **sound**: how much is queued ahead of what you hear. Not there while the machine
   is quiet.
 
-None is the whole delay, from the PC's screen to this one. To compare that
-with the Tauri app, run a millisecond clock on the PC, and film its screen
+None is the whole delay, from the machine's screen to this one. To compare that
+with the Tauri app, run a millisecond clock on the machine, and film its screen
 and the app's together.
 
-On Linux it was measured in December 2026, from a pretend PC sending a picture
+On Linux it was measured in December 2026, from a pretend machine sending a picture
 to the compositor showing it, relay included: 1080p60 at 12 Mbit/s, on an
 i7-1360P with a 60 Hz output, about 140 pictures each.
 

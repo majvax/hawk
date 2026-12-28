@@ -12,7 +12,7 @@
 #include <vector>
 
 // Scripts that were left for this PC while it was off, which the relay hands
-// over once it's back. As in client-core/src/waiting.rs, which has how
+// over once it's back. As in client/src/waiting.rs, which has how
 // they're sealed and signed, and agent/linux/src/waiting.rs, which this follows:
 // change them together.
 //

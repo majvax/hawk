@@ -95,7 +95,7 @@ impl Texts {
         });
         if sent.values().map(Vec::len).sum::<usize>() >= self.a_day {
             warn!("no more text messages today: HAWK_SMS_PER_DAY is reached");
-            return Err("this server has sent all the text messages it may in a day".into());
+            return Err("this relay has sent all the text messages it may in a day".into());
         }
         let most = match purpose {
             Purpose::Alert => ALERTS_A_DAY,
@@ -190,6 +190,6 @@ mod tests {
         assert!((0..ALERTS_A_DAY).all(|_| texts.take(1, Purpose::Alert).is_ok()));
         assert!(texts.take(1, Purpose::Alert).is_err());
         assert!((0..2).all(|_| texts.take(2, Purpose::Alert).is_ok()));
-        assert!(texts.take(2, Purpose::Alert).unwrap_err().contains("this server"));
+        assert!(texts.take(2, Purpose::Alert).unwrap_err().contains("this relay"));
     }
 }

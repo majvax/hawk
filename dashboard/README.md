@@ -10,7 +10,7 @@ The same source is built four ways:
 |---|---|---|
 | `bun run build` | `dist/` | The relay, which serves it. |
 | `bun run build:app` | `dist-app/` | The [desktop app](../desktop-app/README.md), or any static host: the user enters the relay's address. |
-| `bun run build:setup` | `dist-setup/` | [hawk-setup](../installer/README.md)'s window. |
+| `bun run build:setup` | `dist-setup/` | [hawk-setup](../setup/README.md)'s window. |
 | `bun run build:website` | `dist-website/` | The website and docs, served by a relay that's installed with them. |
 
 `../scripts/build-pages.sh` puts the website, the docs and the standalone

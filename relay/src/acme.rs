@@ -465,7 +465,7 @@ fn self_signed(key: &KeyPair, domain: &str) -> Result<Arc<CertifiedKey>, String>
     certified(vec![cert.der().clone()], key)
 }
 
-/// What proves to the authority that this server is the name's: RFC 8737,
+/// What proves to the authority that this relay is the name's: RFC 8737,
 /// with a key of its own.
 fn challenge_certificate(domain: &str, digest: &[u8]) -> Result<Arc<CertifiedKey>, String> {
     let key = KeyPair::generate().map_err(|error| error.to_string())?;

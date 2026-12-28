@@ -1,9 +1,9 @@
 // Makes vectors.json: what the dashboard's own code sends and accepts, for
 // the Rust client to be held to. Checked by both sides
-// (client-core/src/session/tests.rs and dashboard/src/security/clientVectors.test.ts).
+// (client/src/session/tests.rs and dashboard/src/security/clientVectors.test.ts).
 // The keys in it are made here and used nowhere else.
 //
-//   bun client-core/tests/make-vectors.ts
+//   bun client/tests/make-vectors.ts
 //
 // Only needed when a format changes: every run makes new keys.
 import { writeFileSync } from "node:fs";

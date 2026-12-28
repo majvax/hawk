@@ -15,7 +15,7 @@ closes sockets as going away and writes out the audit queue; JSON logs with
 a request id on every line about one (`relay/src/logs.rs`); nginx and Caddy
 examples; and commands to manage it (`hawk-relay manage`, `status`, `users`, `invite`
 and so on) over a local socket; a guided install
-(`installer/src/wizard.rs`); and certificates from Let's Encrypt over port
+(`setup/src/wizard.rs`); and certificates from Let's Encrypt over port
 443 or through the domain's DNS (`relay/src/dns/`), with a key that stays
 (`relay/src/acme.rs`). See
 `dashboard/docs/02-relay.md`. The plan as it was:

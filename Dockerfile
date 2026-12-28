@@ -23,9 +23,9 @@ WORKDIR /src
 # workspace; only the relay is built.
 COPY Cargo.toml Cargo.lock ./
 COPY updater updater
-COPY installer installer
+COPY setup setup
 COPY desktop-app desktop-app
-COPY client-core client-core
+COPY client client
 COPY app/rust app/rust
 COPY agent/linux agent/linux
 COPY relay relay

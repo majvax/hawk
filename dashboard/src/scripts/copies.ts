@@ -1,6 +1,6 @@
 // Copies of how scripts went, which machines leave on the relay for whoever
 // sent them, to read while the machines are off. How they're sealed is
-// client-core/src/results.rs's too: change them together.
+// client/src/results.rs's too: change them together.
 import * as api from "../api.js";
 import { aesKey, fromBase64, fromUtf8, seal, toBase64, unseal, utf8 } from "../security/crypto.js";
 import { type RunRecord, parseRun } from "./protocol.js";

@@ -1,6 +1,6 @@
 # Adding a machine
 
-For a Linux computer, see [Linux computers](#linux-computers).
+For Linux, see [Linux machines](#linux-machines).
 
 Each Windows PC you want to reach runs the **agent**, `hawk-agent`: a
 Windows service that starts at boot. When someone watches, it launches `hawk-capture`
@@ -83,7 +83,7 @@ hawk-setup install agent --relay relay.example.com --pin wqsPIpg8...xW0= --code 
 | `--setup-file` | The file the dashboard saves, instead of the three above. |
 | `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
 | `--files` | `on` or `off`: file transfer into and out of one folder. Off on a new machine; left out, a repair keeps what's set. |
-| `--shell` | `on` or `off`: a shell for dev and owner shares. Off on a new machine; left out, a repair keeps what's set. |
+| `--shell` | `on` or `off`: a shell for the owner and *Terminal only* shares. Off on a new machine; left out, a repair keeps what's set. |
 | `--quiet` | Print only warnings and errors. |
 
 Run it again with a different `--relay` or `--pin` to change them; the
@@ -103,7 +103,7 @@ or closed the tab), nobody can watch it until you check its key yourself:
 If the dashboard says the key doesn't match the code you made, don't
 trust it: remove the machine and enroll it again with a new code.
 
-## Linux computers
+## Linux machines
 
 On Linux you get a **terminal**, and on some desktops the **screen**, with
 the mouse and keyboard, and its [**analytics**](/docs/analytics). There's no
@@ -112,7 +112,7 @@ sound, clipboard or files yet. The agent is one program,
 
 ![A Linux desktop in the app, with two terminals side by side](images/linux-screen.png)
 
-![A Linux computer's terminal in the dashboard, with a few commands run](images/linux-terminal.png)
+![A Linux machine's terminal in the dashboard, with a few commands run](images/linux-terminal.png)
 
 1. Download `hawk-agent-<version>-linux-x64` (or `arm64`) from the releases,
    and in that folder:
@@ -131,7 +131,7 @@ sound, clipboard or files yet. The agent is one program,
    **Shells and scripts are off**, as on Windows. Add `--shell on` to have them,
    or turn them on later in its [config file](#its-config-file).
 
-That's all: it runs now, and whenever the computer does. It needs systemd, which
+That's all: it runs now, and whenever the machine does. It needs systemd, which
 most distributions have. Its log is `journalctl -u hawk-agent`.
 
 ### Whose shells they are
@@ -163,7 +163,7 @@ Its log says which it is: `the screen can be watched`, or why not. It finds the
 desktop by itself once you sign in, within 15 seconds.
 
 - **Nobody is asked first**, so that you can get in while you're away. The
-  agent itself decides who may: you, and whoever you share the computer with.
+  agent itself decides who may: you, and whoever you share the machine with.
 - **To keep it to shells**, run `sudo systemctl edit hawk-agent`, add this, and
   restart it:
 
@@ -182,7 +182,7 @@ desktop by itself once you sign in, within 15 seconds.
 
 ### Its config file
 
-What viewers may do is decided on the computer, by the same
+What viewers may do is decided on the machine, by the same
 [config file](/docs/machine-config#on-linux) as on Windows, with the same
 defaults and the same locked settings. It's `/etc/hawk-agent/config.toml`, which
 only root can change, and the owner sees it in the **Config** tab.
@@ -201,13 +201,13 @@ sudo systemctl restart hawk-agent
   without anyone watching (`keep_minutes`), and end with the service, so also
   when it restarts.
 - **Sharing** has the same [levels](/docs/sharing#access-levels) as on
-  Windows. Without a screen there's only *Shell only* to offer.
+  Windows. Without a screen there's only *Terminal only* to offer.
 - **Whoever has a shell, or control, can do whatever that user can.** If they may
   use `sudo` without a password, that's everything, this config file included.
 - **[Scripts](/docs/using#scripts)** run as that user too, for whoever has a
-  shell. `enabled = false` under `[[jobs]]` keeps them off. Those
+  shell. `enabled = false` under `[[scripts]]` keeps them off. Those
   [on a schedule](/docs/using#on-a-schedule) run while the service does, by the
-  computer's own clock.
+  machine's own clock.
 - **Its key** is in `/var/lib/hawk-agent`, which only root can read. It isn't
   kept in a TPM, so the dashboard shows *Software*.
 - **Verify it** with `sudo hawk-agent fingerprint`, if the dashboard asks.

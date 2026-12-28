@@ -2,13 +2,13 @@
 
 *Status: built, except code signing.*
 
-`hawk-setup` (see [its README](../../installer/README.md)) is built: GUI and silent CLI,
+`hawk-setup` (see [its README](../../setup/README.md)) is built: GUI and silent CLI,
 preflight, live enrollment, update, uninstall with the TPM key. Still to
 come: Authenticode signing.
 
 Instead of a stamped copy of the installer, the dashboard saves a small
 file with the relay URL, pin and code, which hawk-setup finds beside itself
-(`installer/src/setup_file.rs`):
+(`setup/src/setup_file.rs`):
 
 * Stamping the exe would break its code signature.
 * The relay would have to do it, or put the values in the file's name, and

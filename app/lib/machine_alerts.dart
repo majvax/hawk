@@ -304,7 +304,7 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
       'Alerts',
       about:
           'How to tell you that something is up with one of your machines, with no app or dashboard open. Choose what '
-          'each machine tells, and by which of these, on its Alerts tab. What\'s sent is read by this server and by the '
+          'each machine tells, and by which of these, on its Alerts tab. What\'s sent is read by this relay and by the '
           'service that carries it.',
       children: [
         if (ways.isNotEmpty)
@@ -373,8 +373,8 @@ class _AlertWaysSectionState extends State<AlertWaysSection> with Asking {
             onSubmitted: _add,
           ),
         Prose(_kind.about),
-        if (!_email) const Prose('Email needs a server that sends it, and an address you\'ve confirmed.'),
-        if (!_sms) const Prose('Text messages need a server that sends them.'),
+        if (!_email) const Prose('Email needs a relay that sends it, and an address you\'ve confirmed.'),
+        if (!_sms) const Prose('Text messages need a relay that sends them.'),
         if (error case final error?) ErrorNote(error),
         Align(
           alignment: Alignment.centerLeft,

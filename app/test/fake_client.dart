@@ -100,7 +100,7 @@ class FakeClient implements Client {
   void sendShell({required int op, required String header, required List<int> data}) =>
       shell.add((op, jsonDecode(header) as Map<String, Object?>, utf8.decode(data)));
 
-  /// Whether the PC's sound is to be heard.
+  /// Whether the machine's sound is to be heard.
   bool? sound;
 
   @override
@@ -116,7 +116,7 @@ class FakeClient implements Client {
     return 'id of $name';
   }
 
-  /// Where the PC's pointer was last sent.
+  /// Where the machine's pointer was last sent.
   (double, double)? pointer;
 
   @override

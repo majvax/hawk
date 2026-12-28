@@ -434,7 +434,7 @@ private:
     BCRYPT_KEY_HANDLE key_ = nullptr;
 };
 
-// What the dashboard sealed (client-core/tests/vectors.json).
+// What the dashboard sealed (client/tests/vectors.json).
 void from_the_dashboard() {
     std::ifstream     file(HAWK_VECTORS, std::ios::binary);
     const std::string json{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};

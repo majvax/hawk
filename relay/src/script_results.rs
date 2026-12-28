@@ -2,7 +2,7 @@
 //! off.
 //!
 //! The machine seals them for the account that sent the script, or whose
-//! schedule it was, with a key that account handed it (client-core's
+//! schedule it was, with a key that account handed it (client's
 //! results.rs). Here there's which run it was, on which machine, and how much
 //! it printed. It's the machine that says whom a copy is for, so it's only
 //! taken for an account that has access to that machine, and one machine only

@@ -5,9 +5,9 @@
 !Cargo.toml
 !Cargo.lock
 !updater
-!installer
+!setup
 !desktop-app
-!client-core
+!client
 !agent/linux
 !app/rust
 !relay

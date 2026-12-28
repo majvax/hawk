@@ -254,7 +254,7 @@ impl tower_service::Service<Name> for Resolver {
     }
 }
 
-const PRIVATE_REFUSED: &str = "this server's admin hasn't allowed alerts to private addresses";
+const PRIVATE_REFUSED: &str = "this relay's admin hasn't allowed alerts to private addresses";
 
 pub type Http = HttpClient<HttpsConnector<HttpConnector<Resolver>>, Full<Bytes>>;
 
@@ -367,12 +367,12 @@ impl Teller {
     }
 }
 
-const NO_TEXTS: &str = "this server doesn't send text messages";
+const NO_TEXTS: &str = "this relay doesn't send text messages";
 
 /// Tells one way, once.
 async fn tell(state: &AppState, way: &Way, said: &Said) -> Result<(), String> {
     if way.kind == WayKind::Email {
-        let mailer = state.mailer.as_ref().ok_or("this server doesn't send email")?;
+        let mailer = state.mailer.as_ref().ok_or("this relay doesn't send email")?;
         let to = String::from_utf8_lossy(&way.to);
         return mailer.send_alert(&to, &said.sentence(), &said.time()).await;
     }
@@ -607,9 +607,9 @@ pub struct WayView {
 #[serde(rename_all = "camelCase")]
 pub struct WaysView {
     ways: Vec<WayView>,
-    /// Whether this server can send this account email.
+    /// Whether this relay can send this account email.
     email: bool,
-    /// Whether this server can send text messages.
+    /// Whether this relay can send text messages.
     sms: bool,
     /// Whether it can tell the app on a phone: an older one doesn't say.
     app: bool,
@@ -688,7 +688,7 @@ pub async fn add(
     } else if body.kind == WayKind::Email {
         if !can_email(&state, &current) {
             return Err(ApiError::Conflict(match &state.mailer {
-                None => "this server doesn't send email".into(),
+                None => "this relay doesn't send email".into(),
                 Some(_) => "confirm your email address first: check your inbox".into(),
             }));
         }

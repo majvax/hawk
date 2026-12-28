@@ -589,7 +589,7 @@ void main() {
     expect(client.calls.skip(2), v);
     client.calls.clear();
 
-    // With nothing here, it's the PC's own that's pasted.
+    // With nothing here, it's the machine's own that's pasted.
     mine = null;
     await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
     await tester.pump(const Duration(milliseconds: 250));
@@ -597,17 +597,17 @@ void main() {
     expect(client.calls, [...v, 'ControlLeft up']);
     client.calls.clear();
 
-    // More than a PC takes: not sent, and nothing else pasted instead.
+    // More than a machine takes: not sent, and nothing else pasted instead.
     mine = 'é' * (128 * 1024 + 1);
     await choose('Paste my clipboard');
     expect(client.calls, isEmpty);
     expect(find.textContaining('256 KB at most'), findsOneWidget);
 
-    await choose('Copy the PC\'s clipboard to mine');
+    await choose('Copy the machine\'s clipboard to mine');
     expect(client.calls, ['read the clipboard']);
-    client.events.add(const AppEvent.clipboard(text: 'from the PC', pushed: false));
+    client.events.add(const AppEvent.clipboard(text: 'from the machine', pushed: false));
     await tester.pumpAndSettle();
-    expect(mine, 'from the PC');
+    expect(mine, 'from the machine');
     expect(find.textContaining('is on yours now'), findsOneWidget);
 
     // Its owner lets every copy go out.
@@ -615,12 +615,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(mine, 'a copy');
 
-    await choose('Copy the PC\'s clipboard to mine');
+    await choose('Copy the machine\'s clipboard to mine');
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
     expect(find.textContaining('didn\'t send'), findsOneWidget);
 
-    // Watching only, on a PC that keeps its clipboard to itself.
+    // Watching only, on a machine that keeps its clipboard to itself.
     client.events
       ..add(
         const AppEvent.watching(
@@ -637,7 +637,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('More').first);
     await tester.pumpAndSettle();
     expect(find.text('Sound output'), findsOneWidget);
-    expect(find.text('Copy the PC\'s clipboard to mine'), findsNothing);
+    expect(find.text('Copy the machine\'s clipboard to mine'), findsNothing);
     await tester.pumpAndSettle(const Duration(seconds: 5));
   }, variant: both);
 
@@ -780,7 +780,7 @@ void main() {
 
     await choose('Paste my clipboard');
     expect(client.calls.last, 'paste a picture of 10 bytes');
-    expect(find.text('Sending the picture to the PC…'), findsOneWidget);
+    expect(find.text('Sending the picture to the machine…'), findsOneWidget);
     client.events.add(const AppEvent.picturePasted());
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 1));
@@ -792,14 +792,14 @@ void main() {
       'ControlLeft up',
     ]);
     await tester.pumpAndSettle();
-    expect(find.text('The picture is on the PC\'s clipboard.'), findsOneWidget);
+    expect(find.text('The picture is on the machine\'s clipboard.'), findsOneWidget);
 
     client.calls.clear();
     await choose('Paste my clipboard');
-    client.events.add(const AppEvent.picturePasted(failure: 'the PC didn\'t take it in time'));
+    client.events.add(const AppEvent.picturePasted(failure: 'the machine didn\'t take it in time'));
     await tester.pumpAndSettle();
     expect(find.textContaining('didn\'t take it in time'), findsOneWidget);
-    client.pictureProblem = 'the picture is 9.0 MB, and a PC takes 8 MB at most';
+    client.pictureProblem = 'the picture is 9.0 MB, and a machine takes 8 MB at most';
     await choose('Paste my clipboard');
     expect(find.textContaining('9.0 MB'), findsOneWidget);
     held = null;
@@ -807,14 +807,14 @@ void main() {
     expect(find.text('Your clipboard has no text or picture.'), findsOneWidget);
     expect(client.calls, ['paste a picture of 10 bytes']);
 
-    await choose('Copy the PC\'s clipboard to mine');
+    await choose('Copy the machine\'s clipboard to mine');
     client.events.add(const AppEvent.pictureComing());
     await tester.pumpAndSettle();
-    expect(find.text('Getting a picture from the PC…'), findsOneWidget);
+    expect(find.text('Getting a picture from the machine…'), findsOneWidget);
     client.events.add(AppEvent.picture(png: png, pushed: false));
     await tester.pumpAndSettle();
     expect(written, [png]);
-    expect(find.text('The PC\'s picture is on your clipboard now.'), findsOneWidget);
+    expect(find.text('The machine\'s picture is on your clipboard now.'), findsOneWidget);
     client.events.add(const AppEvent.pictureTooLarge(pushed: true));
     await tester.pumpAndSettle();
     expect(find.textContaining('too large to send'), findsOneWidget);
@@ -857,7 +857,7 @@ void main() {
     await tester.pumpAndSettle();
     await ask();
     expect(client.calls.last, 'outputs');
-    expect(find.text('Asking the PC…'), findsOneWidget);
+    expect(find.text('Asking the machine…'), findsOneWidget);
     client.events.add(answer(''));
     await tester.pumpAndSettle();
     // They're told to anyone, but picking one takes control.
@@ -880,7 +880,7 @@ void main() {
 
     client.events.add(answer('', sound: false));
     await ask();
-    expect(find.text('This PC doesn\'t send its sound.'), findsOneWidget);
+    expect(find.text('This machine doesn\'t send its sound.'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('full screen, until the view is left', (tester) async {
@@ -1015,7 +1015,7 @@ void main() {
     client.events.add(const AppEvent.sas(failure: 'A policy of Windows forbids it.'));
     await tester.pumpAndSettle();
     expect(find.text('Ctrl+Alt+Del wasn\'t pressed. A policy of Windows forbids it.'), findsOneWidget);
-    // Or from a keyboard, where the PC gets no End.
+    // Or from a keyboard, where the machine gets no End.
     client.calls.clear();
     Focus.of(tester.element(find.byType(Texture))).requestFocus();
     await tester.pump();
@@ -1032,7 +1032,7 @@ void main() {
     await choose(['Power', 'SEND CTRL+ALT+DEL']);
     await tester.pump(const Duration(seconds: 6));
     await tester.pumpAndSettle();
-    expect(find.text('The PC didn\'t answer Ctrl+Alt+Del.'), findsOneWidget);
+    expect(find.text('The machine didn\'t answer Ctrl+Alt+Del.'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   const shares = '/api/machines/Living%20room%20PC/shares';
@@ -1288,7 +1288,7 @@ void main() {
     machine('Desktop', tags: ['Home']),
     machine('Laptop', tags: ['linux', 'Travel']),
     machine('Media box', tags: ['Home', 'Servers']),
-    machine('Office PC', role: 'control'),
+    machine('Office machine', role: 'control'),
     machine('Old laptop', online: false),
   ];
 
@@ -1480,7 +1480,7 @@ void main() {
   Machine added({bool verified = false}) =>
       machine('NEW-PC', verified: verified, enrollCode: verified ? null : 'the hash');
 
-  testWidgets('adding a PC: a code, a setup file, and its key verified', (tester) async {
+  testWidgets('adding a machine: a code, a setup file, and its key verified', (tester) async {
     final vault = FakeVault();
     kept = Kept(vault);
     final files = localFiles = FakeLocalFiles();
@@ -1497,6 +1497,9 @@ void main() {
     expectSent(client, (enroll, {'codeHash': 'the hash', 'ownerBinding': 'the binding'}));
     expect(kept.code('the hash'), '01234-56789-ABCDE-FGHJK-MNPQR');
     expect(find.text('Waiting for it'), findsOneWidget);
+    // The commands, as hawk-setup and the Linux agent take them.
+    expect(find.textContaining('hawk-setup install agent --relay relay.example.com --pin '), findsOneWidget);
+    expect(find.textContaining('sudo ./hawk-agent install --relay relay.example.com --pin '), findsOneWidget);
     await picture(tester, 'add-desktop');
 
     expect(find.bySemanticsLabel(RegExp('Copy the key pin')), findsOneWidget);
@@ -1527,7 +1530,7 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
-  testWidgets('adding a PC on a phone, with a fresh code first', (tester) async {
+  testWidgets('adding a machine on a phone, with a fresh code first', (tester) async {
     final client = await open(tester, phone, []);
     client.answers[enroll] = const RelayError(message: 'confirm it', stepUp: true);
     await press(tester, 'ADD MACHINE');
@@ -2364,7 +2367,7 @@ void main() {
     }, variant: TargetPlatformVariant.only(platform));
   }
 
-  testWidgets('a PC that stays offline is worth a warning, unless it\'s the relay that\'s gone', (tester) async {
+  testWidgets('a machine that stays offline is worth a warning, unless it\'s the relay that\'s gone', (tester) async {
     kept.setAlerts('Studio', const Rules({AlertKind.offline: (on: true, limit: 30, seconds: 60)}));
     final client = await open(tester, desktop, few);
     client.events.add(const AppEvent.reconnecting(reason: 'gone'));
@@ -2742,7 +2745,7 @@ void main() {
     await tester.pumpAndSettle();
     client.calls.clear();
     await drop(['early.txt']);
-    expect(find.text('The PC isn\'t connected right now.'), findsOneWidget);
+    expect(find.text('The machine isn\'t connected right now.'), findsOneWidget);
     client.events.add(
       const AppEvent.watching(
         canControl: true,
@@ -2772,7 +2775,7 @@ void main() {
     expect(client.calls.where((call) => call.startsWith('upload')), ['upload a photo.jpg', 'upload one', 'upload two']);
     await tester.pumpAndSettle(const Duration(seconds: 5));
 
-    // A PC that can takes them where they're let go: its pointer goes along,
+    // A machine that can takes them where they're let go: its pointer goes along,
     // and the picture stays clear.
     Future<void> now(Placed? placed) async {
       final transfer = Transfer(
@@ -2817,7 +2820,7 @@ void main() {
       await tester.pumpAndSettle(const Duration(seconds: 5));
     }
 
-    // The bar isn't the PC's screen.
+    // The bar isn't the machine's screen.
     client.calls.clear();
     await tell('performOperation_linux', [
       'file:///home/you/one',

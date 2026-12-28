@@ -121,7 +121,7 @@ abstract class Client implements RustOpaqueInterface {
   /// A fraction of the screen, from its top left.
   void moveMouse({required double x, required double y});
 
-  /// The PC's sound, in this view and the next ones.
+  /// The machine's sound, in this view and the next ones.
   void mute({required bool muted});
 
   /// A new one-time code, for the relay to be told of. Only its hash and the
@@ -189,7 +189,7 @@ abstract class Client implements RustOpaqueInterface {
   /// Connects, once after signing in, and stays connected. Reports through
   /// `events` until [`AppEvent::SignedOut`] or [`Client::log_out`].
   ///
-  /// `owners` has the keys of [`AppEvent::OwnerSeen`], by email. A PC whose
+  /// `owners` has the keys of [`AppEvent::OwnerSeen`], by email. A machine whose
   /// owner's key is another one is refused.
   Stream<AppEvent> run({required Map<String, String> owners});
 
@@ -197,7 +197,7 @@ abstract class Client implements RustOpaqueInterface {
   /// `owners` as for [`Client::run`].
   Stream<ScriptEvent> runScripts({required Map<String, String> owners});
 
-  /// `header` is JSON (client-core/src/saved.rs). `replaces` is the version
+  /// `header` is JSON (client/src/saved.rs). `replaces` is the version
   /// it was made from; none for a new one. False if that isn't the latest any
   /// more.
   Future<bool> saveScript({
@@ -443,7 +443,7 @@ sealed class AppEvent with _$AppEvent {
   const factory AppEvent.soundFailed({required String reason}) =
       AppEvent_SoundFailed;
 
-  /// The PC being viewed went offline. Its view starts again by itself.
+  /// The machine being viewed went offline. Its view starts again by itself.
   const factory AppEvent.offline() = AppEvent_Offline;
 
   /// The view was turned down, and why.
@@ -542,7 +542,7 @@ class FilesNow {
 }
 
 /// What a machine is to seal a copy of a script's results with
-/// (client-core/src/results.rs).
+/// (client/src/results.rs).
 class HandedKey {
   final String key;
   final String sealed;
@@ -1109,7 +1109,7 @@ class Stats {
   /// To the machine and back, through the relay.
   final double? roundTripMs;
 
-  /// Sound received and not heard yet. None while the PC is quiet.
+  /// Sound received and not heard yet. None while the machine is quiet.
   final double? soundMs;
 
   const Stats({

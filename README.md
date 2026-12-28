@@ -4,9 +4,9 @@
 
 **[Website](https://majvax.github.io/hawk/)** · **[Docs](https://majvax.github.io/hawk/docs)**
 
-A self-hosted, private remote desktop: control your own Windows PCs from any
-browser, without exposing your home network or relying on a third party. The
-PC and the browser both connect *out* to a relay you run, and what passes
+A self-hosted, private remote desktop: control your own machines, Windows or
+Linux, from any browser, without exposing your home network or relying on a third
+party. The machine and the browser both connect *out* to a relay you run, and what passes
 through it is encrypted end to end.
 
 1. **Relay**: a server you host. It handles accounts and pairing, and passes
@@ -45,13 +45,13 @@ Releases aren't signed with a Windows code-signing certificate, so SmartScreen w
 
 | Folder | What it is | Language |
 |---|---|---|
-| [relay/](relay/README.md) | The server browsers and PCs connect to | Rust |
+| [relay/](relay/README.md) | The server browsers and machines connect to | Rust |
 | [dashboard/](dashboard/README.md) | The web UI, the user docs, and the setup window's page | TypeScript, React |
 | [agent/](agent/README.md) | `hawk-agent`, what runs on a machine: [for Windows](agent/windows/README.md) and [for Linux](agent/linux/README.md) | C++, Rust |
 | [desktop-app/](desktop-app/README.md) | The dashboard in a native window | Rust, Tauri |
-| [client-core/](client-core/README.md) | The client side without a UI, for the native apps | Rust |
+| [client/](client/README.md) | The client side without a UI, for the native apps | Rust |
 | [app/](app/README.md) | The native app, not released yet: Android, Windows and Linux | Dart (Flutter), Rust |
-| [installer/](installer/README.md) | `hawk-setup`, both command line and window | Rust, Tauri |
+| [setup/](setup/README.md) | `hawk-setup`, both command line and window | Rust, Tauri |
 | [updater/](updater/README.md) | The signed-update library | Rust |
 | [scripts/](scripts/README.md) | Versioning, release tooling, running a build of the Windows agent | Python, PowerShell |
 | [packaging/](packaging), [assets/](assets) | The Arch package; icons | |

@@ -52,7 +52,7 @@ open.
 - **As whom:** the user the agent runs as on Linux, and whoever is signed in on
   Windows. As SYSTEM only when the owner asks for it, where the machine's config
   already allows such shells (`shell.system`).
-- **Off** with `jobs.enabled = false` in the machine's config, and wherever
+- **Off** with `scripts.enabled = false` in the machine's config, and wherever
   `shell.enabled` is false. Both are for the machine to lock, as now.
 
 ## Against mistakes

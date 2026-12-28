@@ -6,7 +6,7 @@ Every machine has exactly one owner and its own key pair.
   one-time enrollment code (25 characters, valid 1 hour) with the relay's
   address and pin, for hawk-setup's window or as one command,
   `hawk-setup install agent --relay <address> --pin <pin> --code <code>`
-  (see [installer/](../installer/README.md)). The code is made on your device, and the relay
+  (see [setup/](../setup/README.md)). The code is made on your device, and the relay
   only ever gets its hash: it keys the bindings that let the machine and its
   owner trust each other's keys (see
   [End-to-end encryption](003-encryption.md)). The

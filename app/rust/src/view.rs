@@ -348,7 +348,7 @@ fn on_news(
         }
         News::Removed => {
             screen.stop();
-            Some(AppEvent::Refused { reason: "this PC isn't yours to view any more".into() })
+            Some(AppEvent::Refused { reason: "this machine isn't yours to view any more".into() })
         }
         News::Reconnecting { reason, .. } => {
             screen.stop();

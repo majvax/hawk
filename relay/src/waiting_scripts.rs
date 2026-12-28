@@ -1,6 +1,6 @@
 //! Scripts for machines that are off, until they're back.
 //!
-//! The sender seals each for the machine and signs it (client-core's
+//! The sender seals each for the machine and signs it (client's
 //! waiting.rs), with a last day a week away at most. Here there's who left it,
 //! for which machine, until when, and how long it is. The machine checks the
 //! signature and that the sender still may, and remembers those it took: all

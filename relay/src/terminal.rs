@@ -43,7 +43,7 @@ Manage the relay running on this computer, as root or as its own user:
   manage                        all of this on one screen, kept up to date
   status                        version, address, certificate, connections, backups
   users                         the accounts
-  machines                      the PCs, whose they are, and which are online
+  machines                      the machines, whose they are, and which are online
   activity                      what happened lately: sign-ins, views, changes
   invite                        make an invite link, for one new account
   disable <email>               sign someone out and keep them out
@@ -653,7 +653,7 @@ fn update(check: bool) -> Result<i32, String> {
 // ---- for people ----------------------------------------------------------
 
 /// Without control characters, or those that turn text around: root's
-/// terminal shouldn't act on what someone called their PC, nor show it as
+/// terminal shouldn't act on what someone called their machine, nor show it as
 /// something else.
 fn printable(text: &str) -> String {
     let turns = |character| matches!(character, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
@@ -769,8 +769,8 @@ fn status_lines(status: &Status, now: i64) -> Vec<(&'static str, String)> {
     }
     lines.extend([
         ("Users", users),
-        ("PCs", format!("{} online of {}", status.machines_online, status.machines)),
-        ("Dashboards", format!("{} open, {} watching a PC", status.dashboards, status.views)),
+        ("Machines", format!("{} online of {}", status.machines_online, status.machines)),
+        ("Dashboards", format!("{} open, {} watching a machine", status.dashboards, status.views)),
         ("Database", size(status.database_bytes)),
         ("Backups", backups),
         ("Mail", if status.mail { "on" } else { "off" }.to_owned()),
@@ -804,7 +804,7 @@ fn describe_users(users: &[UserLine]) -> String {
             user.notes(),
         ]
     });
-    table(["EMAIL", "PCS ONLINE", "SINCE", ""], rows)
+    table(["EMAIL", "MACHINES ONLINE", "SINCE", ""], rows)
 }
 
 impl MachineLine {
@@ -820,7 +820,7 @@ impl MachineLine {
 
 fn describe_machines(machines: &[MachineLine], now: i64) -> String {
     if machines.is_empty() {
-        return "No PCs yet.".to_owned();
+        return "No machines yet.".to_owned();
     }
     let rows = machines.iter().map(|machine| {
         [
@@ -831,7 +831,7 @@ fn describe_machines(machines: &[MachineLine], now: i64) -> String {
             if machine.viewers == 0 { String::new() } else { format!("{} watching", machine.viewers) },
         ]
     });
-    table(["PC", "OWNER", "SEEN", "RELEASE", ""], rows)
+    table(["MACHINE", "OWNER", "SEEN", "RELEASE", ""], rows)
 }
 
 impl ActivityLine {
@@ -1178,7 +1178,7 @@ mod tests {
             "Relay        1.2.3 (protocol 9), up 10 days",
             "Certificate  until 1970-02-10 (30 days left)",
             "Users        3, 1 disabled, 1 open invite",
-            "PCs          2 online of 5",
+            "Machines     2 online of 5",
             "Database     3 MB",
             "Backups      last 24 hours ago, every 24 h, 7 kept in /b",
         ] {
@@ -1200,7 +1200,7 @@ mod tests {
         let rows = [["a".to_owned(), "1".to_owned()], ["long".to_owned(), String::new()]];
         assert_eq!(table(["X", "Y"], rows.into_iter()), "X     Y\na     1\nlong");
         assert_eq!(printable("a\x1b[2Jb\nc\u{9b}\u{202e}"), "a[2Jbc");
-        // A PC's name can't add a line of its own to the list, or colours.
+        // A machine's name can't add a line of its own to the list, or colours.
         let name = json!([{ "name": "x\nroot  admin", "owner": "\u{1b}[31ma" }]);
         assert_eq!(clean(name), json!([{ "name": "xroot  admin", "owner": "[31ma" }]));
     }

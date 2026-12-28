@@ -708,7 +708,7 @@ class _MachinesPageState extends State<MachinesPage> {
     children: [
       Text('No machines yet', style: Theme.of(context).textTheme.titleMedium),
       const Text(
-        'Add a PC by enrolling it with a one-time code, or ask someone on this server to share one of theirs with '
+        'Add a machine by enrolling it with a one-time code, or ask someone on this relay to share one of theirs with '
         'your account.',
         style: TextStyle(color: Hawk.fg2, height: 1.5),
       ),
@@ -904,7 +904,7 @@ String roleName(String role) => switch (role) {
   'owner' => 'Owner',
   'control' => 'Can control',
   'view' => 'View only',
-  'dev' => 'Shell only',
+  'dev' => 'Terminal only',
   _ => role,
 };
 

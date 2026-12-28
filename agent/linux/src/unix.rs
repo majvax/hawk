@@ -67,7 +67,7 @@ struct Setup {
     /// The one-time code from "Add machine". Not needed again
     #[arg(long, requires = "relay")]
     code: Option<String>,
-    /// Shells and scripts, for the owner and "shell only" shares. Off on a new
+    /// Shells and scripts, for the owner and "terminal only" shares. Off on a new
     /// machine; left as it is otherwise
     #[arg(long)]
     shell: Option<Switch>,

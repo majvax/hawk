@@ -44,7 +44,7 @@ a relay as new as the dashboard; the machines need no update.
 GPU numbers come from Windows' own counters, so they work with any
 graphics card and no vendor software.
 
-On a [Linux computer](/docs/machine#linux-computers), `hawk-agent` reads them
+On a [Linux machine](/docs/machine#linux-machines), `hawk-agent` reads them
 from the kernel. Graphics cards show there if their driver says how busy they
 are, which AMD's does; the kernel's own threads aren't listed. How long it keeps
 them is in its [config file](/docs/machine-config#metrics), as on Windows.
@@ -171,10 +171,10 @@ margin stops at 0% or 100%: CPU over 1% is over at 0%, free space under 99% at
 an hour go out for one account, and at most 20 text messages a day.
 
 **Who reads them:** unlike the numbers themselves, an alert isn't end-to-end
-encrypted. The server passes it on, and so does the service you chose. Tick a
+encrypted. The relay passes it on, and so does the service you chose. Tick a
 way under **Without details** and it only says that the machine needs
-attention, and the server isn't told more either. **Offline** is always said
-in full: the server knows that anyway.
+attention, and the relay isn't told more either. **Offline** is always said
+in full: the relay knows that anyway.
 
 A webhook gets this, `event` being `alert`, `over` or `test`:
 

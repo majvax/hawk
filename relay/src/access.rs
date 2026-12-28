@@ -192,8 +192,8 @@ pub async fn enforce(State(gate): State<Arc<Gate>>, request: Request, next: Next
     // Their own address is no secret to them, and it's what whoever runs the
     // relay needs to let them in.
     let message = match address {
-        Some(address) => format!("your address, {address}, isn't allowed to use this server"),
-        None => "this server couldn't tell your address, so it can't let you in".to_owned(),
+        Some(address) => format!("your address, {address}, isn't allowed to use this relay"),
+        None => "this relay couldn't tell your address, so it can't let you in".to_owned(),
     };
     if request.uri().path().starts_with("/api/") {
         (StatusCode::FORBIDDEN, Json(json!({ "error": message }))).into_response()

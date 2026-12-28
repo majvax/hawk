@@ -30,7 +30,7 @@ import { Alert, ConfirmButton, Segmented, Tag, errorMessage } from "../ui.js";
 const SHARE_ROLES = [
   ["view", "View only"],
   ["control", "Can control"],
-  ["dev", "Shell only"],
+  ["dev", "Terminal only"],
 ] as const;
 
 type Duration = "forever" | "30m" | "1h" | "2h" | "8h" | "1d" | "1w" | "until";
@@ -382,7 +382,7 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
           </button>
         </div>
         <p className="prose" style={{ fontSize: 12 }}>
-          They need an account on this server first. View only can watch the screen but never send input. A
+          They need an account on this relay first. View only can watch the screen but never send input. A
           temporary share is revoked when it runs out, cutting off a live view; one viewing only ends the share once
           they stop watching. Analytics lets them see the machine's health and its processes. Sharing again with the same person replaces the terms. Your browser signs each share,
           and the machine checks the signature itself.

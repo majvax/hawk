@@ -41,7 +41,7 @@ your machines. Two kinds of second factor work, and you can have both:
 
 - **A passkey**: a security key (YubiKey, Titan), Windows Hello, Touch ID,
   or your phone. Nothing to type, and it can't be phished: it only answers
-  this server's own pages.
+  this relay's own pages.
 - **An authenticator app**: a 6-digit code from Google Authenticator,
   Aegis, 1Password, ...
 
@@ -61,10 +61,10 @@ of them works. Adding or removing one signs out your other sessions, and
 needs your password (the first) or a fresh second factor (later ones).
 
 **Passkeys don't work in the desktop app**, and on a dashboard hosted
-away from the server's domain (see
+away from the relay's domain (see
 [Running the relay](/docs/relay#passkeys)): there, sign in with a code. If
 you use the app, keep an authenticator app as well, or your recovery
-codes at hand. Passkeys are also tied to the server's domain: if the
+codes at hand. Passkeys are also tied to the relay's domain: if the
 admin changes it (or turns passkeys off), yours stop working, and an
 account with only passkeys signs in with a recovery code.
 

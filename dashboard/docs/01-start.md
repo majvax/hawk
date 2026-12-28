@@ -1,8 +1,8 @@
 # Getting started
 
-Hawk lets you use your own Windows PCs from any browser, through a relay
+Hawk lets you use your own machines, Windows or Linux, from any browser, through a relay
 server you run yourself. No port forwarding, no third-party service: the
-PC and the browser both connect *out* to your relay, and the relay pairs
+machine and the browser both connect *out* to your relay, and the relay pairs
 them.
 
 ## The three parts

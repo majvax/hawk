@@ -18,7 +18,7 @@ enum KeyCheck {
 String relayHost(Client client) => client.relay().replaceFirst(RegExp('^https?://'), '');
 
 /// What hawk-setup needs to add a machine, as a file it finds beside itself
-/// (installer/src/setup_file.rs reads it). As in dashboard/src/setupFile.ts:
+/// (setup/src/setup_file.rs reads it). As in dashboard/src/setupFile.ts:
 /// change them together.
 ({String name, String text}) setupFile(NewCode code, String relay) => (
   // hawk-setup looks for this name. A port's colon can't be in one.
@@ -27,5 +27,5 @@ String relayHost(Client client) => client.relay().replaceFirst(RegExp('^https?:/
       '${const JsonEncoder.withIndent('  ').convert({'hawkSetup': 1, 'relay': relay, 'pin': code.pin, 'code': code.code, 'expiresAt': code.expiresAt})}\n',
 );
 
-String installCommand(NewCode code, String relay, {String program = 'hawk-setup install machine'}) =>
+String installCommand(NewCode code, String relay, {String program = 'hawk-setup install agent'}) =>
     '$program --relay $relay${code.pin == null ? '' : ' --pin ${code.pin}'} --code ${code.code}';

@@ -86,7 +86,7 @@ pub async fn tell(state: &AppState, way: &str, told: &Told) -> Result<(), String
     let (id, sealed) = (way.to_owned(), state.secret_key.seal(&json, &context(way)));
     state.db.call(move |conn| put(conn, &id, &sealed)).await.map_err(|error| {
         error!(%error, "keeping an alert for a phone failed");
-        "this server couldn't keep it".to_owned()
+        "this relay couldn't keep it".to_owned()
     })?;
     state.alerts.phones.ring(way);
     Ok(())

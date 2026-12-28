@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'src/rust/api.dart';
 import 'touch_gestures.dart';
 
-/// The PC's picture in the room there is, driven by fingers. A mouse or a pen
+/// The machine's picture in the room there is, driven by fingers. A mouse or a pen
 /// on it is the [picture]'s own to deal with.
 class TouchView extends StatefulWidget {
   const TouchView({
@@ -43,7 +43,7 @@ class TouchViewState extends State<TouchView> {
   /// Where the picture sits, unzoomed.
   Rect _picture = Rect.zero;
 
-  /// The PC's pointer, as fractions of the picture. The stream doesn't show it,
+  /// The machine's pointer, as fractions of the picture. The stream doesn't show it,
   /// so it's drawn.
   Offset _pointer = const Offset(0.5, 0.5);
 
@@ -66,7 +66,7 @@ class TouchViewState extends State<TouchView> {
   @override
   void dispose() {
     _due?.cancel();
-    // Nothing stays pressed on the PC.
+    // Nothing stays pressed on the machine.
     _run(_gestures.reset());
     super.dispose();
   }
@@ -105,7 +105,7 @@ class TouchViewState extends State<TouchView> {
           _aim(Offset(at.dx / _shown.width, at.dy / _shown.height));
           _sendPointer();
         case PressButton(:final right, :final down):
-          // It goes where it's drawn, whatever moved the PC's meanwhile.
+          // It goes where it's drawn, whatever moved the machine's meanwhile.
           if (down && widget.mode == TouchMode.trackpad) _sendPointer();
           widget.client.pressButton(button: right ? MouseButton.right : MouseButton.left, down: down);
         case TurnWheel(:final x, :final y):

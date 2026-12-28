@@ -6,7 +6,7 @@ import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// What a PC calls all of its displays in one picture.
+/// What a machine calls all of its displays in one picture.
 const allDisplays = 'all';
 
 /// "Display 2" for DISPLAY2, as Windows' own settings number them.
@@ -16,7 +16,7 @@ String displayLabel(String id) {
   return number == null ? id : 'Display $number';
 }
 
-/// The PC's displays, to scale and where they sit, to pick one from. Gives
+/// The machine's displays, to scale and where they sit, to pick one from. Gives
 /// back its id.
 class DisplaysDialog extends StatelessWidget {
   const DisplaysDialog({super.key, required this.displays, required this.current});

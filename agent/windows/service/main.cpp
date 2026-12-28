@@ -558,7 +558,7 @@ struct Connection {
     std::unique_ptr<svc::FileTransfers>& files;
     std::unique_ptr<svc::ClipboardImages>& images;
     svc::ShellSessions*                  shells;  // null with [[shell]] off; outlives the connection
-    svc::Scripts*                        scripts;  // null with [[jobs]] or [[shell]] off; likewise
+    svc::Scripts*                        scripts;  // null with [[scripts]] or [[shell]] off; likewise
     std::unique_ptr<svc::MetricsChannel>& metrics;
     svc::MetricsRecorder*                recorder;  // null with [[metrics]] off
     // Changed by the owner from the dashboard: what applies live is
@@ -1289,7 +1289,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
     // Likewise: a shell goes on while the relay is unreachable, for its
     // viewer to come back to.
     const auto shells = config.shell.enabled ? std::make_unique<svc::ShellSessions>(config.shell) : nullptr;
-    const auto scripts = config.shell.enabled && config.jobs.enabled
+    const auto scripts = config.shell.enabled && config.scripts.enabled
                              ? std::make_unique<svc::Scripts>(svc::ScriptsOptions{
                                    .folder = R"(C:\ProgramData\HawkAgent\scripts)", .system = config.shell.system})
                              : nullptr;

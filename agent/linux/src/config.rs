@@ -79,7 +79,7 @@ const SETTINGS: &[Setting] = &[
     Setting {
         key: "shell.enabled",
         kind: Kind::Flag(false),
-        description: "A shell for the owner and shell-only shares, as whoever is signed in.",
+        description: "A shell for the owner and terminal-only shares, as whoever is signed in.",
         live: false,
         locked: true,
         broken: Some(Value::Flag(false)),
@@ -118,7 +118,7 @@ const SETTINGS: &[Setting] = &[
         broken: None,
     },
     Setting {
-        key: "jobs.enabled",
+        key: "scripts.enabled",
         kind: Kind::Flag(true),
         description: "Scripts sent from the dashboard, for the owner and shares with a shell. Off wherever \
                       shell.enabled is.",
@@ -267,7 +267,7 @@ impl Config {
     }
 
     pub fn scripts(&self) -> bool {
-        self.shells() && self.flag("jobs.enabled")
+        self.shells() && self.flag("scripts.enabled")
     }
 
     /// None when it isn't to measure itself.
@@ -293,7 +293,7 @@ impl Config {
         let listed = |key: &str| locked.iter().any(|name| name == key);
         listed(setting.key)
             || match setting.key {
-                "jobs.enabled" => listed("shell.enabled"),
+                "scripts.enabled" => listed("shell.enabled"),
                 "shell.system" | "shell.user" => listed("shell.enabled") || listed("shell.command"),
                 _ => false,
             }
@@ -452,7 +452,7 @@ const NEW: &str = r#"# Hawk machine settings. Changes take effect when the agent
 # Only root can change this file, and nothing on the relay can widen what
 # it allows.
 
-# A shell, and scripts, for the owner and "shell only" shares, as whoever is
+# A shell, and scripts, for the owner and "terminal only" shares, as whoever is
 # signed in at the screen. Off unless turned on here.
 [[shell]]
 enabled = false
@@ -652,7 +652,7 @@ mod tests {
             assert!(!config.shells() && !config.root_shells() && config.history_days() == Some(9), "{shell}");
         }
         assert!(!load("[shell]\nenabled = true\n").shells());
-        assert!(!load("[[shell]]\nenabled = true\n[[jobs]]\nenabled = 1\n").scripts());
+        assert!(!load("[[shell]]\nenabled = true\n[[scripts]]\nenabled = 1\n").scripts());
         assert!(load("[[displays]]\nshareable = \"some\"\n").only_primary());
         assert!(load("[[relay]]\nurl = \"https://relay.example.com\"\n").relay().is_none());
         // Nothing can be made of it, or of what it locks.
@@ -682,7 +682,7 @@ mod tests {
     #[test]
     fn only_what_is_not_locked_changes_and_only_to_what_it_can_be() {
         let refused = |text: &str, change: Json| edit(text, &changes(change)).unwrap_err();
-        for key in ["shell.enabled", "shell.system", "jobs.enabled"] {
+        for key in ["shell.enabled", "shell.system", "scripts.enabled"] {
             assert!(refused("", json!({ key: true })).contains("locked"), "{key}");
         }
         assert!(refused("", json!({ "relay.url": "wss://evil.example" })).contains("locked"));
@@ -691,7 +691,7 @@ mod tests {
         // The machine's own list replaces that one.
         assert!(edit("[[locked]]\nkeys = []\n", &changes(json!({ "shell.enabled": true }))).unwrap().1.shells());
         assert!(refused("[[locked]]\nkeys = [\"stream.quality\"]\n", json!({ "stream.quality": "low" })).contains("locked"));
-        for change in [json!({ "jobs.enabled": true }), json!({ "shell.system": true }), json!({ "shell.user": "kim" })] {
+        for change in [json!({ "scripts.enabled": true }), json!({ "shell.system": true }), json!({ "shell.user": "kim" })] {
             assert!(refused("[[locked]]\nkeys = [\"shell.enabled\"]\n", change).contains("locked"));
         }
 

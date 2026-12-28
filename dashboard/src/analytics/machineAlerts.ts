@@ -110,7 +110,7 @@ export const WAY_KINDS: readonly { kind: WayKind; label: string; hint: string; e
 // The ones that can be told: a number that isn't confirmed can't.
 export const usableWays = (ways: AlertWay[]): AlertWay[] => ways.filter((way) => way.confirmed !== false);
 
-// What this server can do for this account.
+// What this relay can do for this account.
 export const offered = (kind: WayKind, view: AlertWays | null): boolean =>
   kind === "email" ? view?.email === true : kind === "sms" ? view?.sms === true : true;
 

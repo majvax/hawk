@@ -173,7 +173,7 @@ export function passkeyError(error: unknown): Error {
     case "InvalidStateError":
       return new Error("this passkey is already registered on your account");
     case "SecurityError":
-      return new Error("this page isn't allowed to use this server's passkeys");
+      return new Error("this page isn't allowed to use this relay's passkeys");
     default:
       return new Error(error.message || "the passkey didn't work");
   }
