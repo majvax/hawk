@@ -8,6 +8,7 @@
 import type { DashboardCommand, DashboardEvent, Machine } from "../protocol.js";
 import type { ChannelMessage } from "../security/e2e.js";
 import { PART_BYTES, type RunRecord, type RunState, SCRIPT_OP, isOver, parseRun } from "./protocol.js";
+import { type Planned, type Schedule, type ScheduleGroup, groupSchedules, newScheduleId, parseSchedule } from "./schedules.js";
 
 // "sending": it hasn't said yet that it has it. "refused": it never will.
 export type Phase = "sending" | "refused" | RunState;
@@ -38,6 +39,7 @@ export interface Sent {
   at: number; // unix milliseconds
   script: string | null; // null for one that was only found on the machines
   mine: boolean;
+  schedule: string | null; // whose turn it was, if nobody sent it just then
   results: Result[];
   // Machines it was meant for too, once it's been seen on the first.
   rest: string[];
@@ -46,9 +48,11 @@ export interface Sent {
 export interface RunnerState {
   sent: Sent[]; // the newest first
   looking: boolean; // asking the machines for earlier ones
+  schedules: ScheduleGroup[];
+  asked: boolean; // whether the machines were asked for their schedules
 }
 
-export const NOTHING_SENT: RunnerState = { sent: [], looking: false };
+export const NOTHING_SENT: RunnerState = { sent: [], looking: false, schedules: [], asked: false };
 
 // What it needs of a ViewSession.
 export interface ScriptSession {
@@ -86,6 +90,26 @@ export interface Order {
   first?: string;
 }
 
+// What's to be a schedule, or to replace one with the same id.
+export interface Plan extends Pick<Schedule, "name" | "language" | "minutes" | "system" | "when" | "catchUp"> {
+  id?: string;
+  paused?: boolean;
+  script: string;
+  machines: string[];
+  // Those that have it and shouldn't any more.
+  remove?: string[];
+}
+
+// Something asked about schedules, until the machine answers. Each can be
+// asked twice and comes to the same.
+interface Task {
+  machineId: string;
+  id: string; // the schedule's, or LIST
+  say: (link: Link) => void;
+  done: (error: string | null) => void;
+  text?: Uint8Array[]; // of its script, as it comes
+}
+
 interface Job {
   id: string;
   machineId: string;
@@ -104,6 +128,7 @@ interface Link {
   elevated: boolean;
   asked: boolean; // for a fresh factor, for this link
   ready: boolean;
+  listing: boolean; // part of its schedules came, and there are more
   sending: Promise<void>;
   receiving: Promise<void>;
 }
@@ -114,6 +139,7 @@ const RETRY_BASE_MS = 1000;
 const RETRY_MAX_MS = 30_000;
 const IDLE_MS = 5000;
 const STEP_UP_MS = 60_000;
+const LIST = "schedules"; // too short for a schedule's own id
 // Under what the relay takes from one connection, over which it drops.
 const BYTES_PER_SECOND = 512 * 1024;
 
@@ -124,6 +150,11 @@ export class ScriptRunner {
   private readonly sent = new Map<string, Omit<Sent, "results">>();
   private readonly links = new Map<string, Link>();
   private readonly looking = new Set<string>();
+  private readonly finding = new Set<string>(); // runs to read as soon as they're listed
+  private tasks: Task[] = [];
+  private readonly planned = new Map<string, Planned[]>(); // by the schedule's id
+  private readonly plans = new Map<string, Schedule>(); // as they were sent from here
+  private asked = false;
   private machines = new Map<string, Machine>();
   private connection: Connection | null = null;
   private able = false; // connected, and it has said which machines there are
@@ -147,6 +178,7 @@ export class ScriptRunner {
       at: Date.now(),
       script: order.script,
       mine: true,
+      schedule: null,
       rest: order.machines.filter((machine) => !now.includes(machine)),
     });
     this.add(id, now, machines);
@@ -197,6 +229,134 @@ export class ScriptRunner {
       if (link?.ready === true) this.ask(link, job);
     }
     this.settle();
+  }
+
+  // One that the machines ran by themselves, with its output.
+  find(id: string, machines: readonly Machine[]): void {
+    this.finding.add(id);
+    this.read(id);
+    this.lookBack(machines);
+  }
+
+  // Has this account's own machines say what runs on them by itself.
+  findSchedules(machines: readonly Machine[]): void {
+    this.asked = true;
+    for (const machine of machines) {
+      if (!machine.online || (machine.scripts ?? []).length === 0 || machine.role !== "owner") continue;
+      this.do({
+        machineId: machine.id,
+        id: LIST,
+        say: (link) => this.say(link, SCRIPT_OP.schedules, { id: LIST }),
+        done: () => {},
+      });
+    }
+    this.publish();
+    this.settle();
+  }
+
+  // Returns its id.
+  schedule(plan: Plan, machines: readonly Machine[]): string {
+    const id = plan.id ?? newScheduleId();
+    const script = new TextEncoder().encode(plan.script);
+    const { name, language, minutes, system, when, catchUp, paused = false } = plan;
+    const header = {
+      id,
+      name,
+      language,
+      minutes,
+      length: script.length,
+      when,
+      catch_up: catchUp,
+      paused,
+      ...(system && { account: "system" }),
+    };
+    this.asked = true;
+    this.plans.set(id, { id, name, language, minutes, system, when, catchUp, paused, next: null, latest: null });
+    this.change(id, plan.machines, machines, (link) => {
+      this.say(link, SCRIPT_OP.schedule, header, script.subarray(0, PART_BYTES));
+      this.sayRest(link, id, script);
+    });
+    this.remove(id, plan.remove ?? [], machines);
+    this.settle();
+    return id;
+  }
+
+  unschedule(id: string, targets: readonly string[], machines: readonly Machine[]): void {
+    this.remove(id, targets, machines);
+    this.settle();
+  }
+
+  pause(id: string, paused: boolean, targets: readonly string[], machines: readonly Machine[]): void {
+    this.change(id, targets, machines, (link) => this.say(link, SCRIPT_OP.pause, { id, paused }));
+    this.settle();
+  }
+
+  // A schedule's script, from a machine that has it.
+  scriptOf(id: string, machineId: string): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const text: Uint8Array[] = [];
+      this.do({
+        machineId,
+        id,
+        text,
+        say: (link) => {
+          text.length = 0;
+          this.say(link, SCRIPT_OP.script, { id });
+        },
+        done: (error) => (error === null ? resolve(new TextDecoder().decode(join(text))) : reject(new Error(error))),
+      });
+      this.settle();
+    });
+  }
+
+  private remove(id: string, targets: readonly string[], machines: readonly Machine[]): void {
+    this.change(id, targets, machines, (link) => this.say(link, SCRIPT_OP.unschedule, { id }));
+  }
+
+  private change(id: string, targets: readonly string[], machines: readonly Machine[], say: (link: Link) => void): void {
+    for (const machineId of targets) {
+      const machine = machines.find((candidate) => candidate.id === machineId);
+      if (machine === undefined) continue;
+      const planned = this.plannedOn(id, machine);
+      planned.busy = true;
+      planned.message = null;
+      this.do({
+        machineId,
+        id,
+        say,
+        done: (error) => {
+          planned.busy = false;
+          planned.message = error;
+        },
+      });
+    }
+    this.publish();
+  }
+
+  private plannedOn(id: string, machine: Machine): Planned {
+    const all = this.planned.get(id) ?? [];
+    this.planned.set(id, all);
+    let planned = all.find((one) => one.machineId === machine.id);
+    if (planned === undefined) {
+      planned = { machineId: machine.id, machine: machine.name, schedule: null, busy: false, message: null };
+      all.push(planned);
+    }
+    return planned;
+  }
+
+  // The last thing asked of a schedule is what counts.
+  private do(task: Task): void {
+    const same = (other: Task): boolean => other.machineId === task.machineId && other.id === task.id;
+    for (const other of this.tasks.filter(same)) if (other.text !== undefined) other.done("It was changed meanwhile.");
+    this.tasks = [...this.tasks.filter((other) => !same(other)), task];
+    const link = this.links.get(task.machineId);
+    if (link?.ready === true) task.say(link);
+  }
+
+  private finish(machineId: string, id: string | null, error: string | null): void {
+    const over = this.tasks.filter((task) => task.machineId === machineId && (id === null || task.id === id));
+    this.tasks = this.tasks.filter((task) => !over.includes(task));
+    for (const task of over) task.done(error);
   }
 
   // Lets go of everything. Machines go on with what they have.
@@ -254,7 +414,7 @@ export class ScriptRunner {
   // Has a connection, and a view of every machine that owes something, and
   // lets go of the others.
   private settle(): void {
-    const wanted = new Set([...this.looking, ...this.jobs.filter((job) => job.wanted).map((job) => job.machineId)]);
+    const wanted = this.owing();
     if (wanted.size === 0) {
       if (this.connection !== null && this.timer === null) this.later(IDLE_MS, () => this.hangUp());
       return;
@@ -273,10 +433,19 @@ export class ScriptRunner {
         continue;
       }
       if (this.looking.delete(id)) this.publish();
+      if (this.tasks.some((task) => task.machineId === id)) {
+        this.finish(id, null, "It went offline before it answered.");
+        this.publish();
+      }
       if (machine === undefined) this.refuse(id, "You no longer have access to this machine.");
       else this.setAway(id, true);
     }
     for (const id of [...this.links.keys()]) if (!wanted.has(id)) this.drop(id, true);
+  }
+
+  private owing(): Set<string> {
+    const jobs = this.jobs.filter((job) => job.wanted);
+    return new Set([...this.looking, ...[...jobs, ...this.tasks].map(({ machineId }) => machineId)]);
   }
 
   private later(delay: number, act: () => void): void {
@@ -322,8 +491,7 @@ export class ScriptRunner {
         // One that doesn't know such views would capture every screen.
         this.able = event.numbers === true;
         if (!this.able) {
-          const owing = new Set([...this.looking, ...this.jobs.filter((job) => job.wanted).map((job) => job.machineId)]);
-          for (const id of owing) this.refuse(id, "This relay is too old for scripts: update it.");
+          for (const id of this.owing()) this.refuse(id, "This relay is too old for scripts: update it.");
           return;
         }
         this.settle();
@@ -409,6 +577,7 @@ export class ScriptRunner {
       elevated: false,
       asked: false,
       ready: false,
+      listing: false,
       sending: Promise.resolve(),
       receiving: Promise.resolve(),
     };
@@ -436,6 +605,7 @@ export class ScriptRunner {
     this.setAway(link.machineId, false);
     for (const job of this.jobs) if (job.wanted && job.machineId === link.machineId) this.ask(link, job);
     if (this.looking.has(link.machineId)) this.say(link, SCRIPT_OP.runs, { id: "runs" });
+    for (const task of this.tasks) if (task.machineId === link.machineId) task.say(link);
   }
 
   // For the rest of its output, or first to run it at all.
@@ -450,11 +620,15 @@ export class ScriptRunner {
       const { name, language, minutes } = sent;
       const header = { id, name, language, minutes, length: script.length, ...(sent.system && { account: "system" }) };
       this.say(link, SCRIPT_OP.run, header, script.subarray(0, PART_BYTES));
-      for (let offset = PART_BYTES; offset < script.length; offset += PART_BYTES) {
-        this.say(link, SCRIPT_OP.part, { id, offset }, script.subarray(offset, offset + PART_BYTES));
-      }
+      this.sayRest(link, id, script);
     }
     if (job.stopping) this.say(link, SCRIPT_OP.stop, { id });
+  }
+
+  private sayRest(link: Link, id: string, script: Uint8Array): void {
+    for (let offset = PART_BYTES; offset < script.length; offset += PART_BYTES) {
+      this.say(link, SCRIPT_OP.part, { id, offset }, script.subarray(offset, offset + PART_BYTES));
+    }
   }
 
   private say(link: Link, op: number, header: object, data?: Uint8Array): void {
@@ -483,6 +657,24 @@ export class ScriptRunner {
     if (op === SCRIPT_OP.listed) {
       this.hearList(link, data);
       if (header.last === true) this.looking.delete(link.machineId);
+      this.publish();
+      this.settle();
+      return;
+    }
+    const { machineId } = link;
+    const task = this.tasks.find((candidate) => candidate.id === header.id && candidate.machineId === machineId);
+    if (op === SCRIPT_OP.scheduled || (task !== undefined && (op === SCRIPT_OP.text || op === SCRIPT_OP.error))) {
+      if (op === SCRIPT_OP.scheduled) this.hearSchedules(link, header, data);
+      if (op === SCRIPT_OP.text && task !== undefined) {
+        if (task.text === undefined) return;
+        task.text.push(data);
+        const length = task.text.reduce((sum, part) => sum + part.length, 0);
+        if (typeof header.length === "number" && length < header.length) return;
+        this.finish(machineId, task.id, null);
+      }
+      if (op === SCRIPT_OP.error) {
+        this.finish(machineId, String(header.id), typeof header.message === "string" ? header.message : "The machine refused.");
+      }
       this.publish();
       this.settle();
       return;
@@ -572,18 +764,55 @@ export class ScriptRunner {
       if (run === null) continue;
       if (this.jobs.some((job) => job.id === run.id && job.machineId === link.machineId)) continue;
       if (!this.sent.has(run.id)) {
-        const { id, name, language, minutes, system, sent: at, mine } = run;
-        this.sent.set(id, { id, name, language, minutes, system, at, mine, script: null, rest: [] });
+        const { id, name, language, minutes, system, sent: at, mine, schedule } = run;
+        this.sent.set(id, { id, name, language, minutes, system, at, mine, schedule, script: null, rest: [] });
       }
       const job = this.job(run.id, machine);
       this.take(job, run);
       job.wanted = false;
       job.result.loaded = isOver(run.state) && run.length === 0;
+      if (!job.result.loaded && this.finding.has(run.id)) {
+        job.wanted = true;
+        this.ask(link, job);
+      }
+    }
+  }
+
+  // All a machine has, or how one of them is now that it was changed.
+  private hearSchedules(link: Link, { id, last }: Record<string, unknown>, data: Uint8Array): void {
+    const machine = this.machines.get(link.machineId);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(new TextDecoder().decode(data));
+    } catch {
+      return;
+    }
+    if (!Array.isArray(parsed) || machine === undefined || typeof id !== "string") return;
+    const schedules = parsed.map(parseSchedule).filter((schedule) => schedule !== null);
+    // Said of those it has after this, unless one is on its way.
+    if (id === LIST && !link.listing) this.forget(machine.id, (one) => !one.busy);
+    link.listing = id === LIST && last !== true;
+    if (id !== LIST && schedules.length === 0) this.forget(machine.id, () => true, id);
+    for (const schedule of schedules) {
+      const planned = this.plannedOn(schedule.id, machine);
+      planned.schedule = schedule;
+      planned.machine = machine.name;
+    }
+    if (last === true) this.finish(machine.id, id, null);
+  }
+
+  private forget(machineId: string, which: (planned: Planned) => boolean, only?: string): void {
+    for (const [id, all] of [...this.planned]) {
+      if (only !== undefined && only !== id) continue;
+      const left = all.filter((one) => one.machineId !== machineId || !which(one));
+      if (left.length > 0) this.planned.set(id, left);
+      else this.planned.delete(id);
     }
   }
 
   private refuse(machineId: string, reason: string): void {
     this.looking.delete(machineId);
+    this.finish(machineId, null, reason);
     for (const job of this.jobs) {
       if (job.machineId !== machineId || !job.wanted) continue;
       job.wanted = false;
@@ -618,6 +847,21 @@ export class ScriptRunner {
       results: this.jobs.filter((job) => job.id === one.id).map((job) => ({ ...job.result })),
     }));
     sent.sort((a, b) => b.at - a.at);
-    this.options.onChange({ sent, looking: this.looking.size > 0 });
+    this.options.onChange({
+      sent,
+      looking: this.looking.size > 0 || this.tasks.some((task) => task.id === LIST),
+      schedules: groupSchedules(new Map([...this.planned].map(([id, all]) => [id, all.map((one) => ({ ...one }))])), this.plans),
+      asked: this.asked,
+    });
   }
+}
+
+function join(parts: readonly Uint8Array[]): Uint8Array {
+  const whole = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
+  let offset = 0;
+  for (const part of parts) {
+    whole.set(part, offset);
+    offset += part.length;
+  }
+  return whole;
 }

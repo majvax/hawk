@@ -3665,8 +3665,21 @@ a.btn {
   border-right: 1px solid var(--line);
 }
 
+.scripts-form {
+  display: grid;
+}
+
 .scripts-composer .field {
   min-width: 0;
+}
+
+.scripts-composer .seg {
+  justify-self: start;
+  max-width: 100%;
+}
+
+.scripts-results > .block-head > .btn {
+  margin-left: auto;
 }
 
 .scripts-composer .form-row > .field {
@@ -3875,6 +3888,51 @@ a.btn {
   border-top: 1px solid var(--line);
 }
 
+.scripts-week .chip {
+  height: 28px;
+  padding: 0 9px;
+}
+
+.scripts-schedule-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+}
+
+.scripts-schedule-head > :first-child {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.scripts-schedule-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.scripts-planned {
+  margin: 0;
+  padding: 4px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--void);
+  list-style: none;
+}
+
+.scripts-planned li {
+  display: grid;
+  grid-template-columns: auto minmax(80px, 160px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  min-height: 28px;
+}
+
+.scripts-planned .faint {
+  text-align: right;
+}
+
 .scripts-review ul {
   display: grid;
   gap: 6px;
@@ -3914,6 +3972,16 @@ a.btn {
 
   .scripts-sent > button > .muted {
     display: none;
+  }
+
+  .scripts-planned li {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 6px 0;
+  }
+
+  .scripts-planned li > span:not(.dot) {
+    grid-column: 2;
+    text-align: left;
   }
 
   .scripts-group-head {
