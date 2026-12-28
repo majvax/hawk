@@ -48,6 +48,10 @@ have to trust with your screen.
   it printed. As SYSTEM only for the owner, where `shell.system` is on. The
   machine keeps a record of each that viewers can't erase, and its owner sees
   them all.
+- **Only a machine's owner can schedule a script.** It goes on running after
+  its sender has gone, so a share, which can end, isn't enough. The machine
+  keeps it and starts it: the relay can't read, add or start one. It
+  stops if the machine gets another owner.
 - **Ending a process** (the Processes tab) is a privileged request, like
   power actions: control, shell or the owner's role, a fresh second factor
   (the relay won't pass it on without), and the machine checks the role

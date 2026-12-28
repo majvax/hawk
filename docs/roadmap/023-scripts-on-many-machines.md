@@ -1,6 +1,6 @@
 # Scripts on many machines
 
-*Status: under way. Step 1 is built. Step 5 of [managing many machines](022-managing-many-machines.md).*
+*Status: under way. Steps 1 and 2 are built. Step 5 of [managing many machines](022-managing-many-machines.md).*
 
 Run a script on one machine, on all with a tag, or every night, and see how it
 went on each. It's the most useful part of looking after many computers and
@@ -71,6 +71,22 @@ Most harm will come from an honest script sent to the wrong machines.
 - The script can be 64 KB, and the last 256 KB of output is kept, for the last
   hundred runs.
 
+## Schedules
+
+- On days of the week, once a month, or every few hours counted from midnight,
+  by the machine's own clock. A shorter month uses its last day.
+- Kept by each machine, with an id they share. A turn's id is the schedule's
+  with the time it was due, so the results of one night are one page, and a
+  clock set back doesn't run it twice.
+- Missed by more than five minutes, it runs once when the machine is back, or not at
+  all if you'd rather. A turn that comes while the last still runs is passed
+  over, and so are those while it's paused.
+- Whether it still may run is checked at each turn: scripts and shells on,
+  `shell.system` for one as SYSTEM, and the same owner.
+- At most 20 on a machine, with the last 30 runs of each, within the hundred.
+- Not built: telling you when one fails. It would be one more kind of
+  [alert](022-managing-many-machines.md), decided on the machine.
+
 ## Machines that are off
 
 A session needs the machine to be there. For one that's off, the script would
@@ -89,7 +105,7 @@ machine and signed by the sender.
 
 1. *(built)* Run now on machines that are online, on Linux and Windows, with all results
    on one page.
-2. Schedules.
+2. *(built)* Schedules, kept and run by the machine.
 3. Saved scripts and a copy of the results, sealed with the account's own key.
 4. Waiting for machines that are off.
 

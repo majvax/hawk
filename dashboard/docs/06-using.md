@@ -370,9 +370,40 @@ Good to know:
   [config file](/docs/machine-config#shell) allows shells as SYSTEM.
 - **With two-factor on**, you're asked for a fresh code once, as for a shell.
 
+### On a schedule
+
+Under **When**, choose **On a schedule** to have a script run by itself: on days of
+the week, once a month, or every few hours. Only a machine's owner can.
+
+![The Schedules tab: a backup check that runs every day at 03:00, how it last went on each machine, and when it's next. On the left, the same schedule being changed](images/schedules.png)
+
+The machines keep the schedule and run it themselves, also while the relay is
+down and you're signed out. **Schedules**, beside **Sent**, asks your online
+machines for theirs: when each is next, and how it went last. **See its last run**
+opens what every machine printed, as for a script you sent.
+
+**Change** opens it in the form again. Machines you untick there lose it. One
+that's off keeps what it had: change it again when it's back. **Pause** keeps the
+schedule but doesn't run it, and **Remove** takes it off the machines, not what
+it already printed.
+
+- **By each machine's own clock.** 03:00 is 03:00 where the machine is.
+- **It doesn't wake a machine.** One that was off or asleep runs it once when
+  it's back, however many turns it missed. Untick **If a machine is off or asleep
+  then** to skip those instead.
+- **It doesn't overlap itself.** A turn that comes while the last is still
+  running is passed over.
+- **On Windows**, a missed one waits until someone signs in, unless it runs as
+  **SYSTEM**.
+- **You get no message when one fails.** The Schedules tab shows it.
+- A machine holds up to 20 schedules, and keeps the last 30 runs of each.
+
+### Turning scripts off
+
 Machines need a version that runs scripts, and shells turned on.
 [`[[jobs]]`](/docs/machine-config#scripts) in the config file keeps scripts off
-while leaving shells on; on Linux, `hawk-agent run --no-scripts`.
+while leaving shells on; on Linux, `hawk-agent run --no-scripts`. Schedules
+don't run meanwhile either.
 
 ## Config
 

@@ -12,6 +12,13 @@ Each release's section becomes its release notes (see
   where you may open a shell, sealed so the relay can't read it. In the native
   app too. Update the relay, then the machines. See
   [Using a machine](/docs/using#scripts).
+- **Scripts on a schedule.** Every night, on some days, once a month or every few
+  hours, on as many of your own machines as you choose. They keep the schedule and
+  run it by themselves, by their own clock, also with the relay down, and make up
+  for a turn they missed while they were off. See when each is next and how it
+  went last, on every machine at once, and change, pause or remove it. In the
+  native app too. See
+  [On a schedule](/docs/using#on-a-schedule).
 - **All your machines on one page.** The overview now shows every machine's CPU,
   memory and network on one time line, from the last five minutes to ninety
   days, with totals and every disk, the fullest first. Point at a moment to

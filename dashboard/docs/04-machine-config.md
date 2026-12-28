@@ -192,6 +192,9 @@ and `enabled = false` in `[[jobs]]` turns them off while shells stay on.
 
 - They run **as the signed-in user**, and fail with nobody signed in. As SYSTEM
   only when the owner asks for it and `shell.system` is on.
+- The owner can put them [on a schedule](/docs/using#on-a-schedule), which the
+  machine keeps and runs by itself. Turning scripts or shells off stops those
+  too, and turning `shell.system` off those that run as SYSTEM.
 - The machine keeps the last hundred, with the last 256 KB each printed, in
   `C:\ProgramData\HawkService\scripts`. Viewers can't delete them; removing the
   machine does.
