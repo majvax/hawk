@@ -76,14 +76,12 @@ pub struct Delivery {
     pub run: String,
     pub signed: Signed,
     pub sealed: Vec<u8>,
-    pub grant: Option<Signed>,
 }
 
 impl From<Delivery> for DeviceCommand {
     fn from(delivery: Delivery) -> Self {
         let SignedView { statement, signature } = SignedView::from(&delivery.signed);
-        let grant = delivery.grant.as_ref().map(SignedView::from);
-        Self::WaitingScript { run: delivery.run, statement, signature, grant, sealed: BASE64.encode(delivery.sealed) }
+        Self::WaitingScript { run: delivery.run, statement, signature, sealed: BASE64.encode(delivery.sealed) }
     }
 }
 
@@ -98,7 +96,7 @@ pub async fn on_mailbox(state: &AppState, machine_id: &str, connection: u64, sta
     };
     let takes = e2e::fields(&statement, MAILBOX_CONTEXT)
         .is_some_and(|fields| fields.get("scripts").is_some_and(|scripts| !scripts.is_empty()));
-    let machine = machine_id.to_owned();
+    let (fleets, machine) = (state.fleets.clone(), machine_id.to_owned());
     let signed = Signed { statement, signature };
     // From here on, so that one left right now isn't missed: the machine
     // knows it if it gets it twice.
@@ -109,7 +107,7 @@ pub async fn on_mailbox(state: &AppState, machine_id: &str, connection: u64, sta
         .db
         .call(move |conn| {
             db::set_mailbox(conn, &machine, &signed)?;
-            if takes { db::waiting_for_machine(conn, &machine, None, auth::now()) } else { Ok(Vec::new()) }
+            if takes { db::waiting_for_machine(conn, &fleets, &machine, None, auth::now()) } else { Ok(Vec::new()) }
         })
         .await;
     match waiting {
@@ -163,9 +161,12 @@ pub struct Listed {
 pub async fn list(State(state): State<AppState>, current: CurrentUser) -> Result<Json<Listed>, ApiError> {
     let user_id = current.user.id;
     let now = auth::now();
+    let fleets = state.fleets.clone();
     let (mailboxes, rows) = state
         .db
-        .call(move |conn| Ok((db::mailboxes(conn, user_id, now)?, db::waiting_scripts(conn, user_id, now)?)))
+        .call(move |conn| {
+            Ok((db::mailboxes(conn, &fleets, user_id, now)?, db::waiting_scripts(conn, &fleets, user_id, now)?))
+        })
         .await?;
     let mailbox = |(machine, signed): (String, Signed)| MailboxView { machine, signed: SignedView::from(&signed) };
     let view = |row: Row| WaitingView {
@@ -228,25 +229,25 @@ pub async fn leave(
     Json(body): Json<Leave>,
 ) -> Result<StatusCode, ApiError> {
     let (user_id, now) = (current.user.id, auth::now());
-    let id = machine_id.clone();
+    let (fleets, id) = (state.fleets.clone(), machine_id.clone());
     let (machine, key) = state
         .db
-        .call(move |conn| Ok((db::machine_for_user(conn, &id, user_id, now)?, db::user_key(conn, user_id)?)))
+        .call(move |conn| Ok((db::machine_for_user(conn, &fleets, &id, user_id, now)?, db::user_key(conn, user_id)?)))
         .await?;
     let machine = machine.ok_or(ApiError::NotFound)?;
-    if !machine.role.can_shell() || machine.single_view {
+    if !machine.may_leave_scripts() {
         return Err(ApiError::Forbidden);
     }
     let viewer = key.ok_or(ApiError::Forbidden)?.public_key;
     let waiting = read(&body, &machine_id, &run, &viewer, now).map_err(ApiError::bad_request)?;
-    let id = machine_id.clone();
+    let (fleets, id) = (state.fleets.clone(), machine_id.clone());
     let kept = state
         .db
         .call(move |conn| {
             if !db::leave_script(conn, user_id, &id, &waiting, now)? {
                 return Ok(None);
             }
-            db::waiting_for_machine(conn, &id, Some((user_id, &waiting.run)), now).map(Some)
+            db::waiting_for_machine(conn, &fleets, &id, Some((user_id, &waiting.run)), now).map(Some)
         })
         .await?;
     let Some(kept) = kept else {

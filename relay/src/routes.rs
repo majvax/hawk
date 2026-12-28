@@ -25,6 +25,7 @@ use crate::db::{self, EnrollmentOwner, MachineAuth};
 use crate::e2e;
 use crate::machine_alerts;
 use crate::error::ApiError;
+use crate::fleets;
 use crate::script_results;
 use crate::waiting_scripts;
 use crate::metrics::{METRICS, Peer};
@@ -198,6 +199,7 @@ async fn authenticate_device(
     let Some(DeviceMessage::Hello {
         machine_id: hostname,
         machine,
+        fleet_number,
         enroll_code_hash,
         public_key,
         key_storage,
@@ -218,7 +220,7 @@ async fn authenticate_device(
     let hostname: String = hostname.chars().take(255).collect();
     let version = version.map(|version| version.chars().take(32).collect::<String>());
     let scripts = names(&scripts).map(str::to_owned).collect();
-    let info = DeviceInfo { version, protocol: protocol.unwrap_or(0), sleep, hibernate, scripts };
+    let info = DeviceInfo { version, protocol: protocol.unwrap_or(0), sleep, hibernate, scripts, fleet_number };
     let features = features.map(|features| features_text(&features));
     let claim =
         resolve_claim(state, HelloClaim { machine, enroll_code_hash, public_key, key_storage, binding }).await?;
@@ -293,11 +295,20 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr) {
     let machine_id = machine.public_id.clone();
 
     if let Some(owner) = enrolled {
+        let fleet = owner.fleet.clone();
+        let first = match state.db.call(move |conn| fleets::changes(conn, &fleet, 0)).await {
+            Ok(changes) => changes.into_iter().next(),
+            Err(error) => {
+                error!(%error, "relay: loading a new machine's fleet failed");
+                None
+            }
+        };
+        let Some(first) = first else { return };
         info!(%machine_id, owner_id = machine.owner_id, "relay: machine enrolled");
         let enrolled = DeviceCommand::Enrolled {
             machine_id: machine_id.clone(),
-            owner_key: BASE64.encode(&owner.owner_public_key),
-            owner_binding: BASE64.encode(&owner.owner_binding),
+            fleet: first,
+            binding: BASE64.encode(&owner.fleet_binding),
         };
         if !send_command(&mut sink, &enrolled).await {
             return;
@@ -313,24 +324,21 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr) {
                 .client(&client),
         );
         // The new machine shows up on its owner's open dashboards.
-        let owner_id = machine.owner_id;
-        let lookup = machine_id.clone();
-        match state.db.call(move |conn| db::machine_for_user(conn, &lookup, owner_id, auth::now())).await {
-            Ok(Some(row)) => state.registry.grant(owner_id, &row),
-            Ok(None) => {}
-            Err(error) => error!(%error, "relay: loading a newly enrolled machine failed"),
+        if let Err(error) = fleets::refresh(&state, machine.owner_id).await {
+            error!(%error, "relay: showing a newly enrolled machine failed");
         }
     }
 
     let (outbound, mut outbound_rx) = mpsc::unbounded_channel();
+    let known = info.fleet_number;
     let connection = state.registry.add_device(&machine_id, machine.owner_id, info, outbound);
     info!(%machine_id, "relay: machine connected");
 
-    // Before any viewer can join, so a revoked one is refused.
+    // It lets nobody in before it has these.
     let lookup = machine_id.clone();
-    match state.db.call(move |conn| db::revocations(conn, &lookup)).await {
-        Ok(revocations) => state.registry.send_revocations(&machine_id, &revocations),
-        Err(error) => error!(%error, "relay: loading revocations failed"),
+    match state.db.call(move |conn| fleets::changes_for_machine(conn, &lookup, known)).await {
+        Ok(changes) => state.registry.send_changes(&machine_id, connection, &changes),
+        Err(error) => error!(%error, "relay: loading a machine's fleet failed"),
     }
 
     let writer = tokio::spawn(async move {
@@ -587,10 +595,13 @@ pub async fn dashboard_socket(
         return ApiError::Forbidden.into_response();
     }
     let user_id = current.user.id;
-    let machines = match state.db.call(move |conn| db::accessible_machines(conn, user_id, auth::now())).await {
+    let fleets = state.fleets.clone();
+    let machines = match state.db.call(move |conn| db::accessible_machines(conn, &fleets, user_id, auth::now())).await {
         Ok(machines) => machines,
         Err(error) => return ApiError::from(error).into_response(),
     };
+    // What starts and ends for them may be the next to.
+    state.shares_changed.notify_one();
     let registry = state.registry;
     let client = Client::from(&api::session_origin(peer, &headers));
     let request = Span::current();
@@ -1021,7 +1032,8 @@ mod tests {
     /// neither.
     #[test]
     fn accepts_give_pictures_only_with_a_clipboard() {
-        use crate::db::{MachineRow, Role};
+        use crate::db::MachineRow;
+        use crate::fleets::tests::{OWNER, access};
         use crate::protocol::{IMAGE_CLIPBOARD_PROTOCOL, SignedView};
         use crate::registry::{DashboardHandle, DeviceInfo, Outbound, StepUp};
         use tokio::sync::mpsc;
@@ -1051,16 +1063,10 @@ mod tests {
                 hostname: "desk".to_owned(),
                 last_seen_at: None,
                 key_storage: None,
-                role: Role::Owner,
-                share_expires_at: None,
-                single_view: false,
-                analytics: true,
+                access: Some(access(OWNER)),
                 public_key: None,
-                owner_public_key: None,
-                endorsement: None,
                 enroll_code_hash: None,
                 enroll_binding: None,
-                grant: None,
                 features: None,
                 tags: Vec::new(),
             };

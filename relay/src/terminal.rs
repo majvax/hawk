@@ -424,7 +424,7 @@ async fn status(relay: &Relay) -> Result<Status, ApiError> {
         machines,
         machines_online: live.machines,
         dashboards: live.dashboards,
-        views: live.views.iter().sum(),
+        views: live.views_by_owner + live.views_by_others,
         database_bytes,
         backups,
         mail: relay.state.mailer.is_some(),
