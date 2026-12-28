@@ -2526,6 +2526,7 @@ dependencies = [
  "bytes",
  "futures-util",
  "getrandom 0.4.3",
+ "hawk-client",
  "http-body-util",
  "hyper-rustls",
  "hyper-util",

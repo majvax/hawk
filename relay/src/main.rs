@@ -13,6 +13,7 @@ mod client_ip;
 mod db;
 mod dns;
 mod error;
+mod fleets;
 mod frontend;
 mod healthcheck;
 mod logs;
@@ -76,6 +77,7 @@ use crate::totp::SecretKey;
 pub struct AppState {
     pub registry: Arc<Registry>,
     pub db: Db,
+    pub fleets: fleets::Fleets,
     pub limiter: Arc<LoginLimiter>,
     /// Session cookies get the Secure flag whenever we serve TLS.
     pub secure_cookies: bool,
@@ -543,6 +545,7 @@ async fn main() -> Result<(), String> {
         passkeys: Arc::new(passkeys),
         account_refusals: Arc::default(),
         alerts: Arc::new(machine_alerts::Teller::from_env()?),
+        fleets: fleets::Fleets::default(),
         results_bytes: script_results::most_bytes(std::env::var("HAWK_RESULTS_MB").ok().as_deref())?,
     };
     spawn_cleanup(state.clone(), config.audit_retention_days);
@@ -653,6 +656,8 @@ async fn main() -> Result<(), String> {
         .route("/api/admin/policy", get(mfa::get_policy).put(mfa::set_policy))
         .route("/api/admin/invites", get(api::list_invites).post(api::create_invite))
         .route("/api/admin/invites/{id}", delete(api::delete_invite))
+        .route("/api/fleets", get(fleets::list).post(fleets::create))
+        .route("/api/fleets/{id}/changes", get(fleets::read).post(fleets::change))
         .route("/api/machines/enroll", post(machines::create_enrollment_code))
         .route("/api/machines/{id}", delete(machines::remove).patch(machines::rename))
         .route("/api/machines/{id}/tags", put(machines::tag))

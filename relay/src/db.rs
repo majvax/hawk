@@ -382,6 +382,27 @@ const MIGRATIONS: &[&str] = &["
         UNIQUE (user_id, machine_id, run)
     );
     CREATE INDEX waiting_scripts_machine_id ON waiting_scripts (machine_id);
+", "
+    -- Top fleets, and the changes that made each what it is, signed by those
+    -- who made them (fleets.rs).
+    CREATE TABLE fleets (
+        id        TEXT PRIMARY KEY,
+        owner_key TEXT NOT NULL UNIQUE   -- base64
+    );
+    CREATE TABLE fleet_changes (
+        fleet_id  TEXT    NOT NULL REFERENCES fleets(id) ON DELETE CASCADE,
+        number    INTEGER NOT NULL,
+        statement TEXT    NOT NULL,
+        signature TEXT    NOT NULL,      -- base64
+        PRIMARY KEY (fleet_id, number)
+    ) WITHOUT ROWID;
+    -- Whom each is about, by key: what follows from its changes, to look up.
+    CREATE TABLE fleet_people (
+        person   TEXT NOT NULL,
+        fleet_id TEXT NOT NULL REFERENCES fleets(id) ON DELETE CASCADE,
+        PRIMARY KEY (person, fleet_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX fleet_people_fleet_id ON fleet_people (fleet_id);
 "];
 
 #[derive(Clone)]
