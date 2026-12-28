@@ -77,3 +77,7 @@ HAWK_RELAY_BIN=target/debug/hawk-relay cargo test -p hawk-client -- --include-ig
 this crate and the dashboard (`bun test`) are checked against it, so neither
 can drift from the other unnoticed. After changing a format on purpose, make
 it again with `bun client/tests/make-vectors.ts`.
+
+`tests/fleet.json` holds lists of changes to a fleet and what each comes to, written
+by hand in `tests/make-fleet.ts`. `src/fleet.rs`, the dashboard's `fleet.ts` and the
+Windows agent's `fleet.cpp` have to agree on all of them.
