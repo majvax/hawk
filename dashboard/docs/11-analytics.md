@@ -46,9 +46,8 @@ graphics card and no vendor software.
 
 On a [Linux computer](/docs/machine#linux-computers), `hawk-agent` reads them
 from the kernel. Graphics cards show there if their driver says how busy they
-are, which AMD's does; the kernel's own threads aren't listed. It keeps 30 days
-of history, or as many as you say with `hawk-agent run --history-days` (up to
-90; 0 measures nothing).
+are, which AMD's does; the kernel's own threads aren't listed. How long it keeps
+them is in its [config file](/docs/machine-config#metrics), as on Windows.
 
 ## What's in a machine
 

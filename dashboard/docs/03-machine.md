@@ -121,11 +121,14 @@ sound, clipboard or files yet. It runs one program, `hawk-agent`, as your own us
    ```
 
 2. In the dashboard, **Machines → Add machine**, and run the Linux command it
-   shows, as the user whose shells you want:
+   shows, as your own user:
 
    ```sh
    hawk-agent enroll --relay relay.example.com --pin wqsPIpg8...xW0= --code 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J
    ```
+
+   **Shells and scripts are off**, as on Windows. Add `--shell on` to have them,
+   or turn them on later in its [config file](#its-config-file).
 
 3. Try it with `hawk-agent run`, or have it start by itself:
 
@@ -161,16 +164,34 @@ seconds.
 
 ![Typing on that desktop from a phone](images/linux-phone.png)
 
+### Its config file
+
+What viewers may do is decided on the computer, by the same
+[config file](/docs/machine-config#on-linux) as on Windows, with the same
+defaults and the same locked settings. It's in
+`~/.local/state/hawk-agent/config.toml`, and the owner sees it in the
+**Config** tab.
+
+To turn shells on, set `enabled = true` under `[[shell]]`, then restart it:
+
+```sh
+systemctl --user restart hawk-agent
+```
+
+![A Linux machine's Config tab, with the locked settings marked](images/linux-config.png)
+
 ### Good to know
 
-- **Shells are your user's**, with your login shell and its history. They go
-  on for 8 hours without anyone watching (`hawk-agent run --keep MINUTES`),
-  and end with the agent, so also when it restarts.
-- **Sharing** offers *Shell only*, and with a screen also to watch or control
-  it. Whoever has a shell, or control, can do whatever you can on that
-  computer.
+- **Shells are your user's**, with your login shell and its history, once
+  they're turned on. They go on for 8 hours without anyone watching
+  (`keep_minutes`), and end with the agent, so also when it restarts.
+- **Sharing** has the same [levels](/docs/sharing#access-levels) as on
+  Windows. Without a screen there's only *Shell only* to offer.
+- **Whoever has a shell, or control, can do whatever you can** on that
+  computer, which includes editing its config file. Locked settings are locked
+  in the dashboard, not from them.
 - **[Scripts](/docs/using#scripts)** run as your user too, for whoever has a
-  shell. `hawk-agent run --no-scripts` keeps them off. Those
+  shell. `enabled = false` under `[[jobs]]` keeps them off. Those
   [on a schedule](/docs/using#on-a-schedule) run while the agent does, by the
   computer's own clock.
 - **As root** it refuses to run, unless you add `--allow-root`: every shell

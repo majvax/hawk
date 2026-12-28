@@ -463,8 +463,7 @@ it already printed.
 
 Machines need a version that runs scripts, and shells turned on.
 [`[[jobs]]`](/docs/machine-config#scripts) in the config file keeps scripts off
-while leaving shells on; on Linux, `hawk-agent run --no-scripts`. Schedules
-don't run meanwhile either.
+while leaving shells on. Schedules don't run meanwhile either.
 
 ## Config
 
