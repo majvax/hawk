@@ -11,6 +11,7 @@
 //! - [`account`]: what a password turns into, and the identity key.
 //! - [`trust`]: whether a machine's key is the one its owner vouched for.
 //! - [`fleet`]: who may do what, from the list of changes they signed.
+//! - [`may`]: the permissions there are.
 //! - [`session`]: one encrypted view of a machine.
 //! - [`socket`]: the live connection, and [`view`] what to do with it.
 //! - [`saved`]: scripts the relay keeps for the account, sealed.
@@ -26,6 +27,7 @@ pub mod client;
 pub mod crypto;
 pub mod enrollment;
 pub mod fleet;
+pub mod may;
 pub mod protocol;
 pub mod results;
 pub mod saved;

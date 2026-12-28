@@ -81,11 +81,11 @@ pub struct Permissions(BTreeSet<String>);
 
 impl Permissions {
     /// The owner's. `*@*` can't be given: accounts of kinds to come are in it.
-    fn everything() -> Self {
+    pub(crate) fn everything() -> Self {
         Self(["*", "*@*"].map(str::to_owned).into())
     }
 
-    fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         list(text, |permission| is_permission(permission).then(|| permission.to_owned())).map(Self)
     }
 
@@ -229,6 +229,18 @@ impl Fleet {
         self.held(person, place, time, Some(time))
     }
 
+    /// The same, without what came from shares that ended when they left:
+    /// their ids, each with its [`Kind::Share::once`]. Nothing in the list
+    /// says those are used up, so whether a change is allowed can't depend on
+    /// it, or not everyone would read the list alike.
+    pub fn permissions_left(&self, person: &str, place: &Place, time: i64, used: &BTreeSet<(String, u64)>) -> Permissions {
+        let is_used = |id: &String, group: &Group| match group.kind {
+            Kind::Share { once: Some(once) } => used.contains(&(id.clone(), once)),
+            _ => false,
+        };
+        self.held_in(person, place, time, Some(time), |id, group| !is_used(id, group))
+    }
+
     /// The next change, to sign as `by`. `now` is in unix seconds.
     pub fn next(&self, by: &str, now: i64, kind: &str, fields: &[(&str, &str)]) -> String {
         write(&self.id, self.number + 1, &self.head, by, now.max(self.time), kind, fields)
@@ -236,11 +248,22 @@ impl Fleet {
 
     /// Those they have at `time`, and keep until `until` at least.
     fn held(&self, person: &str, place: &Place, time: i64, until: Option<i64>) -> Permissions {
+        self.held_in(person, place, time, until, |_, _| true)
+    }
+
+    fn held_in(
+        &self,
+        person: &str,
+        place: &Place,
+        time: i64,
+        until: Option<i64>,
+        counts: impl Fn(&String, &Group) -> bool,
+    ) -> Permissions {
         if person == self.owner {
             return Permissions::everything();
         }
         let mut held = BTreeSet::new();
-        for group in self.groups.values() {
+        for (_, group) in self.groups.iter().filter(|(id, group)| counts(id, group)) {
             let Some(member) = group.people.get(person) else { continue };
             let lasts = member.until.is_none_or(|end| time < end && until.is_some_and(|until| until <= end));
             if lasts && member.from.is_none_or(|from| from <= time) && self.reaches(&group.covers, place) {
@@ -649,5 +672,41 @@ mod tests {
         let before = fleet.clone();
         assert_eq!(fleet.add(&sam.sign(fleet.next(&guest, 3000, "remove-machine", &[("id", "m1")]))), Err(Refused::NotAllowed));
         assert_eq!(fleet, before);
+    }
+
+    #[test]
+    fn a_share_for_once_is_used_up() {
+        let (kim, sam) = (Identity::generate(), Identity::generate());
+        let (owner, guest) = (to_base64(kim.public_key()), to_base64(sam.public_key()));
+        let mut fleet = Fleet::start(&kim.sign(create("f1", &owner, "kim@example.com", "Home", 1000))).unwrap();
+        let machine = fleet.next(&owner, 1000, "add-machine", &[("id", "m1"), ("key", &guest), ("into", "f1")]);
+        fleet.add(&kim.sign(machine)).unwrap();
+        let share = |fleet: &mut Fleet, once| {
+            let fields = [
+                ("id", "s1"),
+                ("machine", "m1"),
+                ("key", guest.as_str()),
+                ("person", guest.as_str()),
+                ("address", "sam@example.com"),
+                ("permissions", "screen.watch"),
+                ("from", "-"),
+                ("until", "-"),
+                ("once", once),
+            ];
+            fleet.add(&kim.sign(fleet.next(&owner, 1000, "share", &fields))).unwrap();
+        };
+        let place = Place::Machine("m1".into());
+        let may = |fleet: &Fleet, used: &[(&str, u64)]| {
+            let used = used.iter().map(|(id, once)| ((*id).to_owned(), *once)).collect();
+            fleet.permissions_left(&guest, &place, 1000, &used).has("screen.watch")
+        };
+        share(&mut fleet, "1");
+        assert!(may(&fleet, &[]) && may(&fleet, &[("s1", 2), ("s2", 3)]));
+        assert!(!may(&fleet, &[("s1", 3)]));
+        // Given again, it's good for one more.
+        share(&mut fleet, "1");
+        assert!(may(&fleet, &[("s1", 3)]));
+        share(&mut fleet, "0");
+        assert!(may(&fleet, &[("s1", 3), ("s1", 4), ("s1", 5)]), "one that lasts can't be used up");
     }
 }
