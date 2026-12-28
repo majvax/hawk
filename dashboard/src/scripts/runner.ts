@@ -8,11 +8,14 @@
 import type { DashboardCommand, DashboardEvent, Machine } from "../protocol.js";
 import type { ChannelMessage } from "../security/e2e.js";
 import type { Copy, Handed } from "./copies.js";
+import type { Left, Waiting } from "./waiting.js";
 import { PART_BYTES, type RunRecord, type RunState, SCRIPT_OP, isOver, parseRun } from "./protocol.js";
 import { type Planned, type Schedule, type ScheduleGroup, groupSchedules, newScheduleId, parseSchedule } from "./schedules.js";
 
 // "sending": it hasn't said yet that it has it. "refused": it never will.
-export type Phase = "sending" | "refused" | RunState;
+// "left": it's off, and the script waits for it on the relay. "taken": it has
+// had it from there, and hasn't said more.
+export type Phase = "sending" | "refused" | "left" | "taken" | RunState;
 
 // How one machine did.
 export interface Result {
@@ -29,6 +32,7 @@ export interface Result {
   output: string;
   cut: boolean; // the start of its output is gone
   loaded: boolean; // false: there's output that wasn't asked for
+  until: number | null; // how long it waits on the relay, in unix seconds
 }
 
 export interface Sent {
@@ -42,6 +46,7 @@ export interface Sent {
   mine: boolean;
   schedule: string | null; // whose turn it was, if nobody sent it just then
   copied: boolean; // the relay has a copy of some of its results
+  wait: number; // how many seconds it waits for a machine that's off; 0 for not at all
   results: Result[];
   // Machines it was meant for too, once it's been seen on the first.
   rest: string[];
@@ -81,6 +86,9 @@ export interface RunnerOptions {
   // What a machine is to seal its copy of the results with, for the relay to
   // keep; null for none.
   hand?: (machineId: string) => Promise<Handed | null>;
+  // Leaves one on the relay for a machine that's off, and takes it back.
+  leave?: (machineId: string, id: string, left: Left, until: number) => Promise<void>;
+  takeBack?: (machineId: string, id: string) => Promise<void>;
   onChange: (state: RunnerState) => void;
 }
 
@@ -93,6 +101,9 @@ export interface Order {
   // Machine ids. With `first`, only that one gets it for now.
   machines: string[];
   first?: string;
+  // Seconds to wait for those that are off now. Without it, they get it if
+  // they're back while this page is open.
+  wait?: number;
 }
 
 // What's to be a schedule, or to replace one with the same id.
@@ -127,6 +138,8 @@ interface Job {
   copy: Copy | null;
   onlyCopy: boolean; // the machine hasn't said anything of it
   reading: boolean; // the copy
+  quiet: boolean; // not worth asking for a code
+  listed: boolean; // the relay still says it came to nothing
 }
 
 interface Link {
@@ -151,6 +164,13 @@ const STEP_UP_MS = 60_000;
 const LIST = "schedules"; // too short for a schedule's own id
 // Under what the relay takes from one connection, over which it drops.
 const BYTES_PER_SECOND = 512 * 1024;
+
+// Why a machine didn't take one that was left for it.
+const PROBLEMS: Record<string, string> = {
+  expired: "It wasn't back in time.",
+  refused: "The machine refused it: your access may have changed since.",
+  unreadable: "The machine couldn't open it: it has a new key. Send it again.",
+};
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -188,6 +208,7 @@ export class ScriptRunner {
       script: order.script,
       mine: true,
       schedule: null,
+      wait: order.wait ?? 0,
       rest: order.machines.filter((machine) => !now.includes(machine)),
     });
     this.add(id, now, machines);
@@ -207,7 +228,9 @@ export class ScriptRunner {
     const sent = this.sent.get(id);
     if (sent !== undefined) sent.rest = [];
     for (const job of this.jobs) {
+      if (job.id === id && job.result.phase === "left") void this.takeBack(job);
       if (job.id !== id || !this.isGoing(job)) continue;
+      job.quiet = false;
       job.stopping = true;
       job.wanted = true;
       const link = this.links.get(job.machineId);
@@ -239,10 +262,99 @@ export class ScriptRunner {
         continue;
       }
       job.wanted = true;
+      job.quiet = false;
       const link = this.links.get(job.machineId);
       if (link?.ready === true) this.ask(link, job);
     }
     this.settle();
+  }
+
+  // What's left from here, to be passed on to showWaiting: take it before the
+  // relay is asked, or one that's left meanwhile seems to be gone from it.
+  left(): ReadonlySet<Result> {
+    return new Set(this.jobs.map(({ result }) => result).filter(({ phase }) => phase === "left"));
+  }
+
+  // What waits on the relay for machines that are off, all of it. What was
+  // left from here and isn't there any more, its machine has.
+  showWaiting(waiting: readonly Waiting[], machines: readonly Machine[], left = this.left()): void {
+    const listed = new Map(waiting.map((one) => [`${one.machineId} ${one.id}`, one]));
+    const name = (): void => {
+      for (const { id, run } of waiting) {
+        const sent = this.sent.get(id);
+        if (run === null || sent === undefined || sent.script !== null) continue;
+        const { name, language, minutes, system, sent: at } = run;
+        Object.assign(sent, { name, language, minutes, system, at });
+      }
+    };
+    for (const job of this.jobs) {
+      const one = listed.get(`${job.machineId} ${job.id}`);
+      listed.delete(`${job.machineId} ${job.id}`);
+      if (one !== undefined) this.settleLeft(job, one);
+      else if (job.result.phase === "left" && left.has(job.result)) {
+        job.known = true;
+        job.result.phase = "taken";
+        job.result.loaded = false;
+        // It may tell more, if that takes no code.
+        job.quiet = job.wanted = machines.find(({ id }) => id === job.machineId)?.online === true;
+        const link = this.links.get(job.machineId);
+        if (job.wanted && link?.ready === true) this.ask(link, job);
+      }
+    }
+    for (const one of listed.values()) {
+      const machine = machines.find(({ id }) => id === one.machineId);
+      if (machine === undefined) continue;
+      if (!this.sent.has(one.id)) {
+        const nameless = { name: "Script", language: "", minutes: 0, system: false, at: 0 };
+        this.sent.set(one.id, { id: one.id, ...nameless, mine: true, schedule: null, script: null, wait: 0, rest: [] });
+      }
+      const job = this.job(one.id, machine);
+      job.wanted = false;
+      job.result.phase = "left";
+      this.settleLeft(job, one);
+    }
+    name(); // which a browser may only learn once it's unlocked
+    this.publish();
+    this.settle();
+  }
+
+  private settleLeft(job: Job, { until, problem }: Waiting): void {
+    if (job.result.phase !== "left") return;
+    job.result.until = until;
+    if (problem === null) return;
+    job.listed = true;
+    job.result.phase = "refused";
+    job.result.message = PROBLEMS[problem] ?? "The machine refused it.";
+  }
+
+  private async leave(job: Job, sent: Omit<Sent, "results" | "copied">): Promise<void> {
+    const { name, language, minutes, system, script } = sent;
+    const until = Math.floor(Date.now() / 1000) + sent.wait;
+    job.wanted = false;
+    try {
+      await this.options.leave?.(job.machineId, job.id, { name, language, minutes, system, script: script ?? "" }, until);
+      if (job.result.phase !== "sending") return;
+      job.result.phase = "left";
+      job.result.until = until;
+      if (job.stopping) await this.takeBack(job);
+    } catch (error) {
+      job.result.phase = "refused";
+      job.result.message = messageOf(error);
+    }
+    job.stopping = false;
+    this.publish();
+  }
+
+  private async takeBack(job: Job): Promise<void> {
+    try {
+      await this.options.takeBack?.(job.machineId, job.id);
+      if (job.result.phase !== "left") return;
+      job.result.phase = "stopped";
+      job.result.message = "It was taken back before the machine had it.";
+    } catch (error) {
+      job.result.message = `It couldn't be taken back: ${messageOf(error)}`;
+    }
+    this.publish();
   }
 
   // As much of that as takes no machine, and so no code either.
@@ -263,7 +375,9 @@ export class ScriptRunner {
       const before = known.get(`${machine.id} ${run.id}`);
       if (before !== undefined) {
         before.copy = copy;
-        if ((before.wanted && before.result.away) || (this.isGoing(before) && !machine.online)) {
+        const { phase } = before.result;
+        const unheard = phase === "left" || (phase === "taken" && (!before.wanted || before.quiet));
+        if (unheard || (before.wanted && before.result.away) || (this.isGoing(before) && !machine.online)) {
           this.take(before, run);
           void this.readCopy(before, copy);
         }
@@ -280,9 +394,11 @@ export class ScriptRunner {
 
   // The relay has none of it any more. What was only known from there goes.
   forgetCopies(id: string): void {
-    const gone = this.jobs.filter((job) => job.id === id && job.onlyCopy);
+    const gone = this.jobs.filter((job) => job.id === id && (job.onlyCopy || job.listed));
     this.jobs = this.jobs.filter((job) => !gone.includes(job));
     for (const job of this.jobs) if (job.id === id) job.copy = null;
+    // What the relay only listed as having come to nothing.
+    for (const job of gone) if (job.listed) this.options.takeBack?.(job.machineId, id).catch(() => {});
     if (this.sent.get(id)?.script === null && !this.jobs.some((job) => job.id === id)) this.sent.delete(id);
     this.publish();
   }
@@ -454,19 +570,28 @@ export class ScriptRunner {
 
   private isGoing(job: Job): boolean {
     const { phase } = job.result;
-    return phase === "sending" || phase === "waiting" || phase === "running";
+    return phase === "sending" || phase === "taken" || phase === "waiting" || phase === "running";
   }
 
   private add(id: string, targets: readonly string[], machines: readonly Machine[]): void {
+    const leaving: [Job, Omit<Sent, "results" | "copied">][] = [];
     for (const machineId of targets) {
       const machine = machines.find((candidate) => candidate.id === machineId);
       if (machine === undefined) continue;
       const job = this.job(id, machine);
+      const sent = this.sent.get(id);
+      if (!machine.online && sent !== undefined && sent.wait > 0) {
+        job.wanted = false;
+        leaving.push([job, sent]);
+        continue;
+      }
       const link = this.links.get(machineId);
       if (link?.ready === true) this.ask(link, job);
     }
     this.publish();
     this.settle();
+    // One after the other: the first may ask for a code.
+    void leaving.reduce((before, [job, sent]) => before.then(() => this.leave(job, sent)), Promise.resolve());
   }
 
   private job(id: string, machine: Machine): Job {
@@ -486,6 +611,7 @@ export class ScriptRunner {
         output: "",
         cut: false,
         loaded: true,
+        until: null,
       },
       known: false,
       wanted: true,
@@ -495,6 +621,8 @@ export class ScriptRunner {
       copy: null,
       onlyCopy: false,
       reading: false,
+      quiet: false,
+      listed: false,
     };
     this.jobs.push(job);
     return job;
@@ -617,6 +745,7 @@ export class ScriptRunner {
       case "elevation":
         link.elevated = event.elevated;
         if (event.elevated) this.checkReady(link);
+        else if (this.onlyQuiet(link.machineId)) this.letBe(link.machineId);
         else if (link.asked) this.refuse(link.machineId, "It needs a fresh code.");
         else void this.elevate(link);
         return;
@@ -642,6 +771,18 @@ export class ScriptRunner {
       }
       default:
     }
+  }
+
+  // Whether nobody asked for anything of this machine just now.
+  private onlyQuiet(machineId: string): boolean {
+    const asked = this.looking.has(machineId) || this.tasks.some((task) => task.machineId === machineId);
+    return !asked && this.jobs.every((job) => job.machineId !== machineId || !job.wanted || job.quiet);
+  }
+
+  private letBe(machineId: string): void {
+    for (const job of this.jobs) if (job.machineId === machineId) job.wanted = false;
+    this.drop(machineId, true); // asked again, it says again whether it needs one
+    this.settle();
   }
 
   // Once for all of them: each machine's view says it separately.
@@ -792,7 +933,7 @@ export class ScriptRunner {
       this.say(link, SCRIPT_OP.ack, { id: job.id, received: job.received });
       this.checkComplete(job, this.lengths.get(job) ?? Infinity);
     } else if (op === SCRIPT_OP.error) {
-      if (!job.known) job.result.phase = "refused";
+      if (!job.known || job.result.phase === "taken") job.result.phase = "refused";
       job.result.message = typeof header.message === "string" ? header.message : "The machine refused.";
       job.wanted = false;
     } else {
@@ -819,7 +960,8 @@ export class ScriptRunner {
 
   private checkComplete(job: Job, length: number): void {
     const { phase } = job.result;
-    if (phase === "sending" || phase === "refused" || !isOver(phase) || job.received < length) return;
+    if (phase === "sending" || phase === "refused" || phase === "left" || phase === "taken") return;
+    if (!isOver(phase) || job.received < length) return;
     job.wanted = false;
     job.stopping = false;
     job.result.loaded = true;
@@ -872,7 +1014,7 @@ export class ScriptRunner {
   private found(run: RunRecord, machine: Machine): Job {
     if (!this.sent.has(run.id)) {
       const { id, name, language, minutes, system, sent: at, mine, schedule } = run;
-      this.sent.set(id, { id, name, language, minutes, system, at, mine, schedule, script: null, rest: [] });
+      this.sent.set(id, { id, name, language, minutes, system, at, mine, schedule, script: null, wait: 0, rest: [] });
     }
     const job = this.job(run.id, machine);
     this.take(job, run);
@@ -953,7 +1095,7 @@ export class ScriptRunner {
     }
     const sent = [...this.sent.values()].map((one) => {
       const these = jobs.get(one.id) ?? [];
-      return { ...one, copied: these.some((job) => job.copy !== null), results: these.map((job) => ({ ...job.result })) };
+      return { ...one, copied: these.some((job) => job.copy !== null || job.listed), results: these.map((job) => ({ ...job.result })) };
     });
     sent.sort((a, b) => b.at - a.at);
     this.options.onChange({

@@ -41,17 +41,31 @@ const LIMITS: readonly (readonly [number, string])[] = [
   [1440, "24 hours"],
 ];
 
-const TONES: Record<Bucket, Tone> = { failed: "err", running: "accent", done: "ok" };
+const DAY = 24 * 60 * 60;
+// How long one waits for a machine that's off, in seconds.
+const WAITS: readonly (readonly [number, string])[] = [
+  [DAY, "a day"],
+  [3 * DAY, "3 days"],
+  [7 * DAY, "a week"],
+];
+const waitLabel = (wait: number): string => WAITS.find(([value]) => value === wait)?.[1] ?? "a day";
+
+const TONES: Record<Bucket, Tone> = { failed: "err", running: "accent", waiting: "warn", done: "ok" };
 
 // Shown of an entry before it's opened, and of an opened one's machines.
 const PREVIEW_LINES = 3;
 const MATCHING_LINES = 8;
 
-const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? "" : "s"}`;
+// Whether a machine that's back has its script: soon, then less often.
+const ASK_AGAIN_MS = 1500;
+const ASK_AGAIN_MAX_MS = 30_000;
+
+const plural = (count: number, one: string, more = `${one}s`): string => `${count} ${count === 1 ? one : more}`;
 
 // What's about to be sent, and to whom, for a last look.
 interface Draft extends Terms {
   machines: Machine[];
+  wait: number; // for those that are off
   plan?: Plan;
 }
 
@@ -73,14 +87,17 @@ interface Editing extends Terms {
   machines: string[];
 }
 
-// Why a machine can't be sent this kind of script; null if it can.
+// Why a machine can't be sent this kind of script; null if it can. `takes`
+// is what each can be left while it's off.
 function unable(
   machine: Machine,
+  takes: ReadonlyMap<string, string[]>,
   { language, system, scheduled = false }: Pick<Draft, "language" | "system"> & { scheduled?: boolean },
 ): string | null {
   if (machine.singleView) return "a share for one viewing";
-  if (!machine.online) return "offline";
-  const runs = machine.scripts ?? [];
+  const left = takes.get(machine.id) ?? [];
+  if (!machine.online && (scheduled || left.length === 0)) return "offline";
+  const runs = machine.online ? (machine.scripts ?? []) : left;
   if (runs.length === 0) return "scripts are off, or its Hawk is too old";
   if (!runs.includes(language)) return `no ${languageLabel(language)}`;
   if (scheduled && machine.role !== "owner") return "only its owner can schedule";
@@ -100,7 +117,7 @@ export function ScriptsPage({
   saved: SavedScripts;
   visible: boolean;
 }): JSX.Element {
-  const { state, runner } = scripts;
+  const { state, runner, takes } = scripts;
   const mine = useMemo(() => machines.filter((machine) => canShell(machine.role)), [machines]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -140,6 +157,39 @@ export function ScriptsPage({
     // `ids` for the machines: they're another list each time.
   }, [visible, savedStatus, away, ids]);
 
+  // What waits for machines that are off, and which can be left any. Again
+  // when one comes or goes, and for as long as one is to say how it went.
+  const { loadWaiting } = scripts;
+  const [waitingProblem, setWaitingProblem] = useState<string | null>(null);
+  const there = mine.filter((machine) => machine.online).map(({ id }) => id);
+  const online = there.join(" ");
+  const findWaiting = async (): Promise<void> => {
+    try {
+      await loadWaiting(mine);
+      setWaitingProblem(null);
+    } catch (error) {
+      setWaitingProblem(`What waits for machines that are off couldn't be read: ${errorMessage(error)}`);
+    }
+  };
+  useEffect(() => {
+    if (visible && savedStatus !== "loading") void findWaiting();
+  }, [visible, savedStatus, online, ids]);
+  const unheard = state.sent
+    .flatMap(({ results }) => results)
+    .some(({ phase, machineId }) => phase === "taken" || (phase === "left" && there.includes(machineId)));
+  useEffect(() => {
+    if (!visible || !unheard) return;
+    let delay = ASK_AGAIN_MS;
+    const again = (): void => {
+      void findWaiting();
+      if (savedStatus === "ready") void findCopies();
+      delay = Math.min(ASK_AGAIN_MAX_MS, delay * 1.5);
+      timer = window.setTimeout(again, delay);
+    };
+    let timer = window.setTimeout(again, delay);
+    return () => window.clearTimeout(timer);
+  }, [visible, unheard, savedStatus, online, ids]);
+
   // The one that's open, where that asks nothing of anybody.
   const unread = open?.copied === true && open.results.some((result) => !result.loaded);
   useEffect(() => {
@@ -161,7 +211,7 @@ export function ScriptsPage({
   };
 
   const send = (order: Draft, first?: string): void => {
-    const { name, language, minutes, system, script } = order;
+    const { name, language, minutes, system, script, wait } = order;
     const targets = order.machines.map((machine) => machine.id);
     if (order.plan !== undefined) {
       const { id, when, catchUp, paused, remove } = order.plan;
@@ -177,7 +227,7 @@ export function ScriptsPage({
       return;
     }
     setTab("sent");
-    setOpenId(runner.run({ name, language, minutes, system, script, machines: targets, first }, machines));
+    setOpenId(runner.run({ name, language, minutes, system, script, wait, machines: targets, first }, machines));
     setDraft(null);
     // On a phone they're under everything that was just filled in.
     resultsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -215,9 +265,9 @@ export function ScriptsPage({
   const again = (sent: Sent, results: Result[]): void => {
     if (sent.script === null) return;
     const targets = mine.filter(
-      (machine) => results.some((result) => result.machineId === machine.id) && unable(machine, sent) === null,
+      (machine) => results.some((result) => result.machineId === machine.id) && unable(machine, takes, sent) === null,
     );
-    if (targets.length > 0) review({ ...sent, script: sent.script, machines: targets });
+    if (targets.length > 0) review({ ...sent, script: sent.script, wait: sent.wait || DAY, machines: targets });
   };
 
   return (
@@ -226,6 +276,7 @@ export function ScriptsPage({
         <Composer
           key={made}
           machines={mine}
+          takes={takes}
           editing={editing}
           used={used}
           saved={saved.saved}
@@ -259,6 +310,7 @@ export function ScriptsPage({
               onClick={() => {
                 if (tab === "schedules") return runner.findSchedules(mine);
                 runner.lookBack(mine);
+                void findWaiting();
                 if (savedStatus === "ready") void findCopies();
               }}
             >
@@ -281,6 +333,7 @@ export function ScriptsPage({
           </>
         )}
         {tab === "sent" && copiesProblem !== null && <Alert>{copiesProblem}</Alert>}
+        {tab === "sent" && waitingProblem !== null && <Alert>{waitingProblem}</Alert>}
         {tab === "sent" && savedStatus === "locked" && (
           <div className="scripts-rest">
             <span>With your password once, this browser can also show results from machines that are off.</span>
@@ -332,14 +385,16 @@ export function ScriptsPage({
 }
 
 function toneOf(results: readonly Result[]): Tone {
-  const { failed, running, done } = counts(results);
+  const { failed, running, waiting, done } = counts(results);
   if (running > 0) return "accent";
   if (failed > 0) return "err";
+  if (waiting > 0) return "warn";
   return done > 0 ? "ok" : "idle";
 }
 
 function Composer({
   machines,
+  takes,
   editing,
   used,
   saved,
@@ -348,6 +403,7 @@ function Composer({
   onCancel,
 }: {
   machines: Machine[];
+  takes: ReadonlyMap<string, string[]>;
   editing: Editing | null;
   used: Saved | null; // to fill the form in with
   saved: Saved[];
@@ -366,6 +422,7 @@ function Composer({
   const [scheduled, setScheduled] = useState(editing !== null);
   const [when, setWhen] = useState<When>(editing?.when ?? EVERY_NIGHT);
   const [catchUp, setCatchUp] = useState(editing?.catchUp ?? true);
+  const [wait, setWait] = useState(DAY);
   const [text, setText] = useState("");
   const [tag, setTag] = useState<string | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null); // which saved one this is
@@ -376,17 +433,19 @@ function Composer({
   // One that's in the form already stays offered: it isn't another kind of
   // script because the machines that run it have gone offline.
   const offered = LANGUAGES.filter(
-    ({ id }) => id === chosen || machines.some((machine) => machine.scripts?.includes(id)),
+    ({ id }) =>
+      id === chosen || machines.some((machine) => (machine.online ? machine.scripts : takes.get(machine.id))?.includes(id)),
   );
   const kind = offered.find(({ id }) => id === chosen) ?? offered[0] ?? LANGUAGES[0];
   const language = kind?.id ?? "shell";
   const system = asSystem && language !== "shell";
   const tags = tagCounts(machines);
   const shown = filterMachines(machines, { text, tags: tag === null ? [] : [tag] });
-  const why = (machine: Machine): string | null => unable(machine, { language, system, scheduled });
+  const why = (machine: Machine): string | null => unable(machine, takes, { language, system, scheduled });
   const able = shown.filter((machine) => why(machine) === null);
   // Only what can still be sent to: one may have gone offline since.
   const targets = machines.filter((machine) => picked.has(machine.id) && why(machine) === null);
+  const off = targets.filter((machine) => !machine.online);
   // Taken off the schedule that's being changed. One that's offline keeps it
   // as it was, and says so in the list.
   const remove = machines.filter(
@@ -456,7 +515,7 @@ function Composer({
       onSubmit={(event) => {
         event.preventDefault();
         const plan = scheduled ? { id: editing?.id, paused: editing?.paused, when, catchUp, remove } : undefined;
-        onReview({ ...terms(), machines: targets, plan });
+        onReview({ ...terms(), machines: targets, wait, plan });
       }}
     >
       {editing !== null && (
@@ -618,13 +677,30 @@ function Composer({
                 />
                 <Dot tone={statusTone(machine)} />
                 <span className="truncate">{machine.name}</span>
-                {reason !== null && <span className="faint">{reason}</span>}
+                {reason !== null ? (
+                  <span className="faint">{reason}</span>
+                ) : (
+                  !machine.online && <span className="faint">off, can wait</span>
+                )}
               </label>
             );
           })}
           {shown.length === 0 && <p className="faint">No machine matches.</p>}
         </div>
       </div>
+      {off.length > 0 && (
+        <label className="field">
+          <span className="label">For those that are off, it waits up to</span>
+          <select className="select" value={wait} onChange={(event) => setWait(Number(event.target.value))}>
+            {WAITS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <span className="field-hint">On your relay, which can't read it. It runs once the machine is back.</span>
+        </label>
+      )}
       {size > MAX_SCRIPT_BYTES && <Alert>The script is {Math.ceil(size / 1024)} KB, and can be 64 KB at most.</Alert>}
       <button
         type="submit"
@@ -635,7 +711,7 @@ function Composer({
           ? "Choose machines to run it on"
           : never
             ? "Choose days to run it on"
-            : `${editing !== null ? "Save" : scheduled ? "Schedule" : "Run"} on ${
+            : `${editing !== null ? "Save on" : scheduled ? "Schedule on" : off.length === targets.length ? "Leave it for" : "Run on"} ${
                 targets.length === 1 ? targets[0]?.name : `${targets.length} machines…`
               }`}
       </button>
@@ -674,7 +750,9 @@ function Review({
   onCancel: () => void;
 }): JSX.Element {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [first, setFirst] = useState(draft.machines[0]?.id ?? "");
+  const off = draft.machines.filter((machine) => !machine.online);
+  const here = draft.machines.filter((machine) => machine.online);
+  const [first, setFirst] = useState(here[0]?.id ?? "");
   useEffect(() => dialogRef.current?.showModal(), []);
   return (
     <dialog
@@ -688,7 +766,14 @@ function Review({
       <div className="auth-panel scripts-review">
         <Corners />
         <h1>
-          {draft.plan === undefined ? "Run" : draft.plan.id === undefined ? "Schedule" : "Change it"} on {plural(draft.machines.length, "machine")}?
+          {draft.plan !== undefined
+            ? draft.plan.id === undefined
+              ? "Schedule on"
+              : "Change it on"
+            : here.length === 0
+              ? "Leave it for"
+              : "Run on"}{" "}
+          {plural(draft.machines.length, "machine")}?
         </h1>
         <p className="prose">
           <strong>{draft.name}</strong> will run{draft.system && " as SYSTEM"} on each of these
@@ -700,9 +785,16 @@ function Review({
               <Dot tone={statusTone(machine)} />
               {machine.name}
               {machine.role !== "owner" && <span className="faint truncate">{machine.ownerEmail}</span>}
+              {!machine.online && <span className="faint">off</span>}
             </li>
           ))}
         </ul>
+        {off.length > 0 && (
+          <p className="prose">
+            {here.length === 0 ? "They're off" : `${plural(off.length, "of them is", "of them are")} off`}: it waits up to{" "}
+            {waitLabel(draft.wait)} for each, and runs once it's back.
+          </p>
+        )}
         {draft.plan !== undefined && draft.plan.remove.length > 0 && (
           <p className="prose">
             It will be removed from <strong>{draft.plan.remove.map((machine) => machine.name).join(", ")}</strong>.
@@ -718,13 +810,23 @@ function Review({
             </button>
           </div>
         )}
-        {draft.plan === undefined && (
+        {draft.plan === undefined && here.length === 0 && (
+          <div className="form-row tight">
+            <button type="button" className="btn btn-primary" autoFocus onClick={() => onSend()}>
+              Leave it for them
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={onCancel}>
+              Cancel
+            </button>
+          </div>
+        )}
+        {draft.plan === undefined && here.length > 0 && (
           <>
             <div className="form-row">
               <label className="field">
                 <span className="label">Try it on one first</span>
                 <select className="select" value={first} onChange={(event) => setFirst(event.target.value)}>
-                  {draft.machines.map((machine) => (
+                  {here.map((machine) => (
                     <option key={machine.id} value={machine.id}>
                       {machine.name}
                     </option>
@@ -790,9 +892,13 @@ function Results({
           </span>
         </div>
         <div className="pane-actions">
-          {count.running > 0 && (
-            <ConfirmButton small confirmLabel={`Stop on ${plural(count.running, "machine")}?`} onConfirm={onStop}>
-              Stop
+          {count.running + count.waiting > 0 && (
+            <ConfirmButton
+              small
+              confirmLabel={`${count.running > 0 ? "Stop on" : "Take it back from"} ${plural(count.running + count.waiting, "machine")}?`}
+              onConfirm={onStop}
+            >
+              {count.running > 0 ? "Stop" : "Take it back"}
             </ConfirmButton>
           )}
           {failed.length > 0 && sent.script !== null && (
@@ -822,7 +928,7 @@ function Results({
       {problem !== null && <Alert>{problem}</Alert>}
 
       <div className="scripts-counts" role="status">
-        {(["failed", "running", "done"] as const).map((bucket) => (
+        {(["failed", "running", "waiting", "done"] as const).map((bucket) => bucket === "waiting" && count.waiting === 0 ? null : (
           <span key={bucket} className={count[bucket] === 0 ? "faint" : undefined}>
             <Dot tone={count[bucket] === 0 ? "idle" : TONES[bucket]} />
             <b className="num">{count[bucket]}</b> {bucket}
@@ -891,7 +997,7 @@ function GroupEntry({ entry, search: text }: { entry: Group; search: string }): 
   const found = text.trim() === "" ? [] : matching(first.output, text);
   const { lines, more } = lastLines(first.output, PREVIEW_LINES);
   const preview = found.length > 0 ? found.slice(0, MATCHING_LINES) : lines;
-  const silent = first.loaded && first.phase !== "refused" && bucket !== "running" && lines.length === 0;
+  const silent = first.loaded && first.phase !== "refused" && bucket !== "running" && bucket !== "waiting" && lines.length === 0;
 
   return (
     <section className={`scripts-group tone-${TONES[bucket]}`}>

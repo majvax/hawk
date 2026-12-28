@@ -3,14 +3,18 @@
 // app/lib/script_results.dart does the same: change them together.
 import type { Result, Sent } from "./runner.js";
 
-export type Bucket = "failed" | "running" | "done";
+// "waiting": its machine is off.
+export type Bucket = "failed" | "running" | "waiting" | "done";
 
 export function bucketOf(result: Pick<Result, "phase" | "code">): Bucket {
   switch (result.phase) {
     case "sending":
+    case "taken":
     case "waiting":
     case "running":
       return "running";
+    case "left":
+      return "waiting";
     case "done":
       return result.code === 0 ? "done" : "failed";
     default:
@@ -19,8 +23,12 @@ export function bucketOf(result: Pick<Result, "phase" | "code">): Bucket {
 }
 
 // How it's going, in a few words.
-export function outcome(result: Pick<Result, "phase" | "code" | "away">): string {
+export function outcome(result: Pick<Result, "phase" | "code" | "away"> & Partial<Pick<Result, "until">>): string {
   switch (result.phase) {
+    case "left":
+      return `Not picked up yet, waits until ${new Date((result.until ?? 0) * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`;
+    case "taken":
+      return "The machine has it";
     case "sending":
       return result.away ? "Out of reach, sent once it's back" : "Sending";
     case "waiting":
@@ -80,7 +88,7 @@ export interface Group {
   results: Result[];
 }
 
-const ORDER: Record<Bucket, number> = { failed: 0, running: 1, done: 2 };
+const ORDER: Record<Bucket, number> = { failed: 0, running: 1, waiting: 2, done: 3 };
 
 export function group(results: readonly Result[]): Group[] {
   const groups = new Map<string, Group>();
@@ -88,7 +96,7 @@ export function group(results: readonly Result[]): Group[] {
     const bucket = bucketOf(result);
     const title = outcome(result);
     // One that's still going says something else every moment.
-    const said = bucket === "running" ? "" : `${result.message ?? ""}\n${result.loaded ? gist(result) : "?"}`;
+    const said = bucket === "running" || bucket === "waiting" ? "" : `${result.message ?? ""}\n${result.loaded ? gist(result) : "?"}`;
     const key = `${bucket}\n${title}\n${said}`;
     const found = groups.get(key);
     if (found === undefined) groups.set(key, { key, bucket, title, results: [result] });
@@ -99,14 +107,14 @@ export function group(results: readonly Result[]): Group[] {
 }
 
 export function counts(results: readonly Result[]): Record<Bucket, number> {
-  const count = { failed: 0, running: 0, done: 0 };
+  const count = { failed: 0, running: 0, waiting: 0, done: 0 };
   for (const result of results) count[bucketOf(result)] += 1;
   return count;
 }
 
 export function summary(results: readonly Result[]): string {
-  const { failed, running, done } = counts(results);
-  const parts = [failed > 0 && `${failed} failed`, running > 0 && `${running} running`, done > 0 && `${done} done`];
+  const count = counts(results);
+  const parts = (["failed", "running", "waiting", "done"] as const).map((bucket) => count[bucket] > 0 && `${count[bucket]} ${bucket}`);
   return parts.filter(Boolean).join(", ") || "Not sent to any machine";
 }
 

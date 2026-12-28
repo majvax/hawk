@@ -20,6 +20,7 @@ import {
   generateExchangeKey,
   generateSigningKey,
   hkdf,
+  privateValue,
   seal,
   sha256,
   sign,
@@ -33,6 +34,7 @@ const { ViewSession, binding, codeHash, signGrant, signRevocation } = await impo
 const { signUp, storeKeyOf } = await import("../../dashboard/src/security/keys.js");
 const { sealSaved } = await import("../../dashboard/src/scripts/saved.js");
 const { boundTo, handKey } = await import("../../dashboard/src/scripts/copies.js");
+const { sealLeft } = await import("../../dashboard/src/scripts/waiting.js");
 
 // --- An account, as signUp uploads it --------------------------------------
 
@@ -227,6 +229,35 @@ const enrollment = {
   machineBinding: toBase64(await binding(code, "hawk-enroll-machine-v1", machineKey)),
 };
 
+// --- A script left for that machine while it was off -------------------------
+
+const box = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+const boxKey = await exportPublicKey(box.publicKey);
+const signedBox = statement("hawk-mailbox-v1", [
+  ["machine", machine],
+  ["key", toBase64(boxKey)],
+  ["scripts", "shell,powershell"],
+  ["issued", "1800000000000"],
+]);
+const me = { publicKey: viewerKey, privateKey: viewerKeys.privateKey } as Parameters<typeof sealLeft>[0];
+const left = { name: "Nightly bäckup", language: "powershell", minutes: 30, system: true, script: "Get-Date\n# é\n" };
+const store = await storeKeyOf(accountKey);
+const sealedLeft = await sealLeft(me, store, machine, { key: boxKey, scripts: [] }, "run-2", left, 1_800_000_000_000, 1_800_086_400);
+const waiting = {
+  machine,
+  // The private value, as machines keep it, and what it comes to with this
+  // one's one-off key.
+  mailboxPrivate: toBase64(await privateValue(await exportPrivateKey(box.privateKey))),
+  mailboxKey: toBase64(boxKey),
+  mailbox: { statement: signedBox, signature: toBase64(await sign(machineKeys.privateKey, signedBox)) },
+  shared: toBase64(await exchange(box.privateKey, fromBase64(sealedLeft.sealed).slice(0, 65))),
+  run: "run-2",
+  viewer: toBase64(viewerKey),
+  left,
+  until: 1_800_086_400,
+  ...sealedLeft,
+};
+
 const vectors = {
   account: {
     email,
@@ -238,6 +269,7 @@ const vectors = {
   },
   saved,
   result,
+  waiting,
   machine: {
     id: machine,
     publicKey: toBase64(machineKey),
