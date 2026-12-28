@@ -140,6 +140,8 @@ struct Device {
     sleep: bool,
     hibernate: bool,
     scripts: Vec<String>,
+    /// It said where to leave scripts for it, so it knows what to do with one.
+    mailbox: bool,
     /// What the relay's clock measures frames' arrival from.
     epoch: Instant,
     stream: Stream,
@@ -472,6 +474,7 @@ impl Registry {
             sleep: info.sleep,
             hibernate: info.hibernate,
             scripts: info.scripts,
+            mailbox: false,
             epoch: Instant::now(),
             stream: Stream::default(),
         };
@@ -1026,6 +1029,22 @@ impl Registry {
         let inner = self.lock();
         if let Some(device) = inner.devices.get(machine_id).filter(|device| device.connection == connection) {
             device.send(DeviceCommand::ScriptResultKept { run });
+        }
+    }
+
+    /// The machine takes scripts left for it, on this connection.
+    pub fn open_mailbox(&self, machine_id: &str, connection: u64) {
+        let mut inner = self.lock();
+        if let Some(device) = inner.devices.get_mut(machine_id).filter(|device| device.connection == connection) {
+            device.mailbox = true;
+        }
+    }
+
+    /// Something about scripts left for the machine, if it's here to take it.
+    pub fn hand_over(&self, machine_id: &str, command: DeviceCommand) {
+        let inner = self.lock();
+        if let Some(device) = inner.devices.get(machine_id).filter(|device| device.mailbox) {
+            device.send(command);
         }
     }
 

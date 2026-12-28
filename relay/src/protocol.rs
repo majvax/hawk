@@ -175,6 +175,18 @@ pub enum DeviceMessage {
         about: String,
         output: String,
     },
+    /// Where to leave scripts for this machine while it's off (see
+    /// crate::waiting_scripts), signed with its key. Answered with those that
+    /// wait.
+    Mailbox { statement: String, signature: String },
+    /// It has this waiting_script, or never will: `problem` says why.
+    WaitingScriptDone {
+        run: String,
+        /// The sender's identity key.
+        by: String,
+        #[serde(default)]
+        problem: Option<String>,
+    },
     Proof {
         /// Base64 ECDSA P-256 signature, r||s, over
         /// [`machine_auth_message`] for the challenge.
@@ -361,6 +373,13 @@ pub enum DeviceCommand {
     InstallUpdate,
     /// The machine needn't send this script_result again.
     ScriptResultKept { run: String },
+    /// A script that was left for this machine, sealed for its mailbox and
+    /// signed by its sender, with the owner's grant if that's someone else.
+    /// Only for one that sent its mailbox, and answered with a
+    /// waiting_script_done.
+    WaitingScript { run: String, statement: String, signature: String, grant: Option<SignedView>, sealed: String },
+    /// Its sender doesn't want that any more: `by` is their identity key.
+    WaitingScriptWithdrawn { run: String, by: String },
 }
 
 /// A signed statement on the wire (see crate::e2e).

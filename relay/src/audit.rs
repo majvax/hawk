@@ -96,6 +96,8 @@ pub enum Kind {
     ViewRejected,
     ViewElevated,
     ShellUsed,
+    /// For a machine that was off (see crate::waiting_scripts).
+    ScriptLeft,
     FilesUsed,
     ClipboardImagePasted,
     Power,
@@ -106,7 +108,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 40] = [
+    pub const ALL: [Self; 41] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -140,6 +142,7 @@ impl Kind {
         Self::ViewRejected,
         Self::ViewElevated,
         Self::ShellUsed,
+        Self::ScriptLeft,
         Self::FilesUsed,
         Self::ClipboardImagePasted,
         Self::Power,
@@ -184,6 +187,7 @@ impl Kind {
             Self::ViewRejected => "view_rejected",
             Self::ViewElevated => "view_elevated",
             Self::ShellUsed => "shell_used",
+            Self::ScriptLeft => "script_left",
             Self::FilesUsed => "files_used",
             Self::ClipboardImagePasted => "clipboard_image_pasted",
             Self::Power => "power",

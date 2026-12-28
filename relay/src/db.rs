@@ -11,6 +11,7 @@ use crate::account_networks::AccountNetworks;
 use crate::client_ip::Network;
 use crate::saved_scripts::{self, Saved};
 use crate::script_results;
+use crate::waiting_scripts;
 use crate::sign_in_alerts::{self, AlertView, News, Place};
 use crate::trusted_devices::{self, DeviceView};
 
@@ -360,6 +361,27 @@ const MIGRATIONS: &[&str] = &["
         UNIQUE (user_id, machine_id, run)
     );
     CREATE INDEX script_results_machine_id ON script_results (machine_id);
+", "
+    -- Scripts for machines that are off, sealed for the machine and signed by
+    -- whoever left them (waiting_scripts.rs), and the key each is sealed for,
+    -- signed by the machine.
+    ALTER TABLE machines ADD COLUMN mailbox_statement TEXT;
+    ALTER TABLE machines ADD COLUMN mailbox_signature BLOB;
+    CREATE TABLE waiting_scripts (
+        seq        INTEGER PRIMARY KEY,
+        user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        machine_id INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+        run        TEXT    NOT NULL,
+        statement  TEXT    NOT NULL,
+        signature  BLOB    NOT NULL,
+        sealed     BLOB    NOT NULL,
+        key        BLOB    NOT NULL,
+        about      BLOB    NOT NULL,
+        until      INTEGER NOT NULL,
+        problem    TEXT,
+        UNIQUE (user_id, machine_id, run)
+    );
+    CREATE INDEX waiting_scripts_machine_id ON waiting_scripts (machine_id);
 "];
 
 #[derive(Clone)]
@@ -1094,6 +1116,8 @@ pub fn purge_expired(conn: &Connection, now: i64) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM email_verifications WHERE expires_at <= ?1", [now])?;
     conn.execute("DELETE FROM trusted_devices WHERE expires_at <= ?1", [now])?;
     conn.execute("DELETE FROM sign_in_alerts WHERE at <= ?1", [now - sign_in_alerts::KEPT_SECONDS])?;
+    conn.execute("UPDATE waiting_scripts SET sealed = x'' WHERE until <= ?1", [now])?;
+    conn.execute("DELETE FROM waiting_scripts WHERE until <= ?1", [now - waiting_scripts::LISTED_AFTER])?;
     Ok(())
 }
 
@@ -2145,6 +2169,158 @@ pub fn remove_script_results(conn: &Connection, user_id: i64, run: &str) -> rusq
     Ok(())
 }
 
+/// Where the machine wants scripts left for it.
+pub fn set_mailbox(conn: &Connection, machine: &str, signed: &Signed) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE machines SET mailbox_statement = ?1, mailbox_signature = ?2 WHERE public_id = ?3",
+        params![signed.statement, signed.signature, machine],
+    )?;
+    Ok(())
+}
+
+/// Those of the machines this account may leave scripts for.
+pub fn mailboxes(conn: &Connection, user_id: i64, now: i64) -> rusqlite::Result<Vec<(String, Signed)>> {
+    let mut mailbox =
+        conn.prepare("SELECT mailbox_statement, mailbox_signature FROM machines WHERE public_id = ?1")?;
+    let mut all = Vec::new();
+    for machine in accessible_machines(conn, user_id, now)? {
+        if !machine.role.can_shell() || machine.single_view {
+            continue;
+        }
+        let signed = mailbox.query_row([&machine.public_id], |row| Ok(signed_from(row.get(0)?, row.get(1)?)))?;
+        all.extend(signed.map(|signed| (machine.public_id, signed)));
+    }
+    Ok(all)
+}
+
+/// Keeps one for a machine. False if as many as may wait there already.
+pub fn leave_script(
+    conn: &Connection,
+    user_id: i64,
+    machine: &str,
+    waiting: &waiting_scripts::Waiting,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let tx = conn.unchecked_transaction()?;
+    let machine_id: i64 = tx.query_row("SELECT id FROM machines WHERE public_id = ?1", [machine], |row| row.get(0))?;
+    let others: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM waiting_scripts
+          WHERE user_id = ?1 AND machine_id = ?2 AND run != ?3 AND problem IS NULL AND until > ?4",
+        params![user_id, machine_id, waiting.run, now],
+        |row| row.get(0),
+    )?;
+    if others >= waiting_scripts::MOST_FOR_A_MACHINE {
+        return Ok(false);
+    }
+    tx.execute(
+        "INSERT OR REPLACE INTO waiting_scripts
+             (user_id, machine_id, run, statement, signature, sealed, key, about, until)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            user_id,
+            machine_id,
+            waiting.run,
+            waiting.signed.statement,
+            waiting.signed.signature,
+            waiting.sealed,
+            waiting.key,
+            waiting.about,
+            waiting.until
+        ],
+    )?;
+    tx.commit()?;
+    Ok(true)
+}
+
+/// What to hand a machine, the oldest first, or `only` this account's run.
+/// What was left by someone who may no longer isn't.
+pub fn waiting_for_machine(
+    conn: &Connection,
+    machine: &str,
+    only: Option<(i64, &str)>,
+    now: i64,
+) -> rusqlite::Result<Vec<waiting_scripts::Delivery>> {
+    let (user, run) = only.unzip();
+    let rows: Vec<(i64, waiting_scripts::Delivery)> = conn
+        .prepare(
+            "SELECT w.user_id, w.run, w.statement, w.signature, w.sealed
+               FROM waiting_scripts w
+               JOIN machines m ON m.id = w.machine_id
+               JOIN users u ON u.id = w.user_id
+              WHERE m.public_id = ?1 AND w.problem IS NULL AND w.until > ?2 AND u.disabled = 0
+                AND (?3 IS NULL OR w.user_id = ?3) AND (?4 IS NULL OR w.run = ?4)
+              ORDER BY w.seq",
+        )?
+        .query_map(params![machine, now, user, run], |row| {
+            let signed = Signed { statement: row.get(2)?, signature: row.get(3)? };
+            Ok((row.get(0)?, waiting_scripts::Delivery { run: row.get(1)?, signed, sealed: row.get(4)?, grant: None }))
+        })?
+        .collect::<Result<_, _>>()?;
+    let mut waiting = Vec::new();
+    for (user_id, mut delivery) in rows {
+        let access = machine_for_user(conn, machine, user_id, now)?;
+        if let Some(access) = access.filter(|access| access.role.can_shell() && !access.single_view) {
+            delivery.grant = access.grant;
+            waiting.push(delivery);
+        }
+    }
+    Ok(waiting)
+}
+
+/// The machine took one of this key's, or said why it never will.
+pub fn waiting_script_done(
+    conn: &Connection,
+    machine: &str,
+    public_key: &[u8],
+    run: &str,
+    problem: Option<&str>,
+) -> rusqlite::Result<()> {
+    const WHICH: &str = "run = ?1 AND user_id IN (SELECT id FROM users WHERE public_key = ?2)
+                         AND machine_id = (SELECT id FROM machines WHERE public_id = ?3)";
+    match problem {
+        None => conn.execute(&format!("DELETE FROM waiting_scripts WHERE {WHICH}"), params![run, public_key, machine]),
+        Some(problem) => conn.execute(
+            &format!("UPDATE waiting_scripts SET problem = ?4, sealed = x'' WHERE {WHICH}"),
+            params![run, public_key, machine, problem],
+        ),
+    }?;
+    Ok(())
+}
+
+/// What an account left on machines it still has access to, the newest first.
+pub fn waiting_scripts(conn: &Connection, user_id: i64, now: i64) -> rusqlite::Result<Vec<waiting_scripts::Row>> {
+    let mine: HashSet<String> =
+        accessible_machines(conn, user_id, now)?.into_iter().map(|machine| machine.public_id).collect();
+    let mut rows: Vec<waiting_scripts::Row> = conn
+        .prepare(
+            "SELECT m.public_id, w.run, w.key, w.about, w.until, w.problem
+               FROM waiting_scripts w JOIN machines m ON m.id = w.machine_id
+              WHERE w.user_id = ?1 ORDER BY w.seq DESC",
+        )?
+        .query_map([user_id], |row| {
+            Ok(waiting_scripts::Row {
+                machine: row.get(0)?,
+                run: row.get(1)?,
+                key: row.get(2)?,
+                about: row.get(3)?,
+                until: row.get(4)?,
+                problem: row.get(5)?,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    rows.retain(|row| mine.contains(&row.machine));
+    Ok(rows)
+}
+
+pub fn remove_waiting_script(conn: &Connection, user_id: i64, machine: &str, run: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM waiting_scripts
+          WHERE user_id = ?1 AND run = ?2 AND machine_id = (SELECT id FROM machines WHERE public_id = ?3)",
+        params![user_id, run, machine],
+    )?;
+    Ok(())
+}
+
 /// Deletes an owned machine (its shares go by cascade) and returns its
 /// name. None if `owner_id` doesn't own it.
 pub fn delete_machine(conn: &Connection, public_id: &str, owner_id: i64) -> rusqlite::Result<Option<String>> {
@@ -2530,6 +2706,80 @@ mod tests {
         conn.execute("PRAGMA foreign_keys = ON", []).unwrap();
         conn.execute("DELETE FROM users WHERE id = 1", []).unwrap();
         assert!(kept(1).is_empty());
+    }
+
+    #[test]
+    fn scripts_wait_for_their_machine_and_only_from_who_may() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        conn.execute("PRAGMA foreign_keys = ON", []).unwrap();
+        for id in [1_u8, 2, 3] {
+            conn.execute(
+                "INSERT INTO users (id, email, password_hash, created_at, public_key) VALUES (?1, ?2, '', 0, ?3)",
+                params![id, format!("{id}@example.com"), [id]],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO machines (id, public_id, owner_id, name, hostname, key_fingerprint, created_at)
+             VALUES (1, 'm1', 1, 'PC', 'PC', x'01', 0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO machine_shares
+                 (machine_id, user_id, role, created_at, expires_at, grant_statement, grant_signature)
+             VALUES (1, 2, 'dev', 0, 100, 'a grant', x'07'), (1, 3, 'control', 0, NULL, 'another', x'08')",
+            [],
+        )
+        .unwrap();
+        let leave = |user: i64, run: &str, until, now| {
+            let signed = Signed { statement: format!("{user} {run}"), signature: vec![9] };
+            let waiting =
+                waiting_scripts::Waiting { run: run.into(), signed, sealed: vec![1], key: vec![2], about: vec![3], until };
+            leave_script(&conn, user, "m1", &waiting, now).unwrap()
+        };
+        let due = |only, now| {
+            let waiting = waiting_for_machine(&conn, "m1", only, now).unwrap();
+            waiting.into_iter().map(|one| (one.signed.statement, one.grant.is_some())).collect::<Vec<_>>()
+        };
+        let listed = |user, now| {
+            let rows = waiting_scripts(&conn, user, now).unwrap();
+            rows.into_iter().map(|row| (row.run, row.problem)).collect::<Vec<_>>()
+        };
+
+        assert!(mailboxes(&conn, 1, 5).unwrap().is_empty());
+        set_mailbox(&conn, "m1", &Signed { statement: "here".into(), signature: vec![5] }).unwrap();
+        assert_eq!(mailboxes(&conn, 1, 5).unwrap()[0].1.statement, "here");
+        // Control has no shell, and after its last day neither has the share.
+        assert_eq!([(2, 5), (2, 100), (3, 5)].map(|(user, now)| mailboxes(&conn, user, now).unwrap().len()), [1, 0, 0]);
+
+        assert!(leave(1, "a", 500, 5) && leave(2, "a", 500, 5) && leave(1, "b", 50, 5) && leave(3, "c", 500, 5));
+        assert_eq!(due(None, 5), [("1 a".into(), false), ("2 a".into(), true), ("1 b".into(), false)]);
+        assert_eq!(due(None, 100), [("1 a".into(), false)]);
+        assert_eq!(due(Some((2, "a")), 5), [("2 a".into(), true)]);
+        // Sent twice, after an answer that got lost.
+        assert!(leave(2, "a", 500, 5));
+        assert_eq!(listed(2, 5), [("a".into(), None)]);
+
+        waiting_script_done(&conn, "m1", &[1], "a", None).unwrap();
+        waiting_script_done(&conn, "m1", &[2], "a", Some("refused")).unwrap();
+        assert_eq!(due(None, 5), [("1 b".into(), false)]);
+        assert_eq!((listed(1, 5), listed(2, 5)), (vec![("b".into(), None)], vec![("a".into(), Some("refused".into()))]));
+
+        for run in ["c", "d", "e", "f"] {
+            assert!(leave(1, run, 500, 5));
+        }
+        assert!(!leave(1, "g", 500, 5));
+        assert!(leave(1, "f", 500, 5) && leave(1, "g", 500, 50));
+        remove_waiting_script(&conn, 1, "m1", "g").unwrap();
+        assert_eq!(listed(1, 5).len(), 5);
+        purge_expired(&conn, 500).unwrap();
+        assert_eq!(listed(1, 5).len(), 5);
+        purge_expired(&conn, 50 + waiting_scripts::LISTED_AFTER).unwrap();
+        assert_eq!(listed(1, 5).len(), 4);
+        delete_machine(&conn, "m1", 1).unwrap();
+        assert!(listed(1, 5).is_empty());
     }
 
     #[test]

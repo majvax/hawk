@@ -26,6 +26,7 @@ use crate::e2e;
 use crate::machine_alerts;
 use crate::error::ApiError;
 use crate::script_results;
+use crate::waiting_scripts;
 use crate::metrics::{METRICS, Peer};
 use crate::protocol::{
     DashboardCommand, DashboardEvent, DeviceCommand, DeviceMessage, MAX_SEALED_CLIPBOARD_IMAGE_LEN,
@@ -390,6 +391,14 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr) {
                         if result_budget.take() && script_results::on_result(&state, &machine_id, &sent).await {
                             state.registry.script_result_kept(&machine_id, connection, run);
                         }
+                        continue;
+                    }
+                    Ok(DeviceMessage::Mailbox { statement, signature }) => {
+                        waiting_scripts::on_mailbox(&state, &machine_id, connection, statement, &signature).await;
+                        continue;
+                    }
+                    Ok(DeviceMessage::WaitingScriptDone { run, by, problem }) => {
+                        waiting_scripts::on_done(&state, &machine_id, run, &by, problem).await;
                         continue;
                     }
                     Ok(DeviceMessage::GoingDown { restart }) => {
