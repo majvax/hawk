@@ -1,7 +1,7 @@
 # Agent for Linux
 
-`hawk-agent` makes a Linux computer a Hawk machine: its terminal, how
-busy it is, and its screen on desktops that allow it. It's a system service, and
+`hawk-agent` makes a Linux computer a Hawk machine: its terminal, its
+files, how busy it is, and its screen on desktops that allow it. It's a system service, and
 what it starts for viewers is the signed-in user's. How to install it is in
 `/docs/machine` in the dashboard
 ([dashboard/docs/03-machine.md](../../dashboard/docs/03-machine.md)).
@@ -25,7 +25,10 @@ What each share may do, and what's on by default, is the same on both.
 | `src/scripts.rs` | Scripts sent to it, and what they printed. As in `agent/windows/service/scripts.cpp`: change them together. |
 | `src/waiting.rs` | Scripts left for it while it was off. As in `agent/windows/service/waiting.cpp`: change them together. |
 | `src/schedule.rs` | When those that run by themselves are due. As in `agent/windows/service/schedule.hpp`. |
-| `src/desk.rs` | The screen, through a helper that runs as whoever is signed in. |
+| `src/helper.rs` | This program again, as whoever is signed in, for what is theirs. |
+| `src/transfers.rs`, `files.rs` | Files sent to it and fetched, through a helper. As in `agent/windows/service/files.cpp`: change them together. |
+| `src/unpack.rs` | Whole folders. The format is `agent/windows/service/folder.hpp`'s. |
+| `src/desk.rs` | The screen, through a helper. |
 | `src/screen/wayland.rs` | The desktop: its screens, and what it says. |
 | `src/screen/capture.rs` | Taking pictures while someone watches. |
 | `src/screen/ffmpeg.rs`, `flv.rs` | Encoding them. |
@@ -33,7 +36,7 @@ What each share may do, and what's on by default, is the same on both.
 | `src/metrics/` | How busy the computer is, and has been: `read.rs` from `/proc` and `/sys`, `mod.rs` the history. |
 | `src/relay.rs` | Enrolling, and the connection. |
 
-It lists what it has as its features: `shell`, `metrics`, `config`, and `screen`
+It lists what it has as its features: `shell`, `files`, `metrics`, `config`, and `screen`
 when there's a desktop to show. The relay offers viewers nothing else. Whether
 its config lets anyone use them, it says as each viewer joins.
 
@@ -49,6 +52,10 @@ its config lets anyone use them, it says as each viewer joins.
 - **The desktop is only its user's.** So the service starts itself again as them
   (`hawk-agent desktop`), and the two talk over a pipe. That helper is started and
   ended as people sign in and out, and holds no keys.
+- **So are their files** (`hawk-agent files`). Root writing into a folder that's
+  somebody's would follow a link they put there. This helper starts when a viewer
+  first asks for something, and ends when its user is gone or nobody asks for a
+  while.
 - **Run as an ordinary user**, everything is that user's, as in the tests.
 
 ## The screen
