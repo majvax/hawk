@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use hawk_client::api::RelayAddress;
 use hawk_client::crypto::fingerprint;
 use hawk_client::tls::Pin;
@@ -22,7 +22,7 @@ const LOOK_FOR_SCREEN: Duration = Duration::from_secs(15);
 #[derive(Parser)]
 #[command(name = "hawk-agent", version)]
 struct Cli {
-    /// Where to keep this machine's key [default: ~/.local/state/hawk-agent]
+    /// Where to keep this machine's key and config [default: ~/.local/state/hawk-agent]
     #[arg(long, global = true, value_name = "FOLDER")]
     state: Option<PathBuf>,
     #[command(subcommand)]
@@ -35,18 +35,9 @@ enum Command {
     Enroll(Enroll),
     /// Connects to the relay and stays connected
     Run {
-        /// How long a shell goes on once nobody has it open; 0 ends it with its view
-        #[arg(long, value_name = "MINUTES", default_value_t = 480, value_parser = clap::value_parser!(u64).range(..=10080))]
-        keep: u64,
-        /// Never show the screen, nor take the mouse and keyboard: shells only
+        /// Never show the screen, nor take the mouse and keyboard
         #[arg(long)]
         no_screen: bool,
-        /// How long to remember how busy the computer was; 0 never measures it
-        #[arg(long, value_name = "DAYS", default_value_t = 30, value_parser = clap::value_parser!(u32).range(..=90))]
-        history_days: u32,
-        /// Never run scripts sent to this machine
-        #[arg(long)]
-        no_scripts: bool,
         #[command(flatten)]
         root: Root,
     },
@@ -67,8 +58,18 @@ struct Enroll {
     /// The one-time code from "Add machine"
     #[arg(long)]
     code: String,
+    /// Shells and scripts, for the owner and "shell only" shares. Off on a new
+    /// machine; left as it is on one that was enrolled before
+    #[arg(long)]
+    shell: Option<Switch>,
     #[command(flatten)]
     root: Root,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Switch {
+    On,
+    Off,
 }
 
 #[derive(Args)]
@@ -150,29 +151,38 @@ fn start(cli: Cli) -> Result<(), String> {
                 None => None,
             };
             let folder = Folder::open(&path()?)?;
-            let machine = runtime()?.block_on(relay::enroll(relay, pin, &wanted.code, features(screen::is_there().is_ok(), true)))?;
+            // Before the code is used up on it.
+            let file = folder.config();
+            let text = file.set_up(&relay, wanted.shell.map(|shell| matches!(shell, Switch::On)))?;
+            let machine =
+                runtime()?.block_on(relay::enroll(&relay, pin, &wanted.code, features(screen::is_there().is_ok())))?;
             folder.enroll(&machine)?;
+            file.save(&text)?;
             println!("Enrolled. This machine's key fingerprint: {}", fingerprint(machine.key.public_key()));
+            let shells = if file.load().shells() { "on" } else { "off" };
+            println!("Shells and scripts are {shells}. That, and the rest it allows: {}", file.0.display());
             println!("Now start it: hawk-agent run");
             Ok(())
         }
-        Command::Run { keep, no_screen, history_days, no_scripts, root } => {
+        Command::Run { no_screen, root } => {
             root.check()?;
             let folder = Folder::open(&path()?)?;
             let machine = folder.machine()?.ok_or("this computer isn't enrolled yet; see hawk-agent enroll --help")?;
-            if !machine.relay.is_encrypted() {
-                tracing::warn!("{} isn't encrypted: shells still are, end to end, but who opens one isn't", machine.relay);
+            let config = folder.config().load();
+            if let Some(relay) = config.relay().filter(|relay| !relay.is_encrypted()) {
+                tracing::warn!("{relay} isn't encrypted: what viewers see and send still is, end to end, but who they are isn't");
             }
             let user = User::current()?;
-            tracing::info!("shells open as {}; key fingerprint {}", user.name, fingerprint(machine.key.public_key()));
+            let shells = if config.shells() { "on" } else { "off" };
+            tracing::info!("running as {}, with shells {shells}; key fingerprint {}", user.name, fingerprint(machine.key.public_key()));
             runtime()?.block_on(async {
                 let on = |kind| signal(kind).map_err(|error| error.to_string());
                 let (mut terminate, mut interrupt) = (on(SignalKind::terminate())?, on(SignalKind::interrupt())?);
                 let there = watch_for_screen(!no_screen).await;
-                let metrics = (history_days > 0).then(|| Metrics::start(folder.metrics(), folder.alerts(), history_days));
-                let scripts = if no_scripts { None } else { Some(Scripts::new(folder.scripts()?, user.home.clone())) };
-                let shells = Shells::new(user, Duration::from_secs(keep * 60));
-                let agent = Agent::new(folder, machine, shells, scripts, there, metrics)?;
+                let metrics = config.history_days().map(|days| Metrics::start(folder.metrics(), folder.alerts(), days));
+                let scripts = if config.scripts() { Some(Scripts::new(folder.scripts()?, user.home.clone())) } else { None };
+                let shells = Shells::new(user, config.shell_command(), Duration::from_secs(config.keep_minutes() * 60));
+                let agent = Agent::new(folder, machine, config, shells, scripts, there, metrics)?;
                 agent
                     .run(async {
                         tokio::select! {

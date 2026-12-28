@@ -20,6 +20,7 @@ use tokio_tungstenite::tungstenite::{Message as Frame, protocol::frame::coding::
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
 
 use crate::access::{Access, unix_seconds};
+use crate::config::Config;
 use crate::hub::{self, Channel, Command, Hub, Message};
 use crate::metrics::{self, Lists, Metrics};
 use crate::screen::input::{self, Held, Input};
@@ -29,12 +30,9 @@ use crate::shells::{Reply, Shells};
 use crate::state::{Folder, Machine};
 use crate::waiting::{self, Left};
 
-/// What protocol 2 had: shells, and none of what 3 to 12 added for Windows
-/// machines, so a relay of any age asks for nothing that isn't here.
-const SHELL_PROTOCOL: u32 = 2;
-/// With a screen: its displays, quality and typing came later. What came
-/// for Windows alone, the relay tells by the features.
-const SCREEN_PROTOCOL: u32 = 12;
+/// Up to a machine's displays. What Windows machines alone have of it, the
+/// relay tells by the features.
+const PROTOCOL: u32 = 12;
 
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 const PING_EVERY: Duration = Duration::from_secs(20);
@@ -48,10 +46,11 @@ const RETRY_SCREEN: Duration = Duration::from_secs(5);
 const RETRY_REFUSED: Duration = Duration::from_secs(60);
 
 /// What this computer has, by the relay's names (`feature` in its
-/// protocol.rs).
-pub fn features(screen: bool, metrics: bool) -> Vec<&'static str> {
-    let had = [(true, "shell"), (screen, "screen"), (metrics, "metrics")];
-    had.into_iter().filter_map(|(has, name)| has.then_some(name)).collect()
+/// protocol.rs), whether or not its config lets anyone use it.
+pub fn features(screen: bool) -> Vec<&'static str> {
+    let mut had = vec!["shell", "metrics", "config"];
+    had.extend(screen.then_some("screen"));
+    had
 }
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -116,10 +115,9 @@ impl Link {
 
     /// Says hello and proves this machine holds `key`.
     async fn introduce(&mut self, key: &Identity, features: &[&str], hello: Value) -> Result<(), Ended> {
-        let protocol = if features.contains(&"screen") { SCREEN_PROTOCOL } else { SHELL_PROTOCOL };
         let mut message = json!({
             "type": "hello", "machine_id": hostname(), "version": env!("CARGO_PKG_VERSION"),
-            "protocol": protocol, "features": features,
+            "protocol": PROTOCOL, "features": features,
         });
         message.as_object_mut().expect("an object").extend(hello.as_object().expect("an object").clone());
         self.say(&message).await?;
@@ -163,7 +161,7 @@ fn binding(code: &str, context: &str, public_key: &[u8]) -> ([u8; 32], Vec<u8>) 
 /// Makes this a machine of the account that made `code`. The relay is never
 /// told the code, only its hash, so it can't put its own key in the owner's
 /// place.
-pub async fn enroll(relay: RelayAddress, pin: Option<Pin>, code: &str, features: Vec<&str>) -> Result<Machine, String> {
+pub async fn enroll(relay: &RelayAddress, pin: Option<Pin>, code: &str, features: Vec<&str>) -> Result<Machine, String> {
     let code = canonical(code);
     let key = Identity::generate();
     let (mac, message) = binding(&code, "hawk-enroll-machine-v1", key.public_key());
@@ -172,7 +170,7 @@ pub async fn enroll(relay: RelayAddress, pin: Option<Pin>, code: &str, features:
         "key_storage": "software", "binding": to_base64(&hmac(&mac, &message)),
     });
     let enrolling = async {
-        let mut link = Link::open(&relay, pin).await?;
+        let mut link = Link::open(relay, pin).await?;
         link.introduce(&key, &features, hello).await?;
         loop {
             if let Command::Enrolled { machine_id, owner_key, owner_binding } = link.answer().await? {
@@ -194,12 +192,15 @@ pub async fn enroll(relay: RelayAddress, pin: Option<Pin>, code: &str, features:
                     in the dashboard and enroll it again with a new code"
             .to_owned());
     }
-    Ok(Machine { relay, pin, id, key, owner_key })
+    Ok(Machine { pin, id, key, owner_key })
 }
 
 pub struct Agent {
     folder: Folder,
     machine: Machine,
+    relay: RelayAddress,
+    /// As it runs; the file may be ahead of it.
+    config: Config,
     access: Access,
     shells: Shells,
     /// None where they're turned off.
@@ -231,8 +232,11 @@ struct Views {
     screen: Option<Screen>,
     failed: Option<Instant>,
     preset: &'static str,
+    /// A viewer did, so the config's no longer counts.
+    chose: bool,
     rate: Rate,
     display: Option<String>,
+    only_primary: bool,
     held: HashMap<u64, BTreeSet<Held>>,
     /// Who gets each new sample.
     counting: HashSet<u64>,
@@ -240,18 +244,24 @@ struct Views {
     lists: Lists,
 }
 
+fn preset(name: &str) -> Option<(&'static str, Rate)> {
+    PRESETS.into_iter().find(|(known, _)| *known == name)
+}
+
 impl Views {
-    fn new(screen: bool, metrics: bool, lists: Lists) -> Self {
-        let (preset, rate) = PRESETS[0];
+    fn new(screen: bool, metrics: bool, config: &Config, lists: Lists) -> Self {
+        let (preset, rate) = preset(config.quality()).unwrap_or(PRESETS[0]);
         Self {
-            hub: Hub::new(screen, metrics),
+            hub: Hub::new(screen, metrics, config.shells()),
             known: false,
             wanted: false,
             screen: None,
             failed: None,
             preset,
+            chose: false,
             rate,
             display: None,
+            only_primary: config.only_primary(),
             held: HashMap::new(),
             counting: HashSet::new(),
             lists,
@@ -267,7 +277,7 @@ impl Views {
             self.failed = None;
         } else if self.screen.is_none() && self.failed.is_none_or(|when| when.elapsed() > RETRY_SCREEN) {
             tracing::info!("the screen is being watched");
-            self.screen = Some(Screen::start(self.display.clone(), self.rate));
+            self.screen = Some(Screen::start(self.display.clone(), self.only_primary, self.rate));
         }
     }
 
@@ -283,6 +293,20 @@ impl Views {
         if let Some(screen) = &self.screen {
             screen.set_rate(rate);
         }
+    }
+
+    /// What the config changes of it at once; true if that's the quality.
+    fn follow(&mut self, config: &Config) -> bool {
+        self.only_primary = config.only_primary();
+        if let Some(screen) = &self.screen {
+            screen.only_primary(self.only_primary);
+        }
+        let new = preset(config.quality()).filter(|(name, _)| !self.chose && *name != self.preset);
+        if let Some((name, rate)) = new {
+            self.preset = name;
+            self.set_rate(rate);
+        }
+        new.is_some()
     }
 
     fn act(&mut self, viewer: u64, event: &[u8]) {
@@ -315,13 +339,15 @@ impl Agent {
     pub fn new(
         folder: Folder,
         machine: Machine,
+        config: Config,
         shells: Shells,
         scripts: Option<Scripts>,
         screen: watch::Receiver<bool>,
         metrics: Option<Metrics>,
     ) -> Result<Self, String> {
         let access = folder.access()?;
-        Ok(Self { folder, machine, access, shells, scripts, screen, metrics })
+        let relay = config.relay().ok_or("its config doesn't say where its relay is: url, in [[relay]]")?;
+        Ok(Self { folder, machine, relay, config, access, shells, scripts, screen, metrics })
     }
 
     /// Stays connected until `stop`, then ends every shell and script.
@@ -404,16 +430,16 @@ impl Agent {
     }
 
     async fn connect_and_serve(&mut self) -> Result<std::convert::Infallible, Ended> {
-        let (relay, pin) = (self.machine.relay.clone(), self.machine.pin);
+        let (relay, pin) = (self.relay.clone(), self.machine.pin);
         let mut link = self.meanwhile(async move { Link::open(&relay, pin).await }).await?;
         let screen = *self.screen.borrow_and_update();
-        link.introduce(&self.machine.key, &features(screen, self.metrics.is_some()), json!({
+        link.introduce(&self.machine.key, &features(screen), json!({
             "machine": self.machine.id, "scripts": if self.scripts.is_some() { &scripts::LANGUAGES[..] } else { &[] },
         })).await?;
-        tracing::info!("connected to {}", self.machine.relay);
+        tracing::info!("connected to {}", self.relay);
 
         let (lists, mut listed) = unbounded_channel();
-        let mut views = Views::new(screen, self.metrics.is_some(), lists);
+        let mut views = Views::new(screen, self.metrics.is_some(), &self.config, lists);
         let mut samples = self.metrics.as_ref().map(|metrics| metrics.samples.clone());
         let mut noticed = self.metrics.as_ref().map(|metrics| metrics.noticed.clone());
         // What happened while the relay couldn't be reached.
@@ -525,10 +551,10 @@ impl Agent {
                 Ok(())
             }
             Command::Quality { viewer, sealed } => {
-                let chosen = self.opened(hub, viewer, &sealed, hub::QUALITY);
-                if let Some((name, rate)) = PRESETS.into_iter().find(|(name, _)| chosen.as_deref() == Some(name.as_bytes())) {
+                let chosen = self.opened(hub, viewer, &sealed, hub::QUALITY).and_then(|name| String::from_utf8(name).ok());
+                if let Some((name, rate)) = chosen.and_then(|name| preset(&name)) {
                     tracing::info!("viewer {viewer} chose the {name} quality");
-                    views.preset = name;
+                    (views.preset, views.chose) = (name, true);
                     views.set_rate(rate);
                     // The bitrate may be the same as before.
                     link.say(&quality(views.preset, views.rate)).await?;
@@ -594,6 +620,28 @@ impl Agent {
                     Some(answer) => link.say(&answer).await,
                     None => Ok(()),
                 }
+            }
+            Command::ConfigGet { viewer, sealed } => {
+                if self.opened(hub, viewer, &sealed, hub::CONFIG_GET).is_none() {
+                    return Ok(());
+                }
+                let owner = hub.admission(viewer).is_some_and(|who| who.role == "owner");
+                send(link, hub, Channel::Config, [(viewer, shown(self.folder.config().shown(owner, false, "")))]).await
+            }
+            Command::ConfigSet { viewer, sealed } => {
+                let Some(asked) = hub.open_config_set(viewer, &sealed) else { return Ok(()) };
+                if !self.still_in(hub, viewer) {
+                    return Ok(());
+                }
+                let (answer, saved) = self.folder.config().change(&asked);
+                send(link, hub, Channel::Config, [(viewer, shown(answer))]).await?;
+                let Some(saved) = saved else { return Ok(()) };
+                tracing::info!("viewer {viewer} changed the config");
+                self.config.take_live(&saved);
+                if views.follow(&self.config) {
+                    link.say(&quality(views.preset, views.rate)).await?;
+                }
+                Ok(())
             }
             Command::ScriptResultKept { run } => {
                 if let Some(scripts) = &mut self.scripts {
@@ -701,6 +749,10 @@ async fn rekey(views: &mut Views, link: &mut Link) -> Result<(), Ended> {
         link.say(&key).await?;
     }
     Ok(())
+}
+
+fn shown(config: Vec<u8>) -> Message {
+    Message { op: 0, header: config, data: Vec::new() }
 }
 
 fn quality(preset: &str, rate: Rate) -> Value {

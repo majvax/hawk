@@ -1,5 +1,5 @@
-//! Who may have a shell: the machine's owner, and whoever the owner signed a
-//! grant for. The relay only passes the signatures on; every rule here is
+//! Who may come in: the machine's owner, and whoever the owner signed a grant
+//! for. What each may do then, hub.rs says. The relay only passes the signatures on; every rule here is
 //! machine/service/e2e.cpp's.
 
 use std::collections::BTreeMap;
@@ -39,6 +39,13 @@ pub struct Admission {
     pub single_view: Option<String>,
     /// Whether they may read this computer's numbers.
     pub analytics: bool,
+}
+
+impl Admission {
+    /// What a shell needs, and a script, whichever way it comes.
+    pub fn may_open_shells(&self) -> bool {
+        matches!(self.role, "owner" | "dev")
+    }
 }
 
 pub fn unix_seconds() -> i64 {
@@ -90,7 +97,8 @@ impl Access {
         let issued: i64 = field("issued").parse().map_err(|_| MALFORMED)?;
         let role = match field("role") {
             "dev" => "dev",
-            "view" | "control" => return Err("this machine only has a shell, and this share doesn't include one"),
+            "view" => "view",
+            "control" => "control",
             _ => return Err(MALFORMED),
         };
         let time = |name| match field(name) {
@@ -229,6 +237,9 @@ pub mod tests {
         let admission = setting.admit(&[]).unwrap();
         assert_eq!((admission.role, admission.issued, admission.analytics), ("dev", 1000, false));
         assert!(setting.admit(&[("analytics", "1")]).unwrap().analytics);
+        for role in ["view", "control"] {
+            assert_eq!(setting.admit(&[("role", role)]).unwrap().role, role);
+        }
 
         let Setting { owner_key, viewer, access, .. } = &mut setting;
         assert!(access.admit("m1", owner_key, &owner_key.clone(), None, NOW).is_ok_and(|(who, _)| who.role == "owner"));
@@ -243,8 +254,6 @@ pub mod tests {
         for refused in [
             ("machine", "m2"),
             ("viewer", someone_else.as_str()),
-            ("role", "view"),
-            ("role", "control"),
             ("role", "owner"),
             ("issued", "soon"),
             ("analytics", "2"),

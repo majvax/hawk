@@ -6,6 +6,7 @@
 //! and checks the owner's signatures the same way: change them together.
 //!
 //! - `state`: this machine's key, and what it remembers.
+//! - `config`: what its owner allows here.
 //! - `access`: who the owner lets in.
 //! - `hub`: the viewers here now, and the encryption with each.
 //! - `shells`, `pty`, `history`: the shells.
@@ -20,6 +21,8 @@
 mod access;
 #[cfg(target_os = "linux")]
 mod alerts;
+#[cfg(target_os = "linux")]
+mod config;
 #[cfg(target_os = "linux")]
 mod history;
 #[cfg(target_os = "linux")]
