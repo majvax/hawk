@@ -81,7 +81,7 @@ const BASE: Step[] = [
 
 const group = (id: string, permissions: string, covers: string): Fields => ({ id, name: "A group", permissions, covers });
 const share = (id: string, name: string, machine: string, permissions: string, more: Fields = {}): Fields => ({
-  id, machine, ...person(name), permissions, from: "-", until: "-", once: "0", ...more,
+  id, machine, key: key("machine"), ...person(name), permissions, from: "-", until: "-", once: "0", ...more,
 });
 const watcher: Step = ["kim", "share", share("s1", "ana", "m1", "screen.watch")];
 // Tom may do what Pat does, for a day.
@@ -224,6 +224,7 @@ const CASES: Case[] = [
     refused: "not allowed",
   },
   { name: "sharing a machine that isn't there", steps: [["kim", "share", share("s1", "ana", "m9", "screen.watch")]], refused: "unfit" },
+  { name: "sharing it as if it had another key", steps: [["kim", "share", share("s1", "ana", "m1", "screen.watch", { key: key("eve") })]], refused: "unfit" },
   { name: "once is yes or no", steps: [["kim", "share", share("s1", "ana", "m1", "screen.watch", { once: "2" })]], refused: "malformed" },
 
   // Fleets.
