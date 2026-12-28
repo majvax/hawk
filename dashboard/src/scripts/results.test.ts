@@ -66,7 +66,7 @@ describe("results", () => {
 
   test("a report has every machine, whatever came of it", () => {
     const results = [result("a", "fine\n"), result("b", "", { phase: "timed_out", code: null }), result("c", "x", { cut: true })];
-    const sent: Sent = { id: "1", name: "Try", language: "shell", minutes: 1, system: false, at: 0, script: "", mine: true, rest: [], results };
+    const sent: Sent = { id: "1", name: "Try", language: "shell", minutes: 1, system: false, at: 0, script: "", mine: true, schedule: null, rest: [], results };
     const text = report(sent);
     expect(text).toContain("1 failed, 2 done");
     expect(text).toContain("=== b: Out of time ===\n(no output)");

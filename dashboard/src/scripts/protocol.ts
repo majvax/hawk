@@ -9,10 +9,17 @@ export const SCRIPT_OP = {
   ack: 35,
   stop: 36,
   runs: 37,
+  schedule: 38,
+  schedules: 39,
+  unschedule: 40,
+  pause: 41,
+  script: 42,
   state: 48,
   output: 49,
   listed: 50,
   error: 51,
+  scheduled: 52,
+  text: 53,
 } as const;
 
 export const MAX_SCRIPT_BYTES = 64 * 1024;
@@ -47,6 +54,7 @@ export interface RunRecord {
   length: number; // bytes printed, of which the last are kept
   from: number; // where what's kept starts
   mine: boolean; // sent by this account
+  schedule: string | null; // whose turn it was, if nobody sent it just then
 }
 
 export const isOver = (state: RunState): boolean => state !== "waiting" && state !== "running";
@@ -73,5 +81,6 @@ export function parseRun(raw: unknown): RunRecord | null {
     length: number(run.length) ?? 0,
     from: number(run.from) ?? 0,
     mine: run.mine !== false,
+    schedule: text(run.schedule),
   };
 }

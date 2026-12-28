@@ -22,10 +22,12 @@ import {
   summary,
 } from "../scripts/results.js";
 import type { Result, Sent } from "../scripts/runner.js";
+import { EVERY_NIGHT, type ScheduleGroup, type When, describeWhen } from "../scripts/schedules.js";
 import type { Scripts } from "../scripts/useScripts.js";
 import { saveText } from "../setupFile.js";
 import { Alert, ConfirmButton, Corners, Dot, Segmented, type Tone } from "../ui.js";
 import { statusTone } from "./Machines.js";
+import { ScheduleList, WhenPicker } from "./Schedules.js";
 
 const LIMITS: readonly (readonly [number, string])[] = [
   [1, "1 minute"],
@@ -52,15 +54,43 @@ interface Draft {
   system: boolean;
   script: string;
   machines: Machine[];
+  plan?: Plan;
+}
+
+// For one that's to run by itself.
+interface Plan {
+  when: When;
+  catchUp: boolean;
+  id?: string; // of the one it replaces
+  paused?: boolean; // and whether that was
+  remove: Machine[]; // which have that one, and shouldn't any more
+}
+
+// A schedule being changed.
+interface Editing {
+  id: string;
+  name: string;
+  language: string;
+  minutes: number;
+  system: boolean;
+  when: When;
+  catchUp: boolean;
+  paused: boolean;
+  script: string;
+  machines: string[];
 }
 
 // Why a machine can't be sent this kind of script; null if it can.
-function unable(machine: Machine, { language, system }: Pick<Draft, "language" | "system">): string | null {
+function unable(
+  machine: Machine,
+  { language, system, scheduled = false }: Pick<Draft, "language" | "system"> & { scheduled?: boolean },
+): string | null {
   if (machine.singleView) return "a share for one viewing";
   if (!machine.online) return "offline";
   const runs = machine.scripts ?? [];
   if (runs.length === 0) return "scripts are off, or its Hawk is too old";
   if (!runs.includes(language)) return `no ${languageLabel(language)}`;
+  if (scheduled && machine.role !== "owner") return "only its owner can schedule";
   return system && machine.role !== "owner" ? "only its owner can use SYSTEM" : null;
 }
 
@@ -69,19 +99,63 @@ export function ScriptsPage({ machines, scripts }: { machines: Machine[]; script
   const mine = useMemo(() => machines.filter((machine) => canShell(machine.role)), [machines]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [tab, setTab] = useState<"sent" | "schedules">("sent");
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [made, setMade] = useState(0); // a schedule made or changed starts a new form
+  const [problem, setProblem] = useState<string | null>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
   const resultsRef = useRef<HTMLElement>(null);
   const open = state.sent.find((sent) => sent.id === openId) ?? state.sent[0] ?? null;
 
   const send = (order: Draft, first?: string): void => {
     const { name, language, minutes, system, script } = order;
     const targets = order.machines.map((machine) => machine.id);
+    if (order.plan !== undefined) {
+      const { id, when, catchUp, paused, remove } = order.plan;
+      const gone = remove.map((machine) => machine.id);
+      const terms = { name, language, minutes, system, script, when, catchUp };
+      runner.schedule({ id, paused, ...terms, machines: targets, remove: gone }, machines);
+      setTab("schedules");
+      setEditing(null);
+      setMade((count) => count + 1);
+      setDraft(null);
+      resultsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+      return;
+    }
+    setTab("sent");
     setOpenId(runner.run({ name, language, minutes, system, script, machines: targets, first }, machines));
     setDraft(null);
     // On a phone they're under everything that was just filled in.
     resultsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
   };
   // One machine is what was clicked on; more are named first.
-  const review = (order: Draft): void => (order.machines.length > 1 ? setDraft(order) : send(order));
+  const review = (order: Draft): void =>
+    order.machines.length > 1 || (order.plan?.remove.length ?? 0) > 0 ? setDraft(order) : send(order);
+
+  const edit = async ({ id, schedule, machines: planned }: ScheduleGroup): Promise<void> => {
+    const has = planned.filter((one) => one.schedule !== null).map(({ machineId }) => machineId);
+    const from = has.find((one) => mine.find((machine) => machine.id === one)?.online === true);
+    if (from === undefined) return;
+    setProblem(null);
+    try {
+      const { name, language, minutes, system, when, catchUp, paused } = schedule;
+      const script = await runner.scriptOf(id, from);
+      setEditing({ id, name, language, minutes, system, when, catchUp, paused, script, machines: has });
+      setMade((count) => count + 1);
+      composerRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  // The newest turn: on every machine it has the same id.
+  const showRuns = ({ machines: planned }: ScheduleGroup): void => {
+    const latest = planned.flatMap((one) => one.schedule?.latest ?? []).sort((a, b) => b.sent - a.sent)[0];
+    if (latest === undefined) return;
+    setTab("sent");
+    setOpenId(latest.id);
+    runner.find(latest.id, mine.filter((machine) => planned.some((one) => one.machineId === machine.id)));
+  };
 
   const again = (sent: Sent, results: Result[]): void => {
     if (sent.script === null) return;
@@ -93,15 +167,50 @@ export function ScriptsPage({ machines, scripts }: { machines: Machine[]; script
 
   return (
     <div className="scripts">
-      <Composer machines={mine} onReview={review} />
+      <div ref={composerRef} className="scripts-form">
+        <Composer
+          key={made}
+          machines={mine}
+          editing={editing}
+          onReview={review}
+          onCancel={() => {
+            setEditing(null);
+            setMade((count) => count + 1);
+          }}
+        />
+      </div>
       <section ref={resultsRef} className="scripts-results" aria-label="Results">
         <div className="block-head">
-          <span className="label">Sent</span>
-          <button type="button" className="btn btn-sm" disabled={state.looking} onClick={() => runner.lookBack(mine)}>
-            {state.looking ? "Asking the machines…" : "Find earlier ones"}
+          <Segmented
+            small
+            label="What to show"
+            options={[["sent", "Sent"], ["schedules", "Schedules"]]}
+            value={tab}
+            onChange={setTab}
+          />
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={state.looking}
+            onClick={() => (tab === "sent" ? runner.lookBack(mine) : runner.findSchedules(mine))}
+          >
+            {state.looking ? "Asking the machines…" : tab === "sent" ? "Find earlier ones" : "Find schedules"}
           </button>
         </div>
-        {state.sent.length > 1 && (
+        {tab === "schedules" && (
+          <>
+            {problem !== null && <Alert>{problem}</Alert>}
+            <ScheduleList
+              groups={state.schedules}
+              asked={state.asked && !state.looking}
+              machines={mine}
+              runner={runner}
+              onEdit={(chosen) => void edit(chosen)}
+              onRuns={showRuns}
+            />
+          </>
+        )}
+        {tab === "sent" && state.sent.length > 1 && (
           <div className="scripts-sent">
             {state.sent.map((sent) => (
               <button
@@ -121,7 +230,7 @@ export function ScriptsPage({ machines, scripts }: { machines: Machine[]; script
             ))}
           </div>
         )}
-        {open === null ? (
+        {tab === "schedules" ? null : open === null ? (
           <p className="empty">
             Nothing sent from here yet. Machines keep their last hundred runs: find earlier ones to read them again.
           </p>
@@ -149,13 +258,26 @@ function toneOf(results: readonly Result[]): Tone {
   return done > 0 ? "ok" : "idle";
 }
 
-function Composer({ machines, onReview }: { machines: Machine[]; onReview: (draft: Draft) => void }): JSX.Element {
-  const [name, setName] = useState("");
-  const [script, setScript] = useState("");
-  const [minutes, setMinutes] = useState(10);
-  const [asSystem, setAsSystem] = useState(false);
-  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [chosen, setChosen] = useState<string | null>(null);
+function Composer({
+  machines,
+  editing,
+  onReview,
+  onCancel,
+}: {
+  machines: Machine[];
+  editing: Editing | null;
+  onReview: (draft: Draft) => void;
+  onCancel: () => void;
+}): JSX.Element {
+  const [name, setName] = useState(editing?.name ?? "");
+  const [script, setScript] = useState(editing?.script ?? "");
+  const [minutes, setMinutes] = useState(editing?.minutes ?? 10);
+  const [asSystem, setAsSystem] = useState(editing?.system ?? false);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set(editing?.machines));
+  const [chosen, setChosen] = useState<string | null>(editing?.language ?? null);
+  const [scheduled, setScheduled] = useState(editing !== null);
+  const [when, setWhen] = useState<When>(editing?.when ?? EVERY_NIGHT);
+  const [catchUp, setCatchUp] = useState(editing?.catchUp ?? true);
   const [text, setText] = useState("");
   const [tag, setTag] = useState<string | null>(null);
 
@@ -165,9 +287,16 @@ function Composer({ machines, onReview }: { machines: Machine[]; onReview: (draf
   const system = asSystem && language !== "shell";
   const tags = tagCounts(machines);
   const shown = filterMachines(machines, { text, tags: tag === null ? [] : [tag] });
-  const able = shown.filter((machine) => unable(machine, { language, system }) === null);
+  const why = (machine: Machine): string | null => unable(machine, { language, system, scheduled });
+  const able = shown.filter((machine) => why(machine) === null);
   // Only what can still be sent to: one may have gone offline since.
-  const targets = machines.filter((machine) => picked.has(machine.id) && unable(machine, { language, system }) === null);
+  const targets = machines.filter((machine) => picked.has(machine.id) && why(machine) === null);
+  // Taken off the schedule that's being changed. One that's offline keeps it
+  // as it was, and says so in the list.
+  const remove = machines.filter(
+    (machine) => machine.online && !picked.has(machine.id) && editing?.machines.includes(machine.id) === true,
+  );
+  const never = scheduled && when.every === "days" && when.days.length === 0;
   const size = useMemo(() => new TextEncoder().encode(script).length, [script]);
 
   const pick = (ids: string[], on: boolean): void =>
@@ -184,13 +313,25 @@ function Composer({ machines, onReview }: { machines: Machine[]; onReview: (draf
   return (
     <form
       className="scripts-composer"
-      aria-label="New script"
+      aria-label={editing === null ? "New script" : "Change a schedule"}
       onSubmit={(event) => {
         event.preventDefault();
         const title = name.trim() === "" ? nameOf(script) : name.trim();
-        onReview({ name: title, language, minutes, system, script: script.replace(/\r\n?/g, "\n"), machines: targets });
+        const plan = scheduled ? { id: editing?.id, paused: editing?.paused, when, catchUp, remove } : undefined;
+        onReview({ name: title, language, minutes, system, script: script.replace(/\r\n?/g, "\n"), machines: targets, plan });
       }}
     >
+      {editing !== null && (
+        <div className="scripts-rest">
+          <span>
+            Changing the schedule <b>{editing.name}</b>
+            {editing.paused && ", which stays paused"}.
+          </span>
+          <button type="button" className="btn btn-sm" onClick={onCancel}>
+            Leave it as it is
+          </button>
+        </div>
+      )}
       <div className="field">
         <span className="label">Script</span>
         {offered.length > 1 && (
@@ -251,6 +392,29 @@ function Composer({ machines, onReview }: { machines: Machine[]; onReview: (draf
         </label>
       )}
 
+      {editing === null && (
+        <div className="field">
+          <span className="label">When</span>
+          <Segmented
+            small
+            label="When"
+            options={[["now", "Now"], ["schedule", "On a schedule"]]}
+            value={scheduled ? "schedule" : "now"}
+            onChange={(value) => setScheduled(value === "schedule")}
+          />
+        </div>
+      )}
+      {scheduled && (
+        <>
+          <WhenPicker value={when} onChange={setWhen} />
+          <label className="check">
+            <input type="checkbox" checked={catchUp} onChange={(event) => setCatchUp(event.target.checked)} />
+            <span>If a machine is off or asleep then, run it once it's back</span>
+          </label>
+          <span className="field-hint">By each machine's own clock. The machines keep the schedule and run it without the relay.</span>
+        </>
+      )}
+
       <div className="field">
         <div className="block-head">
           <span className="label">Machines</span>
@@ -290,18 +454,18 @@ function Composer({ machines, onReview }: { machines: Machine[]; onReview: (draf
         )}
         <div className="scripts-machines">
           {shown.map((machine) => {
-            const why = unable(machine, { language, system });
+            const reason = why(machine);
             return (
-              <label key={machine.id} className={why === null ? "check" : "check off"}>
+              <label key={machine.id} className={reason === null ? "check" : "check off"}>
                 <input
                   type="checkbox"
-                  disabled={why !== null}
-                  checked={why === null && picked.has(machine.id)}
+                  disabled={reason !== null}
+                  checked={reason === null && picked.has(machine.id)}
                   onChange={(event) => pick([machine.id], event.target.checked)}
                 />
                 <Dot tone={statusTone(machine)} />
                 <span className="truncate">{machine.name}</span>
-                {why !== null && <span className="faint">{why}</span>}
+                {reason !== null && <span className="faint">{reason}</span>}
               </label>
             );
           })}
@@ -312,13 +476,15 @@ function Composer({ machines, onReview }: { machines: Machine[]; onReview: (draf
       <button
         type="submit"
         className="btn btn-primary"
-        disabled={targets.length === 0 || script.trim() === "" || size > MAX_SCRIPT_BYTES}
+        disabled={targets.length === 0 || script.trim() === "" || size > MAX_SCRIPT_BYTES || never}
       >
         {targets.length === 0
           ? "Choose machines to run it on"
-          : targets.length === 1
-            ? `Run on ${targets[0]?.name}`
-            : `Run on ${targets.length} machines…`}
+          : never
+            ? "Choose days to run it on"
+            : `${editing !== null ? "Save" : scheduled ? "Schedule" : "Run"} on ${
+                targets.length === 1 ? targets[0]?.name : `${targets.length} machines…`
+              }`}
       </button>
     </form>
   );
@@ -349,9 +515,12 @@ function Review({
     >
       <div className="auth-panel scripts-review">
         <Corners />
-        <h1>Run on {draft.machines.length} machines?</h1>
+        <h1>
+          {draft.plan === undefined ? "Run" : draft.plan.id === undefined ? "Schedule" : "Change it"} on {plural(draft.machines.length, "machine")}?
+        </h1>
         <p className="prose">
-          <strong>{draft.name}</strong> will run{draft.system && " as SYSTEM"} on each of these:
+          <strong>{draft.name}</strong> will run{draft.system && " as SYSTEM"} on each of these
+          {draft.plan !== undefined && `. ${describeWhen(draft.plan.when)}, by its own clock`}:
         </p>
         <ul>
           {draft.machines.map((machine) => (
@@ -362,29 +531,48 @@ function Review({
             </li>
           ))}
         </ul>
-        <div className="form-row">
-          <label className="field">
-            <span className="label">Try it on one first</span>
-            <select className="select" value={first} onChange={(event) => setFirst(event.target.value)}>
-              {draft.machines.map((machine) => (
-                <option key={machine.id} value={machine.id}>
-                  {machine.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="button" className="btn btn-primary" autoFocus onClick={() => onSend(first)}>
-            Try it there
-          </button>
-        </div>
-        <div className="form-row tight">
-          <button type="button" className="btn" onClick={() => onSend()}>
-            Run on all {draft.machines.length} now
-          </button>
-          <button type="button" className="btn btn-ghost" onClick={onCancel}>
-            Cancel
-          </button>
-        </div>
+        {draft.plan !== undefined && draft.plan.remove.length > 0 && (
+          <p className="prose">
+            It will be removed from <strong>{draft.plan.remove.map((machine) => machine.name).join(", ")}</strong>.
+          </p>
+        )}
+        {draft.plan !== undefined && (
+          <div className="form-row tight">
+            <button type="button" className="btn btn-primary" autoFocus onClick={() => onSend()}>
+              {draft.plan.id === undefined ? "Schedule it" : "Save it"}
+            </button>
+            <button type="button" className="btn btn-ghost" onClick={onCancel}>
+              Cancel
+            </button>
+          </div>
+        )}
+        {draft.plan === undefined && (
+          <>
+            <div className="form-row">
+              <label className="field">
+                <span className="label">Try it on one first</span>
+                <select className="select" value={first} onChange={(event) => setFirst(event.target.value)}>
+                  {draft.machines.map((machine) => (
+                    <option key={machine.id} value={machine.id}>
+                      {machine.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" className="btn btn-primary" autoFocus onClick={() => onSend(first)}>
+                Try it there
+              </button>
+            </div>
+            <div className="form-row tight">
+              <button type="button" className="btn" onClick={() => onSend()}>
+                Run on all {draft.machines.length} now
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={onCancel}>
+                Cancel
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </dialog>
   );
@@ -423,6 +611,7 @@ function Results({
             {languageLabel(sent.language)}
             {sent.system && " as SYSTEM"} · {new Date(sent.at).toLocaleString()}
             {!sent.mine && " · sent by someone it's shared with"}
+            {sent.schedule !== null && " · on a schedule"}
           </span>
         </div>
         <div className="pane-actions">

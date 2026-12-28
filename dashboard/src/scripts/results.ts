@@ -5,7 +5,7 @@ import type { Result, Sent } from "./runner.js";
 
 export type Bucket = "failed" | "running" | "done";
 
-export function bucketOf(result: Result): Bucket {
+export function bucketOf(result: Pick<Result, "phase" | "code">): Bucket {
   switch (result.phase) {
     case "sending":
     case "waiting":
@@ -19,7 +19,7 @@ export function bucketOf(result: Result): Bucket {
 }
 
 // How it's going, in a few words.
-export function outcome(result: Result): string {
+export function outcome(result: Pick<Result, "phase" | "code" | "away">): string {
   switch (result.phase) {
     case "sending":
       return result.away ? "Out of reach, sent once it's back" : "Sending";

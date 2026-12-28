@@ -239,4 +239,95 @@ describe("the script runner", () => {
     expect(other.filter((said) => said === "start_view a")).toHaveLength(2);
     runner.close();
   });
+
+  const when = { every: "days", hours: 6, days: [1, 2, 3, 4, 5, 6, 7], day: 1, hour: 3, minute: 0 } as const;
+  const night = { name: "Backup", language: "shell", minutes: 10, system: false, when: { ...when, days: [...when.days] }, catchUp: true };
+  const kept = (id: string, more: object = {}) => ({ ...night, id, when, catch_up: true, paused: false, next: 5, ...more });
+
+  test("a schedule goes to each machine, and says how it is there", async () => {
+    const { runner, machines, take, answer, state } = world();
+    const id = runner.schedule({ ...night, script: "x".repeat(PART_BYTES + 5), machines: ["a", "b"] }, machines);
+    await new Promise((resolve) => setTimeout(resolve, 150)); // no faster than the relay takes it
+    const said = take();
+    expect(state().schedules[0]?.machines.map(({ busy, schedule }) => [busy, schedule])).toEqual([[true, null], [true, null]]);
+    for (const name of ["a", "b"]) {
+      const to = said.filter((one) => one.machine === name);
+      expect(to.map(({ op, data }) => [op, data.length])).toEqual([[SCRIPT_OP.schedule, PART_BYTES], [SCRIPT_OP.part, 5]]);
+    }
+    expect(said[0]?.header).toEqual({ id, name: "Backup", language: "shell", minutes: 10, length: PART_BYTES + 5, when, catch_up: true, paused: false });
+    expect(id.length).toBeLessThanOrEqual(24);
+
+    answer("a", SCRIPT_OP.scheduled, { id, last: true }, JSON.stringify([kept(id)]));
+    answer("b", SCRIPT_OP.error, { id, message: "this machine has 20 schedules, and takes no more" });
+    await settled();
+    const [group] = state().schedules;
+    expect(group?.schedule).toMatchObject({ id, name: "Backup", catchUp: true, next: 5, latest: null });
+    expect(group?.machines.map(({ busy, message }) => [busy, message])).toEqual([
+      [false, null],
+      [false, "this machine has 20 schedules, and takes no more"],
+    ]);
+
+    // Changed, paused, and gone.
+    runner.pause(id, true, ["a"], machines);
+    await settled();
+    expect(take()).toMatchObject([{ op: SCRIPT_OP.pause, header: { id, paused: true } }]);
+    answer("a", SCRIPT_OP.scheduled, { id, last: true }, JSON.stringify([kept(id, { paused: true, next: null })]));
+    await settled();
+    expect(state().schedules[0]?.schedule).toMatchObject({ paused: true, next: null });
+    runner.schedule({ ...night, id, script: "true", machines: ["b"], remove: ["a"] }, machines);
+    await settled();
+    expect(take().map(({ machine: to, op }) => [to, op]).sort()).toEqual([["a", SCRIPT_OP.unschedule], ["b", SCRIPT_OP.schedule]]);
+    answer("a", SCRIPT_OP.scheduled, { id, last: true }, "[]");
+    await settled();
+    expect(state().schedules[0]?.machines.map(({ machineId, busy }) => [machineId, busy])).toEqual([["b", true]]);
+    answer("b", SCRIPT_OP.scheduled, { id, last: true }, JSON.stringify([kept(id)]));
+    await settled();
+    expect(state().schedules[0]?.machines.map(({ machineId }) => machineId)).toEqual(["b"]);
+  });
+
+  test("a turn of one is found on every machine, and read", async () => {
+    const { runner, machines, take, answer, state } = world();
+    const run = { id: "one-202701010300", name: "Backup", language: "shell", state: "done", code: 0, sent: 5, length: 3, schedule: "one" };
+    runner.find(run.id, machines);
+    await settled();
+    take();
+    answer("a", SCRIPT_OP.listed, { id: "runs", last: true }, JSON.stringify([run, { ...run, id: "one-202612310300" }]));
+    await settled();
+    answer("b", SCRIPT_OP.listed, { id: "runs", last: true }, JSON.stringify([run]));
+    await settled();
+    const watch = { op: SCRIPT_OP.watch, header: { id: run.id, offset: 0 } };
+    expect(take()).toMatchObject([{ machine: "a", ...watch }, { machine: "b", ...watch }]);
+    expect(state().sent[0]).toMatchObject({ id: run.id, schedule: "one", results: [{ machineId: "a" }, { machineId: "b" }] });
+  });
+
+  test("schedules are found on one's own machines, and their scripts read", async () => {
+    const { runner, machines, take, answer, state, cutOff } = world();
+    runner.findSchedules([...machines, machine("theirs", { role: "dev" }), machine("off", { online: false })]);
+    await settled();
+    expect(take().map(({ machine: to, op }) => [to, op])).toEqual([["a", SCRIPT_OP.schedules], ["b", SCRIPT_OP.schedules]]);
+    expect(state()).toMatchObject({ looking: true, asked: true });
+    answer("a", SCRIPT_OP.scheduled, { id: "schedules", last: false }, JSON.stringify([kept("one")]));
+    answer("a", SCRIPT_OP.scheduled, { id: "schedules", last: true }, JSON.stringify([kept("two", { name: "Another" })]));
+    answer("b", SCRIPT_OP.scheduled, { id: "schedules", last: true }, JSON.stringify([kept("one")]));
+    await settled();
+    expect(state().looking).toBe(false);
+    expect(state().schedules.map(({ id, machines: on }) => [id, on.length])).toEqual([["two", 1], ["one", 2]]);
+
+    const script = runner.scriptOf("one", "a");
+    await settled();
+    answer("a", SCRIPT_OP.text, { id: "one", offset: 0, length: 7 }, "echo");
+    await settled();
+    // Half of it, and then the link drops: it's read again from the start.
+    cutOff();
+    await new Promise((resolve) => setTimeout(resolve, 1050));
+    answer("a", SCRIPT_OP.text, { id: "one", offset: 0, length: 7 }, "echo hi");
+    expect(await script).toBe("echo hi");
+
+    // One that's gone from the machine since is gone here too.
+    runner.findSchedules([machines[0]!]);
+    await settled();
+    answer("a", SCRIPT_OP.scheduled, { id: "schedules", last: true }, "[]");
+    await settled();
+    expect(state().schedules.map(({ id, machines: on }) => [id, on.map(({ machineId }) => machineId)])).toEqual([["one", ["b"]]]);
+  });
 });
