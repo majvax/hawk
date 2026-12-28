@@ -1,6 +1,7 @@
-import { type JSX, useRef } from "react";
+import { type DragEvent, type JSX, useRef, useState } from "react";
 
 import { type RemoteFile, type Transfer, memorySink, pickFileSink } from "../transfer/fileTransfers.js";
+import { droppedItems } from "../transfer/folders.js";
 import type { FileActions, FilesState } from "../useDashboard.js";
 
 export function formatBytes(bytes: number): string {
@@ -88,6 +89,23 @@ export function FilesPanel({
   connected: boolean;
 }): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
+  const [dropping, setDropping] = useState(false);
+
+  // Taken even when they can't be sent: the browser would open them instead,
+  // and leave this page.
+  const onDragOver = (event: DragEvent): void => {
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = connected ? "copy" : "none";
+    setDropping(connected);
+  };
+  const onDrop = (event: DragEvent): void => {
+    setDropping(false);
+    if (!event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    const dropped = droppedItems(event.dataTransfer);
+    if (connected && dropped.length > 0) actions.upload(dropped);
+  };
 
   // The save picker has to open in the click itself, before anything is
   // awaited; where there's none, the file is assembled in memory instead.
@@ -98,7 +116,12 @@ export function FilesPanel({
   };
 
   return (
-    <div className="files-panel">
+    <div
+      className={dropping ? "files-panel dropping" : "files-panel"}
+      onDragOver={onDragOver}
+      onDragLeave={() => setDropping(false)}
+      onDrop={onDrop}
+    >
       <div className="files-head">
         <span className="files-title">Files</span>
         <span className="muted truncate" title={files.listing?.dir}>
@@ -150,8 +173,8 @@ export function FilesPanel({
             {files.listing !== null && files.listing.files.length === 0 && (
               <tr>
                 <td colSpan={4} className="muted">
-                  Nothing here yet. Files sent to the machine land in this folder, and anything put in it can be
-                  downloaded from here.
+                  Nothing here yet. Drop files or folders here to send them to the machine. They land in this folder, and
+                  files put in it can be downloaded from here.
                 </td>
               </tr>
             )}
