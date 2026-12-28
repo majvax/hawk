@@ -17,6 +17,12 @@ have to trust with your screen.
   The relay sees which machine it's from, when it came, which copies are of the same
   script, and how much was printed. It could lose one, but not change it or pass it
   off as another's.
+- **Read or change a script that waits for a machine that's off.** Your browser
+  encrypts it with a key the machine made for this and signed, and signs the result
+  with yours: for that machine, once, until a day you chose. The machine checks all
+  of it, and that you still may, when it's back. The relay sees that one waits, for
+  which machine, from whom, how long it is and until when. It could lose it or hold
+  it back until its last day.
 - **Learn your password.** Your browser derives what it sends from it.
   The relay stores a hash of that, and your identity key encrypted.
 - **Give anyone access to your machine.** The machine checks your signed

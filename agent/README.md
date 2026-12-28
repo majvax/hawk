@@ -18,6 +18,7 @@ sends. `src/access.rs`, `src/hub.rs` and `src/shells.rs` mirror
 | `src/hub.rs` | The viewers here now, and the encryption with each. |
 | `src/shells.rs`, `pty.rs`, `history.rs` | The shells. |
 | `src/scripts.rs` | Scripts sent to it, and what they printed. As in `machine/service/scripts.cpp`: change them together. |
+| `src/waiting.rs` | Scripts left for it while it was off. As in `machine/service/waiting.cpp`: change them together. |
 | `src/schedule.rs` | When those that run by themselves are due. As in `machine/service/schedule.hpp`. |
 | `src/screen/wayland.rs` | The desktop: its screens, and what it says. |
 | `src/screen/capture.rs` | Taking pictures while someone watches. |
