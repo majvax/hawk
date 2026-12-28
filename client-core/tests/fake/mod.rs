@@ -28,6 +28,8 @@ pub struct FakeMachine {
     key: Identity,
     pub id: String,
     pub stream_key: [u8; 32],
+    /// Whether it lets viewers at its shells.
+    pub shells: bool,
     frames: u64,
 }
 
@@ -56,6 +58,7 @@ impl FakeMachine {
             key: Identity::generate(),
             id: String::new(),
             stream_key: hawk_client::crypto::random(),
+            shells: false,
             frames: 0,
         };
         let public = machine.key.public_key().to_vec();
@@ -138,7 +141,7 @@ impl FakeMachine {
         self.say(json!({
             "type": "viewer_accept", "viewer": id, "statement": answer.statement, "signature": answer.signature,
             "wrapped_key": to_base64(&wrapped), "clipboard": "sync", "clipboard_images": true, "files": true,
-            "analytics": true,
+            "analytics": true, "shell": self.shells,
         }))
         .await;
         Viewer { id, keys }
@@ -187,6 +190,12 @@ impl Viewer {
     #[allow(dead_code)] // Only by the pretend PC.
     pub fn seal_metrics(&self, counter: u64, op: u8, header: &Value, data: &[u8]) -> String {
         self.seal_message(5, counter, b"hawk-metrics-v1", op, header, data)
+    }
+
+    /// The same of the shell channel (machine/service/shell.hpp and scripts.hpp).
+    #[allow(dead_code)] // Only by the tests.
+    pub fn seal_shell(&self, counter: u64, op: u8, header: &Value, data: &[u8]) -> String {
+        self.seal_message(4, counter, b"hawk-shell-v1", op, header, data)
     }
 
     /// A chunk of its clipboard's picture.
