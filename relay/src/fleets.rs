@@ -11,12 +11,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use hawk_client::fleet::{Fleet, Kind, Permissions, Place, Refused};
+use hawk_client::fleet::{Fleet, Group, Kind, Permissions, Place, Refused};
 use hawk_client::statement::Signed;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
+use crate::audit::{Client, Details, Event, Kind as Audited};
 use crate::auth::{self, CurrentUser, SteppedUp};
 use crate::db;
 use crate::error::ApiError;
@@ -71,6 +72,9 @@ impl From<Problem> for ApiError {
 pub struct Access {
     pub fleet: String,
     pub owner: bool,
+    /// What gives it to them, as the log says it: `owner`, `share`, or the
+    /// names of their groups.
+    pub through: String,
     pub permissions: Permissions,
     /// When the last of it ends; None if it doesn't.
     pub until: Option<i64>,
@@ -128,6 +132,7 @@ impl Fleets {
     }
 
     /// Keeps the next change of a fleet, if whoever signed it may make it.
+    /// Gives back what the fleet is by it.
     pub fn add(&self, conn: &Connection, sender: &Sender, id: &str, change: &Signed, now: i64) -> Kept {
         let Some(fleet) = self.get(conn, id)?.filter(|fleet| people(fleet).contains(sender.key.as_str())) else {
             return Ok(Err(Problem::Missing));
@@ -153,17 +158,33 @@ impl Fleets {
         Ok(Ok(self.remember(fleet)))
     }
 
-    /// The machines this person (their key, base64) has any access to, by id.
-    pub fn access(&self, conn: &Connection, person: &str, now: i64) -> rusqlite::Result<HashMap<String, Access>> {
-        let mut all = HashMap::new();
+    /// The fleets that are about this person (their key, base64).
+    pub fn of(&self, conn: &Connection, person: &str) -> rusqlite::Result<Vec<Membership>> {
+        let mut all = Vec::new();
         for id in ids_for(conn, person)? {
-            let Some(fleet) = self.get(conn, &id)? else { continue };
-            let used = used(conn, &id)?;
-            all.extend(fleet.machines.keys().filter_map(|machine| {
-                Some((machine.clone(), access(&fleet, person, machine, now, &used)?))
-            }));
+            if let Some(fleet) = self.get(conn, &id)? {
+                all.push(Membership { used: used(conn, &id)?, person: person.to_owned(), fleet });
+            }
         }
         Ok(all)
+    }
+
+    /// Everyone whose access starts or ends after `after`, until `now`, in the
+    /// fleets of those who were here since the relay started.
+    pub fn due(&self, after: i64, now: i64) -> BTreeSet<String> {
+        let due = |time: Option<i64>| time.is_some_and(|time| after < time && time <= now);
+        let cached = self.cached();
+        let groups = cached.values().flat_map(|fleet| fleet.groups.values());
+        let members = groups.flat_map(|group| &group.people);
+        members.filter(|(_, member)| due(member.from) || due(member.until)).map(|(person, _)| person.clone()).collect()
+    }
+
+    /// When the next one does.
+    pub fn next_due(&self, now: i64) -> Option<i64> {
+        let cached = self.cached();
+        let groups = cached.values().flat_map(|fleet| fleet.groups.values());
+        let times = groups.flat_map(|group| group.people.values()).flat_map(|member| [member.from, member.until]);
+        times.flatten().filter(|time| *time > now).min()
     }
 
     /// They left: the shares that were for this visit had it. Whether there
@@ -197,23 +218,53 @@ impl Fleets {
     }
 }
 
-/// None if they have none.
-fn access(fleet: &Fleet, person: &str, machine: &str, now: i64, used: &BTreeSet<(String, u64)>) -> Option<Access> {
-    let fleet_id = fleet.id.clone();
-    if person == fleet.owner {
-        let permissions = Permissions::everything();
-        return Some(Access { fleet: fleet_id, owner: true, permissions, until: None, once: false });
+/// A person in a fleet.
+pub struct Membership {
+    fleet: Arc<Fleet>,
+    person: String,
+    used: BTreeSet<(String, u64)>,
+}
+
+impl Membership {
+    pub fn id(&self) -> &str {
+        &self.fleet.id
     }
-    let place = Place::Machine(machine.to_owned());
-    let through: Vec<_> = fleet.through(person, &place, now, used).collect();
-    let ends: Option<Vec<i64>> = through.iter().map(|(_, _, member)| member.until).collect();
-    (!through.is_empty()).then(|| Access {
-        fleet: fleet_id,
-        owner: false,
-        permissions: through.iter().map(|(_, group, _)| &group.permissions).collect(),
-        until: ends.and_then(|ends| ends.into_iter().max()),
-        once: through.iter().all(|(_, group, _)| matches!(group.kind, Kind::Share { once: Some(_) })),
-    })
+
+    pub fn has(&self, machine: &str) -> bool {
+        self.fleet.machines.contains_key(machine)
+    }
+
+    /// Whatever they may do on it. None if that's nothing, or if the fleet's
+    /// machine has another key (base64).
+    pub fn access(&self, machine: &str, key: &str, now: i64) -> Option<Access> {
+        let Self { fleet, person, used } = self;
+        fleet.machines.get(machine).filter(|listed| listed.key == key)?;
+        if *person == fleet.owner {
+            return Some(Access {
+                fleet: fleet.id.clone(),
+                owner: true,
+                through: "owner".into(),
+                permissions: Permissions::everything(),
+                until: None,
+                once: false,
+            });
+        }
+        let place = Place::Machine(machine.to_owned());
+        let through: Vec<_> = fleet.through(person, &place, now, used).collect();
+        let ends: Option<Vec<i64>> = through.iter().map(|(_, _, member)| member.until).collect();
+        let name = |group: &Group| match &group.kind {
+            Kind::Group { name } => name.clone(),
+            Kind::Share { .. } => "share".into(),
+        };
+        (!through.is_empty()).then(|| Access {
+            fleet: fleet.id.clone(),
+            owner: false,
+            through: through.iter().map(|(_, group, _)| name(group)).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", "),
+            permissions: through.iter().map(|(_, group, _)| &group.permissions).collect(),
+            until: ends.and_then(|ends| ends.into_iter().max()),
+            once: through.iter().all(|(_, group, _)| matches!(group.kind, Kind::Share { once: Some(_) })),
+        })
+    }
 }
 
 /// The shares for one visit that had it.
@@ -224,7 +275,7 @@ fn used(conn: &Connection, id: &str) -> rusqlite::Result<BTreeSet<(String, u64)>
 }
 
 /// The keys of everyone it's about, its owner's too.
-fn people(fleet: &Fleet) -> BTreeSet<&str> {
+pub fn people(fleet: &Fleet) -> BTreeSet<&str> {
     let members = fleet.groups.values().flat_map(|group| group.people.keys());
     members.chain([&fleet.owner]).map(String::as_str).collect()
 }
@@ -255,12 +306,21 @@ fn sql(number: u64) -> i64 {
 }
 
 /// Those after the first `after`, in order.
-fn changes(conn: &Connection, id: &str, after: u64) -> rusqlite::Result<Vec<Signed>> {
+pub fn changes(conn: &Connection, id: &str, after: u64) -> rusqlite::Result<Vec<Signed>> {
     conn.prepare_cached(
         "SELECT statement, signature FROM fleet_changes WHERE fleet_id = ?1 AND number > ?2 ORDER BY number",
     )?
     .query_map(params![id, sql(after)], |row| Ok(Signed { statement: row.get(0)?, signature: row.get(1)? }))?
     .collect()
+}
+
+/// Those of a machine's fleet after the first `after`.
+pub fn changes_for_machine(conn: &Connection, machine: &str, after: u64) -> rusqlite::Result<Vec<Signed>> {
+    let fleet: Option<String> = conn
+        .query_row("SELECT fleet_id FROM machines WHERE public_id = ?1", [machine], |row| row.get(0))
+        .optional()?
+        .flatten();
+    fleet.map_or_else(|| Ok(Vec::new()), |fleet| changes(conn, &fleet, after))
 }
 
 /// The fleets that are about this person.
@@ -345,18 +405,117 @@ pub async fn read(
 
 pub async fn change(
     State(state): State<AppState>,
+    client: Client,
     SteppedUp(current): SteppedUp,
     Path(id): Path<String>,
     Json(change): Json<Signed>,
 ) -> Result<StatusCode, ApiError> {
     let sender = sender(&state, &current).await?;
-    let fleets = state.fleets.clone();
-    state.db.call(move |conn| fleets.add(conn, &sender, &id, &change, auth::now())).await??;
+    let (fleets, signed) = (state.fleets.clone(), change.clone());
+    let done = state
+        .db
+        .call(move |conn| {
+            let before = fleets.get(conn, &id)?;
+            let after = match fleets.add(conn, &sender, &id, &signed, auth::now())? {
+                Ok(after) => after,
+                Err(problem) => return Ok(Err(problem)),
+            };
+            let gone = db::follow_fleet(conn, &id, |machine| after.machines.contains_key(machine))?;
+            let before = before.unwrap_or_else(|| Arc::clone(&after));
+            let users = db::users_with_keys(conn, people(&before).union(&people(&after)).copied())?;
+            let events = events(conn, &before, &after, &users)?;
+            Ok(Ok(Done { after, gone, users, events }))
+        })
+        .await??;
+
+    let by = current.user.id;
+    let owner = done.users.get(&done.after.owner).copied().unwrap_or(by);
+    for (machine, name) in &done.gone {
+        state.registry.remove_machine(machine);
+        let removed = Event::new(Audited::MachineRemoved).by(by).on(machine, Some(name.clone()), owner);
+        state.audit.record(removed.client(&client));
+    }
+    // The machines first: whoever has something new by it may ask them at once.
+    state.registry.fleet_changed(done.after.machines.keys(), &change);
+    for user in done.users.values() {
+        refresh(&state, *user).await?;
+    }
+    for event in done.events {
+        state.audit.record(event.by(by).client(&client));
+    }
+    state.shares_changed.notify_one();
     Ok(StatusCode::NO_CONTENT)
 }
 
+struct Done {
+    after: Arc<Fleet>,
+    /// Machines that aren't in it any more, with their names.
+    gone: Vec<(String, String)>,
+    /// Those it's about, or was, by key.
+    users: HashMap<String, i64>,
+    events: Vec<Event>,
+}
+
+/// What the log says of the shares that are different.
+fn events(
+    conn: &Connection,
+    before: &Fleet,
+    after: &Fleet,
+    users: &HashMap<String, i64>,
+) -> rusqlite::Result<Vec<Event>> {
+    let mut events = Vec::new();
+    let owner = users.get(&after.owner).copied().unwrap_or_default();
+    let mut say = |kind, group: &Group, details: Details| -> rusqlite::Result<()> {
+        let (Some(Place::Machine(machine)), Some(person)) = (group.covers.first(), group.people.keys().next()) else {
+            return Ok(());
+        };
+        let mut event = Event::new(kind).on(machine, db::machine_name(conn, machine)?, owner).details(details);
+        event.subject_id = users.get(person).copied();
+        events.push(event);
+        Ok(())
+    };
+    let is_share = |group: &&Group| matches!(group.kind, Kind::Share { .. });
+    for (id, group) in &after.groups {
+        if before.groups.get(id) != Some(group)
+            && is_share(&group)
+            && let Some(member) = group.people.values().next()
+        {
+            let details = Details {
+                permissions: Some(group.permissions.iter().collect::<Vec<_>>().join(",")),
+                starts_at: member.from,
+                expires_at: member.until,
+                single_view: matches!(group.kind, Kind::Share { once: Some(_) }).then_some(true),
+                ..Details::default()
+            };
+            say(Audited::ShareGranted, group, details)?;
+        }
+    }
+    for (id, group) in &before.groups {
+        // With the machine gone, that says it.
+        let machine_stays = group.covers.iter().all(|place| match place {
+            Place::Machine(machine) => after.machines.contains_key(machine),
+            Place::Fleet(_) => true,
+        });
+        if !after.groups.contains_key(id) && is_share(&group) && machine_stays {
+            say(Audited::ShareRevoked, group, Details::default())?;
+        }
+    }
+    Ok(events)
+}
+
+/// Has the user's open dashboards go by what they may do now.
+pub async fn refresh(state: &AppState, user_id: i64) -> rusqlite::Result<()> {
+    if state.registry.has_dashboard(user_id) {
+        let fleets = state.fleets.clone();
+        let machines =
+            state.db.call(move |conn| db::accessible_machines(conn, &fleets, user_id, auth::now())).await?;
+        state.registry.set_access(user_id, machines);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use hawk_client::account::Identity;
     use hawk_client::crypto::to_base64;
     use hawk_client::fleet;
@@ -365,12 +524,33 @@ mod tests {
 
     const NOW: i64 = 1_000_000;
 
-    struct Person {
-        identity: Identity,
-        sender: Sender,
+    pub(crate) const OWNER: &str = "owner";
+    pub(crate) const VIEW: &str = "screen.watch,screen.sound,clipboard.read";
+    pub(crate) const CONTROL: &str = "screen.watch,screen.sound,screen.control,screen.sas,clipboard.read,\
+        clipboard.paste,files.see,files.get,files.send,files.drop,power.lock,power.sleep,power.restart,config.see,\
+        health.end@user";
+    pub(crate) const DEV: &str = "terminal.open@user,scripts.run@user,scripts.wait,files.see,files.get,files.send,\
+        health.end@user";
+
+    /// These permissions through a share, or everything for [`OWNER`].
+    pub(crate) fn access(permissions: &str) -> Access {
+        let owner = permissions == OWNER;
+        Access {
+            fleet: "home".into(),
+            owner,
+            through: if owner { "owner" } else { "share" }.into(),
+            permissions: if owner { Permissions::everything() } else { Permissions::parse(permissions).unwrap() },
+            until: None,
+            once: false,
+        }
     }
 
-    fn person(email: &str) -> Person {
+    pub(crate) struct Person {
+        pub(crate) identity: Identity,
+        pub(crate) sender: Sender,
+    }
+
+    pub(crate) fn person(email: &str) -> Person {
         let identity = Identity::generate();
         let key = to_base64(identity.public_key());
         Person { identity, sender: Sender { key, email: email.into() } }
@@ -402,6 +582,75 @@ mod tests {
                 ("until", until),
                 ("once", once),
             ])
+        }
+    }
+
+    /// Accounts 1 (Kim), 2 (Ana) and 3 (Sam), and Kim's fleet with these
+    /// machines, enrolled and all. It starts at time 0.
+    pub(crate) struct Home {
+        pub(crate) fleets: Fleets,
+        people: [Person; 3],
+    }
+
+    impl Home {
+        pub(crate) fn new(conn: &Connection, machines: &[&str]) -> Self {
+            let people = ["kim@example.com", "ana@example.com", "sam@example.com"].map(person);
+            for (id, person) in (1..).zip(&people) {
+                conn.execute(
+                    "INSERT INTO users (id, email, password_hash, created_at, public_key) VALUES (?1, ?2, '', 0, ?3)",
+                    params![id, person.sender.email, person.identity.public_key()],
+                )
+                .unwrap();
+            }
+            let home = Self { fleets: Fleets::default(), people };
+            let kim = &home.people[0];
+            home.fleets.create(conn, &kim.sender, &kim.first("home", 0), 0).unwrap().unwrap();
+            for machine in machines {
+                let key = home.enroll(conn, machine);
+                home.change(conn, "add-machine", &[("id", machine), ("key", &key), ("into", "home")]);
+            }
+            home
+        }
+
+        /// Its key (base64). It's Kim's, and not in the fleet yet.
+        pub(crate) fn enroll(&self, conn: &Connection, machine: &str) -> String {
+            let key = Identity::generate();
+            conn.execute(
+                "INSERT INTO machines (public_id, owner_id, name, hostname, key_fingerprint, public_key, fleet_id,
+                                       enroll_code_hash, created_at)
+                 VALUES (?1, 1, ?1, 'pc', ?2, ?2, 'home', x'01', 0)",
+                params![machine, key.public_key()],
+            )
+            .unwrap();
+            to_base64(key.public_key())
+        }
+
+        pub(crate) fn key(&self, user: usize) -> &[u8] {
+            self.people[user - 1].identity.public_key()
+        }
+
+        /// By Kim, right away.
+        pub(crate) fn change(&self, conn: &Connection, kind: &str, fields: &[(&str, &str)]) {
+            let kim = &self.people[0];
+            let change = kim.next(&self.fleets.get(conn, "home").unwrap().unwrap(), 0, kind, fields);
+            let fleet = self.fleets.add(conn, &kim.sender, "home", &change, 0).unwrap().unwrap();
+            db::follow_fleet(conn, "home", |machine| fleet.machines.contains_key(machine)).unwrap();
+        }
+
+        pub(crate) fn share(&self, conn: &Connection, machine: &str, user: usize, may: &str, until: Option<i64>) {
+            let fleet = self.fleets.get(conn, "home").unwrap().unwrap();
+            let with = &self.people[user - 1].sender;
+            self.change(conn, "share", &[
+                ("id", &format!("{machine}-{user}")),
+                ("machine", machine),
+                ("key", &fleet.machines[machine].key),
+                ("person", &with.key),
+                ("address", &with.email),
+                ("permissions", may),
+                ("from", "-"),
+                ("until", &until.map_or_else(|| "-".to_owned(), |until| until.to_string())),
+                ("once", "0"),
+            ]);
         }
     }
 
@@ -452,7 +701,13 @@ mod tests {
         with_db(|conn, fleets| {
             let (kim, ana) = (person("kim@example.com"), person("ana@example.com"));
             let fleet = home(conn, fleets, &kim);
-            let reaches = |who: &Person, now| fleets.access(conn, &who.sender.key, now).unwrap().remove("m1");
+            let machine = fleet.machines["m1"].key.clone();
+            let reaches = |who: &Person, now| {
+                let mut of = fleets.of(conn, &who.sender.key).unwrap().into_iter();
+                of.find_map(|fleet| fleet.access("m1", &machine, now))
+            };
+            let other = &fleets.of(conn, &kim.sender.key).unwrap()[0];
+            assert_eq!(other.access("m1", &ana.sender.key, NOW), None, "another machine under its id");
             assert!(reaches(&kim, NOW).is_some_and(|access| access.owner && access.permissions.has("files.get")));
             assert_eq!(reaches(&ana, NOW), None);
 
@@ -475,6 +730,46 @@ mod tests {
             let share = kim.share_until(&fleet, &ana, "screen.watch", "-", "1");
             fleets.add(conn, &kim.sender, "home", &share, NOW).unwrap().unwrap();
             assert!(reaches(&ana, NOW).is_some(), "given again");
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_machine_only_counts_in_the_fleet_it_was_enrolled_in() {
+        with_db(|conn, _| {
+            let home = Home::new(conn, &["m1"]);
+            let sees = |user| {
+                let machines = db::accessible_machines(conn, &home.fleets, user, 0).unwrap();
+                machines.into_iter().map(|row| (row.public_id, row.owner_id, row.access)).collect::<Vec<_>>()
+            };
+            home.share(conn, "m1", 2, "screen.watch", None);
+            let before = sees(2);
+            assert_eq!(before.len(), 1);
+            assert!(!before[0].2.as_ref().unwrap().owner);
+
+            // Sam puts Kim's machine in a fleet of their own, and shares it.
+            let sam = &home.people[2];
+            let own = home.fleets.create(conn, &sam.sender, &sam.first("a-trap", 0), 0).unwrap().unwrap();
+            let key = home.fleets.get(conn, "home").unwrap().unwrap().machines["m1"].key.clone();
+            let add = sam.next(&own, 0, "add-machine", &[("id", "m1"), ("key", &key), ("into", "a-trap")]);
+            let own = home.fleets.add(conn, &sam.sender, "a-trap", &add, 0).unwrap().unwrap();
+            let share = sam.share(&own, &home.people[1], "*,*@any");
+            home.fleets.add(conn, &sam.sender, "a-trap", &share, NOW).unwrap().unwrap();
+            assert!(sees(3).is_empty());
+            assert_eq!(sees(2), before);
+            db::follow_fleet(conn, "a-trap", |_| false).unwrap();
+            assert_eq!(sees(1).len(), 1, "nor can it be removed from there");
+
+            // Until Kim adds a new one, it's theirs alone to see and does nothing.
+            home.enroll(conn, "m2");
+            assert_eq!(sees(1)[1], ("m2".to_owned(), 1, None));
+            assert_eq!(sees(2).len(), 1);
+            // Under another key than it has, it's nobody's.
+            home.change(conn, "add-machine", &[("id", "m2"), ("key", &key), ("into", "home")]);
+            assert_eq!(sees(1).len(), 1);
+            home.change(conn, "remove-machine", &[("id", "m1")]);
+            assert!(sees(1).is_empty() && sees(2).is_empty());
+            assert!(db::machine_name(conn, "m1").unwrap().is_none());
         })
         .await;
     }

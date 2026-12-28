@@ -35,7 +35,7 @@ use tracing::{error, info, warn};
 use crate::AppState;
 use crate::api;
 use crate::auth::{self, AdminUser, CurrentUser};
-use crate::db::{self, AuditFilter, Db, FactorKind, MachineRow, Role, SessionOrigin};
+use crate::db::{self, AuditFilter, Db, FactorKind, MachineRow, SessionOrigin};
 use crate::error::ApiError;
 use crate::metrics::METRICS;
 
@@ -271,7 +271,7 @@ pub struct Details {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub single_view: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub analytics: Option<bool>,
+    pub permissions: Option<String>,
     /// The admin's two-factor policy, as changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub require_mfa: Option<bool>,
@@ -327,7 +327,8 @@ pub struct Event {
     pub machine_name: Option<String>,
     /// The machine's owner, who sees every event about it.
     pub owner_id: Option<i64>,
-    pub role: Option<Role>,
+    /// As what: the owner, by a share, or in which groups.
+    pub through: Option<String>,
     pub client: Client,
     pub details: Details,
 }
@@ -342,7 +343,7 @@ impl Event {
             machine_id: None,
             machine_name: None,
             owner_id: None,
-            role: None,
+            through: None,
             client: Client::default(),
             details: Details::default(),
         }
@@ -365,8 +366,8 @@ impl Event {
         self
     }
 
-    pub fn role(mut self, role: Role) -> Self {
-        self.role = Some(role);
+    pub fn through(mut self, through: &str) -> Self {
+        self.through = Some(through.to_owned());
         self
     }
 
@@ -525,7 +526,7 @@ pub struct ViewContext {
     machine_id: String,
     machine_name: String,
     owner_id: i64,
-    role: Role,
+    through: String,
     client: Client,
 }
 
@@ -536,7 +537,7 @@ impl ViewContext {
             machine_id: row.public_id.clone(),
             machine_name: row.name.clone(),
             owner_id: row.owner_id,
-            role: row.role,
+            through: row.access.as_ref().map(|access| access.through.clone()).unwrap_or_default(),
             client: client.clone(),
         }
     }
@@ -545,7 +546,7 @@ impl ViewContext {
         Event::new(kind)
             .by(self.user_id)
             .on(&self.machine_id, Some(self.machine_name.clone()), self.owner_id)
-            .role(self.role)
+            .through(&self.through)
             .client(&self.client)
     }
 }
@@ -603,9 +604,9 @@ impl ViewLog {
         Self { quiet: true, ..Self::new(context) }
     }
 
-    /// The role the view was opened with.
-    pub fn role(&self) -> Role {
-        self.context.role
+    /// Whether it's of someone's own machine.
+    pub fn is_owner(&self) -> bool {
+        self.context.user_id == self.context.owner_id
     }
 
     /// The machine accepted the viewer: the view starts, once.
@@ -742,7 +743,7 @@ pub struct EventView {
     subject_email: Option<String>,
     machine_id: Option<String>,
     machine_name: Option<String>,
-    role: Option<String>,
+    through: Option<String>,
     ip: Option<String>,
     user_agent: Option<String>,
     details: Details,
@@ -789,7 +790,7 @@ async fn page(state: &AppState, mut filter: AuditFilter) -> Result<Json<EventPag
             subject_email: row.subject_email,
             machine_id: row.machine_id,
             machine_name: row.machine_name,
-            role: row.role,
+            through: row.through,
             ip: row.ip,
             user_agent: row.user_agent,
             details: row.details.and_then(|details| serde_json::from_str(&details).ok()).unwrap_or_default(),
@@ -829,6 +830,7 @@ pub(crate) mod tests {
     use crate::access::Address;
     use crate::auth::{AccountLimiter, AllowedOrigins, LoginLimiter};
     use crate::db::AccountFlags;
+    use crate::fleets::tests::{CONTROL, OWNER, access};
     use crate::mfa::LoginTickets;
     use crate::registry::Registry;
     use crate::totp::SecretKey;
@@ -881,7 +883,7 @@ pub(crate) mod tests {
         .unwrap();
     }
 
-    fn row(role: Role) -> MachineRow {
+    fn row(role: &str) -> MachineRow {
         MachineRow {
             public_id: "m1".to_owned(),
             owner_id: 1,
@@ -890,16 +892,10 @@ pub(crate) mod tests {
             hostname: "desk".to_owned(),
             last_seen_at: None,
             key_storage: None,
-            role,
-            share_expires_at: None,
-            single_view: false,
-            analytics: false,
+            access: Some(access(role)),
             public_key: None,
-            owner_public_key: None,
-            endorsement: None,
             enroll_code_hash: None,
             enroll_binding: None,
-            grant: None,
             features: None,
             tags: Vec::new(),
         }
@@ -930,8 +926,8 @@ pub(crate) mod tests {
     async fn who_sees_what() {
         let (state, _events) = test_state();
         seed(&state.db).await;
-        let shared = ViewContext::new(2, &Client::default(), &row(Role::Control));
-        let owned = ViewContext::new(1, &Client::default(), &row(Role::Owner));
+        let shared = ViewContext::new(2, &Client::default(), &row(CONTROL));
+        let owned = ViewContext::new(1, &Client::default(), &row(OWNER));
         write(
             &state.db,
             vec![
@@ -1174,7 +1170,7 @@ pub(crate) mod tests {
             step_up: StepUp::default(),
             client: Client { ip: Some("192.0.2.7".into()), user_agent: Some("Firefox".into()) },
         };
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::Owner)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(OWNER)]);
         assert!(registry.start_view(dashboard, "m1", SignedView { statement: SECRET.into(), signature: SECRET.into() }, false));
         let accept = crate::registry::Answer::Accept {
             statement: SECRET.into(),
@@ -1280,9 +1276,9 @@ pub(crate) mod tests {
             })
             .await
             .unwrap();
-        let two = ViewContext::new(2, &from("10.0.0.2"), &row(Role::Control));
-        let five = ViewContext::new(5, &from("10.0.0.5"), &row(Role::Control));
-        let mut m2 = row(Role::Owner);
+        let two = ViewContext::new(2, &from("10.0.0.2"), &row(CONTROL));
+        let five = ViewContext::new(5, &from("10.0.0.5"), &row(CONTROL));
+        let mut m2 = row(OWNER);
         m2.public_id = "m2".into();
         let owner_elsewhere = ViewContext::new(1, &from("10.0.0.1"), &m2);
         let owner = from("10.0.0.1");
@@ -1450,7 +1446,7 @@ pub(crate) mod tests {
                 step_up: StepUp::default(),
                 client: Client::default(),
             };
-            let dashboard = registry.add_dashboard(handle, vec![row(Role::Control)]);
+            let dashboard = registry.add_dashboard(handle, vec![row(CONTROL)]);
             let join = || SignedView { statement: String::new(), signature: String::new() };
             assert!(registry.start_view(dashboard, "m1", join(), false));
             registry.answer("m1", dashboard, accept());
@@ -1475,7 +1471,7 @@ pub(crate) mod tests {
                     registry.remove_dashboard(dashboard);
                 }
                 End::Revoked => {
-                    registry.revoke(2, "m1");
+                    registry.set_access(2, Vec::new());
                     registry.remove_dashboard(dashboard);
                 }
                 End::MachineRemoved => {
@@ -1522,7 +1518,7 @@ pub(crate) mod tests {
             step_up: StepUp::default(),
             client: Client::default(),
         };
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::Control)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(CONTROL)]);
         assert!(registry.start_view(dashboard, "m1", SignedView { statement: String::new(), signature: String::new() }, false));
         registry.answer("m1", dashboard, crate::registry::Answer::Reject { reason: "busy".into() });
         registry.remove_dashboard(dashboard);
@@ -1534,7 +1530,7 @@ pub(crate) mod tests {
     /// traffic both ways. A new view starts counting afresh.
     #[test]
     fn a_view_log_counts_once_and_times_right() {
-        let context = ViewContext::new(2, &Client::default(), &row(Role::Control));
+        let context = ViewContext::new(2, &Client::default(), &row(CONTROL));
         let mut log = ViewLog::new(context.clone());
         assert!(log.ended(500).is_none(), "never accepted");
         assert!(log.used(Use::Shell(1)).is_some_and(|event| event.kind == Kind::ShellUsed));

@@ -1,14 +1,19 @@
 //! SQLite persistence: accounts, sessions and invites. Live connection state
 //! stays in the registry; only what must survive a restart lives here.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use hawk_client::fleet::Permissions;
+use hawk_client::may;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::account_networks::AccountNetworks;
 use crate::client_ip::Network;
+use crate::fleets::{Access, Fleets};
 use crate::saved_scripts::{self, Saved};
 use crate::script_results;
 use crate::waiting_scripts;
@@ -410,6 +415,21 @@ const MIGRATIONS: &[&str] = &["
         once     INTEGER NOT NULL,
         PRIMARY KEY (fleet_id, share, once)
     ) WITHOUT ROWID;
+    -- Every machine is in a top fleet, which says who may do what on it. Those
+    -- from before have none, and are enrolled again.
+    DROP TABLE machine_shares;
+    DROP TABLE machine_revocations;
+    DELETE FROM machines;
+    DELETE FROM enrollment_codes;
+    ALTER TABLE machines DROP COLUMN endorsement;
+    ALTER TABLE machines ADD COLUMN fleet_id TEXT REFERENCES fleets(id) ON DELETE CASCADE;
+    CREATE INDEX machines_fleet_id ON machines (fleet_id);
+    ALTER TABLE enrollment_codes DROP COLUMN owner_binding;
+    ALTER TABLE enrollment_codes ADD COLUMN fleet_id TEXT REFERENCES fleets(id) ON DELETE CASCADE;
+    -- The first change of the fleet, MACed with the code (fleets.rs).
+    ALTER TABLE enrollment_codes ADD COLUMN fleet_binding BLOB;
+    -- As what someone did it: the owner, by a share, or in which groups.
+    ALTER TABLE audit_events RENAME COLUMN role TO through;
 "];
 
 #[derive(Clone)]
@@ -1623,72 +1643,6 @@ fn forget_other_devices(conn: &Connection, user_id: i64, session_id: i64) -> rus
 
 /// What a user may do with a machine. Not a ladder: dev can do things view
 /// can't (a shell, files) without control's video and input, so access is
-/// always asked as a capability, never by comparing roles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    View,
-    Control,
-    Dev,
-    Owner,
-}
-
-impl Role {
-    fn from_sql(text: &str) -> Self {
-        match text {
-            "owner" => Self::Owner,
-            "control" => Self::Control,
-            "dev" => Self::Dev,
-            _ => Self::View,
-        }
-    }
-
-    /// As the audit log and the API spell it.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::View => "view",
-            Self::Control => "control",
-            Self::Dev => "dev",
-            Self::Owner => "owner",
-        }
-    }
-
-    /// The value stored in machine_shares.role (never "owner").
-    fn share_str(self) -> &'static str {
-        match self {
-            Self::View => "view",
-            Self::Control | Self::Owner => "control",
-            Self::Dev => "dev",
-        }
-    }
-
-    /// Watches the screen.
-    pub fn can_view(self) -> bool {
-        matches!(self, Self::View | Self::Control | Self::Owner)
-    }
-
-    /// Sends the machine mouse and keyboard input.
-    pub fn can_control(self) -> bool {
-        matches!(self, Self::Control | Self::Owner)
-    }
-
-    /// Sends files to the machine's drop folder and downloads from it.
-    pub fn can_files(self) -> bool {
-        matches!(self, Self::Control | Self::Dev | Self::Owner)
-    }
-
-    /// Opens a shell on the machine.
-    pub fn can_shell(self) -> bool {
-        matches!(self, Self::Dev | Self::Owner)
-    }
-
-    /// Ends a process on the machine: what control reaches through Task
-    /// Manager and dev through its shell anyway.
-    pub fn can_end_processes(self) -> bool {
-        matches!(self, Self::Control | Self::Dev | Self::Owner)
-    }
-}
-
 /// A statement and someone's signature over it (see crate::e2e).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signed {
@@ -1711,24 +1665,15 @@ pub struct MachineRow {
     pub last_seen_at: Option<i64>,
     /// "tpm" or "software"; None for a machine that must be re-enrolled.
     pub key_storage: Option<String>,
-    pub role: Role,
-    /// When a temporary share ends; None for owners and open-ended shares.
-    pub share_expires_at: Option<i64>,
-    /// A share that one viewing uses up.
-    pub single_view: bool,
-    /// May read the machine's analytics: always for the owner.
-    pub analytics: bool,
+    /// What they may do. None for whoever enrolled it, until they've put it in
+    /// their fleet.
+    pub access: Option<Access>,
     /// The machine's key; None for a machine that must be re-enrolled.
     pub public_key: Option<Vec<u8>>,
-    pub owner_public_key: Option<Vec<u8>>,
-    /// The owner's signature over the machine's key, once they've checked it.
-    pub endorsement: Option<Vec<u8>>,
-    /// Owner only, until endorsed: which enrollment code the machine used
-    /// and the key binding it answered with, for the browser to check.
+    /// Until it's in the fleet, for whoever enrolled it: which code the machine
+    /// used and the key binding it answered with, for their device to check.
     pub enroll_code_hash: Option<Vec<u8>>,
     pub enroll_binding: Option<Vec<u8>>,
-    /// Shares only: what the owner signed for this user.
-    pub grant: Option<Signed>,
     /// What the machine has, as it said when it last connected
     /// ([`crate::protocol::feature`]), space-separated; None for everything.
     pub features: Option<String>,
@@ -1739,6 +1684,29 @@ pub struct MachineRow {
 impl MachineRow {
     pub fn has(&self, feature: &str) -> bool {
         self.features.as_ref().is_none_or(|features| features.split(' ').any(|had| had == feature))
+    }
+
+    pub fn is_owner(&self) -> bool {
+        self.access.as_ref().is_some_and(|access| access.owner)
+    }
+
+    /// Whether they may, by any of what `asks` looks at.
+    pub fn may(&self, asks: impl Fn(&Permissions) -> bool) -> bool {
+        self.access.as_ref().is_some_and(|access| asks(&access.permissions))
+    }
+
+    pub fn has_permission(&self, name: &str) -> bool {
+        self.may(|permissions| permissions.has(name))
+    }
+
+    /// One visit, and it's over.
+    pub fn is_once(&self) -> bool {
+        self.access.as_ref().is_some_and(|access| access.once)
+    }
+
+    /// Scripts can wait for it: that takes access that lasts.
+    pub fn may_leave_scripts(&self) -> bool {
+        !self.is_once() && self.may(|may| may.has(may::SCRIPTS_WAIT) && may.has_as_any(may::SCRIPTS))
     }
 }
 
@@ -1755,47 +1723,18 @@ pub struct MachineKey {
     pub public_key: Vec<u8>,
 }
 
-pub struct ShareRow {
-    pub user_id: i64,
-    pub email: String,
-    pub terms: ShareTerms,
-    /// The recipient's identity key, if they have one yet.
-    pub public_key: Option<Vec<u8>>,
-    pub grant: Option<Signed>,
-}
-
-/// What a share grants, and for how long.
-#[derive(Debug, Clone, Copy)]
-pub struct ShareTerms {
-    pub role: Role,
-    /// Access begins here; None: right away.
-    pub starts_at: Option<i64>,
-    /// Access ends here and the share is deleted; None: until revoked.
-    pub expires_at: Option<i64>,
-    /// Used up when the viewer's first viewing ends.
-    pub single_view: bool,
-    /// May read the machine's analytics (health, processes).
-    pub analytics: bool,
-}
-
-/// A share as a (machine, user) pair, for mirroring into the registry.
-pub struct ShareKey {
-    pub public_id: String,
-    pub user_id: i64,
-}
-
 pub fn create_enrollment_code(
     conn: &Connection,
     code_hash: &[u8],
     owner_id: i64,
-    owner_binding: &[u8],
+    (fleet, fleet_binding): (&str, &[u8]),
     now: i64,
     expires_at: i64,
 ) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO enrollment_codes (code_hash, owner_id, owner_binding, created_at, expires_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![code_hash, owner_id, owner_binding, now, expires_at],
+        "INSERT INTO enrollment_codes (code_hash, owner_id, fleet_id, fleet_binding, created_at, expires_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![code_hash, owner_id, fleet, fleet_binding, now, expires_at],
     )?;
     Ok(())
 }
@@ -1805,24 +1744,22 @@ pub fn create_enrollment_code(
 #[derive(Debug, Clone)]
 pub struct EnrollmentOwner {
     pub owner_id: i64,
-    pub owner_public_key: Vec<u8>,
-    pub owner_binding: Vec<u8>,
+    pub fleet: String,
+    pub fleet_binding: Vec<u8>,
 }
 
-/// The owner of a usable enrollment code: unknown, used, expired codes,
-/// disabled owners and codes made before keys existed give None. Doesn't
-/// consume it.
+/// The owner of a usable enrollment code: unknown, used, expired codes and
+/// disabled owners give None. Doesn't consume it.
 pub fn enrollment_code_owner(
     conn: &Connection,
     code_hash: &[u8],
     now: i64,
 ) -> rusqlite::Result<Option<EnrollmentOwner>> {
     conn.query_row(
-        "SELECT c.owner_id, u.public_key, c.owner_binding FROM enrollment_codes c JOIN users u ON u.id = c.owner_id
-          WHERE c.code_hash = ?1 AND c.expires_at > ?2 AND u.disabled = 0
-            AND u.public_key IS NOT NULL AND c.owner_binding IS NOT NULL",
+        "SELECT c.owner_id, c.fleet_id, c.fleet_binding FROM enrollment_codes c JOIN users u ON u.id = c.owner_id
+          WHERE c.code_hash = ?1 AND c.expires_at > ?2 AND u.disabled = 0",
         params![code_hash, now],
-        |row| Ok(EnrollmentOwner { owner_id: row.get(0)?, owner_public_key: row.get(1)?, owner_binding: row.get(2)? }),
+        |row| Ok(EnrollmentOwner { owner_id: row.get(0)?, fleet: row.get(1)?, fleet_binding: row.get(2)? }),
     )
     .optional()
 }
@@ -1853,8 +1790,8 @@ pub fn enroll_machine(
     tx.execute(
         "INSERT INTO machines
              (public_id, owner_id, name, hostname, key_fingerprint, public_key, key_storage, created_at, last_seen_at,
-              enroll_code_hash, enroll_binding, features)
-         VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9, ?10)",
+              enroll_code_hash, enroll_binding, features, fleet_id)
+         VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9, ?10, ?11)",
         params![
             machine.public_id,
             owner.owner_id,
@@ -1865,39 +1802,57 @@ pub fn enroll_machine(
             now,
             machine.code_hash,
             machine.binding,
-            machine.features
+            machine.features,
+            owner.fleet
         ],
     )?;
     tx.commit()?;
     Ok(Some((MachineAuth { public_id: machine.public_id.to_owned(), owner_id: owner.owner_id }, owner)))
 }
 
-/// The keys an endorsement of an owned machine is checked against:
-/// (machine key, owner key). None if `owner_id` doesn't own it or either
-/// key is missing.
-pub fn endorsement_keys(
+/// The machines of a fleet that its list now has, or hasn't any more: what
+/// they were checked with isn't needed again, or they're gone. Gives back
+/// those that are, with their names.
+pub fn follow_fleet(
     conn: &Connection,
-    public_id: &str,
-    owner_id: i64,
-) -> rusqlite::Result<Option<(Vec<u8>, Vec<u8>)>> {
-    conn.query_row(
-        "SELECT m.public_key, u.public_key FROM machines m JOIN users u ON u.id = m.owner_id
-          WHERE m.public_id = ?1 AND m.owner_id = ?2 AND m.public_key IS NOT NULL AND u.public_key IS NOT NULL",
-        params![public_id, owner_id],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )
-    .optional()
+    fleet: &str,
+    listed: impl Fn(&str) -> bool,
+) -> rusqlite::Result<Vec<(String, String)>> {
+    let tx = conn.unchecked_transaction()?;
+    let machines: Vec<(String, String, bool)> = tx
+        .prepare("SELECT public_id, name, enroll_code_hash IS NULL FROM machines WHERE fleet_id = ?1")?
+        .query_map([fleet], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut gone = Vec::new();
+    for (id, name, was_listed) in machines {
+        if listed(&id) && !was_listed {
+            tx.execute(
+                "UPDATE machines SET enroll_code_hash = NULL, enroll_binding = NULL WHERE public_id = ?1",
+                [&id],
+            )?;
+        } else if was_listed && !listed(&id) {
+            tx.execute("DELETE FROM machines WHERE public_id = ?1", [&id])?;
+            gone.push((id, name));
+        }
+    }
+    tx.commit()?;
+    Ok(gone)
 }
 
-/// Stores the owner's endorsement of the machine's key. The enrollment
-/// details it was checked with are no longer needed.
-pub fn set_endorsement(conn: &Connection, public_id: &str, owner_id: i64, signature: &[u8]) -> rusqlite::Result<bool> {
-    let changed = conn.execute(
-        "UPDATE machines SET endorsement = ?1, enroll_code_hash = NULL, enroll_binding = NULL
-          WHERE public_id = ?2 AND owner_id = ?3",
-        params![signature, public_id, owner_id],
-    )?;
-    Ok(changed > 0)
+/// The accounts with these keys (base64) that aren't disabled.
+pub fn users_with_keys<'a>(
+    conn: &Connection,
+    keys: impl IntoIterator<Item = &'a str>,
+) -> rusqlite::Result<HashMap<String, i64>> {
+    let mut find = conn.prepare_cached("SELECT id FROM users WHERE public_key = ?1 AND disabled = 0")?;
+    let mut users = HashMap::new();
+    for key in keys {
+        let Ok(bytes) = BASE64.decode(key) else { continue };
+        if let Some(id) = find.query_row([bytes], |row| row.get(0)).optional()? {
+            users.insert(key.to_owned(), id);
+        }
+    }
+    Ok(users)
 }
 
 /// The public key a machine must prove it holds. None if the machine is
@@ -1933,104 +1888,91 @@ pub fn touch_machine(conn: &Connection, public_id: &str, now: i64) -> rusqlite::
     Ok(())
 }
 
-fn machine_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<MachineRow> {
-    Ok(MachineRow {
-        public_id: row.get(0)?,
-        owner_id: row.get(1)?,
-        owner_email: row.get(2)?,
-        name: row.get(3)?,
-        hostname: row.get(4)?,
-        last_seen_at: row.get(5)?,
-        key_storage: row.get(6)?,
-        role: Role::from_sql(&row.get::<_, String>(7)?),
-        share_expires_at: row.get(8)?,
-        single_view: row.get(9)?,
-        public_key: row.get(10)?,
-        owner_public_key: row.get(11)?,
-        endorsement: row.get(12)?,
-        enroll_code_hash: row.get(13)?,
-        enroll_binding: row.get(14)?,
-        grant: signed_from(row.get(15)?, row.get(16)?),
-        analytics: row.get(17)?,
-        features: row.get(18)?,
-        tags: row
-            .get::<_, Option<String>>(19)?
-            .and_then(|tags| serde_json::from_str(&tags).ok())
-            .unwrap_or_default(),
-    })
-}
-
-/// Every machine the user owns or has been shared, with their role on it.
-/// Shares of a disabled owner's machines are left out, and so are shares
-/// outside their time window at `now`.
-pub fn accessible_machines(conn: &Connection, user_id: i64, now: i64) -> rusqlite::Result<Vec<MachineRow>> {
-    let mut statement = conn.prepare(
-        "SELECT m.public_id, m.owner_id, o.email, m.name, m.hostname, m.last_seen_at, m.key_storage, 'owner',
-                NULL, 0, m.public_key, o.public_key, m.endorsement, m.enroll_code_hash, m.enroll_binding, NULL, NULL, 1,
-                m.features, t.tags
-           FROM machines m JOIN users o ON o.id = m.owner_id
-           LEFT JOIN machine_tags t ON t.machine_id = m.id AND t.user_id = ?1
-          WHERE m.owner_id = ?1
-         UNION ALL
-         SELECT m.public_id, m.owner_id, o.email, m.name, m.hostname, m.last_seen_at, m.key_storage, s.role,
-                s.expires_at, s.single_view, m.public_key, o.public_key, m.endorsement, NULL, NULL,
-                s.grant_statement, s.grant_signature, s.analytics, m.features, t.tags
-           FROM machine_shares s
-           JOIN machines m ON m.id = s.machine_id
-           JOIN users o ON o.id = m.owner_id
-           LEFT JOIN machine_tags t ON t.machine_id = m.id AND t.user_id = ?1
-          WHERE s.user_id = ?1 AND o.disabled = 0
-            AND (s.starts_at IS NULL OR s.starts_at <= ?2)
-            AND (s.expires_at IS NULL OR s.expires_at > ?2)
-         ORDER BY 4",
-    )?;
-    statement.query_map(params![user_id, now], machine_from_row)?.collect()
+/// Every machine the user has any access to at `now`, by name, and those they
+/// enrolled that aren't in their fleet yet. Machines of a disabled owner are
+/// left out.
+pub fn accessible_machines(
+    conn: &Connection,
+    fleets: &Fleets,
+    user_id: i64,
+    now: i64,
+) -> rusqlite::Result<Vec<MachineRow>> {
+    let key: Option<Vec<u8>> = conn
+        .query_row("SELECT public_key FROM users WHERE id = ?1", [user_id], |row| row.get(0))
+        .optional()?
+        .flatten();
+    let Some(key) = key else { return Ok(Vec::new()) };
+    let mut machines = Vec::new();
+    for fleet in fleets.of(conn, &BASE64.encode(key))? {
+        // Only those enrolled in that fleet, with the key it says they have:
+        // anyone can put anything in a list of their own.
+        let mut find = conn.prepare_cached(
+            "SELECT m.public_id, m.owner_id, o.email, m.name, m.hostname, m.last_seen_at, m.key_storage, m.public_key,
+                    m.enroll_code_hash, m.enroll_binding, m.features, t.tags
+               FROM machines m JOIN users o ON o.id = m.owner_id
+               LEFT JOIN machine_tags t ON t.machine_id = m.id AND t.user_id = ?2
+              WHERE m.fleet_id = ?1 AND (o.disabled = 0 OR o.id = ?2)",
+        )?;
+        let mut rows = find.query(params![fleet.id(), user_id])?;
+        while let Some(row) = rows.next()? {
+            let (public_id, owner_id): (String, i64) = (row.get(0)?, row.get(1)?);
+            let public_key: Option<Vec<u8>> = row.get(7)?;
+            let access = public_key.as_ref().and_then(|key| fleet.access(&public_id, &BASE64.encode(key), now));
+            let is_new = access.is_none() && owner_id == user_id && !fleet.has(&public_id);
+            if access.is_none() && !is_new {
+                continue;
+            }
+            machines.push(MachineRow {
+                public_id,
+                owner_id,
+                owner_email: row.get(2)?,
+                name: row.get(3)?,
+                hostname: row.get(4)?,
+                last_seen_at: row.get(5)?,
+                key_storage: row.get(6)?,
+                access,
+                public_key,
+                enroll_code_hash: if is_new { row.get(8)? } else { None },
+                enroll_binding: if is_new { row.get(9)? } else { None },
+                features: row.get(10)?,
+                tags: row
+                    .get::<_, Option<String>>(11)?
+                    .and_then(|tags| serde_json::from_str(&tags).ok())
+                    .unwrap_or_default(),
+            });
+        }
+    }
+    machines.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(machines)
 }
 
 /// One machine as `user_id` sees it at `now`, if they have any access to it.
 pub fn machine_for_user(
     conn: &Connection,
+    fleets: &Fleets,
     public_id: &str,
     user_id: i64,
     now: i64,
 ) -> rusqlite::Result<Option<MachineRow>> {
-    Ok(accessible_machines(conn, user_id, now)?.into_iter().find(|machine| machine.public_id == public_id))
+    Ok(accessible_machines(conn, fleets, user_id, now)?.into_iter().find(|machine| machine.public_id == public_id))
 }
 
-/// The machine's internal id, if `owner_id` owns it.
-fn owned_machine_id(conn: &Connection, public_id: &str, owner_id: i64) -> rusqlite::Result<Option<i64>> {
-    conn.query_row(
-        "SELECT id FROM machines WHERE public_id = ?1 AND owner_id = ?2",
-        params![public_id, owner_id],
-        |row| row.get(0),
-    )
-    .optional()
-}
-
-/// Users the machine is shared with (internal machine id).
-fn shared_user_ids(conn: &Connection, machine_id: i64) -> rusqlite::Result<Vec<i64>> {
-    conn.prepare("SELECT user_id FROM machine_shares WHERE machine_id = ?1")?
-        .query_map([machine_id], |row| row.get(0))?
-        .collect()
-}
-
-/// Renames an owned machine. Returns the users it's shared with (who need
-/// the update too), or None if `owner_id` doesn't own it.
-pub fn rename_machine(
-    conn: &Connection,
-    public_id: &str,
-    owner_id: i64,
-    name: &str,
-) -> rusqlite::Result<Option<Vec<i64>>> {
-    let Some(machine_id) = owned_machine_id(conn, public_id, owner_id)? else { return Ok(None) };
-    conn.execute("UPDATE machines SET name = ?1 WHERE id = ?2", params![name, machine_id])?;
-    shared_user_ids(conn, machine_id).map(Some)
+pub fn rename_machine(conn: &Connection, public_id: &str, name: &str) -> rusqlite::Result<()> {
+    conn.execute("UPDATE machines SET name = ?1 WHERE public_id = ?2", params![name, public_id])?;
+    Ok(())
 }
 
 /// Sets what `user_id` tagged a machine with. False if they have no access to
 /// it at `now`.
-pub fn set_tags(conn: &Connection, public_id: &str, user_id: i64, tags: &[String], now: i64) -> rusqlite::Result<bool> {
-    if machine_for_user(conn, public_id, user_id, now)?.is_none() {
+pub fn set_tags(
+    conn: &Connection,
+    fleets: &Fleets,
+    public_id: &str,
+    user_id: i64,
+    tags: &[String],
+    now: i64,
+) -> rusqlite::Result<bool> {
+    if machine_for_user(conn, fleets, public_id, user_id, now)?.is_none() {
         return Ok(false);
     }
     if tags.is_empty() {
@@ -2104,6 +2046,7 @@ pub fn remove_saved_script(conn: &Connection, user_id: i64, id: &str) -> rusqlit
 /// has no access to the machine (any more).
 pub fn keep_script_result(
     conn: &Connection,
+    fleets: &Fleets,
     machine: &str,
     public_key: &[u8],
     copy: &script_results::Copy,
@@ -2117,7 +2060,7 @@ pub fn keep_script_result(
         .collect::<Result<_, _>>()?;
     let mut allowed = None;
     for user in users {
-        if machine_for_user(&tx, machine, user, now)?.is_some() {
+        if machine_for_user(&tx, fleets, machine, user, now)?.is_some() {
             allowed = Some(user);
         }
     }
@@ -2149,9 +2092,9 @@ pub fn keep_script_result(
 }
 
 /// Those from machines the account still has access to, the newest first.
-pub fn script_results(conn: &Connection, user_id: i64, now: i64) -> rusqlite::Result<Vec<script_results::Row>> {
+pub fn script_results(conn: &Connection, fleets: &Fleets, user_id: i64, now: i64) -> rusqlite::Result<Vec<script_results::Row>> {
     let mine: HashSet<String> =
-        accessible_machines(conn, user_id, now)?.into_iter().map(|machine| machine.public_id).collect();
+        accessible_machines(conn, fleets, user_id, now)?.into_iter().map(|machine| machine.public_id).collect();
     let mut rows: Vec<script_results::Row> = conn
         .prepare(
             "SELECT m.public_id, r.run, r.key, r.about, LENGTH(r.output)
@@ -2174,12 +2117,13 @@ pub fn script_results(conn: &Connection, user_id: i64, now: i64) -> rusqlite::Re
 
 pub fn script_result_output(
     conn: &Connection,
+    fleets: &Fleets,
     user_id: i64,
     machine: &str,
     run: &str,
     now: i64,
 ) -> rusqlite::Result<Option<Vec<u8>>> {
-    if machine_for_user(conn, machine, user_id, now)?.is_none() {
+    if machine_for_user(conn, fleets, machine, user_id, now)?.is_none() {
         return Ok(None);
     }
     conn.query_row(
@@ -2207,12 +2151,17 @@ pub fn set_mailbox(conn: &Connection, machine: &str, signed: &Signed) -> rusqlit
 }
 
 /// Those of the machines this account may leave scripts for.
-pub fn mailboxes(conn: &Connection, user_id: i64, now: i64) -> rusqlite::Result<Vec<(String, Signed)>> {
+pub fn mailboxes(
+    conn: &Connection,
+    fleets: &Fleets,
+    user_id: i64,
+    now: i64,
+) -> rusqlite::Result<Vec<(String, Signed)>> {
     let mut mailbox =
         conn.prepare("SELECT mailbox_statement, mailbox_signature FROM machines WHERE public_id = ?1")?;
     let mut all = Vec::new();
-    for machine in accessible_machines(conn, user_id, now)? {
-        if !machine.role.can_shell() || machine.single_view {
+    for machine in accessible_machines(conn, fleets, user_id, now)? {
+        if !machine.may_leave_scripts() {
             continue;
         }
         let signed = mailbox.query_row([&machine.public_id], |row| Ok(signed_from(row.get(0)?, row.get(1)?)))?;
@@ -2264,6 +2213,7 @@ pub fn leave_script(
 /// What was left by someone who may no longer isn't.
 pub fn waiting_for_machine(
     conn: &Connection,
+    fleets: &Fleets,
     machine: &str,
     only: Option<(i64, &str)>,
     now: i64,
@@ -2281,14 +2231,13 @@ pub fn waiting_for_machine(
         )?
         .query_map(params![machine, now, user, run], |row| {
             let signed = Signed { statement: row.get(2)?, signature: row.get(3)? };
-            Ok((row.get(0)?, waiting_scripts::Delivery { run: row.get(1)?, signed, sealed: row.get(4)?, grant: None }))
+            Ok((row.get(0)?, waiting_scripts::Delivery { run: row.get(1)?, signed, sealed: row.get(4)? }))
         })?
         .collect::<Result<_, _>>()?;
     let mut waiting = Vec::new();
-    for (user_id, mut delivery) in rows {
-        let access = machine_for_user(conn, machine, user_id, now)?;
-        if let Some(access) = access.filter(|access| access.role.can_shell() && !access.single_view) {
-            delivery.grant = access.grant;
+    for (user_id, delivery) in rows {
+        let access = machine_for_user(conn, fleets, machine, user_id, now)?;
+        if access.is_some_and(|access| access.may_leave_scripts()) {
             waiting.push(delivery);
         }
     }
@@ -2316,9 +2265,14 @@ pub fn waiting_script_done(
 }
 
 /// What an account left on machines it still has access to, the newest first.
-pub fn waiting_scripts(conn: &Connection, user_id: i64, now: i64) -> rusqlite::Result<Vec<waiting_scripts::Row>> {
+pub fn waiting_scripts(
+    conn: &Connection,
+    fleets: &Fleets,
+    user_id: i64,
+    now: i64,
+) -> rusqlite::Result<Vec<waiting_scripts::Row>> {
     let mine: HashSet<String> =
-        accessible_machines(conn, user_id, now)?.into_iter().map(|machine| machine.public_id).collect();
+        accessible_machines(conn, fleets, user_id, now)?.into_iter().map(|machine| machine.public_id).collect();
     let mut rows: Vec<waiting_scripts::Row> = conn
         .prepare(
             "SELECT m.public_id, w.run, w.key, w.about, w.until, w.problem
@@ -2349,11 +2303,11 @@ pub fn remove_waiting_script(conn: &Connection, user_id: i64, machine: &str, run
     Ok(())
 }
 
-/// Deletes an owned machine (its shares go by cascade) and returns its
-/// name. None if `owner_id` doesn't own it.
-pub fn delete_machine(conn: &Connection, public_id: &str, owner_id: i64) -> rusqlite::Result<Option<String>> {
+/// Deletes one that `owner_id` enrolled and never put in their fleet, and
+/// gives back its name. The others go with a change to the fleet.
+pub fn delete_new_machine(conn: &Connection, public_id: &str, owner_id: i64) -> rusqlite::Result<Option<String>> {
     conn.query_row(
-        "DELETE FROM machines WHERE public_id = ?1 AND owner_id = ?2 RETURNING name",
+        "DELETE FROM machines WHERE public_id = ?1 AND owner_id = ?2 AND enroll_code_hash IS NOT NULL RETURNING name",
         params![public_id, owner_id],
         |row| row.get(0),
     )
@@ -2365,182 +2319,6 @@ pub fn machine_name(conn: &Connection, public_id: &str) -> rusqlite::Result<Opti
     conn.query_row("SELECT name FROM machines WHERE public_id = ?1", [public_id], |row| row.get(0)).optional()
 }
 
-/// Who an owned machine is shared with; None if `owner_id` doesn't own it.
-pub fn list_shares(conn: &Connection, public_id: &str, owner_id: i64) -> rusqlite::Result<Option<Vec<ShareRow>>> {
-    let Some(machine_id) = owned_machine_id(conn, public_id, owner_id)? else { return Ok(None) };
-    let mut statement = conn.prepare(
-        "SELECT u.id, u.email, s.role, s.starts_at, s.expires_at, s.single_view, u.public_key,
-                s.grant_statement, s.grant_signature, s.analytics
-           FROM machine_shares s JOIN users u ON u.id = s.user_id
-          WHERE s.machine_id = ?1 ORDER BY u.email",
-    )?;
-    let shares = statement
-        .query_map([machine_id], |row| {
-            Ok(ShareRow {
-                user_id: row.get(0)?,
-                email: row.get(1)?,
-                terms: ShareTerms {
-                    role: Role::from_sql(&row.get::<_, String>(2)?),
-                    starts_at: row.get(3)?,
-                    expires_at: row.get(4)?,
-                    single_view: row.get(5)?,
-                    analytics: row.get(9)?,
-                },
-                public_key: row.get(6)?,
-                grant: signed_from(row.get(7)?, row.get(8)?),
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(Some(shares))
-}
-
-pub enum ShareError {
-    NotOwner,
-    SelfShare,
-    Db(rusqlite::Error),
-}
-
-impl From<rusqlite::Error> for ShareError {
-    fn from(error: rusqlite::Error) -> Self {
-        Self::Db(error)
-    }
-}
-
-/// Shares an owned machine with `user_id`, or replaces the terms of an
-/// existing share, along with the grant the owner signed for it.
-pub fn upsert_share(
-    conn: &Connection,
-    public_id: &str,
-    owner_id: i64,
-    user_id: i64,
-    terms: ShareTerms,
-    grant: &Signed,
-    now: i64,
-) -> Result<(), ShareError> {
-    let machine_id = owned_machine_id(conn, public_id, owner_id)?.ok_or(ShareError::NotOwner)?;
-    if user_id == owner_id {
-        return Err(ShareError::SelfShare);
-    }
-    conn.execute(
-        "INSERT INTO machine_shares
-             (machine_id, user_id, role, created_at, starts_at, expires_at, single_view, grant_statement, grant_signature,
-              analytics)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-         ON CONFLICT (machine_id, user_id) DO UPDATE SET
-             role = excluded.role, starts_at = excluded.starts_at,
-             expires_at = excluded.expires_at, single_view = excluded.single_view,
-             grant_statement = excluded.grant_statement, grant_signature = excluded.grant_signature,
-             analytics = excluded.analytics",
-        params![
-            machine_id,
-            user_id,
-            terms.role.share_str(),
-            now,
-            terms.starts_at,
-            terms.expires_at,
-            terms.single_view,
-            grant.statement,
-            grant.signature,
-            terms.analytics
-        ],
-    )?;
-    Ok(())
-}
-
-/// Deletes the user's share of the machine if it's a single-view one.
-/// Returns whether it did.
-pub fn delete_single_view_share(conn: &Connection, public_id: &str, user_id: i64) -> rusqlite::Result<bool> {
-    let deleted = conn.execute(
-        "DELETE FROM machine_shares
-          WHERE user_id = ?2 AND single_view = 1
-            AND machine_id = (SELECT id FROM machines WHERE public_id = ?1)",
-        params![public_id, user_id],
-    )?;
-    Ok(deleted > 0)
-}
-
-/// Deletes every share that has expired by `now` and returns them.
-pub fn take_expired_shares(conn: &Connection, now: i64) -> rusqlite::Result<Vec<ShareKey>> {
-    let tx = conn.unchecked_transaction()?;
-    let expired = tx
-        .prepare(
-            "SELECT m.public_id, s.user_id FROM machine_shares s JOIN machines m ON m.id = s.machine_id
-              WHERE s.expires_at <= ?1",
-        )?
-        .query_map([now], |row| Ok(ShareKey { public_id: row.get(0)?, user_id: row.get(1)? }))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    tx.execute("DELETE FROM machine_shares WHERE expires_at <= ?1", [now])?;
-    tx.commit()?;
-    Ok(expired)
-}
-
-/// Shares whose start time is in `(after, now]` and that haven't expired:
-/// the ones that began granting access since `after`.
-pub fn shares_started_between(conn: &Connection, after: i64, now: i64) -> rusqlite::Result<Vec<ShareKey>> {
-    conn.prepare(
-        "SELECT m.public_id, s.user_id FROM machine_shares s JOIN machines m ON m.id = s.machine_id
-          WHERE s.starts_at > ?1 AND s.starts_at <= ?2 AND (s.expires_at IS NULL OR s.expires_at > ?2)",
-    )?
-    .query_map(params![after, now], |row| Ok(ShareKey { public_id: row.get(0)?, user_id: row.get(1)? }))?
-    .collect()
-}
-
-/// The next time after `now` a share starts or expires, if any will.
-pub fn next_share_deadline(conn: &Connection, now: i64) -> rusqlite::Result<Option<i64>> {
-    conn.query_row(
-        "SELECT MIN(t) FROM (
-             SELECT MIN(expires_at) AS t FROM machine_shares WHERE expires_at IS NOT NULL
-             UNION ALL
-             SELECT MIN(starts_at) FROM machine_shares WHERE starts_at > ?1
-         )",
-        [now],
-        |row| row.get(0),
-    )
-}
-
-/// Deletes a share and keeps the owner's signed revocation of it, in one
-/// transaction. Returns false if `owner_id` doesn't own the machine or it
-/// wasn't shared with `user_id`.
-pub fn delete_share(
-    conn: &Connection,
-    public_id: &str,
-    owner_id: i64,
-    user_id: i64,
-    revocation: Option<&Signed>,
-    now: i64,
-) -> rusqlite::Result<bool> {
-    let tx = conn.unchecked_transaction()?;
-    let Some(machine_id) = owned_machine_id(&tx, public_id, owner_id)? else { return Ok(false) };
-    let deleted =
-        tx.execute("DELETE FROM machine_shares WHERE machine_id = ?1 AND user_id = ?2", params![machine_id, user_id])?;
-    if deleted == 0 {
-        return Ok(false);
-    }
-    if let Some(revocation) = revocation {
-        tx.execute(
-            "INSERT INTO machine_revocations (machine_id, statement, signature, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![machine_id, revocation.statement, revocation.signature, now],
-        )?;
-    }
-    tx.commit()?;
-    Ok(true)
-}
-
-/// Every revocation the owner signed for the machine, oldest first.
-pub fn revocations(conn: &Connection, public_id: &str) -> rusqlite::Result<Vec<Signed>> {
-    conn.prepare(
-        "SELECT r.statement, r.signature FROM machine_revocations r JOIN machines m ON m.id = r.machine_id
-          WHERE m.public_id = ?1 ORDER BY r.id",
-    )?
-    .query_map([public_id], |row| Ok(Signed { statement: row.get(0)?, signature: row.get(1)? }))?
-    .collect()
-}
-
-/// `user_id`'s share of an owned machine, if there is one.
-pub fn share_for(conn: &Connection, public_id: &str, owner_id: i64, user_id: i64) -> rusqlite::Result<Option<ShareRow>> {
-    Ok(list_shares(conn, public_id, owner_id)?.and_then(|shares| shares.into_iter().find(|s| s.user_id == user_id)))
-}
-
 // ---- audit log ------------------------------------------------------------
 
 /// Writes a batch of events in one transaction.
@@ -2549,7 +2327,7 @@ pub fn insert_audit_events(conn: &Connection, events: &[crate::audit::Event]) ->
     {
         let mut insert = tx.prepare_cached(
             "INSERT INTO audit_events
-                 (at, kind, user_id, subject_id, machine_id, machine_name, owner_id, role, ip, user_agent, details)
+                 (at, kind, user_id, subject_id, machine_id, machine_name, owner_id, through, ip, user_agent, details)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         )?;
         for event in events {
@@ -2561,7 +2339,7 @@ pub fn insert_audit_events(conn: &Connection, events: &[crate::audit::Event]) ->
                 event.machine_id,
                 event.machine_name,
                 event.owner_id,
-                event.role.map(Role::as_str),
+                event.through,
                 event.client.ip,
                 event.client.user_agent,
                 event.details.to_json()
@@ -2585,7 +2363,7 @@ pub struct AuditRow {
     pub machine_name: Option<String>,
     /// The machine's owner when it happened.
     pub owner_id: Option<i64>,
-    pub role: Option<String>,
+    pub through: Option<String>,
     pub ip: Option<String>,
     pub user_agent: Option<String>,
     pub details: Option<String>,
@@ -2615,7 +2393,7 @@ pub fn audit_events(conn: &Connection, filter: &AuditFilter) -> rusqlite::Result
 
     let mut sql = String::from(
         "SELECT a.id, a.at, a.kind, a.user_id, u.email, a.subject_id, s.email, a.machine_id, a.machine_name,
-                a.owner_id, a.role, a.ip, a.user_agent, a.details
+                a.owner_id, a.through, a.ip, a.user_agent, a.details
            FROM audit_events a
            LEFT JOIN users u ON u.id = a.user_id
            LEFT JOIN users s ON s.id = a.subject_id
@@ -2661,7 +2439,7 @@ pub fn audit_events(conn: &Connection, filter: &AuditFilter) -> rusqlite::Result
                 machine_id: row.get(7)?,
                 machine_name: row.get(8)?,
                 owner_id: row.get(9)?,
-                role: row.get(10)?,
+                through: row.get(10)?,
                 ip: row.get(11)?,
                 user_agent: row.get(12)?,
                 details: row.get(13)?,
@@ -2683,6 +2461,7 @@ pub fn prune_audit_events(conn: &Connection, before: i64, limit: i64) -> rusqlit
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fleets::tests::{CONTROL, DEV, Home, VIEW};
 
     /// A database a newer relay migrated is refused, not written into.
     #[test]
@@ -2741,26 +2520,10 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         migrate(&conn).unwrap();
         conn.execute("PRAGMA foreign_keys = ON", []).unwrap();
-        for id in [1_u8, 2, 3] {
-            conn.execute(
-                "INSERT INTO users (id, email, password_hash, created_at, public_key) VALUES (?1, ?2, '', 0, ?3)",
-                params![id, format!("{id}@example.com"), [id]],
-            )
-            .unwrap();
-        }
-        conn.execute(
-            "INSERT INTO machines (id, public_id, owner_id, name, hostname, key_fingerprint, created_at)
-             VALUES (1, 'm1', 1, 'PC', 'PC', x'01', 0)",
-            [],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO machine_shares
-                 (machine_id, user_id, role, created_at, expires_at, grant_statement, grant_signature)
-             VALUES (1, 2, 'dev', 0, 100, 'a grant', x'07'), (1, 3, 'control', 0, NULL, 'another', x'08')",
-            [],
-        )
-        .unwrap();
+        let home = Home::new(&conn, &["m1"]);
+        let fleets = &home.fleets;
+        home.share(&conn, "m1", 2, DEV, Some(100));
+        home.share(&conn, "m1", 3, CONTROL, None);
         let leave = |user: i64, run: &str, until, now| {
             let signed = Signed { statement: format!("{user} {run}"), signature: vec![9] };
             let waiting =
@@ -2768,31 +2531,31 @@ mod tests {
             leave_script(&conn, user, "m1", &waiting, now).unwrap()
         };
         let due = |only, now| {
-            let waiting = waiting_for_machine(&conn, "m1", only, now).unwrap();
-            waiting.into_iter().map(|one| (one.signed.statement, one.grant.is_some())).collect::<Vec<_>>()
+            let waiting = waiting_for_machine(&conn, fleets, "m1", only, now).unwrap();
+            waiting.into_iter().map(|one| one.signed.statement).collect::<Vec<_>>()
         };
         let listed = |user, now| {
-            let rows = waiting_scripts(&conn, user, now).unwrap();
+            let rows = waiting_scripts(&conn, fleets, user, now).unwrap();
             rows.into_iter().map(|row| (row.run, row.problem)).collect::<Vec<_>>()
         };
 
-        assert!(mailboxes(&conn, 1, 5).unwrap().is_empty());
+        assert!(mailboxes(&conn, fleets, 1, 5).unwrap().is_empty());
         set_mailbox(&conn, "m1", &Signed { statement: "here".into(), signature: vec![5] }).unwrap();
-        assert_eq!(mailboxes(&conn, 1, 5).unwrap()[0].1.statement, "here");
+        assert_eq!(mailboxes(&conn, fleets, 1, 5).unwrap()[0].1.statement, "here");
         // Control has no shell, and after its last day neither has the share.
-        assert_eq!([(2, 5), (2, 100), (3, 5)].map(|(user, now)| mailboxes(&conn, user, now).unwrap().len()), [1, 0, 0]);
+        assert_eq!([(2, 5), (2, 100), (3, 5)].map(|(user, now)| mailboxes(&conn, fleets, user, now).unwrap().len()), [1, 0, 0]);
 
         assert!(leave(1, "a", 500, 5) && leave(2, "a", 500, 5) && leave(1, "b", 50, 5) && leave(3, "c", 500, 5));
-        assert_eq!(due(None, 5), [("1 a".into(), false), ("2 a".into(), true), ("1 b".into(), false)]);
-        assert_eq!(due(None, 100), [("1 a".into(), false)]);
-        assert_eq!(due(Some((2, "a")), 5), [("2 a".into(), true)]);
+        assert_eq!(due(None, 5), ["1 a", "2 a", "1 b"]);
+        assert_eq!(due(None, 100), ["1 a"]);
+        assert_eq!(due(Some((2, "a")), 5), ["2 a"]);
         // Sent twice, after an answer that got lost.
         assert!(leave(2, "a", 500, 5));
         assert_eq!(listed(2, 5), [("a".into(), None)]);
 
-        waiting_script_done(&conn, "m1", &[1], "a", None).unwrap();
-        waiting_script_done(&conn, "m1", &[2], "a", Some("refused")).unwrap();
-        assert_eq!(due(None, 5), [("1 b".into(), false)]);
+        waiting_script_done(&conn, "m1", home.key(1), "a", None).unwrap();
+        waiting_script_done(&conn, "m1", home.key(2), "a", Some("refused")).unwrap();
+        assert_eq!(due(None, 5), ["1 b"]);
         assert_eq!((listed(1, 5), listed(2, 5)), (vec![("b".into(), None)], vec![("a".into(), Some("refused".into()))]));
 
         for run in ["c", "d", "e", "f"] {
@@ -2806,7 +2569,7 @@ mod tests {
         assert_eq!(listed(1, 5).len(), 5);
         purge_expired(&conn, 50 + waiting_scripts::LISTED_AFTER).unwrap();
         assert_eq!(listed(1, 5).len(), 4);
-        delete_machine(&conn, "m1", 1).unwrap();
+        home.change(&conn, "remove-machine", &[("id", "m1")]);
         assert!(listed(1, 5).is_empty());
     }
 
@@ -2815,37 +2578,20 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         migrate(&conn).unwrap();
         conn.execute("PRAGMA foreign_keys = ON", []).unwrap();
-        for id in [1_u8, 2, 3] {
-            conn.execute(
-                "INSERT INTO users (id, email, password_hash, created_at, public_key) VALUES (?1, ?2, '', 0, ?3)",
-                params![id, format!("{id}@example.com"), [id]],
-            )
-            .unwrap();
-        }
-        for id in [1_u8, 2] {
-            conn.execute(
-                "INSERT INTO machines (id, public_id, owner_id, name, hostname, key_fingerprint, created_at)
-                 VALUES (?1, ?2, 1, 'PC', 'PC', ?3, 0)",
-                params![id, format!("m{id}"), [id]],
-            )
-            .unwrap();
-        }
-        conn.execute(
-            "INSERT INTO machine_shares (machine_id, user_id, role, created_at, expires_at) VALUES (1, 2, 'dev', 0, 100)",
-            [],
-        )
-        .unwrap();
-        let keep = |machine: &str, by: u8, run: &str, output: &[u8], most, now| {
+        let home = Home::new(&conn, &["m1", "m2"]);
+        let fleets = &home.fleets;
+        home.share(&conn, "m1", 2, DEV, Some(100));
+        let keep = |machine: &str, by: usize, run: &str, output: &[u8], most, now| {
             let copy = script_results::Copy {
                 run: run.into(),
                 key: vec![1],
                 about: vec![2],
                 output: output.to_vec(),
             };
-            keep_script_result(&conn, machine, &[by], &copy, most, now).unwrap()
+            keep_script_result(&conn, fleets, machine, if by == 9 { &[9] } else { home.key(by) }, &copy, most, now).unwrap()
         };
         let runs = |user, now| {
-            let rows = script_results(&conn, user, now).unwrap();
+            let rows = script_results(&conn, fleets, user, now).unwrap();
             rows.into_iter().map(|row| format!("{} {} {}", row.machine, row.run, row.size)).collect::<Vec<_>>()
         };
         assert!(keep("m1", 1, "a", b"mine", 8000, 5));
@@ -2857,10 +2603,10 @@ mod tests {
         assert!(!keep("m1", 2, "b", b"x", 8000, 100));
         assert!(!keep("m1", 9, "b", b"x", 8000, 5));
         assert_eq!((runs(1, 5), runs(2, 5)), (vec!["m1 a 5".to_owned()], vec!["m1 a 10".to_owned()]));
-        assert_eq!(script_result_output(&conn, 1, "m1", "a", 5).unwrap().unwrap(), b"again");
-        assert_eq!(script_result_output(&conn, 3, "m1", "a", 5).unwrap(), None);
+        assert_eq!(script_result_output(&conn, fleets, 1, "m1", "a", 5).unwrap().unwrap(), b"again");
+        assert_eq!(script_result_output(&conn, fleets, 3, "m1", "a", 5).unwrap(), None);
         // The share is over, and so is reading what it left.
-        assert!(runs(2, 100).is_empty() && script_result_output(&conn, 2, "m1", "a", 100).unwrap().is_none());
+        assert!(runs(2, 100).is_empty() && script_result_output(&conn, fleets, 2, "m1", "a", 100).unwrap().is_none());
 
         // One machine only gets part of the room, and the account all of it.
         let part = usize::try_from(8000 / script_results::SHARE_OF_A_MACHINE).unwrap();
@@ -2880,44 +2626,33 @@ mod tests {
 
         remove_script_results(&conn, 1, "large").unwrap();
         assert!(!runs(1, 5).iter().any(|run| run.starts_with("m1")));
-        conn.execute("DELETE FROM machines WHERE id = 2", []).unwrap();
+        conn.execute("DELETE FROM machines WHERE public_id = 'm2'", []).unwrap();
         assert!(runs(1, 5).is_empty());
     }
 
-    /// The rebuild that lets shares be dev keeps every share already there.
+    /// Machines from before there were fleets are enrolled again; accounts stay.
     #[test]
-    fn dev_migration_keeps_shares() {
+    fn fleets_migration_starts_machines_over() {
         let conn = Connection::open_in_memory().unwrap();
-        // Only the shares table is under test: no users or machines to point at.
-        conn.execute_batch("PRAGMA foreign_keys = OFF;").unwrap();
-        let before_dev = MIGRATIONS.iter().position(|migration| migration.contains("machine_shares_new")).unwrap();
-        for migration in &MIGRATIONS[..before_dev] {
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let before = MIGRATIONS.iter().position(|migration| migration.contains("CREATE TABLE fleets")).unwrap();
+        for migration in &MIGRATIONS[..before] {
             conn.execute_batch(migration).unwrap();
         }
-        conn.pragma_update(None, "user_version", i64::try_from(before_dev).unwrap()).unwrap();
-        conn.execute(
-            "INSERT INTO machine_shares (machine_id, user_id, role, created_at, expires_at, single_view, grant_statement)
-             VALUES (1, 2, 'control', 10, 20, 1, 'hawk-grant-v1')",
-            [],
+        conn.pragma_update(None, "user_version", i64::try_from(before).unwrap()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, email, password_hash, created_at) VALUES (1, 'a@example.com', '', 0), (2, 'b@example.com', '', 0);
+             INSERT INTO machines (id, public_id, owner_id, name, hostname, key_fingerprint, created_at) VALUES (1, 'm1', 1, 'PC', 'pc', '', 0);
+             INSERT INTO machine_shares (machine_id, user_id, role, created_at) VALUES (1, 2, 'dev', 0);
+             INSERT INTO audit_events (at, kind, role) VALUES (1, 'view_started', 'dev');",
         )
         .unwrap();
-
         migrate(&conn).unwrap();
-        let kept: (String, i64, i64, String) = conn
-            .query_row(
-                "SELECT role, expires_at, single_view, grant_statement FROM machine_shares WHERE user_id = 2",
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
-            )
-            .unwrap();
-        assert_eq!(kept, ("control".to_owned(), 20, 1, "hawk-grant-v1".to_owned()));
-        conn.execute("INSERT INTO machine_shares (machine_id, user_id, role, created_at) VALUES (1, 3, 'dev', 0)", [])
-            .unwrap();
-        assert!(
-            conn.execute("INSERT INTO machine_shares (machine_id, user_id, role, created_at) VALUES (1, 4, 'root', 0)", [])
-                .is_err()
-        );
-        assert_eq!(Role::from_sql("dev"), Role::Dev);
+        let count = |table: &str| -> i64 {
+            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0)).unwrap()
+        };
+        assert_eq!((count("users"), count("machines"), count("audit_events")), (2, 0, 1));
+        assert!(conn.prepare("SELECT 1 FROM machine_shares").is_err());
     }
 
     /// Everyone has their own tags on a machine, and only on one they can get
@@ -2927,23 +2662,19 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
         migrate(&conn).unwrap();
-        conn.execute_batch(
-            "INSERT INTO users (id, email, password_hash, is_admin, created_at)
-             VALUES (1, 'owner@example.com', '', 0, 0), (2, 'friend@example.com', '', 0, 0), (3, 'other@example.com', '', 0, 0);
-             INSERT INTO machines (id, public_id, owner_id, name, hostname, key_fingerprint, created_at) VALUES (1, 'm1', 1, 'PC', 'pc', '', 0);
-             INSERT INTO machine_shares (machine_id, user_id, role, created_at) VALUES (1, 2, 'view', 0);",
-        )
-        .unwrap();
-        let tags = |user| machine_for_user(&conn, "m1", user, 1).unwrap().map(|machine| machine.tags);
-        assert!(set_tags(&conn, "m1", 1, &["Work".into(), "Office".into()], 1).unwrap());
-        assert!(set_tags(&conn, "m1", 2, &["Friends".into()], 1).unwrap());
-        assert!(!set_tags(&conn, "m1", 3, &["Mine now".into()], 1).unwrap());
+        let home = Home::new(&conn, &["m1"]);
+        let fleets = &home.fleets;
+        home.share(&conn, "m1", 2, VIEW, None);
+        let tags = |user| machine_for_user(&conn, fleets, "m1", user, 1).unwrap().map(|machine| machine.tags);
+        assert!(set_tags(&conn, fleets, "m1", 1, &["Work".into(), "Office".into()], 1).unwrap());
+        assert!(set_tags(&conn, fleets, "m1", 2, &["Friends".into()], 1).unwrap());
+        assert!(!set_tags(&conn, fleets, "m1", 3, &["Mine now".into()], 1).unwrap());
         assert_eq!(tags(1).unwrap(), ["Work", "Office"]);
         assert_eq!(tags(2).unwrap(), ["Friends"]);
-        assert!(set_tags(&conn, "m1", 1, &[], 1).unwrap());
+        assert!(set_tags(&conn, fleets, "m1", 1, &[], 1).unwrap());
         assert!(tags(1).unwrap().is_empty());
         // They go with the machine.
-        delete_machine(&conn, "m1", 1).unwrap();
+        home.change(&conn, "remove-machine", &[("id", "m1")]);
         assert_eq!(conn.query_row("SELECT count(*) FROM machine_tags", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
     }
 
@@ -2961,17 +2692,10 @@ mod tests {
         }
         conn.execute("INSERT INTO users (id, email, password_hash, created_at) VALUES (1, 'a@example.com', 'x', 0)", [])
             .unwrap();
-        conn.execute(
-            "INSERT INTO machines (public_id, owner_id, name, hostname, key_fingerprint, created_at)
-             VALUES ('m1', 1, 'desk', 'desk', x'01', 0)",
-            [],
-        )
-        .unwrap();
 
         migrate(&conn).unwrap();
         let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0)).unwrap();
         assert_eq!(version, i64::try_from(MIGRATIONS.len()).unwrap());
-        assert_eq!(machine_name(&conn, "m1").unwrap().as_deref(), Some("desk"));
         let event = crate::audit::Event::new(crate::audit::Kind::SignIn).by(1);
         insert_audit_events(&conn, &[event]).unwrap();
         // Again is a no-op.

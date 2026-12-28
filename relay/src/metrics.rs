@@ -3,9 +3,9 @@
 //! whether the audit log and the backups keep up.
 //!
 //! Off unless asked for (see [`MetricsConfig`]). Nothing here names a
-//! user, a machine or an address: every label comes from a fixed set (a
-//! role, a route template, a status class), so a scrape can't learn who
-//! is on the relay, and the number of series stays bounded.
+//! user, a machine or an address: every label comes from a fixed set
+//! (owner or not, a route template, a status class), so a scrape can't learn
+//! who is on the relay, and the number of series stays bounded.
 //!
 //! The exposition is written by hand: a few counters don't need a crate.
 
@@ -23,7 +23,6 @@ use sha2::{Digest, Sha256};
 
 use crate::AppState;
 use crate::audit::{AuditLog, Kind};
-use crate::db::Role;
 use crate::protocol;
 
 /// Every counter the relay keeps. One per process, so the places that
@@ -241,24 +240,14 @@ pub async fn serve(State(state): State<AppState>, config: Arc<MetricsConfig>, he
 pub struct Live {
     pub machines: usize,
     pub dashboards: usize,
-    /// Views by the viewer's role: [view, control, dev, owner].
-    pub views: [usize; 4],
+    /// Views of people's own machines, and of others'.
+    pub views_by_owner: usize,
+    pub views_by_others: usize,
 }
 
 impl Live {
-    pub fn add_view(&mut self, role: Role) {
-        self.views[role_index(role)] += 1;
-    }
-}
-
-const ROLES: [Role; 4] = [Role::View, Role::Control, Role::Dev, Role::Owner];
-
-fn role_index(role: Role) -> usize {
-    match role {
-        Role::View => 0,
-        Role::Control => 1,
-        Role::Dev => 2,
-        Role::Owner => 3,
+    pub fn add_view(&mut self, is_owner: bool) {
+        *(if is_owner { &mut self.views_by_owner } else { &mut self.views_by_others }) += 1;
     }
 }
 
@@ -284,9 +273,9 @@ pub fn render(metrics: &Metrics, live: &Live, audit: &AuditLog, db_size: Option<
     let _ = writeln!(out, "hawk_relay_machines_connected {}", live.machines);
     family(&mut out, "hawk_relay_dashboards_connected", "gauge", "Dashboard sockets open now.");
     let _ = writeln!(out, "hawk_relay_dashboards_connected {}", live.dashboards);
-    family(&mut out, "hawk_relay_views", "gauge", "Views open now, by the viewer's role.");
-    for role in ROLES {
-        let _ = writeln!(out, "hawk_relay_views{{role=\"{}\"}} {}", role.as_str(), live.views[role_index(role)]);
+    family(&mut out, "hawk_relay_views", "gauge", "Views open now, by whether it's the machine's owner.");
+    for (by, views) in [("owner", live.views_by_owner), ("others", live.views_by_others)] {
+        let _ = writeln!(out, "hawk_relay_views{{by=\"{by}\"}} {views}");
     }
 
     family(&mut out, "hawk_relay_bytes_total", "counter", "Bytes over machine and dashboard sockets.");
@@ -448,18 +437,17 @@ mod tests {
         metrics.request("/api/invites/{token}", StatusCode::OK);
         metrics.request("/healthz", StatusCode::NO_CONTENT);
         let mut live = Live { machines: 2, dashboards: 3, ..Live::default() };
-        live.add_view(Role::Control);
-        live.add_view(Role::Control);
-        live.add_view(Role::Owner);
+        live.add_view(false);
+        live.add_view(false);
+        live.add_view(true);
         let (audit, _events) = AuditLog::new(8);
 
         let text = render(&metrics, &live, &audit, Some(4096));
         for line in [
             "hawk_relay_machines_connected 2",
             "hawk_relay_dashboards_connected 3",
-            "hawk_relay_views{role=\"control\"} 2",
-            "hawk_relay_views{role=\"owner\"} 1",
-            "hawk_relay_views{role=\"view\"} 0",
+            "hawk_relay_views{by=\"others\"} 2",
+            "hawk_relay_views{by=\"owner\"} 1",
             "hawk_relay_bytes_total{peer=\"machine\",direction=\"in\"} 100",
             "hawk_relay_bytes_total{peer=\"dashboard\",direction=\"out\"} 40",
             "hawk_relay_logins_total{result=\"success\"} 1",

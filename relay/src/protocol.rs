@@ -6,7 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 
-use crate::db::{Role, Signed};
+use crate::db::Signed;
 use crate::quality::Preset;
 
 /// Bumped when a message changes in a way an older dashboard or machine
@@ -115,6 +115,9 @@ pub enum DeviceMessage {
         /// The relay-assigned id of an enrolled machine.
         #[serde(default)]
         machine: Option<String>,
+        /// The newest change to its fleet that it knows.
+        #[serde(default)]
+        fleet_number: u64,
         /// Base64 SHA-256 of the enrollment code's canonical form. The code
         /// itself never leaves the machine: it keys the bindings below.
         #[serde(default)]
@@ -217,7 +220,7 @@ pub enum DeviceMessage {
         #[serde(default)]
         clipboard_images: Option<bool>,
     },
-    /// The machine refused a viewer (no valid grant, revoked, expired...).
+    /// The machine refused a viewer (they have no access, or not any more...).
     ViewerReject { viewer: u64, reason: String },
     /// A new stream key, wrapped for one viewer: sent to every remaining
     /// viewer when one leaves, so the one who left can't read what follows.
@@ -284,34 +287,27 @@ pub enum DeviceCommand {
     /// Base64 32 random bytes, fresh per connection.
     Challenge { nonce: String },
     /// The enrollment went through; `machine_id` is what to send as
-    /// `machine` in future hellos. `owner_key` is the owner's identity key
-    /// and `owner_binding` its HMAC under the enrollment code, which the
-    /// machine checks before pinning the key as its owner's.
-    Enrolled { machine_id: String, owner_key: String, owner_binding: String },
+    /// `machine` in future hellos. `fleet` is the first change of its fleet's
+    /// list and `binding` the HMAC of that under the enrollment code, which
+    /// the machine checks before it pins the fleet.
+    Enrolled { machine_id: String, fleet: hawk_client::statement::Signed, binding: String },
     /// `audio`: this relay passes the machine's sound on, so it may send
     /// it. A machine never sends it to a relay that didn't say so, whose
     /// dashboards would take it for video.
     StartCapture { audio: bool },
     StopCapture,
-    /// A viewer asks for the stream: its signed join request, and the grant
-    /// the owner signed for it (none when the viewer is the owner). The
-    /// machine checks both and answers with a viewer_accept or
+    /// A viewer asks for the stream: its signed join request. The
+    /// machine checks it against its fleet's list and answers with a viewer_accept or
     /// viewer_reject. `viewer` is the relay's name for this viewer, only
     /// used to route the answer.
-    ViewerJoin {
-        viewer: u64,
-        statement: String,
-        signature: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        grant: Option<SignedView>,
-    },
+    ViewerJoin { viewer: u64, statement: String, signature: String },
     /// The viewer stopped watching: the machine lets go of whatever its
     /// input holds and moves the others to a new stream key.
     ViewerLeft { viewer: u64 },
     /// Input sealed by the viewer for the machine; the relay can't read it.
     Input { viewer: u64, sealed: String },
     /// A clipboard request sealed by the viewer (set or get); the machine
-    /// decides whether the viewer's role and its config allow it.
+    /// decides whether the viewer's permissions and its config allow it.
     Clipboard { viewer: u64, sealed: String },
     /// An image-channel request sealed by the viewer (hello, ack, cancel).
     /// Passed on as clipboard requests are; the machine checks the rest.
@@ -323,41 +319,34 @@ pub enum DeviceCommand {
     /// an upload, fetch, ack, cancel). Only passed on for control.
     File { viewer: u64, sealed: String },
     /// A shell-channel message sealed by the viewer (open, keystrokes,
-    /// resize, ack, close). Only passed on for roles that may open shells.
+    /// resize, ack, close). Only passed on for those who may have one.
     Shell { viewer: u64, sealed: String },
     /// A metrics-channel request sealed by the viewer. Only passed on for
-    /// the owner and shares with analytics.
+    /// those who may see any of it.
     Metrics { viewer: u64, sealed: String },
     /// A power action (lock, sign out, restart, shut down, sleep, hibernate) sealed by the
-    /// viewer. Only passed on for control, elevated; the machine checks the
-    /// role again before acting on it.
+    /// viewer. Only passed on for control, elevated; the machine checks again before acting on it.
     Power { viewer: u64, sealed: String },
-    /// A request for the output devices, sealed by the viewer. Passed on
-    /// for anyone watching; the machine checks the role.
+    /// A request for the output devices, sealed by the viewer. Passed on for those with its sound; the machine checks again.
     AudioDevices { viewer: u64, sealed: String },
-    /// A choice of output device, sealed by the viewer. Only passed on for
-    /// control, elevated; the machine checks the role again.
+    /// A choice of output device, sealed by the viewer. Only passed on for those with its sound, elevated; the machine checks again.
     AudioSelect { viewer: u64, sealed: String },
-    /// A request for the config, sealed by the viewer. Passed on for
-    /// control and the owner; the machine checks the role.
+    /// A request for the config, sealed by the viewer. Passed on for those who may see it; the machine checks again.
     ConfigGet { viewer: u64, sealed: String },
-    /// A change to the config, sealed by the viewer. Only passed on for the
-    /// owner, elevated; the machine checks the role again, and every value.
+    /// A change to the config, sealed by the viewer. Only passed on for those who may change it, elevated; the machine checks again, and every value.
     ConfigSet { viewer: u64, sealed: String },
     /// A viewer's ping, for the machine to echo straight back as a pong.
     Ping { viewer: u64, nonce: String },
     /// A quality preset, sealed by the viewer. Only passed on for control
-    /// (no fresh factor needed: it changes nothing but the picture); the
-    /// machine checks the role again.
+    /// (no fresh factor needed: it changes nothing but the picture); the machine checks again.
     Quality { viewer: u64, sealed: String },
-    /// A display to show, sealed by the viewer. Passed on for control; the
-    /// machine checks the role again, and that it shares that display.
+    /// A display to show, sealed by the viewer. Passed on for control; the machine checks again, and
+    /// that it shares that display.
     Display { viewer: u64, sealed: String },
     /// Ctrl+Alt+Del, sealed by the viewer. Passed on for control, elevated,
-    /// as input is (it's a key press); the machine checks the role again.
+    /// as input is (it's a key press); the machine checks again.
     Sas { viewer: u64, sealed: String },
-    /// A process to end, sealed by the viewer. Passed on for control, dev
-    /// and the owner, elevated; the machine checks the role again, and
+    /// A process to end, sealed by the viewer. Passed on for those who may, elevated; the machine checks again, and
     /// refuses anything Windows or Hawk can't do without.
     EndProcess { viewer: u64, sealed: String },
     /// Auto's new target, in bits per second, from the relay's controller
@@ -365,19 +354,21 @@ pub enum DeviceCommand {
     /// keeps it within Auto's range: all a relay could do with it is make
     /// the picture worse, which it can by dropping frames anyway.
     Bitrate { bitrate: u32 },
-    /// Every revocation the owner has signed for this machine.
-    Revocations { revocations: Vec<SignedView> },
-    /// The owner asks the machine to install the update it's holding now.
+    /// What its fleet's list has after what the machine said it knows, and
+    /// from then on each new change; `more` follow at once. One that doesn't
+    /// come next is ignored: they can cross.
+    FleetChanges { changes: Vec<hawk_client::statement::Signed>, more: bool },
+    /// Someone who may asks the machine to install the update it's holding now.
     /// The machine still checks the release's signature, and only ever
     /// moves forward, so a relay sending this on its own gains nothing.
     InstallUpdate,
     /// The machine needn't send this script_result again.
     ScriptResultKept { run: String },
     /// A script that was left for this machine, sealed for its mailbox and
-    /// signed by its sender, with the owner's grant if that's someone else.
+    /// signed by its sender.
     /// Only for one that sent its mailbox, and answered with a
     /// waiting_script_done.
-    WaitingScript { run: String, statement: String, signature: String, grant: Option<SignedView>, sealed: String },
+    WaitingScript { run: String, statement: String, signature: String, sealed: String },
     /// Its sender doesn't want that any more: `by` is their identity key.
     WaitingScriptWithdrawn { run: String, by: String },
 }
@@ -499,7 +490,7 @@ pub fn machine_auth_message(nonce: &[u8]) -> Vec<u8> {
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum DashboardCommand {
     /// `join` is the viewer's signed half of the key exchange, for the
-    /// machine; the relay adds the viewer's grant from its records.
+    /// machine.
     StartView {
         device_id: String,
         join: SignedView,
@@ -512,60 +503,46 @@ pub enum DashboardCommand {
     /// Asks for input, files and shells on the view of this machine, which
     /// takes a recently proved second factor; answered with an elevation.
     Elevate { device_id: String },
-    /// Sealed for the machine. Only passed on while viewing the machine
-    /// with a control (or owner) role; the machine checks that again.
+    /// What follows is sealed for the machine, and only passed on while viewing
+    /// it with the permission it takes. The machine checks that again.
     Input { device_id: String, sealed: String },
-    /// A sealed clipboard request. Passed on while viewing the machine with
-    /// any role: whether a view share may read the clipboard is the
-    /// machine's config to say, and the machine checks every request.
+    /// A clipboard request, with either permission: which one it takes, only
+    /// the machine can read.
     Clipboard { device_id: String, sealed: String },
     /// A sealed image-channel request: saying the dashboard takes pictures,
     /// acknowledging a chunk of one, giving up on one. Passed on while
-    /// viewing the machine with any role, as clipboard requests are.
+    /// viewing the machine as clipboard requests are.
     ClipboardImage { device_id: String, sealed: String },
-    /// A sealed chunk of a picture to paste. Only passed on while viewing
-    /// the machine with a control (or owner) role, as pasting needs.
+    /// A chunk of a picture to paste.
     ClipboardImagePut { device_id: String, sealed: String },
-    /// A sealed file-channel message. Only passed on while viewing the
-    /// machine with a control (or owner) role.
+    /// A file-channel message, with any permission on files.
     File { device_id: String, sealed: String },
-    /// A sealed shell-channel message. Only passed on while viewing the
-    /// machine with a role that may open shells (dev or owner).
+    /// A shell-channel message: terminals and scripts. Elevated.
     Shell { device_id: String, sealed: String },
-    /// A sealed metrics request. Only passed on while viewing the machine
-    /// as its owner, or with a share that allows analytics.
+    /// A metrics request, with any permission on health.
     Metrics { device_id: String, sealed: String },
-    /// A sealed power action. Only passed on while viewing the machine
-    /// with a control (or owner) role, elevated.
+    /// A power action, with any of those. Elevated.
     Power { device_id: String, sealed: String },
-    /// A sealed request for the output devices. Only passed on while
-    /// viewing the machine.
+    /// A request for the output devices.
     AudioDevices { device_id: String, sealed: String },
-    /// A sealed choice of output device. Only passed on while viewing the
-    /// machine with a control (or owner) role, elevated.
+    /// A choice of output device. Elevated.
     AudioSelect { device_id: String, sealed: String },
-    /// A sealed request for the machine's config. Only passed on while
-    /// viewing the machine with a control (or owner) role.
+    /// A request for the machine's config.
     ConfigGet { device_id: String, sealed: String },
-    /// A sealed change to the config. Only passed on while viewing the
-    /// machine as its owner, elevated.
+    /// A change to it. Elevated.
     ConfigSet { device_id: String, sealed: String },
     /// Asks the machine to echo `nonce` back, to time the round trip. Not
     /// sealed: it carries nothing. Only passed on while viewing the machine.
     Ping { device_id: String, nonce: String },
-    /// A sealed quality preset. Only passed on while viewing the machine
-    /// with a control (or owner) role.
+    /// A quality preset. It takes control: everyone watching sees it.
     Quality { device_id: String, sealed: String },
-    /// A sealed choice of display. Only passed on while viewing the machine
-    /// with a control (or owner) role.
+    /// A choice of display, likewise.
     Display { device_id: String, sealed: String },
-    /// A sealed Ctrl+Alt+Del. Only passed on while viewing the machine with
-    /// a control (or owner) role, elevated, like input.
+    /// Ctrl+Alt+Del. Elevated, like input.
     Sas { device_id: String, sealed: String },
-    /// A sealed process to end. Only passed on while viewing the machine
-    /// with a control, dev (or owner) role, elevated.
+    /// A process to end. Elevated.
     EndProcess { device_id: String, sealed: String },
-    /// The owner asks the machine to install the update it's holding.
+    /// Someone who may asks the machine to install the update it's holding.
     InstallUpdate { device_id: String },
 }
 
@@ -577,7 +554,14 @@ pub struct MachineView {
     pub name: String,
     pub hostname: String,
     pub owner_email: String,
-    pub role: Role,
+    /// Whether it's this user's own.
+    pub owner: bool,
+    /// The top fleet it's in; None until whoever enrolled it has put it in
+    /// theirs, and then there's no access to it either.
+    pub fleet: Option<String>,
+    /// What this user may do on it, as far as the relay goes by it. The
+    /// machine goes by the fleet's list, which their device can read too.
+    pub permissions: Vec<String>,
     pub online: bool,
     /// RFC 3339; set while online.
     pub connected_at: Option<String>,
@@ -586,30 +570,20 @@ pub struct MachineView {
     /// Where the machine keeps its key, as it reports it: "tpm" or
     /// "software". None means it must be re-enrolled before it can connect.
     pub key_storage: Option<String>,
-    /// Unix seconds when this user's temporary share ends; None for the
-    /// owner and open-ended shares.
+    /// Unix seconds when the last of this user's access ends; None if it
+    /// doesn't.
     pub access_expires_at: Option<i64>,
-    /// This user's share is used up by one viewing.
+    /// This user's access is over once they leave.
     pub single_view: bool,
-    /// May read the machine's analytics: always for the owner.
-    pub analytics: bool,
     /// Who is watching right now. Only sent to the owner.
     pub viewers: Option<Vec<String>>,
-    /// Base64 keys: the machine's, and its owner's identity key. None for a
-    /// machine that must be re-enrolled.
+    /// Base64. The fleet's list has it too, and that's the one to trust.
     pub public_key: Option<String>,
-    pub owner_public_key: Option<String>,
-    /// Base64 signature of the owner over the machine's key (see
-    /// crate::e2e::machine_statement), once the owner checked it.
-    pub endorsement: Option<String>,
-    /// Owner only, until endorsed: base64 hash of the enrollment code the
+    /// Until it's in the fleet: base64 hash of the enrollment code the
     /// machine used and the HMAC it answered with, for the browser that
     /// made the code to check.
     pub enroll_code_hash: Option<String>,
     pub enroll_binding: Option<String>,
-    /// Shares only: whether the owner has signed a grant for this user yet.
-    /// Without one the machine refuses them.
-    pub granted: bool,
     /// Owner only, while online: the service's release, and a newer one
     /// its updater found and is holding until the owner says so.
     pub version: Option<String>,
@@ -617,40 +591,32 @@ pub struct MachineView {
     /// The machine said it's restarting, and hasn't come back yet. Cleared
     /// when it reconnects, or some minutes on if it doesn't.
     pub restarting: bool,
-    /// While online: the machine takes power actions, and this user's role
-    /// may ask for them.
+    /// While online, from here on: what the machine does and this user may.
+    /// Power actions, any of them.
     pub power: bool,
-    /// While online: power actions this machine can also do, for this user's role.
+    /// Those not every machine has.
     pub sleep: bool,
     pub hibernate: bool,
-    /// While online: the machine lists its output devices, and lets
-    /// control choose one.
+    /// It lists its output devices, and takes a choice of one.
     pub audio_devices: bool,
-    /// While online: the machine answers pings.
+    /// It answers pings.
     pub ping: bool,
-    /// While online: the machine shows its config to this user's role
-    /// (control or owner), and lets the owner change it.
+    /// It shows its config.
     pub config: bool,
-    /// While online: the machine takes a quality preset from this user's
-    /// role (control or owner).
+    /// It takes a quality preset.
     pub quality: bool,
-    /// While online: the machine lists its displays, and this user's role
-    /// (control or owner) may choose one.
+    /// It lists its displays, and takes a choice of one.
     pub displays: bool,
-    /// While online: the machine presses Ctrl+Alt+Del for this user's role
-    /// (control or owner).
+    /// It presses Ctrl+Alt+Del.
     pub sas: bool,
-    /// While online: the machine types text sent as characters, for this
-    /// user's role (control or owner).
+    /// It types text sent as characters.
     pub text: bool,
-    /// While online: the machine ends a process for this user's role
-    /// (control, dev or owner).
+    /// It ends processes.
     pub end_process: bool,
     /// What the machine has ("screen", "shell"...), online or not; None for
     /// everything.
     pub features: Option<Vec<String>>,
-    /// While online: the kinds of script the machine runs for this user's
-    /// role (dev or owner).
+    /// While online: the kinds of script the machine runs for this user.
     pub scripts: Vec<String>,
     /// What this user tagged it with; nobody else is told.
     pub tags: Vec<String>,
@@ -667,9 +633,9 @@ pub enum DashboardEvent {
         /// that doesn't would start capturing every screen.
         numbers: bool,
     },
-    /// Added to this user's list, or changed (renamed, role, online state).
+    /// Added to this user's list, or changed (renamed, permissions, online state).
     MachineUpdated { machine: MachineView },
-    /// No longer accessible: deleted, or the share was revoked.
+    /// No longer accessible: deleted, or access ended.
     MachineRemoved { id: String },
     /// The machine went away (or never had a capture running) while this
     /// dashboard was viewing it; the viewer should tear its decoder down.
@@ -781,7 +747,6 @@ mod tests {
             viewer: 1,
             statement: "s".into(),
             signature: "g".into(),
-            grant: None,
         })
         .unwrap();
         assert_eq!(json, serde_json::json!({"type":"viewer_join","viewer":1,"statement":"s","signature":"g"}));
@@ -790,7 +755,7 @@ mod tests {
     #[test]
     fn device_answers_parse() {
         let message: DeviceMessage =
-            serde_json::from_str(r#"{"type":"viewer_reject","viewer":3,"reason":"no grant"}"#).unwrap();
+            serde_json::from_str(r#"{"type":"viewer_reject","viewer":3,"reason":"no access"}"#).unwrap();
         assert!(matches!(message, DeviceMessage::ViewerReject { viewer: 3, .. }));
     }
 

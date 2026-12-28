@@ -669,9 +669,6 @@ async fn main() -> Result<(), String> {
         .route("/api/alert-ways/{id}", delete(machine_alerts::remove))
         .route("/api/alert-ways/{id}/confirm", post(machine_alerts::confirm))
         .route("/api/alert-ways/{id}/test", post(machine_alerts::test))
-        .route("/api/machines/{id}/endorsement", post(machines::endorse))
-        .route("/api/machines/{id}/shares", get(machines::list_shares).put(machines::share))
-        .route("/api/machines/{id}/shares/{user_id}", delete(machines::unshare))
         .route("/v1/ws", get(routes::device_socket))
         .route("/v1/alerts", get(phone_alerts::socket))
         .route("/v1/dashboard", get(routes::dashboard_socket));

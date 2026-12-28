@@ -3,7 +3,7 @@
 //! is the source of truth for access; API handlers mirror every change into
 //! the registry so open dashboards update (and lose access) immediately.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -15,10 +15,13 @@ use tokio::sync::mpsc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use hawk_client::fleet::Permissions;
+use hawk_client::may;
+use hawk_client::statement::Signed;
 
 use crate::audit::{AuditLog, Client, Event, Kind, Use, ViewContext, ViewLog};
 use crate::auth::{self, STEP_UP_WINDOW};
-use crate::db::{MachineRow, Role, Signed};
+use crate::db::MachineRow;
 use crate::metrics::{self, METRICS};
 use crate::protocol::{
     AUDIO_DEVICES_PROTOCOL, CONFIG_PROTOCOL, DashboardEvent, DeviceCommand, END_PROCESS_PROTOCOL, IMAGE_CLIPBOARD_PROTOCOL, MachineView,
@@ -27,6 +30,13 @@ use crate::protocol::{
 use crate::quality::{Meter, Preset, RateController, TICK_US};
 
 pub type DashboardId = u64;
+
+/// Changes to a fleet in one message to a machine: each can be 64 KB.
+const CHANGES_AT_ONCE: usize = 32;
+
+fn has_clipboard(may: &Permissions) -> bool {
+    may.has(may::CLIPBOARD_READ) || may.has(may::CLIPBOARD_PASTE)
+}
 
 /// What the relay pushes to a dashboard's socket task besides frames.
 pub enum Outbound {
@@ -47,7 +57,7 @@ pub enum DeviceOutbound {
     Close(u16, &'static str),
 }
 
-/// A viewer of a single-view share stopped watching. `immediate` when they
+/// A viewer with a share for one visit stopped watching. `immediate` when they
 /// pressed stop; otherwise their dashboard went away, and the share is only
 /// used up if they don't come back to it (see machines::spawn_single_view_watch).
 pub struct ViewEnded {
@@ -106,10 +116,9 @@ struct Dashboard {
 struct Viewer {
     frames: mpsc::Sender<Bytes>,
     email: String,
-    // Whether this viewer's role watches the screen. A dev share is a
-    // viewer for its shell and files only: it neither starts capture nor
-    // gets frames (which it couldn't decrypt anyway: the machine never
-    // gives it the stream key).
+    // Whether this viewer watches the screen. One with a terminal and files
+    // only neither starts capture nor gets frames (which it couldn't decrypt
+    // anyway: the machine never gives it the stream key).
     video: bool,
     // Here for the machine's analytics or a script alone, like a page with
     // all the machines on it.
@@ -213,6 +222,8 @@ pub struct DeviceInfo {
     pub hibernate: bool,
     /// The kinds of script it runs.
     pub scripts: Vec<String>,
+    /// The newest change to its fleet that it knows.
+    pub fleet_number: u64,
 }
 
 /// How long a machine that said it's restarting shows as such before it's
@@ -268,15 +279,20 @@ impl Inner {
             name: row.name.clone(),
             hostname: row.hostname.clone(),
             owner_email: row.owner_email.clone(),
-            role: row.role,
+            owner: row.is_owner(),
+            fleet: row.access.as_ref().map(|access| access.fleet.clone()),
+            permissions: row
+                .access
+                .as_ref()
+                .map(|access| access.permissions.iter().map(str::to_owned).collect())
+                .unwrap_or_default(),
             online: device.is_some(),
             connected_at: device.map(|device| device.connected_at.format(&Rfc3339).unwrap_or_default()),
             last_seen_at: row.last_seen_at,
             key_storage: row.key_storage.clone(),
-            access_expires_at: row.share_expires_at,
-            single_view: row.single_view,
-            analytics: row.analytics,
-            viewers: (row.role == Role::Owner).then(|| {
+            access_expires_at: row.access.as_ref().and_then(|access| access.until),
+            single_view: row.is_once(),
+            viewers: row.is_owner().then(|| {
                 let mut emails: Vec<String> = device
                     .map(|device| {
                         let watching = device.viewers.values().filter(|viewer| !viewer.numbers);
@@ -288,47 +304,45 @@ impl Inner {
                 emails
             }),
             public_key: row.public_key.as_ref().map(|key| BASE64.encode(key)),
-            owner_public_key: row.owner_public_key.as_ref().map(|key| BASE64.encode(key)),
-            endorsement: row.endorsement.as_ref().map(|signature| BASE64.encode(signature)),
             enroll_code_hash: row.enroll_code_hash.as_ref().map(|hash| BASE64.encode(hash)),
             enroll_binding: row.enroll_binding.as_ref().map(|binding| BASE64.encode(binding)),
-            granted: row.role == Role::Owner || row.grant.is_some(),
-            version: device.filter(|_| row.role == Role::Owner).and_then(|device| device.version.clone()),
+            version: device.filter(|_| row.has_permission(may::UPDATE)).and_then(|device| device.version.clone()),
             update_available: device
-                .filter(|_| row.role == Role::Owner)
+                .filter(|_| row.has_permission(may::UPDATE))
                 .and_then(|device| device.update_available.clone()),
             restarting: self.restarting.get(&row.public_id).is_some_and(|until| *until > auth::now()),
-            power: row.role.can_control()
+            power: row.may(Permissions::has_power)
                 && row.has(feature::POWER)
                 && device.is_some_and(|device| device.protocol >= POWER_PROTOCOL),
-            sleep: row.role.can_control() && device.is_some_and(|device| device.sleep),
-            hibernate: row.role.can_control() && device.is_some_and(|device| device.hibernate),
-            audio_devices: row.has(feature::AUDIO)
+            sleep: row.has_permission(may::SLEEP) && device.is_some_and(|device| device.sleep),
+            hibernate: row.has_permission(may::SLEEP) && device.is_some_and(|device| device.hibernate),
+            audio_devices: row.has_permission(may::SOUND)
+                && row.has(feature::AUDIO)
                 && device.is_some_and(|device| device.protocol >= AUDIO_DEVICES_PROTOCOL),
             ping: device.is_some_and(|device| device.protocol >= PING_PROTOCOL),
-            config: row.role.can_control()
+            config: row.has_permission(may::CONFIG_SEE)
                 && row.has(feature::CONFIG)
                 && device.is_some_and(|device| device.protocol >= CONFIG_PROTOCOL),
-            displays: row.role.can_control()
+            displays: row.has_permission(may::CONTROL)
                 && row.has(feature::SCREEN)
                 && device.is_some_and(|device| device.protocol >= DISPLAYS_PROTOCOL),
-            quality: row.role.can_control()
+            quality: row.has_permission(may::CONTROL)
                 && row.has(feature::SCREEN)
                 && device.is_some_and(|device| device.protocol >= QUALITY_PROTOCOL),
-            sas: row.role.can_control()
+            sas: row.has_permission(may::SAS)
                 && row.has(feature::SAS)
                 && device.is_some_and(|device| device.protocol >= SAS_PROTOCOL),
-            text: row.role.can_control()
+            text: row.has_permission(may::CONTROL)
                 && row.has(feature::SCREEN)
                 && device.is_some_and(|device| device.protocol >= TEXT_INPUT_PROTOCOL),
-            end_process: row.role.can_end_processes()
+            end_process: row.may(|may| may.has_as_any(may::END_PROCESSES))
                 && row.has(feature::METRICS)
                 && device.is_some_and(|device| device.protocol >= END_PROCESS_PROTOCOL),
             features: row
                 .features
                 .as_ref()
                 .map(|features| features.split_whitespace().map(str::to_owned).collect()),
-            scripts: device.filter(|_| row.role.can_shell()).map(|device| device.scripts.clone()).unwrap_or_default(),
+            scripts: device.filter(|_| row.may(|may| may.has_as_any(may::SCRIPTS))).map(|device| device.scripts.clone()).unwrap_or_default(),
             tags: row.tags.clone(),
         }
     }
@@ -387,7 +401,7 @@ impl Inner {
     fn remove_dashboard(&mut self, id: DashboardId) -> Option<Dashboard> {
         let dashboard = self.dashboards.remove(&id)?;
         for (machine_id, row) in &dashboard.access {
-            if self.detach(id, machine_id) && row.single_view {
+            if self.detach(id, machine_id) && row.is_once() {
                 self.report_view_ended(dashboard.handle.user_id, machine_id, false);
             }
         }
@@ -680,21 +694,20 @@ impl Registry {
 
     /// The first viewer makes the machine start capturing; later viewers just
     /// attach to the stream. Either way the machine is handed the viewer's
-    /// signed join request and its grant, and only streams to it once it
-    /// has checked them (see [`Registry::answer`]). Returns false if the
+    /// signed join request, and only streams to it once it has checked that
+    /// against its fleet's list (see [`Registry::answer`]). Returns false if the
     /// machine is offline or this dashboard has no access to it.
     pub fn start_view(&self, dashboard_id: DashboardId, machine_id: &str, join: SignedView, numbers: bool) -> bool {
         let mut inner = self.lock();
         let Some(dashboard) = inner.dashboards.get(&dashboard_id) else { return false };
         let Some(row) = dashboard.access.get(machine_id) else { return false };
-        let grant = row.grant.as_ref().map(SignedView::from);
-        if numbers && !row.analytics && !row.role.can_shell() {
+        if !row.may(|may| if numbers { may.has_health() || may.has_shells() } else { !may.is_empty() }) {
             return false;
         }
-        let video = !numbers && row.role.can_view() && row.has(feature::SCREEN);
+        let video = !numbers && row.has_permission(may::WATCH) && row.has(feature::SCREEN);
         let context = ViewContext::new(dashboard.handle.user_id, &dashboard.handle.client, row);
         // Owners looking at how their own machines do aren't news.
-        let log = if numbers && row.role == Role::Owner { ViewLog::quiet(context) } else { ViewLog::new(context) };
+        let log = if numbers && row.is_owner() { ViewLog::quiet(context) } else { ViewLog::new(context) };
         let elevated = dashboard.handle.step_up.allows(auth::now());
         let viewer = Viewer {
             frames: dashboard.handle.frames.clone(),
@@ -734,7 +747,6 @@ impl Registry {
             viewer: dashboard_id,
             statement: join.statement,
             signature: join.signature,
-            grant,
         });
         let quality = if video { device.stream.event(machine_id) } else { None };
         let displays = if video { device.stream.displays_event(machine_id) } else { None };
@@ -812,22 +824,20 @@ impl Registry {
     }
 
     /// Passes sealed input on to the machine if this dashboard may control
-    /// it: its user has a control (or owner) role, and it's watching the
-    /// machine right now. The machine checks the role again against the
-    /// owner's grant before acting on it. Returns whether it was passed on.
+    /// it and is watching it right now. The machine checks that again
+    /// against its fleet's list before acting on it. Returns whether it was passed on.
     pub fn input(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         let command = DeviceCommand::Input { viewer: dashboard_id, sealed };
-        self.pass_on(dashboard_id, machine_id, Role::can_control, command, None)
+        self.pass_on(dashboard_id, machine_id, |may| may.has(may::CONTROL), command, None)
     }
 
     /// Passes a sealed clipboard request on to the machine if this dashboard
-    /// is watching it, whatever its role: the machine's config decides
-    /// whether a view share may read the clipboard, and the machine checks
-    /// every request. Returns whether it was passed on.
+    /// is watching it and may do either thing with it: which one it asks for,
+    /// only the machine can read, and checks. Returns whether it was passed on.
     pub fn clipboard(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         let inner = self.lock();
         let has_access =
-            inner.dashboards.get(&dashboard_id).is_some_and(|dashboard| dashboard.access.contains_key(machine_id));
+            inner.dashboards.get(&dashboard_id).is_some_and(|dashboard| dashboard.access.get(machine_id).is_some_and(|row| row.may(has_clipboard)));
         let Some(device) = inner.devices.get(machine_id) else { return false };
         if !has_access || !device.viewers.contains_key(&dashboard_id) {
             return false;
@@ -837,12 +847,12 @@ impl Registry {
     }
 
     /// Passes a sealed image-channel request on to the machine if this
-    /// dashboard is watching it, whatever its role, as clipboard requests
+    /// dashboard is watching it, as clipboard requests
     /// are, and the machine is new enough to have the channel.
     pub fn clipboard_image(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         let inner = self.lock();
         let has_access =
-            inner.dashboards.get(&dashboard_id).is_some_and(|dashboard| dashboard.access.contains_key(machine_id));
+            inner.dashboards.get(&dashboard_id).is_some_and(|dashboard| dashboard.access.get(machine_id).is_some_and(|row| row.may(has_clipboard)));
         let Some(device) = inner.devices.get(machine_id) else { return false };
         if !has_access || !device.viewers.contains_key(&dashboard_id) || device.protocol < IMAGE_CLIPBOARD_PROTOCOL {
             return false;
@@ -853,16 +863,16 @@ impl Registry {
 
     /// Passes a sealed chunk of a picture to paste on if this dashboard may
     /// control the machine and is watching it: pasting needs control, and
-    /// the chunks are sealed apart from the requests, so a view share can't
+    /// the chunks are sealed apart from the requests, so whoever may only read can't
     /// pass one off as an ack. No fresh factor, as with pasting text. The
-    /// machine checks the role again.
+    /// machine checks again.
     pub fn clipboard_image_put(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         let mut inner = self.lock();
         let may = inner
             .dashboards
             .get(&dashboard_id)
             .and_then(|dashboard| dashboard.access.get(machine_id))
-            .is_some_and(|row| row.role.can_control());
+            .is_some_and(|row| row.has_permission(may::CLIPBOARD_PASTE));
         let inner = &mut *inner;
         let Some(device) = inner.devices.get_mut(machine_id) else { return false };
         if !may || !device.viewers.contains_key(&dashboard_id) || device.protocol < IMAGE_CLIPBOARD_PROTOCOL {
@@ -883,7 +893,7 @@ impl Registry {
     pub fn file(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         let used = Use::Files(sealed.len());
         let command = DeviceCommand::File { viewer: dashboard_id, sealed };
-        self.pass_on(dashboard_id, machine_id, Role::can_files, command, Some(used))
+        self.pass_on(dashboard_id, machine_id, Permissions::has_files, command, Some(used))
     }
 
     /// Passes a sealed shell-channel message on to the machine if this
@@ -891,18 +901,18 @@ impl Registry {
     pub fn shell(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         let used = Use::Shell(sealed.len());
         let command = DeviceCommand::Shell { viewer: dashboard_id, sealed };
-        self.pass_on(dashboard_id, machine_id, Role::can_shell, command, Some(used))
+        self.pass_on(dashboard_id, machine_id, Permissions::has_shells, command, Some(used))
     }
 
     /// Passes a sealed metrics request on to the machine if this dashboard
-    /// owns it or has a share with analytics, and is watching it.
+    /// may see any of it, and is watching it.
     pub fn metrics(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         let inner = self.lock();
         let may = inner
             .dashboards
             .get(&dashboard_id)
             .and_then(|dashboard| dashboard.access.get(machine_id))
-            .is_some_and(|row| row.analytics);
+            .is_some_and(|row| row.may(Permissions::has_health));
         let Some(device) = inner.devices.get(machine_id) else { return false };
         if !may || !device.viewers.contains_key(&dashboard_id) {
             return false;
@@ -911,13 +921,13 @@ impl Registry {
         true
     }
 
-    /// Passes `command` on if the dashboard's role is `allowed` and its view
+    /// Passes `command` on if the dashboard's user is `allowed` and its view
     /// of the machine is elevated, and tells the view's log it was `used`.
     fn pass_on(
         &self,
         dashboard_id: DashboardId,
         machine_id: &str,
-        allowed: fn(Role) -> bool,
+        allowed: fn(&Permissions) -> bool,
         command: DeviceCommand,
         used: Option<Use>,
     ) -> bool {
@@ -926,7 +936,7 @@ impl Registry {
             .dashboards
             .get(&dashboard_id)
             .and_then(|dashboard| dashboard.access.get(machine_id))
-            .is_some_and(|row| allowed(row.role));
+            .is_some_and(|row| row.may(allowed));
         let inner = &mut *inner;
         let Some(device) = inner.devices.get_mut(machine_id) else { return false };
         // Not elevated: the session owes a fresh second factor first.
@@ -1022,11 +1032,17 @@ impl Registry {
         }
     }
 
-    /// Hands the machine every revocation its owner signed, if it's online.
-    pub fn send_revocations(&self, machine_id: &str, revocations: &[Signed]) {
+    /// Hands a machine what its fleet's list has after what it knows.
+    pub fn send_changes(&self, machine_id: &str, connection: u64, changes: &[Signed]) {
         let inner = self.lock();
-        if let Some(device) = inner.devices.get(machine_id) {
-            device.send(DeviceCommand::Revocations { revocations: revocations.iter().map(SignedView::from).collect() });
+        let Some(device) = inner.devices.get(machine_id).filter(|device| device.connection == connection) else { return };
+        // Even with nothing new: only then does it let anyone in.
+        let mut parts = changes.chunks(CHANGES_AT_ONCE).peekable();
+        if parts.peek().is_none() {
+            device.send(DeviceCommand::FleetChanges { changes: Vec::new(), more: false });
+        }
+        while let Some(part) = parts.next() {
+            device.send(DeviceCommand::FleetChanges { changes: part.to_vec(), more: parts.peek().is_some() });
         }
     }
 
@@ -1093,16 +1109,15 @@ impl Registry {
     /// control it and is watching it, elevated.
     pub fn power(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         let command = DeviceCommand::Power { viewer: dashboard_id, sealed };
-        self.pass_on(dashboard_id, machine_id, Role::can_control, command, Some(Use::Power))
+        self.pass_on(dashboard_id, machine_id, Permissions::has_power, command, Some(Use::Power))
     }
 
     /// Passes a sealed request for the output devices on to the machine if
-    /// this dashboard is watching it, whatever its role: the machine only
-    /// answers roles that watch the screen.
+    /// this dashboard is watching it and has its sound.
     pub fn audio_devices(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         let inner = self.lock();
         let has_access =
-            inner.dashboards.get(&dashboard_id).is_some_and(|dashboard| dashboard.access.contains_key(machine_id));
+            inner.dashboards.get(&dashboard_id).is_some_and(|dashboard| dashboard.access.get(machine_id).is_some_and(|row| row.has_permission(may::SOUND)));
         let Some(device) = inner.devices.get(machine_id) else { return false };
         if !has_access || !device.viewers.contains_key(&dashboard_id) {
             return false;
@@ -1112,7 +1127,7 @@ impl Registry {
     }
 
     /// Passes a ping on to the machine if this dashboard is watching it,
-    /// whatever its role, and the machine is new enough to answer it.
+    /// and the machine is new enough to answer it.
     /// Returns whether it was passed on.
     pub fn ping(&self, dashboard_id: DashboardId, machine_id: &str, nonce: String) -> bool {
         let inner = self.lock();
@@ -1133,7 +1148,7 @@ impl Registry {
         self.pass_on(
             dashboard_id,
             machine_id,
-            Role::can_control,
+            |may| may.has(may::SOUND),
             DeviceCommand::AudioSelect { viewer: dashboard_id, sealed },
             None,
         )
@@ -1141,14 +1156,14 @@ impl Registry {
 
     /// Passes a sealed request for the machine's config on if this
     /// dashboard may control the machine and is watching it. Reading it
-    /// needs no fresh factor; the machine checks the role again.
+    /// needs no fresh factor; the machine checks again.
     pub fn config_get(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         let inner = self.lock();
         let may = inner
             .dashboards
             .get(&dashboard_id)
             .and_then(|dashboard| dashboard.access.get(machine_id))
-            .is_some_and(|row| row.role.can_control());
+            .is_some_and(|row| row.has_permission(may::CONFIG_SEE));
         let Some(device) = inner.devices.get(machine_id) else { return false };
         if !may || !device.viewers.contains_key(&dashboard_id) || device.protocol < CONFIG_PROTOCOL {
             return false;
@@ -1168,7 +1183,7 @@ impl Registry {
         self.pass_on(
             dashboard_id,
             machine_id,
-            |role| role == Role::Owner,
+            |may| may.has(may::CONFIG_CHANGE),
             DeviceCommand::ConfigSet { viewer: dashboard_id, sealed },
             Some(Use::ConfigChange),
         )
@@ -1184,7 +1199,7 @@ impl Registry {
             .dashboards
             .get(&dashboard_id)
             .and_then(|dashboard| dashboard.access.get(machine_id))
-            .is_some_and(|row| row.role.can_control());
+            .is_some_and(|row| row.has_permission(may::CONTROL));
         let Some(device) = inner.devices.get(machine_id) else { return false };
         if !may || !device.viewers.contains_key(&dashboard_id) || device.protocol < DISPLAYS_PROTOCOL {
             return false;
@@ -1196,14 +1211,14 @@ impl Registry {
     /// Passes a sealed quality preset on to the machine if this dashboard
     /// may control it and is watching it. No fresh factor: it changes only
     /// how the picture is encoded, for everyone watching. The machine
-    /// checks the role again.
+    /// checks again.
     pub fn quality(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         let inner = self.lock();
         let may = inner
             .dashboards
             .get(&dashboard_id)
             .and_then(|dashboard| dashboard.access.get(machine_id))
-            .is_some_and(|row| row.role.can_control());
+            .is_some_and(|row| row.has_permission(may::CONTROL));
         let Some(device) = inner.devices.get(machine_id) else { return false };
         if !may || !device.viewers.contains_key(&dashboard_id) || device.protocol < QUALITY_PROTOCOL {
             return false;
@@ -1216,30 +1231,29 @@ impl Registry {
     /// control it and is watching it, elevated: the gate input has, since
     /// it's a key press, and no more. Everything the screen it brings up
     /// offers (lock, sign out, Task Manager) input reaches anyway. The
-    /// machine checks the role again.
+    /// machine checks again.
     pub fn sas(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         let new_enough = self.lock().devices.get(machine_id).is_some_and(|device| device.protocol >= SAS_PROTOCOL);
         let command = DeviceCommand::Sas { viewer: dashboard_id, sealed };
-        new_enough && self.pass_on(dashboard_id, machine_id, Role::can_control, command, Some(Use::CtrlAltDel))
+        new_enough && self.pass_on(dashboard_id, machine_id, |may| may.has(may::SAS), command, Some(Use::CtrlAltDel))
     }
 
     /// Passes a sealed process to end on to the machine if this dashboard's
-    /// role may end one (control, dev or the owner) and it's watching the
+    /// user may end any and it's watching the
     /// machine, elevated, as for power actions: a fresh second factor
-    /// first. The relay can't see which process; the machine checks the
-    /// role again and refuses those Windows or Hawk can't do without.
+    /// first. The relay can't see which process; the machine checks again and refuses those Windows or Hawk can't do without.
     pub fn end_process(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         let new_enough =
             self.lock().devices.get(machine_id).is_some_and(|device| device.protocol >= END_PROCESS_PROTOCOL);
         let command = DeviceCommand::EndProcess { viewer: dashboard_id, sealed };
-        new_enough && self.pass_on(dashboard_id, machine_id, Role::can_end_processes, command, Some(Use::EndProcess))
+        new_enough && self.pass_on(dashboard_id, machine_id, |may| may.has_as_any(may::END_PROCESSES), command, Some(Use::EndProcess))
     }
 
     /// Passes the owner's go-ahead for an update on. Anyone else is ignored.
     pub fn install_update(&self, dashboard_id: DashboardId, machine_id: &str) {
         let inner = self.lock();
         let Some(dashboard) = inner.dashboards.get(&dashboard_id) else { return };
-        let Some(row) = dashboard.access.get(machine_id).filter(|row| row.role == Role::Owner) else { return };
+        let Some(row) = dashboard.access.get(machine_id).filter(|row| row.has_permission(may::UPDATE)) else { return };
         if let Some(device) = inner.devices.get(machine_id) {
             device.send(DeviceCommand::InstallUpdate);
             let context = ViewContext::new(dashboard.handle.user_id, &dashboard.handle.client, row);
@@ -1251,7 +1265,7 @@ impl Registry {
         let mut inner = self.lock();
         let Some(dashboard) = inner.dashboards.get(&dashboard_id) else { return };
         let user_id = dashboard.handle.user_id;
-        let single_view = dashboard.access.get(machine_id).is_some_and(|row| row.single_view);
+        let single_view = dashboard.access.get(machine_id).is_some_and(MachineRow::is_once);
         if inner.detach(dashboard_id, machine_id) && single_view {
             inner.report_view_ended(user_id, machine_id, true);
         }
@@ -1267,36 +1281,19 @@ impl Registry {
 
     // ---- access changes (mirrors of committed database changes) -----------
 
-    /// `row.role` on `row.public_id` for every open dashboard of `user_id`:
-    /// a new share, changed terms, or a newly enrolled or endorsed machine.
-    /// Their open views of it end and start over, so the machine checks the
-    /// new grant (and lets go of their input if they lost control).
-    pub fn grant(&self, user_id: i64, row: &MachineRow) {
-        let mut inner = self.lock();
-        let ids: Vec<DashboardId> = inner
-            .dashboards
-            .iter()
-            .filter(|(_, dashboard)| dashboard.handle.user_id == user_id)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in &ids {
-            if let Some(dashboard) = inner.dashboards.get_mut(id) {
-                dashboard.access.insert(row.public_id.clone(), row.clone());
-            }
-            if inner.detach(*id, &row.public_id)
-                && let Some(dashboard) = inner.dashboards.get(id)
-            {
-                // The dashboard asks again once it hears the machine is
-                // online (the update published below).
-                dashboard.handle.send(DashboardEvent::CaptureEnded { device_id: row.public_id.clone() });
-            }
-        }
-        inner.publish(&row.public_id);
+    pub fn has_dashboard(&self, user_id: i64) -> bool {
+        self.lock().dashboards.values().any(|dashboard| dashboard.handle.user_id == user_id)
     }
 
-    /// Takes the machine away from every open dashboard of `user_id`,
-    /// stopping their view of it immediately.
-    pub fn revoke(&self, user_id: i64, machine_id: &str) {
+    /// Those with an open dashboard.
+    pub fn users(&self) -> HashSet<i64> {
+        self.lock().dashboards.values().map(|dashboard| dashboard.handle.user_id).collect()
+    }
+
+    /// The machines `user_id` can reach now, for every dashboard of theirs.
+    /// Views of those they can't any more end; where what they may do is
+    /// different they start over, so that the machine goes by it as well.
+    pub fn set_access(&self, user_id: i64, machines: Vec<MachineRow>) {
         let mut inner = self.lock();
         let ids: Vec<DashboardId> = inner
             .dashboards
@@ -1304,8 +1301,38 @@ impl Registry {
             .filter(|(_, dashboard)| dashboard.handle.user_id == user_id)
             .map(|(id, _)| *id)
             .collect();
+        let now: HashSet<&str> = machines.iter().map(|row| row.public_id.as_str()).collect();
         for id in ids {
-            inner.revoke_dashboard(id, machine_id);
+            let Some(dashboard) = inner.dashboards.get(&id) else { continue };
+            let gone: Vec<String> =
+                dashboard.access.keys().filter(|machine| !now.contains(machine.as_str())).cloned().collect();
+            for machine in gone {
+                inner.revoke_dashboard(id, &machine);
+            }
+            for row in &machines {
+                let Some(dashboard) = inner.dashboards.get_mut(&id) else { break };
+                let before = dashboard.access.insert(row.public_id.clone(), row.clone());
+                if before.is_some_and(|before| before.access == row.access) {
+                    continue;
+                }
+                let was_viewing = inner.detach(id, &row.public_id);
+                if let Some(dashboard) = inner.dashboards.get(&id) {
+                    if was_viewing {
+                        // It asks again once it hears the machine is online.
+                        dashboard.handle.send(DashboardEvent::CaptureEnded { device_id: row.public_id.clone() });
+                    }
+                    dashboard.handle.send(DashboardEvent::MachineUpdated { machine: inner.view(row) });
+                }
+            }
+        }
+    }
+
+    /// Passes a fleet's newest change on to those of its machines that are
+    /// online.
+    pub fn fleet_changed<'a>(&self, machines: impl Iterator<Item = &'a String>, change: &Signed) {
+        let inner = self.lock();
+        for device in machines.filter_map(|machine| inner.devices.get(machine)) {
+            device.send(DeviceCommand::FleetChanges { changes: vec![change.clone()], more: false });
         }
     }
 
@@ -1346,7 +1373,7 @@ impl Registry {
             ..metrics::Live::default()
         };
         for viewer in inner.devices.values().flat_map(|device| device.viewers.values()) {
-            live.add_view(viewer.log.role());
+            live.add_view(viewer.log.is_owner());
         }
         live
     }
@@ -1419,10 +1446,11 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fleets::tests::{CONTROL, DEV, OWNER, VIEW, access};
 
     const MACHINE: &str = "machine-1";
 
-    fn row(role: Role) -> MachineRow {
+    fn row(role: &str) -> MachineRow {
         MachineRow {
             public_id: MACHINE.to_owned(),
             owner_id: 1,
@@ -1431,17 +1459,10 @@ mod tests {
             hostname: "desk".to_owned(),
             last_seen_at: None,
             key_storage: Some("tpm".to_owned()),
-            role,
-            share_expires_at: None,
-            single_view: false,
-            analytics: role == Role::Owner,
+            access: Some(access(role)),
             public_key: None,
-            owner_public_key: None,
-            endorsement: None,
             enroll_code_hash: None,
             enroll_binding: None,
-            grant: (role != Role::Owner)
-                .then(|| Signed { statement: "hawk-grant-v1".to_owned(), signature: vec![1, 2, 3] }),
             features: None,
             tags: Vec::new(),
         }
@@ -1479,18 +1500,18 @@ mod tests {
     /// watching it, plus the receiving ends of the device's commands (start
     /// and join already taken off) and of the dashboard's events.
     fn watching(
-        role: Role,
+        role: &str,
     ) -> (Registry, DashboardId, mpsc::UnboundedReceiver<DeviceOutbound>, mpsc::UnboundedReceiver<Outbound>) {
         watching_on(role, CONFIG_PROTOCOL)
     }
 
     /// The same, with a machine that speaks `protocol`.
     fn watching_on(
-        role: Role,
+        role: &str,
         protocol: u32,
     ) -> (Registry, DashboardId, mpsc::UnboundedReceiver<DeviceOutbound>, mpsc::UnboundedReceiver<Outbound>) {
         let registry = Registry::default();
-        let user_id = if role == Role::Owner { 1 } else { 2 };
+        let user_id = if role == OWNER { 1 } else { 2 };
         let (handle, events_rx) = handle(user_id);
         let dashboard = registry.add_dashboard(handle, vec![row(role)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
@@ -1507,7 +1528,7 @@ mod tests {
     fn a_linux_machine_offers_only_what_it_has() {
         let registry = Registry::default();
         let (handle, mut events) = handle(1);
-        registry.add_dashboard(handle, vec![row(Role::Owner)]);
+        registry.add_dashboard(handle, vec![row(OWNER)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
         let info = DeviceInfo { version: None, protocol: DISPLAYS_PROTOCOL, ..DeviceInfo::default() };
         registry.add_device(MACHINE, 1, info, outbound);
@@ -1537,7 +1558,7 @@ mod tests {
     fn a_machine_without_a_screen_is_never_captured() {
         let registry = Registry::default();
         let (handle, mut events) = handle(1);
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::Owner)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(OWNER)]);
         assert_eq!(last_view(&mut events).unwrap().features, None);
         registry.set_features(MACHINE, Some("shell"));
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
@@ -1552,11 +1573,12 @@ mod tests {
     /// stays is forgotten.
     #[test]
     fn counts_and_closes_everything_for_shutdown() {
-        let (registry, _dashboard, mut device_rx, mut events) = watching(Role::Control);
+        let (registry, _dashboard, mut device_rx, mut events) = watching(CONTROL);
         let (idle, _idle_events) = handle(3);
         registry.add_dashboard(idle, Vec::new());
         let live = registry.counts();
-        assert_eq!((live.machines, live.dashboards, live.views), (1, 2, [0, 1, 0, 0]));
+        assert_eq!((live.machines, live.dashboards), (1, 2));
+        assert_eq!((live.views_by_owner, live.views_by_others), (0, 1));
 
         registry.close_all();
         assert!(matches!(device_rx.try_recv(), Ok(DeviceOutbound::Close(1001, _))));
@@ -1572,23 +1594,31 @@ mod tests {
         assert_eq!(registry.counts(), metrics::Live::default());
     }
 
+    /// Also when there's nothing new: it waits for that before it lets anyone
+    /// in.
     #[test]
-    fn joining_hands_the_machine_the_grant() {
+    fn a_machine_is_told_what_its_fleet_has() {
         let registry = Registry::default();
-        let (handle, _events) = handle(2);
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::View)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
-        registry.add_device(MACHINE, 1, DeviceInfo::default(), outbound);
-        assert!(registry.start_view(dashboard, MACHINE, join(), false));
-        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::StartCapture { .. })));
-        let Some(DeviceCommand::ViewerJoin { viewer, grant, .. }) = next(&mut device_rx) else { panic!("no join") };
-        assert_eq!(viewer, dashboard);
-        assert_eq!(grant.map(|grant| grant.statement), Some("hawk-grant-v1".to_owned()));
+        let connection = registry.add_device(MACHINE, 1, DeviceInfo::default(), outbound);
+        let mut told = || match next(&mut device_rx) {
+            Some(DeviceCommand::FleetChanges { changes, more }) => Some((changes.len(), more)),
+            _ => None,
+        };
+        let change = Signed { statement: "hawk-fleet-v1".to_owned(), signature: "c2ln".to_owned() };
+        registry.send_changes(MACHINE, connection, &[]);
+        assert_eq!(told(), Some((0, false)));
+        registry.send_changes(MACHINE, connection, &vec![change.clone(); CHANGES_AT_ONCE + 1]);
+        assert_eq!((told(), told(), told()), (Some((CHANGES_AT_ONCE, true)), Some((1, false)), None));
+        registry.send_changes(MACHINE, connection + 1, &[]);
+        assert_eq!(told(), None, "that connection is gone");
+        registry.fleet_changed(["offline".to_owned(), MACHINE.to_owned()].iter(), &change);
+        assert_eq!((told(), told()), (Some((1, false)), None));
     }
 
     #[test]
     fn control_input_reaches_the_machine() {
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::Control);
+        let (registry, dashboard, mut device_rx, _events) = watching(CONTROL);
         assert!(registry.input(dashboard, MACHINE, "sealed".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::Input { viewer, .. }) if viewer == dashboard));
     }
@@ -1613,7 +1643,7 @@ mod tests {
         let registry = Registry::new(view_ended, std::sync::Arc::new(audit));
         let (mut handle, _events) = handle(1);
         handle.step_up = StepUp { mfa: true, at: None };
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::Owner)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(OWNER)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL, ..DeviceInfo::default() }, outbound);
         let mut kinds = || {
@@ -1642,7 +1672,7 @@ mod tests {
         let registry = Registry::default();
         let (mut handle, mut events) = handle(1);
         handle.step_up = StepUp { mfa: true, at: None };
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::Owner)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(OWNER)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(dashboard, MACHINE, join(), false));
@@ -1669,18 +1699,18 @@ mod tests {
     /// share does neither.
     #[test]
     fn changing_the_config_needs_the_owner() {
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::View);
+        let (registry, dashboard, mut device_rx, _events) = watching(VIEW);
         assert!(!registry.config_get(dashboard, MACHINE, "sealed".to_owned()));
         assert!(!registry.config_set(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
 
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::Control);
+        let (registry, dashboard, mut device_rx, _events) = watching(CONTROL);
         assert!(registry.config_get(dashboard, MACHINE, "sealed".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ConfigGet { viewer, .. }) if viewer == dashboard));
         assert!(!registry.config_set(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
 
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::Owner);
+        let (registry, dashboard, mut device_rx, _events) = watching(OWNER);
         assert!(registry.config_set(dashboard, MACHINE, "sealed".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ConfigSet { viewer, .. }) if viewer == dashboard));
     }
@@ -1692,7 +1722,7 @@ mod tests {
         // Owner access, the machine online, but no view.
         let registry = Registry::default();
         let (owner, _events) = handle(1);
-        let dashboard = registry.add_dashboard(owner, vec![row(Role::Owner)]);
+        let dashboard = registry.add_dashboard(owner, vec![row(OWNER)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL, ..DeviceInfo::default() }, outbound);
         registry.elevate(dashboard, MACHINE);
@@ -1701,7 +1731,7 @@ mod tests {
         assert!(next(&mut device_rx).is_none());
 
         // Watching, then stopped.
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::Owner);
+        let (registry, dashboard, mut device_rx, _events) = watching(OWNER);
         registry.stop_view(dashboard, MACHINE);
         while next(&mut device_rx).is_some() {}
         assert!(!registry.config_get(dashboard, MACHINE, "sealed".to_owned()));
@@ -1709,14 +1739,14 @@ mod tests {
         assert!(next(&mut device_rx).is_none());
 
         // An unknown (or offline) machine.
-        let (registry, dashboard, _device_rx, _events) = watching(Role::Owner);
+        let (registry, dashboard, _device_rx, _events) = watching(OWNER);
         assert!(!registry.config_get(dashboard, "other", "sealed".to_owned()));
         assert!(!registry.config_set(dashboard, "other", "sealed".to_owned()));
 
         // A dev share neither reads nor changes it.
         let registry = Registry::default();
         let (shared, _events) = handle(2);
-        let dashboard = registry.add_dashboard(shared, vec![row(Role::Dev)]);
+        let dashboard = registry.add_dashboard(shared, vec![row(DEV)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(dashboard, MACHINE, join(), false));
@@ -1727,7 +1757,7 @@ mod tests {
         assert!(next(&mut device_rx).is_none());
 
         // Control, elevated, still can't change it.
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::Control);
+        let (registry, dashboard, mut device_rx, _events) = watching(CONTROL);
         registry.elevate(dashboard, MACHINE);
         while next(&mut device_rx).is_some() {}
         assert!(!registry.config_set(dashboard, MACHINE, "sealed".to_owned()));
@@ -1736,7 +1766,7 @@ mod tests {
         // The owner, watching and elevated, of a machine below CONFIG_PROTOCOL.
         let registry = Registry::default();
         let (owner, _events) = handle(1);
-        let dashboard = registry.add_dashboard(owner, vec![row(Role::Owner)]);
+        let dashboard = registry.add_dashboard(owner, vec![row(OWNER)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL - 1, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(dashboard, MACHINE, join(), false));
@@ -1755,7 +1785,7 @@ mod tests {
     fn config_follows_the_protocol() {
         let registry = Registry::default();
         let (owner, mut events) = handle(1);
-        registry.add_dashboard(owner, vec![row(Role::Owner)]);
+        registry.add_dashboard(owner, vec![row(OWNER)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
         let info = DeviceInfo { version: None, protocol: PING_PROTOCOL, ..DeviceInfo::default() };
         let connection = registry.add_device(MACHINE, 1, info, outbound);
@@ -1768,7 +1798,7 @@ mod tests {
 
         let registry = Registry::default();
         let (shared, mut events) = handle(2);
-        registry.add_dashboard(shared, vec![row(Role::View)]);
+        registry.add_dashboard(shared, vec![row(VIEW)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: CONFIG_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(last_view(&mut events).is_some_and(|view| !view.config));
@@ -1778,17 +1808,17 @@ mod tests {
     /// share's or a dev share's.
     #[test]
     fn power_needs_control() {
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::Control);
+        let (registry, dashboard, mut device_rx, _events) = watching(CONTROL);
         assert!(registry.power(dashboard, MACHINE, "sealed".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::Power { viewer, .. }) if viewer == dashboard));
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::View);
+        let (registry, dashboard, mut device_rx, _events) = watching(VIEW);
         assert!(!registry.power(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
 
         // A dev share watches no stream, so it isn't `watching`'s shape.
         let registry = Registry::default();
         let (handle, _events) = handle(2);
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::Dev)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(DEV)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo::default(), outbound);
         assert!(registry.start_view(dashboard, MACHINE, join(), false));
@@ -1802,10 +1832,10 @@ mod tests {
     #[test]
     fn text_input_follows_the_role_and_the_protocol() {
         for (role, protocol, offered) in [
-            (Role::Owner, TEXT_INPUT_PROTOCOL, true),
-            (Role::Control, TEXT_INPUT_PROTOCOL, true),
-            (Role::View, TEXT_INPUT_PROTOCOL, false),
-            (Role::Control, TEXT_INPUT_PROTOCOL - 1, false),
+            (OWNER, TEXT_INPUT_PROTOCOL, true),
+            (CONTROL, TEXT_INPUT_PROTOCOL, true),
+            (VIEW, TEXT_INPUT_PROTOCOL, false),
+            (CONTROL, TEXT_INPUT_PROTOCOL - 1, false),
         ] {
             let registry = Registry::default();
             let (user, mut events) = handle(1);
@@ -1823,7 +1853,7 @@ mod tests {
         let registry = Registry::default();
         let (mut owner, mut events) = handle(1);
         owner.step_up = StepUp { mfa: true, at: None };
-        let dashboard = registry.add_dashboard(owner, vec![row(Role::Owner)]);
+        let dashboard = registry.add_dashboard(owner, vec![row(OWNER)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(last_view(&mut events).is_some_and(|view| view.sas));
@@ -1840,7 +1870,7 @@ mod tests {
         // A view share is never offered it, and the relay drops it anyway.
         let registry = Registry::default();
         let (handle, mut events) = handle(2);
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::View)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(VIEW)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(last_view(&mut events).is_some_and(|view| !view.sas));
@@ -1850,7 +1880,7 @@ mod tests {
         assert!(next(&mut device_rx).is_none());
 
         // An older machine would ignore it; it isn't offered or passed on.
-        let (registry, dashboard, _connection, mut device_rx, mut events) = watching_quality(Role::Control);
+        let (registry, dashboard, _connection, mut device_rx, mut events) = watching_quality(CONTROL);
         assert!(last_view(&mut events).is_some_and(|view| !view.sas));
         assert!(!registry.sas(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
@@ -1859,7 +1889,7 @@ mod tests {
     /// The machine's answer goes to the viewer that asked, and nobody else.
     #[test]
     fn sas_answers_reach_only_the_viewer() {
-        let (registry, dashboard, _device_rx, mut events) = watching(Role::Control);
+        let (registry, dashboard, _device_rx, mut events) = watching(CONTROL);
         while events.try_recv().is_ok() {}
         registry.answer(MACHINE, dashboard, Answer::Sas { sealed: "done".to_owned() });
         let Ok(Outbound::Event(event)) = events.try_recv() else { panic!("no answer") };
@@ -1886,9 +1916,9 @@ mod tests {
     fn sas_answers_skip_other_viewers() {
         let registry = Registry::default();
         let (owner, mut owner_events) = handle(1);
-        let owner = registry.add_dashboard(owner, vec![row(Role::Owner)]);
+        let owner = registry.add_dashboard(owner, vec![row(OWNER)]);
         let (control, mut control_events) = handle(2);
-        let control = registry.add_dashboard(control, vec![row(Role::Control)]);
+        let control = registry.add_dashboard(control, vec![row(CONTROL)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(owner, MACHINE, join(), false));
@@ -1909,7 +1939,7 @@ mod tests {
     fn sas_refused_to_dev_and_after_watching_ends() {
         let registry = Registry::default();
         let (dev, mut events) = handle(2);
-        let dev = registry.add_dashboard(dev, vec![row(Role::Dev)]);
+        let dev = registry.add_dashboard(dev, vec![row(DEV)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(last_view(&mut events).is_some_and(|view| !view.sas));
@@ -1920,7 +1950,7 @@ mod tests {
 
         let registry = Registry::default();
         let (control, _events) = handle(2);
-        let control = registry.add_dashboard(control, vec![row(Role::Control)]);
+        let control = registry.add_dashboard(control, vec![row(CONTROL)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: SAS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(control, MACHINE, join(), false));
@@ -1940,7 +1970,7 @@ mod tests {
         let registry = Registry::default();
         let (mut owner, mut events) = handle(1);
         owner.step_up = StepUp { mfa: true, at: None };
-        let dashboard = registry.add_dashboard(owner, vec![row(Role::Owner)]);
+        let dashboard = registry.add_dashboard(owner, vec![row(OWNER)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: END_PROCESS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(last_view(&mut events).is_some_and(|view| view.end_process));
@@ -1955,7 +1985,7 @@ mod tests {
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::EndProcess { viewer, .. }) if viewer == dashboard));
 
         // A machine one protocol older would ignore it: not offered, not sent.
-        let (registry, dashboard, mut device_rx, mut events) = watching_on(Role::Owner, END_PROCESS_PROTOCOL - 1);
+        let (registry, dashboard, mut device_rx, mut events) = watching_on(OWNER, END_PROCESS_PROTOCOL - 1);
         assert!(last_view(&mut events).is_some_and(|view| !view.end_process));
         assert!(!registry.end_process(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
@@ -1965,9 +1995,9 @@ mod tests {
     /// never, nor anyone who stopped watching or whose step-up ran out.
     #[test]
     fn end_process_follows_the_role() {
-        for (role, allowed) in [(Role::Owner, true), (Role::Control, true), (Role::Dev, true), (Role::View, false)] {
+        for (role, allowed) in [(OWNER, true), (CONTROL, true), (DEV, true), (VIEW, false)] {
             let registry = Registry::default();
-            let (user, mut events) = handle(if role == Role::Owner { 1 } else { 2 });
+            let (user, mut events) = handle(if role == OWNER { 1 } else { 2 });
             let dashboard = registry.add_dashboard(user, vec![row(role)]);
             let (outbound, mut device_rx) = mpsc::unbounded_channel();
             registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: END_PROCESS_PROTOCOL, ..DeviceInfo::default() }, outbound);
@@ -1985,7 +2015,7 @@ mod tests {
         let registry = Registry::default();
         let (mut control, _events) = handle(2);
         control.step_up = StepUp { mfa: true, at: Some(auth::now() - STEP_UP_WINDOW - 1) };
-        let dashboard = registry.add_dashboard(control, vec![row(Role::Control)]);
+        let dashboard = registry.add_dashboard(control, vec![row(CONTROL)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: END_PROCESS_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(dashboard, MACHINE, join(), false));
@@ -1998,7 +2028,7 @@ mod tests {
     /// The machine's answer goes to the viewer that asked, and nobody else.
     #[test]
     fn end_process_answers_reach_only_the_viewer() {
-        let (registry, dashboard, _device_rx, mut events) = watching(Role::Control);
+        let (registry, dashboard, _device_rx, mut events) = watching(CONTROL);
         while events.try_recv().is_ok() {}
         registry.answer(MACHINE, dashboard, Answer::EndProcess { sealed: "ended".to_owned() });
         let Ok(Outbound::Event(event)) = events.try_recv() else { panic!("no answer") };
@@ -2007,16 +2037,17 @@ mod tests {
         assert!(events.try_recv().is_err());
     }
 
-    /// Anyone watching may see the output devices; only control may choose.
+    /// Whoever hears the machine may choose what it plays on, and nobody else.
     #[test]
-    fn choosing_the_output_device_needs_control() {
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::View);
-        assert!(registry.audio_devices(dashboard, MACHINE, "sealed".to_owned()));
-        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::AudioDevices { viewer, .. }) if viewer == dashboard));
+    fn the_output_device_goes_with_the_sound() {
+        let (registry, dashboard, mut device_rx, _events) = watching("screen.watch,screen.control");
+        assert!(!registry.audio_devices(dashboard, MACHINE, "sealed".to_owned()));
         assert!(!registry.audio_select(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
 
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::Control);
+        let (registry, dashboard, mut device_rx, _events) = watching(VIEW);
+        assert!(registry.audio_devices(dashboard, MACHINE, "sealed".to_owned()));
+        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::AudioDevices { viewer, .. }) if viewer == dashboard));
         assert!(registry.audio_select(dashboard, MACHINE, "sealed".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::AudioSelect { viewer, .. }) if viewer == dashboard));
     }
@@ -2025,7 +2056,7 @@ mod tests {
     /// the pong.
     #[test]
     fn pings_need_an_open_view() {
-        let (registry, dashboard, mut device_rx, mut events) = watching(Role::View);
+        let (registry, dashboard, mut device_rx, mut events) = watching(VIEW);
         assert!(registry.ping(dashboard, MACHINE, "1".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::Ping { viewer, .. }) if viewer == dashboard));
         while events.try_recv().is_ok() {}
@@ -2043,10 +2074,10 @@ mod tests {
     /// all, can't ping it, and a pong for it goes nowhere.
     #[test]
     fn pings_need_access_and_a_view() {
-        let (registry, watcher, mut device_rx, _events) = watching(Role::View);
+        let (registry, watcher, mut device_rx, _events) = watching(VIEW);
         // Can see the machine, but isn't watching it.
         let (idle_handle, mut idle_events) = handle(3);
-        let idle = registry.add_dashboard(idle_handle, vec![row(Role::View)]);
+        let idle = registry.add_dashboard(idle_handle, vec![row(VIEW)]);
         assert!(!registry.ping(idle, MACHINE, "1".to_owned()));
         // Can't see it at all.
         let (stranger_handle, _stranger_events) = handle(4);
@@ -2066,7 +2097,7 @@ mod tests {
     fn pings_follow_the_protocol() {
         let registry = Registry::default();
         let (handle, mut events) = handle(2);
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::View)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(VIEW)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: POWER_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(last_view(&mut events).is_some_and(|view| !view.ping));
@@ -2081,7 +2112,7 @@ mod tests {
     fn audio_devices_follow_the_protocol() {
         let registry = Registry::default();
         let (handle, mut events) = handle(1);
-        registry.add_dashboard(handle, vec![row(Role::View)]);
+        registry.add_dashboard(handle, vec![row(VIEW)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
         let info = DeviceInfo { version: None, protocol: POWER_PROTOCOL, ..DeviceInfo::default() };
         let connection = registry.add_device(MACHINE, 1, info, outbound);
@@ -2112,7 +2143,7 @@ mod tests {
     fn restarting_lasts_until_the_machine_is_back() {
         let registry = Registry::default();
         let (handle, mut events) = handle(1);
-        registry.add_dashboard(handle, vec![row(Role::Owner)]);
+        registry.add_dashboard(handle, vec![row(OWNER)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
         let info = DeviceInfo { version: None, protocol: POWER_PROTOCOL, ..DeviceInfo::default() };
         let connection = registry.add_device(MACHINE, 1, info.clone(), outbound);
@@ -2144,10 +2175,10 @@ mod tests {
             registry.add_device(MACHINE, 1, info, outbound);
             last_view(&mut events).map(|view| (view.sleep, view.hibernate))
         };
-        assert_eq!(offered(Role::Owner, true, false), Some((true, false)));
-        assert_eq!(offered(Role::Control, false, true), Some((false, true)));
-        assert_eq!(offered(Role::View, true, true), Some((false, false)));
-        assert_eq!(offered(Role::Dev, true, true), Some((false, false)));
+        assert_eq!(offered(OWNER, true, false), Some((true, false)));
+        assert_eq!(offered(CONTROL, false, true), Some((false, true)));
+        assert_eq!(offered(VIEW, true, true), Some((false, false)));
+        assert_eq!(offered(DEV, true, true), Some((false, false)));
     }
 
     /// A shut down isn't a restart: the machine is just offline after it.
@@ -2155,7 +2186,7 @@ mod tests {
     fn shutting_down_is_not_restarting() {
         let registry = Registry::default();
         let (handle, mut events) = handle(1);
-        registry.add_dashboard(handle, vec![row(Role::Owner)]);
+        registry.add_dashboard(handle, vec![row(OWNER)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
         let connection = registry.add_device(MACHINE, 1, DeviceInfo::default(), outbound);
         assert!(last_view(&mut events).is_some_and(|view| !view.power));
@@ -2173,7 +2204,7 @@ mod tests {
         let (bulk, _) = mpsc::channel(1);
         let handle =
             DashboardHandle { events, frames, bulk, user_id: 1, session_id: 1, email: "o@example.com".to_owned(), step_up: StepUp::default(), client: Client::default() };
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::Owner)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(OWNER)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo::default(), outbound);
         assert!(registry.start_view(dashboard, MACHINE, join(), false));
@@ -2189,14 +2220,14 @@ mod tests {
 
     #[test]
     fn view_only_input_is_dropped() {
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::View);
+        let (registry, dashboard, mut device_rx, _events) = watching(VIEW);
         assert!(!registry.input(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
     }
 
     #[test]
     fn input_needs_an_open_view() {
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::Control);
+        let (registry, dashboard, mut device_rx, _events) = watching(CONTROL);
         registry.stop_view(dashboard, MACHINE);
         assert!(!registry.input(dashboard, MACHINE, "sealed".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerLeft { viewer }) if viewer == dashboard));
@@ -2207,17 +2238,21 @@ mod tests {
     /// go of their input and rekey the stream.
     #[test]
     fn leaving_tells_the_machine() {
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::Control);
+        let (registry, dashboard, mut device_rx, _events) = watching(CONTROL);
         registry.remove_dashboard(dashboard);
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerLeft { viewer }) if viewer == dashboard));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::StopCapture)));
     }
 
-    /// New terms end the view so it starts over with the new grant.
+    /// Other permissions end the view, so that it starts over with them.
     #[test]
-    fn new_terms_restart_the_view() {
-        let (registry, dashboard, mut device_rx, mut events) = watching(Role::Control);
-        registry.grant(2, &row(Role::View));
+    fn new_permissions_restart_the_view() {
+        let (registry, dashboard, mut device_rx, mut events) = watching(CONTROL);
+        // Something else in the fleet changed.
+        registry.set_access(2, vec![row(CONTROL)]);
+        registry.set_access(3, vec![row(VIEW)]);
+        assert!(next(&mut device_rx).is_none());
+        registry.set_access(2, vec![row(VIEW)]);
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerLeft { viewer }) if viewer == dashboard));
         let mut ended = false;
         while let Ok(Outbound::Event(event)) = events.try_recv() {
@@ -2225,12 +2260,36 @@ mod tests {
         }
         assert!(ended);
         assert!(!registry.input(dashboard, MACHINE, "sealed".to_owned()));
+
+        assert!(registry.start_view(dashboard, MACHINE, join(), false));
+        registry.set_access(2, Vec::new());
+        let mut removed = false;
+        while let Ok(Outbound::Event(event)) = events.try_recv() {
+            removed |= matches!(*event, DashboardEvent::MachineRemoved { .. });
+        }
+        assert!(removed && !registry.is_watching(2, MACHINE));
+        assert!(!registry.start_view(dashboard, MACHINE, join(), false));
+    }
+
+    /// One that isn't in a fleet yet is there to add, and no more.
+    #[test]
+    fn a_new_machine_does_nothing_yet() {
+        let registry = Registry::default();
+        let (handle, mut events) = handle(1);
+        let dashboard = registry.add_dashboard(handle, vec![MachineRow { access: None, ..row(OWNER) }]);
+        let (outbound, mut device_rx) = mpsc::unbounded_channel();
+        registry.add_device(MACHINE, 1, DeviceInfo { protocol: DISPLAYS_PROTOCOL, ..DeviceInfo::default() }, outbound);
+        let view = last_view(&mut events).unwrap();
+        assert!(view.fleet.is_none() && view.permissions.is_empty() && !view.owner && !view.power && !view.config);
+        assert!(!registry.start_view(dashboard, MACHINE, join(), false));
+        assert!(!registry.start_view(dashboard, MACHINE, join(), true));
+        assert!(next(&mut device_rx).is_none());
     }
 
     /// A refused viewer is told why and gets no more frames.
     #[test]
     fn rejected_viewers_are_detached() {
-        let (registry, dashboard, mut device_rx, mut events) = watching(Role::View);
+        let (registry, dashboard, mut device_rx, mut events) = watching(VIEW);
         registry.answer(MACHINE, dashboard, Answer::Reject { reason: "no grant".to_owned() });
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerLeft { .. })));
         let mut rejected = false;
@@ -2245,7 +2304,7 @@ mod tests {
     /// its config; it needs an open view all the same.
     #[test]
     fn clipboard_requests_need_an_open_view() {
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::View);
+        let (registry, dashboard, mut device_rx, _events) = watching(VIEW);
         assert!(registry.clipboard(dashboard, MACHINE, "sealed".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::Clipboard { viewer, .. }) if viewer == dashboard));
         registry.stop_view(dashboard, MACHINE);
@@ -2257,9 +2316,9 @@ mod tests {
     /// Clipboard text goes to the viewer it was sealed for, and nobody else.
     #[test]
     fn clipboard_text_reaches_only_its_viewer() {
-        let (registry, dashboard, _device_rx, mut events) = watching(Role::Control);
+        let (registry, dashboard, _device_rx, mut events) = watching(CONTROL);
         let (handle, mut other_events) = handle(3);
-        let other = registry.add_dashboard(handle, vec![row(Role::Control)]);
+        let other = registry.add_dashboard(handle, vec![row(CONTROL)]);
         assert!(registry.start_view(other, MACHINE, join(), false));
         while events.try_recv().is_ok() {}
         while other_events.try_recv().is_ok() {}
@@ -2275,7 +2334,7 @@ mod tests {
     /// machine's config to say. Only to a machine that has the channel.
     #[test]
     fn clipboard_image_requests_need_an_open_view_and_the_protocol() {
-        let (registry, dashboard, mut device_rx, _events) = watching_on(Role::View, IMAGE_CLIPBOARD_PROTOCOL);
+        let (registry, dashboard, mut device_rx, _events) = watching_on(VIEW, IMAGE_CLIPBOARD_PROTOCOL);
         assert!(registry.clipboard_image(dashboard, MACHINE, "sealed".to_owned()));
         assert!(
             matches!(next(&mut device_rx), Some(DeviceCommand::ClipboardImage { viewer, .. }) if viewer == dashboard)
@@ -2286,7 +2345,7 @@ mod tests {
         assert!(next(&mut device_rx).is_none());
 
         // An older machine stays text-only: nothing it wouldn't know is sent.
-        let (registry, dashboard, mut device_rx, _events) = watching_on(Role::Control, SAS_PROTOCOL);
+        let (registry, dashboard, mut device_rx, _events) = watching_on(CONTROL, SAS_PROTOCOL);
         assert!(!registry.clipboard_image(dashboard, MACHINE, "sealed".to_owned()));
         assert!(!registry.clipboard_image_put(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
@@ -2298,14 +2357,14 @@ mod tests {
     /// machine, and an open view; no fresh factor, as with text.
     #[test]
     fn pasting_pictures_needs_control() {
-        let (registry, dashboard, mut device_rx, _events) = watching_on(Role::View, IMAGE_CLIPBOARD_PROTOCOL);
+        let (registry, dashboard, mut device_rx, _events) = watching_on(VIEW, IMAGE_CLIPBOARD_PROTOCOL);
         assert!(!registry.clipboard_image_put(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
 
         let registry = Registry::default();
         let (mut owner, _events) = handle(1);
         owner.step_up = StepUp { mfa: true, at: None };
-        let dashboard = registry.add_dashboard(owner, vec![row(Role::Control)]);
+        let dashboard = registry.add_dashboard(owner, vec![row(CONTROL)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: IMAGE_CLIPBOARD_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(!registry.clipboard_image_put(dashboard, MACHINE, "sealed".to_owned()), "not watching");
@@ -2321,7 +2380,7 @@ mod tests {
     /// they're for alone, never on the droppable bulk queue.
     #[test]
     fn picture_replies_ride_the_events() {
-        let (registry, dashboard, _device_rx, mut events) = watching_on(Role::Control, IMAGE_CLIPBOARD_PROTOCOL);
+        let (registry, dashboard, _device_rx, mut events) = watching_on(CONTROL, IMAGE_CLIPBOARD_PROTOCOL);
         while events.try_recv().is_ok() {}
         registry.answer(MACHINE, dashboard, Answer::ClipboardImageReply { sealed: "done".to_owned() });
         let Ok(Outbound::Event(event)) = events.try_recv() else { panic!("no reply") };
@@ -2348,9 +2407,9 @@ mod tests {
             step_up: StepUp::default(),
             client: Client::default(),
         };
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::View)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(VIEW)]);
         let (other_handle, mut other_events) = self::handle(3);
-        let other = registry.add_dashboard(other_handle, vec![row(Role::Control)]);
+        let other = registry.add_dashboard(other_handle, vec![row(CONTROL)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: IMAGE_CLIPBOARD_PROTOCOL, ..DeviceInfo::default() }, outbound);
         let chunk = |sealed: &str| DashboardEvent::ClipboardImage { device_id: MACHINE.to_owned(), sealed: sealed.to_owned() };
@@ -2371,7 +2430,7 @@ mod tests {
     /// protocol short of the channel.
     #[test]
     fn picture_gating_edges() {
-        let (registry, dashboard, mut device_rx, _events) = watching_on(Role::Owner, IMAGE_CLIPBOARD_PROTOCOL);
+        let (registry, dashboard, mut device_rx, _events) = watching_on(OWNER, IMAGE_CLIPBOARD_PROTOCOL);
         assert!(registry.clipboard_image_put(dashboard, MACHINE, "sealed".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ClipboardImagePut { .. })));
         assert!(registry.clipboard_image(dashboard, MACHINE, "sealed".to_owned()));
@@ -2385,7 +2444,7 @@ mod tests {
         assert!(next(&mut device_rx).is_none());
 
         // One protocol short: neither requests nor chunks.
-        let (registry, dashboard, mut device_rx, _events) = watching_on(Role::Owner, IMAGE_CLIPBOARD_PROTOCOL - 1);
+        let (registry, dashboard, mut device_rx, _events) = watching_on(OWNER, IMAGE_CLIPBOARD_PROTOCOL - 1);
         assert!(!registry.clipboard_image(dashboard, MACHINE, "sealed".to_owned()));
         assert!(!registry.clipboard_image_put(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
@@ -2409,7 +2468,7 @@ mod tests {
             step_up: StepUp::default(),
             client: Client::default(),
         };
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::Control)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(CONTROL)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: IMAGE_CLIPBOARD_PROTOCOL, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(dashboard, MACHINE, join(), false));
@@ -2430,11 +2489,11 @@ mod tests {
     /// Files need control, and an open view.
     #[test]
     fn file_requests_need_control() {
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::View);
+        let (registry, dashboard, mut device_rx, _events) = watching(VIEW);
         assert!(!registry.file(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
 
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::Control);
+        let (registry, dashboard, mut device_rx, _events) = watching(CONTROL);
         assert!(registry.file(dashboard, MACHINE, "sealed".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::File { viewer, .. }) if viewer == dashboard));
         registry.stop_view(dashboard, MACHINE);
@@ -2461,7 +2520,7 @@ mod tests {
                 step_up: StepUp::default(),
                 client: Client::default(),
             };
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::Control)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(CONTROL)]);
         let (outbound, _device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo::default(), outbound);
         let file = |sealed: &str| DashboardEvent::File { device_id: MACHINE.to_owned(), sealed: sealed.to_owned() };
@@ -2480,7 +2539,7 @@ mod tests {
     fn dev_shares_get_a_shell_and_no_video() {
         let registry = Registry::default();
         let (handle, _events) = handle(2);
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::Dev)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(DEV)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo::default(), outbound);
         assert!(registry.start_view(dashboard, MACHINE, join(), false));
@@ -2502,12 +2561,10 @@ mod tests {
     /// view for nothing else, with or without the machine's numbers.
     #[test]
     fn scripts_go_where_shells_may() {
-        for (role, may) in [(Role::Owner, true), (Role::Dev, true), (Role::Control, false), (Role::View, false)] {
+        for (role, may) in [(OWNER, true), (DEV, true), (CONTROL, false), (VIEW, false)] {
             let registry = Registry::default();
             let (handle, mut events) = handle(1);
-            let mut row = row(role);
-            row.analytics = false;
-            let dashboard = registry.add_dashboard(handle, vec![row]);
+            let dashboard = registry.add_dashboard(handle, vec![row(role)]);
             let (outbound, mut device_rx) = mpsc::unbounded_channel();
             let scripts = vec!["shell".to_owned()];
             let connection =
@@ -2524,10 +2581,10 @@ mod tests {
     /// Control has video and input, and no shell.
     #[test]
     fn control_shares_get_no_shell() {
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::Control);
+        let (registry, dashboard, mut device_rx, _events) = watching(CONTROL);
         assert!(!registry.shell(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::Owner);
+        let (registry, dashboard, mut device_rx, _events) = watching(OWNER);
         assert!(registry.shell(dashboard, MACHINE, "sealed".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::Shell { .. })));
     }
@@ -2536,9 +2593,9 @@ mod tests {
     /// dev share still there for its shell.
     #[test]
     fn capture_stops_with_the_last_video_viewer() {
-        let (registry, watcher, mut device_rx, _events) = watching(Role::Control);
+        let (registry, watcher, mut device_rx, _events) = watching(CONTROL);
         let (handle, _dev_events) = handle(3);
-        let mut dev_row = row(Role::Dev);
+        let mut dev_row = row(DEV);
         dev_row.owner_id = 1;
         let dev = registry.add_dashboard(handle, vec![dev_row]);
         assert!(registry.start_view(dev, MACHINE, join(), false));
@@ -2552,9 +2609,9 @@ mod tests {
     fn tags_are_only_told_to_whose_they_are() {
         let registry = Registry::default();
         let (mine, mut my_events) = handle(1);
-        registry.add_dashboard(mine, vec![row(Role::Owner)]);
+        registry.add_dashboard(mine, vec![row(OWNER)]);
         let (theirs, mut their_events) = handle(2);
-        registry.add_dashboard(theirs, vec![row(Role::View)]);
+        registry.add_dashboard(theirs, vec![row(VIEW)]);
         last_view(&mut my_events);
         last_view(&mut their_events);
         registry.set_tags(1, MACHINE, &["Work".to_owned()]);
@@ -2572,7 +2629,7 @@ mod tests {
     fn numbers_alone_start_no_capture() {
         let registry = Registry::default();
         let (handle, mut events) = handle(1);
-        let dashboard = registry.add_dashboard(handle, vec![row(Role::Owner)]);
+        let dashboard = registry.add_dashboard(handle, vec![row(OWNER)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         registry.add_device(MACHINE, 1, DeviceInfo { version: None, protocol: 12, ..DeviceInfo::default() }, outbound);
         assert!(registry.start_view(dashboard, MACHINE, join(), true));
@@ -2592,9 +2649,7 @@ mod tests {
 
         // Without the right to the numbers there's nothing to start.
         let (guest, _guest_events) = self::handle(2);
-        let mut share = row(Role::View);
-        share.analytics = false;
-        let guest = registry.add_dashboard(guest, vec![share]);
+        let guest = registry.add_dashboard(guest, vec![row(VIEW)]);
         assert!(!registry.start_view(guest, MACHINE, join(), true));
         assert_eq!(next(&mut device_rx).map(|_| ()), None);
     }
@@ -2607,10 +2662,10 @@ mod tests {
     /// of `role` watching it. Its frame queue is closed, so every frame
     /// offered to it counts as dropped.
     fn watching_quality(
-        role: Role,
+        role: &str,
     ) -> (Registry, DashboardId, u64, mpsc::UnboundedReceiver<DeviceOutbound>, mpsc::UnboundedReceiver<Outbound>) {
         let registry = Registry::default();
-        let (handle, events) = handle(if role == Role::Owner { 1 } else { 2 });
+        let (handle, events) = handle(if role == OWNER { 1 } else { 2 });
         let dashboard = registry.add_dashboard(handle, vec![row(role)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         let connection =
@@ -2643,19 +2698,19 @@ mod tests {
     /// anyone on a machine too old for it.
     #[test]
     fn quality_needs_control_and_the_protocol() {
-        let (registry, dashboard, _connection, mut device_rx, mut events) = watching_quality(Role::Control);
+        let (registry, dashboard, _connection, mut device_rx, mut events) = watching_quality(CONTROL);
         assert!(last_view(&mut events).is_some_and(|view| view.quality));
         assert!(registry.quality(dashboard, MACHINE, "sealed".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::Quality { viewer, .. }) if viewer == dashboard));
         registry.stop_view(dashboard, MACHINE);
         assert!(!registry.quality(dashboard, MACHINE, "sealed".to_owned()));
 
-        let (registry, dashboard, _connection, mut device_rx, mut events) = watching_quality(Role::View);
+        let (registry, dashboard, _connection, mut device_rx, mut events) = watching_quality(VIEW);
         assert!(last_view(&mut events).is_some_and(|view| !view.quality));
         assert!(!registry.quality(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
 
-        let (registry, dashboard, mut device_rx, _events) = watching(Role::Owner);
+        let (registry, dashboard, mut device_rx, _events) = watching(OWNER);
         assert!(!registry.quality(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
     }
@@ -2664,7 +2719,7 @@ mod tests {
     /// joining later hears it on joining.
     #[test]
     fn quality_reaches_every_viewer() {
-        let (registry, _dashboard, connection, _device_rx, mut events) = watching_quality(Role::View);
+        let (registry, _dashboard, connection, _device_rx, mut events) = watching_quality(VIEW);
         registry.set_quality(MACHINE, connection, quality(Preset::High, 8_000_000));
         assert_eq!(next_quality(&mut events), Some((Preset::High, 8_000_000)));
         // An older connection's word doesn't count.
@@ -2672,7 +2727,7 @@ mod tests {
         assert_eq!(next_quality(&mut events), None);
 
         let (handle, mut late_events) = handle(3);
-        let late = registry.add_dashboard(handle, vec![row(Role::View)]);
+        let late = registry.add_dashboard(handle, vec![row(VIEW)]);
         assert!(registry.start_view(late, MACHINE, join(), false));
         assert_eq!(next_quality(&mut late_events), Some((Preset::High, 8_000_000)));
     }
@@ -2696,7 +2751,7 @@ mod tests {
 
         let registry = Registry::default();
         let (viewer, mut events) = handle(2);
-        let viewer = registry.add_dashboard(viewer, vec![row(Role::View)]);
+        let viewer = registry.add_dashboard(viewer, vec![row(VIEW)]);
         let (outbound, mut device_rx) = mpsc::unbounded_channel();
         let info = DeviceInfo { version: None, protocol: DISPLAYS_PROTOCOL, ..DeviceInfo::default() };
         let connection = registry.add_device(MACHINE, 1, info, outbound);
@@ -2708,7 +2763,7 @@ mod tests {
         assert!(!registry.display(viewer, MACHINE, "sealed".to_owned()));
 
         let (control, mut events) = handle(3);
-        let control = registry.add_dashboard(control, vec![row(Role::Control)]);
+        let control = registry.add_dashboard(control, vec![row(CONTROL)]);
         assert!(!registry.display(control, MACHINE, "sealed".to_owned()), "not watching");
         assert!(registry.start_view(control, MACHINE, join(), false));
         assert_eq!(next_current(&mut events).as_deref(), Some("DISPLAY1"));
@@ -2716,7 +2771,7 @@ mod tests {
         assert!(registry.display(control, MACHINE, "sealed".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::Display { viewer, .. }) if viewer == control));
 
-        let (registry, dashboard, _connection, mut device_rx, _events) = watching_quality(Role::Owner);
+        let (registry, dashboard, _connection, mut device_rx, _events) = watching_quality(OWNER);
         assert!(!registry.display(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());
     }
@@ -2726,7 +2781,7 @@ mod tests {
     /// nothing is touched.
     #[test]
     fn auto_lowers_the_bitrate_for_a_viewer_falling_behind() {
-        let (registry, _dashboard, connection, mut device_rx, _events) = watching_quality(Role::View);
+        let (registry, _dashboard, connection, mut device_rx, _events) = watching_quality(VIEW);
         let start = Instant::now();
         registry.set_quality(MACHINE, connection, quality(Preset::Balanced, 4_000_000));
         for tick in 0..3_i64 {
@@ -2768,7 +2823,7 @@ mod tests {
     /// starts from where the machine says it is.
     #[test]
     fn bitrate_only_goes_out_on_auto() {
-        let (registry, _dashboard, connection, mut device_rx, _events) = watching_quality(Role::View);
+        let (registry, _dashboard, connection, mut device_rx, _events) = watching_quality(VIEW);
         let start = Instant::now();
         registry.set_quality(MACHINE, connection, quality(Preset::Auto, 4_000_000));
         frames_over(&registry, start, 0..3);
@@ -2787,7 +2842,7 @@ mod tests {
     /// somehow said what it streams at.
     #[test]
     fn an_old_machine_is_never_steered() {
-        let (registry, _dashboard, mut device_rx, _events) = watching(Role::Owner);
+        let (registry, _dashboard, mut device_rx, _events) = watching(OWNER);
         let start = Instant::now();
         registry.set_quality(MACHINE, 1, quality(Preset::Auto, 4_000_000));
         frames_over(&registry, start, 0..10);
@@ -2798,7 +2853,7 @@ mod tests {
     /// it: whoever watches next starts afresh from what the machine says.
     #[test]
     fn the_stream_is_forgotten_when_the_last_viewer_leaves() {
-        let (registry, dashboard, connection, mut device_rx, mut events) = watching_quality(Role::Control);
+        let (registry, dashboard, connection, mut device_rx, mut events) = watching_quality(CONTROL);
         let start = Instant::now();
         registry.set_quality(MACHINE, connection, quality(Preset::Auto, 4_000_000));
         assert!(next_quality(&mut events).is_some());
@@ -2817,7 +2872,7 @@ mod tests {
     /// others' healthy queues let the bitrate climb again.
     #[test]
     fn a_slow_viewer_leaving_stops_the_cuts() {
-        let (registry, slow, connection, mut device_rx, _events) = watching_quality(Role::View);
+        let (registry, slow, connection, mut device_rx, _events) = watching_quality(VIEW);
         let (events, _events_rx) = mpsc::unbounded_channel();
         let (frames, mut frames_rx) = mpsc::channel(32);
         let (bulk, _bulk_rx) = mpsc::channel(1);
@@ -2832,7 +2887,7 @@ mod tests {
                 step_up: StepUp::default(),
                 client: Client::default(),
             },
-            vec![row(Role::View)],
+            vec![row(VIEW)],
         );
         assert!(registry.start_view(fast, MACHINE, join(), false));
         let start = Instant::now();
@@ -2860,7 +2915,7 @@ mod tests {
     /// Answers only go to a dashboard that is watching that machine.
     #[test]
     fn answers_for_strangers_are_dropped() {
-        let (registry, _dashboard, _device_rx, _events) = watching(Role::View);
+        let (registry, _dashboard, _device_rx, _events) = watching(VIEW);
         let (handle, mut stranger_events) = handle(3);
         let stranger = registry.add_dashboard(handle, vec![]);
         while stranger_events.try_recv().is_ok() {}

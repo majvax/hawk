@@ -104,8 +104,8 @@ pub async fn on_result(state: &AppState, machine_id: &str, sent: &Sent<'_>) -> b
         warn!(%machine_id, "relay: a machine sent a copy of a script's results that isn't one");
         return true;
     };
-    let machine = machine_id.to_owned();
-    match state.db.call(move |conn| db::keep_script_result(conn, &machine, &to, &copy, most, auth::now())).await {
+    let (fleets, machine) = (state.fleets.clone(), machine_id.to_owned());
+    match state.db.call(move |conn| db::keep_script_result(conn, &fleets, &machine, &to, &copy, most, auth::now())).await {
         Ok(true) => true,
         Ok(false) => {
             info!(%machine_id, "relay: a script's results are for an account without access to its machine");
@@ -133,8 +133,8 @@ pub async fn list(State(state): State<AppState>, current: CurrentUser) -> Result
     if state.results_bytes == 0 {
         return Err(ApiError::NotFound);
     }
-    let user_id = current.user.id;
-    let rows = state.db.call(move |conn| db::script_results(conn, user_id, auth::now())).await?;
+    let (fleets, user_id) = (state.fleets.clone(), current.user.id);
+    let rows = state.db.call(move |conn| db::script_results(conn, &fleets, user_id, auth::now())).await?;
     let view = |row: Row| ResultView {
         machine: row.machine,
         run: row.run,
@@ -150,9 +150,9 @@ pub async fn output(
     current: CurrentUser,
     Path((machine, run)): Path<(String, String)>,
 ) -> Result<Json<Value>, ApiError> {
-    let user_id = current.user.id;
+    let (fleets, user_id) = (state.fleets.clone(), current.user.id);
     let output =
-        state.db.call(move |conn| db::script_result_output(conn, user_id, &machine, &run, auth::now())).await?;
+        state.db.call(move |conn| db::script_result_output(conn, &fleets, user_id, &machine, &run, auth::now())).await?;
     let output = output.ok_or(ApiError::NotFound)?;
     Ok(Json(json!({ "output": BASE64.encode(output) })))
 }
