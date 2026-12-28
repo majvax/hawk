@@ -81,7 +81,7 @@ pub struct Permissions(BTreeSet<String>);
 
 impl Permissions {
     /// The owner's. `*@*` can't be given: accounts of kinds to come are in it.
-    pub(crate) fn everything() -> Self {
+    pub fn everything() -> Self {
         Self(["*", "*@*"].map(str::to_owned).into())
     }
 
@@ -108,6 +108,13 @@ impl Permissions {
 
     pub fn iter(&self) -> impl Iterator<Item = &str> {
         self.0.iter().map(String::as_str)
+    }
+}
+
+/// They add up.
+impl<'a> FromIterator<&'a Permissions> for Permissions {
+    fn from_iter<I: IntoIterator<Item = &'a Permissions>>(all: I) -> Self {
+        Self(all.into_iter().flat_map(|permissions| permissions.0.iter().cloned()).collect())
     }
 }
 
@@ -229,16 +236,22 @@ impl Fleet {
         self.held(person, place, time, Some(time))
     }
 
-    /// The same, without what came from shares that ended when they left:
-    /// their ids, each with its [`Kind::Share::once`]. Nothing in the list
-    /// says those are used up, so whether a change is allowed can't depend on
-    /// it, or not everyone would read the list alike.
-    pub fn permissions_left(&self, person: &str, place: &Place, time: i64, used: &BTreeSet<(String, u64)>) -> Permissions {
-        let is_used = |id: &String, group: &Group| match group.kind {
-            Kind::Share { once: Some(once) } => used.contains(&(id.clone(), once)),
-            _ => false,
-        };
-        self.held_in(person, place, time, Some(time), |id, group| !is_used(id, group))
+    /// What gives `person` permissions there at `time`, for anyone but the
+    /// owner, by id. `used` are the shares that ended when they left, each
+    /// with its [`Kind::Share::once`]. Nothing in the list says those are used
+    /// up, so whether a change is allowed can't depend on it, or not everyone
+    /// would read the list alike.
+    pub fn through<'a>(
+        &'a self,
+        person: &'a str,
+        place: &'a Place,
+        time: i64,
+        used: &'a BTreeSet<(String, u64)>,
+    ) -> impl Iterator<Item = (&'a str, &'a Group, &'a Member)> {
+        self.holding(person, place, time, Some(time)).filter(|(id, group, _)| match group.kind {
+            Kind::Share { once: Some(once) } => !used.contains(&((*id).to_owned(), once)),
+            _ => true,
+        })
     }
 
     /// The next change, to sign as `by`. `now` is in unix seconds.
@@ -248,29 +261,25 @@ impl Fleet {
 
     /// Those they have at `time`, and keep until `until` at least.
     fn held(&self, person: &str, place: &Place, time: i64, until: Option<i64>) -> Permissions {
-        self.held_in(person, place, time, until, |_, _| true)
-    }
-
-    fn held_in(
-        &self,
-        person: &str,
-        place: &Place,
-        time: i64,
-        until: Option<i64>,
-        counts: impl Fn(&String, &Group) -> bool,
-    ) -> Permissions {
         if person == self.owner {
             return Permissions::everything();
         }
-        let mut held = BTreeSet::new();
-        for (_, group) in self.groups.iter().filter(|(id, group)| counts(id, group)) {
-            let Some(member) = group.people.get(person) else { continue };
+        self.holding(person, place, time, until).map(|(_, group, _)| &group.permissions).collect()
+    }
+
+    fn holding<'a>(
+        &'a self,
+        person: &'a str,
+        place: &'a Place,
+        time: i64,
+        until: Option<i64>,
+    ) -> impl Iterator<Item = (&'a str, &'a Group, &'a Member)> {
+        self.groups.iter().filter_map(move |(id, group)| {
+            let member = group.people.get(person)?;
             let lasts = member.until.is_none_or(|end| time < end && until.is_some_and(|until| until <= end));
-            if lasts && member.from.is_none_or(|from| from <= time) && self.reaches(&group.covers, place) {
-                held.extend(group.permissions.0.iter().cloned());
-            }
-        }
-        Permissions(held)
+            let holds = lasts && member.from.is_none_or(|from| from <= time) && self.reaches(&group.covers, place);
+            holds.then_some((id.as_str(), group, member))
+        })
     }
 
     fn reaches(&self, covers: &BTreeSet<Place>, place: &Place) -> bool {
@@ -698,7 +707,7 @@ mod tests {
         let place = Place::Machine("m1".into());
         let may = |fleet: &Fleet, used: &[(&str, u64)]| {
             let used = used.iter().map(|(id, once)| ((*id).to_owned(), *once)).collect();
-            fleet.permissions_left(&guest, &place, 1000, &used).has("screen.watch")
+            fleet.through(&guest, &place, 1000, &used).any(|(_, group, _)| group.permissions.has("screen.watch"))
         };
         share(&mut fleet, "1");
         assert!(may(&fleet, &[]) && may(&fleet, &[("s1", 2), ("s2", 3)]));

@@ -11,7 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use hawk_client::fleet::{Fleet, Refused};
+use hawk_client::fleet::{Fleet, Kind, Permissions, Place, Refused};
 use hawk_client::statement::Signed;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -64,6 +64,18 @@ impl From<Problem> for ApiError {
             Problem::Refused(Refused::Malformed | Refused::Signature) => Self::bad_request("invalid change"),
         }
     }
+}
+
+/// What someone may do on a machine, right now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Access {
+    pub fleet: String,
+    pub owner: bool,
+    pub permissions: Permissions,
+    /// When the last of it ends; None if it doesn't.
+    pub until: Option<i64>,
+    /// All of it ends when they leave.
+    pub once: bool,
 }
 
 /// Whoever sends a change.
@@ -141,6 +153,39 @@ impl Fleets {
         Ok(Ok(self.remember(fleet)))
     }
 
+    /// The machines this person (their key, base64) has any access to, by id.
+    pub fn access(&self, conn: &Connection, person: &str, now: i64) -> rusqlite::Result<HashMap<String, Access>> {
+        let mut all = HashMap::new();
+        for id in ids_for(conn, person)? {
+            let Some(fleet) = self.get(conn, &id)? else { continue };
+            let used = used(conn, &id)?;
+            all.extend(fleet.machines.keys().filter_map(|machine| {
+                Some((machine.clone(), access(&fleet, person, machine, now, &used)?))
+            }));
+        }
+        Ok(all)
+    }
+
+    /// They left: the shares that were for this visit had it. Whether there
+    /// were any.
+    pub fn left(&self, conn: &Connection, person: &str, machine: &str, now: i64) -> rusqlite::Result<bool> {
+        let place = Place::Machine(machine.to_owned());
+        let mut any = false;
+        for id in ids_for(conn, person)? {
+            let Some(fleet) = self.get(conn, &id)? else { continue };
+            for (share, group, _) in fleet.through(person, &place, now, &used(conn, &id)?) {
+                if let Kind::Share { once: Some(once) } = group.kind {
+                    conn.execute(
+                        "INSERT INTO fleet_used (fleet_id, share, once) VALUES (?1, ?2, ?3)",
+                        params![id, share, sql(once)],
+                    )?;
+                    any = true;
+                }
+            }
+        }
+        Ok(any)
+    }
+
     fn remember(&self, fleet: Fleet) -> Arc<Fleet> {
         let fleet = Arc::new(fleet);
         self.cached().insert(fleet.id.clone(), Arc::clone(&fleet));
@@ -150,6 +195,32 @@ impl Fleets {
     fn cached(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Fleet>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// None if they have none.
+fn access(fleet: &Fleet, person: &str, machine: &str, now: i64, used: &BTreeSet<(String, u64)>) -> Option<Access> {
+    let fleet_id = fleet.id.clone();
+    if person == fleet.owner {
+        let permissions = Permissions::everything();
+        return Some(Access { fleet: fleet_id, owner: true, permissions, until: None, once: false });
+    }
+    let place = Place::Machine(machine.to_owned());
+    let through: Vec<_> = fleet.through(person, &place, now, used).collect();
+    let ends: Option<Vec<i64>> = through.iter().map(|(_, _, member)| member.until).collect();
+    (!through.is_empty()).then(|| Access {
+        fleet: fleet_id,
+        owner: false,
+        permissions: through.iter().map(|(_, group, _)| &group.permissions).collect(),
+        until: ends.and_then(|ends| ends.into_iter().max()),
+        once: through.iter().all(|(_, group, _)| matches!(group.kind, Kind::Share { once: Some(_) })),
+    })
+}
+
+/// The shares for one visit that had it.
+fn used(conn: &Connection, id: &str) -> rusqlite::Result<BTreeSet<(String, u64)>> {
+    conn.prepare_cached("SELECT share, once FROM fleet_used WHERE fleet_id = ?1")?
+        .query_map([id], |row| Ok((row.get(0)?, row.get::<_, i64>(1)?.unsigned_abs())))?
+        .collect()
 }
 
 /// The keys of everyone it's about, its owner's too.
@@ -315,6 +386,10 @@ mod tests {
         }
 
         fn share(&self, fleet: &Fleet, with: &Person, permissions: &str) -> Signed {
+            self.share_until(fleet, with, permissions, "-", "0")
+        }
+
+        fn share_until(&self, fleet: &Fleet, with: &Person, permissions: &str, until: &str, once: &str) -> Signed {
             let machine = &fleet.machines["m1"].key;
             self.next(fleet, NOW, "share", &[
                 ("id", "s1"),
@@ -324,8 +399,8 @@ mod tests {
                 ("address", &with.sender.email),
                 ("permissions", permissions),
                 ("from", "-"),
-                ("until", "-"),
-                ("once", "0"),
+                ("until", until),
+                ("once", once),
             ])
         }
     }
@@ -368,6 +443,38 @@ mod tests {
             fleets.add(conn, &kim.sender, "home", &gone, NOW).unwrap().unwrap();
             assert_eq!(ids_for(conn, &ana.sender.key).unwrap(), Vec::<String>::new());
             assert_eq!(ids_for(conn, &kim.sender.key).unwrap(), ["home"]);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn access_ends_when_it_was_said_to() {
+        with_db(|conn, fleets| {
+            let (kim, ana) = (person("kim@example.com"), person("ana@example.com"));
+            let fleet = home(conn, fleets, &kim);
+            let reaches = |who: &Person, now| fleets.access(conn, &who.sender.key, now).unwrap().remove("m1");
+            assert!(reaches(&kim, NOW).is_some_and(|access| access.owner && access.permissions.has("files.get")));
+            assert_eq!(reaches(&ana, NOW), None);
+
+            let until = (NOW + 60).to_string();
+            let share = kim.share_until(&fleet, &ana, "screen.watch", &until, "0");
+            let fleet = fleets.add(conn, &kim.sender, "home", &share, NOW).unwrap().unwrap();
+            let access = reaches(&ana, NOW).unwrap();
+            assert!(access.permissions.has("screen.watch") && !access.permissions.has("files.get"));
+            assert_eq!((access.owner, access.until, access.once), (false, Some(NOW + 60), false));
+            assert_eq!(reaches(&ana, NOW + 60), None);
+            assert!(!fleets.left(conn, &ana.sender.key, "m1", NOW).unwrap(), "it isn't for one visit");
+            assert!(reaches(&ana, NOW).is_some());
+
+            let share = kim.share_until(&fleet, &ana, "screen.watch", "-", "1");
+            let fleet = fleets.add(conn, &kim.sender, "home", &share, NOW).unwrap().unwrap();
+            assert!(reaches(&ana, NOW).unwrap().once);
+            assert!(fleets.left(conn, &ana.sender.key, "m1", NOW).unwrap());
+            assert_eq!(reaches(&ana, NOW), None);
+            assert!(!fleets.left(conn, &ana.sender.key, "m1", NOW).unwrap(), "only once");
+            let share = kim.share_until(&fleet, &ana, "screen.watch", "-", "1");
+            fleets.add(conn, &kim.sender, "home", &share, NOW).unwrap().unwrap();
+            assert!(reaches(&ana, NOW).is_some(), "given again");
         })
         .await;
     }
