@@ -11,8 +11,9 @@ through it is encrypted end to end.
 
 1. **Relay**: a server you host. It handles accounts and pairing, and passes
    encrypted traffic between browsers and machines.
-2. **Machine service**: starts at boot on each PC as a Windows service, and
-   launches a capture helper in the interactive session while someone watches.
+2. **Agent**: a service on each machine you want to reach. It starts at boot, and
+   shows the screen through a helper in the signed-in user's session while someone
+   watches.
 3. **Dashboard**: where you sign in, watch, control and share machines, in a
    browser or as a desktop app.
 
@@ -31,7 +32,7 @@ dashboard, or in [dashboard/docs](dashboard/docs).
 2. **Admin account:** open that link, sign up, and set up two-factor login.
 3. **Machine**, on the Windows PC to control. In the dashboard, *Machines → Add machine* shows the relay's address, its pin and a one-time code (valid one hour; keep the tab open until the machine appears). Run `hawk-setup-<version>-windows-x64.exe` as administrator and choose *Set up this PC*, or from an elevated terminal:
    ```powershell
-   hawk-setup install machine --relay relay.example.com --pin <pin> --code <code>
+   hawk-setup install agent --relay relay.example.com --pin <pin> --code <code>
    ```
 4. **Desktop app** (optional; any browser does the same at the relay's address), then enter the relay's address. A relay installed by hawk-setup accepts the app out of the box.
    * **Windows:** `hawk-setup install app`, or `hawk-app-<version>-windows-x64-setup.exe` from the release.
@@ -46,14 +47,13 @@ Releases aren't signed with a Windows code-signing certificate, so SmartScreen w
 |---|---|---|
 | [relay/](relay/README.md) | The server browsers and PCs connect to | Rust |
 | [dashboard/](dashboard/README.md) | The web UI, the user docs, and the setup window's page | TypeScript, React |
-| [machine/](machine/README.md) | What runs on the controlled PC: `hawk-service.exe`, `hawk-capture.exe` | C++ |
+| [agent/](agent/README.md) | `hawk-agent`, what runs on a machine: [for Windows](agent/windows/README.md) and [for Linux](agent/linux/README.md) | C++, Rust |
 | [desktop-app/](desktop-app/README.md) | The dashboard in a native window | Rust, Tauri |
-| [agent/](agent/README.md) | `hawk-agent`, the service on a Linux machine: its terminal, and the screen of some desktops | Rust |
 | [client-core/](client-core/README.md) | The client side without a UI, for the native apps | Rust |
 | [app/](app/README.md) | The native app, not released yet: Android, Windows and Linux | Dart (Flutter), Rust |
 | [installer/](installer/README.md) | `hawk-setup`, both command line and window | Rust, Tauri |
 | [updater/](updater/README.md) | The signed-update library | Rust |
-| [scripts/](scripts/README.md) | Versioning, release tooling, running a build as the service | Python, PowerShell |
+| [scripts/](scripts/README.md) | Versioning, release tooling, running a build of the Windows agent | Python, PowerShell |
 | [packaging/](packaging), [assets/](assets) | The Arch package; icons | |
 
 The design is in [docs/](docs/README.md), one topic per file:
@@ -79,7 +79,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md). Changes are in
 
 | Part | Toolchain | From the repository's root |
 |---|---|---|
-| Machine | MSYS2 UCRT64, or mingw-w64 on Linux | `cmake -S machine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build` (into `bin/`) |
+| Machine | MSYS2 UCRT64, or mingw-w64 on Linux | `cmake -S agent/windows -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build` (into `bin/`) |
 | Relay, installer, desktop app | Rust (stable), one Cargo workspace | `cargo build --release -p hawk-relay` / `-p hawk-setup` / `-p hawk-app` |
 | Dashboard | bun | `cd dashboard && bun install && bun run build` |
 

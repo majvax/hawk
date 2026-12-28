@@ -135,7 +135,7 @@ fn picture_chunk(viewer: &Viewer, counter: u64, picture: &[u8], at: usize) -> St
     viewer.seal_picture(counter, &header, &picture[at..end])
 }
 
-/// The machine's side of machine/service/files.hpp, for files that fit in
+/// The machine's side of agent/windows/service/files.hpp, for files that fit in
 /// memory.
 #[derive(Default)]
 struct Folder {
@@ -152,7 +152,7 @@ struct Folder {
     places: HashMap<String, String>,
 }
 
-/// A folder, as machine/service/folder.cpp does it but trusting it.
+/// A folder, as agent/windows/service/folder.cpp does it but trusting it.
 fn unpack(pack: &[u8], to: &Path) -> Option<()> {
     let (length, rest) = pack.split_first_chunk()?;
     let (index, mut rest) = rest.split_at_checked(usize::try_from(u64::from_le_bytes(*length)).ok()?)?;
@@ -293,7 +293,7 @@ fn quality(preset: &str) -> Value {
     json!({ "type": "quality", "preset": preset, "bitrate": 8_000_000, "fps": FPS })
 }
 
-/// How a PC is doing, made up: machine/service/metrics.hpp has the real one.
+/// How a PC is doing, made up: agent/windows/service/metrics.hpp has the real one.
 struct Health {
     processes: Vec<(u64, &'static str, &'static str, f64, u64)>,
     history_days: Value,

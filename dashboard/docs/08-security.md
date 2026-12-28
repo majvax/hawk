@@ -44,9 +44,9 @@ have to trust with your screen.
   the main limit of a web app, and why the planned native app and
   separately hosted dashboard matter.
 
-## The machine side
+## The agent
 
-- **The service runs as SYSTEM**, so it can capture the lock screen and
+- **It runs as SYSTEM** on Windows, so it can capture the lock screen and
   UAC prompts. That's what makes them controllable remotely. On Linux it runs as
   root, and the screen is shown by a helper that runs as the signed-in user and has
   none of the machine's keys.
@@ -75,7 +75,7 @@ have to trust with your screen.
   again. It's end-to-end encrypted, so the relay logs that a process was
   ended but not which. A shared account's request runs as the signed-in
   user, so it ends only what that user could; the owner's runs as the
-  service. Either way the machine refuses PID 0 and 4, Windows' own
+  agent. Either way the machine refuses PID 0 and 4, Windows' own
   processes (`csrss`, `wininit`, `smss`, `lsass`, `services`, `winlogon`,
   `svchost`, `dwm`, `fontdrvhost`, System), anything marked critical or protected, and Hawk itself, and it
   names the process by PID and start time, so a reused PID is never hit. A Linux

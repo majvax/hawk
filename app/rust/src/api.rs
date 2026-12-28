@@ -118,7 +118,7 @@ pub enum AppEvent {
     /// its default. `sound` is whether the stream carries any.
     Outputs { outputs: Vec<SoundOutput>, selected: String, sound: bool, error: String },
     /// How the machine is doing, as JSON, by the ops of
-    /// machine/service/metrics.hpp.
+    /// agent/windows/service/metrics.hpp.
     Metrics { op: u8, data: String },
     /// After [`Client::watch_numbers`], this one takes [`Client::ask_numbers`].
     /// It knows of nothing it was asked before.
@@ -134,7 +134,7 @@ pub enum AppEvent {
     ProcessEnded { pid: i64, name: String, failure: Option<String> },
     Stats { stats: Stats },
     /// From the machine's shells: an op, a JSON header and bytes, as in
-    /// machine/service/shell.hpp.
+    /// agent/windows/service/shell.hpp.
     Shell { op: u8, header: String, data: Vec<u8> },
     /// The machine's drop folder, and what's on its way there and back.
     Files { files: FilesNow },
@@ -180,7 +180,7 @@ pub enum ScriptEvent {
     /// Whether that gets through; if not, ask for a code, step up, and
     /// [`Client::elevate_scripts`].
     Elevated { machine: String, elevated: bool },
-    /// An op, a JSON header and bytes, as in machine/service/scripts.hpp.
+    /// An op, a JSON header and bytes, as in agent/windows/service/scripts.hpp.
     Message { machine: String, op: u8, header: String, data: Vec<u8> },
     /// It went away. It's ready again once it's back.
     Ended { machine: String },

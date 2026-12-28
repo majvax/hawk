@@ -155,7 +155,7 @@ export function ConfigPanel({
       {config.saved && savedNeedsRestart !== null && changed.length === 0 && (
         <Alert ok>
           Saved on the machine.
-          {savedNeedsRestart && " Settings marked “after restart” take effect when its service next starts."}
+          {savedNeedsRestart && " Settings marked “after restart” take effect when its agent next starts."}
         </Alert>
       )}
       {!config.writable && config.settings.length > 0 && (
@@ -180,7 +180,7 @@ export function ConfigPanel({
                       </Tag>
                     )}
                     {setting.apply === "restart" && (
-                      <Tag tone="idle" title="Takes effect when the machine's service next starts">
+                      <Tag tone="idle" title="Takes effect when the machine's agent next starts">
                         after restart
                       </Tag>
                     )}

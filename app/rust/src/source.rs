@@ -1,5 +1,5 @@
 //! What an upload is read from: a file, or a folder packed into one as
-//! machine/service/folder.hpp has it. Nothing is copied for that: the pack
+//! agent/windows/service/folder.hpp has it. Nothing is copied for that: the pack
 //! is read from the folder's own files as it's sent.
 
 use std::fs::File;

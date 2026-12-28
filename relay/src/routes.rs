@@ -49,7 +49,7 @@ const VIEWER_BULK_QUEUE: usize = 128;
 /// About half a second of 60 fps video per viewer before frames are dropped.
 const VIEWER_FRAME_QUEUE: usize = 32;
 
-/// Endpoint machines (hawk-service) connect to. A connection must open with
+/// Endpoint machines (hawk-agent) connect to. A connection must open with
 /// a hello and then sign a fresh challenge with its machine key (see
 /// [`DeviceMessage`]); anything else is closed with 1008 before the machine
 /// is registered. After that, binary messages are video frames to fan out,

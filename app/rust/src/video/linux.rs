@@ -322,7 +322,7 @@ impl<'a> Decoder<'a> {
                     bail!("it can't show pictures of this kind");
                 }
                 // The stream is studio-range BT.709, the screen full-range
-                // RGB, as in machine/capture/encoder.cpp.
+                // RGB, as in agent/windows/capture/encoder.cpp.
                 let table = (call.sws_getCoefficients)(BT709);
                 (call.sws_setColorspaceDetails)(self.scaler, table, 0, table, 1, 0, UNCHANGED, UNCHANGED);
             }

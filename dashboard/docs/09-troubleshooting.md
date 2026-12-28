@@ -3,22 +3,22 @@
 The two logs worth checking first:
 
 - **The relay's output**, wherever you run it.
-- **The machine's log**, `C:\ProgramData\HawkService\hawk-service.log`.
+- **The machine's log**, `C:\ProgramData\HawkAgent\hawk-agent.log`.
 
 ## A machine never shows up, or stays offline
 
 Look at the end of the machine's log.
 
-- **Is the service running?** `Get-Service HawkService` in PowerShell.
-  Start it with `Start-Service HawkService`.
+- **Is the agent running?** `Get-Service HawkAgent` in PowerShell.
+  Start it with `Start-Service HawkAgent`.
 - **Is it pointed at your relay?** The log says `relay: connected to ...`
   or which address failed; `hawk-setup status` shows the address too.
-  Change it with `hawk-setup install machine --relay <address>`.
+  Change it with `hawk-setup install agent --relay <address>`.
 - **`refusing ...: server key <pin> is not pinned`:** the relay's TLS key
   isn't the one the machine was given. Either the relay's key changed (a
   new certificate made without reusing the key), or a proxy in between
   presents its own. Set the right pin:
-  `hawk-setup install machine --pin <pin from the relay's log>`. The
+  `hawk-setup install agent --pin <pin from the relay's log>`. The
   machine retries every 30 seconds.
 - **Certificate errors:** a machine without a pin checks the relay's
   certificate against Windows' trusted roots, which a self-signed one
@@ -46,7 +46,7 @@ Its key hasn't been checked, so nobody can watch it. See
 - **Nobody is signed in at the PC.** An up-to-date machine shows the
   sign-in screen (see [signing in remotely](/docs/using#signing-in-remotely)).
   An older one needs someone to sign in at the PC, or an update.
-- Check that `hawk-capture.exe` sits beside `hawk-service.exe`, and look
+- Check that `hawk-capture.exe` sits beside `hawk-agent.exe`, and look
   in the machine's log for why capture didn't start.
 
 ## "The machine refused this connection"
@@ -69,7 +69,7 @@ message. Usually the share ended or changed: ask the owner.
 Either your access level doesn't include it (see
 [Sharing](/docs/sharing#access-levels)), or the machine's
 [config file](/docs/machine-config) doesn't allow it. Remember to restart
-the service after editing the config, and check the log for `config:`
+the agent after editing the config, and check the log for `config:`
 lines if a change didn't take.
 
 ## Ctrl+Alt+Del does nothing
@@ -77,7 +77,7 @@ lines if a change didn't take.
 The message under the screen says why. Usually it's Windows' policy on
 who may press `Ctrl+Alt+Del` in software, which has to allow services:
 
-- **Run `hawk-setup install machine` on the PC again.** It sets
+- **Run `hawk-setup install agent` on the PC again.** It sets
   `SoftwareSASGeneration` under
   `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System` to 1
   (services), or to 3 where it was 2 (ease of access apps), and leaves it

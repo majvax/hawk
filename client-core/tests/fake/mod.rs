@@ -1,4 +1,4 @@
-//! A stand-in for a machine, as machine/service behaves towards the relay:
+//! A stand-in for a machine, as agent/windows/service behaves towards the relay:
 //! for tests/relay.rs, and examples/fake-machine.rs to try an app on.
 
 // Each of the two uses its own part of it.
@@ -179,20 +179,20 @@ impl Viewer {
         self.seal(2, counter, &[b"\x03", text].concat(), b"hawk-clipboard-v1")
     }
 
-    /// A message of the file channel (machine/service/files.hpp). `counter`
+    /// A message of the file channel (agent/windows/service/files.hpp). `counter`
     /// is its own.
     #[allow(dead_code)] // Only by the pretend PC.
     pub fn seal_file(&self, counter: u64, op: u8, header: &Value, data: &[u8]) -> String {
         self.seal_message(3, counter, b"hawk-file-v1", op, header, data)
     }
 
-    /// The same of the metrics channel (machine/service/metrics.hpp).
+    /// The same of the metrics channel (agent/windows/service/metrics.hpp).
     #[allow(dead_code)] // Only by the pretend PC.
     pub fn seal_metrics(&self, counter: u64, op: u8, header: &Value, data: &[u8]) -> String {
         self.seal_message(5, counter, b"hawk-metrics-v1", op, header, data)
     }
 
-    /// The same of the shell channel (machine/service/shell.hpp and scripts.hpp).
+    /// The same of the shell channel (agent/windows/service/shell.hpp and scripts.hpp).
     #[allow(dead_code)] // Only by the tests.
     pub fn seal_shell(&self, counter: u64, op: u8, header: &Value, data: &[u8]) -> String {
         self.seal_message(4, counter, b"hawk-shell-v1", op, header, data)

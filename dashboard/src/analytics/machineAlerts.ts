@@ -1,5 +1,5 @@
 // Alerts with no dashboard open. A machine checks its own numbers against
-// its owner's rules (agent/src/alerts.rs, whose shapes these are) and asks the
+// its owner's rules (agent/linux/src/alerts.rs, whose shapes these are) and asks the
 // relay to tell them, by the ways set in Settings. The relay itself says when
 // a machine is offline (relay/src/machine_alerts.rs). Pure, so it's tested on
 // its own; what the open dashboard checks by itself is alerts.ts.

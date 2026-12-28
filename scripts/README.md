@@ -4,16 +4,16 @@
 release tooling (see [Releasing](../docs/009-releasing.md)).
 
 The PowerShell scripts below are the developer's way to run a build from
-`bin\` as the service. Installs from a release use `hawk-setup` instead
-([installer/](../installer/README.md)), which also locks down `C:\ProgramData\HawkService`,
+`bin\` as the Windows agent. Installs from a release use `hawk-setup` instead
+([installer/](../installer/README.md)), which also locks down `C:\ProgramData\HawkAgent`,
 registers updates and can uninstall cleanly. All require an **elevated**
 PowerShell prompt (right-click → Run as administrator). Run them on the
 Windows machine you are capturing, not the relay host.
 
 | Script | Purpose |
 |---|---|
-| `install-service.ps1` | Registers `hawk-service.exe` as the `HawkService` Windows service (LocalSystem, auto-start) and starts it. |
-| `uninstall-service.ps1` | Stops and removes the service. |
+| `install-agent.ps1` | Registers `hawk-agent.exe` as the `HawkAgent` Windows service (LocalSystem, auto-start) and starts it. |
+| `uninstall-agent.ps1` | Stops and removes it. |
 | `run-as-system.ps1` | Runs any executable once as `NT AUTHORITY\SYSTEM` for ad-hoc debugging. |
 | `test-drop.ps1` | Drops files with `hawk-capture` on the desktop, a folder and programs, as CI does. It takes over the mouse, and needs no administrator. |
 
@@ -25,11 +25,11 @@ enrollment code (valid for an hour), then on the PC:
 ```powershell
 # from the repo root, after building into bin\ (copy the exact command the
 # dashboard shows; it includes your relay's pin)
-powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -EnrollCode 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J -RelayPin wqsPIpg8...xW0=
+powershell -ExecutionPolicy Bypass -File scripts\install-agent.ps1 -EnrollCode 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J -RelayPin wqsPIpg8...xW0=
 ```
 
 The service connects to the relay (`wss://127.0.0.1:8080/v1/ws` by
-default — see `kRelayServerUrl` in `machine/service/main.cpp`) and enrolls:
+default — see `kRelayServerUrl` in `agent/windows/service/main.cpp`) and enrolls:
 
 - It creates an ECDSA P-256 key **inside the TPM** (Microsoft Platform
   Crypto Provider), non-exportable, so the private key never leaves the
@@ -47,7 +47,7 @@ default — see `kRelayServerUrl` in `machine/service/main.cpp`) and enrolls:
   admits only viewers the owner has signed a grant for (see
   [End-to-end encryption](../docs/003-encryption.md)). It logs its own key's fingerprint
   (`machine key fingerprint`) on every connect, for the owner to compare.
-- `C:\ProgramData\HawkService\machine.txt` records which machine it enrolled
+- `C:\ProgramData\HawkAgent\machine.txt` records which machine it enrolled
   as and the key's name (neither is secret). The code file is deleted once
   used; a rejected code is deleted too, and leaves the existing enrollment
   and key untouched. `access-state.txt` remembers the newest grant and
@@ -64,22 +64,22 @@ Reinstalling an enrolled machine needs neither option (pins already set are
 kept). To move a machine to another account, remove it in the dashboard and
 enroll it again with a new code; the old key is deleted from the TPM.
 
-Once enrolled, the service waits for a `start_capture` command. It launches `hawk-capture.exe` into the logged-on
+Once enrolled, the agent waits for a `start_capture` command. It launches `hawk-capture.exe` into the logged-on
 user's session on demand, so a user must be signed in at the console for
 capture to start. That same helper replays the viewer's mouse and keyboard
 with `SendInput`; the service passes the events to it over a private named
 pipe and never injects anything itself (Session 0 has no desktop to type
 into).
 
-Logs: `C:\ProgramData\HawkService\hawk-service.log`.
+Logs: `C:\ProgramData\HawkAgent\hawk-agent.log`.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\uninstall-service.ps1
+powershell -ExecutionPolicy Bypass -File scripts\uninstall-agent.ps1
 ```
 
 ## Notes
 
-- `hawk-capture.exe` must sit next to `hawk-service.exe`; the service looks
+- `hawk-capture.exe` must sit next to `hawk-agent.exe`; the service looks
   for it in its own directory.
 - Because the service runs in Session 0, it has no console — watch the log
   file above rather than expecting output in a window.

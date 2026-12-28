@@ -10,7 +10,7 @@
 //! A statement is UTF-8 text: a context line, then `key=value` lines, joined
 //! with "\n". It's signed with ECDSA P-256 / SHA-256 (r || s), and whoever
 //! checks it parses the signed text itself, so nothing is re-serialized.
-//! The machine (machine/service/e2e.cpp) and the dashboard
+//! The machine (agent/windows/service/e2e.cpp) and the dashboard
 //! (dashboard/src/security/e2e.ts) read the same formats.
 
 use std::collections::HashMap;

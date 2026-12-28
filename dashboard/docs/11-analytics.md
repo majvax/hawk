@@ -118,7 +118,7 @@ naming the process and its PID.
 - **Never:** Windows' own (System, `csrss`, `wininit`, `smss`, `lsass`,
   `services`, `winlogon`, `svchost`, `dwm`, `fontdrvhost` and the like:
   ending a service host can make Windows restart), anything Windows marks critical or
-  protects, and Hawk's own service and capture helper: ending those would
+  protects, and Hawk's own agent and capture helper: ending those would
   stop the machine or cut you off. The machine says why it refused.
 - **The right one:** the machine finds it by PID and the time it started,
   so a process that ended and whose PID went to a new one is never the one

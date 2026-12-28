@@ -30,7 +30,7 @@ from pathlib import Path
 
 # Artifact name in the manifest -> file name pattern ({v} is the version).
 ARTIFACTS = {
-    "machine-windows-x64": "hawk-machine-{v}-windows-x64.zip",
+    "agent-windows-x64": "hawk-agent-{v}-windows-x64.zip",
     "setup-windows-x64": "hawk-setup-{v}-windows-x64.exe",
     "app-windows-x64": "hawk-app-{v}-windows-x64-setup.exe",
     "app-linux-x64": "hawk-app-{v}-linux-x64.AppImage",

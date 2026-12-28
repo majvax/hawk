@@ -5,7 +5,7 @@ import { packFolder } from "./folders.js";
 const NONE = new Uint8Array(0);
 const PLACE = { x: 0.25, y: 0.5, display: "DISPLAY1" };
 
-// The machine's side (machine/service/files.cpp), which takes every file at
+// The machine's side (agent/windows/service/files.cpp), which takes every file at
 // once, and what it was asked.
 function machine(places: boolean, takes = true, folders = true) {
   const manager = new FileManager(() => {});
@@ -95,7 +95,7 @@ function entry(name: string, what: Tree | string): FileSystemEntry {
 }
 const packed = (tree: Tree) => packFolder(entry("Photos", tree) as FileSystemDirectoryEntry);
 
-// As machine/service/folder.cpp unpacks it.
+// As agent/windows/service/folder.cpp unpacks it.
 async function unpack(pack: Blob): Promise<Record<string, string | null>> {
   const bytes = await pack.arrayBuffer();
   let at = 8 + Number(new DataView(bytes).getBigUint64(0, true));

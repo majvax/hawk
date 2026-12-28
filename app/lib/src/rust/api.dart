@@ -369,7 +369,7 @@ sealed class AppEvent with _$AppEvent {
   }) = AppEvent_Outputs;
 
   /// How the machine is doing, as JSON, by the ops of
-  /// machine/service/metrics.hpp.
+  /// agent/windows/service/metrics.hpp.
   const factory AppEvent.metrics({required int op, required String data}) =
       AppEvent_Metrics;
 
@@ -402,7 +402,7 @@ sealed class AppEvent with _$AppEvent {
   const factory AppEvent.stats({required Stats stats}) = AppEvent_Stats;
 
   /// From the machine's shells: an op, a JSON header and bytes, as in
-  /// machine/service/shell.hpp.
+  /// agent/windows/service/shell.hpp.
   const factory AppEvent.shell({
     required int op,
     required String header,
@@ -989,7 +989,7 @@ sealed class ScriptEvent with _$ScriptEvent {
     required bool elevated,
   }) = ScriptEvent_Elevated;
 
-  /// An op, a JSON header and bytes, as in machine/service/scripts.hpp.
+  /// An op, a JSON header and bytes, as in agent/windows/service/scripts.hpp.
   const factory ScriptEvent.message({
     required String machine,
     required int op,

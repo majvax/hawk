@@ -34,7 +34,7 @@ fi
 
 openssl req -x509 "${key_args[@]}" -days 365 \
   -out certs/dev-cert.pem \
-  -subj "/CN=hawk-service-dev" \
+  -subj "/CN=hawk-agent-dev" \
   -addext "subjectAltName=$san"
 
 echo "Wrote relay/certs/dev-cert.pem for $san"

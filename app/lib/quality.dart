@@ -4,7 +4,7 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// The stream's presets, as in dashboard/src/stream/quality.ts: change them
-/// together. The machine holds the numbers (machine/service/quality.hpp).
+/// together. The machine holds the numbers (agent/windows/service/quality.hpp).
 enum Quality {
   auto('Auto', 'Follows the connection, from 0.5 to 12 Mb/s'),
   low('Low', '1 Mb/s, 30 fps'),

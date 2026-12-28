@@ -5,14 +5,14 @@ whether its clipboard can be read, whether files can be sent to it, and
 whether it gives out shells. They're set in a file on the PC:
 
 ```
-C:\ProgramData\HawkService\config.toml
+C:\ProgramData\HawkAgent\config.toml
 ```
 
-The service reads it **when it starts**. After editing it, restart the
+The agent reads it **when it starts**. After editing it, restart its
 service, from an elevated PowerShell:
 
 ```powershell
-Restart-Service HawkService
+Restart-Service HawkAgent
 ```
 
 The owner can also change it from the dashboard, in the machine's
@@ -24,7 +24,7 @@ With no file, every feature has its defaults: sound **on**, clipboard
 **A mistake never opens up more than the defaults.** A file that doesn't
 parse, an unknown value, or the same table written twice turns that
 feature **off**, and the log says why
-(`C:\ProgramData\HawkService\hawk-service.log`, lines starting `config:`).
+(`C:\ProgramData\HawkAgent\hawk-agent.log`, lines starting `config:`).
 
 ## On Linux
 
@@ -99,7 +99,7 @@ keys = ["shell.enabled", "shell.command", "shell.system", "jobs.enabled", "files
 
 The machine's **Config** tab shows this file as a form, with each
 setting's default and a line about it. It needs a live connection to the
-machine, and a machine whose service is new enough (older ones don't show
+machine, and a machine whose agent is new enough (older ones don't show
 it).
 
 - **Control** shares can read it. Only the **owner** can change it, after
@@ -111,7 +111,7 @@ it).
   picture pauses for a moment while the machine's capture restarts), and
   so does `stream.quality`, without a pause, unless a viewer picked a
   preset for the stream that's running.
-  Settings marked **after restart** take effect when the service next
+  Settings marked **after restart** take effect when the agent next
   starts. Viewers already connected see a clipboard change in their menu
   the next time they connect, but the machine holds them to it at once.
 - If the file was edited on the machine since the tab loaded it, the
@@ -204,7 +204,7 @@ Gives a terminal on the machine to the owner and to **Shell only** shares.
   account can come back to it from any device. `0` ends it as its viewer
   leaves.
 - **Close**, that time running out, the share expiring or being revoked, and
-  the PC or the service restarting all end it, with everything it started.
+  the PC or the agent restarting all end it, with everything it started.
   A one-viewing share's shells end when it leaves.
 - Each account can have 4 shells, and the machine 8, counting the ones left
   running.
@@ -224,10 +224,10 @@ and `enabled = false` in `[[jobs]]` turns them off while shells stay on.
   machine keeps and runs by itself. Turning scripts or shells off stops those
   too, and turning `shell.system` off those that run as SYSTEM.
 - The machine keeps the last hundred, with the last 256 KB each printed, in
-  `C:\ProgramData\HawkService\scripts`. Viewers can't delete them; removing the
+  `C:\ProgramData\HawkAgent\scripts`. Viewers can't delete them; removing the
   machine does.
 - What's kept has who sent each, whether it ran as SYSTEM and how it ended. The
-  service's log has its name and how it ended too.
+  agent's log has its name and how it ended too.
 
 ## Metrics
 
@@ -235,7 +235,7 @@ The machine's health for the **Analytics** and **Processes** tabs, and what's
 in it for **Inventory**. On by default: nothing leaves the machine unless someone allowed asks for it.
 
 - The machine samples itself once a second and keeps the history itself,
-  in `C:\ProgramData\HawkService\metrics`: every second for the last
+  in `C:\ProgramData\HawkAgent\metrics`: every second for the last
   hour, every minute for `history_days` (about 100 KB a day). Nothing is
   stored on the relay.
 - `enabled = false` stops the sampling and closes these tabs for everyone.

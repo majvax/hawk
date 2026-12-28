@@ -1,88 +1,15 @@
 # Agent
 
-`hawk-agent` makes a Linux computer a Hawk machine: its terminal, how
-busy it is, and its screen on desktops that allow it. It's a system service, and
-what it starts for viewers is the signed-in user's. How to install it is in
-`/docs/machine` in the dashboard
-([dashboard/docs/03-machine.md](../dashboard/docs/03-machine.md)).
+What runs on a machine, so that its owner can reach it: `hawk-agent`, a service
+that starts with the computer and keeps a connection to the relay. There are two,
+one for each system:
 
-To the relay and the viewers it's what `machine/service` is on Windows: it
-proves its own key, lets in only who the owner signed for, and seals what it
-sends. `src/access.rs`, `src/hub.rs`, `src/shells.rs` and `src/config.rs` mirror
-`machine/service/e2e.cpp`, `shell.cpp` and `config.cpp`: change them together.
-What each share may do, and what's on by default, is the same on both.
+| Folder | What it is | Language |
+|---|---|---|
+| [windows/](windows/README.md) | `hawk-agent.exe`, and `hawk-capture.exe` for the screen | C++ |
+| [linux/](linux/README.md) | `hawk-agent` | Rust |
 
-| File | |
-|---|---|
-| `src/unix.rs` | The commands. |
-| `src/service.rs`, `hawk-agent.service` | Installing it, and removing it. |
-| `src/account.rs` | Who is signed in, and starting programs as them. |
-| `src/state.rs` | This machine's key and what it remembers, on disk. |
-| `src/config.rs` | What its owner allows (`config.toml`), and changing it from the dashboard. |
-| `src/access.rs` | Who the owner's signatures let in. |
-| `src/hub.rs` | The viewers here now, and the encryption with each. |
-| `src/shells.rs`, `pty.rs`, `history.rs` | The shells. |
-| `src/scripts.rs` | Scripts sent to it, and what they printed. As in `machine/service/scripts.cpp`: change them together. |
-| `src/waiting.rs` | Scripts left for it while it was off. As in `machine/service/waiting.cpp`: change them together. |
-| `src/schedule.rs` | When those that run by themselves are due. As in `machine/service/schedule.hpp`. |
-| `src/desk.rs` | The screen, through a helper that runs as whoever is signed in. |
-| `src/screen/wayland.rs` | The desktop: its screens, and what it says. |
-| `src/screen/capture.rs` | Taking pictures while someone watches. |
-| `src/screen/ffmpeg.rs`, `flv.rs` | Encoding them. |
-| `src/screen/input.rs`, `inject.rs`, `keymap.rs` | The mouse and keyboard. |
-| `src/metrics/` | How busy the computer is, and has been: `read.rs` from `/proc` and `/sys`, `mod.rs` the history. |
-| `src/relay.rs` | Enrolling, and the connection. |
-
-It lists what it has as its features: `shell`, `metrics`, `config`, and `screen`
-when there's a desktop to show. The relay offers viewers nothing else. Whether
-its config lets anyone use them, it says as each viewer joins.
-
-## Accounts
-
-- **The service is root's**, so that a shell can't read the machine's key or
-  change its config: `/var/lib/hawk-agent` and `/etc/hawk-agent`.
-- **Who is signed in** is whoever has the session shown on `seat0`, from logind's
-  files in `/run/systemd`. While nobody has, it's `shell.user`, which Windows has
-  no such thing for: a Linux server has nobody at its screen, ever. Never root.
-- **Changing user is the last thing before a program starts** (`Account::enter`),
-  with nothing of the service's environment left.
-- **The desktop is only its user's.** So the service starts itself again as them
-  (`hawk-agent desktop`), and the two talk over a pipe. That helper is started and
-  ended as people sign in and out, and holds no keys.
-- **Run as an ordinary user**, everything is that user's, as in the tests.
-
-## The screen
-
-- **wlroots' protocols, not the portal.** The desktop portal asks whoever sits
-  there each time, and Hyprland's can't take the mouse and keyboard at all. So
-  this is for Hyprland, Sway and the like; GNOME and KDE need the portal.
-- **A picture is taken when something changed** (`copy_with_damage`), at most
-  60 times a second. A still screen is sent again 10 times a second.
-- **`ffmpeg` is a program of its own.** The agent is static, for every
-  distribution, so it can't load libraries. Pictures go to it without being
-  copied (`sendfile` from the memory shared with the desktop), and come back as
-  FLV, which says where each ends. Not with `-fflags nobuffer`: that loses the
-  first picture, which on a still screen is the only one.
-- **A keyframe or another bitrate is a new `ffmpeg`**, which takes about 60 ms.
-- **Two keyboards**: one with the desktop's own layout for keys and shortcuts,
-  one with a layout made of the characters typed, for text.
-
-Closing a shell hangs up on it, as closing a terminal window does. What was
-started to outlive that (`nohup`, `tmux`) does, unlike on Windows.
-
-## Build and test
-
-From the repository's root:
-
-```sh
-cargo build --release -p hawk-agent
-cargo build -p hawk-relay
-HAWK_RELAY_BIN=target/debug/hawk-relay cargo test -p hawk-agent -- --include-ignored
-```
-
-The last tests go through a real relay: a shell, as your own user, and the
-screen of a desktop started for it (`tests/relay.rs` says how). They never see
-the desktop you're using.
-
-`tests/service/run.sh` installs the service in a container with a systemd of its
-own, and has somebody sign in at its screen. It needs `podman`.
+To the relay and the viewers they're the same thing. Both prove the machine's own
+key, let in only who its owner signed for, check every request themselves, and seal
+what they send. What a share may do, the config file and its defaults are the same
+on both: change them together.

@@ -9,7 +9,7 @@ import 'schedules.dart';
 import 'script_results.dart';
 import 'src/rust/api.dart';
 
-/// The numbers of agent/src/scripts.rs, which has the table of messages.
+/// The numbers of agent/linux/src/scripts.rs, which has the table of messages.
 abstract final class ScriptOp {
   static const run = 32, part = 33, watch = 34, ack = 35, stop = 36, runs = 37;
   static const schedule = 38, schedules = 39, unschedule = 40, pause = 41, script = 42;

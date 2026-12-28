@@ -16,7 +16,7 @@
 //   stream key wrapped for this viewer; frames are AES-GCM under it, and
 //   input is sealed under a key only this viewer and the machine share.
 //
-// The formats match relay/src/e2e.rs and machine/service/e2e.cpp.
+// The formats match relay/src/e2e.rs and agent/windows/service/e2e.cpp.
 
 import type { EnrollmentCode, ShareTerms, SignedStatement } from "../api.js";
 import * as api from "../api.js";
@@ -249,18 +249,18 @@ const DISPLAY_AAD = utf8("hawk-display-v1");
 // Ctrl+Alt+Del, and the machine's answer to it on the reply key.
 const SAS_AAD = utf8("hawk-sas-v1");
 // The first byte of that answer; must match kSasSent and kSasFailed in
-// machine/service/e2e.cpp.
+// agent/windows/service/e2e.cpp.
 const SAS_SENT = 1;
 const SAS_FAILED = 2;
 // A process to end, and the machine's answer to it on the reply key.
 const END_PROCESS_AAD = utf8("hawk-end-process-v1");
 // The first byte of that answer; must match kEndProcessEnded and
-// kEndProcessFailed in machine/service/e2e.cpp.
+// kEndProcessFailed in agent/windows/service/e2e.cpp.
 const END_PROCESS_ENDED = 1;
 const END_PROCESS_FAILED = 2;
 const CONFIG_AAD = utf8("hawk-config-v1");
 // The byte a sealed power request carries; must match PowerAction in
-// machine/service/power.hpp.
+// agent/windows/service/power.hpp.
 const POWER_ACTIONS: Record<PowerAction, number> = {
   lock: 1,
   sign_out: 2,

@@ -233,7 +233,7 @@ own certificate (with certbot: `--reuse-key`).
 `generate-dev-cert.sh` also reuses the existing key. To move to a new key:
 
 1. Add the new pin on every machine first, alongside the old one:
-   `hawk-setup install machine --pin <old> --pin <new>`.
+   `hawk-setup install agent --pin <old> --pin <new>`.
 2. Then switch the relay to the new key.
 
 ## Passkeys

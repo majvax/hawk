@@ -2,15 +2,15 @@
 
 For a Linux computer, see [Linux computers](#linux-computers).
 
-Each Windows PC you want to reach runs `hawk-service`, a Windows service
-that starts at boot. When someone watches, it launches `hawk-capture`
+Each Windows PC you want to reach runs the **agent**, `hawk-agent`: a
+Windows service that starts at boot. When someone watches, it launches `hawk-capture`
 into the signed-in user's session, which captures the screen and replays
 the viewer's mouse and keyboard.
 
 ## 1. Get hawk-setup
 
 Download `hawk-setup-<version>-windows-x64.exe` from the project's
-releases. It's the whole install: it fetches the service from the same
+releases. It's the whole install: it fetches the agent from the same
 release, checks it against the release's signature, and sets it up.
 
 Windows may warn that the file is from an unknown publisher: the releases
@@ -34,7 +34,7 @@ The code is made in your browser, and the relay only ever sees its hash.
 **Leave this browser tab open** until the machine shows up: this browser
 uses the code to check the machine's key, and vouches for it on its own.
 
-## 3. Install the service
+## 3. Install the agent
 
 Run `hawk-setup.exe`. If the setup file is next to it, it offers to set up
 the PC with that relay, named on the button. **Check that it's yours**:
@@ -50,11 +50,11 @@ It then checks everything before it changes anything:
 - whether there's a TPM for the machine's key;
 - that the relay answers, **with the key you pinned**.
 
-Then it installs to `C:\Program Files\Hawk\Service`, registers `HawkService`
+Then it installs to `C:\Program Files\Hawk\Agent`, registers `HawkAgent`
 (LocalSystem, starts at boot, restarts if it ever fails), lets services
 press `Ctrl+Alt+Del` (Windows' `SoftwareSASGeneration` policy, for
 [Ctrl+Alt+Del](/docs/using#ctrl-alt-del) from the live view; left alone if
-it already allows that), and shows the machine enrolling. The service:
+it already allows that), and shows the machine enrolling. The agent:
 
 - creates the machine's key **inside the TPM**, where it can't be copied
   off the PC. Without a usable TPM, it uses the Windows software key store
@@ -72,7 +72,7 @@ The dashboard shows the same install as one command, for scripts and PCs
 you reach without a screen. In an elevated terminal:
 
 ```powershell
-hawk-setup install machine --relay relay.example.com --pin wqsPIpg8...xW0= --code 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J
+hawk-setup install agent --relay relay.example.com --pin wqsPIpg8...xW0= --code 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J
 ```
 
 | Option | Meaning |
@@ -97,7 +97,7 @@ or closed the tab), nobody can watch it until you check its key yourself:
 
 1. Open the machine's **Machine** tab and note the fingerprint.
 2. On the PC, find the line `machine key fingerprint` in
-   `C:\ProgramData\HawkService\hawk-service.log`.
+   `C:\ProgramData\HawkAgent\hawk-agent.log`.
 3. If they match, press **The fingerprints match**.
 
 If the dashboard says the key doesn't match the code you made, don't
@@ -107,8 +107,8 @@ trust it: remove the machine and enroll it again with a new code.
 
 On Linux you get a **terminal**, and on some desktops the **screen**, with
 the mouse and keyboard, and its [**analytics**](/docs/analytics). There's no
-sound, clipboard or files yet. One program does it, `hawk-agent`, which runs as a
-service, as on Windows.
+sound, clipboard or files yet. The agent is one program,
+`hawk-agent`, which runs as a service, as on Windows.
 
 ![A Linux desktop in the app, with two terminals side by side](images/linux-screen.png)
 
@@ -136,7 +136,7 @@ most distributions have. Its log is `journalctl -u hawk-agent`.
 
 ### Whose shells they are
 
-The service is root's, and what it starts isn't:
+The agent runs as root, and what it starts doesn't:
 
 - **Shells and scripts are the signed-in user's**, whoever sits at the screen, as on
   Windows. That user can't read this machine's key or change its config file
@@ -225,15 +225,15 @@ sudo systemctl restart hawk-agent
 
 | Path | What |
 |---|---|
-| `C:\Program Files\Hawk\Service` | The service, the capture helper and hawk-setup. (`C:\Program Files\Hawk` itself is the desktop app's.) |
-| `C:\ProgramData\HawkService\hawk-service.log` | The service's log. It has no console window; look here. |
-| `C:\ProgramData\HawkService\config.toml` | What the machine allows. See [Machine config file](/docs/machine-config). |
-| `C:\ProgramData\HawkService\machine.txt` | Which machine it enrolled as, and its key's name. Not secret. |
-| `C:\ProgramData\HawkService\owner-key.txt` | The owner's key it trusts. |
-| `C:\ProgramData\HawkService\relay-pins.txt` | The relay pins it accepts. |
+| `C:\Program Files\Hawk\Agent` | The agent, its capture helper and hawk-setup. (`C:\Program Files\Hawk` itself is the desktop app's.) |
+| `C:\ProgramData\HawkAgent\hawk-agent.log` | The agent's log. It has no console window; look here. |
+| `C:\ProgramData\HawkAgent\config.toml` | What the machine allows. See [Machine config file](/docs/machine-config). |
+| `C:\ProgramData\HawkAgent\machine.txt` | Which machine it enrolled as, and its key's name. Not secret. |
+| `C:\ProgramData\HawkAgent\owner-key.txt` | The owner's key it trusts. |
+| `C:\ProgramData\HawkAgent\relay-pins.txt` | The relay pins it accepts. |
 
 Only SYSTEM and administrators can read or change anything in
-`C:\ProgramData\HawkService`: hawk-setup restricts it, so nobody else using
+`C:\ProgramData\HawkAgent`: hawk-setup restricts it, so nobody else using
 the PC can change what the machine allows.
 
 ## Removing or moving a machine
@@ -241,9 +241,9 @@ the PC can change what the machine allows.
 - **Remove** it from the dashboard (*Machine* tab, owner only): the relay
   forgets its key, disconnects it, and everyone it was shared with loses
   it.
-- **Uninstall** it on the PC: *Settings → Apps → Hawk (machine service)*,
+- **Uninstall** it on the PC: *Settings → Apps → Hawk Agent*,
   or run hawk-setup again and choose **Uninstall**, or from an elevated
-  terminal `hawk-setup uninstall machine`. It deletes the machine's key
+  terminal `hawk-setup uninstall agent`. It deletes the machine's key
   from the TPM too; `--keep-data` keeps the key and settings for a
   reinstall. The `Ctrl+Alt+Del` policy goes back to what it was, unless
   it was changed since.

@@ -8,7 +8,7 @@ import 'src/rust/api.dart';
 
 // How a machine is doing, as in dashboard/src/analytics/metrics.ts: change them
 // together. The machine measures itself once a second and keeps its own
-// history; the messages are in machine/service/metrics.hpp.
+// history; the messages are in agent/windows/service/metrics.hpp.
 
 abstract final class MetricsOp {
   static const subscribe = 1;

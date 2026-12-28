@@ -4,13 +4,13 @@
     Runs an executable once as NT AUTHORITY\SYSTEM via a throwaway scheduled task.
 
 .DESCRIPTION
-    Useful for reproducing what hawk-service sees at runtime without installing
-    it as a service - e.g. launching hawk-service.exe under SYSTEM to inspect
+    Useful for reproducing what hawk-agent sees at runtime without installing
+    it as a service - e.g. launching hawk-agent.exe under SYSTEM to inspect
     its log, or testing CreateProcessAsUser behaviour from a SYSTEM context.
 
-    Note: hawk-service.exe itself expects to be started by the Service Control
+    Note: hawk-agent.exe itself expects to be started by the Service Control
     Manager (it calls StartServiceCtrlDispatcher), so for the real service use
-    install-service.ps1. This helper is for ad-hoc SYSTEM-context debugging.
+    install-agent.ps1. This helper is for ad-hoc SYSTEM-context debugging.
 
 .PARAMETER Exe
     Path to the executable to run.

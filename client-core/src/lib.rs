@@ -4,7 +4,7 @@
 //!
 //! It speaks the same formats as the web dashboard (e2e.ts and keys.ts in
 //! dashboard/src/security), the relay (relay/src/e2e.rs) and the machine
-//! (machine/service/e2e.cpp). `tests/vectors.json` is made by the dashboard's
+//! (agent/windows/service/e2e.cpp). `tests/vectors.json` is made by the dashboard's
 //! code and checked by both.
 //!
 //! - [`api`]: the relay's HTTP API, and signing in ([`api::Api::log_in`]).

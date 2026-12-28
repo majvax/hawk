@@ -37,7 +37,7 @@ pub fn install(overrides: &Overrides, report: &Report) -> Result<(), String> {
         report.ok(format!("The app is already installed ({current})"));
         return Ok(());
     }
-    let staging = crate::machine::app_staging()?;
+    let staging = crate::agent::app_staging()?;
     let setup = release.fetch(ARTIFACT, &staging.0, report)?;
     report.step(format!("Installing the app {}", release.manifest.version));
     let status = Command::new(&setup).arg("/S").status().map_err(|error| format!("running the app's installer: {error}"))?;

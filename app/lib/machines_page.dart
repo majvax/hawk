@@ -849,7 +849,7 @@ class _MachinesPageState extends State<MachinesPage> {
   Widget _updateButton(Machine machine, String update) {
     final installing = _installing[machine.id] == update;
     return Tooltip(
-      message: 'The machine checks the release\'s signature before installing it, then restarts its service',
+      message: 'The machine checks the release\'s signature before installing it, then restarts its agent',
       child: HawkButton(
         installing ? 'Installing…' : 'Update to $update',
         look: Look.accent,

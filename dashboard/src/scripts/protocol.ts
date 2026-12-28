@@ -1,5 +1,5 @@
-// Scripts, the dashboard's side of agent/src/scripts.rs (which has the table
-// of messages) and machine/service/scripts.hpp: change them together. They
+// Scripts, the dashboard's side of agent/linux/src/scripts.rs (which has the table
+// of messages) and agent/windows/service/scripts.hpp: change them together. They
 // go over the shell channel, sealed like the rest of it.
 
 export const SCRIPT_OP = {

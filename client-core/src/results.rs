@@ -1,6 +1,6 @@
 //! Copies of how scripts went, which machines leave on the relay for the
 //! account that sent them, and which only that account can open. As in
-//! dashboard/src/scripts/copies.ts and machine/service/scripts.cpp: change
+//! dashboard/src/scripts/copies.ts and agent/windows/service/scripts.cpp: change
 //! them together.
 //!
 //! Whoever sends a script hands the machine a key made for this alone, and

@@ -8,7 +8,7 @@
 !installer
 !desktop-app
 !client-core
-!agent
+!agent/linux
 !app/rust
 !relay
 !dashboard

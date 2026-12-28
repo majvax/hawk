@@ -79,7 +79,7 @@ class _ConfigPaneState extends State<ConfigPane> {
           Padding(
             padding: const EdgeInsets.only(bottom: 16),
             child: Text(
-              'Saved on the machine.${_needsRestart ? ' What\'s marked "after restart" takes effect when its service '
+              'Saved on the machine.${_needsRestart ? ' What\'s marked "after restart" takes effect when its agent '
                         'next starts.' : ''}',
               style: const TextStyle(color: Hawk.ok),
             ),
@@ -136,7 +136,7 @@ class _ConfigPaneState extends State<ConfigPane> {
           ),
         if (!setting.live)
           const Tooltip(
-            message: 'Takes effect when the machine\'s service next starts',
+            message: 'Takes effect when the machine\'s agent next starts',
             child: Tag('After restart', tone: Hawk.idle),
           ),
       ],

@@ -68,7 +68,7 @@ export function formatBitrate(kbps: number): string {
 
 // The same three things hawk-setup's window asks for, as one command for
 // a script or a terminal.
-function installCommand(enrollment: EnrollmentCode, program = "hawk-setup install machine"): string {
+function installCommand(enrollment: EnrollmentCode, program = "hawk-setup install agent"): string {
   const pin = enrollment.relayPin === null ? "" : ` --pin ${enrollment.relayPin}`;
   return `${program} --relay ${relayHost()}${pin} --code ${enrollment.code}`;
 }
@@ -486,7 +486,7 @@ function MachineStrip({
               className="btn btn-sm btn-accent"
               style={{ marginLeft: 8 }}
               disabled={installing === machine.updateAvailable}
-              title="The machine checks the release's signature before installing it, then restarts its service"
+              title="The machine checks the release's signature before installing it, then restarts its agent"
               onClick={() => {
                 setInstalling(machine.updateAvailable ?? null);
                 onInstallUpdate(machine.id);
@@ -1882,7 +1882,7 @@ function ConfigTab({
       {!secured && <NotConnected dashboard={dashboard} machine={machine} viewing={viewing} onConnect={onConnect} />}
       {secured && !supported && (
         <div className="empty">
-          This machine's service is too old to show its config here. Update it, or edit config.toml on the machine.
+          This machine's agent is too old to show its config here. Update it, or edit config.toml on the machine.
         </div>
       )}
       {secured && supported && owner && !dashboard.elevated && (

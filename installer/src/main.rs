@@ -1,17 +1,17 @@
 //! hawk-setup: installs, updates and removes Hawk.
 //!
-//! One program for every part: the machine service and the desktop app on
+//! One program for every part: the agent and the desktop app on
 //! Windows, the relay on Linux. Without arguments on Windows it opens a
 //! window that walks through the same steps; with a command it's a plain
 //! command-line tool that never opens a window, for scripts and servers.
 //!
-//! It's also the updater: the machine service and the relay's timer run
+//! It's also the updater: the agent and the relay's timer run
 //! `hawk-setup update`, so an update is checked and applied the same way an
 //! install is.
 
 mod archive;
 #[cfg_attr(not(windows), allow(dead_code))]
-mod machine_config;
+mod agent_config;
 mod probe;
 mod release;
 mod report;
@@ -23,7 +23,7 @@ mod app;
 #[cfg(all(windows, feature = "gui"))]
 mod gui;
 #[cfg(windows)]
-mod machine;
+mod agent;
 #[cfg(unix)]
 mod proxy;
 #[cfg(unix)]
@@ -42,7 +42,7 @@ use crate::release::Overrides;
 use crate::report::Report;
 
 /// What `update --check` exits with when a newer release is out (the
-/// machine service reads it).
+/// agent reads it).
 const EXIT_UPDATE_AVAILABLE: u8 = 10;
 
 #[derive(Parser)]
@@ -77,7 +77,7 @@ enum Command {
     /// Remove a part of Hawk from this computer.
     Uninstall {
         part: Part,
-        /// Machine: keep the settings and the machine key, for a reinstall.
+        /// Agent: keep the settings and the machine key, for a reinstall.
         #[arg(long)]
         keep_data: bool,
         /// Relay: also delete the database, settings and TLS key.
@@ -97,8 +97,8 @@ enum Command {
 
 #[derive(Subcommand)]
 enum InstallPart {
-    /// The service that makes this Windows PC reachable from your relay.
-    Machine {
+    /// The agent: makes this Windows PC reachable from your relay.
+    Agent {
         /// The relay's address, as the dashboard shows it with the code.
         #[arg(long)]
         relay: Option<String>,
@@ -119,7 +119,7 @@ enum InstallPart {
         /// repair keeps what's set.
         #[arg(long, value_enum)]
         files: Option<Switch>,
-        /// A shell for dev and owner shares, as the signed-in user. Off on a
+        /// A shell for the owner and terminal-only shares, as the signed-in user. Off on a
         /// new machine; a repair keeps what's set.
         #[arg(long, value_enum)]
         shell: Option<Switch>,
@@ -188,7 +188,7 @@ enum InstallPart {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Part {
-    Machine,
+    Agent,
     Relay,
     App,
 }
@@ -319,7 +319,7 @@ fn unsupported(what: &str) -> String {
 fn install(part: InstallPart, report: &Report) -> Result<(), String> {
     match part {
         #[cfg(windows)]
-        InstallPart::Machine { relay, pins, code, setup_file, updates, files, shell, wait, unsigned_from, source } => {
+        InstallPart::Agent { relay, pins, code, setup_file, updates, files, shell, wait, unsigned_from, source } => {
             let (relay, pins, code) = match setup_file {
                 None => (relay, pins, code),
                 Some(path) => {
@@ -333,8 +333,8 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     (Some(file.relay), file.pin.into_iter().collect(), Some(file.code))
                 }
             };
-            machine::install(
-                machine::InstallOptions {
+            agent::install(
+                agent::InstallOptions {
                     relay,
                     pins,
                     code,
@@ -428,7 +428,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
             )
         }
         #[allow(unreachable_patterns)]
-        InstallPart::Machine { .. } => Err(unsupported("machine service")),
+        InstallPart::Agent { .. } => Err(unsupported("agent this way (on Linux, hawk-agent installs itself)")),
         #[allow(unreachable_patterns)]
         InstallPart::Relay { .. } => Err(unsupported("relay (it runs on Linux)")),
         #[allow(unreachable_patterns)]
@@ -445,9 +445,9 @@ fn update(part: Part, check: bool, scheduled: bool, overrides: &Overrides, repor
     };
     match part {
         #[cfg(windows)]
-        Part::Machine => match machine::update(check, overrides, report)? {
-            machine::UpdateOutcome::Available(version) => Ok(available(&version)),
-            machine::UpdateOutcome::UpToDate | machine::UpdateOutcome::Updated => Ok(0),
+        Part::Agent => match agent::update(check, overrides, report)? {
+            agent::UpdateOutcome::Available(version) => Ok(available(&version)),
+            agent::UpdateOutcome::UpToDate | agent::UpdateOutcome::Updated => Ok(0),
         },
         #[cfg(unix)]
         Part::Relay => match relay::update(check, scheduled, overrides, report)? {
@@ -465,7 +465,7 @@ fn update(part: Part, check: bool, scheduled: bool, overrides: &Overrides, repor
 fn uninstall(part: Part, keep_data: bool, delete_data: bool, report: &Report) -> Result<(), String> {
     match part {
         #[cfg(windows)]
-        Part::Machine => machine::uninstall(keep_data, report),
+        Part::Agent => agent::uninstall(keep_data, report),
         #[cfg(windows)]
         Part::App => app::uninstall(report),
         #[cfg(unix)]
@@ -478,31 +478,31 @@ fn uninstall(part: Part, keep_data: bool, delete_data: bool, report: &Report) ->
 fn status(json: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
-        let machine = machine::summary();
+        let agent = agent::summary();
         let app = app::installed_version();
         if json {
-            let value = serde_json::json!({ "machine": machine, "app": app });
+            let value = serde_json::json!({ "agent": agent, "app": app });
             println!("{}", serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?);
             return Ok(());
         }
-        println!("Machine service");
-        if machine.installed {
-            println!("  version   {}", machine.version.as_deref().unwrap_or("unknown"));
-            println!("  service   {}", machine.service.as_deref().unwrap_or("missing"));
-            if let Some(status) = &machine.status {
-                println!("  status    {}", machine::describe(status));
+        println!("Agent");
+        if agent.installed {
+            println!("  version   {}", agent.version.as_deref().unwrap_or("unknown"));
+            println!("  service   {}", agent.service.as_deref().unwrap_or("missing"));
+            if let Some(status) = &agent.status {
+                println!("  status    {}", agent::describe(status));
             }
-            if machine.settings_read || windows::is_admin() {
-                println!("  relay     {}", machine.relay.as_deref().unwrap_or("not set"));
-                println!("  updates   {}", machine.update_policy.as_deref().unwrap_or("notify"));
-                println!("  files     {}", if machine.files { "on" } else { "off" });
-                println!("  shell     {}", if machine.shell { "on" } else { "off" });
+            if agent.settings_read || windows::is_admin() {
+                println!("  relay     {}", agent.relay.as_deref().unwrap_or("not set"));
+                println!("  updates   {}", agent.update_policy.as_deref().unwrap_or("notify"));
+                println!("  files     {}", if agent.files { "on" } else { "off" });
+                println!("  shell     {}", if agent.shell { "on" } else { "off" });
             } else {
                 println!("  settings  run this as an administrator to see them");
             }
-        } else if let Some(service) = &machine.service {
-            println!("  service   {service}, registered by an earlier install (install-service.ps1)");
-            println!("            run hawk-setup install machine --relay <address> to take it over");
+        } else if let Some(service) = &agent.service {
+            println!("  service   {service}, registered by an earlier install (install-agent.ps1)");
+            println!("            run hawk-setup install agent --relay <address> to take it over");
         } else {
             println!("  not installed");
         }

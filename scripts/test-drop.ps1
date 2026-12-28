@@ -31,7 +31,7 @@ function File($name) {
     $path
 }
 
-# Lets the files go at that pixel, as hawk-service would, and gives the answer.
+# Lets the files go at that pixel, as hawk-agent would, and gives the answer.
 function Drop([int]$x, [int]$y, [string[]]$paths, [scriptblock]$meanwhile) {
     $start = [System.Diagnostics.ProcessStartInfo]::new($Capture)
     $culture = [cultureinfo]::InvariantCulture

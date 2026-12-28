@@ -1,0 +1,7 @@
+# sam signs in at the screen, on a desktop that needs no real one.
+[Service]
+User=sam
+PAMName=login
+Environment=XDG_SEAT=seat0 XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user
+Environment=WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
+ExecStart=/usr/bin/sway -c /hawk/agent/linux/tests/sway.conf

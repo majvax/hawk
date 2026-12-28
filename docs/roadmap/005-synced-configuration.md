@@ -3,7 +3,7 @@
 *Status: built.*
 
 Built: the machine's **Config** tab shows its `config.toml` as a form. The
-schema lives in one place, `settings()` in `machine/service/config.cpp`: each
+schema lives in one place, `settings()` in `agent/windows/service/config.cpp`: each
 setting's type (on/off, a whole number in a range, one of a list, text),
 its default, one line of help, whether it applies live or at the next
 start, and whether it's locked by default. The machine sends that schema
@@ -25,7 +25,7 @@ needs a restart), and the display, network and encoder settings, which
 don't exist yet. The original plan:
 
 Every machine keeps one canonical, human-editable config
-(`C:\ProgramData\HawkService\config.toml`). The machine is the source of
+(`C:\ProgramData\HawkAgent\config.toml`). The machine is the source of
 truth for it; the relay is a mirror and an editor.
 
 * **Schema-described, so the UI is generic.** The machine sends the config

@@ -38,7 +38,7 @@ directions are *not* symmetrical:
   apart from text, which stays as quick as it was. Machines and dashboards
   older than protocol 9 keep text alone, with no errors either side.
 
-It's set in the machine's own `C:\ProgramData\HawkService\config.toml`,
+It's set in the machine's own `C:\ProgramData\HawkAgent\config.toml`,
 read when the service starts, or by the owner from the machine's Config
 tab (see *Synced configuration file*):
 
@@ -62,7 +62,7 @@ How it works:
   message-only window and `AddClipboardFormatListener`; that thread stays
   on the default desktop while capture and input follow the secure one. It
   talks to the service over a third SYSTEM-only pipe (`hawk-clip-*`, framed
-  as in `machine/common/clipboard_pipe.hpp`). That pipe is only created when the
+  as in `agent/windows/common/clipboard_pipe.hpp`). That pipe is only created when the
   config doesn't say `off`, and the listener only runs in `sync` mode.
   hawk-capture only runs while someone is watching, so the clipboard is
   reachable only then too. Each end checks a message's size against its
@@ -106,7 +106,7 @@ relay and the machine both refuse it.
   hash checks out, the machine unpacks it into a hidden folder, which gets its
   name when complete. The index is untrusted: a path with `..`, an empty name
   or sizes that don't add up refuse the whole pack before anything is made, and
-  every name in it is sanitised like a file's (`machine/tests/folder.cpp`, run
+  every name in it is sanitised like a file's (`agent/windows/tests/folder.cpp`, run
   by CI). It takes up to 100,000 entries, and `max_size` for all of it, twice
   over on the disk while unpacking. Fetching a folder back isn't built.
 * **As the user, not as SYSTEM.** Every file operation runs impersonating

@@ -1,6 +1,6 @@
 //! Wire messages. The JSON shapes must stay identical to
 //! `dashboard/src/protocol.ts` and to the hello / RelayCommand handling in
-//! `machine/service/main.cpp`.
+//! `agent/windows/service/main.cpp`.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -11,7 +11,7 @@ use crate::quality::Preset;
 
 /// Bumped when a message changes in a way an older dashboard or machine
 /// can't follow. Must match `PROTOCOL_VERSION` in `dashboard/src/protocol.ts`
-/// and `kProtocolVersion` in `machine/service/main.cpp`.
+/// and `kProtocolVersion` in `agent/windows/service/main.cpp`.
 pub const PROTOCOL_VERSION: u32 = 12;
 
 /// What a machine can have. One that lists none in its hello has them all,
@@ -730,7 +730,7 @@ pub enum DashboardEvent {
     EndProcess { device_id: String, sealed: String },
 }
 
-/// Binary video frame produced by hawk-service (BuildVideoFrame):
+/// Binary video frame produced by hawk-agent (BuildVideoFrame):
 ///   [0]     u8  kind (0x02 = H.264 Annex B, encrypted)
 ///   [1]     u8  flags (bit 0 = keyframe)
 ///   [2..9]  i64 timestamp, microseconds, little-endian
