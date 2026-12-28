@@ -13,9 +13,10 @@ const { ViewSession, binding, codeHash, signGrant, signRevocation } = await impo
 const { authKeyFor, storeKeyOf } = await import("./keys.js");
 const { openSaved, sealSaved } = await import("../scripts/saved.js");
 const { boundTo, openKey } = await import("../scripts/copies.js");
+const { openAbout, readMailbox } = await import("../scripts/waiting.js");
 type ViewSession = (typeof ViewSession)["prototype"];
 
-const { account, machine, result, saved, share, view } = vectors;
+const { account, machine, result, saved, share, view, waiting } = vectors;
 
 async function accepted(): Promise<ViewSession> {
   const privateKey = await crypto.subtle.importKey(
@@ -55,6 +56,19 @@ describe("formats shared with the native client", () => {
       at: 5,
     });
     await expect(openSaved(key, "another", saved.sealed)).rejects.toThrow();
+  });
+
+  test("what was left for a machine is known again, and where to leave it", async () => {
+    const machineKey = fromBase64(machine.publicKey);
+    const mailbox = await readMailbox(waiting.machine, machineKey, waiting.mailbox);
+    expect(mailbox).toEqual({ key: fromBase64(waiting.mailboxKey), scripts: ["shell", "powershell"] });
+    expect(await readMailbox("another", machineKey, waiting.mailbox)).toBeNull();
+    expect(await readMailbox(waiting.machine, fromBase64(account.publicKey), waiting.mailbox)).toBeNull();
+
+    const storeKey = await storeKeyOf(fromBase64(saved.privateKey));
+    const run = await openAbout(storeKey, waiting);
+    expect(run).toMatchObject({ id: "run-2", name: waiting.left.name, system: true, state: "waiting", sent: 1_800_000_000_000 });
+    expect(await openAbout(storeKey, { ...waiting, run: "another" })).toBeNull();
   });
 
   test("results open with the key that came along", async () => {

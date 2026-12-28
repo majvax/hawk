@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import type { DashboardCommand, DashboardEvent, Machine } from "../protocol.js";
 import type { Copy, Handed } from "./copies.js";
 import { PART_BYTES, SCRIPT_OP, parseRun } from "./protocol.js";
+import type { Waiting } from "./waiting.js";
 import { type RunnerOptions, type RunnerState, NOTHING_SENT, ScriptRunner } from "./runner.js";
 
 const machine = (id: string, overrides: Partial<Machine> = {}): Machine =>
@@ -18,7 +19,8 @@ function world({
   elevated = true,
   numbers = true,
   hand,
-}: { confirms?: boolean; elevated?: boolean; numbers?: boolean; hand?: RunnerOptions["hand"] } = {}) {
+  full = false,
+}: { confirms?: boolean; elevated?: boolean; numbers?: boolean; hand?: RunnerOptions["hand"]; full?: boolean } = {}) {
   let hear: ((event: DashboardEvent) => void) | null = null;
   let cutOff: (() => void) | null = null;
   let asked = 0;
@@ -26,6 +28,7 @@ function world({
   let state: RunnerState = NOTHING_SENT;
   const sent: { machine: string; op: number; header: Record<string, unknown>; data: string }[] = [];
   const other: string[] = [];
+  const relay: string[] = []; // what waits there
   const machines = [machine("a"), machine("b")];
   const say = (event: object) => hear?.(event as DashboardEvent);
   const runner = new ScriptRunner({
@@ -75,6 +78,14 @@ function world({
     },
     onChange: (next) => (state = next),
     hand,
+    leave: async (machineId, id, { script }, until) => {
+      if (full) throw new Error("it takes no more");
+      expect(until).toBeGreaterThan(Date.now() / 1000 + 3000);
+      relay.push(`${machineId} ${id} ${script}`);
+    },
+    takeBack: async (machineId, id) => {
+      relay.splice(0, relay.length, ...relay.filter((one) => !one.startsWith(`${machineId} ${id}`)));
+    },
   });
   const answer = (deviceId: string, op: number, header: object, data = "") =>
     say({ type: "shell", deviceId, sealed: JSON.stringify([op, header, data]) });
@@ -86,6 +97,7 @@ function world({
     answer,
     order,
     other,
+    relay,
     asked: () => asked,
     cutOff: () => cutOff?.(),
     state: () => state,
@@ -438,5 +450,104 @@ describe("copies on the relay", () => {
     answer("a", SCRIPT_OP.output, { id: "x", offset: 0 }, "here");
     await settled();
     expect(result("a")).toMatchObject({ loaded: true, output: "here" });
+  });
+
+  const waits = (machineId: string, id: string, more: Partial<Waiting> = {}): Waiting => {
+    const run = parseRun({ id, name: "Tidy up", language: "shell", state: "waiting", sent: 5 });
+    return { machineId, id, run, until: 2_000_000_000, problem: null, ...more };
+  };
+
+  test("one for a machine that's off waits on the relay, until it has it", async () => {
+    const { runner, machines, order, take, answer, say, result, relay } = world();
+    machines[1] = machine("b", { online: false });
+    const id = runner.run({ ...order, machines: ["a", "b"], wait: 3600 }, machines);
+    await settled();
+    expect(relay).toEqual([`b ${id} echo hi`]);
+    expect(result("b")).toMatchObject({ phase: "left", away: false });
+    expect(take().map((sent) => sent.machine)).toEqual(["a"]);
+    runner.showWaiting([waits("b", id)], machines);
+    expect(result("b")).toMatchObject({ phase: "left", until: 2_000_000_000 });
+
+    // It's back, and the relay doesn't have it any more.
+    machines[1] = machine("b");
+    say({ type: "machine_updated", machine: machines[1] });
+    runner.showWaiting([], machines);
+    await settled();
+    expect(result("b")?.phase).toBe("taken");
+    expect(take().filter((sent) => sent.machine === "b")).toMatchObject([{ op: SCRIPT_OP.watch, header: { id, offset: 0 } }]);
+    answer("b", SCRIPT_OP.state, { id, state: "done", code: 0, length: 3, from: 0 });
+    answer("b", SCRIPT_OP.output, { id, offset: 0 }, "hi\n");
+    await settled();
+    expect(result("b")).toMatchObject({ phase: "done", output: "hi\n", loaded: true });
+    runner.close();
+  });
+
+  test("one that's left while the relay is asked isn't gone from it", async () => {
+    const { runner, order, result } = world();
+    const off = [machine("a", { online: false })];
+    const before = runner.left();
+    runner.run({ ...order, machines: ["a"], wait: 3600 }, off);
+    await settled();
+    runner.showWaiting([], off, before);
+    expect(result("a")?.phase).toBe("left");
+    runner.showWaiting([], off, runner.left());
+    expect(result("a")?.phase).toBe("taken");
+    runner.close();
+  });
+
+  test("nobody is asked for a code for one they left earlier", async () => {
+    const { runner, machines, state, take, asked, result } = world({ elevated: false });
+    runner.showWaiting([waits("a", "x")], [machine("a", { online: false })]);
+    expect(state().sent).toMatchObject([{ id: "x", name: "Tidy up", at: 5, script: null }]);
+    runner.showWaiting([], machines);
+    await settled();
+    expect([asked(), take()]).toEqual([0, []]);
+    expect(result("a")).toMatchObject({ phase: "taken", loaded: false });
+    // Its copy says how it went; or the machine, once they ask.
+    const run = parseRun({ id: "x", state: "done", code: 2, length: 4, from: 0 });
+    if (run === null) throw new Error("not a run");
+    runner.showCopies([{ machineId: "a", run, read: async () => new TextEncoder().encode("oh\n") }], machines);
+    await settled();
+    expect(result("a")).toMatchObject({ phase: "done", code: 2, output: "oh\n" });
+    runner.close();
+  });
+
+  test("the machine is asked for one that was left, with a code", async () => {
+    const { runner, machines, take, asked } = world({ elevated: false });
+    runner.showWaiting([waits("a", "x")], [machine("a", { online: false })]);
+    runner.showWaiting([], machines);
+    await settled();
+    runner.read("x");
+    await settled();
+    expect(asked()).toBe(1);
+    expect(take()).toMatchObject([{ machine: "a", op: SCRIPT_OP.watch, header: { id: "x" } }]);
+    runner.close();
+  });
+
+  test("one that waits is taken back, and one that came to nothing says why", async () => {
+    const { runner, order, relay, result, state } = world();
+    const off = [machine("a", { online: false }), machine("b", { online: false })];
+    const id = runner.run({ ...order, machines: ["a", "b"], wait: 3600 }, off);
+    await settled();
+    runner.showWaiting([waits("a", id, { problem: "expired" }), waits("b", id)], off);
+    expect(result("a")).toMatchObject({ phase: "refused", message: "It wasn't back in time." });
+    runner.stop(id);
+    await settled();
+    expect(result("b")?.phase).toBe("stopped");
+    expect(relay).toEqual([`a ${id} echo hi`]);
+    expect(state().sent[0]?.copied).toBe(true);
+    runner.forgetCopies(id);
+    await settled();
+    expect(relay).toEqual([]);
+    expect(state().sent[0]?.results.map(({ machineId }) => machineId)).toEqual(["b"]);
+    runner.close();
+  });
+
+  test("one that can't be left says so", async () => {
+    const { runner, order, result } = world({ full: true });
+    runner.run({ ...order, machines: ["a"], wait: 3600 }, [machine("a", { online: false })]);
+    await settled();
+    expect(result("a")).toMatchObject({ phase: "refused", message: "it takes no more" });
+    runner.close();
   });
 });

@@ -9,6 +9,7 @@ use crate::account::stretch;
 use crate::crypto::fingerprint;
 use crate::enrollment::Code;
 use crate::results::{Handed, Key, Part};
+use crate::waiting::{Mailbox, Order};
 use crate::protocol::{InputEvent, Machine, MouseButton, PowerAction};
 use crate::trust;
 
@@ -117,6 +118,33 @@ fn results_open_with_the_key_the_dashboard_handed_out() {
         let output = key.open(run, Part::Output, &bytes(&result["sealedOutput"])).unwrap();
         assert_eq!(output, text(&result["output"]).as_bytes());
     }
+}
+
+#[test]
+fn a_script_the_dashboard_left_opens() {
+    let vectors = vectors();
+    let (machine, waiting) = (&vectors["machine"], &vectors["waiting"]);
+    let id = text(&waiting["machine"]);
+    let signed = serde_json::from_value(waiting["mailbox"].clone()).unwrap();
+    let mailbox = Mailbox::read(id, &bytes(&machine["publicKey"]), &signed).unwrap();
+    assert_eq!(mailbox.scripts, ["shell", "powershell"]);
+
+    let signed = serde_json::from_value(waiting.clone()).unwrap();
+    let sealed = bytes(&waiting["sealed"]);
+    let order = Order::read(id, &signed, &sealed).unwrap();
+    assert_eq!((order.viewer.as_str(), order.run.as_str()), (text(&waiting["viewer"]), text(&waiting["run"])));
+    assert_eq!(serde_json::json!(order.not_after), waiting["until"]);
+    let shared = bytes(&waiting["shared"]);
+    let (header, script) = order.open(id, &sealed, &bytes(&waiting["mailboxKey"]), |_| Some(shared)).unwrap();
+    let left = &waiting["left"];
+    assert_eq!((header.name.as_str(), header.language.as_str()), (text(&left["name"]), text(&left["language"])));
+    assert_eq!((header.minutes, header.account.as_deref()), (30, Some("system")));
+    assert_eq!(script, text(&left["script"]).as_bytes());
+
+    let (saved, account) = (&vectors["saved"], &vectors["account"]);
+    let identity = Identity::from_pkcs8(&bytes(&saved["privateKey"]), &bytes(&account["publicKey"])).unwrap();
+    let known = crate::waiting::about(&identity, id, &order.run, text(&waiting["key"]), text(&waiting["about"])).unwrap();
+    assert_eq!((&known["name"], &known["until"], &known["state"]), (&left["name"], &waiting["until"], &serde_json::json!("waiting")));
 }
 
 #[test]

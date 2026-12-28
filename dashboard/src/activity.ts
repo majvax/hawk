@@ -102,6 +102,7 @@ const LABELS: Record<string, [Exclude<Category, "all">, string]> = {
   view_rejected: ["sessions", "Refused by the machine"],
   view_elevated: ["sessions", "Took control"],
   shell_used: ["actions", "Used a shell"],
+  script_left: ["actions", "Left a script for when it's back"],
   files_used: ["actions", "Used files"],
   clipboard_image_pasted: ["actions", "Pasted a picture"],
   power: ["actions", "Power action"],

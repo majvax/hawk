@@ -19,7 +19,7 @@ export interface Copy {
 }
 
 const keyBoundTo = (machineId: string): Uint8Array<ArrayBuffer> => utf8(`hawk-result-key-v1\0${machineId}`);
-export const boundTo = (run: string, part: "about" | "output"): Uint8Array<ArrayBuffer> =>
+export const boundTo = (run: string, part: "about" | "output" | "waiting"): Uint8Array<ArrayBuffer> =>
   utf8(`hawk-result-v1\0${part}\0${run}`);
 
 export async function handKey(storeKey: CryptoKey, machineId: string): Promise<Handed> {

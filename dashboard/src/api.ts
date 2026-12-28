@@ -388,6 +388,34 @@ export const removeScriptResults = (run: string) =>
 
 const machinePath = (id: string) => `/api/machines/${encodeURIComponent(id)}`;
 
+// A script for a machine that's off, sealed and signed (scripts/waiting.ts).
+export interface LeftScript {
+  statement: string;
+  signature: string;
+  sealed: string;
+  key: string;
+  about: string;
+}
+
+export interface WaitingScript {
+  machine: string;
+  run: string;
+  key: string;
+  about: string;
+  until: number; // unix seconds
+  problem: string | null;
+}
+
+export const waitingScripts = () =>
+  request<{ mailboxes: { machine: string; statement: string; signature: string }[]; scripts: WaitingScript[] }>(
+    "GET",
+    "/api/account/waiting",
+  );
+export const leaveScript = (machine: string, run: string, script: LeftScript) =>
+  request<void>("PUT", `${machinePath(machine)}/waiting/${encodeURIComponent(run)}`, script);
+export const removeWaitingScript = (machine: string, run: string) =>
+  request<void>("DELETE", `${machinePath(machine)}/waiting/${encodeURIComponent(run)}`);
+
 export const registerEnrollmentCode = (codeHash: string, ownerBinding: string) =>
   request<Omit<EnrollmentCode, "code">>("POST", "/api/machines/enroll", { codeHash, ownerBinding });
 export const endorseMachine = (id: string, signature: string) =>
