@@ -515,14 +515,15 @@ Fleet::Taken Fleet::apply(const FleetChange& change) {
         auto       member = change.member();
         auto       permissions = change.permissions();
         const auto once = change.get("once");
-        if (!change.has_only({"id", "machine", "person", "address", "permissions", "from", "until", "once"}) ||
-            !change.ids({"id", "machine"}) || !change.key("person") || !member.has_value() || !permissions.has_value() ||
+        if (!change.has_only({"id", "machine", "key", "person", "address", "permissions", "from", "until", "once"}) ||
+            !change.ids({"id", "machine"}) || !change.key("key") || !change.key("person") || !member.has_value() || !permissions.has_value() ||
             (once != "0" && once != "1")) {
             return malformed;
         }
         const auto   found = by_id("id");
         const Group* before = found == groups.end() ? nullptr : &found->second;
-        if (!machines.contains(change.get("machine")) || (before != nullptr && before->name.has_value())) {
+        const auto machine = machines.find(change.get("machine"));
+        if (machine == machines.end() || machine->second.key != change.get("key") || (before != nullptr && before->name.has_value())) {
             return unfit;
         }
         const auto until = member->until;

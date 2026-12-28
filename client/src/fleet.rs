@@ -422,16 +422,17 @@ impl Fleet {
                 self.groups.entry(id).and_modify(|group| _ = group.people.remove(&person));
             }
             "share" => {
-                change.has_only(&["id", "machine", "person", "address", "permissions", "from", "until", "once"])?;
+                let fields = ["id", "machine", "key", "person", "address", "permissions", "from", "until", "once"];
+                change.has_only(&fields)?;
                 let (id, machine, person) = (change.id("id")?, change.id("machine")?, change.key("person")?);
-                let (member, permissions) = (change.member()?, change.permissions()?);
+                let (key, member, permissions) = (change.key("key")?, change.member()?, change.permissions()?);
                 let once = match change.get("once") {
                     "0" => None,
                     "1" => Some(change.number),
                     _ => return Err(Refused::Malformed),
                 };
                 let before = self.groups.get(&id);
-                if !self.machines.contains_key(&machine)
+                if self.machines.get(&machine).is_none_or(|machine| machine.key != key)
                     || before.is_some_and(|group| !matches!(group.kind, Kind::Share { .. }))
                 {
                     return Err(Refused::Unfit);

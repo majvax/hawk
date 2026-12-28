@@ -328,12 +328,12 @@ export class Fleet {
         return;
       }
       case "share": {
-        change.hasOnly("id", "machine", "person", "address", "permissions", "from", "until", "once");
+        change.hasOnly("id", "machine", "key", "person", "address", "permissions", "from", "until", "once");
         const [id, machine, person] = [change.id("id"), change.id("machine"), change.key("person")];
         const [member, permissions, once] = [change.member(), change.permissions(), change.get("once")];
         if (once !== "0" && once !== "1") throw new Refused("malformed");
         const before = this.groups.get(id);
-        unfit(!this.machines.has(machine) || (before !== undefined && before.name !== null));
+        unfit(this.machines.get(machine)?.key !== change.key("key") || (before !== undefined && before.name !== null));
         const covers = new Set<Place>([`machine:${machine}`]);
         this.mayGive(change, "access.share", [before, { permissions, covers }], member.until);
         const people = new Map([[person, member]]);
