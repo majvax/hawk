@@ -17,6 +17,7 @@ files.
 | `lib/theme.dart`, `lib/widgets.dart` | The web dashboard's design (`dashboard/src/styles.css`): change them together |
 | `lib/shells.dart` | The terminal's shells, as in `dashboard/src/shell/`: change them together |
 | `lib/files_pane.dart`, `lib/local_files.dart` | The drop folder and its transfers, as in `dashboard/src/pages/FilesPanel.tsx`; the system's file dialogs |
+| `lib/scripts_page.dart`, `lib/scripts.dart`, `lib/script_results.dart` | A script on many machines, as in `dashboard/src/pages/Scripts.tsx` and `dashboard/src/scripts/`: change them together |
 | `lib/activity.dart`, `lib/sharing.dart`, `lib/machine_settings.dart` | A machine's tabs, as in `dashboard/src/activity.ts` and `dashboard/src/pages/MachineAccess.tsx`: change them together |
 | `lib/live_tabs.dart`, `lib/metrics.dart`, `lib/machine_config.dart` | Those that need a connection, as in `dashboard/src/analytics/` and `dashboard/src/machineConfig.ts`: change them together |
 | `lib/picture_clipboard.dart`, `linux/runner/clipboard_channel.cc`, `windows/runner/picture_clipboard.cpp`, `Pictures.kt`, `rust/src/pictures.rs` | Pictures on the clipboard |

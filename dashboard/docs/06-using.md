@@ -331,6 +331,49 @@ let the owner run them **as SYSTEM**, which works with nobody signed in and
 has full control of the PC. Those tabs are marked, and one never opens
 without a click.
 
+## Scripts
+
+**Scripts**, at the top, runs one script on as many machines as you choose and
+shows what came of it on one page. It's there once you have a machine you may
+open a shell on.
+
+![The Scripts page: a script and the machines it's for, and the results, with what failed first and the machines that said the same in one entry](images/scripts.png)
+
+1. Write the script, or paste it. With both Linux and Windows machines, choose
+   which **kind** it is: shell, Windows PowerShell, PowerShell 7 or Command Prompt.
+2. Tick the machines. Those that can't run it say why.
+3. **Run on…** lists them by name. **Try it there** sends it to one of them
+   first; when you've seen how it went, **Run on the other…** does the rest.
+
+**Results** come in as the script runs. What failed is first, then what's still
+running, then what's done. Machines that said the same thing are one entry,
+even if names, times and numbers in it differ; open it for the whole output of
+each. You can search all of it, send it again to those that failed, or save
+everything as one file.
+
+You can leave the page, or close it: the machines go on. Each keeps its last
+hundred runs, with the last 256 KB of what they printed. **Find earlier ones**
+asks the machines that are online for theirs. Other people never see yours,
+except a machine's owner, who sees every script run on it and can stop it.
+
+Good to know:
+
+- **It gets no input.** A script that asks a question gets no answer, so use
+  the options that skip them, such as `-y`. On Linux, `sudo` works only where it
+  needs no password.
+- **It isn't your terminal.** Your profile and aliases aren't loaded.
+- **It's stopped after 10 minutes**, with everything it started, unless you
+  choose another limit, up to 24 hours. **Stop** does the same.
+- **One at a time** runs on each machine; five more can wait.
+- **On Windows it runs as whoever is signed in**, and fails if nobody is. The
+  owner can choose **SYSTEM** instead, where the PC's
+  [config file](/docs/machine-config#shell) allows shells as SYSTEM.
+- **With two-factor on**, you're asked for a fresh code once, as for a shell.
+
+Machines need a version that runs scripts, and shells turned on.
+[`[[jobs]]`](/docs/machine-config#scripts) in the config file keeps scripts off
+while leaving shells on; on Linux, `hawk-agent run --no-scripts`.
+
 ## Config
 
 The machine's [config file](/docs/machine-config) as a form, while

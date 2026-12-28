@@ -169,6 +169,8 @@ seconds.
 - **Sharing** offers *Shell only*, and with a screen also to watch or control
   it. Whoever has a shell, or control, can do whatever you can on that
   computer.
+- **[Scripts](/docs/using#scripts)** run as your user too, for whoever has a
+  shell. `hawk-agent run --no-scripts` keeps them off.
 - **As root** it refuses to run, unless you add `--allow-root`: every shell
   would be a root shell.
 - **Its key** is in `~/.local/state/hawk-agent`, which only your user can

@@ -5,6 +5,13 @@ Each release's section becomes its release notes (see
 
 ## Unreleased
 
+- **A script on many machines.** Write it once on the new **Scripts** page,
+  choose the machines, Linux or Windows, and read what they all said in one
+  place: what failed first, and those that said the same together. Try it on one
+  before the rest, stop it everywhere, or find it again later. It goes only
+  where you may open a shell, sealed so the relay can't read it. In the native
+  app too. Update the relay, then the machines. See
+  [Using a machine](/docs/using#scripts).
 - **All your machines on one page.** The overview now shows every machine's CPU,
   memory and network on one time line, from the last five minutes to ninety
   days, with totals and every disk, the fullest first. Point at a moment to
