@@ -11,6 +11,7 @@
 //! - `shells`, `pty`, `history`: the shells.
 //! - `scripts`: what's sent to run here, and what came of it; `schedule`: when
 //!   those that run by themselves are due.
+//! - `waiting`: the scripts left for it while it was off.
 //! - `metrics`: how busy the computer is, and has been.
 //! - `alerts`: when that's worth telling somebody.
 //! - `relay`: the connection.
@@ -41,6 +42,8 @@ mod shells;
 mod state;
 #[cfg(target_os = "linux")]
 mod unix;
+#[cfg(target_os = "linux")]
+mod waiting;
 
 #[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {

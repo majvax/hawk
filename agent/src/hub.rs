@@ -360,6 +360,9 @@ pub enum Command {
     Ping { viewer: u64, nonce: String },
     Revocations { revocations: Vec<Signed> },
     ScriptResultKept { run: String },
+    /// One left for this computer, base64, and who left it (waiting.rs).
+    WaitingScript { run: String, statement: String, signature: String, grant: Option<Signed>, sealed: String },
+    WaitingScriptWithdrawn { run: String, by: String },
     #[serde(untagged)]
     Other(IgnoredAny),
 }

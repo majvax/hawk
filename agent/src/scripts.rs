@@ -38,6 +38,8 @@
 //! With `copy` ([`Handed`]), on a run or a schedule, this machine also leaves
 //! a copy of how it went on the relay, sealed for that account, for when this
 //! machine is off. It's sent until the relay says it has it.
+//!
+//! One can also be left for this machine while it's off (waiting.rs).
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -62,6 +64,7 @@ use crate::pty::{CHUNK, exit_code, plain_environment};
 use crate::schedule::{self, When};
 use crate::shells::Reply;
 use crate::state::ScriptFolder;
+use crate::waiting::{Left, Mailbox, Taken, Verdict};
 
 pub mod op {
     pub const RUN: u8 = 32;
@@ -273,6 +276,21 @@ pub struct Scripts {
     events: mpsc::Receiver<Event>,
     /// The copy the relay hasn't answered yet, and since when.
     copying: Option<(u64, Instant)>,
+    mailbox: Mailbox,
+    /// The key the relay was told, on this connection.
+    published: Option<Vec<u8>>,
+    /// Left for this machine, and not dealt with yet.
+    held: Vec<Left>,
+}
+
+/// What came of what was left here.
+#[derive(Default)]
+pub struct Dealt {
+    /// For the relay.
+    pub say: Vec<Value>,
+    pub replies: Vec<Reply>,
+    /// Whether who has access has something new to save.
+    pub news: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -335,6 +353,7 @@ impl Scripts {
             runs.insert(serial, Run::over(record));
         }
         let schedules = folder.schedules().into_iter().collect();
+        let mailbox = folder.mailbox();
         Self {
             folder,
             home,
@@ -347,6 +366,9 @@ impl Scripts {
             tell,
             events,
             copying: None,
+            mailbox,
+            published: None,
+            held: Vec::new(),
         }
     }
 
@@ -492,8 +514,7 @@ impl Scripts {
         if let Some(terms) = schedule {
             return self.schedule(viewer, record, terms, script);
         }
-        let sent = |serial: &&u64| self.runs.get(*serial).is_some_and(|run| run.record.schedule.is_none());
-        if self.waiting.iter().filter(sent).count() >= MAX_WAITING {
+        if self.is_full() {
             return vec![error(viewer, &key.1, "too many scripts are waiting on this machine")];
         }
         tracing::info!("viewer {viewer} sent the script {:?}", record.name);
@@ -504,6 +525,107 @@ impl Scripts {
         let mut replies = self.watch(serial, viewer, who, 0);
         replies.extend(self.start_next());
         replies
+    }
+
+    /// Whether as many wait as may, but for the schedules'.
+    fn is_full(&self) -> bool {
+        let sent = |serial: &&u64| self.runs.get(*serial).is_some_and(|run| run.record.schedule.is_none());
+        self.waiting.iter().filter(sent).count() >= MAX_WAITING
+    }
+
+    /// What to seal scripts for, if the relay has to be told.
+    pub fn publish(&mut self, now: i64) -> Option<Vec<u8>> {
+        let (key, changed) = self.mailbox.current(now);
+        if changed && let Err(why) = self.folder.save_mailbox(&self.mailbox) {
+            tracing::error!("couldn't keep the mailbox's key: {why}");
+            return None;
+        }
+        (self.published.as_ref() != Some(&key)).then(|| self.published.insert(key).clone())
+    }
+
+    pub fn hold(&mut self, held: Left) {
+        self.withdraw(&held.run, held.by());
+        self.held.push(held);
+    }
+
+    /// Its sender doesn't want it any more. Once it's in line, it's theirs to
+    /// stop.
+    pub fn withdraw(&mut self, run: &str, by: &str) {
+        self.held.retain(|other| other.run != run || other.by() != by);
+    }
+
+    /// Puts in line what was left here, as soon as it can be.
+    pub fn deal(&mut self, machine: (&str, &str), access: &mut Access, now: i64) -> Dealt {
+        let mut dealt = Dealt::default();
+        for held in std::mem::take(&mut self.held) {
+            let (verdict, news) = self.mailbox.check(&held, machine, access, now);
+            dealt.news |= news;
+            let problem = match verdict {
+                Verdict::Now(_) if self.is_full() => {
+                    self.held.push(held);
+                    continue;
+                }
+                Verdict::Later => {
+                    self.held.push(held);
+                    continue;
+                }
+                Verdict::Again => None,
+                Verdict::Never(why) => Some(why),
+                Verdict::Now(taken) => {
+                    dealt.replies.extend(self.take(*taken));
+                    None
+                }
+            };
+            dealt.say.push(json!({
+                "type": "waiting_script_done", "run": held.run, "by": held.by(), "problem": problem,
+            }));
+        }
+        dealt
+    }
+
+    fn take(&mut self, Taken { order, who, header, script }: Taken) -> Vec<Reply> {
+        let refused = if !LANGUAGES.contains(&header.language.as_str()) {
+            Some("this machine doesn't run that kind of script")
+        } else if script.is_empty() || script.len() > MAX_SCRIPT {
+            Some("a script is 64 KB at most, and not empty")
+        } else {
+            None
+        };
+        let known = self.runs.values().any(|run| run.record.by == who.key && run.record.id == order.run);
+        let record = Record {
+            id: order.run.clone(),
+            by: who.key.clone(),
+            name: tidy(&header.name),
+            language: header.language,
+            minutes: header.minutes.clamp(1, MAX_MINUTES),
+            state: State::Waiting,
+            code: None,
+            message: refused.map(str::to_owned),
+            sent: order.issued,
+            started: None,
+            ended: None,
+            length: 0,
+            schedule: None,
+            copy: header.copy.filter(|copy| copy.key().is_ok() && copy.sealed.len() <= MAX_HANDED),
+        };
+        tracing::info!("the script {:?} was left here", record.name);
+        let serial = if known { Err("it ran before".to_owned()) } else { self.put_in_line(record, who, &script) };
+        // Only now, and before it starts: until then the record has it.
+        self.mailbox.took(&order);
+        if let Err(why) = self.folder.save_mailbox(&self.mailbox) {
+            tracing::error!("couldn't keep that a script was taken: {why}");
+        }
+        match serial {
+            Ok(serial) if refused.is_some() => {
+                self.waiting.retain(|other| *other != serial);
+                self.finish(serial, State::Failed, None)
+            }
+            Ok(_) => self.start_next(),
+            Err(why) => {
+                tracing::warn!("a script that was left here doesn't run: {why}");
+                Vec::new()
+            }
+        }
     }
 
     fn put_in_line(&mut self, record: Record, terms: Admission, script: &[u8]) -> Result<u64, String> {
@@ -844,6 +966,8 @@ impl Scripts {
     /// The connection is gone, and its viewers with it.
     pub fn drop_viewers(&mut self) {
         self.copying = None;
+        self.published = None;
+        self.held.clear(); // the relay hands them over again
         self.uploads.clear();
         for run in self.runs.values_mut() {
             run.watchers.clear();
@@ -1200,6 +1324,59 @@ mod tests {
         assert!(setting.scripts.next_copy().is_none());
         setting.scripts = Scripts::new(setting.folder.scripts().unwrap(), "/".into());
         assert!(setting.scripts.next_copy().is_none());
+    }
+
+    #[tokio::test]
+    async fn what_was_left_here_runs_once() {
+        use crate::waiting::tests::{NOW, header, left};
+        let (owner, machine) = (hawk_client::account::Identity::generate(), hawk_client::account::Identity::generate());
+        let owner_key = to_base64(owner.public_key());
+        let mut access = Access::default();
+        let mut setting = Setting::new("left");
+        let key = setting.scripts.publish(NOW).unwrap();
+        assert!(setting.scripts.publish(NOW).is_none(), "the relay knows");
+
+        let one = left(&owner, &machine, &key, "a", &header(), "echo hi", NOW);
+        let bad = left(&owner, &machine, &key, "b", &hawk_client::waiting::Header { language: "cmd".into(), ..header() }, "dir", NOW);
+        setting.scripts.hold(one.clone());
+        setting.scripts.hold(one.clone());
+        setting.scripts.hold(bad);
+        setting.scripts.hold(left(&owner, &machine, &key, "c", &header(), "echo no", NOW));
+        setting.scripts.withdraw("c", &owner_key);
+        let dealt = setting.scripts.deal(("m1", &owner_key), &mut access, NOW);
+        let said: Vec<_> = dealt.say.iter().map(|said| (said["run"].as_str().unwrap(), &said["problem"])).collect();
+        assert_eq!(said, [("a", &Value::Null), ("b", &Value::Null)]);
+        let record = |setting: &Setting, id: &str| {
+            setting.scripts.runs.values().map(|run| &run.record).find(|record| record.id == id).cloned().unwrap()
+        };
+        assert_eq!((record(&setting, "a").state, record(&setting, "a").sent), (State::Running, NOW));
+        assert_eq!(record(&setting, "b").state, State::Failed);
+        assert!(record(&setting, "b").message.unwrap().contains("kind of script"));
+
+        let event = async {
+            while !record(&setting, "a").state.is_over() {
+                let event = setting.scripts.next_event().await;
+                setting.scripts.on_event(event);
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), event).await.unwrap();
+        // The relay hands it over again, to a machine that restarted and has
+        // forgotten the run.
+        setting.scripts = Scripts::new(setting.folder.scripts().unwrap(), "/".into());
+        setting.scripts.runs.clear();
+        assert_eq!(setting.scripts.publish(NOW).unwrap(), key);
+        setting.scripts.hold(one);
+        let dealt = setting.scripts.deal(("m1", &owner_key), &mut access, NOW);
+        assert_eq!((dealt.say.len(), &dealt.say[0]["problem"]), (1, &Value::Null));
+        assert!(setting.scripts.runs.is_empty());
+
+        // As many as wait here; the rest wait on the relay.
+        for n in 0..8 {
+            setting.scripts.hold(left(&owner, &machine, &key, &format!("n{n}"), &header(), "sleep 60", NOW));
+        }
+        assert_eq!(setting.scripts.deal(("m1", &owner_key), &mut access, NOW).say.len(), 6);
+        assert_eq!(setting.scripts.held.len(), 2);
+        setting.scripts.close().await;
     }
 
     #[tokio::test]

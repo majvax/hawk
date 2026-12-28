@@ -27,6 +27,7 @@ use crate::screen::{Event, Rate, Screen};
 use crate::scripts::{self, Scripts};
 use crate::shells::{Reply, Shells};
 use crate::state::{Folder, Machine};
+use crate::waiting::{self, Left};
 
 /// What protocol 2 had: shells, and none of what 3 to 12 added for Windows
 /// machines, so a relay of any age asks for nothing that isn't here.
@@ -223,7 +224,9 @@ const AUTO_BITRATE: std::ops::RangeInclusive<u32> = 500_000..=12_000_000;
 /// The viewers of one connection, and what they see and hold.
 struct Views {
     hub: Hub,
-    /// The relay has someone who wants pictures.
+    /// The relay has said whose access was taken away.
+    known: bool,
+    /// It has someone who wants pictures.
     wanted: bool,
     screen: Option<Screen>,
     failed: Option<Instant>,
@@ -242,6 +245,7 @@ impl Views {
         let (preset, rate) = PRESETS[0];
         Self {
             hub: Hub::new(screen, metrics),
+            known: false,
             wanted: false,
             screen: None,
             failed: None,
@@ -441,6 +445,9 @@ impl Agent {
                 _ = tick.tick() => {
                     self.turn_away(&mut views, &mut link).await?;
                     self.leave_copy(&mut link).await?;
+                    if views.known {
+                        self.take_what_waits(&mut views.hub, &mut link).await?;
+                    }
                     views.attend();
                     if views.hub.is_empty() && *self.screen.borrow() != screen {
                         return Err(Ended::Changed);
@@ -496,7 +503,12 @@ impl Agent {
                 if self.access.revoke(&self.machine.id, &self.machine.owner_key, &revocations) {
                     self.save();
                 }
-                self.turn_away(views, link).await
+                self.turn_away(views, link).await?;
+                // Only from here on may anyone's script be taken.
+                if !std::mem::replace(&mut views.known, true) && self.scripts.is_none() {
+                    return self.say_mailbox(None, link).await;
+                }
+                self.take_what_waits(&mut views.hub, link).await
             }
             Command::StartCapture {} => {
                 views.wanted = true;
@@ -589,6 +601,18 @@ impl Agent {
                 }
                 self.leave_copy(link).await
             }
+            Command::WaitingScript { run, statement, signature, grant, sealed } => {
+                let (Some(scripts), Ok(sealed)) = (&mut self.scripts, from_base64(&sealed)) else { return Ok(()) };
+                let signed = hawk_client::statement::Signed { statement, signature };
+                scripts.hold(Left { run, signed, grant, sealed });
+                self.take_what_waits(&mut views.hub, link).await
+            }
+            Command::WaitingScriptWithdrawn { run, by } => {
+                if let Some(scripts) = &mut self.scripts {
+                    scripts.withdraw(&run, &by);
+                }
+                Ok(())
+            }
             Command::Challenge { .. } | Command::Enrolled { .. } | Command::Other(_) => Ok(()),
         }
     }
@@ -605,6 +629,30 @@ impl Agent {
             Some(copy) => link.say(&copy).await,
             None => Ok(()),
         }
+    }
+
+    async fn say_mailbox(&self, key: Option<&[u8]>, link: &mut Link) -> Result<(), Ended> {
+        let signed = self.machine.key.sign(waiting::mailbox(&self.machine.id, key, scripts::now()));
+        link.say(&json!({ "type": "mailbox", "statement": signed.statement, "signature": signed.signature })).await
+    }
+
+    /// Says where to leave scripts for this computer, and runs those that
+    /// were.
+    async fn take_what_waits(&mut self, hub: &mut Hub, link: &mut Link) -> Result<(), Ended> {
+        let now = scripts::now();
+        let Some(scripts) = &mut self.scripts else { return Ok(()) };
+        let key = scripts.publish(now);
+        let dealt = scripts.deal((&self.machine.id, &self.machine.owner_key), &mut self.access, now);
+        if dealt.news {
+            self.save();
+        }
+        if key.is_some() {
+            self.say_mailbox(key.as_deref(), link).await?;
+        }
+        for said in &dealt.say {
+            link.say(said).await?;
+        }
+        send(link, hub, Channel::Shell, dealt.replies).await
     }
 
     /// Has the relay pass on every alert it hasn't had.

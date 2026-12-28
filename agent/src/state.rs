@@ -22,6 +22,7 @@ const LOCK: &str = "lock";
 const METRICS: &str = "metrics.bin";
 const ALERTS: &str = "alerts.json";
 const SCRIPTS: &str = "scripts";
+const MAILBOX: &str = "mailbox.json";
 
 /// An enrolled machine.
 pub struct Machine {
@@ -170,8 +171,8 @@ impl Folder {
 }
 
 /// Runs by number: what's known of each (`.json`), the script itself, and
-/// what it printed (`.out`). And schedules by theirs, script and all
-/// (`.schedule`).
+/// what it printed (`.out`). Schedules by theirs, script and all (`.schedule`).
+/// And what those left for this computer are sealed for (`mailbox.json`).
 pub struct ScriptFolder {
     path: PathBuf,
 }
@@ -217,6 +218,19 @@ impl ScriptFolder {
     pub fn remove_schedule(&self, number: u64) -> Result<(), String> {
         let path = self.file(number, "schedule");
         fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))
+    }
+
+    /// Nothing yet, or nothing that can be read, is an empty one: what was
+    /// sealed for it doesn't open any more.
+    pub fn mailbox<T: DeserializeOwned + Default>(&self) -> T {
+        read(&self.path.join(MAILBOX)).unwrap_or_else(|error| {
+            tracing::warn!("starting a new mailbox: {error}");
+            None
+        }).unwrap_or_default()
+    }
+
+    pub fn save_mailbox(&self, mailbox: &impl Serialize) -> Result<(), String> {
+        write(&self.path.join(MAILBOX), &serde_json::to_vec(mailbox).expect("a mailbox is plain data"))
     }
 
     pub fn script(&self, run: u64) -> PathBuf {
