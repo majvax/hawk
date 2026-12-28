@@ -103,7 +103,7 @@ class _AddMachineState extends State<AddMachine> {
               if (code.pin case final pin?) ...[const Label('Key pin'), Copyable(pin, name: 'key pin')],
               const Prose('Or from an elevated terminal, for a script or a PC without a screen:'),
               Copyable(installCommand(code, relay), name: 'command for Windows'),
-              const Prose('On Linux, for a terminal on it (no screen yet), as your own user:'),
+              const Prose('On Linux, as your own user. Shells and scripts are off unless you add --shell on:'),
               Copyable(installCommand(code, relay, program: 'hawk-agent enroll'), name: 'command for Linux'),
               if (code.pin != null)
                 const Prose(
