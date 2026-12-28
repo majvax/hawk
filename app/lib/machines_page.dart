@@ -23,6 +23,8 @@ import 'main.dart';
 import 'phone_alerts.dart';
 import 'metrics.dart';
 import 'relay.dart';
+import 'scripts.dart';
+import 'scripts_page.dart';
 import 'settings_page.dart';
 import 'sharing.dart';
 import 'sign_in_page.dart';
@@ -51,6 +53,7 @@ enum _Tab {
 
 enum _Page {
   machines('Machines'),
+  scripts('Scripts'),
   settings('Settings'),
   admin('Admin');
 
@@ -87,6 +90,17 @@ class _MachinesPageState extends State<MachinesPage> {
   /// The overview's numbers, and the stretch of time it shows.
   late final _fleet = Fleet(widget.client);
   HistoryRange _range = HistoryRange.last1h;
+
+  /// From any page: a script goes on, and its results come in.
+  late final _scripts = ScriptRunner(
+    widget.client,
+    owners: () => kept.owners(widget.client.relay()),
+    onOwnerSeen: (email, key) => tryKeeping(kept.ownerSeen(widget.client.relay(), email, key)),
+    stepUp: _stepUp,
+  );
+
+  /// The script being written, there to come back to.
+  final _script = ScriptForm();
 
   /// The machines looked for, in the list and the overview.
   MachineFilter _filter = const MachineFilter();
@@ -147,10 +161,31 @@ class _MachinesPageState extends State<MachinesPage> {
     onNotificationPressed(null);
     _alerts.dispose();
     _fleet.dispose();
+    _scripts.dispose();
+    _script.dispose();
     super.dispose();
   }
 
   void _onAlerts() => setState(() {});
+
+  /// For the machines a script is for. False if they'd rather not.
+  Future<bool> _stepUp() async {
+    var why = 'To run a script.';
+    while (true) {
+      if (!mounted) return false;
+      final code = await showDialog<String>(
+        context: context,
+        builder: (_) => CodeDialog(why: why),
+      );
+      if (code == null) return false;
+      try {
+        await widget.client.stepUp(code: code);
+        return true;
+      } catch (error) {
+        why = describe(error);
+      }
+    }
+  }
 
   void _open(Machine machine) => setState(() {
     _page = _Page.machines;
@@ -351,6 +386,16 @@ class _MachinesPageState extends State<MachinesPage> {
     final Widget body = switch (selected) {
       _ when setup => RequiredTwoFactor(client: widget.client, email: widget.account, onDone: _nowHasTwoFactor),
       _ when _page == _Page.admin && admin => AdminPage(client: widget.client, me: _account!),
+      _ when _page == _Page.scripts => ScriptsPage(
+        client: widget.client,
+        runner: _scripts,
+        form: _script,
+        machines: [
+          for (final machine in _machines)
+            if (machine.role == 'owner' || machine.role == 'dev') machine,
+        ],
+        wide: wide,
+      ),
       _ when _page == _Page.settings => SettingsPage(
         client: widget.client,
         email: widget.account,
@@ -426,6 +471,12 @@ class _MachinesPageState extends State<MachinesPage> {
   Widget _addButton({Look look = Look.plain, bool small = false}) =>
       HawkButton('Add machine', look: look, small: small, onPressed: _adding ? null : _add);
 
+  bool _has(_Page page) => switch (page) {
+    _Page.scripts => _page == page || _machines.any((machine) => machine.role == 'owner' || machine.role == 'dev'),
+    _Page.admin => _account?.isAdmin ?? false,
+    _ => true,
+  };
+
   void _go(_Page page) => setState(() => _page = page);
 
   Widget _topBar({required bool wide, required bool nav}) => Bar(
@@ -438,24 +489,34 @@ class _MachinesPageState extends State<MachinesPage> {
           children: [
             const Logo(size: 20),
             // A small phone has no room for it beside the pages.
-            if (MediaQuery.sizeOf(context).width >= 380) const Wordmark(size: 12),
+            if (MediaQuery.sizeOf(context).width >= 480) const Wordmark(size: 12),
           ],
         ),
       ),
-      if (nav)
-        for (final page in _Page.values)
-          if (page != _Page.admin || (_account?.isAdmin ?? false))
-            Semantics(
-              selected: page == _page,
-              button: true,
-              child: BarCell(
-                padding: 14,
-                color: page == _page ? Hawk.raise : null,
-                onTap: () => _go(page),
-                child: Label(page.label, style: Hawk.label.copyWith(color: page == _page ? Hawk.fg : Hawk.fg2)),
-              ),
-            ),
-      const Spacer(),
+      // Sideways, where they don't all fit.
+      Expanded(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (nav)
+                for (final page in _Page.values)
+                  if (_has(page))
+                    Semantics(
+                      selected: page == _page,
+                      button: true,
+                      child: BarCell(
+                        padding: wide ? 14 : 11,
+                        color: page == _page ? Hawk.raise : null,
+                        onTap: () => _go(page),
+                        child: Label(page.label, style: Hawk.label.copyWith(color: page == _page ? Hawk.fg : Hawk.fg2)),
+                      ),
+                    ),
+            ],
+          ),
+        ),
+      ),
       if (wide)
         BarCell(
           end: true,

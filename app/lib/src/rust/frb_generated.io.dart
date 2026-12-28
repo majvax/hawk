@@ -53,6 +53,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RustStreamSink<AppEvent> dco_decode_StreamSink_app_event_Sse(dynamic raw);
 
   @protected
+  RustStreamSink<ScriptEvent> dco_decode_StreamSink_script_event_Sse(
+    dynamic raw,
+  );
+
+  @protected
   String dco_decode_String(dynamic raw);
 
   @protected
@@ -167,6 +172,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemoteFile dco_decode_remote_file(dynamic raw);
 
   @protected
+  ScriptEvent dco_decode_script_event(dynamic raw);
+
+  @protected
   ShareTerms dco_decode_share_terms(dynamic raw);
 
   @protected
@@ -224,6 +232,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RustStreamSink<AppEvent> sse_decode_StreamSink_app_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<ScriptEvent> sse_decode_StreamSink_script_event_Sse(
     SseDeserializer deserializer,
   );
 
@@ -346,6 +359,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   RemoteFile sse_decode_remote_file(SseDeserializer deserializer);
 
   @protected
+  ScriptEvent sse_decode_script_event(SseDeserializer deserializer);
+
+  @protected
   ShareTerms sse_decode_share_terms(SseDeserializer deserializer);
 
   @protected
@@ -411,6 +427,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_StreamSink_app_event_Sse(
     RustStreamSink<AppEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_script_event_Sse(
+    RustStreamSink<ScriptEvent> self,
     SseSerializer serializer,
   );
 
@@ -563,6 +585,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_remote_file(RemoteFile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_script_event(ScriptEvent self, SseSerializer serializer);
 
   @protected
   void sse_encode_share_terms(ShareTerms self, SseSerializer serializer);

@@ -46,6 +46,8 @@ pub struct Machine {
     pub can_send_files: bool,
     /// Whether it can have shells, and this account's role opens them.
     pub can_shell: bool,
+    /// The kinds of script it runs for this account, while it's online.
+    pub scripts: Vec<String>,
     /// Whether it takes these, and this account's role may ask.
     pub can_power: bool,
     pub can_sleep: bool,
@@ -160,6 +162,31 @@ pub enum AppEvent {
     /// Back to signing in, and why. Nothing follows. Unless the session is
     /// `over`, it can still be resumed, say by a newer app.
     SignedOut { reason: String, over: bool },
+}
+
+/// From [`Client::run_scripts`]: the connection that scripts go over, beside
+/// the one with the open view.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScriptEvent {
+    /// The machines, each time one changes.
+    Machines { machines: Vec<Machine> },
+    /// This one takes [`Client::send_script`], and knows of nothing it was
+    /// asked before.
+    Ready { machine: String },
+    /// Whether that gets through; if not, ask for a code, step up, and
+    /// [`Client::elevate_scripts`].
+    Elevated { machine: String, elevated: bool },
+    /// An op, a JSON header and bytes, as in machine/service/scripts.hpp.
+    Message { machine: String, op: u8, header: String, data: Vec<u8> },
+    /// It went away. It's ready again once it's back.
+    Ended { machine: String },
+    /// It takes none from us, and why; without a reason, the relay is too old
+    /// to pass them on.
+    Refused { machine: String, reason: Option<String> },
+    /// The link dropped; it's being made again. No machine is ready.
+    Reconnecting,
+    /// As [`AppEvent::OwnerSeen`].
+    OwnerSeen { email: String, key: String },
 }
 
 /// The last second of the stream.
@@ -339,7 +366,15 @@ pub struct Client {
     pending: tokio::sync::Mutex<Option<Box<PendingLogIn>>>,
     identity: Mutex<Option<Identity>>,
     connection: Arc<Mutex<Option<Connection>>>,
+    /// Another, for scripts: a machine keeps one view for each.
+    scripts: Mutex<Option<Connection>>,
     screen: Mutex<Screen>,
+}
+
+/// An owner's key that can't be read matches none: it isn't one never seen.
+fn settings(owners: HashMap<String, String>) -> Settings {
+    let owners = owners.into_iter().map(|(email, key)| (email, from_base64(&key).unwrap_or_default())).collect();
+    Settings { owners, ..Settings::default() }
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -374,6 +409,7 @@ impl Client {
             pending: tokio::sync::Mutex::new(None),
             identity: Mutex::new(identity),
             connection: Arc::default(),
+            scripts: Mutex::default(),
             screen: Mutex::new(Screen::default()),
         })
     }
@@ -460,13 +496,51 @@ impl Client {
             let _ = events.add(AppEvent::SignedOut { reason: "sign in first".into(), over: true });
             return;
         };
-        // One that can't be read matches no key: it isn't one never seen.
-        let owners = owners.into_iter().map(|(email, key)| (email, from_base64(&key).unwrap_or_default())).collect();
-        let settings = Settings { owners, ..Settings::default() };
-        let (connection, news) = Connection::start(self.api.clone(), identity, settings);
+        let (connection, news) = Connection::start(self.api.clone(), identity, settings(owners));
         *lock(&self.connection) = Some(connection);
         view::run(news, &self.connection, &self.screen, |event| events.add(event).is_ok()).await;
         *lock(&self.connection) = None;
+    }
+
+    /// Connects once more, for scripts, until [`Client::stop_scripts`].
+    /// `owners` as for [`Client::run`].
+    pub async fn run_scripts(&self, owners: HashMap<String, String>, events: StreamSink<ScriptEvent>) {
+        let Some(identity) = lock(&self.identity).clone() else { return };
+        let (connection, news) = Connection::start(self.api.clone(), identity, settings(owners));
+        *lock(&self.scripts) = Some(connection);
+        view::run_scripts(news, |event| events.add(event).is_ok()).await;
+    }
+
+    /// Machines go on with what they have.
+    #[frb(sync)]
+    pub fn stop_scripts(&self) {
+        *lock(&self.scripts) = None;
+    }
+
+    /// The machines to reach, each whenever it's online.
+    #[frb(sync)]
+    pub fn reach_scripts(&self, machines: Vec<String>) {
+        if let Some(scripts) = lock(&self.scripts).as_ref() {
+            scripts.watch_shells(machines.into_iter().collect());
+        }
+    }
+
+    /// To one of those that's [`ScriptEvent::Ready`]; lost otherwise.
+    #[frb(sync)]
+    pub fn send_script(&self, machine: String, op: u8, header: String, data: Vec<u8>) -> Result<()> {
+        let header: serde_json::Value = serde_json::from_str(&header)?;
+        if let Some(scripts) = lock(&self.scripts).as_ref() {
+            scripts.tell_shells(&machine, op, header, data);
+        }
+        Ok(())
+    }
+
+    /// After [`Client::step_up`].
+    #[frb(sync)]
+    pub fn elevate_scripts(&self, machine: String) {
+        if let Some(scripts) = lock(&self.scripts).as_ref() {
+            scripts.elevate(&machine);
+        }
     }
 
     /// Any of the relay's routes, with JSON both ways.
@@ -565,8 +639,10 @@ impl Client {
     /// the screen.
     #[frb(sync)]
     pub fn retry_now(&self) {
-        if let Some(connection) = lock(&self.connection).as_ref() {
-            connection.retry_now();
+        for connection in [&*self.connection, &self.scripts] {
+            if let Some(connection) = lock(connection).as_ref() {
+                connection.retry_now();
+            }
         }
     }
 
@@ -846,6 +922,7 @@ impl Client {
 
     pub async fn log_out(&self) -> Result<()> {
         self.stop();
+        self.stop_scripts();
         // Letting go of it closes the connection, which ends run().
         *lock(&self.connection) = None;
         *lock(&self.identity) = None;
