@@ -92,10 +92,13 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
-// A one-off ECDH P-256 key pair, for one viewer's key exchange.
+// An ECDH P-256 key pair: a one-off, for one viewer's key exchange, or one
+// that's kept (waiting.hpp).
 class ExchangeKey {
 public:
     [[nodiscard]] static std::optional<ExchangeKey> generate();
+    // From what save() gave.
+    [[nodiscard]] static std::optional<ExchangeKey> restore(std::span<const std::byte> saved);
 
     ExchangeKey(ExchangeKey&&) noexcept;
     ExchangeKey& operator=(ExchangeKey&&) noexcept;
@@ -104,6 +107,8 @@ public:
     ~ExchangeKey();
 
     [[nodiscard]] const Bytes& public_key() const noexcept;
+    // X || Y || d: the private key as well.
+    [[nodiscard]] std::optional<Bytes> save() const;
     // The shared point's x coordinate (32 bytes, big-endian, as WebCrypto's
     // deriveBits gives it), or nullopt if `peer` isn't a valid point.
     [[nodiscard]] std::optional<Bytes> agree(std::span<const std::byte> peer) const;

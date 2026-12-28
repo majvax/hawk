@@ -182,6 +182,10 @@ public:
     // Whether they may still have one while they're away: not once their
     // share expired, was revoked, or was replaced by one without shells.
     [[nodiscard]] bool may_keep_shell(const ShellOwner& owner);
+    // The same for an account that isn't here, by its identity key and the
+    // grant the relay has for it: empty unless it may have a shell now.
+    [[nodiscard]] std::optional<ShellOwner> admit_shell(const std::string&                    viewer_key,
+                                                        const std::optional<SignedStatement>& grant);
 
     // Whether this viewer is one who could have a shell as SYSTEM: the
     // owner, never a share. The config has to allow it as well.

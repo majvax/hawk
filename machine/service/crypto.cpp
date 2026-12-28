@@ -406,6 +406,41 @@ std::optional<ExchangeKey> ExchangeKey::generate() {
     return ExchangeKey(std::move(impl));
 }
 
+std::optional<ExchangeKey> ExchangeKey::restore(std::span<const std::byte> saved) {
+    if (ecdh_provider().get() == nullptr || saved.size() != 3 * kCoordinateSize) {
+        return std::nullopt;
+    }
+    const BCRYPT_ECCKEY_BLOB header{.dwMagic = BCRYPT_ECDH_PRIVATE_P256_MAGIC, .cbKey = kCoordinateSize};
+    Bytes                    blob(sizeof(header));
+    std::memcpy(blob.data(), &header, sizeof(header));
+    blob.insert(blob.end(), saved.begin(), saved.end());
+    BCRYPT_KEY_HANDLE handle = nullptr;
+    if (!BCRYPT_SUCCESS(BCryptImportKeyPair(ecdh_provider().get(), nullptr, BCRYPT_ECCPRIVATE_BLOB, &handle,
+                                            reinterpret_cast<PUCHAR>(blob.data()), static_cast<ULONG>(blob.size()),
+                                            0))) {
+        return std::nullopt;
+    }
+    auto impl = std::make_unique<Impl>();
+    impl->key = KeyHandle(handle);
+    impl->public_key.push_back(std::byte{0x04});
+    const auto point = saved.first(2 * kCoordinateSize);
+    impl->public_key.insert(impl->public_key.end(), point.begin(), point.end());
+    return ExchangeKey(std::move(impl));
+}
+
+std::optional<Bytes> ExchangeKey::save() const {
+    Bytes blob(sizeof(BCRYPT_ECCKEY_BLOB) + 3 * kCoordinateSize);
+    ULONG size = 0;
+    if (!BCRYPT_SUCCESS(BCryptExportKey(impl_->key.handle, nullptr, BCRYPT_ECCPRIVATE_BLOB,
+                                        reinterpret_cast<PUCHAR>(blob.data()), static_cast<ULONG>(blob.size()), &size,
+                                        0)) ||
+        size != blob.size()) {
+        return std::nullopt;
+    }
+    blob.erase(blob.begin(), blob.begin() + sizeof(BCRYPT_ECCKEY_BLOB));
+    return blob;
+}
+
 const Bytes& ExchangeKey::public_key() const noexcept {
     return impl_->public_key;
 }
