@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::account_networks::AccountNetworks;
 use crate::client_ip::Network;
+use crate::saved_scripts::{self, Saved};
 use crate::sign_in_alerts::{self, AlertView, News, Place};
 use crate::trusted_devices::{self, DeviceView};
 
@@ -332,6 +333,17 @@ const MIGRATIONS: &[&str] = &["
         at     INTEGER NOT NULL
     );
     CREATE INDEX alert_inbox_way_id ON alert_inbox (way_id, id);
+", "
+    -- Scripts an account keeps for itself, sealed so that only it can read
+    -- them (saved_scripts.rs).
+    CREATE TABLE saved_scripts (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        id      TEXT    NOT NULL,
+        version INTEGER NOT NULL,
+        sealed  BLOB    NOT NULL,
+        at      INTEGER NOT NULL,
+        PRIMARY KEY (user_id, id)
+    );
 "];
 
 #[derive(Clone)]
@@ -1969,6 +1981,55 @@ pub fn set_tags(conn: &Connection, public_id: &str, user_id: i64, tags: &[String
     Ok(true)
 }
 
+pub fn saved_scripts(conn: &Connection, user_id: i64) -> rusqlite::Result<Vec<saved_scripts::Row>> {
+    conn.prepare("SELECT id, version, sealed FROM saved_scripts WHERE user_id = ?1")?
+        .query_map([user_id], |row| {
+            Ok(saved_scripts::Row { id: row.get(0)?, version: row.get(1)?, sealed: row.get(2)? })
+        })?
+        .collect()
+}
+
+/// `replaces` is the version it was made from, or None for a new one.
+pub fn save_script(
+    conn: &Connection,
+    user_id: i64,
+    id: &str,
+    sealed: &[u8],
+    replaces: Option<i64>,
+    now: i64,
+) -> rusqlite::Result<Saved> {
+    let tx = conn.unchecked_transaction()?;
+    let version: Option<i64> = tx
+        .query_row("SELECT version FROM saved_scripts WHERE user_id = ?1 AND id = ?2", params![user_id, id], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    if version != replaces {
+        return Ok(Saved::Changed);
+    }
+    let next = version.unwrap_or(0) + 1;
+    tx.execute(
+        "INSERT INTO saved_scripts (user_id, id, version, sealed, at) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (user_id, id) DO UPDATE SET version = excluded.version, sealed = excluded.sealed, at = excluded.at",
+        params![user_id, id, next, sealed, now],
+    )?;
+    let (count, bytes): (i64, i64) = tx.query_row(
+        "SELECT COUNT(*), SUM(LENGTH(sealed)) FROM saved_scripts WHERE user_id = ?1",
+        [user_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if count > saved_scripts::MAX_SCRIPTS || bytes > saved_scripts::MAX_BYTES {
+        return Ok(Saved::Full); // and it's undone
+    }
+    tx.commit()?;
+    Ok(Saved::Done(next))
+}
+
+pub fn remove_saved_script(conn: &Connection, user_id: i64, id: &str) -> rusqlite::Result<()> {
+    conn.execute("DELETE FROM saved_scripts WHERE user_id = ?1 AND id = ?2", params![user_id, id])?;
+    Ok(())
+}
+
 /// Deletes an owned machine (its shares go by cascade) and returns its
 /// name. None if `owner_id` doesn't own it.
 pub fn delete_machine(conn: &Connection, public_id: &str, owner_id: i64) -> rusqlite::Result<Option<String>> {
@@ -2312,6 +2373,48 @@ mod tests {
         assert!(check_not_newer(&conn).is_ok());
         conn.pragma_update(None, "user_version", i64::try_from(MIGRATIONS.len() + 1).unwrap()).unwrap();
         assert!(check_not_newer(&conn).is_err());
+    }
+
+    #[test]
+    fn saved_scripts_are_the_accounts_own_and_never_overwrite_a_newer_one() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate(&conn).unwrap();
+        for id in [1, 2] {
+            conn.execute(
+                "INSERT INTO users (id, email, password_hash, created_at) VALUES (?1, ?2, '', 0)",
+                params![id, format!("{id}@example.com")],
+            )
+            .unwrap();
+        }
+        let save = |user, id: &str, sealed: &[u8], replaces| save_script(&conn, user, id, sealed, replaces, 5).unwrap();
+        let kept = |user| {
+            let rows = saved_scripts(&conn, user).unwrap();
+            rows.into_iter().map(|row| (row.id, row.version, row.sealed)).collect::<Vec<_>>()
+        };
+        assert_eq!(save(1, "a", b"first", None), Saved::Done(1));
+        assert_eq!(save(1, "a", b"again", None), Saved::Changed);
+        assert_eq!(save(1, "a", b"second", Some(1)), Saved::Done(2));
+        assert_eq!(save(1, "a", b"from the first", Some(1)), Saved::Changed);
+        assert_eq!(save(1, "gone", b"it was removed", Some(1)), Saved::Changed);
+        assert_eq!(save(2, "a", b"another account's", None), Saved::Done(1));
+        assert_eq!(kept(1), [("a".to_owned(), 2, b"second".to_vec())]);
+
+        remove_saved_script(&conn, 2, "a").unwrap();
+        assert_eq!((kept(1).len(), kept(2).len()), (1, 0));
+
+        let large = vec![0; usize::try_from(saved_scripts::MAX_BYTES).unwrap() - 5];
+        assert_eq!(save(1, "b", &large, None), Saved::Full);
+        assert_eq!(save(1, "b", &large[1..], None), Saved::Done(1));
+        assert_eq!(kept(1).len(), 2);
+        for n in 0..saved_scripts::MAX_SCRIPTS {
+            assert_eq!(save(2, &n.to_string(), b"x", None), Saved::Done(1));
+        }
+        assert_eq!(save(2, "one more", b"x", None), Saved::Full);
+        assert_eq!(save(2, "0", b"y", Some(1)), Saved::Done(2));
+
+        conn.execute("PRAGMA foreign_keys = ON", []).unwrap();
+        conn.execute("DELETE FROM users WHERE id = 1", []).unwrap();
+        assert!(kept(1).is_empty());
     }
 
     /// The rebuild that lets shares be dev keeps every share already there.
