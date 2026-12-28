@@ -92,10 +92,19 @@ RunningShell? _running(Object? value) {
 
 /// What this viewer could open right now.
 class ShellChoices {
-  const ShellChoices({required this.user, required this.shells, required this.running, required this.keepMinutes});
+  const ShellChoices({
+    required this.user,
+    this.system = 'SYSTEM',
+    required this.shells,
+    required this.running,
+    required this.keepMinutes,
+  });
 
   /// Who is signed in on the machine.
   final String? user;
+
+  /// What the account with full control is called there.
+  final String system;
   final List<ShellOption> shells;
   final List<RunningShell> running;
 
@@ -105,10 +114,12 @@ class ShellChoices {
   static ShellChoices? parse(Object? value) {
     if (value case {'shells': final List<Object?> shells}) {
       final user = value['user'];
+      final system = value['system'];
       final running = value['running'];
       final keep = value['keep_minutes'];
       return ShellChoices(
         user: user is String ? user : null,
+        system: system is String ? system : 'SYSTEM',
         shells: shells.map(ShellOption.parse).nonNulls.toList(),
         running: running is List<Object?> ? running.map(_running).nonNulls.toList() : const [],
         keepMinutes: keep is int ? keep : 0,

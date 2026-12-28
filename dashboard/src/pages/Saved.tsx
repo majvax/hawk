@@ -1,7 +1,7 @@
 // The scripts this account keeps (scripts/saved.ts), beside what was sent.
 import { type FormEvent, type JSX, useState } from "react";
 
-import { languageLabel } from "../scripts/protocol.js";
+import { languageLabel, systemName } from "../scripts/protocol.js";
 import type { Saved } from "../scripts/saved.js";
 import type { SavedScripts } from "../scripts/useSaved.js";
 import { Alert, ConfirmButton, errorMessage } from "../ui.js";
@@ -48,7 +48,7 @@ export function SavedList({ scripts, onUse }: { scripts: SavedScripts; onUse: (s
                 <b className="truncate">{one.name}</b>
                 <span className="faint">
                   {languageLabel(one.language)}
-                  {one.system && " as SYSTEM"} · saved {new Date(one.at).toLocaleDateString([], { dateStyle: "medium" })}
+                  {one.system && ` as ${systemName(one.language)}`} · saved {new Date(one.at).toLocaleDateString([], { dateStyle: "medium" })}
                 </span>
                 <code className="truncate">{one.script.trim().split("\n", 1)[0]}</code>
               </div>

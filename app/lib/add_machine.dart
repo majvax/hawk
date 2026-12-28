@@ -103,8 +103,10 @@ class _AddMachineState extends State<AddMachine> {
               if (code.pin case final pin?) ...[const Label('Key pin'), Copyable(pin, name: 'key pin')],
               const Prose('Or from an elevated terminal, for a script or a PC without a screen:'),
               Copyable(installCommand(code, relay), name: 'command for Windows'),
-              const Prose('On Linux, as your own user. Shells and scripts are off unless you add --shell on:'),
-              Copyable(installCommand(code, relay, program: 'hawk-agent enroll'), name: 'command for Linux'),
+              const Prose(
+                'On Linux, in the folder with hawk-agent. Shells and scripts are off unless you add --shell on:',
+              ),
+              Copyable(installCommand(code, relay, program: 'sudo ./hawk-agent install'), name: 'command for Linux'),
               if (code.pin != null)
                 const Prose(
                   'The pin makes the machine accept only this relay\'s TLS key, even from a certificate it would '

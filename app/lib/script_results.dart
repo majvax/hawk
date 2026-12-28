@@ -120,7 +120,7 @@ class SentScript {
   final String id, name, language;
   final int minutes;
 
-  /// As SYSTEM, on Windows, rather than whoever is signed in.
+  /// As SYSTEM, or root on Linux, rather than whoever is signed in.
   final bool system;
   final DateTime at;
   final bool mine;

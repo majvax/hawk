@@ -33,6 +33,9 @@ export const LANGUAGES: readonly { id: string; label: string; hint: string }[] =
   { id: "cmd", label: "Command Prompt", hint: "For Windows, as a batch file" },
 ];
 
+// The account with full control where such a script runs.
+export const systemName = (language: string): string => (language === "shell" ? "root" : "SYSTEM");
+
 export const languageLabel = (id: string): string => LANGUAGES.find((language) => language.id === id)?.label ?? id;
 
 export type RunState = "waiting" | "running" | "done" | "timed_out" | "stopped" | "failed" | "interrupted";

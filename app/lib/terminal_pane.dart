@@ -160,7 +160,7 @@ class _TerminalPaneState extends State<TerminalPane> {
       return 'Nobody is signed in on this machine, so there\'s no account to open a shell as.';
     }
     return choices.automatic(null) == null
-        ? 'Nobody is signed in on this machine. You can open a shell as SYSTEM.'
+        ? 'Nobody is signed in on this machine. You can open a shell as ${choices.system}.'
         : 'No shell is open.';
   }
 
@@ -349,7 +349,9 @@ class _ShellDialogState extends State<_ShellDialog> {
                 _heading('Run as'),
                 for (final one in option.accounts)
                   _row(
-                    one == 'system' ? 'SYSTEM' : 'Signed-in user${choices.user == null ? '' : ' (${choices.user})'}',
+                    one == 'system'
+                        ? choices.system
+                        : 'Signed-in user${choices.user == null ? '' : ' (${choices.user})'}',
                     one == account,
                     (shell: shell, account: one, bits: bits),
                   ),
@@ -360,9 +362,12 @@ class _ShellDialogState extends State<_ShellDialog> {
                   _row('$one-bit', one == bits, (shell: shell, account: account, bits: one)),
               ],
               if (account == 'system')
-                const Padding(
-                  padding: EdgeInsets.only(top: 12),
-                  child: Text('SYSTEM has full control of this PC.', style: TextStyle(color: Hawk.warn)),
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    '${choices.system} has full control of this machine.',
+                    style: const TextStyle(color: Hawk.warn),
+                  ),
                 ),
               if (keep > 0)
                 Padding(

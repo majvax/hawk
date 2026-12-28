@@ -5,6 +5,7 @@ import { type OutputSink, SHELL_OP, ShellManager } from "./shellSessions.js";
 
 const both: ShellChoices = {
   user: "PC\\ana",
+  system: "SYSTEM",
   shells: [
     { id: "default", name: "Machine's default", accounts: ["user"], bits: [] },
     { id: "powershell", name: "Windows PowerShell", accounts: ["user", "system"], bits: [64, 32] },
@@ -16,6 +17,7 @@ const both: ShellChoices = {
 // Nobody is signed in, and the owner may use SYSTEM.
 const signedOut: ShellChoices = {
   user: null,
+  system: "SYSTEM",
   shells: [{ id: "cmd", name: "Command Prompt", accounts: ["system"], bits: [64, 32] }],
   running: [],
   keepMinutes: 480,
@@ -24,7 +26,15 @@ const signedOut: ShellChoices = {
 describe("shell choices", () => {
   test("the machine's list is checked", () => {
     expect(parseChoices({ ...both, keep_minutes: 480 })).toEqual(both);
-    expect(parseChoices({ user: null, shells: [] })).toEqual({ user: null, shells: [], running: [], keepMinutes: 0 });
+    expect(parseChoices({ user: null, shells: [] })).toEqual({
+      user: null,
+      system: "SYSTEM",
+      shells: [],
+      running: [],
+      keepMinutes: 0,
+    });
+    // Linux machines call it something else.
+    expect(parseChoices({ user: null, system: "root", shells: [] })?.system).toBe("root");
     expect(parseChoices({ shells: "cmd" })).toBeNull();
     expect(parseChoices(null)).toBeNull();
     // What a newer machine may add is left out, not misread.

@@ -34,6 +34,9 @@ const List<Language> languages = [
   (id: 'cmd', label: 'Command Prompt', hint: 'For Windows, as a batch file'),
 ];
 
+/// The account with full control where such a script runs.
+String systemName(String language) => language == 'shell' ? 'root' : 'SYSTEM';
+
 String languageLabel(String id) => languages.where((language) => language.id == id).firstOrNull?.label ?? id;
 
 /// What to run, and where.
@@ -91,7 +94,7 @@ String? unable(
   if (runs.isEmpty) return 'scripts are off, or its Hawk is too old';
   if (!runs.contains(language)) return 'no ${languageLabel(language)}';
   if (scheduled && machine.role != 'owner') return 'only its owner can schedule';
-  return system && machine.role != 'owner' ? 'only its owner can use SYSTEM' : null;
+  return system && machine.role != 'owner' ? 'only its owner can use ${systemName(language)}' : null;
 }
 
 /// One script on one machine.

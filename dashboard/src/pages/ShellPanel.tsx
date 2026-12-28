@@ -112,8 +112,6 @@ function tabLabel(shell: ShellInfo): string {
   return shell.title;
 }
 
-const ACCOUNT_LABEL = { user: "Signed-in user", system: "SYSTEM" } as const;
-
 // Which shell the button opens: only what the machine offers.
 function ShellMenu({
   choices,
@@ -125,6 +123,10 @@ function ShellMenu({
   onPick: (choice: ShellChoice) => void;
 }): JSX.Element {
   const option = choices.shells.find(({ id }) => id === choice.shell);
+  const accountLabel = (account: ShellChoice["account"]): string => {
+    if (account === "system") return choices.system;
+    return choices.user === null ? "Signed-in user" : `Signed-in user (${choices.user})`;
+  };
   const row = (key: string, label: string, checked: boolean, next: ShellChoice): JSX.Element => (
     <button key={key} type="button" role="menuitemradio" aria-checked={checked} onClick={() => onPick(next)}>
       {checked ? "✓ " : ""}
@@ -139,7 +141,7 @@ function ShellMenu({
       {option?.accounts.map((account) =>
         row(
           account,
-          account === "user" && choices.user !== null ? `${ACCOUNT_LABEL.user} (${choices.user})` : ACCOUNT_LABEL[account],
+          accountLabel(account),
           account === choice.account,
           { ...choice, account },
         ),
@@ -151,7 +153,7 @@ function ShellMenu({
         </>
       )}
       {choice.account === "system" && (
-        <div className="stage-menu-label shell-menu-warning">SYSTEM has full control of this PC.</div>
+        <div className="stage-menu-label shell-menu-warning">{choices.system} has full control of this machine.</div>
       )}
       {choices.keepMinutes > 0 && (
         <div className="stage-menu-label shell-menu-note">
@@ -231,7 +233,7 @@ export function ShellPanel({
     if (nothingToOpen) return "Nobody is signed in on this machine, so there's no account to open a shell as.";
     if (startedRef.current) {
       return choice?.account === "system" && choices?.user === null
-        ? "Nobody is signed in on this machine. You can open a shell as SYSTEM."
+        ? `Nobody is signed in on this machine. You can open a shell as ${choices.system}.`
         : "No shell is open.";
     }
     return "Starting a shell…";
@@ -287,7 +289,7 @@ export function ShellPanel({
               onClick={() => setActiveId(shell.id)}
             >
               {tabLabel(shell)}
-              {shell.system && <span className="tag tone-warn">SYSTEM</span>}
+              {shell.system && <span className="tag tone-warn">{choices?.system ?? "SYSTEM"}</span>}
             </button>
           ))}
         </div>
@@ -313,7 +315,7 @@ export function ShellPanel({
             onClick={() => openShell(choice)}
             disabled={!connected || nothingToOpen}
           >
-            {choice?.account === "system" ? "New SYSTEM shell" : "New shell"}
+            {choice?.account === "system" ? `New ${choices?.system ?? "SYSTEM"} shell` : "New shell"}
           </button>
           {choices !== null && choice !== null && (
             <button

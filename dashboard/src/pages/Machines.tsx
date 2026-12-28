@@ -560,9 +560,10 @@ function Enrollment({ enrollment, onDone }: { enrollment: EnrollmentCode; onDone
           </span>
           <CodeBlock value={installCommand(enrollment)} />
           <span className="field-hint">
-            On Linux, as your own user. Shells and scripts are off unless you add <code>--shell on</code>:
+            On Linux, in the folder with <code>hawk-agent</code>. Shells and scripts are off unless you add{" "}
+            <code>--shell on</code>:
           </span>
-          <CodeBlock value={installCommand(enrollment, "hawk-agent enroll")} />
+          <CodeBlock value={installCommand(enrollment, "sudo ./hawk-agent install")} />
           {enrollment.relayPin !== null && (
             <span className="field-hint">
               The pin makes the machine accept only this relay's TLS key, even from a certificate it would otherwise
