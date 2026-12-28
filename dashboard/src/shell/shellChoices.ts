@@ -24,6 +24,7 @@ export interface RunningShell {
 
 export interface ShellChoices {
   user: string | null; // who is signed in on the machine
+  system: string; // what the account with full control is called there
   shells: ShellOption[];
   running: RunningShell[];
   // How long a shell goes on without its viewer. 0: it ends with the view,
@@ -60,10 +61,11 @@ function parseRunning(value: unknown): RunningShell | null {
 // The machine's list, or null for anything that isn't one.
 export function parseChoices(value: unknown): ShellChoices | null {
   if (typeof value !== "object" || value === null) return null;
-  const { user, shells, running, keep_minutes: keep } = value as Record<string, unknown>;
+  const { user, system, shells, running, keep_minutes: keep } = value as Record<string, unknown>;
   if (!Array.isArray(shells)) return null;
   return {
     user: typeof user === "string" ? user : null,
+    system: typeof system === "string" ? system : "SYSTEM",
     shells: shells.map(parseOption).filter((option) => option !== null),
     running: Array.isArray(running) ? running.map(parseRunning).filter((shell) => shell !== null) : [],
     keepMinutes: typeof keep === "number" ? keep : 0,

@@ -642,7 +642,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
           Text(sent.name, style: Theme.of(context).textTheme.titleLarge),
           Text(
             [
-              '${languageLabel(sent.language)}${sent.system ? ' as SYSTEM' : ''}',
+              '${languageLabel(sent.language)}${sent.system ? ' as ${systemName(sent.language)}' : ''}',
               _when(sent.at),
               if (!sent.mine) 'sent by someone it\'s shared with',
               if (sent.schedule != null) 'on a schedule',
@@ -855,7 +855,7 @@ class _SavedListState extends State<_SavedList> {
         style: const TextStyle(fontWeight: FontWeight.w600),
       ),
       Text(
-        '${languageLabel(terms.language)}${terms.system ? ' as SYSTEM' : ''} · saved ${_when(at).substring(0, 10)}',
+        '${languageLabel(terms.language)}${terms.system ? ' as ${systemName(terms.language)}' : ''} · saved ${_when(at).substring(0, 10)}',
         style: const TextStyle(fontSize: 12, color: Hawk.fg3),
       ),
       Text(
@@ -911,7 +911,7 @@ class _Composer extends StatelessWidget {
     ];
     final kind =
         offered.where((language) => language.id == form.language).firstOrNull ?? offered.firstOrNull ?? languages.first;
-    final system = form.system && kind.id != 'shell';
+    final system = form.system;
     final scheduled = form.scheduled;
     String? why(Machine machine) =>
         unable(machine, language: kind.id, system: system, scheduled: scheduled, takes: takes(machine));
@@ -1046,16 +1046,18 @@ class _Composer extends StatelessWidget {
             onChanged: (minutes) => _change(() => form.minutes = minutes),
           ),
         ),
-        if (kind.id != 'shell')
-          _named(
-            'Run it as',
-            Select(
-              label: 'Run it as',
-              options: const [(false, 'Whoever is signed in'), (true, 'SYSTEM, on your own PCs that allow it')],
-              value: system,
-              onChanged: (system) => _change(() => form.system = system),
-            ),
+        _named(
+          'Run it as',
+          Select(
+            label: 'Run it as',
+            options: [
+              (false, 'Whoever is signed in'),
+              (true, '${systemName(kind.id)}, on your own machines that allow it'),
+            ],
+            value: system,
+            onChanged: (system) => _change(() => form.system = system),
           ),
+        ),
         if (editing == null)
           _named(
             'When',
@@ -1323,7 +1325,7 @@ class _ScheduleEntry extends StatelessWidget {
                 Text(
                   [
                     schedule.when.described,
-                    '${languageLabel(schedule.language)}${schedule.system ? ' as SYSTEM' : ''}',
+                    '${languageLabel(schedule.language)}${schedule.system ? ' as ${systemName(schedule.language)}' : ''}',
                     if (schedule.catchUp) 'made up for if missed',
                   ].join(' · '),
                   style: Hawk.mono.copyWith(fontSize: 11.5, color: Hawk.fg3),
@@ -1511,7 +1513,7 @@ class _ReviewState extends State<_Review> {
 
   @override
   Widget build(BuildContext context) {
-    final ScriptOrder(:machines, :name, :system, :plan, :wait) = widget.order;
+    final ScriptOrder(:machines, :name, :language, :system, :plan, :wait) = widget.order;
     final off = machines.length - _here.length;
     final on = _plural(machines.length, 'machine');
     final how = plan == null ? '' : '. ${plan.when.described}, by its own clock';
@@ -1527,7 +1529,7 @@ class _ReviewState extends State<_Review> {
         spacing: 12,
         children: [
           Text(
-            '"$name" will run${system ? ' as SYSTEM' : ''} on each of these$how:',
+            '"$name" will run${system ? ' as ${systemName(language)}' : ''} on each of these$how:',
             style: const TextStyle(height: 1.5),
           ),
           Container(

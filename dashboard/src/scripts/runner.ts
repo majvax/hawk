@@ -40,7 +40,7 @@ export interface Sent {
   name: string;
   language: string;
   minutes: number;
-  system: boolean; // as SYSTEM, on Windows, rather than whoever is signed in
+  system: boolean; // as SYSTEM, or root on Linux, rather than whoever is signed in
   at: number; // unix milliseconds
   script: string | null; // null for one that was only found on the machines
   mine: boolean;

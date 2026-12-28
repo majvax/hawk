@@ -5,7 +5,7 @@ import { type JSX, useEffect, useMemo, useRef, useState } from "react";
 
 import { filterMachines, tagCounts } from "../machineFilter.js";
 import { type Machine, canShell } from "../protocol.js";
-import { LANGUAGES, MAX_SCRIPT_BYTES, languageLabel } from "../scripts/protocol.js";
+import { LANGUAGES, MAX_SCRIPT_BYTES, languageLabel, systemName } from "../scripts/protocol.js";
 import {
   type Bucket,
   type Group,
@@ -101,7 +101,7 @@ function unable(
   if (runs.length === 0) return "scripts are off, or its Hawk is too old";
   if (!runs.includes(language)) return `no ${languageLabel(language)}`;
   if (scheduled && machine.role !== "owner") return "only its owner can schedule";
-  return system && machine.role !== "owner" ? "only its owner can use SYSTEM" : null;
+  return system && machine.role !== "owner" ? `only its owner can use ${systemName(language)}` : null;
 }
 
 type View = "sent" | "schedules" | "saved";
@@ -438,7 +438,7 @@ function Composer({
   );
   const kind = offered.find(({ id }) => id === chosen) ?? offered[0] ?? LANGUAGES[0];
   const language = kind?.id ?? "shell";
-  const system = asSystem && language !== "shell";
+  const system = asSystem;
   const tags = tagCounts(machines);
   const shown = filterMachines(machines, { text, tags: tag === null ? [] : [tag] });
   const why = (machine: Machine): string | null => unable(machine, takes, { language, system, scheduled });
@@ -590,19 +590,17 @@ function Composer({
           </select>
         </label>
       </div>
-      {language !== "shell" && (
-        <label className="field">
-          <span className="label">Run it as</span>
-          <select
-            className="select"
-            value={system ? "system" : "user"}
-            onChange={(event) => setAsSystem(event.target.value === "system")}
-          >
-            <option value="user">Whoever is signed in</option>
-            <option value="system">SYSTEM, on your own PCs that allow it</option>
-          </select>
-        </label>
-      )}
+      <label className="field">
+        <span className="label">Run it as</span>
+        <select
+          className="select"
+          value={system ? "system" : "user"}
+          onChange={(event) => setAsSystem(event.target.value === "system")}
+        >
+          <option value="user">Whoever is signed in</option>
+          <option value="system">{systemName(language)}, on your own machines that allow it</option>
+        </select>
+      </label>
 
       {editing === null && (
         <div className="field">
@@ -776,7 +774,7 @@ function Review({
           {plural(draft.machines.length, "machine")}?
         </h1>
         <p className="prose">
-          <strong>{draft.name}</strong> will run{draft.system && " as SYSTEM"} on each of these
+          <strong>{draft.name}</strong> will run{draft.system && ` as ${systemName(draft.language)}`} on each of these
           {draft.plan !== undefined && `. ${describeWhen(draft.plan.when)}, by its own clock`}:
         </p>
         <ul>
@@ -886,7 +884,7 @@ function Results({
           <h1 className="truncate">{sent.name}</h1>
           <span className="sub">
             {languageLabel(sent.language)}
-            {sent.system && " as SYSTEM"} · {new Date(sent.at).toLocaleString()}
+            {sent.system && ` as ${systemName(sent.language)}`} · {new Date(sent.at).toLocaleString()}
             {!sent.mine && " · sent by someone it's shared with"}
             {sent.schedule !== null && " · on a schedule"}
           </span>

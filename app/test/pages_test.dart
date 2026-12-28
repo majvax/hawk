@@ -2861,6 +2861,7 @@ void main() {
     await tester.pump();
     const offer = {
       'user': 'you',
+      'system': 'root',
       'shells': [
         {
           'id': 'bash',
@@ -2926,9 +2927,9 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.tap(find.text('fish'));
     await tester.pump();
-    await tester.tap(find.text('SYSTEM'));
+    await tester.tap(find.text('root'));
     await tester.pump();
-    expect(find.textContaining('full control of this PC'), findsOneWidget);
+    expect(find.textContaining('root has full control of this machine'), findsOneWidget);
     await picture(tester, 'new-shell-desktop');
     client.shell.clear();
     await tester.tap(find.text('OPEN'));
