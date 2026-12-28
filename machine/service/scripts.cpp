@@ -1,6 +1,7 @@
 #include "scripts.hpp"
 
 #include "accounts.hpp"
+#include "schedule.hpp"
 #include "win_util.hpp"
 
 #include <windows.h>
@@ -54,6 +55,11 @@ constexpr std::size_t   kMaxRuns = 100;
 constexpr std::size_t   kMaxName = 80;
 constexpr std::size_t   kMaxId = 40;
 constexpr std::uint32_t kMaxMinutes = 24 * 60;
+// Of them, those of one schedule: an hourly one would push out all others.
+constexpr std::size_t kMaxTurns = 30;
+constexpr std::size_t kMaxSchedules = 20;
+// Room for schedule::run_id in a run's.
+constexpr std::size_t kMaxScheduleId = 24;
 // Of the listing, in one message: well under kChunk.
 constexpr std::size_t kListedAtOnce = 20;
 // Output on its way from the program to the worker, in chunks.
@@ -61,6 +67,7 @@ constexpr std::size_t kMaxUnread = 32;
 constexpr auto        kLook = std::chrono::milliseconds(50);
 
 constexpr std::string_view kSystem = "system";
+constexpr std::string_view kNoSchedule = "this machine doesn't have that schedule any more";
 
 constexpr std::string_view kWaiting = "waiting";
 constexpr std::string_view kRunning = "running";
@@ -79,6 +86,9 @@ struct ScriptRequest {
     std::uint64_t              offset = 0;
     std::uint64_t              received = 0;
     std::optional<std::string> account;
+    schedule::When             when;
+    bool                       catch_up = false;
+    bool                       paused = false;
 };
 
 // One run, as it's kept on disk.
@@ -96,6 +106,22 @@ struct ScriptRecord {
     std::optional<std::int64_t> started;
     std::optional<std::int64_t> ended;
     std::uint64_t               length = 0;  // bytes it printed; more than are kept, maybe
+    std::optional<std::string>  schedule;    // whose turn it was, if nobody sent it just then
+};
+
+// A script that runs by itself, as it's kept on disk, next to the script.
+struct ScriptSchedule {
+    std::string                id;
+    std::string                by;  // the owner's identity key
+    std::string                name;
+    std::string                language;
+    std::uint32_t              minutes = 0;
+    std::optional<std::string> account;
+    schedule::When             when;
+    bool                       catch_up = false;  // whether one missed while the PC was off is made up for
+    bool                       paused = false;
+    // Its last turn, run or not; or when it was set: schedule::Wall's count.
+    std::int64_t taken = 0;
 };
 
 // As viewers get it. Never whose it is, but whether it's theirs.
@@ -114,6 +140,20 @@ struct ScriptShown {
     std::uint64_t                length = 0;
     bool                         mine = false;
     std::optional<std::uint64_t> from;
+    std::optional<std::string>   schedule;
+};
+
+struct ScheduleShown {
+    std::string                 id;
+    std::string                 name;
+    std::string                 language;
+    std::uint32_t               minutes = 0;
+    std::optional<std::string>  account;
+    schedule::When              when;
+    bool                        catch_up = false;
+    bool                        paused = false;
+    std::optional<std::int64_t> next;    // unix milliseconds
+    std::optional<ScriptShown>  latest;  // how it went last
 };
 
 struct ScriptReply {
@@ -121,6 +161,7 @@ struct ScriptReply {
     std::optional<std::uint64_t> offset;
     std::optional<bool>          last;
     std::optional<std::string>   message;
+    std::optional<std::uint64_t> length = {};
 };
 
 }  // namespace
@@ -128,11 +169,28 @@ struct ScriptReply {
 }  // namespace hawk::service
 
 template <>
+struct glz::meta<hawk::service::schedule::When> {
+    using T                     = hawk::service::schedule::When;
+    static constexpr auto value = object("every", &T::every, "hours", &T::hours, "days", &T::days, "day", &T::day,
+                                         "hour", &T::hour, "minute", &T::minute);
+};
+
+template <>
+struct glz::meta<hawk::service::ScriptSchedule> {
+    using T                     = hawk::service::ScriptSchedule;
+    static constexpr auto value =
+        object("id", &T::id, "by", &T::by, "name", &T::name, "language", &T::language, "minutes", &T::minutes,
+               "account", &T::account, "when", &T::when, "catch_up", &T::catch_up, "paused", &T::paused, "taken",
+               &T::taken);
+};
+
+template <>
 struct glz::meta<hawk::service::ScriptRequest> {
     using T                     = hawk::service::ScriptRequest;
     static constexpr auto value =
         object("id", &T::id, "name", &T::name, "language", &T::language, "minutes", &T::minutes, "length", &T::length,
-               "offset", &T::offset, "received", &T::received, "account", &T::account);
+               "offset", &T::offset, "received", &T::received, "account", &T::account, "when", &T::when,
+               "catch_up", &T::catch_up, "paused", &T::paused);
 };
 
 template <>
@@ -141,7 +199,7 @@ struct glz::meta<hawk::service::ScriptRecord> {
     static constexpr auto value =
         object("id", &T::id, "by", &T::by, "name", &T::name, "language", &T::language, "minutes", &T::minutes,
                "account", &T::account, "state", &T::state, "code", &T::code, "message", &T::message, "sent", &T::sent,
-               "started", &T::started, "ended", &T::ended, "length", &T::length);
+               "started", &T::started, "ended", &T::ended, "length", &T::length, "schedule", &T::schedule);
 };
 
 template <>
@@ -150,14 +208,24 @@ struct glz::meta<hawk::service::ScriptShown> {
     static constexpr auto value =
         object("id", &T::id, "name", &T::name, "language", &T::language, "minutes", &T::minutes, "account",
                &T::account, "state", &T::state, "code", &T::code, "message", &T::message, "sent", &T::sent, "started",
-               &T::started, "ended", &T::ended, "length", &T::length, "mine", &T::mine, "from", &T::from);
+               &T::started, "ended", &T::ended, "length", &T::length, "mine", &T::mine, "from", &T::from, "schedule",
+               &T::schedule);
+};
+
+template <>
+struct glz::meta<hawk::service::ScheduleShown> {
+    using T                     = hawk::service::ScheduleShown;
+    static constexpr auto value =
+        object("id", &T::id, "name", &T::name, "language", &T::language, "minutes", &T::minutes, "account",
+               &T::account, "when", &T::when, "catch_up", &T::catch_up, "paused", &T::paused, "next", &T::next,
+               "latest", &T::latest);
 };
 
 template <>
 struct glz::meta<hawk::service::ScriptReply> {
     using T                     = hawk::service::ScriptReply;
     static constexpr auto value =
-        object("id", &T::id, "offset", &T::offset, "last", &T::last, "message", &T::message);
+        object("id", &T::id, "offset", &T::offset, "last", &T::last, "message", &T::message, "length", &T::length);
 };
 
 namespace hawk::service {
@@ -538,6 +606,13 @@ struct Upload {
     ScriptRecord record;
     std::size_t  length = 0;
     std::string  script;
+    // For one that's to run by itself.
+    std::optional<ScriptSchedule> schedule;
+};
+
+struct Scheduled {
+    ScriptSchedule kept;
+    std::string    script;
 };
 
 }  // namespace
@@ -569,6 +644,8 @@ struct Scripts::Impl {
     std::map<std::uint64_t, Run>                             runs;  // by number, in the order they came
     std::deque<std::uint64_t>                                waiting;
     std::optional<std::uint64_t>                             running;
+    std::map<std::uint64_t, Scheduled>                       schedules;  // by number
+    std::chrono::steady_clock::time_point                    looked;     // for turns that have come
     std::map<std::pair<std::uint64_t, std::string>, Upload>  uploads;  // by viewer and the run's id
     Program                                                  program;  // the running one's
     std::jthread                                             follower;
@@ -631,6 +708,10 @@ struct Scripts::Impl {
                 std::visit([this](auto& what) { on(what); }, event);
             }
             reap();
+            if (const auto now = std::chrono::steady_clock::now(); now - looked >= std::chrono::milliseconds(900)) {
+                looked = now;
+                take_turns();
+            }
         }
         close();
     }
@@ -686,6 +767,17 @@ struct Scripts::Impl {
                 fs::remove_all(entry.path(), ignored);  // what a run left when the service went down
                 continue;
             }
+            if (rest == ".schedule") {
+                Scheduled schedule;
+                if (glz::read<glz::opts{.error_on_unknown_keys = false}>(schedule.kept, read_file(entry.path())) ||
+                    !schedule::is_valid(schedule.kept.when)) {
+                    spdlog::warn("scripts: passing over {}, which doesn't parse", name);
+                    continue;
+                }
+                schedule.script = read_file(file(serial, "scheduled"));
+                schedules.emplace(serial, std::move(schedule));
+                continue;
+            }
             if (rest != ".json") {
                 continue;
             }
@@ -711,6 +803,15 @@ struct Scripts::Impl {
         const bool saved = json.has_value() && replace_file(file(serial, "json"), *json);
         if (!saved) {
             spdlog::error("scripts: couldn't keep a script's record (error {})", GetLastError());
+        }
+        return saved;
+    }
+
+    [[nodiscard]] bool save(std::uint64_t number, const ScriptSchedule& schedule) {
+        const auto json = glz::write_json(schedule);
+        const bool saved = json.has_value() && replace_file(file(number, "schedule"), *json);
+        if (!saved) {
+            spdlog::error("scripts: couldn't keep a schedule (error {})", GetLastError());
         }
         return saved;
     }
@@ -755,7 +856,8 @@ struct Scripts::Impl {
                 .ended = record.ended,
                 .length = record.length,
                 .mine = mine,
-                .from = std::nullopt};
+                .from = std::nullopt,
+                .schedule = record.schedule};
     }
 
     void tell_state(const Run& run, std::uint64_t viewer, bool mine) {
@@ -856,9 +958,26 @@ struct Scripts::Impl {
         }
         const auto&            bytes = request.message.data;
         const std::string_view data(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        if (request.message.op >= script_op::schedule && !viewers->is_owner(viewer)) {
+            refuse(viewer, header.id, "only this machine's owner can schedule scripts");
+            return;
+        }
         switch (request.message.op) {
             case script_op::run:
-                receive(viewer, *who, header, data);
+            case script_op::schedule:
+                receive(viewer, *who, header, data, request.message.op == script_op::schedule);
+                break;
+            case script_op::schedules:
+                list_schedules(viewer, header.id);
+                break;
+            case script_op::unschedule:
+                unschedule(viewer, header.id);
+                break;
+            case script_op::pause:
+                pause(viewer, header.id, header.paused);
+                break;
+            case script_op::script:
+                send_script(viewer, header.id);
                 break;
             case script_op::part: {
                 const auto found = uploads.find({viewer, header.id});
@@ -943,9 +1062,9 @@ struct Scripts::Impl {
     }
 
     void receive(std::uint64_t viewer, const ViewerHub::ShellOwner& who, const ScriptRequest& header,
-                 std::string_view script) {
+                 std::string_view script, bool scheduled) {
         for (const auto& [serial, run] : runs) {
-            if (run.record.by == who.key && run.record.id == header.id) {
+            if (!scheduled && run.record.by == who.key && run.record.id == header.id) {
                 watch(serial, viewer, who, 0);
                 return;
             }
@@ -964,6 +1083,8 @@ struct Scripts::Impl {
             refuse(viewer, header.id, "a script is 64 KB at most, and not empty");
         } else if (static_cast<std::size_t>(uploading) >= kMaxUploads) {
             refuse(viewer, header.id, "too many scripts at once");
+        } else if (scheduled && (!schedule::is_valid(header.when) || header.id.size() > kMaxScheduleId)) {
+            refuse(viewer, header.id, "this machine can't run a script at those times");
         } else {
             ScriptRecord record{.id = header.id,
                                 .by = who.key,
@@ -977,11 +1098,25 @@ struct Scripts::Impl {
                                 .sent = now_ms(),
                                 .started = std::nullopt,
                                 .ended = std::nullopt,
-                                .length = 0};
+                                .length = 0,
+                                .schedule = std::nullopt};
+            std::optional<ScriptSchedule> schedule;
+            if (scheduled) {
+                schedule = ScriptSchedule{.id = record.id,
+                                          .by = record.by,
+                                          .name = record.name,
+                                          .language = record.language,
+                                          .minutes = record.minutes,
+                                          .account = record.account,
+                                          .when = header.when,
+                                          .catch_up = header.catch_up,
+                                          .paused = header.paused};
+            }
             uploads.insert_or_assign({viewer, header.id},
                                      Upload{.record = std::move(record),
                                             .length = static_cast<std::size_t>(header.length),
-                                            .script = std::string(script)});
+                                            .script = std::string(script),
+                                            .schedule = std::move(schedule)});
             received(viewer, who, header.id);
         }
     }
@@ -998,38 +1133,263 @@ struct Scripts::Impl {
             refuse(viewer, id, "the script isn't the length it was said to be");
             return;
         }
-        if (waiting.size() >= kMaxWaiting) {
+        if (upload.schedule.has_value()) {
+            schedule_script(viewer, std::move(*upload.schedule), std::move(upload.script));
+            return;
+        }
+        const auto sent = std::ranges::count_if(
+            waiting, [this](std::uint64_t serial) { return !runs.at(serial).record.schedule.has_value(); });
+        if (static_cast<std::size_t>(sent) >= kMaxWaiting) {
             refuse(viewer, id, "too many scripts are waiting on this machine");
             return;
         }
-        const std::uint64_t serial = runs.empty() ? 1 : runs.rbegin()->first + 1;
-        if (!save(serial, upload.record)) {
+        const std::string name = upload.record.name;
+        const auto        serial = put_in_line(std::move(upload.record), who, std::move(upload.script));
+        if (!serial.has_value()) {
             refuse(viewer, id, "couldn't keep the script");
             return;
         }
-        spdlog::info("scripts: viewer {} sent \"{}\"", viewer, upload.record.name);
-        Run run;
-        run.record = std::move(upload.record);
-        run.terms = who;
-        run.script = std::move(upload.script);
-        run.output.emplace();
-        runs.emplace(serial, std::move(run));
-        waiting.push_back(serial);
-        forget_old();
-        watch(serial, viewer, who, 0);
+        spdlog::info("scripts: viewer {} sent \"{}\"", viewer, name);
+        watch(*serial, viewer, who, 0);
         start_next();
     }
 
-    // The oldest that are over.
-    void forget_old() {
-        for (auto it = runs.begin(); it != runs.end() && runs.size() > kMaxRuns;) {
-            if (is_over(it->second.record)) {
+    [[nodiscard]] std::optional<std::uint64_t> put_in_line(ScriptRecord record, const ViewerHub::ShellOwner& terms,
+                                                           std::string script) {
+        const std::uint64_t serial = runs.empty() ? 1 : runs.rbegin()->first + 1;
+        if (!save(serial, record)) {
+            return std::nullopt;
+        }
+        const auto schedule = record.schedule;
+        Run        run;
+        run.record = std::move(record);
+        run.terms = terms;
+        run.script = std::move(script);
+        run.output.emplace();
+        runs.emplace(serial, std::move(run));
+        waiting.push_back(serial);
+        if (schedule.has_value()) {
+            forget_old(kMaxTurns, [&](const Run& one) { return one.record.schedule == schedule; });
+        }
+        forget_old(kMaxRuns, [](const Run&) { return true; });
+        return serial;
+    }
+
+    // The oldest of these that are over, but for the last `most`.
+    template <typename These>
+    void forget_old(std::size_t most, These these) {
+        auto count = static_cast<std::size_t>(
+            std::ranges::count_if(runs, [&](const auto& entry) { return these(entry.second); }));
+        for (auto it = runs.begin(); it != runs.end() && count > most;) {
+            if (these(it->second) && is_over(it->second.record)) {
                 forget(it->first);
                 it = runs.erase(it);
+                --count;
             } else {
                 ++it;
             }
         }
+    }
+
+    // --- Schedules ---
+
+    [[nodiscard]] std::int64_t clock() const { return options.clock ? options.clock() : now_ms(); }
+
+    [[nodiscard]] std::int64_t clock_on_the_wall() const {
+        return schedule::wall(clock()).time_since_epoch().count();
+    }
+
+    [[nodiscard]] std::optional<std::uint64_t> numbered(std::string_view id) const {
+        const auto found = std::ranges::find_if(schedules, [&](const auto& it) { return it.second.kept.id == id; });
+        return found == schedules.end() ? std::nullopt : std::optional(found->first);
+    }
+
+    void schedule_script(std::uint64_t viewer, ScriptSchedule schedule, std::string script) {
+        const auto known = numbered(schedule.id);
+        if (!win::to_wide(script).has_value()) {
+            refuse(viewer, schedule.id, "a script that's scheduled has to be text");
+            return;
+        }
+        if (!known.has_value() && schedules.size() >= kMaxSchedules) {
+            refuse(viewer, schedule.id, "this machine has 20 schedules, and takes no more");
+            return;
+        }
+        const std::uint64_t number =
+            known.has_value() ? *known : (schedules.empty() ? 1 : schedules.rbegin()->first + 1);
+        schedule.taken = clock_on_the_wall();
+        if (!replace_file(file(number, "scheduled"), script) || !save(number, schedule)) {
+            refuse(viewer, schedule.id, "couldn't keep the schedule");
+            return;
+        }
+        spdlog::info("scripts: viewer {} scheduled \"{}\"", viewer, schedule.name);
+        const auto& kept =
+            schedules.insert_or_assign(number, Scheduled{.kept = std::move(schedule), .script = std::move(script)})
+                .first->second.kept;
+        tell_schedules(viewer, kept.id, true, {shown(kept)});
+    }
+
+    void unschedule(std::uint64_t viewer, const std::string& id) {
+        if (const auto number = numbered(id); number.has_value()) {
+            std::error_code error;
+            fs::remove(file(*number, "schedule"), error);
+            if (error) {
+                refuse(viewer, id, "couldn't remove the schedule");
+                return;
+            }
+            fs::remove(file(*number, "scheduled"), error);
+            spdlog::info("scripts: viewer {} removed the schedule \"{}\"", viewer, schedules.at(*number).kept.name);
+            schedules.erase(*number);
+        }
+        tell_schedules(viewer, id, true, {});
+    }
+
+    void pause(std::uint64_t viewer, const std::string& id, bool paused) {
+        const auto number = numbered(id);
+        if (!number.has_value()) {
+            refuse(viewer, id, std::string(kNoSchedule));
+            return;
+        }
+        ScriptSchedule changed = schedules.at(*number).kept;
+        changed.paused = paused;
+        // What it missed meanwhile isn't made up for.
+        changed.taken = clock_on_the_wall();
+        if (!save(*number, changed)) {
+            refuse(viewer, id, "couldn't keep the schedule");
+            return;
+        }
+        schedules.at(*number).kept = std::move(changed);
+        tell_schedules(viewer, id, true, {shown(schedules.at(*number).kept)});
+    }
+
+    void send_script(std::uint64_t viewer, const std::string& id) {
+        const auto number = numbered(id);
+        if (!number.has_value()) {
+            refuse(viewer, id, std::string(kNoSchedule));
+            return;
+        }
+        const std::string_view script = schedules.at(*number).script;
+        for (std::size_t offset = 0; offset < script.size(); offset += kChunk) {
+            reply(viewer, script_op::text,
+                  {.id = id, .offset = offset, .last = {}, .message = {}, .length = script.size()},
+                  script.substr(offset, kChunk));
+        }
+    }
+
+    void list_schedules(std::uint64_t viewer, const std::string& id) {
+        std::vector<std::vector<ScheduleShown>> pages(1);
+        for (const auto& [number, schedule] : schedules) {
+            if (pages.back().size() == kListedAtOnce) {
+                pages.emplace_back();
+            }
+            pages.back().push_back(shown(schedule.kept));
+        }
+        for (std::size_t i = 0; i < pages.size(); ++i) {
+            tell_schedules(viewer, id, i + 1 == pages.size(), pages[i]);
+        }
+    }
+
+    // For one that was changed: how it is now, or nothing if it's gone.
+    void tell_schedules(std::uint64_t viewer, const std::string& id, bool last, const std::vector<ScheduleShown>& page) {
+        reply(viewer, script_op::scheduled, {.id = id, .offset = {}, .last = last, .message = {}},
+              glz::write_json(page).value_or("[]"));
+    }
+
+    // With when it's next, and how it went last.
+    [[nodiscard]] ScheduleShown shown(const ScriptSchedule& schedule) const {
+        ScheduleShown shows{.id = schedule.id,
+                            .name = schedule.name,
+                            .language = schedule.language,
+                            .minutes = schedule.minutes,
+                            .account = schedule.account,
+                            .when = schedule.when,
+                            .catch_up = schedule.catch_up,
+                            .paused = schedule.paused,
+                            .next = std::nullopt,
+                            .latest = std::nullopt};
+        if (!schedule.paused) {
+            shows.next = schedule::next(schedule.when, taken(schedule));
+        }
+        for (auto it = runs.rbegin(); it != runs.rend(); ++it) {
+            if (it->second.record.schedule == schedule.id) {
+                shows.latest = shown(it->second.record, true);
+                break;
+            }
+        }
+        return shows;
+    }
+
+    [[nodiscard]] static schedule::Wall taken(const ScriptSchedule& schedule) {
+        return schedule::Wall(std::chrono::minutes(schedule.taken));
+    }
+
+    [[nodiscard]] static ViewerHub::ShellOwner owner_of(const ScriptSchedule& schedule) {
+        return {.key = schedule.by, .grant_issued = 0, .not_after = std::nullopt, .single_view = false};
+    }
+
+    // Puts in line each schedule whose turn has come.
+    void take_turns() {
+        const auto now = clock();
+        const auto here = schedule::wall(now);
+        for (auto& [number, schedule] : schedules) {
+            ScriptSchedule& kept = schedule.kept;
+            if (kept.paused) {
+                continue;
+            }
+            // The clock was wrong when it was set, or last ran.
+            if (taken(kept) > here + std::chrono::days(1)) {
+                kept.taken = here.time_since_epoch().count();
+            }
+            const auto turn = schedule::due(kept.when, taken(kept), now);
+            if (!turn.has_value()) {
+                continue;
+            }
+            // Not once this PC is someone else's.
+            if (viewers.has_value() && !viewers->may_keep(owner_of(kept))) {
+                continue;
+            }
+            if (kept.catch_up && kept.account != kSystem && !options.as_self && !win::signed_in_user().token) {
+                continue;  // until somebody signs in
+            }
+            kept.taken = turn->at.time_since_epoch().count();
+            if (turn->missed && !kept.catch_up) {
+                spdlog::info("scripts: the schedule \"{}\" missed its turn", kept.name);
+            } else {
+                take_turn(schedule, turn->at);
+            }
+            // Only now: a turn is known by its id if this is never reached.
+            static_cast<void>(save(number, kept));
+        }
+        start_next();
+    }
+
+    void take_turn(const Scheduled& schedule, schedule::Wall turn) {
+        const ScriptSchedule& kept = schedule.kept;
+        const std::string     id = schedule::run_id(kept.id, turn);
+        for (const auto& [serial, run] : runs) {
+            if (run.record.id == id) {
+                return;
+            }
+            if (run.record.schedule == kept.id && !is_over(run.record)) {
+                spdlog::info("scripts: the schedule \"{}\" still runs from its last turn", kept.name);
+                return;
+            }
+        }
+        spdlog::info("scripts: it's time for \"{}\"", kept.name);
+        static_cast<void>(put_in_line(ScriptRecord{.id = id,
+                                                   .by = kept.by,
+                                                   .name = kept.name,
+                                                   .language = kept.language,
+                                                   .minutes = kept.minutes,
+                                                   .account = kept.account,
+                                                   .state = std::string(kWaiting),
+                                                   .code = std::nullopt,
+                                                   .message = std::nullopt,
+                                                   .sent = now_ms(),
+                                                   .started = std::nullopt,
+                                                   .ended = std::nullopt,
+                                                   .length = 0,
+                                                   .schedule = kept.id},
+                                      owner_of(kept), schedule.script));
     }
 
     // Its state, then its output from `offset` on, as it comes.
@@ -1137,6 +1497,9 @@ struct Scripts::Impl {
     [[nodiscard]] std::expected<Program, std::string> start(std::uint64_t serial, const Run& run) {
         const bool   system = run.record.account == kSystem;
         win::Account account;
+        if (system && !options.system) {
+            return std::unexpected(std::string("this machine doesn't let scripts run as SYSTEM any more"));
+        }
         if (!options.as_self) {
             account = system ? win::system_account() : win::signed_in_user();
             if (!account.token) {
