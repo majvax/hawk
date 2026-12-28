@@ -327,8 +327,8 @@ thing and ignores it.
 
 Shells are off unless the machine's
 [config file](/docs/machine-config#shell) turns them on. The same file can
-let the owner run them **as SYSTEM**, which works with nobody signed in and
-has full control of the PC. Those tabs are marked, and one never opens
+let the owner run them **as SYSTEM**, or as **root** on Linux, which works with
+nobody signed in and has full control of the machine. Those tabs are marked, and one never opens
 without a click.
 
 ## Scripts
@@ -372,8 +372,8 @@ once the machine is back. The others don't wait for it.
 - **Take it back** while it hasn't been picked up. It's gone from the relay, and
   doesn't run.
 - **Five can wait** for each machine from each account.
-- **On Windows**, it also waits for somebody to sign in, unless it's to run as
-  SYSTEM.
+- **It also waits for somebody to sign in**, unless it's to run as SYSTEM or root,
+  or a Linux machine names a user for then.
 - One that wasn't back in time says so, and stays listed for a week.
 - **Needs** a relay and machine that are up to date, and that the machine has
   connected once since. A schedule isn't left on the relay: machines have to be on
@@ -405,9 +405,10 @@ Good to know:
 - **It's stopped after 10 minutes**, with everything it started, unless you
   choose another limit, up to 24 hours. **Stop** does the same.
 - **One at a time** runs on each machine; five more can wait.
-- **On Windows it runs as whoever is signed in**, and fails if nobody is. The
-  owner can choose **SYSTEM** instead, where the PC's
-  [config file](/docs/machine-config#shell) allows shells as SYSTEM.
+- **It runs as whoever is signed in**, and fails if nobody is. A Linux machine can
+  [name a user](/docs/machine#whose-shells-they-are) for then. The owner can choose
+  **SYSTEM**, or **root** on Linux, instead, where the machine's
+  [config file](/docs/machine-config#shell) allows shells as that.
 - **With two-factor on**, you're asked for a fresh code once, as for a shell.
 
 ### Saved scripts
@@ -454,8 +455,8 @@ it already printed.
   then** to skip those instead.
 - **It doesn't overlap itself.** A turn that comes while the last is still
   running is passed over.
-- **On Windows**, a missed one waits until someone signs in, unless it runs as
-  **SYSTEM**.
+- **A missed one waits until someone signs in**, unless it runs as **SYSTEM** or
+  **root**, or a Linux machine names a user for then.
 - **You get no message when one fails.** The Schedules tab shows it.
 - A machine holds up to 20 schedules, and keeps the last 30 runs of each.
 
