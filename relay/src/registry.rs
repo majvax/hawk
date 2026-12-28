@@ -309,12 +309,18 @@ impl Inner {
             config: row.role.can_control()
                 && row.has(feature::CONFIG)
                 && device.is_some_and(|device| device.protocol >= CONFIG_PROTOCOL),
-            displays: row.role.can_control() && device.is_some_and(|device| device.protocol >= DISPLAYS_PROTOCOL),
-            quality: row.role.can_control() && device.is_some_and(|device| device.protocol >= QUALITY_PROTOCOL),
+            displays: row.role.can_control()
+                && row.has(feature::SCREEN)
+                && device.is_some_and(|device| device.protocol >= DISPLAYS_PROTOCOL),
+            quality: row.role.can_control()
+                && row.has(feature::SCREEN)
+                && device.is_some_and(|device| device.protocol >= QUALITY_PROTOCOL),
             sas: row.role.can_control()
                 && row.has(feature::SAS)
                 && device.is_some_and(|device| device.protocol >= SAS_PROTOCOL),
-            text: row.role.can_control() && device.is_some_and(|device| device.protocol >= TEXT_INPUT_PROTOCOL),
+            text: row.role.can_control()
+                && row.has(feature::SCREEN)
+                && device.is_some_and(|device| device.protocol >= TEXT_INPUT_PROTOCOL),
             end_process: row.role.can_end_processes()
                 && row.has(feature::METRICS)
                 && device.is_some_and(|device| device.protocol >= END_PROCESS_PROTOCOL),
@@ -1515,6 +1521,14 @@ mod tests {
         let linux = last_view(&mut events).unwrap();
         assert!(!linux.power && !linux.sas && !linux.config && !linux.end_process && !linux.audio_devices);
         assert!(linux.quality && linux.displays && linux.text && linux.ping);
+
+        registry.set_features(MACHINE, Some("shell metrics config"));
+        let (outbound, _device_rx) = mpsc::unbounded_channel();
+        let info = DeviceInfo { version: None, protocol: DISPLAYS_PROTOCOL, ..DeviceInfo::default() };
+        registry.add_device(MACHINE, 3, info, outbound);
+        let server = last_view(&mut events).unwrap();
+        assert!(server.config && server.end_process && server.ping);
+        assert!(!server.quality && !server.displays && !server.text);
     }
 
     /// A machine without a screen isn't asked to capture one, and says what
