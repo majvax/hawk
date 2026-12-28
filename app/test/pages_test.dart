@@ -3050,4 +3050,69 @@ void main() {
     await press(tester, 'SCRIPTS');
     expect(find.text('nightly-backup --verify\n'), findsOneWidget);
   }, variant: both);
+
+  testWidgets('a script is scheduled, and its schedule changed', (tester) async {
+    final size = debugDefaultTargetPlatformOverride == TargetPlatform.android ? phone : desktop;
+    Machine linux(String name, {String role = 'owner'}) =>
+        machine(name, role: role, hasScreen: false, scripts: const ['shell']);
+    final machines = [linux('db-1'), linux('web-1'), linux('theirs', role: 'dev')];
+    final client = await open(tester, size, machines);
+    Future<void> tell(ScriptEvent event) async {
+      client.scripts!.add(event);
+      await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    }
+
+    Future<void> letIn() async {
+      await tell(ScriptEvent.machines(machines: machines));
+      for (final name in client.reached) {
+        await tell(ScriptEvent.elevated(machine: name, elevated: true));
+        await tell(ScriptEvent.ready(machine: name));
+      }
+    }
+
+    Future<void> say(String name, int op, Map<String, Object?> header, String data) =>
+        tell(ScriptEvent.message(machine: name, op: op, header: jsonEncode(header), data: utf8.encode(data)));
+
+    await press(tester, 'SCRIPTS');
+    await tester.enterText(find.byType(TextField).first, 'nightly-backup --verify');
+    await press(tester, 'On a schedule');
+    expect(find.text('only its owner can schedule'), findsOneWidget);
+    await press(tester, 'Sun');
+    await press(tester, 'ALL 2 OF THESE');
+    await picture(tester, 'schedule-form-${size.width.round()}');
+    await press(tester, 'SCHEDULE ON 2 MACHINES…');
+    expect(find.textContaining('Mon, Tue, Wed, Thu, Fri, Sat at 03:00'), findsOneWidget);
+    await press(tester, 'SCHEDULE IT');
+    await letIn();
+    final header = client.scriptsSaid.first.$3;
+    client.scriptsSaid.clear();
+    final day = DateTime(2027, 1, 4, 3);
+    Map<String, Object?> kept(int code) => {
+      ...header,
+      'next': day.add(const Duration(days: 1)).millisecondsSinceEpoch,
+      'latest': {
+        'id': '${header['id']}-202701040300',
+        'state': 'done',
+        'code': code,
+        'started': day.millisecondsSinceEpoch,
+        'schedule': header['id'],
+      },
+    };
+    final changed = {'id': header['id'], 'last': true};
+    await say('db-1', 52, changed, jsonEncode([kept(11)]));
+    await say('web-1', 52, changed, jsonEncode([kept(0)]));
+    expect(find.textContaining('Exit code 11, 2027-01-04 03:00'), findsOneWidget);
+    expect(find.text('next 2027-01-05 03:00'), findsNWidgets(2));
+    await picture(tester, 'schedules-${size.width.round()}');
+
+    await press(tester, 'CHANGE');
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    await letIn();
+    await say('db-1', 53, {'id': header['id'], 'offset': 0, 'length': 7}, 'echo hi');
+    expect(find.text('echo hi'), findsWidgets);
+    expect(find.textContaining('Changing the schedule nightly-backup --verify'), findsOneWidget);
+    await press(tester, 'LEAVE IT AS IT IS');
+    expect(find.text('echo hi'), findsNothing);
+    await tester.pump(const Duration(minutes: 2));
+  }, variant: both);
 }

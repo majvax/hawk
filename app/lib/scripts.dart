@@ -1,16 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
+import 'schedules.dart';
 import 'script_results.dart';
 import 'src/rust/api.dart';
 
 /// The numbers of agent/src/scripts.rs, which has the table of messages.
 abstract final class ScriptOp {
   static const run = 32, part = 33, watch = 34, ack = 35, stop = 36, runs = 37;
-  static const state = 48, output = 49, listed = 50, error = 51;
+  static const schedule = 38, schedules = 39, unschedule = 40, pause = 41, script = 42;
+  static const state = 48, output = 49, listed = 50, error = 51, scheduled = 52, text = 53;
 }
 
 const maxScriptBytes = 64 * 1024;
@@ -42,20 +45,39 @@ class ScriptOrder {
     required this.system,
     required this.script,
     required this.machines,
+    this.plan,
   });
 
   final String name, language, script;
   final int minutes;
   final bool system;
   final List<Machine> machines;
+
+  /// For one that's to run by itself.
+  final SchedulePlan? plan;
+}
+
+class SchedulePlan {
+  const SchedulePlan({required this.when, required this.catchUp, this.id, this.paused = false, this.remove = const []});
+
+  final When when;
+  final bool catchUp;
+
+  /// Of the one it replaces, and whether that was.
+  final String? id;
+  final bool paused;
+
+  /// Which have that one, and shouldn't any more.
+  final List<Machine> remove;
 }
 
 /// Why a machine can't be sent this kind of script; null if it can.
-String? unable(Machine machine, {required String language, required bool system}) {
+String? unable(Machine machine, {required String language, required bool system, bool scheduled = false}) {
   if (machine.singleView) return 'a share for one viewing';
   if (!machine.online) return 'offline';
   if (machine.scripts.isEmpty) return 'scripts are off, or its Hawk is too old';
   if (!machine.scripts.contains(language)) return 'no ${languageLabel(language)}';
+  if (scheduled && machine.role != 'owner') return 'only its owner can schedule';
   return system && machine.role != 'owner' ? 'only its owner can use SYSTEM' : null;
 }
 
@@ -95,6 +117,25 @@ class _Job {
   }
 }
 
+/// Something asked about schedules, until the machine answers. Each can be
+/// asked twice and comes to the same.
+class _Task {
+  _Task(this.machine, this.id, {required this.say, required this.done, this.text});
+
+  final String machine;
+
+  /// The schedule's, or [list].
+  final String id;
+  final VoidCallback say;
+  final void Function(String? error) done;
+
+  /// Of its script, as it comes.
+  final BytesBuilder? text;
+
+  /// Too short for a schedule's own id.
+  static const list = 'schedules';
+}
+
 /// How far it's got with one machine.
 class _Link {
   bool accepted = false, elevated = false;
@@ -102,6 +143,9 @@ class _Link {
   /// For a fresh code, since it was accepted.
   bool asked = false;
   bool ready = false;
+
+  /// Part of its schedules came, and there are more.
+  bool listing = false;
 }
 
 /// Sends a script to several machines and collects what each says, as in
@@ -126,6 +170,15 @@ class ScriptRunner extends ChangeNotifier {
   final _jobs = <_Job>[];
   final _links = <String, _Link>{};
   final _looking = <String>{};
+
+  /// Runs to read as soon as they're listed.
+  final _finding = <String>{};
+  final _tasks = <_Task>[];
+
+  /// By the schedule's id: the machines that have it, and what it is as it was
+  /// sent from here.
+  final _planned = <String, List<Planned>>{};
+  final _plans = <String, Schedule>{};
   StreamSubscription<ScriptEvent>? _connection;
 
   /// Null until the relay has said which there are.
@@ -147,7 +200,23 @@ class ScriptRunner extends ChangeNotifier {
   List<SentScript> get sent => _sent;
 
   /// Asking the machines for earlier ones.
-  bool get looking => _looking.isNotEmpty;
+  bool get looking => _looking.isNotEmpty || _tasks.any((task) => task.id == _Task.list);
+
+  /// Whether the machines were asked for their schedules.
+  bool get askedForSchedules => _askedForSchedules;
+  bool _askedForSchedules = false;
+
+  /// By name.
+  List<ScheduleGroup> get schedules {
+    final groups = <ScheduleGroup>[];
+    for (final MapEntry(key: id, value: machines) in _planned.entries) {
+      final schedule = machines.map((one) => one.schedule).nonNulls.firstOrNull ?? _plans[id];
+      if (schedule == null) continue;
+      final byName = [...machines]..sort((a, b) => a.machine.compareTo(b.machine));
+      groups.add(ScheduleGroup(schedule: schedule, machines: byName));
+    }
+    return groups..sort((a, b) => a.schedule.name.compareTo(b.schedule.name));
+  }
 
   /// With [first], only that one gets it for now. Gives back its id.
   String run(ScriptOrder order, {Machine? first}) {
@@ -214,6 +283,175 @@ class ScriptRunner extends ChangeNotifier {
     _settle();
   }
 
+  /// One that the machines ran by themselves, with its output.
+  void find(String id, List<Machine> machines) {
+    _finding.add(id);
+    _sent.where((sent) => sent.id == id).forEach(read);
+    lookBack(machines);
+  }
+
+  // --- Schedules -------------------------------------------------------------
+
+  /// Has this account's own machines say what runs on them by itself.
+  void findSchedules(List<Machine> machines) {
+    _askedForSchedules = true;
+    for (final machine in machines) {
+      if (!machine.online || machine.scripts.isEmpty || machine.role != 'owner') continue;
+      void say() => _say(machine.id, ScriptOp.schedules, const {'id': _Task.list});
+      _do(_Task(machine.id, _Task.list, say: say, done: (_) {}));
+    }
+    _tell();
+    _settle();
+  }
+
+  /// For an order with a plan.
+  void schedule(ScriptOrder order) {
+    final plan = order.plan!;
+    // Short enough to have the turn's time after it, in the id of a run.
+    final id = plan.id ?? _newId().substring(0, 20);
+    final script = utf8.encode(order.script);
+    final header = {
+      'id': id,
+      'name': order.name,
+      'language': order.language,
+      'minutes': order.minutes,
+      'length': script.length,
+      'when': plan.when.toJson(),
+      'catch_up': plan.catchUp,
+      'paused': plan.paused,
+      if (order.system) 'account': 'system',
+    };
+    _askedForSchedules = true;
+    _plans[id] = Schedule(
+      id: id,
+      name: order.name,
+      language: order.language,
+      minutes: order.minutes,
+      system: order.system,
+      when: plan.when,
+      catchUp: plan.catchUp,
+      paused: plan.paused,
+    );
+    _change(id, order.machines, (machine) => _sayScript(machine, ScriptOp.schedule, header, script));
+    _remove(id, plan.remove);
+    _settle();
+  }
+
+  void unschedule(String id, List<Machine> machines) {
+    _remove(id, machines);
+    _settle();
+  }
+
+  void pause(String id, List<Machine> machines, {required bool paused}) {
+    _change(id, machines, (machine) => _say(machine, ScriptOp.pause, {'id': id, 'paused': paused}));
+    _settle();
+  }
+
+  void _remove(String id, List<Machine> machines) =>
+      _change(id, machines, (machine) => _say(machine, ScriptOp.unschedule, {'id': id}));
+
+  /// A schedule's script, from a machine that has it. Throws why not.
+  Future<String> scriptOf(String id, Machine machine) {
+    final script = Completer<String>();
+    final text = BytesBuilder();
+    _do(
+      _Task(
+        machine.id,
+        id,
+        text: text,
+        say: () {
+          text.clear();
+          _say(machine.id, ScriptOp.script, {'id': id});
+        },
+        done: (error) => error == null
+            ? script.complete(utf8.decode(text.takeBytes(), allowMalformed: true))
+            : script.completeError(error),
+      ),
+    );
+    _settle();
+    return script.future;
+  }
+
+  void _change(String id, List<Machine> machines, void Function(String machine) say) {
+    for (final machine in machines) {
+      final planned = _plannedOn(id, machine)
+        ..busy = true
+        ..message = null;
+      _do(
+        _Task(
+          machine.id,
+          id,
+          say: () => say(machine.id),
+          done: (error) => planned
+            ..busy = false
+            ..message = error,
+        ),
+      );
+    }
+    _tell();
+  }
+
+  Planned _plannedOn(String id, Machine machine) {
+    final all = _planned.putIfAbsent(id, () => []);
+    final known = all.where((one) => one.machineId == machine.id).firstOrNull;
+    if (known != null) return known..machine = machine.name;
+    final planned = Planned(machineId: machine.id, machine: machine.name);
+    all.add(planned);
+    return planned;
+  }
+
+  /// The last thing asked of a schedule is what counts.
+  void _do(_Task task) {
+    for (final other in [..._tasks]) {
+      if (other.machine != task.machine || other.id != task.id) continue;
+      _tasks.remove(other);
+      if (other.text != null) other.done('It was changed meanwhile.');
+    }
+    _tasks.add(task);
+    if (_ready(task.machine)) task.say();
+  }
+
+  /// With no [id], everything asked of it.
+  void _finish(String machine, String? id, String? error) {
+    final over = [
+      for (final task in _tasks)
+        if (task.machine == machine && (id == null || task.id == id)) task,
+    ];
+    _tasks.removeWhere(over.contains);
+    for (final task in over) {
+      task.done(error);
+    }
+    if (over.isNotEmpty) _tell();
+  }
+
+  /// All a machine has, or how one of them is now that it was changed.
+  void _hearSchedules(String machineId, Map<String, Object?> header, List<int> data) {
+    final machine = _machines?[machineId];
+    final link = _link(machineId);
+    final Object? parsed;
+    try {
+      parsed = jsonDecode(utf8.decode(data));
+    } on FormatException {
+      return;
+    }
+    final (id, last) = (header['id'], header['last'] == true);
+    if (parsed is! List || machine == null || id is! String) return;
+    // It says all of those it has after this, unless one is on its way.
+    if (id == _Task.list && !link.listing) _forget(machineId, (_, one) => !one.busy);
+    link.listing = id == _Task.list && !last;
+    if (id != _Task.list && parsed.isEmpty) _forget(machineId, (other, _) => other == id);
+    for (final raw in parsed) {
+      final schedule = Schedule.parse(raw, machineId: machineId, machine: machine.name);
+      if (schedule != null) _plannedOn(schedule.id, machine).schedule = schedule;
+    }
+    if (last) _finish(machineId, id, null);
+  }
+
+  void _forget(String machine, bool Function(String id, Planned planned) which) {
+    _planned.forEach((id, all) => all.removeWhere((one) => one.machineId == machine && which(id, one)));
+    _planned.removeWhere((_, all) => all.isEmpty);
+  }
+
   /// Machines go on with what they have.
   @override
   void dispose() {
@@ -258,6 +496,7 @@ class ScriptRunner extends ChangeNotifier {
     ..._looking,
     for (final job in _jobs)
       if (job.wanted) job.result.machineId,
+    for (final task in _tasks) task.machine,
   };
 
   /// Has a connection, which reaches every machine that owes something and no
@@ -280,6 +519,7 @@ class ScriptRunner extends ChangeNotifier {
     for (final id in wanted) {
       if (machines[id]?.online ?? false) continue;
       if (_looking.remove(id)) _tell();
+      if (machines[id] != null) _finish(id, null, 'It went offline before it answered.');
       if (machines[id] == null) {
         _refuse(id, 'You no longer have access to this machine.');
       } else {
@@ -373,6 +613,9 @@ class ScriptRunner extends ChangeNotifier {
       if (job.wanted && job.result.machineId == machine) _ask(job);
     }
     if (_looking.contains(machine)) _say(machine, ScriptOp.runs, const {'id': 'runs'});
+    for (final task in _tasks) {
+      if (task.machine == machine) task.say();
+    }
   }
 
   // --- Messages --------------------------------------------------------------
@@ -383,7 +626,6 @@ class ScriptRunner extends ChangeNotifier {
     final id = sent.id;
     if (sent.script case final script? when !job.known) {
       final bytes = utf8.encode(script);
-      Uint8List part(int from) => Uint8List.sublistView(bytes, from, min(from + _partBytes, bytes.length));
       final header = {
         'id': id,
         'name': sent.name,
@@ -392,14 +634,20 @@ class ScriptRunner extends ChangeNotifier {
         'length': bytes.length,
         if (sent.system) 'account': 'system',
       };
-      _say(machine, ScriptOp.run, header, part(0));
-      for (var offset = _partBytes; offset < bytes.length; offset += _partBytes) {
-        _say(machine, ScriptOp.part, {'id': id, 'offset': offset}, part(offset));
-      }
+      _sayScript(machine, ScriptOp.run, header, bytes);
     } else {
       _say(machine, ScriptOp.watch, {'id': id, 'offset': job.received});
     }
     if (job.stopping) _say(machine, ScriptOp.stop, {'id': id});
+  }
+
+  /// With its start, and then the rest of it.
+  void _sayScript(String machine, int op, Map<String, Object> header, Uint8List script) {
+    Uint8List part(int from) => Uint8List.sublistView(script, from, min(from + _partBytes, script.length));
+    _say(machine, op, header, part(0));
+    for (var offset = _partBytes; offset < script.length; offset += _partBytes) {
+      _say(machine, ScriptOp.part, {'id': header['id']!, 'offset': offset}, part(offset));
+    }
   }
 
   void _say(String machine, int op, Map<String, Object> header, [List<int> data = const []]) {
@@ -423,6 +671,24 @@ class ScriptRunner extends ChangeNotifier {
       _hearList(machine, data);
       if (header['last'] == true) _looking.remove(machine);
       _tell();
+      return _settle();
+    }
+    final task = _tasks.where((task) => task.id == header['id'] && task.machine == machine).firstOrNull;
+    if (op == ScriptOp.scheduled) {
+      _hearSchedules(machine, header, data);
+      _tell();
+      return _settle();
+    }
+    if (task != null && op == ScriptOp.error) {
+      final message = header['message'];
+      _finish(machine, task.id, message is String ? message : 'The machine refused.');
+      return _settle();
+    }
+    if (task?.text case final text? when op == ScriptOp.text) {
+      text.add(data);
+      final length = header['length'];
+      if (length is int && text.length < length) return;
+      _finish(machine, task!.id, null);
       return _settle();
     }
     final job = _jobs.where((job) => job.sent.id == header['id'] && job.result.machineId == machine).firstOrNull;
@@ -513,7 +779,7 @@ class ScriptRunner extends ChangeNotifier {
       if (_jobs.any((job) => job.sent.id == id && job.result.machineId == machineId)) continue;
       var sent = _sent.where((sent) => sent.id == id).firstOrNull;
       if (sent == null) {
-        final (name, language, minutes) = (run['name'], run['language'], run['minutes']);
+        final (name, language, minutes, schedule) = (run['name'], run['language'], run['minutes'], run['schedule']);
         sent = SentScript(
           id: id,
           name: name is String ? name : 'Script',
@@ -522,6 +788,7 @@ class ScriptRunner extends ChangeNotifier {
           system: run['account'] == 'system',
           at: DateTime.fromMillisecondsSinceEpoch(at is int ? at : 0),
           mine: run['mine'] != false,
+          schedule: schedule is String ? schedule : null,
         );
         _add(sent);
       }
@@ -530,11 +797,16 @@ class ScriptRunner extends ChangeNotifier {
       job
         ..wanted = false
         ..result.loaded = !job.result.phase.isGoing && length == 0;
+      if (!job.result.loaded && _finding.contains(id)) {
+        job.wanted = true;
+        _ask(job);
+      }
     }
   }
 
   void _refuse(String machine, String reason) {
     _looking.remove(machine);
+    _finish(machine, null, reason);
     for (final job in _jobs) {
       if (job.result.machineId != machine || !job.wanted) continue;
       job.wanted = job.stopping = false;

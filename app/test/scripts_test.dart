@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hawk/schedules.dart';
 import 'package:hawk/script_results.dart';
 import 'package:hawk/scripts.dart';
 import 'package:hawk/src/rust/api.dart';
@@ -294,6 +295,170 @@ void main() {
       expect([for (final result in sent.results) result.outcome], ['Not sent', 'Out of reach, sent once it\'s back']);
       setting.tell(const ScriptEvent.ownerSeen(email: 'friend@example.com', key: 'new'));
       expect(setting.seen.single.$2, 'new');
+      setting.runner.dispose();
+    });
+  });
+
+  test('when it runs, in words', () {
+    const every = When();
+    expect(every.described, 'Every day at 03:00');
+    expect(every.copyWith(days: [5, 1, 2, 3, 4], minute: 5).described, 'Monday to Friday at 03:05');
+    expect(every.copyWith(days: [7, 3]).described, 'Wed, Sun at 03:00');
+    expect(every.copyWith(every: 'hours', hours: 1, minute: 30).described, 'Every hour, at :30');
+    expect(every.copyWith(every: 'hours').described, 'Every 6 hours, from 00:00');
+    expect(every.copyWith(every: 'month').described, 'On day 1 of the month at 03:00');
+    expect(every.copyWith(every: 'month', day: 31).described, 'On day 31 of the month, or its last, at 03:00');
+    expect(When.parse(jsonDecode(jsonEncode(every.toJson())))!.described, every.described);
+    expect(When.parse(const {'every': 'blue moon'}), isNull);
+  });
+
+  Map<String, Object?> kept(String id, [Map<String, Object?> more = const {}]) => {
+    'id': id,
+    'name': 'Backup',
+    'language': 'shell',
+    'minutes': 10,
+    'when': const When().toJson(),
+    'catch_up': true,
+    'paused': false,
+    'next': 5,
+    ...more,
+  };
+
+  test('a schedule goes to each machine, and says how it is there', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a', 'b']);
+      final [a, b] = setting.machines;
+      void set(List<Machine> machines, {String? id, List<Machine> remove = const []}) => setting.runner.schedule(
+        ScriptOrder(
+          name: 'Backup',
+          language: 'shell',
+          minutes: 10,
+          system: false,
+          script: 'x' * 16389,
+          machines: machines,
+          plan: SchedulePlan(when: const When(), catchUp: true, id: id, remove: remove),
+        ),
+      );
+      set([a, b]);
+      setting.tell(ScriptEvent.machines(machines: setting.machines));
+      expect(setting.runner.schedules.single.machines.map((one) => one.busy), [true, true]);
+      setting
+        ..letIn('a')
+        ..letIn('b');
+      final said = setting.heard();
+      expect(
+        [for (final (to, op, _, data) in said) (to, op, data.length)],
+        [('a', 38, 16384), ('a', 33, 5), ('b', 38, 16384), ('b', 33, 5)],
+      );
+      final id = said.first.$3['id']! as String;
+      expect(id.length, lessThanOrEqualTo(24));
+      expect(said.first.$3, {
+        'id': id,
+        'name': 'Backup',
+        'language': 'shell',
+        'minutes': 10,
+        'length': 16389,
+        'when': const When().toJson(),
+        'catch_up': true,
+        'paused': false,
+      });
+      setting
+        ..say('a', 52, {'id': id, 'last': true}, jsonEncode([kept(id)]))
+        ..say('b', 51, {'id': id, 'message': 'it takes no more'});
+      final group = setting.runner.schedules.single;
+      expect(group.having, ['a']);
+      expect(group.machines.map((one) => (one.busy, one.message)), [(false, null), (false, 'it takes no more')]);
+
+      setting.runner.pause(id, [a], paused: true);
+      setting
+        ..pass()
+        ..letIn('a');
+      expect(setting.heard().single.$3, {'id': id, 'paused': true});
+      setting.say(
+        'a',
+        52,
+        {'id': id, 'last': true},
+        jsonEncode([
+          kept(id, {'paused': true, 'next': null}),
+        ]),
+      );
+      expect(setting.runner.schedules.single.schedule.paused, isTrue);
+
+      set([b], id: id, remove: [a]);
+      setting
+        ..pass()
+        ..letIn('b');
+      expect({for (final (to, op, _, _) in setting.heard()) (to, op)}, {('b', 38), ('b', 33), ('a', 40)});
+      setting.say('a', 52, {'id': id, 'last': true}, '[]');
+      expect(setting.runner.schedules.single.machines.map((one) => (one.machineId, one.busy)), [('b', true)]);
+      setting.tell(ScriptEvent.machines(machines: [a, Setting.linux('b', online: false)]));
+      expect(setting.runner.schedules.single.machines.single.message, contains('offline'));
+      setting.runner.dispose();
+    });
+  });
+
+  test('schedules are found on one\'s own machines, with their scripts and runs', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a', 'b']);
+      final theirs = machine('theirs', role: 'dev', scripts: const ['shell']);
+      setting.runner.findSchedules([...setting.machines, theirs, Setting.linux('off', online: false)]);
+      setting.tell(ScriptEvent.machines(machines: [...setting.machines, theirs]));
+      expect(setting.client.reached, ['a', 'b']);
+      setting
+        ..letIn('a')
+        ..letIn('b');
+      expect(setting.heard().map((said) => said.$2), [39, 39]);
+      const id = 'one-202701010300';
+      final latest = {'id': id, 'state': 'done', 'code': 2, 'sent': 5, 'started': 6, 'length': 3, 'schedule': 'one'};
+      setting
+        ..say(
+          'a',
+          52,
+          {'id': 'schedules', 'last': false},
+          jsonEncode([
+            kept('one', {'latest': latest}),
+          ]),
+        )
+        ..say(
+          'a',
+          52,
+          {'id': 'schedules', 'last': true},
+          jsonEncode([
+            kept('two', {'name': 'Another'}),
+          ]),
+        )
+        ..say('b', 52, {'id': 'schedules', 'last': true}, jsonEncode([kept('one')]));
+      expect(setting.runner.looking, isFalse);
+      final [another, backup] = setting.runner.schedules;
+      expect((another.schedule.name, another.machines.length, backup.machines.length), ('Another', 1, 2));
+      expect((backup.latestId, backup.schedule.latest!.outcome), (id, 'Exit code 2'));
+
+      String? script;
+      setting.runner.scriptOf('one', setting.machines.first).then((text) => script = text);
+      setting.pass();
+      setting.letIn('a');
+      expect(setting.heard().single.$2, 42);
+      setting.say('a', 53, {'id': 'one', 'offset': 0, 'length': 7}, 'echo');
+      // Half of it, and then the link drops: it's read again from the start.
+      setting.tell(const ScriptEvent.reconnecting());
+      setting.letIn('a');
+      setting.say('a', 53, {'id': 'one', 'offset': 0, 'length': 7}, 'echo hi');
+      expect(script, 'echo hi');
+      setting.heard();
+
+      setting.runner.find(id, setting.machines);
+      setting
+        ..letIn('a')
+        ..letIn('b')
+        ..heard();
+      for (final name in ['a', 'b']) {
+        setting.say(name, 50, {'id': 'runs', 'last': true}, jsonEncode([latest]));
+      }
+      expect(
+        [for (final (to, op, header, _) in setting.heard()) (to, op, header['id'])],
+        [('a', 34, id), ('b', 34, id)],
+      );
+      expect(setting.runner.sent.single.schedule, 'one');
       setting.runner.dispose();
     });
   });
