@@ -7,6 +7,7 @@ import 'controls.dart';
 import 'local_files.dart';
 import 'machine_filter.dart';
 import 'main.dart';
+import 'schedules.dart';
 import 'script_results.dart';
 import 'scripts.dart';
 import 'src/rust/api.dart';
@@ -45,6 +46,42 @@ class ScriptForm {
   final picked = <String>{};
   MachineFilter filter = const MachineFilter();
 
+  /// To run by itself, and when.
+  bool scheduled = false;
+  When when = const When();
+  bool catchUp = true;
+
+  /// The schedule being changed, if one is, and the machines that have it.
+  Schedule? editing;
+  Set<String> had = const {};
+
+  void edit(Schedule schedule, String text, Iterable<String> machines) {
+    clear();
+    script.text = text;
+    name.text = schedule.name;
+    minutes = schedule.minutes;
+    system = schedule.system;
+    language = schedule.language;
+    scheduled = true;
+    when = schedule.when;
+    catchUp = schedule.catchUp;
+    editing = schedule;
+    had = machines.toSet();
+    picked.addAll(had);
+  }
+
+  void clear() {
+    script.clear();
+    name.clear();
+    minutes = 10;
+    system = scheduled = false;
+    when = const When();
+    catchUp = true;
+    editing = null;
+    had = const {};
+    picked.clear();
+  }
+
   void dispose() {
     script.dispose();
     name.dispose();
@@ -75,11 +112,15 @@ class ScriptsPage extends StatefulWidget {
   State<ScriptsPage> createState() => _ScriptsPageState();
 }
 
+String _when(DateTime at) => at.toLocal().toString().substring(0, 16);
+
 class _ScriptsPageState extends State<ScriptsPage> {
   final _resultsKey = GlobalKey();
   final _search = TextEditingController();
+  final _formKey = GlobalKey();
   String? _open;
   String? _error;
+  bool _onSchedules = false;
 
   ScriptRunner get _runner => widget.runner;
   ScriptForm get _form => widget.form;
@@ -98,18 +139,60 @@ class _ScriptsPageState extends State<ScriptsPage> {
   /// One machine is what was pressed; more are named first.
   Future<void> _review(ScriptOrder order) async {
     Machine? first;
-    if (order.machines.length > 1) {
+    if (order.machines.length > 1 || (order.plan?.remove.isNotEmpty ?? false)) {
       final answer = await showDialog<({Machine? first})>(context: context, builder: (_) => _Review(order));
       if (answer == null || !mounted) return;
       first = answer.first;
     }
-    _show(_runner.run(order, first: first));
-    // On a phone they're under everything that was just filled in.
+    if (order.plan == null) {
+      _show(_runner.run(order, first: first));
+      setState(() => _onSchedules = false);
+    } else {
+      _runner.schedule(order);
+      setState(() {
+        _onSchedules = true;
+        _form.clear();
+      });
+    }
+    await _scrollTo(_resultsKey);
+  }
+
+  /// On a phone the results are under everything that was just filled in.
+  Future<void> _scrollTo(GlobalKey key) async {
     if (widget.wide) return;
     await WidgetsBinding.instance.endOfFrame;
-    if (_resultsKey.currentContext case final context? when context.mounted) {
+    if (key.currentContext case final context? when context.mounted) {
       await Scrollable.ensureVisible(context, duration: const Duration(milliseconds: 200));
     }
+  }
+
+  List<Machine> _online(Iterable<String> ids) => [
+    for (final machine in widget.machines)
+      if (machine.online && ids.contains(machine.id)) machine,
+  ];
+
+  Future<void> _edit(ScheduleGroup group) async {
+    final from = _online(group.having).firstOrNull;
+    if (from == null) return;
+    try {
+      final script = await _runner.scriptOf(group.schedule.id, from);
+      if (!mounted) return;
+      setState(() {
+        _error = null;
+        _form.edit(group.schedule, script, group.having);
+      });
+      await _scrollTo(_formKey);
+    } catch (error) {
+      if (mounted) setState(() => _error = describe(error));
+    }
+  }
+
+  void _showRun(ScheduleGroup group) {
+    final id = group.latestId;
+    if (id == null) return;
+    _show(id);
+    setState(() => _onSchedules = false);
+    _runner.find(id, _online(group.having));
   }
 
   void _again(SentScript sent) {
@@ -155,6 +238,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
     listenable: _runner,
     builder: (context, _) {
       final composer = _Composer(
+        key: _formKey,
         form: _form,
         machines: widget.machines,
         onReview: _review,
@@ -164,7 +248,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
         key: _resultsKey,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 14,
-        children: _results(),
+        children: [_choice(), ...(_onSchedules ? _schedules() : _results())],
       );
       const padding = EdgeInsets.fromLTRB(14, 16, 14, 24);
       if (!widget.wide) {
@@ -199,20 +283,60 @@ class _ScriptsPageState extends State<ScriptsPage> {
     },
   );
 
+  Widget _choice() => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    alignment: WrapAlignment.spaceBetween,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Segmented(
+        options: const [(false, 'Sent'), (true, 'Schedules')],
+        value: _onSchedules,
+        onChanged: (schedules) => setState(() => _onSchedules = schedules),
+      ),
+      HawkButton(
+        _runner.looking
+            ? 'Asking the machines…'
+            : _onSchedules
+            ? 'Find schedules'
+            : 'Find earlier ones',
+        small: true,
+        onPressed: _runner.looking
+            ? null
+            : () => _onSchedules ? _runner.findSchedules(widget.machines) : _runner.lookBack(widget.machines),
+      ),
+    ],
+  );
+
+  List<Widget> _schedules() {
+    final groups = _runner.schedules;
+    return [
+      if (_error case final error?) ErrorNote(error),
+      if (groups.isEmpty)
+        Text(
+          _runner.askedForSchedules && !_runner.looking
+              ? 'None of your machines that answered has a schedule. To make one, write a script and choose On a schedule.'
+              : 'Schedules are kept by the machines themselves. Find them to see what runs on yours, and when.',
+          style: const TextStyle(color: Hawk.fg2, height: 1.5),
+        ),
+      for (final group in groups)
+        _ScheduleEntry(
+          group,
+          key: ValueKey(group.schedule.id),
+          online: _online(group.having),
+          wide: widget.wide,
+          onRun: group.latestId == null ? null : () => _showRun(group),
+          onEdit: () => _edit(group),
+          onPause: (paused) => _runner.pause(group.schedule.id, _online(group.having), paused: paused),
+          onRemove: () => _runner.unschedule(group.schedule.id, _online(group.having)),
+        ),
+    ];
+  }
+
   List<Widget> _results() {
     final all = _runner.sent;
     final sent = all.where((sent) => sent.id == _open).firstOrNull ?? all.firstOrNull;
     return [
-      Row(
-        children: [
-          const Expanded(child: Label('Sent')),
-          HawkButton(
-            _runner.looking ? 'Asking the machines…' : 'Find earlier ones',
-            small: true,
-            onPressed: _runner.looking ? null : () => _runner.lookBack(widget.machines),
-          ),
-        ],
-      ),
       if (all.length > 1) _list(all, sent!),
       if (sent == null)
         const Text(
@@ -269,8 +393,6 @@ class _ScriptsPageState extends State<ScriptsPage> {
     ),
   );
 
-  static String _when(DateTime at) => at.toLocal().toString().substring(0, 16);
-
   List<Widget> _details(SentScript sent) {
     final results = sent.results;
     final text = _search.text;
@@ -290,6 +412,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
               '${languageLabel(sent.language)}${sent.system ? ' as SYSTEM' : ''}',
               _when(sent.at),
               if (!sent.mine) 'sent by someone it\'s shared with',
+              if (sent.schedule != null) 'on a schedule',
             ].join(' · '),
             style: Hawk.mono.copyWith(fontSize: 11.5, color: Hawk.fg3),
           ),
@@ -389,7 +512,13 @@ class _Notice extends StatelessWidget {
 }
 
 class _Composer extends StatelessWidget {
-  const _Composer({required this.form, required this.machines, required this.onReview, required this.onChanged});
+  const _Composer({
+    super.key,
+    required this.form,
+    required this.machines,
+    required this.onReview,
+    required this.onChanged,
+  });
 
   final ScriptForm form;
   final List<Machine> machines;
@@ -410,7 +539,15 @@ class _Composer extends StatelessWidget {
     final kind =
         offered.where((language) => language.id == form.language).firstOrNull ?? offered.firstOrNull ?? languages.first;
     final system = form.system && kind.id != 'shell';
-    String? why(Machine machine) => unable(machine, language: kind.id, system: system);
+    final scheduled = form.scheduled;
+    String? why(Machine machine) => unable(machine, language: kind.id, system: system, scheduled: scheduled);
+    final editing = form.editing;
+    // One that's offline keeps the schedule as it was.
+    final remove = [
+      for (final machine in machines)
+        if (machine.online && form.had.contains(machine.id) && !form.picked.contains(machine.id)) machine,
+    ];
+    final never = scheduled && form.when.isNever;
 
     final filter = FilterBar(
       machines: machines,
@@ -430,7 +567,7 @@ class _Composer extends StatelessWidget {
     final all = able.isNotEmpty && able.every(form.picked.contains);
     final script = form.script.text.replaceAll(RegExp(r'\r\n?'), '\n');
     final size = utf8.encode(script).length;
-    final ready = targets.isNotEmpty && script.trim().isNotEmpty && size <= maxScriptBytes;
+    final ready = targets.isNotEmpty && script.trim().isNotEmpty && size <= maxScriptBytes && !never;
 
     void submit() {
       final name = form.name.text.trim();
@@ -442,14 +579,33 @@ class _Composer extends StatelessWidget {
           system: system,
           script: script,
           machines: targets,
+          plan: scheduled
+              ? SchedulePlan(
+                  when: form.when,
+                  catchUp: form.catchUp,
+                  id: editing?.id,
+                  paused: editing?.paused ?? false,
+                  remove: remove,
+                )
+              : null,
         ),
       );
     }
 
+    final verb = editing != null
+        ? 'Save'
+        : scheduled
+        ? 'Schedule'
+        : 'Run';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 16,
       children: [
+        if (editing != null)
+          _Notice(
+            'Changing the schedule ${editing.name}${editing.paused ? ', which stays paused' : ''}.',
+            button: HawkButton('Leave it as it is', small: true, onPressed: () => _change(form.clear)),
+          ),
         if (offered.length > 1)
           _named(
             'Kind of script',
@@ -514,6 +670,30 @@ class _Composer extends StatelessWidget {
               onChanged: (system) => _change(() => form.system = system),
             ),
           ),
+        if (editing == null)
+          _named(
+            'When',
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Segmented(
+                options: const [(false, 'Now'), (true, 'On a schedule')],
+                value: scheduled,
+                onChanged: (scheduled) => _change(() => form.scheduled = scheduled),
+              ),
+            ),
+          ),
+        if (scheduled) ...[
+          _WhenPicker(form.when, onChanged: (when) => _change(() => form.when = when)),
+          Check(
+            'If a machine is off then, run it once it\'s back',
+            value: form.catchUp,
+            onChanged: (catchUp) => _change(() => form.catchUp = catchUp),
+          ),
+          const Text(
+            'By each machine\'s own clock. The machines keep the schedule and run it without the relay.',
+            style: TextStyle(fontSize: 11.5, color: Hawk.fg3, height: 1.4),
+          ),
+        ],
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 8,
@@ -558,8 +738,9 @@ class _Composer extends StatelessWidget {
         HawkButton(
           switch (targets) {
             [] => 'Choose machines to run it on',
-            [final only] => 'Run on ${only.name}',
-            _ => 'Run on ${targets.length} machines…',
+            _ when never => 'Choose days to run it on',
+            [final only] => '$verb on ${only.name}',
+            _ => '$verb on ${targets.length} machines…',
           },
           look: Look.primary,
           onPressed: ready ? submit : null,
@@ -567,16 +748,259 @@ class _Composer extends StatelessWidget {
       ],
     );
   }
+}
 
-  Widget _named(String name, Widget control, {String? hint}) => Column(
+Widget _named(String name, Widget control, {String? hint}) => Column(
+  crossAxisAlignment: CrossAxisAlignment.stretch,
+  spacing: 6,
+  children: [
+    ExcludeSemantics(child: Label(name)),
+    control,
+    if (hint != null) Text(hint, style: const TextStyle(fontSize: 11.5, color: Hawk.fg3, height: 1.4)),
+  ],
+);
+
+class _WhenPicker extends StatelessWidget {
+  const _WhenPicker(this.when, {required this.onChanged});
+
+  final When when;
+  final ValueChanged<When> onChanged;
+
+  Future<void> _pickTime(BuildContext context) async {
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: when.hour, minute: when.minute),
+    );
+    if (time != null) onChanged(when.copyWith(hour: time.hour, minute: time.minute));
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: 6,
+    spacing: 16,
     children: [
-      ExcludeSemantics(child: Label(name)),
-      control,
-      if (hint != null) Text(hint, style: const TextStyle(fontSize: 11.5, color: Hawk.fg3, height: 1.4)),
+      _named(
+        'How often',
+        Select(
+          label: 'How often',
+          options: const [('days', 'On days of the week'), ('month', 'Once a month'), ('hours', 'Every few hours')],
+          value: when.every,
+          onChanged: (every) => onChanged(when.copyWith(every: every)),
+        ),
+      ),
+      if (when.every == 'days')
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final (day, name) in week)
+              TagChip(
+                name,
+                chosen: when.days.contains(day),
+                onPressed: () => onChanged(
+                  when.copyWith(
+                    days: when.days.contains(day)
+                        ? [...when.days.where((other) => other != day)]
+                        : ([...when.days, day]..sort()),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      if (when.every == 'month')
+        _named(
+          'Day of the month',
+          Select(
+            label: 'Day of the month',
+            options: [for (var day = 1; day <= 31; day++) (day, day > 28 ? '$day, or the last' : '$day')],
+            value: when.day,
+            onChanged: (day) => onChanged(when.copyWith(day: day)),
+          ),
+        ),
+      if (when.every == 'hours') ...[
+        _named(
+          'Hours apart',
+          Select(
+            label: 'Hours apart',
+            options: [for (final hours in hoursApart) (hours, hours == 1 ? 'Every hour' : 'Every $hours hours')],
+            value: when.hours,
+            onChanged: (hours) => onChanged(when.copyWith(hours: hours)),
+          ),
+        ),
+        _named(
+          'Minutes past the hour',
+          Select(
+            label: 'Minutes past the hour',
+            options: [for (var minute = 0; minute < 60; minute++) (minute, '$minute')],
+            value: when.minute,
+            onChanged: (minute) => onChanged(when.copyWith(minute: minute)),
+          ),
+        ),
+      ] else
+        Row(
+          spacing: 10,
+          children: [
+            const Label('At'),
+            HawkButton(when.time, onPressed: () => _pickTime(context)),
+          ],
+        ),
     ],
   );
+}
+
+/// A schedule, and how it is on each machine that has it.
+class _ScheduleEntry extends StatelessWidget {
+  const _ScheduleEntry(
+    this.group, {
+    super.key,
+    required this.online,
+    required this.wide,
+    required this.onRun,
+    required this.onEdit,
+    required this.onPause,
+    required this.onRemove,
+  });
+
+  final ScheduleGroup group;
+
+  /// Of the machines that have it, those that can be told something.
+  final List<Machine> online;
+  final bool wide;
+  final VoidCallback? onRun;
+  final VoidCallback onEdit, onRemove;
+  final ValueChanged<bool> onPause;
+
+  @override
+  Widget build(BuildContext context) {
+    final schedule = group.schedule;
+    final paused = group.machines.any((one) => one.schedule?.paused ?? false);
+    final reachable = online.isNotEmpty;
+    return Container(
+      decoration: BoxDecoration(
+        color: Hawk.rail,
+        border: Border.all(color: Hawk.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 4,
+              children: [
+                Text(schedule.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                Text(
+                  [
+                    schedule.when.described,
+                    '${languageLabel(schedule.language)}${schedule.system ? ' as SYSTEM' : ''}',
+                    if (schedule.catchUp) 'made up for if missed',
+                  ].join(' · '),
+                  style: Hawk.mono.copyWith(fontSize: 11.5, color: Hawk.fg3),
+                ),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (onRun != null) HawkButton('See its last run', small: true, onPressed: onRun),
+                    HawkButton('Change', small: true, onPressed: reachable ? onEdit : null),
+                    HawkButton(
+                      paused ? 'Resume' : 'Pause',
+                      small: true,
+                      onPressed: reachable ? () => onPause(!paused) : null,
+                    ),
+                    ConfirmButton(
+                      'Remove',
+                      confirm: 'Remove from ${_plural(online.length, 'machine')}?',
+                      small: true,
+                      onConfirm: reachable ? onRemove : null,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: const BoxDecoration(
+              color: Hawk.base,
+              border: Border(top: Hawk.hairline),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [for (final one in group.machines) _planned(one)],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _planned(Planned one) {
+    final schedule = one.schedule;
+    final latest = schedule?.latest;
+    final tone = one.message != null
+        ? Hawk.err
+        : latest == null
+        ? Hawk.idle
+        : _toneOf(latest.bucket);
+    final went = latest != null
+        ? [latest.outcome, if (latest.started case final at?) _when(at)].join(', ')
+        : schedule == null
+        ? null
+        : 'Hasn\'t run yet';
+    final next =
+        one.message ??
+        (one.busy
+            ? 'Telling it…'
+            : online.every((machine) => machine.id != one.machineId)
+            ? 'offline'
+            : schedule?.paused ?? false
+            ? 'paused'
+            : schedule?.next == null
+            ? null
+            : 'next ${_when(schedule!.next!)}');
+    final differs = one.message == null && schedule != null && schedule.terms != group.schedule.terms
+        ? 'Differs: ${schedule.when.described}. Change it to have the same on all.'
+        : null;
+    final about = [
+      if (went != null) Text(went, style: const TextStyle(color: Hawk.fg2)),
+      if (next != null) Text(next, style: const TextStyle(color: Hawk.fg3)),
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 10,
+        children: [
+          Padding(padding: const EdgeInsets.only(top: 7), child: Dot(tone)),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (wide)
+                  Row(
+                    spacing: 10,
+                    children: [
+                      Expanded(
+                        child: Text(one.machine, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      ),
+                      ...about,
+                    ],
+                  )
+                else ...[
+                  Text(one.machine, style: const TextStyle(fontWeight: FontWeight.w600)),
+                  ...about,
+                ],
+                if (differs != null) Text(differs, style: const TextStyle(color: Hawk.fg3)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _MachineRow extends StatelessWidget {
@@ -653,15 +1077,24 @@ class _ReviewState extends State<_Review> {
 
   @override
   Widget build(BuildContext context) {
-    final ScriptOrder(:machines, :name, :system) = widget.order;
+    final ScriptOrder(:machines, :name, :system, :plan) = widget.order;
+    final on = _plural(machines.length, 'machine');
+    final how = plan == null ? '' : '. ${plan.when.described}, by its own clock';
     void answer({Machine? first}) => Navigator.pop(context, (first: first));
     return HawkDialog(
-      title: 'Run on ${machines.length} machines?',
+      title: plan == null
+          ? 'Run on $on?'
+          : plan.id == null
+          ? 'Schedule on $on?'
+          : 'Change it on $on?',
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 12,
         children: [
-          Text('"$name" will run${system ? ' as SYSTEM' : ''} on each of these:', style: const TextStyle(height: 1.5)),
+          Text(
+            '"$name" will run${system ? ' as SYSTEM' : ''} on each of these$how:',
+            style: const TextStyle(height: 1.5),
+          ),
           Container(
             constraints: const BoxConstraints(maxHeight: 220),
             decoration: BoxDecoration(border: Border.all(color: Hawk.lineStrong)),
@@ -691,23 +1124,30 @@ class _ReviewState extends State<_Review> {
               ],
             ),
           ),
-          const Label('Try it on one first'),
-          Select(
-            label: 'Try it on one first',
-            options: [for (final machine in machines) (machine.id, machine.name)],
-            value: _first,
-            onChanged: (first) => setState(() => _first = first),
-          ),
-          HawkButton(
-            'Try it there',
-            look: Look.primary,
-            onPressed: () => answer(first: machines.firstWhere((machine) => machine.id == _first)),
-          ),
+          if (plan != null && plan.remove.isNotEmpty)
+            Text('It will be removed from ${plan.remove.map((machine) => machine.name).join(', ')}.'),
+          if (plan == null) ...[
+            const Label('Try it on one first'),
+            Select(
+              label: 'Try it on one first',
+              options: [for (final machine in machines) (machine.id, machine.name)],
+              value: _first,
+              onChanged: (first) => setState(() => _first = first),
+            ),
+            HawkButton(
+              'Try it there',
+              look: Look.primary,
+              onPressed: () => answer(first: machines.firstWhere((machine) => machine.id == _first)),
+            ),
+          ],
         ],
       ),
       actions: [
         HawkButton('Cancel', look: Look.ghost, onPressed: () => Navigator.pop(context)),
-        HawkButton('Run on all ${machines.length} now', onPressed: answer),
+        if (plan == null)
+          HawkButton('Run on all ${machines.length} now', onPressed: answer)
+        else
+          HawkButton(plan.id == null ? 'Schedule it' : 'Save it', look: Look.primary, onPressed: answer),
       ],
     );
   }

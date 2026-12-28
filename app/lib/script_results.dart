@@ -100,6 +100,7 @@ class SentScript {
     required this.at,
     required this.mine,
     this.script,
+    this.schedule,
     this.rest = const [],
   });
 
@@ -113,6 +114,9 @@ class SentScript {
 
   /// Null for one that was only found on the machines.
   final String? script;
+
+  /// Whose turn it was, if nobody sent it just then.
+  final String? schedule;
 
   /// The ids of machines it was meant for too, once it's been seen on the
   /// first.
