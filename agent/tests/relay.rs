@@ -19,7 +19,8 @@ use std::time::Duration;
 
 use hawk_client::account::Identity;
 use hawk_client::api::{Api, LogIn, RelayAddress};
-use hawk_client::crypto::{hkdf, hmac, sha256, to_base64};
+use hawk_client::crypto::{from_base64, hkdf, hmac, sha256, to_base64};
+use hawk_client::results::{Handed, Key, Part};
 use hawk_client::protocol::{Command, Event, Machine};
 use hawk_client::session::{Frame, Message, Reply, Request};
 use hawk_client::socket::{self, Incoming, Receiver, Sender};
@@ -127,6 +128,8 @@ struct Viewer {
     sender: Sender,
     receiver: Receiver,
     view: View,
+    /// The machine's id.
+    machine: String,
 }
 
 impl Viewer {
@@ -141,7 +144,7 @@ impl Viewer {
         let (view, join) = View::start(me, trust::check(me, &machine, None).unwrap());
         sender.send(&join).await.unwrap();
         sender.send(&Command::elevate(&machine.id)).await.unwrap();
-        let mut viewer = Self { sender, receiver, view };
+        let mut viewer = Self { sender, receiver, view, machine: machine.id.clone() };
         let Update::Accepted { answer, .. } = viewer.update(|update| matches!(update, Update::Accepted { .. })).await
         else {
             unreachable!()
@@ -443,6 +446,7 @@ async fn a_script_through_a_real_relay() {
     let (start, rest) = ("echo it-w$((1))rks; ", "sleep 1; echo and-goes-$((1))n; exit 3");
     let header = json!({
         "id": "s1", "name": "Try", "language": "shell", "minutes": 1, "length": start.len() + rest.len(),
+        "copy": Handed::new(&me, &viewer.machine),
     });
     viewer.ask(32, header, start.as_bytes()).await;
     viewer.ask(33, json!({ "id": "s1", "offset": start.len() }), rest.as_bytes()).await;
@@ -461,4 +465,27 @@ async fn a_script_through_a_real_relay() {
     viewer.ask(34, json!({ "id": "s1" }), &[]).await;
     assert_eq!(viewer.shell().await.header["mine"], true);
     assert_eq!(viewer.shell().await.data, b"it-w1rks\nand-goes-1n\n");
+
+    // The relay has a copy, which only this account opens.
+    let copies = soon(async {
+        loop {
+            let copies: Value = api.get("/api/account/results").await.unwrap();
+            if copies != json!([]) {
+                return copies;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    let copy = &copies[0];
+    assert_eq!((&copy["machine"], &copy["run"]), (&json!(viewer.machine), &json!("s1")));
+    let bytes = |value: &Value| from_base64(value.as_str().unwrap()).unwrap();
+    let key = Key::unseal(&me, &viewer.machine, &bytes(&copy["key"])).unwrap();
+    let about: Value = serde_json::from_slice(&key.open("s1", Part::About, &bytes(&copy["about"])).unwrap()).unwrap();
+    assert_eq!((&about["name"], &about["code"]), (&json!("Try"), &json!(3)));
+    let output: Value = api.get(&format!("/api/account/results/{}/s1", viewer.machine)).await.unwrap();
+    let output = key.open("s1", Part::Output, &bytes(&output["output"])).unwrap();
+    assert_eq!(output, b"it-w1rks\nand-goes-1n\n");
+    api.text(Method::DELETE, "/api/account/results/s1", None::<&Value>).await.unwrap();
+    assert_eq!(api.get::<Value>("/api/account/results").await.unwrap(), json!([]));
 }
