@@ -12,6 +12,7 @@ import { MfaSetupPage } from "./pages/TwoFactor.js";
 import { type AppUpdate, installAppUpdate, onAppUpdate } from "./desktop.js";
 import { STANDALONE, activeRelay, checkRelayProtocol, docsUrl, leaveRelay, relayIsTls } from "./relay.js";
 import { canShell, hasFeature } from "./protocol.js";
+import { useSaved } from "./scripts/useSaved.js";
 import { useScripts } from "./scripts/useScripts.js";
 import { StepUpProvider } from "./security/stepUp.js";
 import { Dot, Logo, type Tone, errorMessage } from "./ui.js";
@@ -149,6 +150,7 @@ function Console({
   const dashboard = useDashboard(identity, onSessionEnded);
   // Likewise: a script goes on, and its results come in, from any tab.
   const scripts = useScripts(identity);
+  const saved = useSaved(identity);
   const shown: Record<Tab, boolean> = {
     machines: true,
     scripts: tab === "scripts" || dashboard.machines.some((machine) => canShell(machine.role)),
@@ -244,7 +246,7 @@ function Console({
       </main>
       {/* So does a script that's half written. */}
       <main className="view" hidden={tab !== "scripts"}>
-        <ScriptsPage machines={dashboard.machines} scripts={scripts} />
+        <ScriptsPage machines={dashboard.machines} scripts={scripts} saved={saved} visible={tab === "scripts"} />
       </main>
       {tab === "settings" && (
         <main className="view">

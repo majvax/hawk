@@ -90,6 +90,18 @@ fn the_password_opens_the_dashboards_account() {
 }
 
 #[test]
+fn a_script_the_dashboard_saved_opens() {
+    let vectors = vectors();
+    let (account, saved) = (&vectors["account"], &vectors["saved"]);
+    let iterations = NonZeroU32::new(account["iterations"].as_u64().unwrap().try_into().unwrap()).unwrap();
+    let stretched = stretch(text(&account["password"]), text(&account["email"]), iterations);
+    let identity = Identity::unwrap(&stretched, &bytes(&account["wrappedKey"]), &bytes(&account["publicKey"])).unwrap();
+    let (header, script) = crate::saved::open(&identity, text(&saved["id"]), &bytes(&saved["sealed"])).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&header).unwrap(), saved["header"]);
+    assert_eq!(script, text(&saved["script"]));
+}
+
+#[test]
 fn the_dashboards_signatures_hold_up() {
     let vectors = vectors();
     let (machine, view) = (&vectors["machine"], &vectors["view"]);

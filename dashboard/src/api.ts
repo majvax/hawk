@@ -353,6 +353,21 @@ export interface Share extends ShareTerms {
   grant: SignedStatement | null; // what the owner signed; null for a share from before grants
 }
 
+// Scripts the account keeps, sealed (scripts/saved.ts).
+export interface SealedScript {
+  id: string;
+  version: number;
+  sealed: string;
+}
+
+const savedPath = (id: string) => `/api/account/scripts/${encodeURIComponent(id)}`;
+
+export const savedScripts = () => request<SealedScript[]>("GET", "/api/account/scripts");
+// `replaces` is the version it was made from; null for a new one.
+export const saveScript = (id: string, sealed: string, replaces: number | null) =>
+  request<{ version: number }>("PUT", savedPath(id), { sealed, replaces });
+export const removeSavedScript = (id: string) => request<void>("DELETE", savedPath(id));
+
 const machinePath = (id: string) => `/api/machines/${encodeURIComponent(id)}`;
 
 export const registerEnrollmentCode = (codeHash: string, ownerBinding: string) =>

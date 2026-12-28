@@ -23,10 +23,13 @@ import {
 } from "../scripts/results.js";
 import type { Result, Sent } from "../scripts/runner.js";
 import { EVERY_NIGHT, type ScheduleGroup, type When, describeWhen } from "../scripts/schedules.js";
+import type { Saved, Terms } from "../scripts/saved.js";
+import type { SavedScripts } from "../scripts/useSaved.js";
 import type { Scripts } from "../scripts/useScripts.js";
 import { saveText } from "../setupFile.js";
-import { Alert, ConfirmButton, Corners, Dot, Segmented, type Tone } from "../ui.js";
+import { Alert, ConfirmButton, Corners, Dot, Segmented, type Tone, errorMessage } from "../ui.js";
 import { statusTone } from "./Machines.js";
+import { SavedList } from "./Saved.js";
 import { ScheduleList, WhenPicker } from "./Schedules.js";
 
 const LIMITS: readonly (readonly [number, string])[] = [
@@ -47,12 +50,7 @@ const MATCHING_LINES = 8;
 const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 // What's about to be sent, and to whom, for a last look.
-interface Draft {
-  name: string;
-  language: string;
-  minutes: number;
-  system: boolean;
-  script: string;
+interface Draft extends Terms {
   machines: Machine[];
   plan?: Plan;
 }
@@ -67,16 +65,11 @@ interface Plan {
 }
 
 // A schedule being changed.
-interface Editing {
+interface Editing extends Terms {
   id: string;
-  name: string;
-  language: string;
-  minutes: number;
-  system: boolean;
   when: When;
   catchUp: boolean;
   paused: boolean;
-  script: string;
   machines: string[];
 }
 
@@ -94,18 +87,53 @@ function unable(
   return system && machine.role !== "owner" ? "only its owner can use SYSTEM" : null;
 }
 
-export function ScriptsPage({ machines, scripts }: { machines: Machine[]; scripts: Scripts }): JSX.Element {
+type View = "sent" | "schedules" | "saved";
+
+export function ScriptsPage({
+  machines,
+  scripts,
+  saved,
+  visible,
+}: {
+  machines: Machine[];
+  scripts: Scripts;
+  saved: SavedScripts;
+  visible: boolean;
+}): JSX.Element {
   const { state, runner } = scripts;
   const mine = useMemo(() => machines.filter((machine) => canShell(machine.role)), [machines]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [tab, setTab] = useState<"sent" | "schedules">("sent");
+  const [chosen, setTab] = useState<View>("sent");
+  const tab = chosen === "saved" && saved.status === "unsupported" ? "sent" : chosen;
   const [editing, setEditing] = useState<Editing | null>(null);
   const [made, setMade] = useState(0); // a schedule made or changed starts a new form
+  const [used, setUsed] = useState<Saved | null>(null); // the saved one that was last put in the form
   const [problem, setProblem] = useState<string | null>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const resultsRef = useRef<HTMLElement>(null);
   const open = state.sent.find((sent) => sent.id === openId) ?? state.sent[0] ?? null;
+
+  // Again each time: another device may have saved one.
+  const { load, status: savedStatus } = saved;
+  useEffect(() => {
+    if (visible && (tab === "saved" || savedStatus === "loading")) void load();
+    // Not when the status changes: it does so each time.
+  }, [visible, tab, load]);
+
+  const use = (one: Saved): void => {
+    setUsed({ ...one });
+    composerRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  };
+
+  const save = async (terms: Terms, replaces: Saved | null): Promise<string | null> => {
+    if (savedStatus === "locked") {
+      setTab("saved");
+      resultsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+      return null;
+    }
+    return saved.save(terms, replaces);
+  };
 
   const send = (order: Draft, first?: string): void => {
     const { name, language, minutes, system, script } = order;
@@ -117,6 +145,7 @@ export function ScriptsPage({ machines, scripts }: { machines: Machine[]; script
       runner.schedule({ id, paused, ...terms, machines: targets, remove: gone }, machines);
       setTab("schedules");
       setEditing(null);
+      setUsed(null);
       setMade((count) => count + 1);
       setDraft(null);
       resultsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -141,10 +170,11 @@ export function ScriptsPage({ machines, scripts }: { machines: Machine[]; script
       const { name, language, minutes, system, when, catchUp, paused } = schedule;
       const script = await runner.scriptOf(id, from);
       setEditing({ id, name, language, minutes, system, when, catchUp, paused, script, machines: has });
+      setUsed(null);
       setMade((count) => count + 1);
       composerRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error));
+      setProblem(errorMessage(error));
     }
   };
 
@@ -172,9 +202,13 @@ export function ScriptsPage({ machines, scripts }: { machines: Machine[]; script
           key={made}
           machines={mine}
           editing={editing}
+          used={used}
+          saved={saved.saved}
+          onSave={savedStatus === "ready" || savedStatus === "locked" ? save : null}
           onReview={review}
           onCancel={() => {
             setEditing(null);
+            setUsed(null);
             setMade((count) => count + 1);
           }}
         />
@@ -184,19 +218,26 @@ export function ScriptsPage({ machines, scripts }: { machines: Machine[]; script
           <Segmented
             small
             label="What to show"
-            options={[["sent", "Sent"], ["schedules", "Schedules"]]}
+            options={
+              savedStatus === "unsupported"
+                ? [["sent", "Sent"], ["schedules", "Schedules"]]
+                : [["sent", "Sent"], ["schedules", "Schedules"], ["saved", "Saved"]]
+            }
             value={tab}
             onChange={setTab}
           />
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={state.looking}
-            onClick={() => (tab === "sent" ? runner.lookBack(mine) : runner.findSchedules(mine))}
-          >
-            {state.looking ? "Asking the machines…" : tab === "sent" ? "Find earlier ones" : "Find schedules"}
-          </button>
+          {tab !== "saved" && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={state.looking}
+              onClick={() => (tab === "sent" ? runner.lookBack(mine) : runner.findSchedules(mine))}
+            >
+              {state.looking ? "Asking the machines…" : tab === "sent" ? "Find earlier ones" : "Find schedules"}
+            </button>
+          )}
         </div>
+        {tab === "saved" && <SavedList scripts={saved} onUse={use} />}
         {tab === "schedules" && (
           <>
             {problem !== null && <Alert>{problem}</Alert>}
@@ -230,7 +271,7 @@ export function ScriptsPage({ machines, scripts }: { machines: Machine[]; script
             ))}
           </div>
         )}
-        {tab === "schedules" ? null : open === null ? (
+        {tab !== "sent" ? null : open === null ? (
           <p className="empty">
             Nothing sent from here yet. Machines keep their last hundred runs: find earlier ones to read them again.
           </p>
@@ -261,11 +302,19 @@ function toneOf(results: readonly Result[]): Tone {
 function Composer({
   machines,
   editing,
+  used,
+  saved,
+  onSave,
   onReview,
   onCancel,
 }: {
   machines: Machine[];
   editing: Editing | null;
+  used: Saved | null; // to fill the form in with
+  saved: Saved[];
+  // Gives back the saved one's id, or null if it couldn't be yet. Null
+  // itself if nothing can be saved.
+  onSave: ((terms: Terms, replaces: Saved | null) => Promise<string | null>) | null;
   onReview: (draft: Draft) => void;
   onCancel: () => void;
 }): JSX.Element {
@@ -280,8 +329,16 @@ function Composer({
   const [catchUp, setCatchUp] = useState(editing?.catchUp ?? true);
   const [text, setText] = useState("");
   const [tag, setTag] = useState<string | null>(null);
+  const [savedId, setSavedId] = useState<string | null>(null); // which saved one this is
+  const [before, setBefore] = useState<(Terms & { savedId: string | null }) | null>(null); // what that took the place of
+  const [saving, setSaving] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
 
-  const offered = LANGUAGES.filter(({ id }) => machines.some((machine) => machine.scripts?.includes(id)));
+  // One that's in the form already stays offered: it isn't another kind of
+  // script because the machines that run it have gone offline.
+  const offered = LANGUAGES.filter(
+    ({ id }) => id === chosen || machines.some((machine) => machine.scripts?.includes(id)),
+  );
   const kind = offered.find(({ id }) => id === chosen) ?? offered[0] ?? LANGUAGES[0];
   const language = kind?.id ?? "shell";
   const system = asSystem && language !== "shell";
@@ -298,6 +355,49 @@ function Composer({
   );
   const never = scheduled && when.every === "days" && when.days.length === 0;
   const size = useMemo(() => new TextEncoder().encode(script).length, [script]);
+  const terms = (): Terms => ({
+    name: name.trim() === "" ? nameOf(script) : name.trim(),
+    language,
+    minutes,
+    system,
+    script: script.replace(/\r\n?/g, "\n"),
+  });
+
+  const fill = (next: Terms, id: string | null): void => {
+    setName(next.name);
+    setScript(next.script);
+    setMinutes(next.minutes);
+    setAsSystem(next.system);
+    setChosen(next.language);
+    setSavedId(id);
+    setSaving(false);
+    setProblem(null);
+  };
+  useEffect(() => {
+    if (used === null) return;
+    setBefore(script.trim() === "" || script === used.script ? null : { ...terms(), name, savedId });
+    fill(used, used.id);
+    // Only when one is chosen.
+  }, [used]);
+
+  const source = saved.find(({ id }) => id === savedId) ?? null;
+  const save = async (replaces: Saved | null): Promise<void> => {
+    if (onSave === null) return;
+    setSaving(true);
+    setProblem(null);
+    try {
+      const id = await onSave(terms(), replaces);
+      if (id !== null) setSavedId(id);
+    } catch (error) {
+      setProblem(errorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const now = terms();
+  const unchanged =
+    source !== null && (["name", "language", "minutes", "system", "script"] as const).every((key) => source[key] === now[key]);
+  const usable = script.trim() !== "" && size <= MAX_SCRIPT_BYTES;
 
   const pick = (ids: string[], on: boolean): void =>
     setPicked((before) => {
@@ -316,9 +416,8 @@ function Composer({
       aria-label={editing === null ? "New script" : "Change a schedule"}
       onSubmit={(event) => {
         event.preventDefault();
-        const title = name.trim() === "" ? nameOf(script) : name.trim();
         const plan = scheduled ? { id: editing?.id, paused: editing?.paused, when, catchUp, remove } : undefined;
-        onReview({ name: title, language, minutes, system, script: script.replace(/\r\n?/g, "\n"), machines: targets, plan });
+        onReview({ ...terms(), machines: targets, plan });
       }}
     >
       {editing !== null && (
@@ -329,6 +428,21 @@ function Composer({
           </span>
           <button type="button" className="btn btn-sm" onClick={onCancel}>
             Leave it as it is
+          </button>
+        </div>
+      )}
+      {before !== null && (
+        <div className="scripts-rest">
+          <span>This took the place of what you were writing.</span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              fill(before, before.savedId);
+              setBefore(null);
+            }}
+          >
+            Put it back
           </button>
         </div>
       )}
@@ -476,7 +590,7 @@ function Composer({
       <button
         type="submit"
         className="btn btn-primary"
-        disabled={targets.length === 0 || script.trim() === "" || size > MAX_SCRIPT_BYTES || never}
+        disabled={targets.length === 0 || !usable || never}
       >
         {targets.length === 0
           ? "Choose machines to run it on"
@@ -486,6 +600,25 @@ function Composer({
                 targets.length === 1 ? targets[0]?.name : `${targets.length} machines…`
               }`}
       </button>
+      {onSave !== null && (
+        <div className="scripts-keep">
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={!usable || saving || unchanged}
+            onClick={() => void save(source)}
+          >
+            {saving ? "Saving…" : unchanged ? "Saved" : source === null ? "Save for later" : "Save the changes"}
+          </button>
+          {source !== null && !unchanged && (
+            <button type="button" className="btn btn-sm" disabled={!usable || saving} onClick={() => void save(null)}>
+              Save as a new one
+            </button>
+          )}
+          {source !== null && <span className="faint truncate">{source.name}</span>}
+        </div>
+      )}
+      {problem !== null && <Alert>{problem}</Alert>}
     </form>
   );
 }

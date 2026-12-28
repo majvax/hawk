@@ -29,13 +29,22 @@ import {
 
 (globalThis as { window?: unknown }).window ??= globalThis;
 const { ViewSession, binding, codeHash, signGrant, signRevocation } = await import("../../dashboard/src/security/e2e.js");
-const { signUp } = await import("../../dashboard/src/security/keys.js");
+const { signUp, storeKeyOf } = await import("../../dashboard/src/security/keys.js");
+const { sealSaved } = await import("../../dashboard/src/scripts/saved.js");
 
 // --- An account, as signUp uploads it --------------------------------------
 
 const email = " Someone@Example.com ";
 const password = "correct horse battery stäple";
 let upload: Record<string, unknown> = {};
+// Its private key, which signUp keeps to itself.
+let accountKey = new Uint8Array(0);
+const exportKey = crypto.subtle.exportKey.bind(crypto.subtle);
+crypto.subtle.exportKey = (async (format: "pkcs8", key: CryptoKey) => {
+  const exported = await exportKey(format, key);
+  if (format === "pkcs8") accountKey = new Uint8Array(exported);
+  return exported;
+}) as typeof crypto.subtle.exportKey;
 globalThis.fetch = (async (_url: string, init: RequestInit) => {
   upload = JSON.parse(init.body as string) as Record<string, unknown>;
   return Response.json({ id: 1, email });
@@ -44,6 +53,19 @@ globalThis.fetch = (async (_url: string, init: RequestInit) => {
 // that's needed.
 await signUp("invite", email, password).catch(() => {});
 if (typeof upload.wrappedKey !== "string") throw new Error("signUp sent no key");
+crypto.subtle.exportKey = exportKey as typeof crypto.subtle.exportKey;
+
+// --- A script it saved -----------------------------------------------------
+
+const keep = { name: "Nightly bäckup", language: "powershell", minutes: 30, system: true, script: "Get-Date\n# é\n" };
+const saved = {
+  id: "0123456789abcdef",
+  // For the dashboard's own test, which has no other way to it.
+  privateKey: toBase64(accountKey),
+  header: { name: keep.name, language: keep.language, minutes: 30, account: "system", at: 1_800_000_000_000 },
+  script: keep.script,
+  sealed: await sealSaved(await storeKeyOf(accountKey), "0123456789abcdef", keep, 1_800_000_000_000),
+};
 
 // --- A view, with this script as the machine -------------------------------
 
@@ -197,6 +219,7 @@ const vectors = {
     publicKey: upload.publicKey,
     wrappedKey: upload.wrappedKey,
   },
+  saved,
   machine: {
     id: machine,
     publicKey: toBase64(machineKey),
