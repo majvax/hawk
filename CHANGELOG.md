@@ -91,8 +91,14 @@ Each release's section becomes its release notes (see
   days of history kept on it. What viewers may do is up to its own config file,
   as on Windows: shells and scripts are off until you turn them on. One command
   installs it as a service, and shells are the signed-in user's, or root's for the
-  owner alone if you allow that. No sound, clipboard or files yet, and no screen on GNOME or KDE. Update the
-  relay first. See [Linux machines](/docs/machine#linux-machines).
+  owner alone if you allow that. No sound or clipboard yet, and no screen on GNOME or
+  KDE. Update the relay first. See [Linux machines](/docs/machine#linux-machines).
+- **Files on Linux machines.** Send files and whole folders, to servers without a
+  screen too, and download from the machine's drop folder, in the native app as well.
+  A transfer that was cut off goes on where it stopped. Off until you turn it on, as
+  on Windows, and always done as the signed-in user. See
+  [Linux machines](/docs/machine#files).
+- **Drop files on the Files tab**, not only on the screen. Folders too.
 - **Passkeys can be made in Edge and Chrome.** They refused what the relay
   asked for ("Requested protection policy is inconsistent…"), whatever the
   security key or device. Update the relay; the dashboard and passkeys made

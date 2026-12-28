@@ -37,21 +37,23 @@ sudo systemctl restart hawk-agent
 ```
 
 It has the tables for what it can do so far: `[[stream]]`, `[[displays]]`,
-`[[shell]]`, `[[scripts]]`, `[[metrics]]`, `[[relay]]` and `[[locked]]`. What
-differs:
+`[[files]]`, `[[shell]]`, `[[scripts]]`, `[[metrics]]`, `[[relay]]` and
+`[[locked]]`. What differs:
 
 - **A table or a setting it doesn't have is a mistake**, `[[clipboard]]`
   included. An unknown table also locks every setting.
+- **`files.drop_dir`** starts with `/`, or with `~/` for the user's home. Empty, it's
+  `Hawk` in their downloads.
 - **`shell.command`** is empty for your login shell. Anything else is a command
   line that shell runs, such as `tmux new -A -s hawk`.
-- **`shell.user`** is whose shells and scripts they are while nobody is signed in
+- **`shell.user`** is whose shells, scripts and files they are while nobody is signed in
   at the screen, as on a server. Never root; empty for nobody, as on Windows. Only
   a Linux machine has it. Locking `shell.enabled` or `shell.command` locks it too.
 - **`shell.system`** lets the owner, and never a share, open shells and run
   scripts as **root**, as it does SYSTEM on Windows.
 - **`relay.url`** is where its relay is, which enrolling writes there.
 - **The primary display** is the one at the top left, at 0,0.
-- **A file others can write to** is ignored, and shells are off.
+- **A file others can write to** is ignored, and shells and files are off.
 - Its log is `journalctl -u hawk-agent`.
 
 ## A full example
