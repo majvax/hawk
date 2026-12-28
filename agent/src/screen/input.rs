@@ -2,7 +2,7 @@
 //! (dashboard/src/protocol.ts `InputEvent`), brought into range the way
 //! machine/service/e2e.cpp does.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// As many UTF-16 units as a Windows machine takes at once.
 const MAX_TEXT: usize = 16;
@@ -13,7 +13,7 @@ pub const ALT: u8 = 2;
 pub const SHIFT: u8 = 4;
 pub const SUPER: u8 = 8;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Button {
     Left,
@@ -21,7 +21,7 @@ pub enum Button {
     Middle,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Input {
     /// Fractions of the screen shown.
     Move { x: f64, y: f64 },
@@ -34,7 +34,7 @@ pub enum Input {
 }
 
 /// What can be held down.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Held {
     Button(Button),
     /// Its number in Linux' input-event-codes.h.

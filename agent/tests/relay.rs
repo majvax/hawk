@@ -9,6 +9,8 @@
 //!
 //!   WLR_BACKENDS=headless WLR_RENDERER=pixman sway -c agent/tests/sway.conf
 //!   HAWK_TEST_DESKTOP=$XDG_RUNTIME_DIR/wayland-N ...
+//!
+//! Installing it as a service is tried in a container: service/run.sh.
 #![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -105,7 +107,7 @@ impl World {
     /// CI's containers are root. The shell is the real user's, in their home:
     /// what's typed here mustn't end up in their history.
     fn run_agent(&mut self) {
-        self.agent = Some(self.agent(&["run", "--allow-root"]).env("HISTFILE", "/dev/null").spawn().unwrap());
+        self.agent = Some(self.agent(&["run", "--as-self"]).env("HISTFILE", "/dev/null").spawn().unwrap());
     }
 }
 
@@ -244,10 +246,9 @@ impl Viewer {
     }
 }
 
-/// A relay with an account that has this computer, which is running.
-async fn enrolled(desktop: Option<PathBuf>) -> (World, Api, Identity) {
-    let (mut world, invite) = World::start();
-    world.desktop = desktop;
+/// A relay with an account, and a code to enroll with.
+async fn signed_up() -> (World, Api, Identity) {
+    let (world, invite) = World::start();
     let api = Api::new(RelayAddress::parse(&world.address).unwrap(), None, None).unwrap();
     api.sign_up(&invite, EMAIL, PASSWORD).await.unwrap();
     let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
@@ -258,10 +259,29 @@ async fn enrolled(desktop: Option<PathBuf>) -> (World, Api, Identity) {
     let binding = hmac(key.as_slice(), &[b"hawk-enroll-owner-v1\0".as_slice(), me.public_key()].concat());
     let body = json!({ "codeHash": to_base64(&sha256(CODE.as_bytes())), "ownerBinding": to_base64(&binding) });
     let _: Value = api.post("/api/machines/enroll", &body).await.unwrap();
+    (world, api, me)
+}
 
+/// The owner vouches for the machine that used the code.
+async fn endorse(api: &Api, me: &Identity) {
+    let (_, mut receiver) = socket::connect(api).await.unwrap();
+    let machine: Machine = event(&mut receiver, |event| match event {
+        Event::Snapshot { mut machines, .. } => machines.pop(),
+        _ => None,
+    })
+    .await;
+    let endorsement = me.sign(statement::machine(&machine.id, machine.public_key.as_ref().unwrap()));
+    let path = format!("/api/machines/{}/endorsement", machine.id);
+    api.submit(Method::POST, &path, &json!({ "signature": endorsement.signature })).await.unwrap();
+}
+
+/// A relay with an account that has this computer, which is running.
+async fn enrolled(desktop: Option<PathBuf>) -> (World, Api, Identity) {
+    let (mut world, api, me) = signed_up().await;
+    world.desktop = desktop;
     let enroll = |code: &str| {
         let relay = world.address.clone();
-        world.agent(&["enroll", "--relay", &relay, "--code", code, "--shell", "on", "--allow-root"]).output().unwrap()
+        world.agent(&["enroll", "--relay", &relay, "--code", code, "--shell", "on"]).output().unwrap()
     };
     let wrong = enroll("not-the-code");
     assert!(!wrong.status.success() && String::from_utf8_lossy(&wrong.stderr).contains("refused the code"));
@@ -271,16 +291,7 @@ async fn enrolled(desktop: Option<PathBuf>) -> (World, Api, Identity) {
     let shown = world.agent(&["fingerprint"]).output().unwrap();
     assert!(String::from_utf8_lossy(&enrolled.stdout).contains(String::from_utf8_lossy(&shown.stdout).trim()));
     world.run_agent();
-
-    let (_, mut receiver) = socket::connect(&api).await.unwrap();
-    let machine: Machine = event(&mut receiver, |event| match event {
-        Event::Snapshot { mut machines, .. } => machines.pop(),
-        _ => None,
-    })
-    .await;
-    let endorsement = me.sign(statement::machine(&machine.id, machine.public_key.as_ref().unwrap()));
-    let path = format!("/api/machines/{}/endorsement", machine.id);
-    api.submit(Method::POST, &path, &json!({ "signature": endorsement.signature })).await.unwrap();
+    endorse(&api, &me).await;
     (world, api, me)
 }
 
@@ -626,4 +637,156 @@ async fn a_script_waits_for_this_computer_on_a_real_relay() {
     leave_it("six").await.unwrap();
     done(5).await;
     assert_eq!(std::fs::read_to_string(&ran).unwrap(), "one\nthree\nfour\nfive\nsix\n");
+}
+
+/// Removes the service again, whatever happened.
+struct Service;
+
+impl Service {
+    fn agent(arguments: &[&str]) -> std::process::Output {
+        Process::new(env!("CARGO_BIN_EXE_hawk-agent")).args(arguments).env_remove("SUDO_USER").output().unwrap()
+    }
+
+    fn systemctl(arguments: &[&str]) {
+        assert!(Process::new("systemctl").args(arguments).status().unwrap().success(), "systemctl {arguments:?}");
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        Self::agent(&["uninstall"]);
+    }
+}
+
+impl Viewer {
+    /// The next one about this shell or script: an ended one may still have
+    /// had something to say.
+    async fn about(&mut self, id: &str) -> Message {
+        loop {
+            let message = self.shell().await;
+            if message.header["id"] == id {
+                return message;
+            }
+        }
+    }
+
+    /// What a line typed in a new shell comes to.
+    async fn typed(&mut self, id: &str, account: &str, line: &str) -> String {
+        self.ask(1, json!({ "id": id, "cols": 200, "rows": 24, "account": account }), &[]).await;
+        let opened = self.about(id).await;
+        if opened.op != 17 {
+            return opened.header["message"].as_str().unwrap().to_owned();
+        }
+        self.ask(2, json!({ "id": id }), format!("{line}; echo the-e$((1))nd\n").as_bytes()).await;
+        let mut seen = String::new();
+        while !seen.contains("the-e1nd") {
+            seen.push_str(&String::from_utf8_lossy(&self.about(id).await.data));
+        }
+        self.ask(5, json!({ "id": id }), &[]).await;
+        seen
+    }
+
+    /// What a script printed, and how it ended.
+    async fn ran(&mut self, id: &str, account: Option<&str>, script: &str) -> (String, Value) {
+        let header = json!({
+            "id": id, "name": "Try", "language": "shell", "minutes": 1, "length": script.len(), "account": account,
+        });
+        self.ask(32, header, script.as_bytes()).await;
+        let mut seen = String::new();
+        loop {
+            let message = self.about(id).await;
+            match message.op {
+                49 => seen.push_str(&String::from_utf8_lossy(&message.data)),
+                51 => return (seen, message.header),
+                48 if message.header["ended"].is_number() => return (seen, message.header),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Installs the service on this very computer, and removes it: only for one
+/// that's thrown away afterwards, such as CI's.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN, and to be root"]
+async fn a_service_through_a_real_relay() {
+    let Ok(user) = std::env::var("HAWK_TEST_SERVICE") else {
+        return eprintln!("skipped: HAWK_TEST_SERVICE names no user for the service's shells");
+    };
+    let (world, api, me) = signed_up().await;
+    let _service = Service;
+    let refused = Service::agent(&["install"]);
+    assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("isn't enrolled yet"));
+    let installed =
+        Service::agent(&["install", "--relay", &world.address, "--code", CODE, "--shell", "on", "--user", &user]);
+    assert!(installed.status.success(), "{}", String::from_utf8_lossy(&installed.stderr));
+    endorse(&api, &me).await;
+
+    // Shells are the user's, and what decides about them is out of reach.
+    let mut viewer = Viewer::connect(&api, &me).await;
+    let seen = viewer.typed("a", "user", "echo $(id -un) $HOME $(stat -c %U $(tty)); touch ~/.hawk-test && rm ~/.hawk-test").await;
+    let entry = Process::new("getent").args(["passwd", &user]).output().unwrap().stdout;
+    let home = String::from_utf8(entry).unwrap().split(':').nth(5).unwrap().to_owned();
+    assert!(seen.contains(&format!("{user} {home} {user}")) && !seen.contains("cannot touch"), "{seen}");
+    let files = "cat /var/lib/hawk-agent/machine.json; echo >> /etc/hawk-agent/config.toml; cat /proc/$(pidof -s hawk-agent)/environ";
+    let seen = viewer.typed("b", "user", files).await;
+    assert_eq!(seen.to_lowercase().matches("permission denied").count(), 3, "{seen}");
+    let groups = Process::new("id").args(["-G", &user]).output().unwrap().stdout;
+    let (seen, ended) = viewer.ran("c", None, "id -un; id -G; pwd; cat \"$0\"").await;
+    let expected = format!("{user}\n{}{home}\nid -un", String::from_utf8(groups).unwrap());
+    assert!(seen.starts_with(&expected) && ended["code"] == 0, "{seen} {ended}");
+    assert_eq!(std::fs::read_dir("/run/hawk-agent").unwrap().count(), 0, "the script is gone with its run");
+
+    // Root's are the owner's once somebody at the computer says so.
+    assert!(viewer.typed("d", "system", "id").await.contains("config doesn't allow"));
+    assert!(viewer.ran("e", Some("system"), "id").await.1["message"].as_str().unwrap().contains("as root"));
+    drop(viewer);
+    let file = "/etc/hawk-agent/config.toml";
+    let written = std::fs::read_to_string(file).unwrap();
+    std::fs::write(file, written.replace("enabled = true", "enabled = true\nsystem = true")).unwrap();
+    // Installed again, it stays enrolled and keeps what's set.
+    let again = Service::agent(&["install"]);
+    assert!(again.status.success(), "{}", String::from_utf8_lossy(&again.stderr));
+    let mut viewer = Viewer::connect(&api, &me).await;
+    assert!(viewer.typed("f", "system", "id -u; echo $HOME").await.contains("/root"));
+    let (seen, _) = viewer.ran("g", Some("system"), "id -u; id -G").await;
+    assert_eq!(seen, "0\n0\n");
+    assert!(viewer.typed("h", "user", "id -un").await.contains(&user));
+
+    // Somebody signs in at the screen: it's theirs to show, and so are the
+    // shells.
+    if let Ok(session) = std::env::var("HAWK_TEST_SESSION") {
+        let (unit, someone) = session.split_once('=').unwrap();
+        drop(viewer);
+        Service::systemctl(&["start", unit]);
+        let (_, mut receiver) = socket::connect(&api).await.unwrap();
+        let screen = |machine: &Machine| machine.online && machine.has_screen();
+        tokio::time::timeout(Duration::from_secs(40), async {
+            loop {
+                match receiver.next().await.unwrap() {
+                    Incoming::Event(event) => match *event {
+                        Event::Snapshot { machines, .. } if machines.iter().any(screen) => return,
+                        Event::MachineUpdated { machine } if screen(&machine) => return,
+                        _ => {}
+                    },
+                    Incoming::Frame(_) => {}
+                }
+            }
+        })
+        .await
+        .expect("the screen never showed");
+        let mut viewer = Viewer::connect(&api, &me).await;
+        assert!(viewer.picture().await.keyframe);
+        assert!(viewer.typed("i", "user", "id -un").await.contains(someone));
+        let helper = Process::new("pgrep").args(["-u", someone, "-f", "exe desktop"]).output().unwrap();
+        assert!(helper.status.success(), "the desktop's helper isn't root");
+        Service::systemctl(&["stop", unit]);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(viewer.typed("j", "user", "id -un").await.contains(&user));
+    }
+
+    drop(Service);
+    for left in ["/var/lib/hawk-agent", "/etc/hawk-agent", "/usr/local/bin/hawk-agent", "/etc/systemd/system/hawk-agent.service"] {
+        assert!(!PathBuf::from(left).exists(), "{left}");
+    }
 }

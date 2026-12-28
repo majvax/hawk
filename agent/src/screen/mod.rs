@@ -13,7 +13,7 @@ mod wayland;
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{Receiver, channel as events_channel};
 
 pub use ffmpeg::Rate;
@@ -23,7 +23,7 @@ use inject::Action;
 /// for the network instead.
 const WAITING: usize = 4;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Display {
     pub id: String,
     pub x: i32,
@@ -58,9 +58,9 @@ pub fn is_there() -> Result<(), String> {
     if ffmpeg::is_there() { Ok(()) } else { Err("there's no H.264 encoder".to_owned()) }
 }
 
-/// The screen while someone watches. Dropping it ends it, and lets go of
-/// whatever is held down.
-pub struct Screen {
+/// The screen of the user this runs as (desk.rs has it for the agent).
+/// Dropping it ends it, and lets go of whatever is held down.
+pub struct Local {
     orders: Sender<Order>,
     actions: Sender<Action>,
     events: Receiver<Event>,
@@ -68,7 +68,7 @@ pub struct Screen {
     shown: String,
 }
 
-impl Screen {
+impl Local {
     pub fn start(display: Option<String>, only_primary: bool, rate: Rate) -> Self {
         let (sender, events) = events_channel(WAITING);
         let (orders, to_capture) = channel();

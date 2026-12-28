@@ -21,12 +21,13 @@ use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_asyn
 
 use crate::access::{Access, unix_seconds};
 use crate::config::Config;
+use crate::desk::{Desk, Screen};
 use crate::hub::{self, Channel, Command, Hub, Message};
 use crate::metrics::{self, Lists, Metrics};
 use crate::screen::input::{self, Held, Input};
-use crate::screen::{Event, Rate, Screen};
+use crate::screen::{Event, Rate};
 use crate::scripts::{self, Scripts};
-use crate::shells::{Reply, Shells};
+use crate::shells::{NOBODY, Reply, Shells};
 use crate::state::{Folder, Machine};
 use crate::waiting::{self, Left};
 
@@ -205,8 +206,7 @@ pub struct Agent {
     shells: Shells,
     /// None where they're turned off.
     scripts: Option<Scripts>,
-    /// Whether there's a screen to watch, as of a moment ago.
-    screen: watch::Receiver<bool>,
+    desk: Desk,
     metrics: Option<Metrics>,
 }
 
@@ -269,7 +269,7 @@ impl Views {
     }
 
     /// Captures while someone let in watches, and at no other time.
-    fn attend(&mut self) {
+    fn attend(&mut self, desk: &mut Desk) {
         if !self.wanted || !self.hub.watched() {
             if self.screen.take().is_some() {
                 tracing::info!("nobody watches the screen any more");
@@ -277,7 +277,7 @@ impl Views {
             self.failed = None;
         } else if self.screen.is_none() && self.failed.is_none_or(|when| when.elapsed() > RETRY_SCREEN) {
             tracing::info!("the screen is being watched");
-            self.screen = Some(Screen::start(self.display.clone(), self.only_primary, self.rate));
+            self.screen = Some(desk.watch(self.display.clone(), self.only_primary, self.rate));
         }
     }
 
@@ -342,12 +342,12 @@ impl Agent {
         config: Config,
         shells: Shells,
         scripts: Option<Scripts>,
-        screen: watch::Receiver<bool>,
+        desk: Desk,
         metrics: Option<Metrics>,
     ) -> Result<Self, String> {
         let access = folder.access()?;
         let relay = config.relay().ok_or("its config doesn't say where its relay is: url, in [[relay]]")?;
-        Ok(Self { folder, machine, relay, config, access, shells, scripts, screen, metrics })
+        Ok(Self { folder, machine, relay, config, access, shells, scripts, desk, metrics })
     }
 
     /// Stays connected until `stop`, then ends every shell and script.
@@ -432,7 +432,7 @@ impl Agent {
     async fn connect_and_serve(&mut self) -> Result<std::convert::Infallible, Ended> {
         let (relay, pin) = (self.relay.clone(), self.machine.pin);
         let mut link = self.meanwhile(async move { Link::open(&relay, pin).await }).await?;
-        let screen = *self.screen.borrow_and_update();
+        let screen = self.desk.is_there();
         link.introduce(&self.machine.key, &features(screen), json!({
             "machine": self.machine.id, "scripts": if self.scripts.is_some() { &scripts::LANGUAGES[..] } else { &[] },
         })).await?;
@@ -451,7 +451,7 @@ impl Agent {
             tokio::select! {
                 command = link.hear() => {
                     self.on_command(command?, &mut views, &mut link).await?;
-                    views.attend();
+                    views.attend(&mut self.desk);
                 }
                 event = views.next_event() => on_screen(event, &mut views, &mut link).await?,
                 event = self.shells.next_event() => {
@@ -474,8 +474,8 @@ impl Agent {
                     if views.known {
                         self.take_what_waits(&mut views.hub, &mut link).await?;
                     }
-                    views.attend();
-                    if views.hub.is_empty() && *self.screen.borrow() != screen {
+                    views.attend(&mut self.desk);
+                    if views.hub.is_empty() && self.desk.is_there() != screen {
                         return Err(Ended::Changed);
                     }
                     if link.heard.elapsed() > SILENCE {
@@ -614,7 +614,13 @@ impl Agent {
                 if !self.still_in(hub, viewer) {
                     return Ok(());
                 }
-                let ended = metrics::end(target);
+                // A share ends what the user could; the owner, whatever can be.
+                let ended = if hub.admission(viewer).is_some_and(|who| who.role == "owner") {
+                    metrics::end(target, None)
+                } else {
+                    let user = self.shells.user().ok_or_else(|| NOBODY.to_owned());
+                    user.and_then(|user| metrics::end(target, Some(user.uid)))
+                };
                 tracing::info!("viewer {viewer} asked to end process {}: {ended:?}", target.pid);
                 match hub.seal_end_process(viewer, target, &ended) {
                     Some(answer) => link.say(&answer).await,

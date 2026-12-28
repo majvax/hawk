@@ -62,6 +62,8 @@ jobs:
           cargo test --locked -p hawk-agent -- --include-ignored
         env:
           HAWK_RELAY_BIN: target/debug/hawk-relay
+      # Installed as a service, in a container with a systemd of its own.
+      - run: agent/tests/service/run.sh
       # For the native app's sound.
       - run: sudo apt-get install -y libasound2-dev
       - run: cargo clippy --locked --all-targets -p hawk-client -p hawk-bridge -p hawk-agent

@@ -1,4 +1,4 @@
-//! What the agent keeps between runs, in a folder only its user can read:
+//! What the agent keeps between runs, in a folder only root can read:
 //! which machine it is and its key (`machine.json`), what it allows
 //! (`config.toml`), what the owner's signatures have said so far
 //! (`access.json`), how busy the computer has been (`metrics.bin`) and when to
@@ -46,25 +46,48 @@ struct Stored {
     owner_key: String,
 }
 
+/// Where it is, and its config.
+#[derive(Debug, Clone)]
+pub struct Paths {
+    pub state: PathBuf,
+    pub config: PathBuf,
+}
+
+/// The service's.
+const SERVICE_STATE: &str = "/var/lib/hawk-agent";
+pub const SERVICE_CONFIG: &str = "/etc/hawk-agent";
+
 pub struct Folder {
     path: PathBuf,
+    config: PathBuf,
     /// Held for as long as the agent runs: two of them would keep taking the
     /// relay's connection from each other.
     _lock: File,
 }
 
-/// `$STATE_DIRECTORY` under a systemd unit that has one, else the usual
-/// place in the user's home.
-pub fn default_path() -> Result<PathBuf, String> {
-    let from = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
-    from("STATE_DIRECTORY")
-        .or_else(|| from("XDG_STATE_HOME").map(|state| state.join("hawk-agent")))
-        .or_else(|| from("HOME").map(|home| home.join(".local/state/hawk-agent")))
-        .ok_or_else(|| "no HOME to keep the machine's key in; say where with --state".to_owned())
+impl Paths {
+    /// All in one folder.
+    pub fn within(state: PathBuf) -> Self {
+        Self { config: state.join(CONFIG), state }
+    }
+
+    /// Root's are the service's; anyone else's are theirs, in their home.
+    pub fn usual() -> Result<Self, String> {
+        if rustix::process::geteuid().is_root() {
+            return Ok(Self { state: SERVICE_STATE.into(), config: Path::new(SERVICE_CONFIG).join(CONFIG) });
+        }
+        let from = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
+        from("XDG_STATE_HOME")
+            .map(|state| state.join("hawk-agent"))
+            .or_else(|| from("HOME").map(|home| home.join(".local/state/hawk-agent")))
+            .map(Self::within)
+            .ok_or_else(|| "no HOME to keep the machine's key in; say where with --state".to_owned())
+    }
 }
 
 impl Folder {
-    pub fn open(path: &Path) -> Result<Self, String> {
+    pub fn open(paths: &Paths) -> Result<Self, String> {
+        let path = paths.state.as_path();
         let failed = |error: std::io::Error| format!("{}: {error}", path.display());
         DirBuilder::new().recursive(true).mode(0o700).create(path).map_err(failed)?;
         let folder = fs::metadata(path).map_err(failed)?;
@@ -80,7 +103,7 @@ impl Folder {
             .open(path.join(LOCK))
             .map_err(failed)?;
         match lock.try_lock() {
-            Ok(()) => Ok(Self { path: path.to_owned(), _lock: lock }),
+            Ok(()) => Ok(Self { path: path.to_owned(), config: paths.config.clone(), _lock: lock }),
             Err(TryLockError::WouldBlock) => Err("hawk-agent is already running here; stop it first".to_owned()),
             Err(TryLockError::Error(error)) => Err(failed(error)),
         }
@@ -134,7 +157,7 @@ impl Folder {
     }
 
     pub fn config(&self) -> ConfigFile {
-        ConfigFile(self.path.join(CONFIG))
+        ConfigFile(self.config.clone())
     }
 
     /// Where the computer's numbers go.
@@ -306,7 +329,7 @@ pub mod tests {
     #[test]
     fn the_machine_comes_back_as_it_was_and_only_for_its_user() {
         let scratch = Scratch::new("state");
-        let folder = Folder::open(&scratch.0).unwrap();
+        let folder = Folder::open(&Paths::within(scratch.0.clone())).unwrap();
         assert!(folder.machine().unwrap().is_none());
         folder.save_access(&vec![1]).unwrap();
         let machine = Machine {
@@ -324,16 +347,16 @@ pub mod tests {
         let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
         assert_eq!((mode(&scratch.0), mode(&scratch.0.join(MACHINE))), (0o700, 0o600));
 
-        assert!(Folder::open(&scratch.0).is_err_and(|error| error.contains("already running")));
+        assert!(Folder::open(&Paths::within(scratch.0.clone())).is_err_and(|error| error.contains("already running")));
         drop(folder);
         fs::set_permissions(&scratch.0, fs::Permissions::from_mode(0o777)).unwrap();
-        assert!(Folder::open(&scratch.0).is_err());
+        assert!(Folder::open(&Paths::within(scratch.0.clone())).is_err());
     }
 
     #[test]
     fn a_damaged_file_is_not_taken_for_an_empty_one() {
         let scratch = Scratch::new("damaged");
-        let folder = Folder::open(&scratch.0).unwrap();
+        let folder = Folder::open(&Paths::within(scratch.0.clone())).unwrap();
         fs::write(scratch.0.join(ACCESS), "{").unwrap();
         fs::write(scratch.0.join(MACHINE), "{}").unwrap();
         assert!(folder.access::<Vec<u8>>().is_err());
