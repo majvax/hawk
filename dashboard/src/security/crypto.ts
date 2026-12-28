@@ -160,6 +160,14 @@ export async function importSigningKey(pkcs8: Uint8Array<ArrayBuffer>): Promise<
   return subtle().importKey("pkcs8", pkcs8, ECDSA, false, ["sign"]);
 }
 
+// The 32-byte private value alone: the rest of a PKCS#8 differs between
+// browsers.
+export async function privateValue(pkcs8: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  const key = await subtle().importKey("pkcs8", pkcs8, ECDSA, true, ["sign"]);
+  const { d = "" } = await subtle().exportKey("jwk", key);
+  return fromBase64(d.replaceAll("-", "+").replaceAll("_", "/").padEnd(44, "="));
+}
+
 export async function sign(key: CryptoKey, statement: string): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(await subtle().sign({ name: "ECDSA", hash: "SHA-256" }, key, utf8(statement)));
 }

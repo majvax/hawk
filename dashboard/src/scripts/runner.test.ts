@@ -7,7 +7,9 @@ import { type RunnerState, NOTHING_SENT, ScriptRunner } from "./runner.js";
 const machine = (id: string, overrides: Partial<Machine> = {}): Machine =>
   ({ id, name: id, hostname: id, online: true, singleView: false, role: "owner", scripts: ["shell"], ...overrides }) as Machine;
 
-const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
+// What the runner sends is spread out over a few milliseconds, more on a busy
+// computer.
+const settled = () => new Promise((resolve) => setTimeout(resolve, 25));
 
 // A relay and its machines, as far as the runner sees them.
 function world({ confirms = true, elevated = true, numbers = true } = {}) {

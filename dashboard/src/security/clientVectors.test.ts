@@ -10,10 +10,11 @@ import type { InputEvent } from "../protocol.js";
 
 (globalThis as { window?: unknown }).window ??= globalThis;
 const { ViewSession, binding, codeHash, signGrant, signRevocation } = await import("./e2e.js");
-const { authKeyFor } = await import("./keys.js");
+const { authKeyFor, storeKeyOf } = await import("./keys.js");
+const { openSaved, sealSaved } = await import("../scripts/saved.js");
 type ViewSession = (typeof ViewSession)["prototype"];
 
-const { account, machine, share, view } = vectors;
+const { account, machine, saved, share, view } = vectors;
 
 async function accepted(): Promise<ViewSession> {
   const privateKey = await crypto.subtle.importKey(
@@ -40,6 +41,19 @@ describe("formats shared with the native client", () => {
     } finally {
       globalThis.fetch = real;
     }
+  });
+
+  test("saved scripts open, and only as what they are", async () => {
+    const key = await storeKeyOf(fromBase64(saved.privateKey));
+    const { name, language, minutes, at } = saved.header;
+    const opened = { name, language, minutes, system: true, script: saved.script, at };
+    expect(await openSaved(key, saved.id, saved.sealed)).toEqual(opened);
+    expect(await openSaved(key, "a", await sealSaved(key, "a", { ...opened, system: false }, 5))).toEqual({
+      ...opened,
+      system: false,
+      at: 5,
+    });
+    await expect(openSaved(key, "another", saved.sealed)).rejects.toThrow();
   });
 
   test("fingerprints and endorsements", async () => {

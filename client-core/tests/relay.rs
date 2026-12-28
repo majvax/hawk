@@ -16,13 +16,13 @@ use hawk_client::alerts::{Alerts, Heard};
 use hawk_client::api::{Api, ApiError, Compatibility, LogIn, RelayAddress};
 use hawk_client::account::Identity;
 use hawk_client::client::{Client, News, Numbers, Settings};
-use hawk_client::crypto::{AesKey, counter_nonce, to_base64};
+use hawk_client::crypto::{AesKey, counter_nonce, from_base64, to_base64};
 use hawk_client::enrollment::Code;
 use hawk_client::protocol::{Command, Event, InputEvent, Machine};
 use hawk_client::socket::{self, Incoming, Receiver};
 use hawk_client::tls::Pin;
 use hawk_client::view::{Update, View};
-use hawk_client::{statement, trust};
+use hawk_client::{saved, statement, trust};
 use reqwest::Method;
 use rustls::pki_types::CertificateDer;
 use serde_json::{Value, json};
@@ -376,6 +376,35 @@ async fn tags_come_back_with_the_machine() {
     while news(&mut told, tagged).await.tags != Some(vec!["Work".into(), "Home".into()]) {}
     assert!(api.submit(Method::PUT, &path(&mine.id), &json!({ "tags": [""] })).await.is_err());
     assert!(api.submit(Method::PUT, &path("another"), &json!({ "tags": ["Work"] })).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn saved_scripts_are_there_after_signing_in_again() {
+    let relay = Relay::start();
+    let api = relay.api(Some(relay.pin));
+    let me = api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap().identity;
+    let save = async |header: &str, script: &str, replaces: Option<i64>| {
+        let sealed = to_base64(&saved::seal(&me, "one", header, script));
+        api.text(Method::PUT, "/api/account/scripts/one", Some(&json!({ "sealed": sealed, "replaces": replaces }))).await
+    };
+    // As long as one can be, and then its name changed.
+    let script = "é".repeat(32 * 1024);
+    save(r#"{"name":"Backup"}"#, &script, None).await.unwrap();
+    save(r#"{"name":"Nightly backup"}"#, &script, Some(1)).await.unwrap();
+    assert!(save("{}", "from an older one", Some(1)).await.is_err());
+    api.change_password(EMAIL, PASSWORD, "another long password").await.unwrap();
+
+    let elsewhere = relay.api(Some(relay.pin));
+    assert!(elsewhere.get::<Value>("/api/account/scripts").await.is_err());
+    let Ok(LogIn::Done(again)) = elsewhere.log_in(EMAIL, "another long password").await else { panic!("sign-in failed") };
+    let kept: Value = elsewhere.get("/api/account/scripts").await.unwrap();
+    let sealed = from_base64(kept[0]["sealed"].as_str().unwrap()).unwrap();
+    let opened = saved::open(&again.identity, "one", &sealed).unwrap();
+    assert_eq!((kept[0]["version"].as_i64(), opened.0.as_str()), (Some(2), r#"{"name":"Nightly backup"}"#));
+    assert!(opened.1 == script);
+    elsewhere.text(Method::DELETE, "/api/account/scripts/one", None::<&Value>).await.unwrap();
+    assert_eq!(api.get::<Value>("/api/account/scripts").await.unwrap(), json!([]));
 }
 
 #[tokio::test(flavor = "multi_thread")]

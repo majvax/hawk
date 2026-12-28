@@ -3933,6 +3933,54 @@ a.btn {
   text-align: right;
 }
 
+.scripts-keep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.scripts-saved {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  background: var(--rail);
+  list-style: none;
+}
+
+.scripts-saved li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+}
+
+.scripts-saved li + li {
+  border-top: 1px solid var(--line);
+}
+
+.scripts-saved li > div:first-child {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.scripts-saved code {
+  color: var(--fg-2);
+  font-size: 12px;
+}
+
+.scripts-saved .pane-actions {
+  flex: none;
+}
+
+.scripts-unlock {
+  display: grid;
+  gap: 12px;
+  max-width: 460px;
+}
+
 .scripts-review ul {
   display: grid;
   gap: 6px;

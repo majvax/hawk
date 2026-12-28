@@ -24,6 +24,7 @@ import {
   hkdf,
   importSigningKey,
   pbkdf2,
+  privateValue,
   seal,
   sha256,
   toBase64,
@@ -59,9 +60,18 @@ async function stretch(password: string, email: string, iterations: number): Pro
   return { authKey, wrapKey };
 }
 
+type Account = Pick<api.User, "id" | "email">;
+
+// What the account's own things on the relay are sealed with. It comes from
+// the identity key, so it stays when the password changes. As
+// Identity::store_key in client-core/src/account.rs.
+export const storeKeyOf = async (pkcs8: Uint8Array<ArrayBuffer>): Promise<CryptoKey> =>
+  aesKey(await hkdf(await privateValue(pkcs8), NO_SALT, "hawk-account-store-v1", 32));
+
 // Keeps the identity key in this browser, non-extractable from here on.
-async function remember(user: api.User, pkcs8: Uint8Array<ArrayBuffer>, publicKey: Uint8Array<ArrayBuffer>): Promise<Identity> {
-  const identity: Identity = { userId: user.id, email: user.email, privateKey: await importSigningKey(pkcs8), publicKey };
+async function remember(user: Account, pkcs8: Uint8Array<ArrayBuffer>, publicKey: Uint8Array<ArrayBuffer>): Promise<Identity> {
+  const [privateKey, storeKey] = await Promise.all([importSigningKey(pkcs8), storeKeyOf(pkcs8)]);
+  const identity: Identity = { userId: user.id, email: user.email, privateKey, publicKey, storeKey };
   await saveIdentity(identity);
   return identity;
 }
@@ -81,7 +91,7 @@ async function newIdentityKey(wrapKey: CryptoKey): Promise<{
 
 // Fetches the account's wrapped identity key and opens it. A wrong
 // password fails here, on the GCM tag.
-async function unwrapStored(user: api.User, wrapKey: CryptoKey): Promise<Identity> {
+async function unwrapStored(user: Account, wrapKey: CryptoKey): Promise<Identity> {
   const stored = await api.getAccountKey();
   let pkcs8: Uint8Array<ArrayBuffer>;
   try {
@@ -95,7 +105,7 @@ async function unwrapStored(user: api.User, wrapKey: CryptoKey): Promise<Identit
 // A legacy account, whose password the relay checks as is: proves it with
 // the password one last time, and moves it to a derived auth key and a new
 // identity key.
-async function upgrade(user: api.User, password: string): Promise<Identity> {
+async function upgrade(user: Account, password: string): Promise<Identity> {
   const { authKey, wrapKey } = await stretch(password, user.email, DEFAULT_ITERATIONS);
   const key = await newIdentityKey(wrapKey);
   await api.upgradeAccount(password, authKey, { ...key.upload, iterations: DEFAULT_ITERATIONS });
@@ -157,8 +167,9 @@ export async function authKeyFor(user: api.User, password: string): Promise<stri
 }
 
 // Signed in, but this browser doesn't hold the identity key (cleared site
-// data, or a session from before keys existed): the password opens it.
-export async function unlock(user: api.User, password: string): Promise<Identity> {
+// data, or a session from before keys existed) or its store key: the password
+// opens it.
+export async function unlock(user: Account, password: string): Promise<Identity> {
   const params = await api.loginParams(user.email);
   if (params.kdf === "legacy") return upgrade(user, password);
   const { wrapKey } = await stretch(password, user.email, params.iterations);

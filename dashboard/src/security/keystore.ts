@@ -26,6 +26,10 @@ export interface StoredIdentity {
   email: string;
   privateKey: CryptoKey;
   publicKey: Uint8Array<ArrayBuffer>;
+  // What the account keeps on the relay for itself is sealed with this.
+  // Missing in a browser that signed in before there was one: the password
+  // gets it (unlock in keys.ts).
+  storeKey?: CryptoKey;
 }
 
 interface PendingEnrollment {

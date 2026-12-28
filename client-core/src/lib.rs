@@ -12,6 +12,7 @@
 //! - [`trust`]: whether a machine's key is the one its owner vouched for.
 //! - [`session`]: one encrypted view of a machine.
 //! - [`socket`]: the live connection, and [`view`] what to do with it.
+//! - [`saved`]: scripts the relay keeps for the account, sealed.
 //! - [`alerts`]: what a phone hears with the app closed.
 //! - [`client`]: both of those kept up across dropped links. Apps start here.
 
@@ -22,6 +23,7 @@ pub mod client;
 pub mod crypto;
 pub mod enrollment;
 pub mod protocol;
+pub mod saved;
 pub mod session;
 pub mod socket;
 pub mod statement;
