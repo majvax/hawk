@@ -1,6 +1,6 @@
 # Scripts on many machines
 
-*Status: planned. Step 5 of [managing many machines](022-managing-many-machines.md).*
+*Status: under way. Step 1 is built. Step 5 of [managing many machines](022-managing-many-machines.md).*
 
 Run a script on one machine, on all with a tag, or every night, and see how it
 went on each. It's the most useful part of looking after many computers and
@@ -50,8 +50,8 @@ browser and app can open.
   schedule is the owner's only: it would outlive the share.
 - **A fresh code**, for accounts with a second factor, as for a shell.
 - **As whom:** the user the agent runs as on Linux, and whoever is signed in on
-  Windows. As SYSTEM only where the machine's config already allows such shells
-  (`shell.system`).
+  Windows. As SYSTEM only when the owner asks for it, where the machine's config
+  already allows such shells (`shell.system`).
 - **Off** with `jobs.enabled = false` in the machine's config, and wherever
   `shell.enabled` is false. Both are for the machine to lock, as now.
 
@@ -65,7 +65,7 @@ Most harm will come from an honest script sent to the wrong machines.
   how it went.
 - A time limit, ten minutes unless you say otherwise. Then it's stopped with
   everything it started. **Stop** does the same on all of them.
-- One at a time on each machine, and a few waiting.
+- One at a time on each machine, and five waiting.
 - Sent twice by a bad connection, it runs once: each has an id the machine
   remembers.
 - The script can be 64 KB, and the last 256 KB of output is kept, for the last
@@ -87,7 +87,7 @@ machine and signed by the sender.
 
 ## In order
 
-1. Run now on machines that are online, on Linux and Windows, with all results
+1. *(built)* Run now on machines that are online, on Linux and Windows, with all results
    on one page.
 2. Schedules.
 3. Saved scripts and a copy of the results, sealed with the account's own key.

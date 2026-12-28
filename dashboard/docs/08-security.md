@@ -42,6 +42,12 @@ have to trust with your screen.
   identity key. Nobody else sees or reaches it, the machine's owner
   included, and coming back takes the same fresh second factor as opening
   one. It ends when the share does.
+- **A script goes where a shell may, by the same rules**: the same role, the
+  same fresh second factor, the same encryption, and the machine checks each
+  time. The relay sees that a shell was used, not the script, its name or what
+  it printed. As SYSTEM only for the owner, where `shell.system` is on. The
+  machine keeps a record of each that viewers can't erase, and its owner sees
+  them all.
 - **Ending a process** (the Processes tab) is a privileged request, like
   power actions: control, shell or the owner's role, a fresh second factor
   (the relay won't pass it on without), and the machine checks the role

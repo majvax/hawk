@@ -16,7 +16,8 @@ at least once.
 
 Files and shells also have to be allowed by the machine's
 [config file](/docs/machine-config). **Shell only** gets no video at all,
-which makes it usable over a slow connection.
+which makes it usable over a slow connection. A shell comes with
+[scripts](/docs/using#scripts), unless the machine turns them off.
 
 **Analytics** is a checkbox on its own, with any access level: it lets
 them see the machine's [health and processes](/docs/analytics). You can

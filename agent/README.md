@@ -17,6 +17,7 @@ sends. `src/access.rs`, `src/hub.rs` and `src/shells.rs` mirror
 | `src/access.rs` | Who the owner's signatures let in. |
 | `src/hub.rs` | The viewers here now, and the encryption with each. |
 | `src/shells.rs`, `pty.rs`, `history.rs` | The shells. |
+| `src/scripts.rs` | Scripts sent to it, and what they printed. As in `machine/service/scripts.cpp`: change them together. |
 | `src/screen/wayland.rs` | The desktop: its screens, and what it says. |
 | `src/screen/capture.rs` | Taking pictures while someone watches. |
 | `src/screen/ffmpeg.rs`, `flv.rs` | Encoding them. |

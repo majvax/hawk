@@ -55,13 +55,16 @@ command = "powershell.exe -NoLogo"   # or pwsh.exe, cmd.exe, ...
 system = false           # let the owner open shells as SYSTEM
 keep_minutes = 480       # how long a shell goes on after its viewer leaves
 
+[[jobs]]
+enabled = true           # scripts, where shells are on
+
 [[metrics]]
 enabled = true           # the Analytics, Processes and Inventory tabs
 history_days = 7         # how long the machine keeps its history, 1 to 90
 
 [[locked]]               # what the Config tab may only read; see below
-keys = ["shell.enabled", "shell.command", "shell.system", "files.enabled", "files.drop_dir",
-        "relay.url", "update.manifest_url", "update.public_key"]
+keys = ["shell.enabled", "shell.command", "shell.system", "jobs.enabled", "files.enabled",
+        "files.drop_dir", "relay.url", "update.manifest_url", "update.public_key"]
 ```
 
 ## From the dashboard
@@ -88,14 +91,15 @@ it).
 
 **Locked settings** can only be changed at the machine. By default those
 are the ones that widen what the machine allows: `shell.enabled`,
-`shell.command`, `shell.system`, `files.enabled`, `files.drop_dir`, `relay.url`,
+`shell.command`, `shell.system`, `jobs.enabled`, `files.enabled`, `files.drop_dir`, `relay.url`,
 `update.manifest_url`, `update.public_key` and `displays.shareable`. A
 `[[locked]]` table
 replaces that list: add `clipboard.mode` to keep the clipboard as you set
 it here, or leave `keys = []` to let the owner change everything from the
 dashboard. A name in it that isn't a setting locks everything, so a typo
 can't unlock anything, and a list that has `shell.enabled` or
-`shell.command` locks `shell.system` too.
+`shell.command` locks `shell.system` too. One that has `shell.enabled` also
+locks `jobs.enabled`.
 
 ## Audio
 
@@ -179,6 +183,20 @@ Gives a terminal on the machine to the owner and to **Shell only** shares.
 - Every shell is logged on the machine with who opened it, which one, as
   which account and for how long. What's typed
   isn't.
+
+## Scripts
+
+[Scripts](/docs/using#scripts) run for whoever may open a shell: the owner and
+**Shell only** shares, but not one-viewing shares. They need `shell.enabled`,
+and `enabled = false` in `[[jobs]]` turns them off while shells stay on.
+
+- They run **as the signed-in user**, and fail with nobody signed in. As SYSTEM
+  only when the owner asks for it and `shell.system` is on.
+- The machine keeps the last hundred, with the last 256 KB each printed, in
+  `C:\ProgramData\HawkService\scripts`. Viewers can't delete them; removing the
+  machine does.
+- What's kept has who sent each, whether it ran as SYSTEM and how it ended. The
+  service's log has its name and how it ended too.
 
 ## Metrics
 
