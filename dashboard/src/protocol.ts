@@ -115,7 +115,7 @@ export interface Machine {
   // (control, dev or owner).
   endProcess?: boolean;
   // What the machine has, online or not; absent or null for everything, as
-  // every Windows machine does. A Linux one lists only "shell".
+  // every Windows machine does. A Linux one lists what it has.
   features?: string[] | null;
   // While online: the kinds of script it runs for this user's role (dev or
   // owner); see scripts/protocol.ts.

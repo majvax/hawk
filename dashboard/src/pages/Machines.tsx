@@ -559,7 +559,9 @@ function Enrollment({ enrollment, onDone }: { enrollment: EnrollmentCode; onDone
             Or from an elevated terminal, for a script or a PC without a screen:
           </span>
           <CodeBlock value={installCommand(enrollment)} />
-          <span className="field-hint">On Linux, for a terminal on it (no screen yet), as your own user:</span>
+          <span className="field-hint">
+            On Linux, as your own user. Shells and scripts are off unless you add <code>--shell on</code>:
+          </span>
           <CodeBlock value={installCommand(enrollment, "hawk-agent enroll")} />
           {enrollment.relayPin !== null && (
             <span className="field-hint">
