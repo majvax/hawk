@@ -84,6 +84,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Placed dco_decode_box_autoadd_placed(dynamic raw);
 
   @protected
+  ResultCopy dco_decode_box_autoadd_result_copy(dynamic raw);
+
+  @protected
   ShareTerms dco_decode_box_autoadd_share_terms(dynamic raw);
 
   @protected
@@ -97,6 +100,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FilesNow dco_decode_files_now(dynamic raw);
+
+  @protected
+  HandedKey dco_decode_handed_key(dynamic raw);
 
   @protected
   int dco_decode_i_32(dynamic raw);
@@ -124,6 +130,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RemoteFile> dco_decode_list_remote_file(dynamic raw);
+
+  @protected
+  List<ResultCopy> dco_decode_list_result_copy(dynamic raw);
 
   @protected
   List<SavedScript> dco_decode_list_saved_script(dynamic raw);
@@ -159,6 +168,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String>? dco_decode_opt_list_String(dynamic raw);
 
   @protected
+  List<ResultCopy>? dco_decode_opt_list_result_copy(dynamic raw);
+
+  @protected
   List<SavedScript>? dco_decode_opt_list_saved_script(dynamic raw);
 
   @protected
@@ -178,6 +190,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemoteFile dco_decode_remote_file(dynamic raw);
+
+  @protected
+  ResultCopy dco_decode_result_copy(dynamic raw);
 
   @protected
   SavedScript dco_decode_saved_script(dynamic raw);
@@ -276,6 +291,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Placed sse_decode_box_autoadd_placed(SseDeserializer deserializer);
 
   @protected
+  ResultCopy sse_decode_box_autoadd_result_copy(SseDeserializer deserializer);
+
+  @protected
   ShareTerms sse_decode_box_autoadd_share_terms(SseDeserializer deserializer);
 
   @protected
@@ -289,6 +307,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FilesNow sse_decode_files_now(SseDeserializer deserializer);
+
+  @protected
+  HandedKey sse_decode_handed_key(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -318,6 +339,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<RemoteFile> sse_decode_list_remote_file(SseDeserializer deserializer);
+
+  @protected
+  List<ResultCopy> sse_decode_list_result_copy(SseDeserializer deserializer);
 
   @protected
   List<SavedScript> sse_decode_list_saved_script(SseDeserializer deserializer);
@@ -353,6 +377,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
 
   @protected
+  List<ResultCopy>? sse_decode_opt_list_result_copy(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<SavedScript>? sse_decode_opt_list_saved_script(
     SseDeserializer deserializer,
   );
@@ -376,6 +405,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemoteFile sse_decode_remote_file(SseDeserializer deserializer);
+
+  @protected
+  ResultCopy sse_decode_result_copy(SseDeserializer deserializer);
 
   @protected
   SavedScript sse_decode_saved_script(SseDeserializer deserializer);
@@ -492,6 +524,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_placed(Placed self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_result_copy(
+    ResultCopy self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_share_terms(
     ShareTerms self,
     SseSerializer serializer,
@@ -508,6 +546,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_files_now(FilesNow self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_handed_key(HandedKey self, SseSerializer serializer);
 
   @protected
   void sse_encode_i_32(int self, SseSerializer serializer);
@@ -545,6 +586,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_remote_file(
     List<RemoteFile> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_result_copy(
+    List<ResultCopy> self,
     SseSerializer serializer,
   );
 
@@ -594,6 +641,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_list_result_copy(
+    List<ResultCopy>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_list_saved_script(
     List<SavedScript>? self,
     SseSerializer serializer,
@@ -619,6 +672,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_remote_file(RemoteFile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_result_copy(ResultCopy self, SseSerializer serializer);
 
   @protected
   void sse_encode_saved_script(SavedScript self, SseSerializer serializer);

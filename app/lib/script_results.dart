@@ -57,7 +57,7 @@ class ScriptResult {
   /// The start of its output is gone.
   bool cut = false;
 
-  /// False when the machine has output that wasn't asked for.
+  /// False when there's output that wasn't asked for.
   bool loaded = true;
 
   Bucket get bucket => switch (phase) {

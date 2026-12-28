@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:hawk/kept.dart';
 import 'package:hawk/local_files.dart';
@@ -293,6 +294,23 @@ class FakeClient implements Client {
       ..add(SavedScript(id: id, version: (replaces ?? 0) + 1, header: header, script: script));
     return true;
   }
+
+  /// The relay's copies of results, and their output by run; null for a relay
+  /// that keeps none.
+  List<ResultCopy>? copies;
+  final copiedOutput = <String, String>{};
+
+  @override
+  Future<List<ResultCopy>?> scriptResults() async => copies == null ? null : [...copies!];
+
+  @override
+  Future<Uint8List> scriptResult({required ResultCopy copy}) async => switch (copiedOutput[copy.run]) {
+    final output? => utf8.encode(output),
+    null => throw const RelayError(message: 'not found', stepUp: false),
+  };
+
+  @override
+  HandedKey handKey({required String machine}) => HandedKey(key: 'for $machine', sealed: 'sealed');
 
   @override
   void elevateScripts({required String machine}) => calls.add('elevate $machine');

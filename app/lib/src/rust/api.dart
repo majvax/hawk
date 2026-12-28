@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `chord`, `files`, `identity`, `input`, `issued_after`, `lock`, `metrics_header`, `settings`, `sign`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -90,6 +90,9 @@ abstract class Client implements RustOpaqueInterface {
 
   /// For people to compare two keys by.
   String fingerprint({required String key});
+
+  /// For this machine alone.
+  HandedKey handKey({required String machine});
 
   /// Has it install [`Machine::update`], then restart its service.
   void installUpdate({required String machine});
@@ -198,6 +201,12 @@ abstract class Client implements RustOpaqueInterface {
   /// Those the account keeps on the relay, in no order. None if it's too old
   /// to keep any.
   Future<List<SavedScript>?> savedScripts();
+
+  /// The output that goes with one of those.
+  Future<Uint8List> scriptResult({required ResultCopy copy});
+
+  /// The copies that open, the newest first. None if the relay keeps none.
+  Future<List<ResultCopy>?> scriptResults();
 
   /// Shows that display to everyone watching. Answered with
   /// [`AppEvent::Displays`].
@@ -518,6 +527,26 @@ class FilesNow {
           places == other.places;
 }
 
+/// What a machine is to seal a copy of a script's results with
+/// (client-core/src/results.rs).
+class HandedKey {
+  final String key;
+  final String sealed;
+
+  const HandedKey({required this.key, required this.sealed});
+
+  @override
+  int get hashCode => key.hashCode ^ sealed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is HandedKey &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          sealed == other.sealed;
+}
+
 @freezed
 sealed class LocalFile with _$LocalFile {
   const LocalFile._();
@@ -823,6 +852,39 @@ class RemoteFile {
           name == other.name &&
           size == other.size &&
           modified == other.modified;
+}
+
+/// How a script went, as its machine left it on the relay.
+class ResultCopy {
+  final String machine;
+  final String run;
+
+  /// What opens it, sealed for this account.
+  final String key;
+
+  /// JSON, as the machine tells it.
+  final String about;
+
+  const ResultCopy({
+    required this.machine,
+    required this.run,
+    required this.key,
+    required this.about,
+  });
+
+  @override
+  int get hashCode =>
+      machine.hashCode ^ run.hashCode ^ key.hashCode ^ about.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ResultCopy &&
+          runtimeType == other.runtimeType &&
+          machine == other.machine &&
+          run == other.run &&
+          key == other.key &&
+          about == other.about;
 }
 
 /// A script the account keeps. Without a header and script, it's one that this
