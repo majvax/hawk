@@ -1,11 +1,14 @@
 // Runs scripts for viewers that aren't there (service/scripts.hpp), as
 // agent/src/scripts.rs's own tests do. As whoever runs this, on this PC.
 
+#include "service/schedule.hpp"
 #include "service/scripts.hpp"
 
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cstdlib>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -49,6 +52,8 @@ struct Desk {
     std::map<std::pair<std::uint64_t, std::string>, std::string> states;
     std::map<std::pair<std::uint64_t, std::string>, std::string> outputs;
     std::map<std::pair<std::uint64_t, std::string>, std::string> errors;
+    std::map<std::string, std::string> schedules;  // by what was asked
+    std::string             text;
     std::string             listed;
     bool                    share_ended = false;
     bool                    acknowledges = true;
@@ -75,6 +80,10 @@ struct Desk {
                 errors[{viewer, id}] = message.header;
             } else if (message.op == op::listed) {
                 listed += data;
+            } else if (message.op == op::scheduled) {
+                schedules[id] = data;
+            } else if (message.op == op::text) {
+                text += data;
             }
         }
         told.notify_all();
@@ -241,6 +250,187 @@ void a_lot(Desk& desk) {
     check(kept == 256 * 1024, std::format("and no more than that: {} bytes", kept));
 }
 
+namespace schedule = hawk::service::schedule;
+using std::chrono::local_days;
+using schedule::Wall;
+
+// "2027-01-31T23:30"
+Wall at(std::string_view text) {
+    const auto number = [&](std::size_t from, std::size_t length) {
+        return std::stoi(std::string(text.substr(from, length)));
+    };
+    using namespace std::chrono;
+    return local_days(year(number(0, 4)) / month(static_cast<unsigned>(number(5, 2))) /
+                      day(static_cast<unsigned>(number(8, 2)))) +
+           hours(number(11, 2)) + minutes(number(14, 2));
+}
+
+std::int64_t utc(std::string_view text) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(at(text).time_since_epoch()).count();
+}
+
+schedule::When hours(std::uint32_t hours, std::uint32_t minute) {
+    return {.every = "hours", .hours = hours, .days = {}, .minute = minute};
+}
+
+schedule::When days(std::vector<std::uint32_t> days, std::uint32_t hour, std::uint32_t minute) {
+    return {.every = "days", .days = std::move(days), .hour = hour, .minute = minute};
+}
+
+schedule::When month(std::uint32_t day, std::uint32_t hour, std::uint32_t minute) {
+    return {.every = "month", .days = {}, .day = day, .hour = hour, .minute = minute};
+}
+
+// The examples of agent/src/schedule.rs.
+void the_calendar() {
+    struct Example {
+        schedule::When   when;
+        std::string_view then;
+        std::string_view next;
+    };
+    const std::vector<Example> examples{
+        {hours(1, 30), "2027-01-31T23:30", "2027-02-01T00:30"},
+        {hours(6, 15), "2027-01-01T06:14", "2027-01-01T06:15"},
+        {hours(6, 15), "2027-01-01T18:15", "2027-01-02T00:15"},
+        {days({1, 2, 3, 4, 5, 6, 7}, 3, 0), "2027-01-01T03:00", "2027-01-02T03:00"},
+        {days({1, 5}, 3, 0), "2027-01-01T02:59", "2027-01-01T03:00"},
+        {days({1, 5}, 3, 0), "2027-01-01T03:00", "2027-01-04T03:00"},
+        {days({5}, 3, 0), "2027-01-01T03:00", "2027-01-08T03:00"},
+        {month(31, 12, 0), "2027-01-31T12:00", "2027-02-28T12:00"},
+        {month(31, 12, 0), "2028-01-31T12:00", "2028-02-29T12:00"},
+        {month(1, 0, 0), "2027-12-01T00:00", "2028-01-01T00:00"},
+    };
+    for (const auto& [when, then, next] : examples) {
+        check(schedule::after(when, at(then)) == at(next),
+              std::format("every {}, after {}: {}", when.every, then, next));
+    }
+    bool refused = schedule::is_valid(hours(6, 0)) && schedule::is_valid(days({7}, 23, 59));
+    for (const auto& wrong : {hours(5, 0), hours(0, 0), hours(24, 0), hours(1, 60), days({}, 1, 0), days({0}, 1, 0),
+                              days({8}, 1, 0), days({1}, 24, 0), month(0, 1, 0), month(32, 1, 0)}) {
+        refused = refused && !schedule::is_valid(wrong);
+    }
+    check(refused, "what makes no sense is refused");
+
+    // Windows' name for Paris.
+    DYNAMIC_TIME_ZONE_INFORMATION paris{};
+    DWORD                         zones = 0;
+    while (EnumDynamicTimeZoneInformation(zones, &paris) == ERROR_SUCCESS &&
+           std::wstring_view(paris.TimeZoneKeyName) != L"Romance Standard Time") {
+        ++zones;
+    }
+    check(std::wstring_view(paris.TimeZoneKeyName) == L"Romance Standard Time", "Paris's time zone is known");
+    const auto night = days({1, 2, 3, 4, 5, 6, 7}, 2, 30);
+    check(schedule::next(night, at("2027-03-27T02:30"), &paris) == utc("2027-03-28T01:30"), "in the missing hour");
+    check(schedule::next(night, at("2027-10-30T02:30"), &paris) == utc("2027-10-31T00:30"), "in the repeated hour");
+    const auto first = schedule::due(night, at("2027-10-30T02:30"), utc("2027-10-31T00:30"), &paris);
+    check(first.has_value() && first->at == at("2027-10-31T02:30") && !first->missed, "which comes the first time");
+    check(!schedule::due(night, at("2027-10-31T02:30"), utc("2027-10-31T01:30"), &paris).has_value(), "and only then");
+
+    const auto due = [&](std::string_view now) { return schedule::due(hours(1, 0), at("2027-01-01T10:00"), utc(now), &paris); };
+    check(!due("2027-01-01T09:59").has_value(), "none before its time");
+    check(due("2027-01-01T10:00")->at == at("2027-01-01T11:00") && !due("2027-01-01T10:00")->missed, "one at its time");
+    check(due("2027-01-01T10:06")->missed, "one that was missed");
+    check(due("2027-01-05T10:30")->at == at("2027-01-05T11:00"), "the last of many");
+    check(due("2037-01-05T10:00")->at == at("2037-01-05T11:00"), "and years later");
+    check(schedule::run_id("abc", at("2027-01-05T11:00")) == "abc-202701051100", "how a turn is named");
+}
+
+// The time the scripts are told it is.
+std::atomic<std::int64_t> pretended{0};
+
+std::string every_night(const std::string& id, const std::string& script, const std::string& more = "") {
+    return std::format(R"({{"id":"{}","name":"at night","language":"cmd","minutes":1,"length":{},"when":)"
+                       R"({{"every":"days","days":[1,2,3,4,5,6,7],"hour":3,"minute":0}}{}}})",
+                       id, script.size(), more);
+}
+
+void by_itself(const fs::path& folder) {
+    Desk desk;
+    desk.folder = folder;
+    pretended = utc("2027-06-15T12:00");
+    const auto options = [&] {
+        return hawk::service::ScriptsOptions{.folder = folder, .as_self = true, .clock = [] { return pretended.load(); }};
+    };
+    const auto asked = [&](std::uint8_t what, const std::string& id, std::string header, std::string_view data = {}) {
+        {
+            const std::lock_guard lock(desk.mutex);
+            desk.schedules.erase(id);
+        }
+        desk.ask(kOwner, what, std::move(header), data);
+        desk.wait([&] { return desk.schedules.contains(id); }, 5);
+        const std::lock_guard lock(desk.mutex);
+        return desk.schedules[id];
+    };
+    const auto next_of = [](const std::string& shown) {
+        const auto found = shown.find("\"next\":");
+        return found == std::string::npos ? 0 : std::strtoll(shown.c_str() + found + 7, nullptr, 10);
+    };
+    const std::string script = "echo by itself\nexit /b 4\n";
+    std::string       run;
+    {
+        Scripts scripts(options());
+        desk.open(scripts);
+        desk.ask(kShare, op::schedule, every_night("theirs", script), script);
+        check(has(desk.refused(kShare, "theirs"), "only this machine's owner"), "a share can't schedule");
+        desk.ask(kOwner, op::schedule, every_night("system", script, R"(,"account":"system")"), script);
+        check(has(desk.refused(kOwner, "system"), "SYSTEM"), "nor the owner as SYSTEM, unless the config says so");
+
+        const auto set = asked(op::schedule, "night", every_night("night", script), script);
+        const auto next = next_of(set);
+        check(next > pretended && next <= pretended + 25LL * 60 * 60 * 1000 && !has(set, "latest"), "it's set: " + set);
+        run = schedule::run_id("night", schedule::wall(next));
+        check(run.ends_with("0300"), "for three at night, here: " + run);
+        pretended = next;
+        // Over on the page, once it's there to be found.
+        bool ran = false;
+        for (int i = 0; i < 100 && !ran; ++i) {
+            Sleep(100);
+            ran = has(asked(op::schedules, "all", R"({"id":"all"})"), R"("state":"done")");
+        }
+        const auto all = asked(op::schedules, "all", R"({"id":"all"})");
+        check(ran && has(all, R"("code":4)") && has(all, run) && next_of(all) > next, "it ran at its time: " + all);
+        desk.ask(kOwner, op::watch, std::format(R"({{"id":"{}","offset":0}})", run));
+        check(!desk.until(kOwner, run, "done").empty() && has(desk.printed(kOwner, run), "by itself"), "and is read");
+        desk.ask(kOwner, op::script, R"({"id":"night"})");
+        check(desk.wait([&] { return desk.text == script; }, 5), "its script can be read");
+        // One that isn't made up for, and one that's paused.
+        asked(op::schedule, "strict", every_night("strict", script), script);
+        asked(op::schedule, "makes-up", every_night("makes-up", script, R"(,"catch_up":true)"), script);
+        asked(op::schedule, "paused", every_night("paused", script, R"(,"catch_up":true)"), script);
+        const auto paused = asked(op::pause, "paused", R"({"id":"paused","paused":true})");
+        check(has(paused, R"("paused":true)") && next_of(paused) == 0, "one is paused: " + paused);
+        asked(op::unschedule, "night", R"({"id":"night"})");
+        scripts.disconnect();
+    }
+    // Off for three days, and back in the afternoon.
+    pretended = pretended + (3LL * 24 + 11) * 60 * 60 * 1000;
+    {
+        Scripts scripts(options());
+        desk.open(scripts);
+        bool ran = false;
+        for (int i = 0; i < 100 && !ran; ++i) {
+            Sleep(100);
+            const std::string all = asked(op::schedules, "all", R"({"id":"all"})");
+            ran = has(all, R"("state":"done")");
+        }
+        Sleep(1500);
+        desk.listed.clear();
+        desk.ask(kOwner, op::runs, R"({"id":"list"})");
+        desk.wait([&] { return !desk.listed.empty(); }, 5);
+        const auto count = [&](std::string_view part) {
+            int found = 0;
+            for (auto from = desk.listed.find(part); from != std::string::npos; from = desk.listed.find(part, from + 1)) {
+                ++found;
+            }
+            return found;
+        };
+        check(ran && count(R"("schedule":"makes-up")") == 1, "one missed is made up for, once");
+        check(count(R"("schedule":"strict")") == 0 && count(R"("schedule":"paused")") == 0, "and the others aren't");
+        check(count(R"("schedule":"night")") == 1, "one that's removed is gone, and its run is still there");
+        scripts.disconnect();
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -287,6 +477,8 @@ int main() {
         check(desk.wait([&] { return has(desk.listed, "\"hello\"") && has(desk.listed, "\"theirs\""); }, 5), "and listed");
         scripts.disconnect();
     }
+    the_calendar();
+    by_itself(place / "scheduled");
     std::error_code ignored;
     fs::remove_all(place, ignored);
     const auto took = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started);

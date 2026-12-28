@@ -25,6 +25,23 @@
 //   stop  {id}
 //   runs  {id}
 //
+// And from this PC's owner alone, for those that run by themselves
+// (schedule.hpp):
+//
+//   schedule   {id, name, language,           scheduled {id, last} + JSON
+//               minutes, account?, when,      script    {id, offset, length}
+//               catch_up, paused, length}               + bytes
+//               + its start
+//   schedules  {id}
+//   unschedule {id}
+//   pause      {id, paused}
+//   script     {id}
+//
+// `part` goes on with a schedule as with a run. One sent again replaces what
+// it was. Each of its turns is a run like any other, the owner's, which says
+// whose turn it was; one that comes while the last still runs is passed over.
+// One to be made up for if it's missed also waits for somebody to sign in.
+//
 // The same numbers and names are in agent/src/scripts.rs, which this
 // follows, and dashboard/src/scripts/protocol.ts: change them together.
 //
@@ -41,15 +58,22 @@ inline constexpr std::uint8_t watch = 34;
 inline constexpr std::uint8_t ack = 35;
 inline constexpr std::uint8_t stop = 36;
 inline constexpr std::uint8_t runs = 37;
+inline constexpr std::uint8_t schedule = 38;
+inline constexpr std::uint8_t schedules = 39;
+inline constexpr std::uint8_t unschedule = 40;
+inline constexpr std::uint8_t pause = 41;
+inline constexpr std::uint8_t script = 42;
 
 inline constexpr std::uint8_t state = 48;
 inline constexpr std::uint8_t output = 49;
 inline constexpr std::uint8_t listed = 50;
 inline constexpr std::uint8_t error = 51;
+inline constexpr std::uint8_t scheduled = 52;
+inline constexpr std::uint8_t text = 53;
 
 // Whether a viewer's message on the shell channel is one of these.
 [[nodiscard]] constexpr bool is_request(std::uint8_t op) {
-    return op >= run && op <= runs;
+    return op >= run && op <= script;
 }
 }  // namespace script_op
 
@@ -74,6 +98,8 @@ struct ScriptsOptions {
     bool system = false;
     // For the tests, which aren't a service: run them as this process does.
     bool as_self = false;
+    // Likewise: the time, in unix milliseconds, for what's scheduled.
+    std::function<std::int64_t()> clock = {};
 };
 
 // Thread-safety: everything may be called from any thread. Destroying it
