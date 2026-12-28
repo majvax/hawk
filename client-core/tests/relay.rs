@@ -315,6 +315,52 @@ async fn a_machines_numbers_come_without_watching_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn a_machines_shells_are_reached_beside_its_view() {
+    let relay = Relay::start();
+    let api = Arc::new(relay.api(Some(relay.pin)));
+    api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
+    let (mut machine, code) = enroll(&relay, &api, &me.identity).await;
+    let owner = Identity::from_pkcs8(me.identity.to_pkcs8(), me.identity.public_key()).unwrap();
+    let (client, mut told) = Client::start(Arc::clone(&api), me.identity, Settings::default());
+    let mine = news(&mut told, |news| if let News::Machines(mut all) = news { all.pop() } else { None }).await;
+    endorse(&api, &owner, &mine, &code).await;
+    let vouched = |news| matches!(news, News::Machines(all) if all[0].endorsement.is_some()).then_some(());
+    news(&mut told, vouched).await;
+
+    // Another connection, as the app has: this one views the machine itself.
+    machine.shells = true;
+    client.watch(&mine.id);
+    let (_, request) = joined(&mut machine).await;
+    machine.accept(&request).await;
+    let again = Identity::from_pkcs8(owner.to_pkcs8(), owner.public_key()).unwrap();
+    let (scripts, mut said) = Client::start(Arc::clone(&api), again, Settings::default());
+    scripts.watch_shells([mine.id.clone()].into());
+    let (before, request) = joined(&mut machine).await;
+    assert!(!before.contains(&"start_capture".to_owned()), "{before:?}");
+    let viewer = machine.accept(&request).await;
+    let numbers = |news| if let News::Numbers { numbers, .. } = news { Some(numbers) } else { None };
+    let mut both = [news(&mut said, numbers).await, news(&mut said, numbers).await];
+    both.sort_by_key(|numbers| *numbers == Numbers::Ready);
+    // There's no second factor to prove again.
+    assert_eq!(both, [Numbers::Elevated(true), Numbers::Ready]);
+
+    scripts.tell_shells(&mine.id, 32, json!({ "id": "one" }), b"echo hi".to_vec());
+    machine.hear("shell").await;
+    let sealed = viewer.seal_shell(1, 49, &json!({ "id": "one", "offset": 0 }), b"hi\n");
+    machine.say(json!({ "type": "shell", "viewer": viewer.id, "sealed": sealed })).await;
+    let Numbers::Message(output) = news(&mut said, numbers).await else { panic!("no output") };
+    assert_eq!((output.op, output.data.as_slice()), (49, b"hi\n".as_slice()));
+
+    // Nobody waits for more: only that view ends.
+    scripts.watch_shells(std::collections::HashSet::new());
+    assert_eq!(machine.hear("viewer_left").await["viewer"], viewer.id);
+    client.act(|view| view.input(&InputEvent::Key { code: "KeyA".into(), down: true })).await.unwrap();
+    machine.hear("input").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
 async fn tags_come_back_with_the_machine() {
     let relay = Relay::start();
     let api = Arc::new(relay.api(Some(relay.pin)));

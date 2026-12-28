@@ -1,7 +1,7 @@
 //! The connection, kept up: it reconnects when the link drops and picks the
 //! open view up again, so an app only has to show what it's told.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,11 +13,11 @@ use crate::account::Identity;
 use crate::api::{Api, Compatibility};
 use crate::crypto::random;
 use crate::protocol::{Command, Event, Machine};
-use crate::session::{Frame, Message, SessionError};
+use crate::session::{Frame, Message, Request, SessionError};
 use crate::socket::{self, Incoming, Receiver, Sender, SocketError};
 use crate::trust;
 use crate::view::{Update, View};
-use fleet::Fleet;
+use fleet::{Fleet, Purpose};
 
 /// Reconnecting waits 1 s, then 2, 4 and so on up to this, give or take a
 /// quarter so that a restarted relay doesn't get everyone at once.
@@ -72,7 +72,8 @@ pub enum News {
     Refused(String),
     /// The machine being viewed isn't this user's any more.
     Removed,
-    /// How one of the machines is doing, after [`Client::watch_numbers`].
+    /// How one of the machines is doing, after [`Client::watch_numbers`]; or
+    /// what its shells say, after [`Client::watch_shells`].
     Numbers { machine: String, numbers: Numbers },
     /// The session is over: sign in again. Nothing follows.
     SignedOut,
@@ -83,9 +84,16 @@ pub enum News {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Numbers {
-    /// It takes [`Client::ask_numbers`] from now on, and knows of none before.
+    /// It takes [`Client::ask_numbers`], or [`Client::tell_shells`], from now
+    /// on, and knows of none before.
     Ready,
+    /// Whether what's for its shells gets through; if not, prove the second
+    /// factor again and call [`Client::elevate`].
+    Elevated(bool),
     Message(Message),
+    /// The machine is gone, and what it was asked with it. It's
+    /// [`Numbers::Ready`] again once it's back. Only told of shells.
+    Ended,
     /// It has none for us, and why. It's asked again when its sharing or keys
     /// change.
     Refused(String),
@@ -110,8 +118,9 @@ enum Ask {
     InstallUpdate(String),
     RetryNow,
     Trust(String, Vec<u8>),
-    WatchNumbers(bool),
-    Numbers(String, u8, serde_json::Value),
+    /// The views beside the open one, and something asked of one of them.
+    Beside(Purpose),
+    ActBeside(String, Act),
 }
 
 /// Dropping every clone closes the connection.
@@ -167,13 +176,35 @@ impl Client {
     /// them, beside the open view: that one's come with it as before. Told with
     /// [`News::Numbers`].
     pub fn watch_numbers(&self, on: bool) {
-        self.ask(Ask::WatchNumbers(on));
+        self.ask(Ask::Beside(if on { Purpose::Numbers } else { Purpose::Nothing }));
     }
 
-    /// Asks one of those how it's doing, as [`crate::session::Request::Metrics`]. Lost if it
+    /// Asks one of those how it's doing, as [`Request::Metrics`]. Lost if it
     /// isn't [`Numbers::Ready`].
     pub fn ask_numbers(&self, machine: &str, op: u8, header: serde_json::Value) {
-        self.ask(Ask::Numbers(machine.to_owned(), op, header));
+        let act = move |view: &mut View| view.message(Request::Metrics, op, &header, &[]);
+        self.ask(Ask::ActBeside(machine.to_owned(), Box::new(act)));
+    }
+
+    /// Reaches the shells of these machines, whenever they're online, without
+    /// their screens: for scripts. Instead of [`Client::watch_numbers`], so on
+    /// a connection of its own, beside whose open view it would also come.
+    /// Told with [`News::Numbers`].
+    pub fn watch_shells(&self, machines: HashSet<String>) {
+        self.ask(Ask::Beside(Purpose::Shells(machines)));
+    }
+
+    /// To the shells of one of those, as [`Request::Shell`]. Lost if it isn't
+    /// [`Numbers::Ready`].
+    pub fn tell_shells(&self, machine: &str, op: u8, header: serde_json::Value, data: Vec<u8>) {
+        let act = move |view: &mut View| view.message(Request::Shell, op, &header, &data);
+        self.ask(Ask::ActBeside(machine.to_owned(), Box::new(act)));
+    }
+
+    /// Has what's for its shells get through, after the second factor was
+    /// proved again. Answered with [`Numbers::Elevated`].
+    pub fn elevate(&self, machine: &str) {
+        self.ask(Ask::ActBeside(machine.to_owned(), Box::new(|view| Ok(Command::elevate(view.machine_id())))));
     }
 
     /// Has one of this user's own machines install [`Machine::update_available`].
@@ -326,8 +357,8 @@ impl Connection {
                         self.refused = None;
                         self.fleet.forgive();
                     }
-                    Ask::WatchNumbers(on) => self.fleet.switch(on),
-                    Ask::Numbers(..) => {}
+                    Ask::Beside(purpose) => self.fleet.switch(purpose),
+                    Ask::ActBeside(..) => {}
                 },
             }
         }
@@ -422,14 +453,15 @@ impl Connection {
                 self.fleet.forgive();
                 Ok(self.resume().await?.into_iter().collect())
             }
-            Ask::WatchNumbers(on) => {
-                self.fleet.switch(on);
-                if on && !self.fleet.able {
+            Ask::Beside(purpose) => {
+                self.fleet.switch(purpose);
+                // Before the relay said which machines there are, there are none.
+                if self.fleet.purpose != Purpose::Nothing && !self.fleet.able {
                     self.tell_unsupported().await?;
                 }
                 Ok(Vec::new())
             }
-            Ask::Numbers(machine, op, header) => Ok(self.fleet.ask(&machine, op, &header).into_iter().collect()),
+            Ask::ActBeside(machine, act) => Ok(self.fleet.ask(&machine, act).into_iter().collect()),
         }
     }
 
@@ -439,7 +471,7 @@ impl Connection {
                 self.attempt = 0; // the relay let us in
                 self.machines = machines;
                 self.fleet.able = numbers;
-                if self.fleet.on && !numbers {
+                if self.fleet.purpose != Purpose::Nothing && !numbers {
                     self.tell_unsupported().await?;
                 }
             }
