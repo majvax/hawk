@@ -3,7 +3,7 @@
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::process::ExitStatusExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -89,10 +89,8 @@ impl Pty {
         // environment has next to nothing in it.
         let name = program.path.file_name().unwrap_or_default().to_string_lossy();
         command.arg0(format!("-{name}")).current_dir(&program.home);
-        for variable in NOT_PASSED_ON {
-            command.env_remove(variable);
-        }
-        command.env("HOME", &program.home).env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("SHELL", &program.path);
+        plain_environment(&mut command, &program.home);
+        command.env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("SHELL", &program.path);
         command.stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
         // SAFETY: it runs between fork and exec, where only system calls are
         // allowed, and it's two of them.
@@ -251,7 +249,16 @@ async fn run<F: Future<Output = ()> + Send>(
     }
 }
 
-fn exit_code(status: ExitStatus) -> i32 {
+/// The agent's own, without what makes it a service.
+pub fn plain_environment(command: &mut Command, home: &Path) {
+    for variable in NOT_PASSED_ON {
+        command.env_remove(variable);
+    }
+    command.env("HOME", home);
+}
+
+/// As shells say it: 128 and the signal, for a program one ended.
+pub fn exit_code(status: ExitStatus) -> i32 {
     status.code().or_else(|| status.signal().map(|signal| 128 + signal)).unwrap_or(1)
 }
 

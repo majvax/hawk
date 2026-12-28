@@ -1,0 +1,972 @@
+//! Scripts sent to this machine (docs/roadmap/023): run one at a time, as
+//! this user, with the output kept for whoever sent them. They come over the
+//! shell channel, from whoever may open a shell.
+//!
+//!   viewer -> machine                         machine -> viewer
+//!   run   {id, name, language, minutes,       state  {id, state, ...}
+//!          length} + the script's start       output {id, offset} + bytes
+//!   part  {id, offset} + the rest of it       runs   {id, last} + JSON
+//!   watch {id, offset}                        error  {id, message}
+//!   ack   {id, received}
+//!   stop  {id}
+//!   runs  {id}
+//!
+//! The same numbers and names are in machine/service/scripts.hpp and
+//! dashboard/src/scripts/protocol.ts: change them together.
+//!
+//! A run belongs to the account that sent it, under the id its app chose:
+//! sent twice, it runs once. A program is never held up by who watches it:
+//! only the last [`KEEP`] bytes are kept, and offsets skip what's gone (a
+//! state's `from` is where what's left starts).
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::Duration;
+
+use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::net::unix::pipe;
+use tokio::process::{Child, Command};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinSet;
+
+use crate::access::{Access, Admission};
+use crate::hub::Message;
+use crate::pty::{CHUNK, exit_code, plain_environment};
+use crate::shells::Reply;
+use crate::state::ScriptFolder;
+
+pub mod op {
+    pub const RUN: u8 = 32;
+    pub const PART: u8 = 33;
+    pub const WATCH: u8 = 34;
+    pub const ACK: u8 = 35;
+    pub const STOP: u8 = 36;
+    pub const RUNS: u8 = 37;
+    pub const STATE: u8 = 48;
+    pub const OUTPUT: u8 = 49;
+    pub const LISTED: u8 = 50;
+    pub const ERROR: u8 = 51;
+}
+
+/// What this machine runs, as its hello lists it: a script for whatever its
+/// first line names, or for bash.
+pub const LANGUAGES: [&str; 1] = ["shell"];
+
+const MAX_SCRIPT: usize = 64 * 1024;
+/// The last of the output, which is where an error usually is.
+const KEEP: usize = 256 * 1024;
+/// Sent to a viewer and not yet acknowledged.
+const WINDOW: u64 = 128 * 1024;
+const MAX_WAITING: usize = 5;
+const MAX_UPLOADS: usize = 4;
+/// Runs remembered, output and all.
+const MAX_RUNS: usize = 100;
+const MAX_NAME: usize = 80;
+const MAX_MINUTES: u32 = 24 * 60;
+/// How long a script has to end once it's asked to.
+const GRACE: Duration = Duration::from_secs(3);
+/// Of the listing, in one message: well under [`CHUNK`].
+const LISTED_AT_ONCE: usize = 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Waiting,
+    Running,
+    /// It ended by itself, well or not: `code` says.
+    Done,
+    TimedOut,
+    Stopped,
+    /// It couldn't be started.
+    Failed,
+    /// The agent, or the computer, went down meanwhile.
+    Interrupted,
+}
+
+impl State {
+    fn is_over(self) -> bool {
+        !matches!(self, Self::Waiting | Self::Running)
+    }
+}
+
+/// One run, as it's kept on disk.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Record {
+    pub id: String,
+    /// The identity key of the account that sent it, base64.
+    pub by: String,
+    pub name: String,
+    pub language: String,
+    pub minutes: u32,
+    pub state: State,
+    pub code: Option<i32>,
+    /// Why, where the state and the code don't say.
+    pub message: Option<String>,
+    /// Unix milliseconds.
+    pub sent: i64,
+    pub started: Option<i64>,
+    pub ended: Option<i64>,
+    /// Bytes it printed; more than are kept, maybe.
+    pub length: u64,
+}
+
+/// The end of what a script printed.
+#[derive(Default)]
+struct Tail {
+    kept: Vec<u8>,
+    /// Bytes before it that are gone.
+    start: u64,
+}
+
+impl Tail {
+    fn append(&mut self, data: &[u8]) {
+        self.kept.extend_from_slice(data);
+        // Now and then rather than every time: it moves everything kept.
+        if self.kept.len() > KEEP * 2 {
+            self.trim();
+        }
+    }
+
+    fn trim(&mut self) {
+        let extra = self.kept.len().saturating_sub(KEEP);
+        self.kept.drain(..extra);
+        self.start += extra as u64;
+    }
+
+    fn end(&self) -> u64 {
+        self.start + self.kept.len() as u64
+    }
+
+    /// Some of it from `offset` on, and where that really starts.
+    fn read(&self, offset: u64) -> Option<(u64, &[u8])> {
+        let offset = offset.max(self.start);
+        let rest = self.kept.get(usize::try_from(offset - self.start).ok()?..).filter(|rest| !rest.is_empty())?;
+        Some((offset, &rest[..rest.len().min(CHUNK)]))
+    }
+}
+
+struct Watch {
+    sent: u64,
+    acked: u64,
+    /// The one who sent it, and not this machine's owner looking on.
+    mine: bool,
+}
+
+struct Run {
+    record: Record,
+    /// Who sent it, and on what terms, until it's over.
+    terms: Option<Admission>,
+    /// None when it's over and nobody reads it: it's on disk.
+    output: Option<Tail>,
+    watchers: HashMap<u64, Watch>,
+    /// Dropping it, or sending why, ends the script.
+    stop: Option<oneshot::Sender<()>>,
+    /// Why it's being stopped, if anyone but its sender did.
+    reason: Option<String>,
+}
+
+struct Upload {
+    record: Record,
+    length: usize,
+    script: Vec<u8>,
+}
+
+#[derive(Debug)]
+pub struct Event {
+    serial: u64,
+    what: What,
+}
+
+#[derive(Debug)]
+enum What {
+    Output(Vec<u8>),
+    /// Nothing comes after it.
+    Ended(State, Option<i32>),
+}
+
+pub struct Scripts {
+    folder: ScriptFolder,
+    home: PathBuf,
+    /// By number, in the order they came.
+    runs: BTreeMap<u64, Run>,
+    waiting: VecDeque<u64>,
+    running: Option<u64>,
+    /// By viewer and the run's id: scripts still on their way here.
+    uploads: HashMap<(u64, String), Upload>,
+    tasks: JoinSet<()>,
+    tell: mpsc::Sender<Event>,
+    events: mpsc::Receiver<Event>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Header {
+    id: String,
+    name: String,
+    language: String,
+    minutes: u32,
+    length: usize,
+    offset: u64,
+    received: u64,
+}
+
+fn now() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(now.as_millis()).unwrap_or(i64::MAX)
+}
+
+fn message(op: u8, header: &Value, data: &[u8]) -> Message {
+    Message { op, header: header.to_string().into_bytes(), data: data.to_vec() }
+}
+
+fn error(viewer: u64, id: &str, text: &str) -> Reply {
+    tracing::info!("viewer {viewer}: {text}");
+    (viewer, message(op::ERROR, &json!({ "id": id, "message": text }), &[]))
+}
+
+/// A name to show, whatever was sent as one.
+fn tidy(name: &str) -> String {
+    let name: String = name.chars().filter(|letter| !letter.is_control()).take(MAX_NAME).collect();
+    let name = name.trim();
+    if name.is_empty() { "Script".to_owned() } else { name.to_owned() }
+}
+
+impl Record {
+    /// As viewers get it. Never whose it is, but whether it's theirs.
+    fn shown(&self, mine: bool) -> Value {
+        json!({
+            "id": self.id, "name": self.name, "language": self.language, "minutes": self.minutes, "state": self.state,
+            "code": self.code, "message": self.message, "sent": self.sent, "started": self.started, "ended": self.ended,
+            "length": self.length, "mine": mine,
+        })
+    }
+}
+
+impl Scripts {
+    pub fn new(folder: ScriptFolder, home: PathBuf) -> Self {
+        let (tell, events) = mpsc::channel(32);
+        let mut runs = BTreeMap::new();
+        for (serial, mut record) in folder.load::<Record>() {
+            if !record.state.is_over() {
+                record.state = State::Interrupted;
+                save(&folder, serial, &record);
+            }
+            runs.insert(serial, Run::over(record));
+        }
+        Self {
+            folder,
+            home,
+            runs,
+            waiting: VecDeque::new(),
+            running: None,
+            uploads: HashMap::new(),
+            tasks: JoinSet::new(),
+            tell,
+            events,
+        }
+    }
+
+    /// For [`Self::on_event`]. Dropping the future loses nothing.
+    pub async fn next_event(&mut self) -> Event {
+        self.events.recv().await.expect("this end keeps a sender")
+    }
+
+    pub fn on_event(&mut self, event: Event) -> Vec<Reply> {
+        let Some(run) = self.runs.get_mut(&event.serial) else { return Vec::new() };
+        match event.what {
+            What::Output(data) => {
+                let output = run.output.get_or_insert_default();
+                output.append(&data);
+                run.record.length = output.end();
+                run.pump_all()
+            }
+            What::Ended(state, code) => self.finish(event.serial, state, code),
+        }
+    }
+
+    /// What a viewer asked, and what to answer.
+    pub fn handle(&mut self, viewer: u64, who: &Admission, asked: Message) -> Vec<Reply> {
+        let Ok(header) = serde_json::from_slice::<Header>(&asked.header) else { return Vec::new() };
+        let valid = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'-';
+        if !(1..=40).contains(&header.id.len()) || !header.id.bytes().all(valid) {
+            return Vec::new();
+        }
+        match asked.op {
+            op::RUN => self.receive(viewer, who, &header, asked.data),
+            op::PART => {
+                let key = (viewer, header.id.clone());
+                let Some(upload) = self.uploads.get_mut(&key) else { return Vec::new() };
+                if upload.script.len() as u64 != header.offset {
+                    self.uploads.remove(&key);
+                    return vec![error(viewer, &header.id, "part of the script went missing; send it again")];
+                }
+                upload.script.extend(asked.data);
+                self.received(viewer, who, key)
+            }
+            op::RUNS => self.list(viewer, who, &header.id),
+            op::WATCH => match self.find(who, &header.id) {
+                Some(serial) => self.watch(serial, viewer, who, header.offset),
+                None => vec![error(viewer, &header.id, "this machine doesn't have that run any more")],
+            },
+            op::ACK => {
+                let Some(run) = self.find(who, &header.id).and_then(|serial| self.runs.get_mut(&serial)) else {
+                    return Vec::new();
+                };
+                if let Some(watch) = run.watchers.get_mut(&viewer) {
+                    watch.acked = header.received.clamp(watch.acked, watch.sent);
+                }
+                let replies = run.pump(viewer);
+                run.rest();
+                replies
+            }
+            op::STOP => match self.find(who, &header.id) {
+                Some(serial) => {
+                    let mine = self.runs[&serial].record.by == who.key;
+                    self.stop(serial, (!mine).then_some("this machine's owner stopped it"))
+                }
+                None => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
+    /// A run this account sent; or anyone's, for the owner.
+    fn find(&self, who: &Admission, id: &str) -> Option<u64> {
+        let mut found = self.runs.iter().rev().filter(|(_, run)| run.record.id == id);
+        let any = found.clone().next().filter(|_| who.role == "owner");
+        found.find(|(_, run)| run.record.by == who.key).or(any).map(|(serial, _)| *serial)
+    }
+
+    fn receive(&mut self, viewer: u64, who: &Admission, header: &Header, script: Vec<u8>) -> Vec<Reply> {
+        let sent_before = self.runs.iter().find(|(_, run)| run.record.by == who.key && run.record.id == header.id);
+        if let Some((serial, _)) = sent_before {
+            return self.watch(*serial, viewer, who, 0);
+        }
+        let refused = if who.single_view.is_some() {
+            Some("a share for one viewing can't run scripts")
+        } else if !LANGUAGES.contains(&header.language.as_str()) {
+            Some("this machine doesn't run that kind of script")
+        } else if header.length == 0 || header.length > MAX_SCRIPT {
+            Some("a script is 64 KB at most, and not empty")
+        } else if self.uploads.keys().filter(|(other, _)| *other == viewer).count() >= MAX_UPLOADS {
+            Some("too many scripts at once")
+        } else {
+            None
+        };
+        if let Some(refused) = refused {
+            return vec![error(viewer, &header.id, refused)];
+        }
+        let record = Record {
+            id: header.id.clone(),
+            by: who.key.clone(),
+            name: tidy(&header.name),
+            language: header.language.clone(),
+            minutes: header.minutes.clamp(1, MAX_MINUTES),
+            state: State::Waiting,
+            code: None,
+            message: None,
+            sent: now(),
+            started: None,
+            ended: None,
+            length: 0,
+        };
+        let key = (viewer, header.id.clone());
+        self.uploads.insert(key.clone(), Upload { record, length: header.length, script });
+        self.received(viewer, who, key)
+    }
+
+    /// Puts it in line once all of it is here.
+    fn received(&mut self, viewer: u64, who: &Admission, key: (u64, String)) -> Vec<Reply> {
+        let upload = &self.uploads[&key];
+        if upload.script.len() < upload.length {
+            return Vec::new();
+        }
+        let Upload { record, length, script } = self.uploads.remove(&key).expect("it was just there");
+        if script.len() > length {
+            return vec![error(viewer, &key.1, "the script isn't the length it was said to be")];
+        }
+        if self.waiting.len() >= MAX_WAITING {
+            return vec![error(viewer, &key.1, "too many scripts are waiting on this machine")];
+        }
+        let serial = self.runs.keys().next_back().map_or(1, |last| last + 1);
+        if let Err(why) = self.folder.save_script(serial, &script).and_then(|()| self.folder.save(serial, &record)) {
+            return vec![error(viewer, &key.1, &format!("couldn't keep the script: {why}"))];
+        }
+        tracing::info!("viewer {viewer} sent the script {:?}", record.name);
+        let mut run = Run::over(record);
+        run.terms = Some(who.clone());
+        run.output = Some(Tail::default());
+        self.runs.insert(serial, run);
+        self.waiting.push_back(serial);
+        self.forget_old();
+        let mut replies = self.watch(serial, viewer, who, 0);
+        replies.extend(self.start_next());
+        replies
+    }
+
+    /// The oldest that are over.
+    fn forget_old(&mut self) {
+        let extra = self.runs.len().saturating_sub(MAX_RUNS);
+        let old: Vec<u64> =
+            self.runs.iter().filter(|(_, run)| run.record.state.is_over()).map(|(serial, _)| *serial).take(extra).collect();
+        for serial in old {
+            self.runs.remove(&serial);
+            self.folder.remove(serial);
+        }
+    }
+
+    fn start_next(&mut self) -> Vec<Reply> {
+        let mut replies = Vec::new();
+        while self.running.is_none()
+            && let Some(serial) = self.waiting.pop_front()
+        {
+            let Some(run) = self.runs.get_mut(&serial) else { continue };
+            let limit = Duration::from_secs(u64::from(run.record.minutes) * 60);
+            let started = start(&self.folder.script(serial), &self.home, limit, serial, &self.tell, &mut self.tasks);
+            match started {
+                Ok(stop) => {
+                    run.stop = Some(stop);
+                    run.record.state = State::Running;
+                    run.record.started = Some(now());
+                    save(&self.folder, serial, &run.record);
+                    self.running = Some(serial);
+                    replies.extend(run.tell_state());
+                }
+                Err(why) => {
+                    run.record.message = Some(why);
+                    replies.extend(self.finish(serial, State::Failed, None));
+                }
+            }
+        }
+        replies
+    }
+
+    fn stop(&mut self, serial: u64, reason: Option<&str>) -> Vec<Reply> {
+        let Some(run) = self.runs.get_mut(&serial).filter(|run| !run.record.state.is_over()) else { return Vec::new() };
+        run.reason = reason.map(str::to_owned);
+        if let Some(stop) = run.stop.take() {
+            let _ = stop.send(()); // and says so when it has ended
+            return Vec::new();
+        }
+        if self.running == Some(serial) {
+            return Vec::new(); // it's being stopped already
+        }
+        self.waiting.retain(|other| *other != serial);
+        self.finish(serial, State::Stopped, None)
+    }
+
+    fn finish(&mut self, serial: u64, state: State, code: Option<i32>) -> Vec<Reply> {
+        let Some(run) = self.runs.get_mut(&serial) else { return Vec::new() };
+        run.record.state = state;
+        run.record.code = code;
+        run.record.ended = Some(now());
+        if state == State::Stopped {
+            run.record.message = run.reason.take();
+        }
+        run.terms = None;
+        run.stop = None;
+        let output = run.output.get_or_insert_default();
+        output.trim();
+        if let Err(why) = self.folder.save_output(serial, &output.kept) {
+            tracing::error!("couldn't keep a script's output: {why}");
+        }
+        save(&self.folder, serial, &run.record);
+        tracing::info!("the script {:?} is over: {state:?}, exit code {code:?}", run.record.name);
+        let mut replies = run.tell_state();
+        run.rest();
+        if self.running == Some(serial) {
+            self.running = None;
+            replies.extend(self.start_next());
+        }
+        replies
+    }
+
+    /// Its state, then its output from `offset` on, as it comes.
+    fn watch(&mut self, serial: u64, viewer: u64, who: &Admission, offset: u64) -> Vec<Reply> {
+        let Some(run) = self.runs.get_mut(&serial) else { return Vec::new() };
+        if run.output.is_none() {
+            let kept = self.folder.output(serial);
+            let start = run.record.length.saturating_sub(kept.len() as u64);
+            run.output = Some(Tail { kept, start });
+        }
+        let end = run.output.as_ref().map_or(0, Tail::end);
+        let from = offset.min(end);
+        let mine = run.record.by == who.key;
+        run.watchers.insert(viewer, Watch { sent: from, acked: from, mine });
+        let mut replies = vec![(viewer, run.state(mine))];
+        replies.extend(run.pump(viewer));
+        run.rest();
+        replies
+    }
+
+    fn list(&self, viewer: u64, who: &Admission, id: &str) -> Vec<Reply> {
+        let shown: Vec<Value> = self
+            .runs
+            .values()
+            .rev()
+            .filter(|run| who.role == "owner" || run.record.by == who.key)
+            .map(|run| run.record.shown(run.record.by == who.key))
+            .collect();
+        let pages: Vec<&[Value]> = if shown.is_empty() { vec![&[]] } else { shown.chunks(LISTED_AT_ONCE).collect() };
+        let last = pages.len() - 1;
+        let page = |(n, page): (usize, &&[Value])| {
+            let header = json!({ "id": id, "last": n == last });
+            (viewer, message(op::LISTED, &header, json!(page).to_string().as_bytes()))
+        };
+        pages.iter().enumerate().map(page).collect()
+    }
+
+    /// This viewer is gone. What it sent runs on.
+    pub fn drop_viewer(&mut self, viewer: u64) {
+        self.uploads.retain(|(other, _), _| *other != viewer);
+        for run in self.runs.values_mut() {
+            if run.watchers.remove(&viewer).is_some() {
+                run.rest();
+            }
+        }
+    }
+
+    /// The connection is gone, and its viewers with it.
+    pub fn drop_viewers(&mut self) {
+        self.uploads.clear();
+        for run in self.runs.values_mut() {
+            run.watchers.clear();
+            run.rest();
+        }
+    }
+
+    /// Stops what its sender may no longer have here.
+    pub fn reap(&mut self, access: &Access, now: i64) -> Vec<Reply> {
+        while self.tasks.try_join_next().is_some() {}
+        let ended: Vec<(u64, &'static str)> = self
+            .runs
+            .iter()
+            .filter_map(|(serial, run)| Some((*serial, access.ended(run.terms.as_ref()?, now)?)))
+            .collect();
+        ended.into_iter().flat_map(|(serial, why)| self.stop(serial, Some(why))).collect()
+    }
+
+    /// Ends the one that runs, and waits until it has.
+    pub async fn close(mut self) {
+        self.waiting.clear();
+        self.running = None;
+        let left: Vec<u64> =
+            self.runs.iter().filter(|(_, run)| !run.record.state.is_over()).map(|(serial, _)| *serial).collect();
+        for serial in left {
+            self.finish(serial, State::Interrupted, None); // which drops its `stop`
+        }
+        self.events.close();
+        let ended = async { while self.tasks.join_next().await.is_some() {} };
+        let _ = tokio::time::timeout(GRACE + Duration::from_secs(1), ended).await;
+    }
+}
+
+fn save(folder: &ScriptFolder, serial: u64, record: &Record) {
+    if let Err(why) = folder.save(serial, record) {
+        tracing::error!("couldn't keep a script's record: {why}");
+    }
+}
+
+impl Run {
+    fn over(record: Record) -> Self {
+        Self { record, terms: None, output: None, watchers: HashMap::new(), stop: None, reason: None }
+    }
+
+    /// Lets go of an output that's on disk and that nobody is reading.
+    fn rest(&mut self) {
+        let end = self.output.as_ref().map_or(0, Tail::end);
+        if self.record.state.is_over() && self.watchers.values().all(|watch| watch.sent >= end) {
+            self.output = None;
+            self.watchers.clear();
+        }
+    }
+
+    /// Its state for a watcher, with where what's left of its output starts.
+    fn state(&self, mine: bool) -> Message {
+        let mut header = self.record.shown(mine);
+        header["from"] = json!(self.output.as_ref().map_or(0, |output| output.start));
+        message(op::STATE, &header, &[])
+    }
+
+    fn tell_state(&self) -> Vec<Reply> {
+        self.watchers.iter().map(|(viewer, watch)| (*viewer, self.state(watch.mine))).collect()
+    }
+
+    fn pump_all(&mut self) -> Vec<Reply> {
+        let viewers: Vec<u64> = self.watchers.keys().copied().collect();
+        viewers.into_iter().flat_map(|viewer| self.pump(viewer)).collect()
+    }
+
+    /// As much of the output as this viewer has room for.
+    fn pump(&mut self, viewer: u64) -> Vec<Reply> {
+        let mut replies = Vec::new();
+        let (Some(watch), Some(output)) = (self.watchers.get_mut(&viewer), &self.output) else { return replies };
+        while watch.sent - watch.acked < WINDOW
+            && let Some((offset, data)) = output.read(watch.sent)
+        {
+            replies.push((viewer, message(op::OUTPUT, &json!({ "id": self.record.id, "offset": offset }), data)));
+            // What was skipped was never sent, so it's not waited for.
+            watch.acked += offset - watch.sent;
+            watch.sent = offset + data.len() as u64;
+        }
+        replies
+    }
+}
+
+/// What a script's first line says to run it with, if it does.
+fn interpreter(script: &[u8]) -> Option<(PathBuf, Option<String>)> {
+    let line = script.strip_prefix(b"#!")?.split(|byte| *byte == b'\n').next()?;
+    let line = std::str::from_utf8(line).ok()?.trim();
+    let (path, argument) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+    let argument = argument.trim();
+    // One argument at most, spaces and all, as Linux itself reads it.
+    (!path.is_empty()).then(|| (path.into(), (!argument.is_empty()).then(|| argument.to_owned())))
+}
+
+fn start(
+    script: &Path,
+    home: &Path,
+    limit: Duration,
+    serial: u64,
+    tell: &mpsc::Sender<Event>,
+    tasks: &mut JoinSet<()>,
+) -> Result<oneshot::Sender<()>, String> {
+    let text = std::fs::read(script).map_err(|why| format!("couldn't read the script: {why}"))?;
+    let (program, argument) = interpreter(&text).unwrap_or_else(|| {
+        let bash = Path::new("/bin/bash");
+        (if bash.exists() { bash } else { Path::new("/bin/sh") }.to_owned(), None)
+    });
+    let couldnt = |why: std::io::Error| format!("couldn't start {}: {why}", program.display());
+    // One pipe for both, so that errors stay where they were printed.
+    let (output, printed) = std::io::pipe().map_err(couldnt)?;
+    let mut command = Command::new(&program);
+    command.args(argument).arg(script).current_dir(home);
+    plain_environment(&mut command, home);
+    command.env("TERM", "dumb");
+    command.stdin(Stdio::null()).stdout(printed.try_clone().map_err(couldnt)?).stderr(printed);
+    // SAFETY: it runs between fork and exec, where only system calls are
+    // allowed, and it's one of them.
+    unsafe {
+        command.pre_exec(|| {
+            rustix::process::setsid()?; // a group of its own, and no terminal
+            Ok(())
+        });
+    }
+    let child = command.spawn().map_err(couldnt)?;
+    drop(command); // its copies of the pipe, or the end of it never shows
+    let output = pipe::Receiver::from_owned_fd(output.into()).map_err(couldnt)?;
+    let (stop, stopped) = oneshot::channel();
+    let tell = tell.clone();
+    tasks.spawn(async move {
+        let (state, code) = follow(child, output, limit, stopped, serial, &tell).await;
+        let _ = tell.send(Event { serial, what: What::Ended(state, code) }).await;
+    });
+    Ok(stop)
+}
+
+async fn follow(
+    mut child: Child,
+    output: pipe::Receiver,
+    limit: Duration,
+    mut stopped: oneshot::Receiver<()>,
+    serial: u64,
+    tell: &mpsc::Sender<Event>,
+) -> (State, Option<i32>) {
+    let group = child.id().and_then(|id| i32::try_from(id).ok()).and_then(Pid::from_raw);
+    let mut buffer = vec![0; CHUNK];
+    let mut readable = true;
+    let deadline = tokio::time::sleep(limit);
+    tokio::pin!(deadline);
+    let cut_short = loop {
+        tokio::select! {
+            biased;
+            _ = &mut stopped => break Some(State::Stopped),
+            () = &mut deadline => break Some(State::TimedOut),
+            status = child.wait() => {
+                // Something it left in the background can hold the pipe
+                // open, and print without end: that's not waited for.
+                for _ in 0..64 {
+                    match tokio::time::timeout(Duration::from_millis(100), read(&output, &mut buffer)).await {
+                        Ok(length) if length > 0 => said(tell, serial, &buffer[..length]).await,
+                        _ => break,
+                    }
+                }
+                return (State::Done, Some(status.map_or(1, exit_code)));
+            }
+            length = read(&output, &mut buffer), if readable => {
+                if length == 0 {
+                    readable = false; // it closed its output, and runs on
+                } else {
+                    said(tell, serial, &buffer[..length]).await;
+                }
+            }
+        }
+    };
+    end(&mut child, group).await;
+    while let Ok(length @ 1..) = output.try_read(&mut buffer) {
+        said(tell, serial, &buffer[..length]).await;
+    }
+    (cut_short.expect("only a script cut short gets here"), None)
+}
+
+async fn said(tell: &mpsc::Sender<Event>, serial: u64, data: &[u8]) {
+    let _ = tell.send(Event { serial, what: What::Output(data.to_vec()) }).await;
+}
+
+/// 0 once nothing has the other end any more.
+async fn read(output: &pipe::Receiver, buffer: &mut [u8]) -> usize {
+    loop {
+        if output.readable().await.is_err() {
+            return 0;
+        }
+        match output.try_read(buffer) {
+            Ok(length) => return length,
+            Err(why) if matches!(why.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted) => {}
+            Err(_) => return 0,
+        }
+    }
+}
+
+/// Asks everything it started to end, then makes it. The script itself is
+/// only collected last: until then its group's number is nobody else's.
+async fn end(child: &mut Child, group: Option<Pid>) {
+    if let Some(group) = group {
+        let _ = kill_process_group(group, Signal::TERM);
+        let _ = kill_process_group(group, Signal::CONT); // one that's stopped wouldn't hear it
+        let looking = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+        let ended = async {
+            while let Ok(None) = waitid(WaitId::Pid(group), looking) {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let _ = tokio::time::timeout(GRACE, ended).await;
+        let _ = kill_process_group(group, Signal::KILL);
+    }
+    let _ = child.wait().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::Folder;
+    use crate::state::tests::Scratch;
+
+    type Told = (u64, u8, Value, Vec<u8>);
+
+    struct Setting {
+        scripts: Scripts,
+        folder: Folder,
+        _scratch: Scratch,
+    }
+
+    fn who(key: &str, role: &'static str) -> Admission {
+        Admission { key: key.into(), role, issued: 1, not_after: None, single_view: None, analytics: true }
+    }
+
+    fn told(replies: Vec<Reply>) -> Vec<Told> {
+        replies.into_iter().map(|(to, m)| (to, m.op, serde_json::from_slice(&m.header).unwrap(), m.data)).collect()
+    }
+
+    impl Setting {
+        fn new(name: &str) -> Self {
+            let scratch = Scratch::new(name);
+            let folder = Folder::open(&scratch.0).unwrap();
+            let scripts = Scripts::new(folder.scripts().unwrap(), "/".into());
+            Self { scripts, folder, _scratch: scratch }
+        }
+
+        fn ask(&mut self, viewer: u64, who: &Admission, op: u8, header: Value, data: &[u8]) -> Vec<Told> {
+            told(self.scripts.handle(viewer, who, message(op, &header, data)))
+        }
+
+        fn send(&mut self, id: &str, script: &str) -> Vec<Told> {
+            let header = json!({ "id": id, "name": "Test", "language": "shell", "minutes": 1, "length": script.len() });
+            self.ask(1, &who("me", "dev"), op::RUN, header, script.as_bytes())
+        }
+
+        /// Until this run is over: how it ended, and what viewer 1 read of it
+        /// meanwhile, acknowledging as it goes.
+        async fn over(&mut self, id: &str) -> (Value, String) {
+            let mut seen = Vec::new();
+            let reading = async {
+                loop {
+                    let event = self.scripts.next_event().await;
+                    let mut replies = told(self.scripts.on_event(event));
+                    while !replies.is_empty() {
+                        for (_, op, header, data) in std::mem::take(&mut replies) {
+                            if header["id"] != id {
+                                continue;
+                            }
+                            if op == op::OUTPUT {
+                                let received = header["offset"].as_u64().unwrap() + data.len() as u64;
+                                seen.extend(data);
+                                let ack = json!({ "id": id, "received": received });
+                                replies.extend(self.ask(1, &who("me", "dev"), op::ACK, ack, &[]));
+                            } else if !matches!(header["state"].as_str(), Some("waiting" | "running")) {
+                                return header;
+                            }
+                        }
+                    }
+                }
+            };
+            let header = tokio::time::timeout(Duration::from_secs(20), reading).await.expect("nothing for 20 seconds");
+            (header, String::from_utf8_lossy(&seen).into_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_script_runs_and_says_how_it_ended() {
+        let mut setting = Setting::new("run");
+        let sent = setting.send("a", "echo out; echo err >&2; pwd; tty; read x; echo \"[$x]\"; exit 3");
+        assert_eq!((sent[0].1, &sent[0].2["state"]), (op::STATE, &json!("waiting")));
+        assert_eq!(sent[1].2["state"], "running");
+        let (header, seen) = setting.over("a").await;
+        assert_eq!((&header["state"], &header["code"]), (&json!("done"), &json!(3)));
+        assert_eq!(seen, "out\nerr\n/\nnot a tty\n[]\n");
+        assert_eq!(header["length"], seen.len());
+
+        // By what its first line says, with an argument.
+        setting.send("b", "#!/usr/bin/env -S sh -eu\necho \"$undefined\"; echo never");
+        let (header, seen) = setting.over("b").await;
+        assert!(header["code"] != 0 && !seen.contains("never"), "{seen}");
+        setting.send("c", "#!/no/such/thing\n");
+        let failed = &setting.scripts.runs.values().last().unwrap().record;
+        assert!(failed.state == State::Failed && failed.message.as_ref().unwrap().contains("/no/such/thing"));
+    }
+
+    #[tokio::test]
+    async fn it_ends_when_it_is_told_to_and_with_all_it_started() {
+        let mut setting = Setting::new("stop");
+        setting.send("a", "trap '' TERM; sleep 300 & echo pid=$!; wait; sleep 300");
+        setting.send("b", "echo second");
+        let pid = loop {
+            let event = setting.scripts.next_event().await;
+            setting.scripts.on_event(event);
+            let output = setting.scripts.runs[&1].output.as_ref().unwrap();
+            if let Some(pid) = String::from_utf8_lossy(&output.kept).trim().strip_prefix("pid=") {
+                break pid.to_owned();
+            }
+        };
+        // Not by someone else, who isn't even told that it's there.
+        assert!(setting.ask(2, &who("other", "dev"), op::STOP, json!({ "id": "a" }), &[]).is_empty());
+        assert_eq!(setting.ask(2, &who("other", "dev"), op::WATCH, json!({ "id": "a" }), &[])[0].1, op::ERROR);
+        setting.ask(1, &who("me", "dev"), op::STOP, json!({ "id": "a" }), &[]);
+        assert_eq!(setting.over("a").await.0["state"], "stopped");
+        let alive = std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "));
+        assert!(!alive, "what it started is still there");
+        // The next one was waiting for it.
+        let (header, seen) = setting.over("b").await;
+        assert_eq!((&header["state"], seen.as_str()), (&json!("done"), "second\n"));
+    }
+
+    #[tokio::test]
+    async fn it_has_its_time_and_no_more() {
+        let mut setting = Setting::new("limit");
+        let folder = setting.folder.scripts().unwrap();
+        folder.save_script(9, b"echo before; sleep 300").unwrap();
+        let (tell, mut events) = mpsc::channel(8);
+        let limit = Duration::from_millis(300);
+        let _stop = start(&folder.script(9), Path::new("/"), limit, 9, &tell, &mut setting.scripts.tasks).unwrap();
+        assert!(matches!(events.recv().await.unwrap().what, What::Output(text) if text == b"before\n"));
+        assert!(matches!(events.recv().await.unwrap().what, What::Ended(State::TimedOut, None)));
+    }
+
+    #[tokio::test]
+    async fn only_the_last_of_the_output_is_kept_and_nobody_holds_it_up() {
+        let mut setting = Setting::new("flood");
+        // A viewer that never acknowledges anything.
+        let sent = setting.send("a", "head -c 3000000 /dev/zero | tr '\\0' x; echo; echo the end");
+        assert_eq!(sent.len(), 2);
+        let mut unread = 0;
+        loop {
+            let event = setting.scripts.next_event().await;
+            let replies = told(setting.scripts.on_event(event));
+            unread += replies.iter().filter(|reply| reply.1 == op::OUTPUT).map(|reply| reply.3.len()).sum::<usize>();
+            if replies.iter().any(|reply| reply.2["state"] == "done") {
+                break;
+            }
+        }
+        assert!((WINDOW as usize..WINDOW as usize + CHUNK).contains(&unread), "{unread}");
+        let output = setting.scripts.runs[&1].output.as_ref().unwrap();
+        assert_eq!((output.kept.len(), output.end()), (KEEP, 3_000_009));
+        // It catches up from what's left, and knows that some isn't.
+        let next = setting.ask(1, &who("me", "dev"), op::ACK, json!({ "id": "a", "received": unread }), &[]);
+        assert_eq!(next[0].2["offset"], 3_000_009 - KEEP as u64);
+
+        // From the disk, once nobody was reading it any more.
+        setting.scripts.drop_viewer(1);
+        assert!(setting.scripts.runs[&1].output.is_none());
+        let again = setting.ask(3, &who("me", "dev"), op::WATCH, json!({ "id": "a", "offset": 3_000_001 }), &[]);
+        assert_eq!((again[1].1, again[1].3.as_slice()), (op::OUTPUT, b"the end\n".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn sent_twice_it_runs_once_and_only_whole() {
+        let mut setting = Setting::new("twice");
+        let me = who("me", "dev");
+        let header = json!({ "id": "a", "name": "\u{7}", "language": "shell", "minutes": 1, "length": 10 });
+        assert!(setting.ask(1, &me, op::RUN, header.clone(), b"echo ").is_empty());
+        assert!(setting.scripts.runs.is_empty());
+        assert_eq!(setting.ask(1, &me, op::PART, json!({ "id": "a", "offset": 5 }), b"whole")[1].2["state"], "running");
+        assert_eq!(setting.over("a").await.1, "whole\n");
+        let again = setting.ask(1, &me, op::RUN, header, b"echo ");
+        assert_eq!((&again[0].2["state"], &again[0].2["name"]), (&json!("done"), &json!("Script")));
+        assert_eq!(setting.scripts.runs.len(), 1);
+
+        let header = |id: &str, language: &str, length: usize| json!({ "id": id, "language": language, "length": length });
+        setting.ask(1, &me, op::RUN, header("b", "shell", 10), b"echo ");
+        assert_eq!(setting.ask(1, &me, op::PART, json!({ "id": "b", "offset": 7 }), b"holes")[0].1, op::ERROR);
+        for bad in [header("c", "powershell", 5), header("c", "shell", MAX_SCRIPT + 1), header("c", "shell", 0)] {
+            assert_eq!(setting.ask(1, &me, op::RUN, bad, b"echo ")[0].1, op::ERROR);
+        }
+        let once = Admission { single_view: Some("x".into()), ..me };
+        assert_eq!(setting.ask(1, &once, op::RUN, header("d", "shell", 5), b"echo ")[0].1, op::ERROR);
+        assert_eq!(setting.scripts.runs.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_runs_are_still_there_after_a_restart() {
+        let mut setting = Setting::new("restart");
+        setting.send("a", "echo kept");
+        setting.over("a").await;
+        setting.send("b", "sleep 300");
+        setting.send("c", "echo never");
+        let closing = tokio::time::Instant::now();
+        let next = Scripts::new(setting.folder.scripts().unwrap(), "/".into());
+        std::mem::replace(&mut setting.scripts, next).close().await;
+        assert!(closing.elapsed() < GRACE);
+
+        let mut setting = Setting { scripts: Scripts::new(setting.folder.scripts().unwrap(), "/".into()), ..setting };
+        let listed = |setting: &mut Setting, who: &Admission| -> Value {
+            let page = setting.ask(1, who, op::RUNS, json!({ "id": "runs" }), &[]).pop().unwrap();
+            assert_eq!((page.1, &page.2["last"]), (op::LISTED, &json!(true)));
+            serde_json::from_slice(&page.3).unwrap()
+        };
+        let mine = listed(&mut setting, &who("me", "dev"));
+        let states: Vec<_> = mine.as_array().unwrap().iter().map(|run| run["state"].as_str().unwrap()).collect();
+        assert_eq!(states, ["interrupted", "interrupted", "done"]);
+        assert_eq!(listed(&mut setting, &who("other", "dev")), json!([]));
+        // The owner sees what was run here, whoever sent it.
+        let all = listed(&mut setting, &who("owner", "owner"));
+        assert_eq!((all.as_array().unwrap().len(), &all[0]["mine"]), (3, &json!(false)));
+        let read = setting.ask(1, &who("owner", "owner"), op::WATCH, json!({ "id": "a" }), &[]);
+        assert_eq!(read[1].3, b"kept\n");
+    }
+
+    #[tokio::test]
+    async fn it_stops_with_the_access_of_whoever_sent_it() {
+        let mut setting = Setting::new("access");
+        let mut guest = who("guest", "dev");
+        guest.not_after = Some(100);
+        let header = json!({ "id": "a", "language": "shell", "minutes": 1, "length": 9 });
+        setting.ask(1, &guest, op::RUN, header, b"sleep 300");
+        setting.scripts.reap(&Access::default(), 99);
+        assert!(setting.scripts.runs[&1].stop.is_some());
+        setting.scripts.reap(&Access::default(), 100);
+        let (header, _) = setting.over("a").await;
+        assert_eq!((&header["state"], &header["message"]), (&json!("stopped"), &json!("this share has expired")));
+    }
+}

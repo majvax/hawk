@@ -1,5 +1,5 @@
 //! The real agent and a real relay, with the apps' own code as the viewer:
-//! enrolling, a shell, coming back to it, and being cut off.
+//! enrolling, a shell, coming back to it, being cut off, and scripts.
 //!
 //!   cargo build -p hawk-relay
 //!   HAWK_RELAY_BIN=target/debug/hawk-relay cargo test -p hawk-agent -- --ignored
@@ -148,6 +148,7 @@ impl Viewer {
         };
         let screen = machine.features.as_ref().unwrap().iter().any(|feature| feature == "screen");
         assert!(answer.shell && !answer.files && answer.analytics && answer.wrapped_key.is_empty() != screen);
+        assert_eq!(machine.scripts, ["shell"]);
         // What this relay offers a Windows machine's viewers.
         assert!(!machine.power && !machine.sas && !machine.config && machine.end_process == screen && !machine.audio_devices);
         assert!(machine.quality == screen && machine.text == screen && machine.displays == screen);
@@ -431,4 +432,33 @@ async fn a_shell_through_a_real_relay() {
             break;
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn a_script_through_a_real_relay() {
+    let (_world, api, me) = enrolled(None).await;
+    let mut viewer = Viewer::connect(&api, &me).await;
+    // In two parts, as a long one comes.
+    let (start, rest) = ("echo it-w$((1))rks; ", "sleep 1; echo and-goes-$((1))n; exit 3");
+    let header = json!({
+        "id": "s1", "name": "Try", "language": "shell", "minutes": 1, "length": start.len() + rest.len(),
+    });
+    viewer.ask(32, header, start.as_bytes()).await;
+    viewer.ask(33, json!({ "id": "s1", "offset": start.len() }), rest.as_bytes()).await;
+    assert_eq!(viewer.shell().await.header["state"], "waiting");
+    assert_eq!(viewer.shell().await.header["state"], "running");
+    let output = viewer.shell().await;
+    assert_eq!((output.op, output.data.as_slice()), (49, b"it-w1rks\n".as_slice()));
+
+    // The viewer drops. The script goes on, and what it said is still there.
+    drop(viewer);
+    let mut viewer = Viewer::connect(&api, &me).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    viewer.ask(37, json!({ "id": "runs" }), &[]).await;
+    let listed: Value = serde_json::from_slice(&viewer.shell().await.data).unwrap();
+    assert_eq!((&listed[0]["id"], &listed[0]["state"], &listed[0]["code"]), (&json!("s1"), &json!("done"), &json!(3)));
+    viewer.ask(34, json!({ "id": "s1" }), &[]).await;
+    assert_eq!(viewer.shell().await.header["mine"], true);
+    assert_eq!(viewer.shell().await.data, b"it-w1rks\nand-goes-1n\n");
 }
