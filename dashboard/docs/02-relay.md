@@ -184,6 +184,7 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `HAWK_MAIL_FROM` | none | Sender address, e.g. `Hawk <hawk@example.com>`. |
 | `HAWK_SMS_URL`, `HAWK_SMS_FROM`, `HAWK_SMS_PER_DAY` | none | A service that sends alerts as text messages. See [Text messages](#text-messages). |
 | `HAWK_ALERTS_PRIVATE` | off | `1` lets [alerts](/docs/analytics#alerts) call addresses in the relay's own network, and over plain `http`: a home automation server, your own ntfy. Every account can then make the relay call them, so leave it off if you don't trust them all. |
+| `HAWK_RESULTS_MB` | `64` | How much room each account has for copies of [scripts' results](/docs/using#when-a-machine-is-off), in megabytes. The oldest make way. `0` keeps none. |
 | `HAWK_FRONTEND` | `dashboard` | The pages to serve: `dashboard`, `website`, both with a comma, or `none`. See [Web pages](#web-pages). |
 | `FRONTEND_DIST` | `../dashboard/dist` | The built dashboard. |
 | `WEBSITE_DIST` | `../dashboard/dist-website` | The built website. |
