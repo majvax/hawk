@@ -2937,4 +2937,726 @@ as String,
 
 }
 
+/// @nodoc
+mixin _$ScriptEvent {
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ScriptEvent);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ScriptEvent()';
+}
+
+
+}
+
+/// @nodoc
+class $ScriptEventCopyWith<$Res>  {
+$ScriptEventCopyWith(ScriptEvent _, $Res Function(ScriptEvent) __);
+}
+
+
+/// Adds pattern-matching-related methods to [ScriptEvent].
+extension ScriptEventPatterns on ScriptEvent {
+/// A variant of `map` that fallback to returning `orElse`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( ScriptEvent_Machines value)?  machines,TResult Function( ScriptEvent_Ready value)?  ready,TResult Function( ScriptEvent_Elevated value)?  elevated,TResult Function( ScriptEvent_Message value)?  message,TResult Function( ScriptEvent_Ended value)?  ended,TResult Function( ScriptEvent_Refused value)?  refused,TResult Function( ScriptEvent_Reconnecting value)?  reconnecting,TResult Function( ScriptEvent_OwnerSeen value)?  ownerSeen,required TResult orElse(),}){
+final _that = this;
+switch (_that) {
+case ScriptEvent_Machines() when machines != null:
+return machines(_that);case ScriptEvent_Ready() when ready != null:
+return ready(_that);case ScriptEvent_Elevated() when elevated != null:
+return elevated(_that);case ScriptEvent_Message() when message != null:
+return message(_that);case ScriptEvent_Ended() when ended != null:
+return ended(_that);case ScriptEvent_Refused() when refused != null:
+return refused(_that);case ScriptEvent_Reconnecting() when reconnecting != null:
+return reconnecting(_that);case ScriptEvent_OwnerSeen() when ownerSeen != null:
+return ownerSeen(_that);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// Callbacks receives the raw object, upcasted.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case final Subclass2 value:
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( ScriptEvent_Machines value)  machines,required TResult Function( ScriptEvent_Ready value)  ready,required TResult Function( ScriptEvent_Elevated value)  elevated,required TResult Function( ScriptEvent_Message value)  message,required TResult Function( ScriptEvent_Ended value)  ended,required TResult Function( ScriptEvent_Refused value)  refused,required TResult Function( ScriptEvent_Reconnecting value)  reconnecting,required TResult Function( ScriptEvent_OwnerSeen value)  ownerSeen,}){
+final _that = this;
+switch (_that) {
+case ScriptEvent_Machines():
+return machines(_that);case ScriptEvent_Ready():
+return ready(_that);case ScriptEvent_Elevated():
+return elevated(_that);case ScriptEvent_Message():
+return message(_that);case ScriptEvent_Ended():
+return ended(_that);case ScriptEvent_Refused():
+return refused(_that);case ScriptEvent_Reconnecting():
+return reconnecting(_that);case ScriptEvent_OwnerSeen():
+return ownerSeen(_that);}
+}
+/// A variant of `map` that fallback to returning `null`.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case final Subclass value:
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( ScriptEvent_Machines value)?  machines,TResult? Function( ScriptEvent_Ready value)?  ready,TResult? Function( ScriptEvent_Elevated value)?  elevated,TResult? Function( ScriptEvent_Message value)?  message,TResult? Function( ScriptEvent_Ended value)?  ended,TResult? Function( ScriptEvent_Refused value)?  refused,TResult? Function( ScriptEvent_Reconnecting value)?  reconnecting,TResult? Function( ScriptEvent_OwnerSeen value)?  ownerSeen,}){
+final _that = this;
+switch (_that) {
+case ScriptEvent_Machines() when machines != null:
+return machines(_that);case ScriptEvent_Ready() when ready != null:
+return ready(_that);case ScriptEvent_Elevated() when elevated != null:
+return elevated(_that);case ScriptEvent_Message() when message != null:
+return message(_that);case ScriptEvent_Ended() when ended != null:
+return ended(_that);case ScriptEvent_Refused() when refused != null:
+return refused(_that);case ScriptEvent_Reconnecting() when reconnecting != null:
+return reconnecting(_that);case ScriptEvent_OwnerSeen() when ownerSeen != null:
+return ownerSeen(_that);case _:
+  return null;
+
+}
+}
+/// A variant of `when` that fallback to an `orElse` callback.
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return orElse();
+/// }
+/// ```
+
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( List<Machine> machines)?  machines,TResult Function( String machine)?  ready,TResult Function( String machine,  bool elevated)?  elevated,TResult Function( String machine,  int op,  String header,  Uint8List data)?  message,TResult Function( String machine)?  ended,TResult Function( String machine,  String? reason)?  refused,TResult Function()?  reconnecting,TResult Function( String email,  String key)?  ownerSeen,required TResult orElse(),}) {final _that = this;
+switch (_that) {
+case ScriptEvent_Machines() when machines != null:
+return machines(_that.machines);case ScriptEvent_Ready() when ready != null:
+return ready(_that.machine);case ScriptEvent_Elevated() when elevated != null:
+return elevated(_that.machine,_that.elevated);case ScriptEvent_Message() when message != null:
+return message(_that.machine,_that.op,_that.header,_that.data);case ScriptEvent_Ended() when ended != null:
+return ended(_that.machine);case ScriptEvent_Refused() when refused != null:
+return refused(_that.machine,_that.reason);case ScriptEvent_Reconnecting() when reconnecting != null:
+return reconnecting();case ScriptEvent_OwnerSeen() when ownerSeen != null:
+return ownerSeen(_that.email,_that.key);case _:
+  return orElse();
+
+}
+}
+/// A `switch`-like method, using callbacks.
+///
+/// As opposed to `map`, this offers destructuring.
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case Subclass2(:final field2):
+///     return ...;
+/// }
+/// ```
+
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( List<Machine> machines)  machines,required TResult Function( String machine)  ready,required TResult Function( String machine,  bool elevated)  elevated,required TResult Function( String machine,  int op,  String header,  Uint8List data)  message,required TResult Function( String machine)  ended,required TResult Function( String machine,  String? reason)  refused,required TResult Function()  reconnecting,required TResult Function( String email,  String key)  ownerSeen,}) {final _that = this;
+switch (_that) {
+case ScriptEvent_Machines():
+return machines(_that.machines);case ScriptEvent_Ready():
+return ready(_that.machine);case ScriptEvent_Elevated():
+return elevated(_that.machine,_that.elevated);case ScriptEvent_Message():
+return message(_that.machine,_that.op,_that.header,_that.data);case ScriptEvent_Ended():
+return ended(_that.machine);case ScriptEvent_Refused():
+return refused(_that.machine,_that.reason);case ScriptEvent_Reconnecting():
+return reconnecting();case ScriptEvent_OwnerSeen():
+return ownerSeen(_that.email,_that.key);}
+}
+/// A variant of `when` that fallback to returning `null`
+///
+/// It is equivalent to doing:
+/// ```dart
+/// switch (sealedClass) {
+///   case Subclass(:final field):
+///     return ...;
+///   case _:
+///     return null;
+/// }
+/// ```
+
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( List<Machine> machines)?  machines,TResult? Function( String machine)?  ready,TResult? Function( String machine,  bool elevated)?  elevated,TResult? Function( String machine,  int op,  String header,  Uint8List data)?  message,TResult? Function( String machine)?  ended,TResult? Function( String machine,  String? reason)?  refused,TResult? Function()?  reconnecting,TResult? Function( String email,  String key)?  ownerSeen,}) {final _that = this;
+switch (_that) {
+case ScriptEvent_Machines() when machines != null:
+return machines(_that.machines);case ScriptEvent_Ready() when ready != null:
+return ready(_that.machine);case ScriptEvent_Elevated() when elevated != null:
+return elevated(_that.machine,_that.elevated);case ScriptEvent_Message() when message != null:
+return message(_that.machine,_that.op,_that.header,_that.data);case ScriptEvent_Ended() when ended != null:
+return ended(_that.machine);case ScriptEvent_Refused() when refused != null:
+return refused(_that.machine,_that.reason);case ScriptEvent_Reconnecting() when reconnecting != null:
+return reconnecting();case ScriptEvent_OwnerSeen() when ownerSeen != null:
+return ownerSeen(_that.email,_that.key);case _:
+  return null;
+
+}
+}
+
+}
+
+/// @nodoc
+
+
+class ScriptEvent_Machines extends ScriptEvent {
+  const ScriptEvent_Machines({required  List<Machine> machines}): _machines = machines,super._();
+  
+
+ final  List<Machine> _machines;
+ List<Machine> get machines {
+  if (_machines is EqualUnmodifiableListView) return _machines;
+  // ignore: implicit_dynamic_type
+  return EqualUnmodifiableListView(_machines);
+}
+
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ScriptEvent_MachinesCopyWith<ScriptEvent_Machines> get copyWith => _$ScriptEvent_MachinesCopyWithImpl<ScriptEvent_Machines>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ScriptEvent_Machines&&const DeepCollectionEquality().equals(other.machines, _machines));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,const DeepCollectionEquality().hash(_machines));
+}
+
+@override
+String toString() {
+    return 'ScriptEvent.machines(machines: $machines)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ScriptEvent_MachinesCopyWith<$Res> implements $ScriptEventCopyWith<$Res> {
+  factory $ScriptEvent_MachinesCopyWith(ScriptEvent_Machines value, $Res Function(ScriptEvent_Machines) _then) = _$ScriptEvent_MachinesCopyWithImpl;
+@useResult
+$Res call({
+ List<Machine> machines
+});
+
+
+
+
+}
+/// @nodoc
+class _$ScriptEvent_MachinesCopyWithImpl<$Res>
+    implements $ScriptEvent_MachinesCopyWith<$Res> {
+  _$ScriptEvent_MachinesCopyWithImpl(this._self, this._then);
+
+  final ScriptEvent_Machines _self;
+  final $Res Function(ScriptEvent_Machines) _then;
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? machines = null,}) {
+  return _then(ScriptEvent_Machines(
+machines: null == machines ? _self._machines : machines // ignore: cast_nullable_to_non_nullable
+as List<Machine>,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ScriptEvent_Ready extends ScriptEvent {
+  const ScriptEvent_Ready({required this.machine}): super._();
+  
+
+ final  String machine;
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ScriptEvent_ReadyCopyWith<ScriptEvent_Ready> get copyWith => _$ScriptEvent_ReadyCopyWithImpl<ScriptEvent_Ready>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ScriptEvent_Ready&&(identical(other.machine, machine) || other.machine == machine));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,machine);
+}
+
+@override
+String toString() {
+    return 'ScriptEvent.ready(machine: $machine)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ScriptEvent_ReadyCopyWith<$Res> implements $ScriptEventCopyWith<$Res> {
+  factory $ScriptEvent_ReadyCopyWith(ScriptEvent_Ready value, $Res Function(ScriptEvent_Ready) _then) = _$ScriptEvent_ReadyCopyWithImpl;
+@useResult
+$Res call({
+ String machine
+});
+
+
+
+
+}
+/// @nodoc
+class _$ScriptEvent_ReadyCopyWithImpl<$Res>
+    implements $ScriptEvent_ReadyCopyWith<$Res> {
+  _$ScriptEvent_ReadyCopyWithImpl(this._self, this._then);
+
+  final ScriptEvent_Ready _self;
+  final $Res Function(ScriptEvent_Ready) _then;
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? machine = null,}) {
+  return _then(ScriptEvent_Ready(
+machine: null == machine ? _self.machine : machine // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ScriptEvent_Elevated extends ScriptEvent {
+  const ScriptEvent_Elevated({required this.machine, required this.elevated}): super._();
+  
+
+ final  String machine;
+ final  bool elevated;
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ScriptEvent_ElevatedCopyWith<ScriptEvent_Elevated> get copyWith => _$ScriptEvent_ElevatedCopyWithImpl<ScriptEvent_Elevated>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ScriptEvent_Elevated&&(identical(other.machine, machine) || other.machine == machine)&&(identical(other.elevated, elevated) || other.elevated == elevated));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,machine,elevated);
+}
+
+@override
+String toString() {
+    return 'ScriptEvent.elevated(machine: $machine, elevated: $elevated)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ScriptEvent_ElevatedCopyWith<$Res> implements $ScriptEventCopyWith<$Res> {
+  factory $ScriptEvent_ElevatedCopyWith(ScriptEvent_Elevated value, $Res Function(ScriptEvent_Elevated) _then) = _$ScriptEvent_ElevatedCopyWithImpl;
+@useResult
+$Res call({
+ String machine, bool elevated
+});
+
+
+
+
+}
+/// @nodoc
+class _$ScriptEvent_ElevatedCopyWithImpl<$Res>
+    implements $ScriptEvent_ElevatedCopyWith<$Res> {
+  _$ScriptEvent_ElevatedCopyWithImpl(this._self, this._then);
+
+  final ScriptEvent_Elevated _self;
+  final $Res Function(ScriptEvent_Elevated) _then;
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? machine = null,Object? elevated = null,}) {
+  return _then(ScriptEvent_Elevated(
+machine: null == machine ? _self.machine : machine // ignore: cast_nullable_to_non_nullable
+as String,elevated: null == elevated ? _self.elevated : elevated // ignore: cast_nullable_to_non_nullable
+as bool,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ScriptEvent_Message extends ScriptEvent {
+  const ScriptEvent_Message({required this.machine, required this.op, required this.header, required this.data}): super._();
+  
+
+ final  String machine;
+ final  int op;
+ final  String header;
+ final  Uint8List data;
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ScriptEvent_MessageCopyWith<ScriptEvent_Message> get copyWith => _$ScriptEvent_MessageCopyWithImpl<ScriptEvent_Message>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ScriptEvent_Message&&(identical(other.machine, machine) || other.machine == machine)&&(identical(other.op, op) || other.op == op)&&(identical(other.header, header) || other.header == header)&&const DeepCollectionEquality().equals(other.data, data));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,machine,op,header,const DeepCollectionEquality().hash(data));
+}
+
+@override
+String toString() {
+    return 'ScriptEvent.message(machine: $machine, op: $op, header: $header, data: $data)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ScriptEvent_MessageCopyWith<$Res> implements $ScriptEventCopyWith<$Res> {
+  factory $ScriptEvent_MessageCopyWith(ScriptEvent_Message value, $Res Function(ScriptEvent_Message) _then) = _$ScriptEvent_MessageCopyWithImpl;
+@useResult
+$Res call({
+ String machine, int op, String header, Uint8List data
+});
+
+
+
+
+}
+/// @nodoc
+class _$ScriptEvent_MessageCopyWithImpl<$Res>
+    implements $ScriptEvent_MessageCopyWith<$Res> {
+  _$ScriptEvent_MessageCopyWithImpl(this._self, this._then);
+
+  final ScriptEvent_Message _self;
+  final $Res Function(ScriptEvent_Message) _then;
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? machine = null,Object? op = null,Object? header = null,Object? data = null,}) {
+  return _then(ScriptEvent_Message(
+machine: null == machine ? _self.machine : machine // ignore: cast_nullable_to_non_nullable
+as String,op: null == op ? _self.op : op // ignore: cast_nullable_to_non_nullable
+as int,header: null == header ? _self.header : header // ignore: cast_nullable_to_non_nullable
+as String,data: null == data ? _self.data : data // ignore: cast_nullable_to_non_nullable
+as Uint8List,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ScriptEvent_Ended extends ScriptEvent {
+  const ScriptEvent_Ended({required this.machine}): super._();
+  
+
+ final  String machine;
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ScriptEvent_EndedCopyWith<ScriptEvent_Ended> get copyWith => _$ScriptEvent_EndedCopyWithImpl<ScriptEvent_Ended>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ScriptEvent_Ended&&(identical(other.machine, machine) || other.machine == machine));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,machine);
+}
+
+@override
+String toString() {
+    return 'ScriptEvent.ended(machine: $machine)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ScriptEvent_EndedCopyWith<$Res> implements $ScriptEventCopyWith<$Res> {
+  factory $ScriptEvent_EndedCopyWith(ScriptEvent_Ended value, $Res Function(ScriptEvent_Ended) _then) = _$ScriptEvent_EndedCopyWithImpl;
+@useResult
+$Res call({
+ String machine
+});
+
+
+
+
+}
+/// @nodoc
+class _$ScriptEvent_EndedCopyWithImpl<$Res>
+    implements $ScriptEvent_EndedCopyWith<$Res> {
+  _$ScriptEvent_EndedCopyWithImpl(this._self, this._then);
+
+  final ScriptEvent_Ended _self;
+  final $Res Function(ScriptEvent_Ended) _then;
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? machine = null,}) {
+  return _then(ScriptEvent_Ended(
+machine: null == machine ? _self.machine : machine // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ScriptEvent_Refused extends ScriptEvent {
+  const ScriptEvent_Refused({required this.machine, this.reason}): super._();
+  
+
+ final  String machine;
+ final  String? reason;
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ScriptEvent_RefusedCopyWith<ScriptEvent_Refused> get copyWith => _$ScriptEvent_RefusedCopyWithImpl<ScriptEvent_Refused>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ScriptEvent_Refused&&(identical(other.machine, machine) || other.machine == machine)&&(identical(other.reason, reason) || other.reason == reason));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,machine,reason);
+}
+
+@override
+String toString() {
+    return 'ScriptEvent.refused(machine: $machine, reason: $reason)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ScriptEvent_RefusedCopyWith<$Res> implements $ScriptEventCopyWith<$Res> {
+  factory $ScriptEvent_RefusedCopyWith(ScriptEvent_Refused value, $Res Function(ScriptEvent_Refused) _then) = _$ScriptEvent_RefusedCopyWithImpl;
+@useResult
+$Res call({
+ String machine, String? reason
+});
+
+
+
+
+}
+/// @nodoc
+class _$ScriptEvent_RefusedCopyWithImpl<$Res>
+    implements $ScriptEvent_RefusedCopyWith<$Res> {
+  _$ScriptEvent_RefusedCopyWithImpl(this._self, this._then);
+
+  final ScriptEvent_Refused _self;
+  final $Res Function(ScriptEvent_Refused) _then;
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? machine = null,Object? reason = freezed,}) {
+  return _then(ScriptEvent_Refused(
+machine: null == machine ? _self.machine : machine // ignore: cast_nullable_to_non_nullable
+as String,reason: freezed == reason ? _self.reason : reason // ignore: cast_nullable_to_non_nullable
+as String?,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class ScriptEvent_Reconnecting extends ScriptEvent {
+  const ScriptEvent_Reconnecting(): super._();
+  
+
+
+
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ScriptEvent_Reconnecting);
+}
+
+
+@override
+int get hashCode => runtimeType.hashCode;
+
+@override
+String toString() {
+    return 'ScriptEvent.reconnecting()';
+}
+
+
+}
+
+
+
+
+/// @nodoc
+
+
+class ScriptEvent_OwnerSeen extends ScriptEvent {
+  const ScriptEvent_OwnerSeen({required this.email, required this.key}): super._();
+  
+
+ final  String email;
+ final  String key;
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$ScriptEvent_OwnerSeenCopyWith<ScriptEvent_OwnerSeen> get copyWith => _$ScriptEvent_OwnerSeenCopyWithImpl<ScriptEvent_OwnerSeen>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is ScriptEvent_OwnerSeen&&(identical(other.email, email) || other.email == email)&&(identical(other.key, key) || other.key == key));
+}
+
+
+@override
+int get hashCode {
+    return Object.hash(runtimeType,email,key);
+}
+
+@override
+String toString() {
+    return 'ScriptEvent.ownerSeen(email: $email, key: $key)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $ScriptEvent_OwnerSeenCopyWith<$Res> implements $ScriptEventCopyWith<$Res> {
+  factory $ScriptEvent_OwnerSeenCopyWith(ScriptEvent_OwnerSeen value, $Res Function(ScriptEvent_OwnerSeen) _then) = _$ScriptEvent_OwnerSeenCopyWithImpl;
+@useResult
+$Res call({
+ String email, String key
+});
+
+
+
+
+}
+/// @nodoc
+class _$ScriptEvent_OwnerSeenCopyWithImpl<$Res>
+    implements $ScriptEvent_OwnerSeenCopyWith<$Res> {
+  _$ScriptEvent_OwnerSeenCopyWithImpl(this._self, this._then);
+
+  final ScriptEvent_OwnerSeen _self;
+  final $Res Function(ScriptEvent_OwnerSeen) _then;
+
+/// Create a copy of ScriptEvent
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? email = null,Object? key = null,}) {
+  return _then(ScriptEvent_OwnerSeen(
+email: null == email ? _self.email : email // ignore: cast_nullable_to_non_nullable
+as String,key: null == key ? _self.key : key // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
 // dart format on

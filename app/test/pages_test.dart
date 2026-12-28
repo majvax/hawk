@@ -265,8 +265,8 @@ void main() {
   testWidgets('the keyboard goes from the chosen machine to its Connect', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMessageHandler('hawk/video', (_) async => null);
     await open(tester, desktop, [machine('Living room PC')]);
-    // The two pages, log out, adding a machine or the overview, the machine.
-    for (var i = 0; i < 5; i++) {
+    // The three pages, log out, adding a machine or the overview, the machine.
+    for (var i = 0; i < 6; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -2994,5 +2994,60 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('doesn\'t allow shells'), findsOneWidget);
     expect(client.shell, isEmpty);
+  }, variant: both);
+
+  testWidgets('a script goes to machines by name, and says how it went on each', (tester) async {
+    final size = debugDefaultTargetPlatformOverride == TargetPlatform.android ? phone : desktop;
+    Machine linux(String name) => machine(name, hasScreen: false, scripts: const ['shell']);
+    final machines = [linux('db-1'), linux('mail'), linux('web-1'), linux('web-2'), machine('Studio', online: false)];
+    final client = await open(tester, size, machines);
+    await press(tester, 'SCRIPTS');
+    expect(find.text('offline'), findsOneWidget);
+    await tester.enterText(find.byType(TextField).first, 'nightly-backup --verify\n');
+    await press(tester, 'ALL 4 OF THESE');
+    await press(tester, 'RUN ON 4 MACHINES…');
+    // Named, before anything is sent.
+    expect(find.text('Run on 4 machines?'), findsOneWidget);
+    expect(client.scripts, isNull);
+    await picture(tester, 'scripts-review-${size.width.round()}');
+    await press(tester, 'RUN ON ALL 4 NOW');
+
+    client.scripts!.add(ScriptEvent.machines(machines: machines));
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    expect(client.reached, ['db-1', 'mail', 'web-1', 'web-2']);
+    for (final name in client.reached) {
+      client.scripts!
+        ..add(ScriptEvent.elevated(machine: name, elevated: true))
+        ..add(ScriptEvent.ready(machine: name));
+    }
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    final id = client.scriptsSaid.first.$3['id'];
+    void say(String name, int code, String output) {
+      final data = utf8.encode(output);
+      final state = {'id': id, 'state': 'done', 'code': code, 'length': data.length, 'from': 0};
+      client.scripts!
+        ..add(ScriptEvent.message(machine: name, op: 48, header: jsonEncode(state), data: Uint8List(0)))
+        ..add(ScriptEvent.message(machine: name, op: 49, header: jsonEncode({'id': id, 'offset': 0}), data: data));
+    }
+
+    say('db-1', 11, 'rsync: write failed on "/backup/db-1.tar": No space left on device (28)\n');
+    say('web-1', 0, 'copied 789 files, 37.3 GB in 23 s\nall good\n');
+    say('web-2', 0, 'copied 1204 files, 12.9 GB in 9 s\nall good\n');
+    say('mail', 0, '');
+    await tester.pumpAndSettle(const Duration(milliseconds: 200));
+    await picture(tester, 'scripts-${size.width.round()}');
+    expect(find.text('1 failed'), findsOneWidget);
+    expect(find.text('3 done'), findsOneWidget);
+    expect(find.text('2 machines'), findsOneWidget);
+    expect(find.textContaining('No space left'), findsOneWidget);
+    expect(find.text('It printed nothing.'), findsOneWidget);
+    expect(find.text('SEND AGAIN TO THE ONE THAT FAILED'), findsOneWidget);
+
+    // What's written is still there after a look at another page.
+    await tester.pump(const Duration(seconds: 6));
+    expect(client.scripts, isNull);
+    await press(tester, 'SETTINGS');
+    await press(tester, 'SCRIPTS');
+    expect(find.text('nightly-backup --verify\n'), findsOneWidget);
   }, variant: both);
 }

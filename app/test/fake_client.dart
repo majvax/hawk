@@ -257,6 +257,30 @@ class FakeClient implements Client {
   void askNumbers({required String machine, required int op, String? range}) =>
       numbersAsked.add('$machine $op${range == null ? '' : ' $range'}');
 
+  /// The connection scripts go over, while there's one, and its machines.
+  StreamController<ScriptEvent>? scripts;
+  List<String> reached = const [];
+
+  /// What was said to a machine over it, taken out as it's read.
+  final scriptsSaid = <(String, int, Map<String, Object?>, List<int>)>[];
+
+  @override
+  Stream<ScriptEvent> runScripts({required Map<String, String> owners}) =>
+      (scripts = StreamController<ScriptEvent>()).stream;
+
+  @override
+  void stopScripts() => scripts = null;
+
+  @override
+  void reachScripts({required List<String> machines}) => reached = machines..sort();
+
+  @override
+  void sendScript({required String machine, required int op, required String header, required List<int> data}) =>
+      scriptsSaid.add((machine, op, jsonDecode(header) as Map<String, Object?>, data));
+
+  @override
+  void elevateScripts({required String machine}) => calls.add('elevate $machine');
+
   @override
   void installUpdate({required String machine}) => calls.add('update $machine');
 
@@ -305,7 +329,9 @@ Machine machine(
   bool singleView = false,
   String? update,
   List<String>? tags = const [],
+  List<String> scripts = const [],
 }) => Machine(
+  scripts: scripts,
   id: name,
   name: name,
   hostname: name.toLowerCase().replaceAll(' ', '-'),

@@ -1,0 +1,300 @@
+import 'dart:convert';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:hawk/script_results.dart';
+import 'package:hawk/scripts.dart';
+import 'package:hawk/src/rust/api.dart';
+
+import 'fake_client.dart';
+
+ScriptResult result(
+  String machine,
+  String output, {
+  Phase phase = Phase.done,
+  int? code = 0,
+  String? message,
+  bool cut = false,
+}) => ScriptResult(machineId: machine, machine: machine, hostname: machine)
+  ..phase = phase
+  ..code = code
+  ..message = message
+  ..output = output
+  ..cut = cut;
+
+/// A runner, and the machines at the other end.
+class Setting {
+  Setting(this.clock, List<String> names) : machines = [for (final name in names) linux(name)] {
+    runner = ScriptRunner(
+      client,
+      owners: () => const {'friend@example.com': 'a key'},
+      onOwnerSeen: (email, key) => seen.add((email, key)),
+      stepUp: () async {
+        asked++;
+        return confirms;
+      },
+    );
+  }
+
+  static Machine linux(String name, {bool online = true}) => machine(name, online: online, scripts: const ['shell']);
+
+  final FakeAsync clock;
+  final client = FakeClient();
+  final List<Machine> machines;
+  late final ScriptRunner runner;
+  final seen = <(String, String)>[];
+  int asked = 0;
+  bool confirms = true;
+
+  void pass([Duration time = const Duration(milliseconds: 200)]) => clock.elapse(time);
+
+  void tell(ScriptEvent event) {
+    client.scripts!.add(event);
+    pass();
+  }
+
+  void letIn(String machine, {bool elevated = true}) {
+    tell(ScriptEvent.elevated(machine: machine, elevated: elevated));
+    tell(ScriptEvent.ready(machine: machine));
+  }
+
+  void say(String machine, int op, Map<String, Object?> header, [String data = '']) =>
+      tell(ScriptEvent.message(machine: machine, op: op, header: jsonEncode(header), data: utf8.encode(data)));
+
+  List<(String, int, Map<String, Object?>, List<int>)> heard() {
+    pass();
+    final heard = [...client.scriptsSaid];
+    client.scriptsSaid.clear();
+    return heard;
+  }
+
+  SentScript run({String script = 'echo hi', Machine? first, bool system = false}) {
+    final order = ScriptOrder(
+      name: 'Try',
+      language: 'shell',
+      minutes: 10,
+      system: system,
+      script: script,
+      machines: machines,
+    );
+    final id = runner.run(order, first: first);
+    return runner.sent.firstWhere((sent) => sent.id == id);
+  }
+}
+
+void main() {
+  test('the same output is one entry, and what failed goes first', () {
+    final groups = grouped([
+      result('web-1', 'Updated web-1 in 3.2s\n'),
+      result('db', 'tar: /srv: no space left on device\n', code: 2),
+      result('web-2', 'Updated web-2 in 14.75s\n'),
+      result('nas', 'still going 41%', phase: Phase.running, code: null),
+      result('web-3', 'Updated WEB-3 in 9s\n'),
+      result('mail', 'permission denied\n', code: 2),
+      result('old', '', phase: Phase.refused, code: null, message: 'too old'),
+    ]);
+    expect(
+      [for (final entry in groups) '${entry.title}: ${entry.results.map((result) => result.machine).join(' ')}'],
+      ['Exit code 2: db', 'Exit code 2: mail', 'Not sent: old', 'Running: nas', 'Done: web-1 web-2 web-3'],
+    );
+    expect(groups.first.bucket, Bucket.failed);
+  });
+
+  test('times, addresses and ids don\'t tell two apart, and words do', () {
+    String said(String output) => gist(result('pc', output));
+    expect(said('12:04:31 commit 9f1c2ab3 on 10.0.0.4'), said('08:59:02 commit 77aa01de on 192.168.1.20'));
+    expect(said('3 packages updated'), isNot(said('3 packages failed')));
+    expect(said('pcre is installed'), 'pcre is installed');
+    expect(said('a facade'), 'a facade');
+  });
+
+  test('what\'s meant for a terminal is left out', () {
+    expect(plain('\x1b[1;31merror\x1b[0m: no\r\n'), 'error: no\n');
+    expect(plain('10%\r50%\r100%\ndone'), '100%\ndone');
+    expect(plain('\x1b]0;title\x07text\x07'), 'text');
+  });
+
+  test('the last lines, and those searched for', () {
+    const output = 'one\ntwo\nthree\nfour\n\n';
+    final (lines, before) = lastLines(output, 2);
+    expect((lines.join(' '), before), ('three four', 2));
+    expect(lastLines('\n', 2).$1, isEmpty);
+    expect(matching(output, 'T'), ['two', 'three']);
+    final both = [result('a', 'disk full'), result('b', 'fine')];
+    expect(search(both, 'FULL').single.machine, 'a');
+    expect(search(both, ' '), hasLength(2));
+  });
+
+  test('a report has every machine, whatever came of it', () {
+    final sent = SentScript(
+      id: '1',
+      name: 'Try',
+      language: 'shell',
+      minutes: 1,
+      system: false,
+      at: DateTime(2026),
+      mine: true,
+    )..results.addAll([result('a', 'fine\n'), result('b', '', phase: Phase.timedOut), result('c', 'x', cut: true)]);
+    final text = report(sent);
+    expect(text, contains('1 failed, 2 done'));
+    expect(text, contains('=== b: Out of time ===\n(no output)'));
+    expect(text, contains('=== a: Done ===\nfine\n'));
+    expect(text.indexOf('=== b'), lessThan(text.indexOf('=== a')));
+    expect(summary(const []), 'Not sent to any machine');
+    expect(result('d', '', code: null).bucket, Bucket.failed);
+  });
+
+  test('a script is called after what it does', () {
+    expect(nameOf('#!/bin/bash\n# updates\nset -e\n\n  apt upgrade -y\n'), 'apt upgrade -y');
+    expect(nameOf('@echo off\r\nREM hello\r\nipconfig'), 'ipconfig');
+    expect(nameOf('# nothing\n'), 'Script');
+  });
+
+  test('a script goes to each machine, and its output comes back', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a', 'b']);
+      final sent = setting.run(script: 'x' * 20000);
+      setting.tell(ScriptEvent.machines(machines: setting.machines));
+      expect(setting.client.reached, ['a', 'b']);
+      expect(setting.heard(), isEmpty);
+      setting.letIn('a');
+      final said = setting.heard();
+      expect([for (final (to, op, _, data) in said) (to, op, data.length)], [('a', 32, 16384), ('a', 33, 3616)]);
+      expect(said.first.$3, {'id': sent.id, 'name': 'Try', 'language': 'shell', 'minutes': 10, 'length': 20000});
+      expect(said.last.$3, {'id': sent.id, 'offset': 16384});
+
+      setting.say('a', 48, {'id': sent.id, 'state': 'running', 'length': 0, 'from': 0});
+      // A letter cut in two by the messages.
+      final bytes = utf8.encode('é!');
+      for (final (offset, data) in [(0, bytes.sublist(0, 1)), (1, bytes.sublist(1))]) {
+        final header = jsonEncode({'id': sent.id, 'offset': offset});
+        setting.tell(ScriptEvent.message(machine: 'a', op: 49, header: header, data: data));
+      }
+      expect(sent.results.first.output, 'é!');
+      expect(setting.heard().last.$3, {'id': sent.id, 'received': 3});
+      setting.say('a', 48, {'id': sent.id, 'state': 'done', 'code': 0, 'length': 3, 'from': 0});
+      expect(sent.results.first.outcome, 'Done');
+      // Nothing more to hear from that one.
+      expect(setting.client.reached, ['b']);
+      setting.tell(const ScriptEvent.refused(machine: 'b', reason: 'its settings keep shells off'));
+      expect(summary(sent.results), '1 failed, 1 done');
+      expect(setting.client.scripts, isNotNull);
+      setting.pass(const Duration(seconds: 6));
+      expect(setting.client.scripts, isNull);
+      setting.runner.dispose();
+    });
+  });
+
+  test('a dropped link asks for the rest, and never runs it twice', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a']);
+      final sent = setting.run();
+      setting.tell(ScriptEvent.machines(machines: setting.machines));
+      setting.letIn('a');
+      setting.say('a', 48, {'id': sent.id, 'state': 'running', 'length': 0, 'from': 0});
+      setting.say('a', 49, {'id': sent.id, 'offset': 0}, 'one ');
+      setting.heard();
+
+      setting.tell(const ScriptEvent.reconnecting());
+      expect(sent.results.single.outcome, 'Running, out of reach');
+      setting.letIn('a');
+      final (_, op, header, _) = setting.heard().single;
+      expect((op, header['offset']), (34, 4));
+
+      setting.tell(const ScriptEvent.ended(machine: 'a'));
+      setting.letIn('a');
+      expect(setting.heard().single.$2, 34);
+      // Printed more meanwhile than the machine keeps.
+      setting.say('a', 48, {'id': sent.id, 'state': 'done', 'code': 1, 'length': 13, 'from': 10});
+      setting.say('a', 49, {'id': sent.id, 'offset': 10}, 'end');
+      final result = sent.results.single;
+      expect((result.output, result.cut, result.outcome), ('end', true, 'Exit code 1'));
+      setting.runner.dispose();
+    });
+  });
+
+  test('a fresh code is asked for once, for all of them', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a', 'b']);
+      final sent = setting.run();
+      setting.tell(ScriptEvent.machines(machines: setting.machines));
+      for (final name in ['a', 'b']) {
+        setting.client.scripts!.add(ScriptEvent.elevated(machine: name, elevated: false));
+        setting.client.scripts!.add(ScriptEvent.ready(machine: name));
+      }
+      setting.pass();
+      expect(setting.asked, 1);
+      expect(setting.heard(), isEmpty);
+      expect(setting.client.calls, ['elevate a', 'elevate b']);
+      setting.tell(const ScriptEvent.elevated(machine: 'a', elevated: true));
+      expect(setting.heard().single.$2, 32);
+      setting.tell(const ScriptEvent.elevated(machine: 'b', elevated: false));
+      expect(sent.results.last.message, 'It needs a fresh code.');
+      setting.runner.dispose();
+    });
+  });
+
+  test('one first, then the others, and all are stopped', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a', 'b']);
+      final sent = setting.run(first: setting.machines.first, system: true);
+      setting.tell(ScriptEvent.machines(machines: setting.machines));
+      expect(
+        [setting.client.reached, sent.rest],
+        [
+          ['a'],
+          ['b'],
+        ],
+      );
+      setting.letIn('a');
+      expect(setting.heard().single.$3['account'], 'system');
+      setting.runner.runRest(sent, setting.machines);
+      setting.pass();
+      expect(setting.client.reached, ['a', 'b']);
+      expect(sent.rest, isEmpty);
+      setting.letIn('b');
+      setting.heard();
+      setting.runner.stop(sent);
+      expect([for (final (to, op, _, _) in setting.heard()) (to, op)], [('a', 36), ('b', 36)]);
+      setting.runner.dispose();
+    });
+  });
+
+  test('earlier ones are found, and read when asked', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a']);
+      setting.runner.lookBack([...setting.machines, Setting.linux('off', online: false), machine('old')]);
+      expect(setting.runner.looking, isTrue);
+      setting.tell(ScriptEvent.machines(machines: setting.machines));
+      setting.letIn('a');
+      expect(setting.heard().single.$2, 37);
+      final runs = [
+        {'id': 'x', 'name': 'Before', 'language': 'shell', 'state': 'done', 'code': 0, 'sent': 5, 'length': 3},
+        {'id': 'y', 'state': 'something new'},
+      ];
+      setting.say('a', 50, {'id': 'runs', 'last': true}, jsonEncode(runs));
+      final sent = setting.runner.sent.single;
+      expect((setting.runner.looking, sent.name, sent.results.single.loaded), (false, 'Before', false));
+      setting.runner.read(sent);
+      setting.pass();
+      setting.letIn('a');
+      expect(setting.heard().single.$3, {'id': 'x', 'offset': 0});
+      setting.say('a', 48, {'id': 'x', 'state': 'done', 'code': 0, 'length': 3, 'from': 0});
+      setting.say('a', 49, {'id': 'x', 'offset': 0}, 'yes');
+      expect((sent.results.single.output, sent.results.single.loaded), ('yes', true));
+      setting.runner.dispose();
+    });
+  });
+
+  test('a machine that\'s gone is said so', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a', 'b']);
+      final sent = setting.run();
+      setting.tell(ScriptEvent.machines(machines: [Setting.linux('b', online: false)]));
+      expect([for (final result in sent.results) result.outcome], ['Not sent', 'Out of reach, sent once it\'s back']);
+      setting.tell(const ScriptEvent.ownerSeen(email: 'friend@example.com', key: 'new'));
+      expect(setting.seen.single.$2, 'new');
+      setting.runner.dispose();
+    });
+  });
+}

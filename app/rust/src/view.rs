@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::Receiver;
 use tokio::time::MissedTickBehavior;
 
-use crate::api::{AppEvent, Machine, PcDisplay, SoundOutput, lock};
+use crate::api::{AppEvent, Machine, PcDisplay, ScriptEvent, SoundOutput, lock};
 use crate::files::{self, Files};
 use crate::pictures::Pictures;
 use crate::sound::Sound;
@@ -81,7 +81,7 @@ pub fn act(
     }
 }
 
-fn list(machines: &[protocol::Machine]) -> AppEvent {
+fn list(machines: &[protocol::Machine]) -> Vec<Machine> {
     let mut machines: Vec<_> = machines
         .iter()
         .map(|machine| Machine {
@@ -96,6 +96,7 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
             has_screen: machine.has_screen(),
             can_send_files: machine.role.can_use_files() && machine.has_files(),
             can_shell: machine.role.can_open_shells() && machine.has_shell(),
+            scripts: if machine.role.can_open_shells() { machine.scripts.clone() } else { Vec::new() },
             can_power: machine.role.can_control() && machine.power,
             can_sleep: machine.sleep,
             can_hibernate: machine.hibernate,
@@ -121,7 +122,7 @@ fn list(machines: &[protocol::Machine]) -> AppEvent {
         })
         .collect();
     machines.sort_by_key(|machine| (!machine.online, machine.name.to_lowercase()));
-    AppEvent::Machines { machines }
+    machines
 }
 
 /// None for what makes no sense.
@@ -190,6 +191,32 @@ pub async fn run(
         };
         events.extend(end_pictures(screen));
         if !events.into_iter().all(&report) {
+            return;
+        }
+    }
+}
+
+/// The same for the connection scripts go over.
+pub async fn run_scripts(mut news: Receiver<News>, report: impl Fn(ScriptEvent) -> bool) {
+    while let Some(news) = news.recv().await {
+        let event = match news {
+            News::Machines(machines) => ScriptEvent::Machines { machines: list(&machines) },
+            News::Reconnecting { .. } => ScriptEvent::Reconnecting,
+            News::OwnerSeen { email, key } => ScriptEvent::OwnerSeen { email, key: to_base64(&key) },
+            News::Numbers { machine, numbers } => match numbers {
+                Numbers::Ready => ScriptEvent::Ready { machine },
+                Numbers::Elevated(elevated) => ScriptEvent::Elevated { machine, elevated },
+                Numbers::Message(Message { op, header, data }) => {
+                    ScriptEvent::Message { machine, op, header: header.to_string(), data }
+                }
+                Numbers::Ended => ScriptEvent::Ended { machine },
+                Numbers::Refused(reason) => ScriptEvent::Refused { machine, reason: Some(reason) },
+                Numbers::Unsupported => ScriptEvent::Refused { machine, reason: None },
+            },
+            // The other connection says so too.
+            _ => continue,
+        };
+        if !report(event) {
             return;
         }
     }
@@ -269,6 +296,7 @@ fn on_news(
         News::Numbers { machine, numbers } => Some(match numbers {
             Numbers::Ready => AppEvent::NumbersReady { machine },
             Numbers::Message(message) => AppEvent::Numbers { machine, op: message.op, data: metrics(message)? },
+            Numbers::Elevated(_) | Numbers::Ended => return None, // only for shells
             Numbers::Refused(reason) => AppEvent::NoNumbers { machine, reason: Some(reason) },
             Numbers::Unsupported => AppEvent::NoNumbers { machine, reason: None },
         }),
@@ -321,7 +349,7 @@ fn on_news(
             Some(AppEvent::Reconnecting { reason })
         }
         News::Connected => Some(AppEvent::Connected),
-        News::Machines(machines) => Some(list(&machines)),
+        News::Machines(machines) => Some(AppEvent::Machines { machines: list(&machines) }),
         News::SignedOut => Some(AppEvent::SignedOut { reason: "the session is over: sign in again".into(), over: true }),
         News::Incompatible(how) => {
             Some(AppEvent::SignedOut { reason: incompatible(how).unwrap_or_default().into(), over: false })

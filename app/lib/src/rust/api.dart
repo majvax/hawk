@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `chord`, `files`, `input`, `issued_after`, `lock`, `metrics_header`, `sign`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `chord`, `files`, `input`, `issued_after`, `lock`, `metrics_header`, `settings`, `sign`, `with`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -71,6 +71,9 @@ abstract class Client implements RustOpaqueInterface {
     required PlatformInt64 size,
     required LocalFile to,
   });
+
+  /// After [`Client::step_up`].
+  void elevateScripts({required String machine});
 
   /// `started` tells it from another that got its number since. Answered
   /// with [`AppEvent::ProcessEnded`].
@@ -147,6 +150,9 @@ abstract class Client implements RustOpaqueInterface {
   /// capitalising it mustn't make Ctrl+C into Ctrl+Shift+C.
   void pressShortcut({required String text, required List<String> held});
 
+  /// The machines to reach, each whenever it's online.
+  void reachScripts({required List<String> machines});
+
   /// Answered with [`AppEvent::Clipboard`], or [`AppEvent::Picture`] and the
   /// others about pictures.
   void readClipboard();
@@ -175,6 +181,10 @@ abstract class Client implements RustOpaqueInterface {
   /// owner's key is another one is refused.
   Stream<AppEvent> run({required Map<String, String> owners});
 
+  /// Connects once more, for scripts, until [`Client::stop_scripts`].
+  /// `owners` as for [`Client::run`].
+  Stream<ScriptEvent> runScripts({required Map<String, String> owners});
+
   /// Shows that display to everyone watching. Answered with
   /// [`AppEvent::Displays`].
   void selectDisplay({required String id});
@@ -186,6 +196,14 @@ abstract class Client implements RustOpaqueInterface {
   /// Encodes the stream at that preset, for everyone watching. Answered with
   /// [`AppEvent::Quality`].
   void selectQuality({required String preset});
+
+  /// To one of those that's [`ScriptEvent::Ready`]; lost otherwise.
+  void sendScript({
+    required String machine,
+    required int op,
+    required String header,
+    required List<int> data,
+  });
 
   /// To the machine's shells, as [`AppEvent::Shell`] is from them.
   void sendShell({
@@ -232,6 +250,9 @@ abstract class Client implements RustOpaqueInterface {
   Future<void> stepUp({required String code});
 
   void stop();
+
+  /// Machines go on with what they have.
+  void stopScripts();
 
   /// Goes by this key for that person from now on: see [`Client::run`].
   void trust({required String email, required String key});
@@ -515,6 +536,9 @@ class Machine {
   /// Whether it can have shells, and this account's role opens them.
   final bool canShell;
 
+  /// The kinds of script it runs for this account, while it's online.
+  final List<String> scripts;
+
   /// Whether it takes these, and this account's role may ask.
   final bool canPower;
   final bool canSleep;
@@ -582,6 +606,7 @@ class Machine {
     required this.hasScreen,
     required this.canSendFiles,
     required this.canShell,
+    required this.scripts,
     required this.canPower,
     required this.canSleep,
     required this.canHibernate,
@@ -619,6 +644,7 @@ class Machine {
       hasScreen.hashCode ^
       canSendFiles.hashCode ^
       canShell.hashCode ^
+      scripts.hashCode ^
       canPower.hashCode ^
       canSleep.hashCode ^
       canHibernate.hashCode ^
@@ -658,6 +684,7 @@ class Machine {
           hasScreen == other.hasScreen &&
           canSendFiles == other.canSendFiles &&
           canShell == other.canShell &&
+          scripts == other.scripts &&
           canPower == other.canPower &&
           canSleep == other.canSleep &&
           canHibernate == other.canHibernate &&
@@ -782,6 +809,53 @@ class RemoteFile {
           name == other.name &&
           size == other.size &&
           modified == other.modified;
+}
+
+@freezed
+sealed class ScriptEvent with _$ScriptEvent {
+  const ScriptEvent._();
+
+  /// The machines, each time one changes.
+  const factory ScriptEvent.machines({required List<Machine> machines}) =
+      ScriptEvent_Machines;
+
+  /// This one takes [`Client::send_script`], and knows of nothing it was
+  /// asked before.
+  const factory ScriptEvent.ready({required String machine}) =
+      ScriptEvent_Ready;
+
+  /// Whether that gets through; if not, ask for a code, step up, and
+  /// [`Client::elevate_scripts`].
+  const factory ScriptEvent.elevated({
+    required String machine,
+    required bool elevated,
+  }) = ScriptEvent_Elevated;
+
+  /// An op, a JSON header and bytes, as in machine/service/scripts.hpp.
+  const factory ScriptEvent.message({
+    required String machine,
+    required int op,
+    required String header,
+    required Uint8List data,
+  }) = ScriptEvent_Message;
+
+  /// It went away. It's ready again once it's back.
+  const factory ScriptEvent.ended({required String machine}) =
+      ScriptEvent_Ended;
+
+  /// It takes none from us, and why; without a reason, the relay is too old
+  /// to pass them on.
+  const factory ScriptEvent.refused({required String machine, String? reason}) =
+      ScriptEvent_Refused;
+
+  /// The link dropped; it's being made again. No machine is ready.
+  const factory ScriptEvent.reconnecting() = ScriptEvent_Reconnecting;
+
+  /// As [`AppEvent::OwnerSeen`].
+  const factory ScriptEvent.ownerSeen({
+    required String email,
+    required String key,
+  }) = ScriptEvent_OwnerSeen;
 }
 
 /// When and how long a share grants access, and to what. Times are Unix

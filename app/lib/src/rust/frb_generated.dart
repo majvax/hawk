@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1577151081;
+  int get rustContentHash => -2104729350;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -140,6 +140,11 @@ abstract class RustLibApi extends BaseApi {
     required String name,
     required PlatformInt64 size,
     required LocalFile to,
+  });
+
+  void crateApiClientElevateScripts({
+    required Client that,
+    required String machine,
   });
 
   void crateApiClientEndProcess({
@@ -227,6 +232,11 @@ abstract class RustLibApi extends BaseApi {
     required List<String> held,
   });
 
+  void crateApiClientReachScripts({
+    required Client that,
+    required List<String> machines,
+  });
+
   void crateApiClientReadClipboard({required Client that});
 
   void crateApiClientReadConfig({required Client that});
@@ -244,6 +254,11 @@ abstract class RustLibApi extends BaseApi {
     required Map<String, String> owners,
   });
 
+  Stream<ScriptEvent> crateApiClientRunScripts({
+    required Client that,
+    required Map<String, String> owners,
+  });
+
   void crateApiClientSelectDisplay({required Client that, required String id});
 
   void crateApiClientSelectOutput({required Client that, required String id});
@@ -251,6 +266,14 @@ abstract class RustLibApi extends BaseApi {
   void crateApiClientSelectQuality({
     required Client that,
     required String preset,
+  });
+
+  void crateApiClientSendScript({
+    required Client that,
+    required String machine,
+    required int op,
+    required String header,
+    required List<int> data,
   });
 
   void crateApiClientSendShell({
@@ -298,6 +321,8 @@ abstract class RustLibApi extends BaseApi {
   });
 
   void crateApiClientStop({required Client that});
+
+  void crateApiClientStopScripts({required Client that});
 
   void crateApiClientTrust({
     required Client that,
@@ -780,6 +805,39 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  void crateApiClientElevateScripts({
+    required Client that,
+    required String machine,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerClient(
+            that,
+            serializer,
+          );
+          sse_encode_String(machine, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiClientElevateScriptsConstMeta,
+        argValues: [that, machine],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiClientElevateScriptsConstMeta =>
+      const TaskConstMeta(
+        debugName: "Client_elevate_scripts",
+        argNames: ["that", "machine"],
+      );
+
+  @override
   void crateApiClientEndProcess({
     required Client that,
     required PlatformInt64 pid,
@@ -795,7 +853,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_i_64(pid, serializer);
           sse_encode_i_64(started, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -831,7 +889,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(code, serializer);
           sse_encode_String(key, serializer);
           sse_encode_String(proof, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -866,7 +924,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 16,
             port: port_,
           );
         },
@@ -900,7 +958,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(key, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 17)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -932,7 +990,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(machine, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 17)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -961,7 +1019,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -987,7 +1045,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1022,7 +1080,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 20,
+            funcId: 21,
             port: port_,
           );
         },
@@ -1055,7 +1113,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 22,
             port: port_,
           );
         },
@@ -1089,7 +1147,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_f_64(x, serializer);
           sse_encode_f_64(y, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1118,7 +1176,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_bool(muted, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1146,7 +1204,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_enrollment,
@@ -1175,7 +1233,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -1205,7 +1263,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(text, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 27)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1240,7 +1298,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1278,7 +1336,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_list_String(ids, serializer);
           sse_encode_f_64(x, serializer);
           sse_encode_f_64(y, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 28)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 29)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1311,7 +1369,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_power_action(action, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 29)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 30)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1345,7 +1403,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_mouse_button(button, serializer);
           sse_encode_bool(down, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 30)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 31)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1379,7 +1437,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(code, serializer);
           sse_encode_bool(down, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 31)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 32)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1407,7 +1465,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 32)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 33)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1439,7 +1497,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(text, serializer);
           sse_encode_list_String(held, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 33)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 34)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1459,6 +1517,38 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  void crateApiClientReachScripts({
+    required Client that,
+    required List<String> machines,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerClient(
+            that,
+            serializer,
+          );
+          sse_encode_list_String(machines, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiClientReachScriptsConstMeta,
+        argValues: [that, machines],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiClientReachScriptsConstMeta => const TaskConstMeta(
+    debugName: "Client_reach_scripts",
+    argNames: ["that", "machines"],
+  );
+
+  @override
   void crateApiClientReadClipboard({required Client that}) {
     return handler.executeSync(
       SyncTask(
@@ -1468,7 +1558,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 34)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 36)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1497,7 +1587,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 35)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 37)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1523,7 +1613,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 36)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 38)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -1546,7 +1636,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(session, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 37)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 39)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -1573,7 +1663,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 38)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 40)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1600,7 +1690,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 39)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1639,7 +1729,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 40,
+              funcId: 42,
               port: port_,
             );
           },
@@ -1662,6 +1752,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Stream<ScriptEvent> crateApiClientRunScripts({
+    required Client that,
+    required Map<String, String> owners,
+  }) {
+    final events = RustStreamSink<ScriptEvent>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerClient(
+              that,
+              serializer,
+            );
+            sse_encode_Map_String_String_None(owners, serializer);
+            sse_encode_StreamSink_script_event_Sse(events, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 43,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: null,
+          ),
+          constMeta: kCrateApiClientRunScriptsConstMeta,
+          argValues: [that, owners, events],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return events.stream;
+  }
+
+  TaskConstMeta get kCrateApiClientRunScriptsConstMeta => const TaskConstMeta(
+    debugName: "Client_run_scripts",
+    argNames: ["that", "owners", "events"],
+  );
+
+  @override
   void crateApiClientSelectDisplay({required Client that, required String id}) {
     return handler.executeSync(
       SyncTask(
@@ -1672,7 +1804,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 41)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1702,7 +1834,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(id, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 42)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 45)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1734,7 +1866,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(preset, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 43)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 46)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1754,6 +1886,44 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  void crateApiClientSendScript({
+    required Client that,
+    required String machine,
+    required int op,
+    required String header,
+    required List<int> data,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerClient(
+            that,
+            serializer,
+          );
+          sse_encode_String(machine, serializer);
+          sse_encode_u_8(op, serializer);
+          sse_encode_String(header, serializer);
+          sse_encode_list_prim_u_8_loose(data, serializer);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 47)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiClientSendScriptConstMeta,
+        argValues: [that, machine, op, header, data],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiClientSendScriptConstMeta => const TaskConstMeta(
+    debugName: "Client_send_script",
+    argNames: ["that", "machine", "op", "header", "data"],
+  );
+
+  @override
   void crateApiClientSendShell({
     required Client that,
     required int op,
@@ -1771,7 +1941,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_8(op, serializer);
           sse_encode_String(header, serializer);
           sse_encode_list_prim_u_8_loose(data, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 44)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1799,7 +1969,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 45)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_opt_String,
@@ -1826,7 +1996,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(rules, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 46)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 50)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1860,7 +2030,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(machine, serializer);
           sse_encode_String(key, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 47)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 51)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_signed,
@@ -1896,7 +2066,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(machine, serializer);
           sse_encode_String(recipient, serializer);
           sse_encode_opt_String(before, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 48)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 52)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_signed,
@@ -1935,7 +2105,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(recipient, serializer);
           sse_encode_box_autoadd_share_terms(terms, serializer);
           sse_encode_opt_String(before, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 49)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 53)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_signed,
@@ -1974,7 +2144,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 50,
+            funcId: 54,
             port: port_,
           );
         },
@@ -2011,7 +2181,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 51,
+            funcId: 55,
             port: port_,
           );
         },
@@ -2041,7 +2211,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 52)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 56)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2056,6 +2226,32 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiClientStopConstMeta =>
       const TaskConstMeta(debugName: "Client_stop", argNames: ["that"]);
+
+  @override
+  void crateApiClientStopScripts({required Client that}) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerClient(
+            that,
+            serializer,
+          );
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 57)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiClientStopScriptsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiClientStopScriptsConstMeta =>
+      const TaskConstMeta(debugName: "Client_stop_scripts", argNames: ["that"]);
 
   @override
   void crateApiClientTrust({
@@ -2073,7 +2269,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(email, serializer);
           sse_encode_String(key, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 53)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 58)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2107,7 +2303,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_f_64(x, serializer);
           sse_encode_f_64(y, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 54)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 59)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2136,7 +2332,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(text, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 55)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 60)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2173,7 +2369,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 56,
+            funcId: 61,
             port: port_,
           );
         },
@@ -2209,7 +2405,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(machine, serializer);
           sse_encode_bool(screen, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 57)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 62)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2241,7 +2437,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_bool(wanted, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 58)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 63)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -2278,7 +2474,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 59,
+            funcId: 64,
             port: port_,
           );
         },
@@ -2307,7 +2503,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 60,
+            funcId: 65,
             port: port_,
           );
         },
@@ -2334,7 +2530,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 61,
+            funcId: 66,
             port: port_,
           );
         },
@@ -2362,7 +2558,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 62,
+            funcId: 67,
             port: port_,
           );
         },
@@ -2389,7 +2585,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 63,
+            funcId: 68,
             port: port_,
           );
         },
@@ -2416,7 +2612,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 64,
+            funcId: 69,
             port: port_,
           );
         },
@@ -2486,6 +2682,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   RustStreamSink<AppEvent> dco_decode_StreamSink_app_event_Sse(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
+  RustStreamSink<ScriptEvent> dco_decode_StreamSink_script_event_Sse(
+    dynamic raw,
+  ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     throw UnimplementedError();
   }
@@ -2782,8 +2986,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Machine dco_decode_machine(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 33)
-      throw Exception('unexpected arr length: expect 33 but see ${arr.length}');
+    if (arr.length != 34)
+      throw Exception('unexpected arr length: expect 34 but see ${arr.length}');
     return Machine(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -2796,28 +3000,29 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       hasScreen: dco_decode_bool(arr[8]),
       canSendFiles: dco_decode_bool(arr[9]),
       canShell: dco_decode_bool(arr[10]),
-      canPower: dco_decode_bool(arr[11]),
-      canSleep: dco_decode_bool(arr[12]),
-      canHibernate: dco_decode_bool(arr[13]),
-      canPressSas: dco_decode_bool(arr[14]),
-      listsOutputs: dco_decode_bool(arr[15]),
-      version: dco_decode_opt_String(arr[16]),
-      update: dco_decode_opt_String(arr[17]),
-      hasMetrics: dco_decode_bool(arr[18]),
-      canSeeMetrics: dco_decode_bool(arr[19]),
-      canSeeConfig: dco_decode_bool(arr[20]),
-      canEndProcesses: dco_decode_bool(arr[21]),
-      publicKey: dco_decode_opt_String(arr[22]),
-      verified: dco_decode_bool(arr[23]),
-      keyStorage: dco_decode_opt_String(arr[24]),
-      enrollCode: dco_decode_opt_String(arr[25]),
-      enrollProof: dco_decode_opt_String(arr[26]),
-      connectedAt: dco_decode_opt_String(arr[27]),
-      lastSeen: dco_decode_opt_box_autoadd_i_64(arr[28]),
-      accessEnds: dco_decode_opt_box_autoadd_i_64(arr[29]),
-      singleView: dco_decode_bool(arr[30]),
-      watching: dco_decode_opt_list_String(arr[31]),
-      tags: dco_decode_opt_list_String(arr[32]),
+      scripts: dco_decode_list_String(arr[11]),
+      canPower: dco_decode_bool(arr[12]),
+      canSleep: dco_decode_bool(arr[13]),
+      canHibernate: dco_decode_bool(arr[14]),
+      canPressSas: dco_decode_bool(arr[15]),
+      listsOutputs: dco_decode_bool(arr[16]),
+      version: dco_decode_opt_String(arr[17]),
+      update: dco_decode_opt_String(arr[18]),
+      hasMetrics: dco_decode_bool(arr[19]),
+      canSeeMetrics: dco_decode_bool(arr[20]),
+      canSeeConfig: dco_decode_bool(arr[21]),
+      canEndProcesses: dco_decode_bool(arr[22]),
+      publicKey: dco_decode_opt_String(arr[23]),
+      verified: dco_decode_bool(arr[24]),
+      keyStorage: dco_decode_opt_String(arr[25]),
+      enrollCode: dco_decode_opt_String(arr[26]),
+      enrollProof: dco_decode_opt_String(arr[27]),
+      connectedAt: dco_decode_opt_String(arr[28]),
+      lastSeen: dco_decode_opt_box_autoadd_i_64(arr[29]),
+      accessEnds: dco_decode_opt_box_autoadd_i_64(arr[30]),
+      singleView: dco_decode_bool(arr[31]),
+      watching: dco_decode_opt_list_String(arr[32]),
+      tags: dco_decode_opt_list_String(arr[33]),
     );
   }
 
@@ -2927,6 +3132,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       size: dco_decode_i_64(arr[1]),
       modified: dco_decode_i_64(arr[2]),
     );
+  }
+
+  @protected
+  ScriptEvent dco_decode_script_event(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return ScriptEvent_Machines(machines: dco_decode_list_machine(raw[1]));
+      case 1:
+        return ScriptEvent_Ready(machine: dco_decode_String(raw[1]));
+      case 2:
+        return ScriptEvent_Elevated(
+          machine: dco_decode_String(raw[1]),
+          elevated: dco_decode_bool(raw[2]),
+        );
+      case 3:
+        return ScriptEvent_Message(
+          machine: dco_decode_String(raw[1]),
+          op: dco_decode_u_8(raw[2]),
+          header: dco_decode_String(raw[3]),
+          data: dco_decode_list_prim_u_8_strict(raw[4]),
+        );
+      case 4:
+        return ScriptEvent_Ended(machine: dco_decode_String(raw[1]));
+      case 5:
+        return ScriptEvent_Refused(
+          machine: dco_decode_String(raw[1]),
+          reason: dco_decode_opt_String(raw[2]),
+        );
+      case 6:
+        return ScriptEvent_Reconnecting();
+      case 7:
+        return ScriptEvent_OwnerSeen(
+          email: dco_decode_String(raw[1]),
+          key: dco_decode_String(raw[2]),
+        );
+      default:
+        throw Exception("unreachable");
+    }
   }
 
   @protected
@@ -3089,6 +3333,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   RustStreamSink<AppEvent> sse_decode_StreamSink_app_event_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
+  RustStreamSink<ScriptEvent> sse_decode_StreamSink_script_event_Sse(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -3475,6 +3727,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_hasScreen = sse_decode_bool(deserializer);
     var var_canSendFiles = sse_decode_bool(deserializer);
     var var_canShell = sse_decode_bool(deserializer);
+    var var_scripts = sse_decode_list_String(deserializer);
     var var_canPower = sse_decode_bool(deserializer);
     var var_canSleep = sse_decode_bool(deserializer);
     var var_canHibernate = sse_decode_bool(deserializer);
@@ -3509,6 +3762,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       hasScreen: var_hasScreen,
       canSendFiles: var_canSendFiles,
       canShell: var_canShell,
+      scripts: var_scripts,
       canPower: var_canPower,
       canSleep: var_canSleep,
       canHibernate: var_canHibernate,
@@ -3665,6 +3919,54 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_size = sse_decode_i_64(deserializer);
     var var_modified = sse_decode_i_64(deserializer);
     return RemoteFile(name: var_name, size: var_size, modified: var_modified);
+  }
+
+  @protected
+  ScriptEvent sse_decode_script_event(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_machines = sse_decode_list_machine(deserializer);
+        return ScriptEvent_Machines(machines: var_machines);
+      case 1:
+        var var_machine = sse_decode_String(deserializer);
+        return ScriptEvent_Ready(machine: var_machine);
+      case 2:
+        var var_machine = sse_decode_String(deserializer);
+        var var_elevated = sse_decode_bool(deserializer);
+        return ScriptEvent_Elevated(
+          machine: var_machine,
+          elevated: var_elevated,
+        );
+      case 3:
+        var var_machine = sse_decode_String(deserializer);
+        var var_op = sse_decode_u_8(deserializer);
+        var var_header = sse_decode_String(deserializer);
+        var var_data = sse_decode_list_prim_u_8_strict(deserializer);
+        return ScriptEvent_Message(
+          machine: var_machine,
+          op: var_op,
+          header: var_header,
+          data: var_data,
+        );
+      case 4:
+        var var_machine = sse_decode_String(deserializer);
+        return ScriptEvent_Ended(machine: var_machine);
+      case 5:
+        var var_machine = sse_decode_String(deserializer);
+        var var_reason = sse_decode_opt_String(deserializer);
+        return ScriptEvent_Refused(machine: var_machine, reason: var_reason);
+      case 6:
+        return ScriptEvent_Reconnecting();
+      case 7:
+        var var_email = sse_decode_String(deserializer);
+        var var_key = sse_decode_String(deserializer);
+        return ScriptEvent_OwnerSeen(email: var_email, key: var_key);
+      default:
+        throw UnimplementedError('');
+    }
   }
 
   @protected
@@ -3847,6 +4149,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.setupAndSerialize(
         codec: SseCodec(
           decodeSuccessData: sse_decode_app_event,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_script_event_Sse(
+    RustStreamSink<ScriptEvent> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_script_event,
           decodeErrorData: sse_decode_AnyhowException,
         ),
       ),
@@ -4222,6 +4541,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.hasScreen, serializer);
     sse_encode_bool(self.canSendFiles, serializer);
     sse_encode_bool(self.canShell, serializer);
+    sse_encode_list_String(self.scripts, serializer);
     sse_encode_bool(self.canPower, serializer);
     sse_encode_bool(self.canSleep, serializer);
     sse_encode_bool(self.canHibernate, serializer);
@@ -4365,6 +4685,50 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_i_64(self.size, serializer);
     sse_encode_i_64(self.modified, serializer);
+  }
+
+  @protected
+  void sse_encode_script_event(ScriptEvent self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case ScriptEvent_Machines(machines: final machines):
+        sse_encode_i_32(0, serializer);
+        sse_encode_list_machine(machines, serializer);
+      case ScriptEvent_Ready(machine: final machine):
+        sse_encode_i_32(1, serializer);
+        sse_encode_String(machine, serializer);
+      case ScriptEvent_Elevated(
+        machine: final machine,
+        elevated: final elevated,
+      ):
+        sse_encode_i_32(2, serializer);
+        sse_encode_String(machine, serializer);
+        sse_encode_bool(elevated, serializer);
+      case ScriptEvent_Message(
+        machine: final machine,
+        op: final op,
+        header: final header,
+        data: final data,
+      ):
+        sse_encode_i_32(3, serializer);
+        sse_encode_String(machine, serializer);
+        sse_encode_u_8(op, serializer);
+        sse_encode_String(header, serializer);
+        sse_encode_list_prim_u_8_strict(data, serializer);
+      case ScriptEvent_Ended(machine: final machine):
+        sse_encode_i_32(4, serializer);
+        sse_encode_String(machine, serializer);
+      case ScriptEvent_Refused(machine: final machine, reason: final reason):
+        sse_encode_i_32(5, serializer);
+        sse_encode_String(machine, serializer);
+        sse_encode_opt_String(reason, serializer);
+      case ScriptEvent_Reconnecting():
+        sse_encode_i_32(6, serializer);
+      case ScriptEvent_OwnerSeen(email: final email, key: final key):
+        sse_encode_i_32(7, serializer);
+        sse_encode_String(email, serializer);
+        sse_encode_String(key, serializer);
+    }
   }
 
   @protected
@@ -4546,6 +4910,10 @@ class ClientImpl extends RustOpaque implements Client {
     to: to,
   );
 
+  /// After [`Client::step_up`].
+  void elevateScripts({required String machine}) => RustLib.instance.api
+      .crateApiClientElevateScripts(that: this, machine: machine);
+
   /// `started` tells it from another that got its number since. Answered
   /// with [`AppEvent::ProcessEnded`].
   void endProcess({
@@ -4666,6 +5034,10 @@ class ClientImpl extends RustOpaque implements Client {
         held: held,
       );
 
+  /// The machines to reach, each whenever it's online.
+  void reachScripts({required List<String> machines}) => RustLib.instance.api
+      .crateApiClientReachScripts(that: this, machines: machines);
+
   /// Answered with [`AppEvent::Clipboard`], or [`AppEvent::Picture`] and the
   /// others about pictures.
   void readClipboard() =>
@@ -4693,6 +5065,11 @@ class ClientImpl extends RustOpaque implements Client {
   Stream<AppEvent> run({required Map<String, String> owners}) =>
       RustLib.instance.api.crateApiClientRun(that: this, owners: owners);
 
+  /// Connects once more, for scripts, until [`Client::stop_scripts`].
+  /// `owners` as for [`Client::run`].
+  Stream<ScriptEvent> runScripts({required Map<String, String> owners}) =>
+      RustLib.instance.api.crateApiClientRunScripts(that: this, owners: owners);
+
   /// Shows that display to everyone watching. Answered with
   /// [`AppEvent::Displays`].
   void selectDisplay({required String id}) =>
@@ -4707,6 +5084,20 @@ class ClientImpl extends RustOpaque implements Client {
   /// [`AppEvent::Quality`].
   void selectQuality({required String preset}) => RustLib.instance.api
       .crateApiClientSelectQuality(that: this, preset: preset);
+
+  /// To one of those that's [`ScriptEvent::Ready`]; lost otherwise.
+  void sendScript({
+    required String machine,
+    required int op,
+    required String header,
+    required List<int> data,
+  }) => RustLib.instance.api.crateApiClientSendScript(
+    that: this,
+    machine: machine,
+    op: op,
+    header: header,
+    data: data,
+  );
 
   /// To the machine's shells, as [`AppEvent::Shell`] is from them.
   void sendShell({
@@ -4779,6 +5170,10 @@ class ClientImpl extends RustOpaque implements Client {
       RustLib.instance.api.crateApiClientStepUp(that: this, code: code);
 
   void stop() => RustLib.instance.api.crateApiClientStop(that: this);
+
+  /// Machines go on with what they have.
+  void stopScripts() =>
+      RustLib.instance.api.crateApiClientStopScripts(that: this);
 
   /// Goes by this key for that person from now on: see [`Client::run`].
   void trust({required String email, required String key}) => RustLib
