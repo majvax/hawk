@@ -11,9 +11,10 @@ use crate::account::{Account, Accounts};
 use crate::config::Wanted;
 use crate::desk::{self, Desk};
 use crate::metrics::Metrics;
-use crate::relay::{self, Agent, features};
+use crate::relay::{self, Agent, Has, features};
 use crate::scripts::Scripts;
 use crate::service;
+use crate::transfers::{self, Files};
 use crate::shells::Shells;
 use crate::state::{Folder, Paths};
 
@@ -54,6 +55,9 @@ enum Command {
     /// The helper that shows the signed-in user's screen
     #[command(hide = true)]
     Desktop,
+    /// The helper that has the signed-in user's files
+    #[command(hide = true)]
+    Files,
 }
 
 #[derive(Args)]
@@ -71,6 +75,10 @@ struct Setup {
     /// machine; left as it is otherwise
     #[arg(long)]
     shell: Option<Switch>,
+    /// Files into and out of one folder, for the owner and for shares that control or
+    /// have a terminal. Off on a new machine; left as it is otherwise
+    #[arg(long)]
+    files: Option<Switch>,
     /// Whose shells and scripts they are while nobody is signed in at the
     /// screen [default: who runs this with sudo]
     #[arg(long, value_name = "NAME")]
@@ -124,9 +132,11 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
     }
     let relay = setup.relay.as_deref().map(RelayAddress::parse).transpose().map_err(|error| error.to_string())?;
     let pin = setup.pin.as_deref().map(|pin| Pin::parse(pin).ok_or("that isn't a relay's key pin")).transpose()?;
+    let is_on = |switch| matches!(switch, Switch::On);
     let wanted = Wanted {
         relay: relay.clone(),
-        shells: setup.shell.map(|shell| matches!(shell, Switch::On)),
+        shells: setup.shell.map(is_on),
+        files: setup.files.map(is_on),
         user: setup.user.clone(),
         installer: installer(),
     };
@@ -145,7 +155,8 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
         format!("as whoever is signed in at its screen, or else as {name}")
     });
     let shells = if config.shells() { format!("on, {who}") } else { "off".to_owned() };
-    println!("Shells and scripts are {shells}. That, and the rest it allows: {}", file.0.display());
+    let files = if config.files() { "on" } else { "off" };
+    println!("Shells and scripts are {shells}.\nFiles are {files}. That, and the rest it allows: {}", file.0.display());
     Ok(())
 }
 
@@ -185,6 +196,7 @@ fn start(cli: Cli) -> Result<(), String> {
             Ok(())
         }
         Command::Desktop => runtime()?.block_on(desk::help()),
+        Command::Files => runtime()?.block_on(transfers::help()),
     }
 }
 
@@ -200,12 +212,13 @@ fn run(paths: &Paths, no_screen: bool, as_self: bool) -> Result<(), String> {
     } else {
         Accounts::Service { otherwise: config.shell_user().map(str::to_owned) }
     };
-    let shells = if config.shells() { "on" } else { "off" };
+    let state = |on| if on { "on" } else { "off" };
+    let (shells, files) = (state(config.shells()), state(config.files()));
     let who = match &accounts {
         Accounts::Own(account) => format!("as {}", account.name),
         Accounts::Service { .. } => "as a service".to_owned(),
     };
-    tracing::info!("running {who}, with shells {shells}; key fingerprint {}", fingerprint(machine.key.public_key()));
+    tracing::info!("running {who}, with shells {shells} and files {files}; key fingerprint {}", fingerprint(machine.key.public_key()));
     runtime()?.block_on(async {
         let on = |kind| signal(kind).map_err(|error| error.to_string());
         let (mut terminate, mut interrupt) = (on(SignalKind::terminate())?, on(SignalKind::interrupt())?);
@@ -214,8 +227,9 @@ fn run(paths: &Paths, no_screen: bool, as_self: bool) -> Result<(), String> {
         let metrics = config.history_days().map(|days| Metrics::start(folder.metrics(), folder.alerts(), days));
         let scripts =
             if config.scripts() { Some(Scripts::new(folder.scripts()?, accounts.clone(), &config)) } else { None };
+        let files = config.files().then(|| Files::start(accounts.clone(), &config));
         let shells = Shells::new(accounts, &config);
-        let agent = Agent::new(folder, machine, config, shells, scripts, desk, metrics)?;
+        let agent = Agent::new(folder, machine, config, Has { shells, scripts, files, desk, metrics })?;
         agent
             .run(async {
                 tokio::select! {

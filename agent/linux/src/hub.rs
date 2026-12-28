@@ -28,6 +28,7 @@ const END_PROCESS: &[u8] = b"hawk-end-process-v1";
 /// What carries messages both ways, each sealed under its own name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
+    File,
     Shell,
     Metrics,
     /// This one only answers.
@@ -37,6 +38,7 @@ pub enum Channel {
 impl Channel {
     fn kind(self) -> &'static [u8] {
         match self {
+            Self::File => b"hawk-file-v1",
             Self::Shell => b"hawk-shell-v1",
             Self::Metrics => b"hawk-metrics-v1",
             Self::Config => b"hawk-config-v1",
@@ -45,6 +47,7 @@ impl Channel {
 
     fn name(self) -> &'static str {
         match self {
+            Self::File => "file",
             Self::Shell => "shell",
             Self::Metrics => "metrics",
             Self::Config => "config",
@@ -104,6 +107,7 @@ struct Viewer {
     wrap: AesKey,
     /// Seals what isn't on a channel.
     replies: Replies,
+    file: Replies,
     shell: Replies,
     metrics: Replies,
     config: Replies,
@@ -113,6 +117,10 @@ impl Viewer {
     /// A dev share has shells, and no screen.
     fn may_watch(&self) -> bool {
         self.admission.role != "dev"
+    }
+
+    fn may_use_files(&self) -> bool {
+        self.may_control() || self.admission.may_open_shells()
     }
 
     fn may_control(&self) -> bool {
@@ -135,15 +143,24 @@ pub struct Hub {
     viewers: HashMap<u64, Viewer>,
     /// None when there's no screen to watch.
     stream: Option<StreamKey>,
-    /// Whether this computer tells its numbers at all.
-    metrics: bool,
-    /// Whether it lets anyone open shells, or run scripts.
-    shells: bool,
+    allows: Allows,
+}
+
+/// What this computer lets those have who may.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Allows {
+    /// There's one to watch.
+    pub screen: bool,
+    /// How it's doing.
+    pub metrics: bool,
+    /// Scripts too.
+    pub shells: bool,
+    pub files: bool,
 }
 
 impl Hub {
-    pub fn new(screen: bool, metrics: bool, shells: bool) -> Self {
-        Self { viewers: HashMap::new(), stream: screen.then(|| StreamKey::new(1)), metrics, shells }
+    pub fn new(allows: Allows) -> Self {
+        Self { viewers: HashMap::new(), stream: allows.screen.then(|| StreamKey::new(1)), allows }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -226,7 +243,7 @@ impl Hub {
             EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).map_err(|_| "key exchange failed")?;
         let public = exchange.compute_public_key().map_err(|_| "key exchange failed")?;
         let hash = sha256(request.statement.as_bytes());
-        // Nine keys of 32 bytes, of which this needs six.
+        // Nine keys of 32 bytes, of which this needs seven.
         let keys = agree_ephemeral(exchange, &UnparsedPublicKey::new(&ECDH_P256, ephemeral), |shared| {
             hkdf::<288>(shared, &hash, "hawk-session-v1")
         })
@@ -248,17 +265,19 @@ impl Hub {
             last_request: 0,
             wrap: nth(1),
             replies: Replies::new(nth(2)),
+            file: Replies::new(nth(3)),
             shell: Replies::new(nth(4)),
             metrics: Replies::new(nth(5)),
             config: Replies::new(nth(7)),
         };
-        let analytics = self.metrics && session.admission.analytics;
-        let shell = self.shells && session.admission.may_open_shells();
+        let analytics = self.allows.metrics && session.admission.analytics;
+        let shell = self.allows.shells && session.admission.may_open_shells();
+        let files = self.allows.files && session.may_use_files();
         let wrapped = self.stream.as_ref().filter(|_| session.may_watch()).map(|stream| session.wrap(stream));
         self.viewers.insert(viewer, session);
         let accept = json!({
             "type": "viewer_accept", "viewer": viewer, "statement": answer.statement, "signature": answer.signature,
-            "wrapped_key": wrapped.unwrap_or_default(), "clipboard": "off", "files": false, "analytics": analytics, "shell": shell,
+            "wrapped_key": wrapped.unwrap_or_default(), "clipboard": "off", "files": files, "analytics": analytics, "shell": shell,
         });
         Ok((accept, news))
     }
@@ -307,10 +326,11 @@ impl Hub {
 
     /// A viewer's message on a channel they may use.
     pub fn open(&mut self, viewer: u64, channel: Channel, sealed: &str) -> Option<Message> {
-        let who = &self.viewers.get(&viewer)?.admission;
+        let who = self.viewers.get(&viewer)?;
         let may = match channel {
-            Channel::Shell => self.shells && who.may_open_shells(),
-            Channel::Metrics => self.metrics && who.analytics,
+            Channel::File => self.allows.files && who.may_use_files(),
+            Channel::Shell => self.allows.shells && who.admission.may_open_shells(),
+            Channel::Metrics => self.allows.metrics && who.admission.analytics,
             Channel::Config => false,
         };
         if !may {
@@ -329,6 +349,7 @@ impl Hub {
         let length = u16::try_from(message.header.len()).ok()?;
         let plain = [&[message.op], length.to_be_bytes().as_slice(), &message.header, &message.data].concat();
         let replies = match channel {
+            Channel::File => &mut session.file,
             Channel::Shell => &mut session.shell,
             Channel::Metrics => &mut session.metrics,
             Channel::Config => &mut session.config,
@@ -374,6 +395,7 @@ pub enum Command {
     Enrolled { machine_id: String, owner_key: String, owner_binding: String },
     ViewerJoin { viewer: u64, statement: String, signature: String, grant: Option<Signed> },
     ViewerLeft { viewer: u64 },
+    File { viewer: u64, sealed: String },
     Shell { viewer: u64, sealed: String },
     Metrics { viewer: u64, sealed: String },
     EndProcess { viewer: u64, sealed: String },
@@ -417,7 +439,7 @@ mod tests {
 
     impl Setting {
         fn new() -> Self {
-            Self { key: Identity::generate(), owner: Identity::generate(), access: Access::default(), hub: Hub::new(false, false, true) }
+            Self { key: Identity::generate(), owner: Identity::generate(), access: Access::default(), hub: Hub::new(Allows { shells: true, ..Allows::default() }) }
         }
 
         /// The viewer's side of a session, from the code the apps use.
@@ -479,7 +501,7 @@ mod tests {
     #[test]
     fn the_numbers_are_for_who_the_owner_said() {
         let mut setting = Setting::new();
-        setting.hub = Hub::new(false, true, false);
+        setting.hub = Hub::new(Allows { metrics: true, ..Allows::default() });
         let guest = Identity::generate();
         let ask = |view: &mut ViewSession| view.seal_message(Request::Metrics, 1, &json!({}), b"").unwrap();
         for (viewer, analytics) in [(1, "0"), (2, "1")] {
@@ -496,7 +518,7 @@ mod tests {
                 assert_eq!(sealed["type"], "metrics");
                 assert_eq!(view.open_message(Reply::Metrics, sealed["sealed"].as_str().unwrap()).unwrap().op, 18);
                 // Switched off here, whatever the owner said.
-                setting.hub.metrics = false;
+                setting.hub.allows.metrics = false;
                 assert!(setting.hub.open(viewer, Channel::Metrics, &ask(&mut view)).is_none());
             }
         }
@@ -506,7 +528,7 @@ mod tests {
     #[test]
     fn each_share_may_do_what_it_says() {
         let mut setting = Setting::new();
-        setting.hub = Hub::new(true, true, true);
+        setting.hub = Hub::new(Allows { screen: true, metrics: true, shells: true, files: true });
         let owner = Identity::from_pkcs8(setting.owner.to_pkcs8(), setting.owner.public_key()).unwrap();
         let may = |setting: &mut Setting, viewer: u64, role: &str| {
             let guest = Identity::generate();
@@ -542,15 +564,32 @@ mod tests {
         assert_eq!(may(&mut setting, 3, "view"), [true, false, false, false, false]);
         assert_eq!(may(&mut setting, 4, "dev"), [false, true, false, false, true]);
         // Not even the owner, where the config has shells off.
-        setting.hub.shells = false;
+        setting.hub.allows.shells = false;
         assert_eq!(may(&mut setting, 5, "owner"), [true, true, true, true, false]);
         assert_eq!(may(&mut setting, 6, "dev"), [false, true, false, false, false]);
     }
 
     #[test]
+    fn files_have_a_channel_of_their_own_unless_they_are_off() {
+        let mut setting = Setting::new();
+        let owner = Identity::from_pkcs8(setting.owner.to_pkcs8(), setting.owner.public_key()).unwrap();
+        for files in [false, true] {
+            setting.hub = Hub::new(Allows { files, ..Allows::default() });
+            let mut view = setting.view(&owner);
+            let accept = setting.join(1, view.join(), None);
+            assert_eq!(accept["files"], json!(files));
+            view.accept(&answer(&accept)).unwrap();
+            let mut ask = |request| view.seal_message(request, 1, &json!({}), b"").unwrap();
+            let (list, shell) = (ask(Request::File), ask(Request::Shell));
+            assert_eq!(setting.hub.open(1, Channel::File, &shell), None, "sealed as something else");
+            assert_eq!(setting.hub.open(1, Channel::File, &list).is_some(), files);
+        }
+    }
+
+    #[test]
     fn only_who_may_watch_gets_the_pictures_and_only_until_they_leave() {
         let mut setting = Setting::new();
-        setting.hub = Hub::new(true, false, true);
+        setting.hub = Hub::new(Allows { screen: true, shells: true, ..Allows::default() });
         let owner = Identity::from_pkcs8(setting.owner.to_pkcs8(), setting.owner.public_key()).unwrap();
         let mut view = setting.view(&owner);
         assert!(!setting.hub.watched());

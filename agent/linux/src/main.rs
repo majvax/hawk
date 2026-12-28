@@ -8,7 +8,10 @@
 //! - `state`: this machine's key, and what it remembers.
 //! - `account`: whose the shells, scripts and screen are.
 //! - `config`: what its owner allows here.
+//! - `helper`: this program as that user, for what is theirs.
 //! - `desk`, `screen`: the desktop, from the agent and as its user.
+//! - `transfers`, `files`: what's sent here and fetched, likewise; `unpack`:
+//!   whole folders.
 //! - `access`: who the owner lets in.
 //! - `hub`: the viewers here now, and the encryption with each.
 //! - `shells`, `pty`, `history`: the shells.
@@ -30,6 +33,10 @@ mod alerts;
 mod config;
 #[cfg(target_os = "linux")]
 mod desk;
+#[cfg(target_os = "linux")]
+mod files;
+#[cfg(target_os = "linux")]
+mod helper;
 #[cfg(target_os = "linux")]
 mod history;
 #[cfg(target_os = "linux")]
@@ -53,7 +60,11 @@ mod shells;
 #[cfg(target_os = "linux")]
 mod state;
 #[cfg(target_os = "linux")]
+mod transfers;
+#[cfg(target_os = "linux")]
 mod unix;
+#[cfg(target_os = "linux")]
+mod unpack;
 #[cfg(target_os = "linux")]
 mod waiting;
 

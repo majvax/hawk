@@ -9,11 +9,11 @@ use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use hawk_client::account::Identity;
 use hawk_client::api::RelayAddress;
-use hawk_client::crypto::{from_base64, hkdf, hmac, hmac_matches, is_public_key, sha256, to_base64};
+use hawk_client::crypto::{fingerprint, from_base64, hkdf, hmac, hmac_matches, is_public_key, sha256, to_base64};
 use hawk_client::tls::{self, Pin};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
-use tokio::sync::mpsc::unbounded_channel;
+use tokio::sync::mpsc::{Receiver, unbounded_channel};
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use tokio_tungstenite::tungstenite::{Message as Frame, protocol::frame::coding::CloseCode};
@@ -22,13 +22,14 @@ use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_asyn
 use crate::access::{Access, unix_seconds};
 use crate::config::Config;
 use crate::desk::{Desk, Screen};
-use crate::hub::{self, Channel, Command, Hub, Message};
+use crate::hub::{self, Allows, Channel, Command, Hub, Message};
 use crate::metrics::{self, Lists, Metrics};
 use crate::screen::input::{self, Held, Input};
 use crate::screen::{Event, Rate};
 use crate::scripts::{self, Scripts};
 use crate::shells::{NOBODY, Reply, Shells};
 use crate::state::{Folder, Machine};
+use crate::transfers::Files;
 use crate::waiting::{self, Left};
 
 /// Up to a machine's displays. What Windows machines alone have of it, the
@@ -49,7 +50,7 @@ const RETRY_REFUSED: Duration = Duration::from_secs(60);
 /// What this computer has, by the relay's names (`feature` in its
 /// protocol.rs), whether or not its config lets anyone use it.
 pub fn features(screen: bool) -> Vec<&'static str> {
-    let mut had = vec!["shell", "metrics", "config"];
+    let mut had = vec!["shell", "metrics", "config", "files"];
     had.extend(screen.then_some("screen"));
     had
 }
@@ -206,8 +207,18 @@ pub struct Agent {
     shells: Shells,
     /// None where they're turned off.
     scripts: Option<Scripts>,
+    files: Option<Files>,
     desk: Desk,
     metrics: Option<Metrics>,
+}
+
+/// What an agent has for its viewers.
+pub struct Has {
+    pub shells: Shells,
+    pub scripts: Option<Scripts>,
+    pub files: Option<Files>,
+    pub desk: Desk,
+    pub metrics: Option<Metrics>,
 }
 
 /// The stream's presets, as in agent/windows/service/quality.hpp.
@@ -250,9 +261,10 @@ fn preset(name: &str) -> Option<(&'static str, Rate)> {
 
 impl Views {
     fn new(screen: bool, metrics: bool, config: &Config, lists: Lists) -> Self {
+        let allows = Allows { screen, metrics, shells: config.shells(), files: config.files() };
         let (preset, rate) = preset(config.quality()).unwrap_or(PRESETS[0]);
         Self {
-            hub: Hub::new(screen, metrics, config.shells()),
+            hub: Hub::new(allows),
             known: false,
             wanted: false,
             screen: None,
@@ -336,18 +348,11 @@ impl Views {
 }
 
 impl Agent {
-    pub fn new(
-        folder: Folder,
-        machine: Machine,
-        config: Config,
-        shells: Shells,
-        scripts: Option<Scripts>,
-        desk: Desk,
-        metrics: Option<Metrics>,
-    ) -> Result<Self, String> {
+    pub fn new(folder: Folder, machine: Machine, config: Config, has: Has) -> Result<Self, String> {
         let access = folder.access()?;
         let relay = config.relay().ok_or("its config doesn't say where its relay is: url, in [[relay]]")?;
-        Ok(Self { folder, machine, relay, config, access, shells, scripts, desk, metrics })
+        let Has { shells, scripts, files, desk, metrics } = has;
+        Ok(Self { folder, machine, relay, config, access, shells, scripts, files, desk, metrics })
     }
 
     /// Stays connected until `stop`, then ends every shell and script.
@@ -420,6 +425,9 @@ impl Agent {
         if let Some(scripts) = &mut self.scripts {
             scripts.drop_viewer(viewer);
         }
+        if let Some(files) = &self.files {
+            files.drop_viewer(viewer);
+        }
     }
 
     async fn connection(&mut self) -> Ended {
@@ -440,6 +448,7 @@ impl Agent {
 
         let (lists, mut listed) = unbounded_channel();
         let mut views = Views::new(screen, self.metrics.is_some(), &self.config, lists);
+        let mut filed = self.files.as_ref().map(Files::connect);
         let mut samples = self.metrics.as_ref().map(|metrics| metrics.samples.clone());
         let mut noticed = self.metrics.as_ref().map(|metrics| metrics.noticed.clone());
         // What happened while the relay couldn't be reached.
@@ -462,6 +471,7 @@ impl Agent {
                     let replies = self.on_script_event(event);
                     send(&mut link, &mut views.hub, Channel::Shell, replies).await?;
                 }
+                reply = next_file(&mut filed) => send(&mut link, &mut views.hub, Channel::File, [reply]).await?,
                 Some(list) = listed.recv() => send(&mut link, &mut views.hub, Channel::Metrics, [list]).await?,
                 sample = next_sample(&mut samples), if !views.counting.is_empty() => {
                     let to_all: Vec<Reply> = views.counting.iter().map(|viewer| (*viewer, sample.clone())).collect();
@@ -581,6 +591,15 @@ impl Agent {
             }
             Command::Ping { viewer, nonce } => {
                 link.say(&json!({ "type": "pong", "viewer": viewer, "nonce": nonce })).await
+            }
+            Command::File { viewer, sealed } => {
+                let Some(message) = hub.open(viewer, Channel::File, &sealed) else { return Ok(()) };
+                if let (Some(files), Some(who)) = (&self.files, hub.admission(viewer))
+                    && self.still_in(hub, viewer)
+                {
+                    files.handle(viewer, fingerprint(&from_base64(&who.key).unwrap_or_default()), message);
+                }
+                Ok(())
             }
             Command::Shell { viewer, sealed } => {
                 let Some(message) = hub.open(viewer, Channel::Shell, &sealed) else { return Ok(()) };
@@ -789,6 +808,15 @@ async fn next_notice(noticed: &mut Option<watch::Receiver<()>>) {
         && noticed.changed().await.is_ok()
     {
         return;
+    }
+    std::future::pending().await
+}
+
+async fn next_file(filed: &mut Option<Receiver<Reply>>) -> Reply {
+    if let Some(filed) = filed
+        && let Some(reply) = filed.recv().await
+    {
+        return reply;
     }
     std::future::pending().await
 }

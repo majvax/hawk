@@ -1,31 +1,22 @@
 //! The screen of whoever is signed in. As a service the agent is root, and the
-//! desktop is the user's: a helper, this same program started as them, watches
-//! and controls it, and is told what to do over its standard input. It has
-//! none of the machine's keys.
-//!
-//! Both ways: a length of 4 bytes, a kind of 1, and that much. Pictures are as
-//! they are; all else is JSON.
+//! desktop is the user's: a helper (helper.rs) started as them watches and
+//! controls it. Pictures are passed on as they are; all else is JSON.
 
-use std::os::fd::AsFd;
-use std::process::Stdio;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::unix::pipe;
-use tokio::process::{Child, Command};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, watch};
 use tokio::time::{Instant, timeout};
 
 use crate::account::{Account, Accounts};
+use crate::helper::{self, json, read_frame, write_frame};
 use crate::screen::input::Input;
 use crate::screen::{self, Display, Event, Local, Rate};
 
 const JSON: u8 = 0;
 const PICTURE: u8 = 1;
-/// A whole picture of the largest size there is stays well under this.
-const MAX_FRAME: usize = 32 << 20;
 /// Between looks at who is signed in.
 const LOOK: Duration = Duration::from_secs(2);
 /// Before starting a helper that ended by itself again.
@@ -77,27 +68,6 @@ pub struct Screen {
     events: mpsc::Receiver<Event>,
 }
 
-async fn write_frame(to: &mut (impl AsyncWrite + Unpin), kind: u8, frame: &[u8]) -> std::io::Result<()> {
-    let length = u32::try_from(frame.len()).unwrap_or(u32::MAX).to_le_bytes();
-    to.write_all(&[&length[..], &[kind]].concat()).await?;
-    to.write_all(frame).await
-}
-
-/// None at the end, or once it makes no sense.
-async fn read_frame(from: &mut (impl AsyncRead + Unpin)) -> Option<(u8, Vec<u8>)> {
-    let mut head = [0; 5];
-    from.read_exact(&mut head).await.ok()?;
-    let [length @ .., kind] = head;
-    let length = usize::try_from(u32::from_le_bytes(length)).ok().filter(|length| *length <= MAX_FRAME)?;
-    let mut frame = vec![0; length];
-    from.read_exact(&mut frame).await.ok()?;
-    Some((kind, frame))
-}
-
-fn json(value: &impl Serialize) -> Vec<u8> {
-    serde_json::to_vec(value).expect("it's plain data")
-}
-
 // --- The agent's side ---
 
 /// One user's.
@@ -112,16 +82,7 @@ struct Helper {
 
 impl Helper {
     fn start(account: &Account, there: &watch::Sender<Option<bool>>) -> std::io::Result<Self> {
-        // Whatever has become of the file since this started.
-        let mut command = Command::new("/proc/self/exe");
-        account.enter(&mut command);
-        if let Some(journal) = std::env::var_os("JOURNAL_STREAM") {
-            command.env("JOURNAL_STREAM", journal);
-        }
-        command.arg("desktop").stdin(Stdio::piped()).stdout(Stdio::piped());
-        let mut child = command.spawn()?;
-        let (mut to, mut from) = (child.stdin.take().expect("it's piped"), child.stdout.take().expect("it's piped"));
-        let _ = rustix::pipe::fcntl_setpipe_size(from.as_fd(), 1 << 20);
+        let (child, mut to, mut from) = helper::start(account, "desktop")?;
         let (orders, mut ordered) = mpsc::unbounded_channel::<Order>();
         let wanted = Wanted::default();
         let (alive, ended) = watch::channel(());
@@ -143,7 +104,7 @@ impl Helper {
                 }
             }
             *lock(&reading) = None;
-            finish(child).await;
+            helper::finish(child).await;
             drop(alive);
         });
         Ok(Self { uid: account.uid, orders, wanted, ended })
@@ -156,13 +117,6 @@ impl Helper {
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// It ends by itself once nobody talks to it.
-async fn finish(mut child: Child) {
-    if timeout(Duration::from_secs(3), child.wait()).await.is_err() {
-        let _ = child.kill().await;
-    }
 }
 
 /// What a helper said, and of which run.
@@ -340,10 +294,7 @@ fn told(run: u64, event: Event) -> (u8, Vec<u8>) {
 
 /// What it does, until the agent is done with it.
 pub async fn help() -> Result<(), String> {
-    let failed = |error: std::io::Error| format!("this is for the agent itself to start: {error}");
-    let own = |stream: std::os::fd::BorrowedFd| Ok(rustix::io::fcntl_dupfd_cloexec(stream, 3)?);
-    let from = own(rustix::stdio::stdin()).and_then(pipe::Receiver::from_owned_fd).map_err(failed)?;
-    let to = own(rustix::stdio::stdout()).and_then(pipe::Sender::from_owned_fd).map_err(failed)?;
+    let (from, to) = helper::pipes()?;
     talk(from, to, look_for_screen()).await;
     Ok(())
 }

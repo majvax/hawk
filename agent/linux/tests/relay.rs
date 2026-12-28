@@ -161,7 +161,7 @@ impl Viewer {
             unreachable!()
         };
         let screen = machine.features.as_ref().unwrap().iter().any(|feature| feature == "screen");
-        assert!(!answer.files && answer.wrapped_key.is_empty() != screen);
+        assert!(answer.wrapped_key.is_empty() != screen);
         // What this relay offers a Windows machine's viewers.
         assert!(!machine.power && !machine.sas && !machine.audio_devices && machine.config && machine.end_process);
         assert!(machine.quality == screen && machine.text == screen && machine.displays == screen);
@@ -219,6 +219,20 @@ impl Viewer {
         let config = |update: &Update| matches!(update, Update::Message(Reply::Config, _));
         let Update::Message(_, message) = self.update(config).await else { unreachable!() };
         message.header
+    }
+
+    async fn file(&mut self, op: u8, header: Value, data: &[u8]) {
+        let command = self.view.message(Request::File, op, &header, data).unwrap();
+        self.sender.send(&command).await.unwrap();
+    }
+
+    async fn filed(&mut self) -> (u8, Value, Vec<u8>) {
+        let Update::Message(_, message) =
+            self.update(|update| matches!(update, Update::Message(Reply::File, _))).await
+        else {
+            unreachable!()
+        };
+        (message.op, message.header, message.data)
     }
 
     async fn numbers(&mut self, op: u8, header: Value) -> Value {
@@ -281,13 +295,19 @@ async fn enrolled(desktop: Option<PathBuf>) -> (World, Api, Identity) {
     world.desktop = desktop;
     let enroll = |code: &str| {
         let relay = world.address.clone();
-        world.agent(&["enroll", "--relay", &relay, "--code", code, "--shell", "on"]).output().unwrap()
+        world.agent(&["enroll", "--relay", &relay, "--code", code, "--shell", "on", "--files", "on"]).output().unwrap()
     };
     let wrong = enroll("not-the-code");
     assert!(!wrong.status.success() && String::from_utf8_lossy(&wrong.stderr).contains("refused the code"));
     // Typed by hand: in lower case, in groups, with an O for the zero.
     let enrolled = enroll("o1234-56789-abcde-fghjk-mnpqr");
     assert!(enrolled.status.success(), "{}", String::from_utf8_lossy(&enrolled.stderr));
+    // Not the real user's downloads.
+    let config = world.folder.join("agent/config.toml");
+    let written = std::fs::read_to_string(&config).unwrap();
+    let drop = format!("drop_dir = \"{}\"", world.folder.join("drop").display());
+    assert!(written.contains("drop_dir = \"\""));
+    std::fs::write(&config, written.replace("drop_dir = \"\"", &drop)).unwrap();
     let shown = world.agent(&["fingerprint"]).output().unwrap();
     assert!(String::from_utf8_lossy(&enrolled.stdout).contains(String::from_utf8_lossy(&shown.stdout).trim()));
     world.run_agent();
@@ -482,6 +502,56 @@ async fn an_alert_reaches_its_owner() {
     let after = viewer.numbers(5, json!({})).await;
     assert_eq!(after["active"], json!(["memory"]));
     assert_eq!(after["log"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn files_through_a_real_relay() {
+    const PIECE: usize = 64 * 1024;
+    let (world, api, me) = enrolled(None).await;
+    let contents: Vec<u8> = (0..20 * PIECE + 9).map(|at| u8::try_from(at % 249).unwrap()).collect();
+    let hash = to_base64(&sha256(&contents));
+    let offer = json!({ "id": "a", "name": "a film.mkv", "size": contents.len(), "sha256": hash });
+    let mut viewer = Viewer::connect(&api, &me).await;
+    viewer.file(2, offer.clone(), &[]).await;
+    assert_eq!(viewer.filed().await, (18, json!({ "id": "a", "offset": 0 }), vec![]));
+    viewer.file(3, json!({ "id": "a", "offset": 0 }), &contents[..PIECE]).await;
+    assert_eq!(viewer.filed().await.1["received"], PIECE);
+
+    // The viewer is cut off, comes back, and goes on from there.
+    drop(viewer);
+    let mut viewer = Viewer::connect(&api, &me).await;
+    let mut offset = loop {
+        viewer.file(2, offer.clone(), &[]).await;
+        match viewer.filed().await {
+            (18, accepted, _) => break usize::try_from(accepted["offset"].as_u64().unwrap()).unwrap(),
+            // The machine hasn't heard yet that the last one is gone.
+            _ => tokio::time::sleep(Duration::from_millis(100)).await,
+        }
+    };
+    assert_eq!(offset, PIECE);
+    while offset < contents.len() {
+        let piece = &contents[offset..contents.len().min(offset + PIECE)];
+        viewer.file(3, json!({ "id": "a", "offset": offset }), piece).await;
+        offset += piece.len();
+        assert_eq!(viewer.filed().await.1["received"], offset);
+    }
+    assert_eq!(viewer.filed().await, (20, json!({ "id": "a", "name": "a film.mkv" }), vec![]));
+    assert_eq!(std::fs::read(world.folder.join("drop/a film.mkv")).unwrap(), contents);
+
+    viewer.file(1, json!({}), &[]).await;
+    let (op, listing, _) = viewer.filed().await;
+    assert_eq!((op, &listing["files"][0]["name"], &listing["files"][0]["size"]), (17, &json!("a film.mkv"), &json!(contents.len())));
+    viewer.file(4, json!({ "id": "b", "name": "a film.mkv", "offset": 0 }), &[]).await;
+    assert_eq!(viewer.filed().await, (21, json!({ "id": "b", "size": contents.len(), "sha256": hash }), vec![]));
+    let mut got = Vec::new();
+    while got.len() < contents.len() {
+        let (op, header, data) = viewer.filed().await;
+        assert_eq!((op, &header["offset"]), (22, &json!(got.len())));
+        got.extend(data);
+        viewer.file(5, json!({ "id": "b", "received": got.len() }), &[]).await;
+    }
+    assert!(got == contents);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -718,7 +788,7 @@ async fn a_service_through_a_real_relay() {
     let refused = Service::agent(&["install"]);
     assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("isn't enrolled yet"));
     let installed =
-        Service::agent(&["install", "--relay", &world.address, "--code", CODE, "--shell", "on", "--user", &user]);
+        Service::agent(&["install", "--relay", &world.address, "--code", CODE, "--shell", "on", "--files", "on", "--user", &user]);
     assert!(installed.status.success(), "{}", String::from_utf8_lossy(&installed.stderr));
     endorse(&api, &me).await;
 
@@ -737,13 +807,32 @@ async fn a_service_through_a_real_relay() {
     assert!(seen.starts_with(&expected) && ended["code"] == 0, "{seen} {ended}");
     assert_eq!(std::fs::read_dir("/run/hawk-agent").unwrap().count(), 0, "the script is gone with its run");
 
+    // So are the files, which land in their downloads, and only where they
+    // could put them: root would follow this link into /etc.
+    let hash = to_base64(&sha256(b"hello"));
+    let offer = json!({ "id": "f", "name": "a note", "size": 5, "sha256": hash });
+    viewer.file(2, offer.clone(), &[]).await;
+    assert_eq!(viewer.filed().await.0, 18);
+    viewer.file(3, json!({ "id": "f", "offset": 0 }), b"hello").await;
+    viewer.filed().await;
+    assert_eq!(viewer.filed().await.1["name"], "a note");
+    let (seen, _) = viewer.ran("i", None, "cd ~/Downloads/Hawk && stat -c '%U %s' 'a note' && cd .. && mv Hawk was && ln -s /etc Hawk").await;
+    assert_eq!(seen, format!("{user} 5\n"));
+    viewer.file(2, offer, &[]).await;
+    let (op, refused, _) = viewer.filed().await;
+    assert!(op == 23 && refused["message"].as_str().unwrap().contains("ermission denied"), "{refused}");
+    assert!(!std::fs::read_dir("/etc").unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with(".hawk-")));
+    viewer.ran("j", None, "cd ~/Downloads && rm Hawk && mv was Hawk").await;
+    let helper = Process::new("pgrep").args(["-u", &user, "-f", "exe files"]).output().unwrap();
+    assert!(helper.status.success(), "the files' helper isn't root");
+
     // Root's are the owner's once somebody at the computer says so.
     assert!(viewer.typed("d", "system", "id").await.contains("config doesn't allow"));
     assert!(viewer.ran("e", Some("system"), "id").await.1["message"].as_str().unwrap().contains("as root"));
     drop(viewer);
     let file = "/etc/hawk-agent/config.toml";
     let written = std::fs::read_to_string(file).unwrap();
-    std::fs::write(file, written.replace("enabled = true", "enabled = true\nsystem = true")).unwrap();
+    std::fs::write(file, written.replacen("enabled = true", "enabled = true\nsystem = true", 1)).unwrap();
     // Installed again, it stays enrolled and keeps what's set.
     let again = Service::agent(&["install"]);
     assert!(again.status.success(), "{}", String::from_utf8_lossy(&again.stderr));
@@ -780,6 +869,10 @@ async fn a_service_through_a_real_relay() {
         assert!(viewer.typed("i", "user", "id -un").await.contains(someone));
         let helper = Process::new("pgrep").args(["-u", someone, "-f", "exe desktop"]).output().unwrap();
         assert!(helper.status.success(), "the desktop's helper isn't root");
+        viewer.file(1, json!({}), &[]).await;
+        let (op, listing, _) = viewer.filed().await;
+        let theirs = format!("/{someone}/Downloads/Hawk");
+        assert!(op == 17 && listing["dir"].as_str().unwrap().ends_with(&theirs) && listing["files"] == json!([]), "{listing}");
         Service::systemctl(&["stop", unit]);
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert!(viewer.typed("j", "user", "id -un").await.contains(&user));

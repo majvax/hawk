@@ -77,6 +77,31 @@ const SETTINGS: &[Setting] = &[
         broken: Some(Value::Text(String::new())), // which isn't "all"
     },
     Setting {
+        key: "files.enabled",
+        kind: Kind::Flag(false),
+        description: "File transfer into and out of the drop folder, for the owner and for shares that control or have \
+                      a terminal.",
+        live: false,
+        locked: true,
+        broken: Some(Value::Flag(false)),
+    },
+    Setting {
+        key: "files.drop_dir",
+        kind: Kind::Text { check: folder },
+        description: "Where files land and are fetched from. Empty: Hawk, in the signed-in user's downloads.",
+        live: false,
+        locked: true,
+        broken: None,
+    },
+    Setting {
+        key: "files.max_size",
+        kind: Kind::Number { default: 1 << 30, min: 1, max: 64 << 30, unit: "bytes" },
+        description: "The largest file sent either way.",
+        live: false,
+        locked: false,
+        broken: None,
+    },
+    Setting {
         key: "shell.enabled",
         kind: Kind::Flag(false),
         description: "A shell for the owner and terminal-only shares, as whoever is signed in.",
@@ -95,8 +120,8 @@ const SETTINGS: &[Setting] = &[
     Setting {
         key: "shell.user",
         kind: Kind::Text { check: user },
-        description: "The user shells and scripts run as while nobody is signed in at the machine's screen, as on a \
-                      server. Empty: nobody, so there are none then.",
+        description: "The user shells, scripts and files are for while nobody is signed in at the machine's screen, as \
+                      on a server. Empty: nobody, so there are none then.",
         live: false,
         locked: true,
         broken: None,
@@ -154,6 +179,12 @@ const SETTINGS: &[Setting] = &[
 
 fn any(_: &str) -> Result<(), &'static str> {
     Ok(())
+}
+
+/// One the user can name, never one relative to wherever this runs.
+fn folder(path: &str) -> Result<(), &'static str> {
+    let good = path.is_empty() || path.starts_with('/') || path.starts_with("~/");
+    if good { Ok(()) } else { Err("has to start with / or ~/") }
 }
 
 fn user(name: &str) -> Result<(), &'static str> {
@@ -242,6 +273,19 @@ impl Config {
 
     pub fn only_primary(&self) -> bool {
         self.text("displays.shareable") != "all"
+    }
+
+    pub fn files(&self) -> bool {
+        self.flag("files.enabled")
+    }
+
+    /// As it's written: files.rs has what it means.
+    pub fn drop_folder(&self) -> &str {
+        self.text("files.drop_dir")
+    }
+
+    pub fn max_file_size(&self) -> u64 {
+        self.number("files.max_size")
     }
 
     pub fn shells(&self) -> bool {
@@ -458,6 +502,11 @@ const NEW: &str = r#"# Hawk machine settings. Changes take effect when the agent
 enabled = false
 command = ""         # empty: the user's login shell
 user = ""            # whose they are while nobody is signed in, as on a server
+
+# Files, in and out of one folder, as the same user. Off unless turned on here.
+[[files]]
+enabled = false
+drop_dir = ""        # empty: Hawk, in the user's downloads
 "#;
 
 /// What was said while setting it up; the rest stays as it is.
@@ -465,6 +514,7 @@ user = ""            # whose they are while nobody is signed in, as on a server
 pub struct Wanted {
     pub relay: Option<RelayAddress>,
     pub shells: Option<bool>,
+    pub files: Option<bool>,
     pub user: Option<String>,
     /// Who is setting it up, for a file that names no user.
     pub installer: Option<String>,
@@ -515,6 +565,7 @@ impl ConfigFile {
         let unnamed = Config::read(&document).0.shell_user().is_none();
         let changes = [
             ("shell.enabled", wanted.shells.map(Value::Flag)),
+            ("files.enabled", wanted.files.map(Value::Flag)),
             ("shell.user", wanted.user.clone().or_else(|| wanted.installer.clone().filter(|_| unnamed)).map(Value::Text)),
             ("relay.url", wanted.relay.as_ref().map(|relay| Value::Text(relay.machine_socket()))),
         ];
@@ -617,7 +668,11 @@ mod tests {
         let relay = RelayAddress::parse("relay.example.com:8443").unwrap();
         let new = set_up(&relay, None);
         assert!(!new.shells() && new.relay() == Some(relay.clone()));
+        assert!(!new.files() && new.drop_folder().is_empty() && new.max_file_size() == 1 << 30);
         assert!(set_up(&relay, Some(true)).scripts());
+        let files = Wanted { files: Some(true), ..Wanted::default() };
+        file.save(&file.set_up(&files).unwrap()).unwrap();
+        assert!(file.load().files() && file.load().shells());
         // Enrolled again, without a word about shells: they stay as they are.
         let other = RelayAddress::parse("ws://localhost:8080").unwrap();
         let again = set_up(&other, None);
@@ -652,6 +707,10 @@ mod tests {
             assert!(!config.shells() && !config.root_shells() && config.history_days() == Some(9), "{shell}");
         }
         assert!(!load("[shell]\nenabled = true\n").shells());
+        assert!(load("[[files]]\nenabled = true\ndrop_dir = \"~/Inbox\"\n").files());
+        for files in ["drop_dir = \"Inbox\"", "drop_dir = \"%USERPROFILE%\"", "max_size = 0", "max_size = 99999999999999"] {
+            assert!(!load(&format!("[[files]]\nenabled = true\n{files}\n")).files(), "{files}");
+        }
         assert!(!load("[[shell]]\nenabled = true\n[[scripts]]\nenabled = 1\n").scripts());
         assert!(load("[[displays]]\nshareable = \"some\"\n").only_primary());
         assert!(load("[[relay]]\nurl = \"https://relay.example.com\"\n").relay().is_none());
@@ -682,7 +741,7 @@ mod tests {
     #[test]
     fn only_what_is_not_locked_changes_and_only_to_what_it_can_be() {
         let refused = |text: &str, change: Json| edit(text, &changes(change)).unwrap_err();
-        for key in ["shell.enabled", "shell.system", "scripts.enabled"] {
+        for key in ["shell.enabled", "shell.system", "scripts.enabled", "files.enabled"] {
             assert!(refused("", json!({ key: true })).contains("locked"), "{key}");
         }
         assert!(refused("", json!({ "relay.url": "wss://evil.example" })).contains("locked"));
