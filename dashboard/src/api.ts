@@ -368,6 +368,24 @@ export const saveScript = (id: string, sealed: string, replaces: number | null) 
   request<{ version: number }>("PUT", savedPath(id), { sealed, replaces });
 export const removeSavedScript = (id: string) => request<void>("DELETE", savedPath(id));
 
+// How scripts went, sealed by the machines (scripts/copies.ts).
+export interface SealedResult {
+  machine: string;
+  run: string;
+  key: string;
+  about: string;
+  size: number; // bytes of output, sealed
+}
+
+const resultsPath = "/api/account/results";
+
+export const scriptResults = () => request<SealedResult[]>("GET", resultsPath);
+export const scriptResult = (machine: string, run: string) =>
+  request<{ output: string }>("GET", `${resultsPath}/${encodeURIComponent(machine)}/${encodeURIComponent(run)}`);
+// Every machine's.
+export const removeScriptResults = (run: string) =>
+  request<void>("DELETE", `${resultsPath}/${encodeURIComponent(run)}`);
+
 const machinePath = (id: string) => `/api/machines/${encodeURIComponent(id)}`;
 
 export const registerEnrollmentCode = (codeHash: string, ownerBinding: string) =>

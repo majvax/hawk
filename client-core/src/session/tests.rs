@@ -8,6 +8,7 @@ use super::*;
 use crate::account::stretch;
 use crate::crypto::fingerprint;
 use crate::enrollment::Code;
+use crate::results::{Handed, Key, Part};
 use crate::protocol::{InputEvent, Machine, MouseButton, PowerAction};
 use crate::trust;
 
@@ -99,6 +100,23 @@ fn a_script_the_dashboard_saved_opens() {
     let (header, script) = crate::saved::open(&identity, text(&saved["id"]), &bytes(&saved["sealed"])).unwrap();
     assert_eq!(serde_json::from_str::<Value>(&header).unwrap(), saved["header"]);
     assert_eq!(script, text(&saved["script"]));
+}
+
+#[test]
+fn results_open_with_the_key_the_dashboard_handed_out() {
+    let vectors = vectors();
+    let (saved, account, result) = (&vectors["saved"], &vectors["account"], &vectors["result"]);
+    let identity = Identity::from_pkcs8(&bytes(&saved["privateKey"]), &bytes(&account["publicKey"])).unwrap();
+    let handed: Handed = serde_json::from_value(result["handed"].clone()).unwrap();
+    let run = text(&result["run"]);
+    // As the machine has it, and as the account does.
+    for key in [handed.key(), Key::unseal(&identity, text(&result["machine"]), &bytes(&handed.sealed.into()))] {
+        let key = key.unwrap();
+        let about = key.open(run, Part::About, &bytes(&result["sealedAbout"])).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&about).unwrap(), result["about"]);
+        let output = key.open(run, Part::Output, &bytes(&result["sealedOutput"])).unwrap();
+        assert_eq!(output, text(&result["output"]).as_bytes());
+    }
 }
 
 #[test]

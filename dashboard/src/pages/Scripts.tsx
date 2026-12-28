@@ -121,6 +121,31 @@ export function ScriptsPage({
     // Not when the status changes: it does so each time.
   }, [visible, tab, load]);
 
+  // How it went on machines that are off now. Again when one goes: it may
+  // have been done by then.
+  const { loadCopies } = scripts;
+  const [copiesProblem, setCopiesProblem] = useState<string | null>(null);
+  const away = state.sent.flatMap(({ results }) => results).filter((result) => result.away).length;
+  const ids = mine.map(({ id }) => id).join(" ");
+  const findCopies = async (): Promise<void> => {
+    try {
+      await loadCopies(mine);
+      setCopiesProblem(null);
+    } catch (error) {
+      setCopiesProblem(`What the relay has of earlier ones couldn't be read: ${errorMessage(error)}`);
+    }
+  };
+  useEffect(() => {
+    if (visible && savedStatus === "ready") void findCopies();
+    // `ids` for the machines: they're another list each time.
+  }, [visible, savedStatus, away, ids]);
+
+  // The one that's open, where that asks nothing of anybody.
+  const unread = open?.copied === true && open.results.some((result) => !result.loaded);
+  useEffect(() => {
+    if (visible && tab === "sent" && unread && open !== null) runner.readCopies(open.id);
+  }, [visible, tab, unread, open?.id]);
+
   const use = (one: Saved): void => {
     setUsed({ ...one });
     composerRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -231,7 +256,11 @@ export function ScriptsPage({
               type="button"
               className="btn btn-sm"
               disabled={state.looking}
-              onClick={() => (tab === "sent" ? runner.lookBack(mine) : runner.findSchedules(mine))}
+              onClick={() => {
+                if (tab === "schedules") return runner.findSchedules(mine);
+                runner.lookBack(mine);
+                if (savedStatus === "ready") void findCopies();
+              }}
             >
               {state.looking ? "Asking the machines…" : tab === "sent" ? "Find earlier ones" : "Find schedules"}
             </button>
@@ -250,6 +279,15 @@ export function ScriptsPage({
               onRuns={showRuns}
             />
           </>
+        )}
+        {tab === "sent" && copiesProblem !== null && <Alert>{copiesProblem}</Alert>}
+        {tab === "sent" && savedStatus === "locked" && (
+          <div className="scripts-rest">
+            <span>With your password once, this browser can also show results from machines that are off.</span>
+            <button type="button" className="btn btn-sm" onClick={() => setTab("saved")}>
+              Enter it
+            </button>
+          </div>
         )}
         {tab === "sent" && state.sent.length > 1 && (
           <div className="scripts-sent">
@@ -284,6 +322,7 @@ export function ScriptsPage({
             onRest={() => runner.runRest(open.id, machines)}
             onAgain={(results) => again(open, results)}
             onRead={() => runner.read(open.id)}
+            onForget={() => scripts.removeCopies(open.id)}
           />
         )}
       </section>
@@ -718,6 +757,7 @@ function Results({
   onRest,
   onAgain,
   onRead,
+  onForget,
 }: {
   sent: Sent;
   machines: Machine[];
@@ -725,8 +765,10 @@ function Results({
   onRest: () => void;
   onAgain: (results: Result[]) => void;
   onRead: () => void;
+  onForget: () => Promise<void>;
 }): JSX.Element {
   const [text, setText] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
   const { results } = sent;
   const found = useMemo(() => search(results, text), [results, text]);
   const groups = useMemo(() => group(found), [found]);
@@ -766,8 +808,18 @@ function Results({
           >
             Save as a file
           </button>
+          {sent.copied && (
+            <ConfirmButton
+              small
+              confirmLabel="Remove the relay's copy?"
+              onConfirm={() => void onForget().catch((error: unknown) => setProblem(errorMessage(error)))}
+            >
+              Remove the copy
+            </ConfirmButton>
+          )}
         </div>
       </div>
+      {problem !== null && <Alert>{problem}</Alert>}
 
       <div className="scripts-counts" role="status">
         {(["failed", "running", "done"] as const).map((bucket) => (
@@ -800,7 +852,7 @@ function Results({
       )}
       {unread && (
         <div className="scripts-rest">
-          <span>Some of the output is still on the machines.</span>
+          <span>Some of the output hasn't been read yet.</span>
           <button type="button" className="btn btn-sm" onClick={onRead}>
             Read it
           </button>

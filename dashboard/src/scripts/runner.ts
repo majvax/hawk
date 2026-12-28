@@ -7,6 +7,7 @@
 // an answer. That's safe: a machine runs an id once, however often it's sent.
 import type { DashboardCommand, DashboardEvent, Machine } from "../protocol.js";
 import type { ChannelMessage } from "../security/e2e.js";
+import type { Copy, Handed } from "./copies.js";
 import { PART_BYTES, type RunRecord, type RunState, SCRIPT_OP, isOver, parseRun } from "./protocol.js";
 import { type Planned, type Schedule, type ScheduleGroup, groupSchedules, newScheduleId, parseSchedule } from "./schedules.js";
 
@@ -27,7 +28,7 @@ export interface Result {
   ended: number | null;
   output: string;
   cut: boolean; // the start of its output is gone
-  loaded: boolean; // false: the machine has output that wasn't asked for
+  loaded: boolean; // false: there's output that wasn't asked for
 }
 
 export interface Sent {
@@ -40,6 +41,7 @@ export interface Sent {
   script: string | null; // null for one that was only found on the machines
   mine: boolean;
   schedule: string | null; // whose turn it was, if nobody sent it just then
+  copied: boolean; // the relay has a copy of some of its results
   results: Result[];
   // Machines it was meant for too, once it's been seen on the first.
   rest: string[];
@@ -76,6 +78,9 @@ export interface RunnerOptions {
   start: (machine: Machine) => Promise<ScriptSession | { refused: string }>;
   // Asks for a fresh second factor; false if they'd rather not.
   stepUp: () => Promise<boolean>;
+  // What a machine is to seal its copy of the results with, for the relay to
+  // keep; null for none.
+  hand?: (machineId: string) => Promise<Handed | null>;
   onChange: (state: RunnerState) => void;
 }
 
@@ -119,11 +124,15 @@ interface Job {
   stopping: boolean;
   received: number;
   decoder: TextDecoder;
+  copy: Copy | null;
+  onlyCopy: boolean; // the machine hasn't said anything of it
+  reading: boolean; // the copy
 }
 
 interface Link {
   machineId: string;
   session: ScriptSession | null;
+  handed: Handed | null;
   accepted: boolean;
   elevated: boolean;
   asked: boolean; // for a fresh factor, for this link
@@ -146,8 +155,8 @@ const BYTES_PER_SECOND = 512 * 1024;
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 export class ScriptRunner {
-  private readonly jobs: Job[] = [];
-  private readonly sent = new Map<string, Omit<Sent, "results">>();
+  private jobs: Job[] = [];
+  private readonly sent = new Map<string, Omit<Sent, "results" | "copied">>();
   private readonly links = new Map<string, Link>();
   private readonly looking = new Set<string>();
   private readonly finding = new Set<string>(); // runs to read as soon as they're listed
@@ -220,14 +229,91 @@ export class ScriptRunner {
     this.settle();
   }
 
-  // Fetches the output the machines still have of an earlier one.
+  // Fetches the output of an earlier one: the relay's copy of it if there is
+  // one, or else what the machines still have.
   read(id: string): void {
     for (const job of this.jobs) {
       if (job.id !== id || job.result.loaded || job.wanted) continue;
+      if (job.copy !== null) {
+        void this.readCopy(job, job.copy, true);
+        continue;
+      }
       job.wanted = true;
       const link = this.links.get(job.machineId);
       if (link?.ready === true) this.ask(link, job);
     }
+    this.settle();
+  }
+
+  // As much of that as takes no machine, and so no code either.
+  readCopies(id: string): void {
+    for (const job of this.jobs) {
+      if (job.id === id && job.copy !== null && !job.result.loaded && !job.wanted) void this.readCopy(job, job.copy);
+    }
+  }
+
+  // What the relay has copies of. They're only read when they're asked for,
+  // or when the machine can't say the rest itself.
+  showCopies(copies: readonly Copy[], machines: readonly Machine[]): void {
+    const known = new Map(this.jobs.map((job) => [`${job.machineId} ${job.id}`, job]));
+    for (const copy of copies) {
+      const machine = machines.find(({ id }) => id === copy.machineId);
+      if (machine === undefined) continue;
+      const { run } = copy;
+      const before = known.get(`${machine.id} ${run.id}`);
+      if (before !== undefined) {
+        before.copy = copy;
+        if ((before.wanted && before.result.away) || (this.isGoing(before) && !machine.online)) {
+          this.take(before, run);
+          void this.readCopy(before, copy);
+        }
+        continue;
+      }
+      const job = this.found(run, machine);
+      job.copy = copy;
+      job.onlyCopy = true;
+      if (!job.result.loaded && this.finding.has(run.id)) void this.readCopy(job, copy);
+    }
+    this.publish();
+    this.settle();
+  }
+
+  // The relay has none of it any more. What was only known from there goes.
+  forgetCopies(id: string): void {
+    const gone = this.jobs.filter((job) => job.id === id && job.onlyCopy);
+    this.jobs = this.jobs.filter((job) => !gone.includes(job));
+    for (const job of this.jobs) if (job.id === id) job.copy = null;
+    if (this.sent.get(id)?.script === null && !this.jobs.some((job) => job.id === id)) this.sent.delete(id);
+    this.publish();
+  }
+
+  // With `otherwise`, the machine is asked if it can't be.
+  private async readCopy(job: Job, copy: Copy, otherwise = false): Promise<void> {
+    if (job.reading) return;
+    job.reading = true;
+    job.wanted = false;
+    try {
+      const output = await copy.read();
+      if (job.wanted || job.copy !== copy) return; // asked of the machine meanwhile
+      job.received = copy.run.length;
+      job.result.output = new TextDecoder().decode(output);
+      job.result.cut = copy.run.from > 0;
+      job.result.loaded = true;
+      job.result.away = false;
+      job.stopping = false;
+    } catch (error) {
+      if (job.copy !== copy) return;
+      job.copy = null;
+      job.result.loaded = false;
+      if (this.machines.get(job.machineId)?.online === false) {
+        job.result.message = `The relay's copy couldn't be read: ${messageOf(error)}`;
+      } else if (otherwise) {
+        this.read(job.id); // the machine may have it still
+      }
+    } finally {
+      job.reading = false;
+    }
+    this.publish();
     this.settle();
   }
 
@@ -273,7 +359,7 @@ export class ScriptRunner {
     this.asked = true;
     this.plans.set(id, { id, name, language, minutes, system, when, catchUp, paused, next: null, latest: null });
     this.change(id, plan.machines, machines, (link) => {
-      this.say(link, SCRIPT_OP.schedule, header, script.subarray(0, PART_BYTES));
+      this.say(link, SCRIPT_OP.schedule, { ...header, ...copied(link) }, script.subarray(0, PART_BYTES));
       this.sayRest(link, id, script);
     });
     this.remove(id, plan.remove ?? [], machines);
@@ -406,6 +492,9 @@ export class ScriptRunner {
       stopping: false,
       received: 0,
       decoder: new TextDecoder(),
+      copy: null,
+      onlyCopy: false,
+      reading: false,
     };
     this.jobs.push(job);
     return job;
@@ -573,6 +662,7 @@ export class ScriptRunner {
     const link: Link = {
       machineId: machine.id,
       session: null,
+      handed: null,
       accepted: false,
       elevated: false,
       asked: false,
@@ -583,9 +673,12 @@ export class ScriptRunner {
     };
     this.links.set(machine.id, link);
     const stillHere = (): boolean => this.links.get(machine.id) === link;
-    this.options.start(machine).then(
-      (session) => {
+    // Without a copy, rather than not at all.
+    const hand = Promise.resolve(this.options.hand?.(machine.id) ?? null).catch(() => null);
+    Promise.all([this.options.start(machine), hand]).then(
+      ([session, handed]) => {
         if (!stillHere()) return;
+        link.handed = handed;
         if ("refused" in session) {
           this.refuse(machine.id, session.refused);
           return;
@@ -619,7 +712,7 @@ export class ScriptRunner {
       const script = new TextEncoder().encode(sent.script);
       const { name, language, minutes } = sent;
       const header = { id, name, language, minutes, length: script.length, ...(sent.system && { account: "system" }) };
-      this.say(link, SCRIPT_OP.run, header, script.subarray(0, PART_BYTES));
+      this.say(link, SCRIPT_OP.run, { ...header, ...copied(link) }, script.subarray(0, PART_BYTES));
       this.sayRest(link, id, script);
     }
     if (job.stopping) this.say(link, SCRIPT_OP.stop, { id });
@@ -762,20 +855,30 @@ export class ScriptRunner {
     if (!Array.isArray(runs) || machine === undefined) return;
     for (const run of runs.map(parseRun)) {
       if (run === null) continue;
-      if (this.jobs.some((job) => job.id === run.id && job.machineId === link.machineId)) continue;
-      if (!this.sent.has(run.id)) {
-        const { id, name, language, minutes, system, sent: at, mine, schedule } = run;
-        this.sent.set(id, { id, name, language, minutes, system, at, mine, schedule, script: null, rest: [] });
+      const known = this.jobs.find((job) => job.id === run.id && job.machineId === link.machineId);
+      if (known !== undefined) {
+        known.onlyCopy = false;
+        continue;
       }
-      const job = this.job(run.id, machine);
-      this.take(job, run);
-      job.wanted = false;
-      job.result.loaded = isOver(run.state) && run.length === 0;
+      const job = this.found(run, machine);
       if (!job.result.loaded && this.finding.has(run.id)) {
         job.wanted = true;
         this.ask(link, job);
       }
     }
+  }
+
+  // One that wasn't sent from here, or not since this page was opened.
+  private found(run: RunRecord, machine: Machine): Job {
+    if (!this.sent.has(run.id)) {
+      const { id, name, language, minutes, system, sent: at, mine, schedule } = run;
+      this.sent.set(id, { id, name, language, minutes, system, at, mine, schedule, script: null, rest: [] });
+    }
+    const job = this.job(run.id, machine);
+    this.take(job, run);
+    job.wanted = false;
+    job.result.loaded = isOver(run.state) && run.length === 0;
+    return job;
   }
 
   // All a machine has, or how one of them is now that it was changed.
@@ -842,10 +945,16 @@ export class ScriptRunner {
   }
 
   private publish(): void {
-    const sent = [...this.sent.values()].map((one) => ({
-      ...one,
-      results: this.jobs.filter((job) => job.id === one.id).map((job) => ({ ...job.result })),
-    }));
+    const jobs = new Map<string, Job[]>();
+    for (const job of this.jobs) {
+      const these = jobs.get(job.id);
+      if (these === undefined) jobs.set(job.id, [job]);
+      else these.push(job);
+    }
+    const sent = [...this.sent.values()].map((one) => {
+      const these = jobs.get(one.id) ?? [];
+      return { ...one, copied: these.some((job) => job.copy !== null), results: these.map((job) => ({ ...job.result })) };
+    });
     sent.sort((a, b) => b.at - a.at);
     this.options.onChange({
       sent,
@@ -855,6 +964,8 @@ export class ScriptRunner {
     });
   }
 }
+
+const copied = (link: Link): { copy?: Handed } => (link.handed === null ? {} : { copy: link.handed });
 
 function join(parts: readonly Uint8Array[]): Uint8Array {
   const whole = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));

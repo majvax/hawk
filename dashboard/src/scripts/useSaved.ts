@@ -11,6 +11,7 @@ export interface SavedScripts {
   saved: Saved[];
   unreadable: Unreadable[];
   problem: string | null; // why they couldn't be read
+  key: () => CryptoKey | undefined; // what opens them, once this browser has it
   load: () => Promise<void>;
   unlock: (password: string) => Promise<void>;
   // In place of `replaces`, or as a new one. Gives back its id.
@@ -46,6 +47,7 @@ export function useSaved(identity: Identity): SavedScripts {
 
   const actions = useMemo(
     () => ({
+      key: () => key.current,
       load,
       unlock: async (password: string): Promise<void> => {
         key.current = (await unlock({ id: identity.userId, email: identity.email }, password)).storeKey;

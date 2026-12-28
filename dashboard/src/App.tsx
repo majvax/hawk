@@ -149,8 +149,8 @@ function Console({
   // the relay link from any tab, and a live view survives switching tabs.
   const dashboard = useDashboard(identity, onSessionEnded);
   // Likewise: a script goes on, and its results come in, from any tab.
-  const scripts = useScripts(identity);
   const saved = useSaved(identity);
+  const scripts = useScripts(identity, saved.key);
   const shown: Record<Tab, boolean> = {
     machines: true,
     scripts: tab === "scripts" || dashboard.machines.some((machine) => canShell(machine.role)),

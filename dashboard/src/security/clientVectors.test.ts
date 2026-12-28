@@ -5,16 +5,17 @@
 import { describe, expect, test } from "bun:test";
 
 import vectors from "../../../client-core/tests/vectors.json";
-import { fingerprint, fromBase64, statement, toBase64, utf8, verify } from "./crypto.js";
+import { fingerprint, fromBase64, statement, toBase64, unseal, utf8, verify } from "./crypto.js";
 import type { InputEvent } from "../protocol.js";
 
 (globalThis as { window?: unknown }).window ??= globalThis;
 const { ViewSession, binding, codeHash, signGrant, signRevocation } = await import("./e2e.js");
 const { authKeyFor, storeKeyOf } = await import("./keys.js");
 const { openSaved, sealSaved } = await import("../scripts/saved.js");
+const { boundTo, openKey } = await import("../scripts/copies.js");
 type ViewSession = (typeof ViewSession)["prototype"];
 
-const { account, machine, saved, share, view } = vectors;
+const { account, machine, result, saved, share, view } = vectors;
 
 async function accepted(): Promise<ViewSession> {
   const privateKey = await crypto.subtle.importKey(
@@ -54,6 +55,17 @@ describe("formats shared with the native client", () => {
       at: 5,
     });
     await expect(openSaved(key, "another", saved.sealed)).rejects.toThrow();
+  });
+
+  test("results open with the key that came along", async () => {
+    const storeKey = await storeKeyOf(fromBase64(saved.privateKey));
+    const key = await openKey(storeKey, result.machine, result.handed.sealed);
+    const open = async (part: "about" | "output", sealed: string): Promise<string> =>
+      new TextDecoder().decode(await unseal(key, fromBase64(sealed), boundTo(result.run, part)));
+    expect(JSON.parse(await open("about", result.sealedAbout))).toEqual(result.about);
+    expect(await open("output", result.sealedOutput)).toBe(result.output);
+    await expect(open("about", result.sealedOutput)).rejects.toThrow();
+    await expect(openKey(storeKey, "another", result.handed.sealed)).rejects.toThrow();
   });
 
   test("fingerprints and endorsements", async () => {
