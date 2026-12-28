@@ -6,7 +6,7 @@ Built: **Quality ▾** in the live view picks a preset for the stream (Auto,
 Low 1 Mbit/s at 30 fps, Balanced 4, High 8, Max 16), with the machine's
 default in `[[stream]] quality`. Control and the owner choose it, sealed
 like input (`hawk-quality-v1`), no step-up; the machine checks the role
-again. hawk-service tells hawk-capture over its input pipe, and the
+again. hawk-agent tells hawk-capture over its input pipe, and the
 encoder takes a new bitrate mid-stream through `ICodecAPI`
 (`CODECAPI_AVEncCommonMeanBitRate`); a new frame rate, or an encoder that
 won't take it, opens a new encoder, which starts on a keyframe. Auto runs

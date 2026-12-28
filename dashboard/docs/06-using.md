@@ -215,7 +215,7 @@ while someone is signed in. With the screen clicked, `Ctrl+Alt+End` does
 the same. A message under the screen says whether it was pressed.
 
 Windows only lets a service press it when its policy allows that, and
-`hawk-setup install machine` turns it on. If the message says the machine
+`hawk-setup install agent` turns it on. If the message says the machine
 doesn't allow it, see
 [troubleshooting](/docs/troubleshooting#ctrl-alt-del-does-nothing). A
 machine older than this dashboard has no button until it's updated.
@@ -472,7 +472,7 @@ The machine's [config file](/docs/machine-config) as a form, while
 connected. With control you can read it; as the owner you can change what
 isn't locked, after confirming it's you, and **Save**. The machine checks
 every change and says why if it refuses one. Settings marked **after
-restart** wait for the machine's service to start again; the rest apply at
+restart** wait for the machine's agent to start again; the rest apply at
 once.
 
 ## Who's watching

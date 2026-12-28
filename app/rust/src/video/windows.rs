@@ -318,7 +318,7 @@ impl Converter {
             })?;
             let processor = video_device.CreateVideoProcessor(&enumerator, 0)?;
             // The stream is studio-range BT.709, the screen full-range RGB, as
-            // machine/capture/encoder.cpp has it the other way round.
+            // agent/windows/capture/encoder.cpp has it the other way round.
             if let Ok(video) = video.cast::<ID3D11VideoContext1>() {
                 video.VideoProcessorSetStreamColorSpace1(&processor, 0, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709);
                 video.VideoProcessorSetOutputColorSpace1(&processor, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);

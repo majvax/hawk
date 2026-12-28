@@ -19,7 +19,7 @@ file with the relay URL, pin and code, which hawk-setup finds beside itself
 
 The original plan:
 
-`install-service.ps1` with a pasted enrollment code is a developer's
+`install-agent.ps1` with a pasted enrollment code is a developer's
 install. The replacement: a signed, single-file GUI installer the dashboard
 hands out already stamped with the relay URL, its TLS pin and a one-time
 enrollment code — so installing a machine is a double-click and a UAC

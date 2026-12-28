@@ -56,14 +56,14 @@ jobs:
       - run: |
           export XDG_RUNTIME_DIR=$(mktemp -d)
           WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \
-            sway -c agent/tests/sway.conf &
+            sway -c agent/linux/tests/sway.conf &
           for _ in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/wayland-1" ] && break; sleep 0.2; done
           export HAWK_TEST_DESKTOP=$XDG_RUNTIME_DIR/wayland-1
           cargo test --locked -p hawk-agent -- --include-ignored
         env:
           HAWK_RELAY_BIN: target/debug/hawk-relay
       # Installed as a service, in a container with a systemd of its own.
-      - run: agent/tests/service/run.sh
+      - run: agent/linux/tests/service/run.sh
       # For the native app's sound.
       - run: sudo apt-get install -y libasound2-dev
       - run: cargo clippy --locked --all-targets -p hawk-client -p hawk-bridge -p hawk-agent
@@ -123,9 +123,9 @@ jobs:
       - name: Service
         shell: msys2 {0}
         run: |
-          cmake -S machine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/out"
+          cmake -S agent/windows -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/out"
           cmake --build build --target all hawk-folder-test hawk-alerts-test hawk-inventory-test hawk-scripts-test
-          ./out/hawk-service.exe --version
+          ./out/hawk-agent.exe --version
       - name: Folders unpack, and only where they should
         run: |
           ./out/hawk-folder-test.exe

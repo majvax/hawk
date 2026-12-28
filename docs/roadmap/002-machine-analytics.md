@@ -4,7 +4,7 @@
 
 Built as the **Analytics** and **Processes** tabs, with one change from the
 plan below: the history stays **on the machine** (one point a second for an
-hour, one a minute for `history_days`, in `ProgramData\HawkService\metrics`)
+hour, one a minute for `history_days`, in `ProgramData\HawkAgent\metrics`)
 and reaches the dashboard over the end-to-end encrypted session, so the relay
 sees none of it. Who may read it is a signed `analytics=1` in the owner's
 grant, which the machine checks. Not built yet: temperatures, the relay-side

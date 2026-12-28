@@ -1,4 +1,4 @@
-//! The PC's sound: 20 ms packets of Opus (machine/capture/audio.cpp), decoded
+//! The PC's sound: 20 ms packets of Opus (agent/windows/capture/audio.cpp), decoded
 //! and played on a thread of their own.
 //!
 //! They play as soon as they can, a little apart from the picture, as in the

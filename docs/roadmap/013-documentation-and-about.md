@@ -25,7 +25,7 @@ generated reference tables, and more help links in context.
   sharing, roles, temporary and single-view shares, sessions, MFA and
   trusted devices), running a relay (the installer, environment variables,
   TLS and the pin, frontend hosting modes, reverse proxies, backups),
-  installing and removing the machine side, the security model (what the
+  installing and removing the agent, the security model (what the
   relay can and can't see, pinning, TPM identity, identity keys and
   owner-signed shares, E2EE and where it stops, web versus app), and
   troubleshooting the failures that actually happen — pin mismatch, a

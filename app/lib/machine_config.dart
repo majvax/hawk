@@ -35,7 +35,7 @@ class Setting {
   /// What a number counts: "bytes".
   final String unit;
 
-  /// It takes effect at once; otherwise when the machine's service next
+  /// It takes effect at once; otherwise when the machine's agent next
   /// starts.
   final bool live;
 

@@ -1,5 +1,5 @@
 //! Files to and from the machine's drop folder, by the protocol in
-//! machine/service/files.hpp, as dashboard/src/transfer/fileTransfers.ts does:
+//! agent/windows/service/files.hpp, as dashboard/src/transfer/fileTransfers.ts does:
 //! change them together.
 //!
 //! An upload is hashed, offered, then sent in a window of chunks the machine
@@ -727,7 +727,7 @@ mod tests {
         }
     }
 
-    /// The machine's side (machine/service/files.cpp), in memory.
+    /// The machine's side (agent/windows/service/files.cpp), in memory.
     struct Machine {
         files: Files,
         asked: mpsc::Receiver<(u8, Value, Vec<u8>)>,
@@ -1011,7 +1011,7 @@ mod tests {
         assert_eq!(machine.folder["file"], b"data");
     }
 
-    /// As machine/service/folder.cpp unpacks it.
+    /// As agent/windows/service/folder.cpp unpacks it.
     fn unpack(pack: &[u8]) -> HashMap<String, Option<Vec<u8>>> {
         let (length, rest) = pack.split_at(8);
         let length = u64::from_le_bytes(length.try_into().unwrap());

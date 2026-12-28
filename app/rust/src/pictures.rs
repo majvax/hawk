@@ -1,5 +1,5 @@
 //! Pictures to and from the machine's clipboard, by the protocol in
-//! machine/service/clipboard_images.hpp, as
+//! agent/windows/service/clipboard_images.hpp, as
 //! dashboard/src/transfer/clipboardImages.ts does: change them together.
 //!
 //! A picture is a PNG of up to 8 MB, in chunks on a channel of its own, few of
@@ -23,7 +23,7 @@ const PROGRESS: u8 = 19;
 const DONE: u8 = 20;
 const ERROR: u8 = 21;
 
-/// The machine's limits (machine/common/clipboard_pipe.hpp).
+/// The machine's limits (agent/windows/common/clipboard_pipe.hpp).
 const MOST_BYTES: usize = 8 * 1024 * 1024;
 const MOST_SIDE: u32 = 16384;
 const MOST_PIXELS: u64 = 7680 * 4320;

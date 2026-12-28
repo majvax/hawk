@@ -1,5 +1,5 @@
 //! Scripts for machines that are off, which wait for them on the relay. As
-//! in dashboard/src/scripts/waiting.ts and machine/service/waiting.cpp:
+//! in dashboard/src/scripts/waiting.ts and agent/windows/service/waiting.cpp:
 //! change them together.
 //!
 //! There's no session with a machine that's off, so each has a mailbox: a

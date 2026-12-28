@@ -2,7 +2,7 @@
 
 **Started:** a Linux computer can be a machine with a terminal, and with its
 screen, mouse and keyboard on Hyprland, Sway and other wlroots desktops,
-through [`hawk-agent`](../../agent/README.md). A machine lists what it has in
+through [`hawk-agent`](../../agent/linux/README.md). A machine lists what it has in
 its hello (`features`), and the relay and dashboard leave out the rest, so
 sound, clipboard and files can be added one at a time. It works as a Windows
 machine does: the same config file, defaults, locked settings and share levels,

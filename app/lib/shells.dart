@@ -8,7 +8,7 @@ import 'package:xterm_plus/xterm_plus.dart';
 import 'kept.dart';
 import 'src/rust/api.dart';
 
-/// The messages, as in machine/service/shell.hpp, which says what they mean.
+/// The messages, as in agent/windows/service/shell.hpp, which says what they mean.
 abstract final class ShellOp {
   static const open = 1;
   static const input = 2;

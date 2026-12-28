@@ -1,5 +1,5 @@
 // A dropped folder, packed into one file for the machine to unpack: an
-// index, then the files' contents (machine/service/folder.hpp, and
+// index, then the files' contents (agent/windows/service/folder.hpp, and
 // app/rust/src/source.rs in the app: change them together).
 
 // What the machine takes, at most.

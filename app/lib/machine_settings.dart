@@ -149,7 +149,7 @@ class _MachineSettingsState extends State<MachineSettings> {
         const Prose(
           'Not verified yet, so nobody can watch it. The app or browser that made its enrollment code verifies it by itself. '
           'From here, compare this fingerprint with the one on the machine: the line "machine key fingerprint" in '
-          'C:\\ProgramData\\HawkService\\hawk-service.log, or sudo hawk-agent fingerprint on Linux.',
+          'C:\\ProgramData\\HawkAgent\\hawk-agent.log on Windows, or sudo hawk-agent fingerprint on Linux.',
         ),
         HawkButton('The fingerprints match', onPressed: _busy ? null : () => _verify(key)),
       ],

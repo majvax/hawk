@@ -49,7 +49,7 @@ const MAX_KEY: usize = 128;
 const MAX_RUN: usize = 40;
 const MAX_STATEMENT: usize = 1024;
 
-/// Why a machine didn't take one; as in agent/src/scripts.rs.
+/// Why a machine didn't take one; as in agent/linux/src/scripts.rs.
 const PROBLEMS: [&str; 3] = ["unreadable", "refused", "expired"];
 
 pub struct Waiting {

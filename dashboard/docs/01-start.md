@@ -11,7 +11,7 @@ them.
 |---|---|---|
 | **Relay** | A server or VPS (or your own PC, for testing) | Serves this dashboard, holds accounts, and passes encrypted traffic between browsers and machines. |
 | **Dashboard** | Your browser | Where you sign in, add machines, watch and control them, and share them. |
-| **Machine service** | Each Windows PC you want to reach | `hawk-service` starts at boot as a Windows service and keeps a connection to the relay. `hawk-capture` runs in the signed-in user's session while someone watches. |
+| **Agent** | Each machine you want to reach, Windows or Linux | `hawk-agent`, a service that starts at boot and keeps a connection to the relay. A helper runs in the signed-in user's session for the screen. |
 
 The screen, input, clipboard, files and shells are encrypted end to end
 between your browser and the machine. The relay passes them on but can't
@@ -49,6 +49,6 @@ cargo run -p hawk-relay                   # the relay on https://127.0.0.1:8080
 
 Open `https://127.0.0.1:8080`, accept the certificate warning, and create
 the admin account with the link in the relay's output. Then build and
-install the machine service on the same PC (see
+install the agent on the same PC (see
 [Adding a machine](/docs/machine)). It connects to `127.0.0.1:8080` by
 default.

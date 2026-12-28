@@ -1,4 +1,4 @@
-//! Hawk relay: devices (hawk-service) and dashboards connect here, and the
+//! Hawk relay: devices (hawk-agent) and dashboards connect here, and the
 //! relay routes capture commands down and video frames back up.
 
 mod access;
@@ -471,7 +471,7 @@ async fn main() -> Result<(), String> {
     };
     let (tls, relay_pin) = match served {
         Some((tls, pin)) => {
-            info!(pin = %pin, "relay certificate pin (machines check this; see install-service.ps1 -RelayPin)");
+            info!(pin = %pin, "relay certificate pin (machines check this; see install-agent.ps1 -RelayPin)");
             (Some(tls), Some(pin))
         }
         None => (None, None),

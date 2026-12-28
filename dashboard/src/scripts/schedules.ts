@@ -1,6 +1,6 @@
 // Scripts that run by themselves: how the machines tell of them, and how
-// that's shown. The machines work out when each is due (agent/src/schedule.rs
-// and machine/service/schedule.hpp), by their own clocks.
+// that's shown. The machines work out when each is due (agent/linux/src/schedule.rs
+// and agent/windows/service/schedule.hpp), by their own clocks.
 import { type RunRecord, parseRun } from "./protocol.js";
 
 // Those of the fields that `every` needs; the others don't matter.

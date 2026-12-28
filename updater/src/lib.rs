@@ -129,7 +129,7 @@ pub struct Manifest {
     pub released_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes_url: Option<String>,
-    /// By name: `machine-windows-x64`, `relay-linux-x64`, `setup-windows-x64`…
+    /// By name: `agent-windows-x64`, `relay-linux-x64`, `setup-windows-x64`…
     pub artifacts: BTreeMap<String, Artifact>,
 }
 
@@ -317,7 +317,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// The artifact name for a component on the platform this was built for,
-/// e.g. `machine-windows-x64`.
+/// e.g. `agent-windows-x64`.
 pub fn artifact_name(component: &str) -> String {
     let os = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" };
     let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
@@ -353,7 +353,7 @@ mod tests {
     fn manifest(version: &str, channel: Channel, artifact: &[u8]) -> Manifest {
         let mut artifacts = BTreeMap::new();
         artifacts.insert(
-            "machine-windows-x64".to_owned(),
+            "agent-windows-x64".to_owned(),
             Artifact {
                 url: "https://example.com/machine.zip".into(),
                 sha256: hex(&Sha256::digest(artifact)),
@@ -414,7 +414,7 @@ mod tests {
     fn checks_artifacts() {
         let directory = std::env::temp_dir().join(format!("hawk-update-test-{}", std::process::id()));
         let good = manifest("1.2.0", Channel::Stable, b"the real zip");
-        let artifact = good.artifact("machine-windows-x64").unwrap();
+        let artifact = good.artifact("agent-windows-x64").unwrap();
 
         let saved = save_checked(Cursor::new(b"the real zip".to_vec()), artifact, &directory, "ok.zip").unwrap();
         assert_eq!(fs::read(&saved).unwrap(), b"the real zip");

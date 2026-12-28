@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
-use crate::machine;
+use crate::agent;
 use crate::release::Overrides;
 use crate::report::{Kind, Report, Sink};
 use crate::setup_file;
@@ -31,7 +31,7 @@ impl Sink for Events {
 #[derive(Serialize)]
 struct Status {
     setup_version: &'static str,
-    machine: machine::Summary,
+    agent: agent::Summary,
     status_text: Option<String>,
     app: Option<String>,
     feed_configured: bool,
@@ -41,11 +41,11 @@ struct Status {
 
 #[tauri::command]
 fn status() -> Status {
-    let machine = machine::summary();
-    let status_text = machine.status.as_ref().map(machine::describe);
+    let agent = agent::summary();
+    let status_text = agent.status.as_ref().map(agent::describe);
     Status {
         setup_version: env!("CARGO_PKG_VERSION"),
-        machine,
+        agent,
         status_text,
         app: crate::app::installed_version(),
         feed_configured: hawk_update::DEFAULT_FEED_URL.is_some() && hawk_update::DEFAULT_PUBLIC_KEY.is_some(),
@@ -57,15 +57,15 @@ fn status() -> Status {
 }
 
 #[tauri::command(async)]
-fn preflight(relay: String, pins: Vec<String>) -> Result<Vec<machine::Check>, String> {
+fn preflight(relay: String, pins: Vec<String>) -> Result<Vec<agent::Check>, String> {
     let address = crate::probe::RelayAddress::parse(&relay)?;
     let pins: Vec<String> = pins.into_iter().map(|pin| pin.trim().to_owned()).filter(|pin| !pin.is_empty()).collect();
-    Ok(machine::preflight(Some(&address), &pins))
+    Ok(agent::preflight(Some(&address), &pins))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MachineForm {
+struct AgentForm {
     relay: String,
     pin: String,
     code: String,
@@ -75,11 +75,11 @@ struct MachineForm {
 }
 
 #[tauri::command(async)]
-fn install_machine(app: AppHandle, form: MachineForm) -> Result<(), String> {
+fn install_agent(app: AppHandle, form: AgentForm) -> Result<(), String> {
     let report = Report::new(Events(app));
     let pins = form.pin.split([',', ' ', '\n']).map(str::trim).filter(|pin| !pin.is_empty()).map(str::to_owned).collect();
-    machine::install(
-        machine::InstallOptions {
+    agent::install(
+        agent::InstallOptions {
             relay: Some(form.relay),
             pins,
             code: Some(form.code).filter(|code| !code.trim().is_empty()),
@@ -102,20 +102,20 @@ fn install_app(app: AppHandle) -> Result<(), String> {
 /// The newer version available, or None when up to date.
 #[tauri::command(async)]
 fn check_update(app: AppHandle) -> Result<Option<String>, String> {
-    match machine::update(true, &Overrides::default(), &Report::new(Events(app)))? {
-        machine::UpdateOutcome::Available(version) => Ok(Some(version)),
+    match agent::update(true, &Overrides::default(), &Report::new(Events(app)))? {
+        agent::UpdateOutcome::Available(version) => Ok(Some(version)),
         _ => Ok(None),
     }
 }
 
 #[tauri::command(async)]
-fn update_machine(app: AppHandle) -> Result<(), String> {
-    machine::update(false, &Overrides::default(), &Report::new(Events(app))).map(|_| ())
+fn update_agent(app: AppHandle) -> Result<(), String> {
+    agent::update(false, &Overrides::default(), &Report::new(Events(app))).map(|_| ())
 }
 
 #[tauri::command(async)]
-fn uninstall_machine(app: AppHandle, keep_data: bool) -> Result<(), String> {
-    machine::uninstall(keep_data, &Report::new(Events(app)))
+fn uninstall_agent(app: AppHandle, keep_data: bool) -> Result<(), String> {
+    agent::uninstall(keep_data, &Report::new(Events(app)))
 }
 
 /// Closes the console Windows opened for a double-click; a console the
@@ -143,11 +143,11 @@ pub fn run() -> ExitCode {
         .invoke_handler(tauri::generate_handler![
             status,
             preflight,
-            install_machine,
+            install_agent,
             install_app,
             check_update,
-            update_machine,
-            uninstall_machine
+            update_agent,
+            uninstall_agent
         ])
         .run(tauri::generate_context!());
     match result {

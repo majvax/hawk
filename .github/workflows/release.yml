@@ -128,9 +128,9 @@ jobs:
       - name: Service and capture helper
         shell: msys2 {0}
         run: |
-          cmake -S machine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/package"
+          cmake -S agent/windows -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/package"
           cmake --build build
-          ./package/hawk-service.exe --version
+          ./package/hawk-agent.exe --version
       - uses: oven-sh/setup-bun@v2
       - name: Pages for hawk-setup and the app
         working-directory: dashboard
@@ -150,8 +150,8 @@ jobs:
         run: |
           New-Item -ItemType Directory out | Out-Null
           Copy-Item target/release/hawk-setup.exe package/hawk-setup.exe
-          Compress-Archive -Path package/hawk-service.exe, package/hawk-capture.exe, package/hawk-setup.exe `
-            -DestinationPath "out/hawk-machine-$env:VERSION-windows-x64.zip"
+          Compress-Archive -Path package/hawk-agent.exe, package/hawk-capture.exe, package/hawk-setup.exe `
+            -DestinationPath "out/hawk-agent-$env:VERSION-windows-x64.zip"
           Copy-Item target/release/hawk-setup.exe "out/hawk-setup-$env:VERSION-windows-x64.exe"
           $nsis = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           Copy-Item $nsis.FullName "out/hawk-app-$env:VERSION-windows-x64-setup.exe"

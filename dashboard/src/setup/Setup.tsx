@@ -1,5 +1,5 @@
-// hawk-setup's window (installer/src/gui.rs): installs the machine
-// service or the desktop app, and updates or removes what's there. Every
+// hawk-setup's window (installer/src/gui.rs): installs the
+// agent or the desktop app, and updates or removes what's there. Every
 // action is a command in gui.rs, the same code the command line runs; its
 // progress arrives as "progress" events, one line at a time.
 
@@ -18,7 +18,7 @@ interface ServiceStatus {
 
 interface Status {
   setup_version: string;
-  machine: {
+  agent: {
     installed: boolean;
     version: string | null;
     service: string | null;
@@ -60,7 +60,7 @@ type Policy = "notify" | "auto" | "off";
 
 type Screen =
   | { kind: "home" }
-  | { kind: "machine"; from: SetupFile | null }
+  | { kind: "agent"; from: SetupFile | null }
   | { kind: "working"; title: string }
   | { kind: "done"; title: string; ok: boolean; message: string };
 
@@ -125,7 +125,7 @@ export function Setup(): JSX.Element {
         <p className="muted">Looking at this PC…</p>
       </Panel>
     );
-  } else if (screen.kind === "machine") {
+  } else if (screen.kind === "agent") {
     body = (
       <MachineForm
         status={status}
@@ -133,10 +133,10 @@ export function Setup(): JSX.Element {
         onCancel={() => setScreen({ kind: "home" })}
         onInstall={(form) =>
           void work(
-            status.machine.installed ? "Updating the setup" : "Setting up this PC",
-            invoke("install_machine", { form }),
+            status.agent.installed ? "Updating the setup" : "Setting up this PC",
+            invoke("install_agent", { form }),
             form.code === ""
-              ? "The service is installed and running."
+              ? "The agent is installed and running."
               : "This PC is enrolled. Open your dashboard and check the machine's key there.",
           )
         }
@@ -164,7 +164,7 @@ export function Setup(): JSX.Element {
       </Panel>
     );
   } else {
-    body = <Home status={status} onSetUp={(from) => setScreen({ kind: "machine", from })} work={work} />;
+    body = <Home status={status} onSetUp={(from) => setScreen({ kind: "agent", from })} work={work} />;
   }
 
   return (
@@ -200,7 +200,7 @@ function Home({
   onSetUp: (from: SetupFile | null) => void;
   work: (title: string, command: Promise<unknown>, success: string) => Promise<void>;
 }): JSX.Element {
-  const { machine, setup_files: files } = status;
+  const { agent, setup_files: files } = status;
   const [available, setAvailable] = useState<string | null | undefined>(undefined);
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
@@ -221,27 +221,27 @@ function Home({
     );
   };
 
-  const linked = machine.status?.state === "connected" || machine.status?.state === "enrolled";
-  const tone: Tone = machine.service !== "running" ? "err" : linked ? "ok" : "warn";
+  const linked = agent.status?.state === "connected" || agent.status?.state === "enrolled";
+  const tone: Tone = agent.service !== "running" ? "err" : linked ? "ok" : "warn";
 
   return (
-    <Panel title={machine.installed ? "This PC" : "Set up Hawk"}>
+    <Panel title={agent.installed ? "This PC" : "Set up Hawk"}>
       {!status.feed_configured && (
         <Alert>This is a development build: it has no release feed to install from.</Alert>
       )}
-      {machine.installed ? (
+      {agent.installed ? (
         <>
           <dl className="setup-facts">
             <dt>Version</dt>
-            <dd className="mono">{machine.version ?? "unknown"}</dd>
+            <dd className="mono">{agent.version ?? "unknown"}</dd>
             <dt>Service</dt>
             <dd>
-              <Dot tone={tone} /> {status.status_text ?? machine.service ?? "not registered"}
+              <Dot tone={tone} /> {status.status_text ?? agent.service ?? "not registered"}
             </dd>
             <dt>Relay</dt>
-            <dd className="mono truncate">{relayFromUrl(machine.relay) || "not set"}</dd>
+            <dd className="mono truncate">{relayFromUrl(agent.relay) || "not set"}</dd>
             <dt>Updates</dt>
-            <dd>{POLICIES.find(([id]) => id === machine.update_policy)?.[1] ?? "Ask me"}</dd>
+            <dd>{POLICIES.find(([id]) => id === agent.update_policy)?.[1] ?? "Ask me"}</dd>
           </dl>
           {available === undefined ? (
             <button type="button" className="btn btn-block" disabled={checking} onClick={check}>
@@ -253,7 +253,7 @@ function Home({
             <button
               type="button"
               className="btn btn-accent btn-block"
-              onClick={() => void work(`Updating to ${available}`, invoke("update_machine"), `Updated to ${available}.`)}
+              onClick={() => void work(`Updating to ${available}`, invoke("update_agent"), `Updated to ${available}.`)}
             >
               Update to {available}
             </button>
@@ -269,11 +269,11 @@ function Home({
             </label>
             <ConfirmButton
               small
-              confirmLabel="Remove the service"
+              confirmLabel="Remove the agent"
               onConfirm={() =>
                 void work(
                   "Uninstalling",
-                  invoke("uninstall_machine", { keepData }),
+                  invoke("uninstall_agent", { keepData }),
                   keepData
                     ? "Removed. Settings and the machine key were kept for a reinstall."
                     : "Removed. Remove the machine in your dashboard too.",
@@ -374,13 +374,13 @@ function MachineForm({
   onInstall: (form: Form) => void;
 }): JSX.Element {
   const [form, setForm] = useState<Form>({
-    relay: from?.relay ?? relayFromUrl(status.machine.relay),
+    relay: from?.relay ?? relayFromUrl(status.agent.relay),
     pin: from?.pin ?? "",
     code: from?.code ?? "",
-    policy: (status.machine.update_policy as Policy | null) ?? "notify",
+    policy: (status.agent.update_policy as Policy | null) ?? "notify",
     // What the config says now: off on a new machine.
-    files: status.machine.files,
-    shell: status.machine.shell,
+    files: status.agent.files,
+    shell: status.agent.shell,
   });
   const [checks, setChecks] = useState<Check[] | null>(null);
   const [checking, setChecking] = useState(false);
@@ -412,7 +412,7 @@ function MachineForm({
   return (
     <form className="auth-panel setup-panel" onSubmit={check}>
       <Corners />
-      <h1>{status.machine.installed ? "Relay, features and enrollment" : "Set up this PC"}</h1>
+      <h1>{status.agent.installed ? "Relay, features and enrollment" : "Set up this PC"}</h1>
       <label className="field">
         <span className="label">Relay address</span>
         <input
@@ -439,11 +439,11 @@ function MachineForm({
         <span className="label">Enrollment code</span>
         <input
           className="input"
-          placeholder={status.machine.installed ? "only to enroll again" : "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"}
+          placeholder={status.agent.installed ? "only to enroll again" : "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"}
           spellCheck={false}
           value={form.code}
           onChange={(e) => set({ code: e.target.value.toUpperCase() })}
-          required={!status.machine.installed}
+          required={!status.agent.installed}
         />
       </label>
       <div className="field">
@@ -485,7 +485,7 @@ function MachineForm({
         </button>
         {ready ? (
           <button type="button" className="btn btn-primary" onClick={() => onInstall(form)}>
-            {status.machine.installed ? "Apply" : "Install"}
+            {status.agent.installed ? "Apply" : "Install"}
           </button>
         ) : (
           <button type="submit" className="btn btn-primary" disabled={checking}>

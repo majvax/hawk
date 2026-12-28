@@ -171,7 +171,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
 
         let payload = b"pretend zip".to_vec();
-        std::fs::write(folder.join("hawk-machine-1.2.0-windows-x64.zip"), &payload).unwrap();
+        std::fs::write(folder.join("hawk-agent-1.2.0-windows-x64.zip"), &payload).unwrap();
         let digest: String =
             sha2::Sha256::digest(&payload).iter().map(|byte| format!("{byte:02x}")).collect();
         let manifest = serde_json::json!({
@@ -181,8 +181,8 @@ mod tests {
             "released_at": "2026-10-13T00:00:00Z",
             "notes_url": "https://github.com/o/r/releases/tag/v1.2.0",
             "artifacts": {
-                "machine-windows-x64": {
-                    "url": "https://github.com/o/r/releases/download/v1.2.0/hawk-machine-1.2.0-windows-x64.zip",
+                "agent-windows-x64": {
+                    "url": "https://github.com/o/r/releases/download/v1.2.0/hawk-agent-1.2.0-windows-x64.zip",
                     "sha256": digest,
                     "size": payload.len(),
                 }
@@ -205,15 +205,15 @@ mod tests {
         let release = source.resolve(&report).unwrap();
         assert_eq!(release.manifest.version, "1.2.0");
         let out = folder.join("out");
-        let fetched = release.fetch("machine-windows-x64", &out, &report).unwrap();
+        let fetched = release.fetch("agent-windows-x64", &out, &report).unwrap();
         assert_eq!(std::fs::read(fetched).unwrap(), payload);
 
         let stranger = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
         let wrong = Source { public_key: stranger.pk.to_base64(), ..source.clone() };
         assert!(wrong.resolve(&report).is_err());
 
-        std::fs::write(folder.join("hawk-machine-1.2.0-windows-x64.zip"), b"swapped zip").unwrap();
-        assert!(release.fetch("machine-windows-x64", &folder.join("out2"), &report).is_err());
+        std::fs::write(folder.join("hawk-agent-1.2.0-windows-x64.zip"), b"swapped zip").unwrap();
+        assert!(release.fetch("agent-windows-x64", &folder.join("out2"), &report).is_err());
         let _ = std::fs::remove_dir_all(&folder);
     }
 

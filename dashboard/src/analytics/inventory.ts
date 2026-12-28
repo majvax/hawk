@@ -1,7 +1,7 @@
 import type { MachineInfo } from "./metrics.js";
 
 // What a machine is made of and what's installed on it, as it tells when asked
-// (agent/src/metrics/inventory.rs, machine/service/inventory.cpp). The app's
+// (agent/linux/src/metrics/inventory.rs, agent/windows/service/inventory.cpp). The app's
 // lib/inventory.dart does the same with it: change them together.
 
 export interface Program {
