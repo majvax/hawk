@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fake_async/fake_async.dart';
@@ -283,6 +284,96 @@ void main() {
       setting.say('a', 48, {'id': 'x', 'state': 'done', 'code': 0, 'length': 3, 'from': 0});
       setting.say('a', 49, {'id': 'x', 'offset': 0}, 'yes');
       expect((sent.results.single.output, sent.results.single.loaded), ('yes', true));
+      setting.runner.dispose();
+    });
+  });
+
+  ResultCopy copy(String machine, String run, {int length = 9, int from = 0}) => ResultCopy(
+    machine: machine,
+    run: run,
+    key: 'k',
+    about: jsonEncode({
+      'id': run,
+      'name': 'Nightly',
+      'language': 'shell',
+      'state': 'done',
+      'code': 3,
+      'sent': 5,
+      'length': length,
+      'from': from,
+    }),
+  );
+
+  test('each machine is handed a key for a copy, if the relay keeps them', () {
+    fakeAsync((clock) {
+      for (final keeps in [true, false]) {
+        final setting = Setting(clock, ['a']);
+        setting.client.copies = keeps ? [] : null;
+        setting.run();
+        setting.tell(ScriptEvent.machines(machines: setting.machines));
+        setting.letIn('a');
+        final said = setting.heard().single.$3['copy'];
+        expect(said, keeps ? {'key': 'for a', 'sealed': 'sealed'} : null);
+        setting.runner.dispose();
+      }
+    });
+  });
+
+  test('an earlier one is read without its machine', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a']);
+      final off = [Setting.linux('a', online: false), Setting.linux('b', online: false)];
+      setting.client.copies = [copy('a', 'x'), copy('gone', 'x'), copy('b', 'x', length: 0)];
+      setting.client.copiedOutput['x'] = 'it failed';
+      unawaited(setting.runner.loadCopies(off));
+      setting.pass();
+      final sent = setting.runner.sent.single;
+      expect(sent.name, 'Nightly');
+      expect(sent.results.map((result) => result.loaded), [false, true]);
+      setting.runner.readCopies(sent);
+      setting.pass();
+      expect((sent.results.first.output, sent.results.first.code), ('it failed', 3));
+      expect(setting.client.scripts, isNull);
+
+      expect(setting.runner.isCopied(sent), isTrue);
+      unawaited(setting.runner.removeCopies(sent));
+      setting.pass();
+      expect(setting.runner.sent, isEmpty);
+      setting.runner.dispose();
+    });
+  });
+
+  test('one that\'s waited for comes from the relay once its machine is gone', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a']);
+      setting.client.copies = [];
+      final sent = setting.run();
+      setting.tell(ScriptEvent.machines(machines: setting.machines));
+      setting.letIn('a');
+      setting.say('a', 48, {'id': sent.id, 'state': 'running', 'length': 0, 'from': 0});
+      setting.say('a', 49, {'id': sent.id, 'offset': 0}, 'it ');
+      setting.client.copies!.add(copy('a', sent.id, from: 4));
+      setting.client.copiedOutput[sent.id] = 'it failed';
+      setting.tell(ScriptEvent.machines(machines: [Setting.linux('a', online: false)]));
+      expect(sent.results.single.away, isTrue);
+      setting.pass(const Duration(seconds: 2));
+      final result = sent.results.single;
+      expect((result.phase, result.output, result.cut, result.away), (Phase.done, 'it failed', true, false));
+      setting.runner.dispose();
+    });
+  });
+
+  test('the machine is asked for a copy that can\'t be read', () {
+    fakeAsync((clock) {
+      final setting = Setting(clock, ['a']);
+      setting.client.copies = [copy('a', 'x')];
+      unawaited(setting.runner.loadCopies(setting.machines));
+      setting.pass();
+      setting.runner.read(setting.runner.sent.single);
+      setting.pass();
+      setting.tell(ScriptEvent.machines(machines: setting.machines));
+      setting.letIn('a');
+      expect(setting.heard().single.$3, {'id': 'x', 'offset': 0});
       setting.runner.dispose();
     });
   });

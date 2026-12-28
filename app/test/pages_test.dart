@@ -3116,6 +3116,49 @@ void main() {
     await tester.pump(const Duration(minutes: 2));
   }, variant: both);
 
+  testWidgets('results are read from the relay with their machines off', (tester) async {
+    final size = debugDefaultTargetPlatformOverride == TargetPlatform.android ? phone : desktop;
+    final client = await open(tester, size, [
+      machine('online', hasScreen: false, scripts: const ['shell']),
+      for (final name in ['db-1', 'web-1', 'web-2']) machine(name, hasScreen: false, online: false),
+    ]);
+    ResultCopy copy(String machine, String run, String name, int code) => ResultCopy(
+      machine: machine,
+      run: run,
+      key: '',
+      about: jsonEncode({
+        'id': run,
+        'name': name,
+        'language': 'shell',
+        'state': 'done',
+        'code': code,
+        'sent': DateTime(2027, 1, 4, 3).millisecondsSinceEpoch,
+        'length': 9,
+        'from': 0,
+      }),
+    );
+    client.copies = [
+      copy('db-1', 'a', 'Nightly backup', 11),
+      copy('web-1', 'b', 'Check for updates', 0),
+      copy('web-2', 'b', 'Check for updates', 0),
+    ];
+    client.copiedOutput.addAll({'a': 'No space left on device', 'b': '3 packages to update'});
+    await press(tester, 'SCRIPTS');
+    // The one that's shown is read without asking.
+    expect(find.textContaining('No space left on device'), findsOneWidget);
+    expect(client.scripts, isNull);
+    await tester.ensureVisible(find.text('Check for updates'));
+    await press(tester, 'Check for updates');
+    expect(find.textContaining('3 packages to update'), findsOneWidget);
+    await picture(tester, 'copies-${size.width.round()}');
+
+    await press(tester, 'REMOVE THE COPY');
+    await press(tester, 'REMOVE THE RELAY\'S COPY?');
+    expect(find.text('Check for updates'), findsNothing);
+    expect(find.text('Nightly backup'), findsOneWidget);
+    await tester.pump(const Duration(minutes: 2));
+  }, variant: both);
+
   testWidgets('a script is saved, used again and changed', (tester) async {
     final size = debugDefaultTargetPlatformOverride == TargetPlatform.android ? phone : desktop;
     final client = await open(tester, size, [

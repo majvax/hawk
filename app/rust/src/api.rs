@@ -13,6 +13,7 @@ use hawk_client::client::{Client as Connection, Settings};
 use hawk_client::crypto::{fingerprint, from_base64, to_base64};
 use hawk_client::enrollment::Code;
 use hawk_client::protocol::{self, Command, InputEvent};
+use hawk_client::results::{Handed, Key, Part};
 use hawk_client::saved;
 use hawk_client::session::Request;
 use hawk_client::statement;
@@ -346,6 +347,25 @@ pub struct SavedScript {
     pub script: Option<String>,
 }
 
+/// What a machine is to seal a copy of a script's results with
+/// (client-core/src/results.rs).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandedKey {
+    pub key: String,
+    pub sealed: String,
+}
+
+/// How a script went, as its machine left it on the relay.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultCopy {
+    pub machine: String,
+    pub run: String,
+    /// What opens it, sealed for this account.
+    pub key: String,
+    /// JSON, as the machine tells it.
+    pub about: String,
+}
+
 /// A statement and its signature, for the relay to pass on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signed {
@@ -602,6 +622,51 @@ impl Client {
             Err(ApiError::Refused { status: 409, .. }) => Ok(false),
             done => Ok(done.map(|_| true)?),
         }
+    }
+
+    /// For this machine alone.
+    #[frb(sync)]
+    pub fn hand_key(&self, machine: String) -> Result<HandedKey, RelayError> {
+        let Handed { key, sealed } = Handed::new(&self.identity()?, &machine);
+        Ok(HandedKey { key, sealed })
+    }
+
+    /// The copies that open, the newest first. None if the relay keeps none.
+    pub async fn script_results(&self) -> Result<Option<Vec<ResultCopy>>, RelayError> {
+        #[derive(serde::Deserialize)]
+        struct Row {
+            machine: String,
+            run: String,
+            key: String,
+            about: String,
+        }
+        let rows: Vec<Row> = match self.api.get("/api/account/results").await {
+            Err(ApiError::Refused { status: 404, .. }) => return Ok(None),
+            rows => rows?,
+        };
+        let identity = self.identity()?;
+        let open = |Row { machine, run, key, about }| {
+            let opener = Key::unseal(&identity, &machine, &from_base64(&key).ok()?).ok()?;
+            let about = opener.open(&run, Part::About, &from_base64(&about).ok()?).ok()?;
+            Some(ResultCopy { machine, run, key, about: String::from_utf8(about).ok()? })
+        };
+        Ok(Some(rows.into_iter().filter_map(open).collect()))
+    }
+
+    /// The output that goes with one of those.
+    pub async fn script_result(&self, copy: ResultCopy) -> Result<Vec<u8>, RelayError> {
+        #[derive(serde::Deserialize)]
+        struct Sealed {
+            output: String,
+        }
+        let ResultCopy { machine, run, key, .. } = copy;
+        let sealed: Sealed = self.api.get(&format!("/api/account/results/{machine}/{run}")).await?;
+        let identity = self.identity()?;
+        let open = || {
+            let opener = Key::unseal(&identity, &machine, &from_base64(&key)?)?;
+            opener.open(&run, Part::Output, &from_base64(&sealed.output)?)
+        };
+        open().map_err(|_| RelayError { message: "it isn't what the machine sealed".into(), step_up: false })
     }
 
     /// Signs out every other session. The account's key stays the same.

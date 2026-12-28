@@ -167,6 +167,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
   final _formKey = GlobalKey();
   String? _open;
   String? _error;
+  String? _copiesError;
   _View _chosen = _View.sent;
   bool _saving = false;
   String? _saveError;
@@ -175,6 +176,32 @@ class _ScriptsPageState extends State<ScriptsPage> {
   void initState() {
     super.initState();
     unawaited(widget.saved.load());
+    unawaited(_findCopies());
+  }
+
+  /// How it went on machines that are off now.
+  Future<void> _findCopies() async {
+    try {
+      await _runner.loadCopies(widget.machines);
+      if (!mounted) return;
+      setState(() => _copiesError = null);
+      if (_shownOf(_runner.sent) case final sent?) _runner.readCopies(sent);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _copiesError = 'What the relay has of earlier ones couldn\'t be read: ${describe(error)}');
+      }
+    }
+  }
+
+  SentScript? _shownOf(List<SentScript> all) => all.where((sent) => sent.id == _open).firstOrNull ?? all.firstOrNull;
+
+  Future<void> _removeCopies(SentScript sent) async {
+    try {
+      await _runner.removeCopies(sent);
+      if (mounted) setState(() => _error = null);
+    } catch (error) {
+      if (mounted) setState(() => _error = describe(error));
+    }
   }
 
   _View get _view => _chosen == _View.saved && !widget.saved.supported ? _View.sent : _chosen;
@@ -414,9 +441,11 @@ class _ScriptsPageState extends State<ScriptsPage> {
           small: true,
           onPressed: _runner.looking
               ? null
-              : () => _view == _View.schedules
-                    ? _runner.findSchedules(widget.machines)
-                    : _runner.lookBack(widget.machines),
+              : () {
+                  if (_view == _View.schedules) return _runner.findSchedules(widget.machines);
+                  _runner.lookBack(widget.machines);
+                  unawaited(_findCopies());
+                },
         ),
     ],
   );
@@ -465,8 +494,9 @@ class _ScriptsPageState extends State<ScriptsPage> {
 
   List<Widget> _results() {
     final all = _runner.sent;
-    final sent = all.where((sent) => sent.id == _open).firstOrNull ?? all.firstOrNull;
+    final sent = _shownOf(all);
     return [
+      if (_copiesError case final error?) ErrorNote(error),
       if (all.length > 1) _list(all, sent!),
       if (sent == null)
         const Text(
@@ -566,6 +596,13 @@ class _ScriptsPageState extends State<ScriptsPage> {
               onPressed: () => _again(sent),
             ),
           HawkButton('Save as a file', small: true, onPressed: results.isEmpty ? null : () => _save(sent)),
+          if (_runner.isCopied(sent))
+            ConfirmButton(
+              'Remove the copy',
+              confirm: 'Remove the relay\'s copy?',
+              small: true,
+              onConfirm: () => _removeCopies(sent),
+            ),
         ],
       ),
       if (_error case final error?) ErrorNote(error),
@@ -607,7 +644,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
         ),
       if (results.any((result) => !result.loaded))
         _Notice(
-          'Some of the output is still on the machines.',
+          'Some of the output hasn\'t been read yet.',
           button: HawkButton('Read it', small: true, onPressed: () => _runner.read(sent)),
         ),
       for (final entry in groups)
