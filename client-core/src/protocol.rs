@@ -119,6 +119,9 @@ pub struct Machine {
     /// What it has at all. None says everything, as every Windows machine.
     #[serde(default)]
     pub features: Option<Vec<String>>,
+    /// While online: the kinds of script it runs for this user.
+    #[serde(default)]
+    pub scripts: Vec<String>,
     /// What this account calls it. None from a relay that doesn't keep any.
     #[serde(default)]
     pub tags: Option<Vec<String>>,
@@ -267,7 +270,7 @@ impl Command {
         Self { join: Some(join), ..Self::plain("start_view", machine) }
     }
 
-    /// The same, but only for how the machine is doing: it captures nothing
+    /// The same, but only for how the machine is doing, or for scripts: it captures nothing
     /// for this view, and nobody is told that someone watches.
     pub fn start_numbers(machine: &str, join: Signed) -> Self {
         Self { numbers: true, ..Self::start_view(machine, join) }

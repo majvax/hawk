@@ -27,13 +27,17 @@ pub mod feature {
     pub const SAS: &str = "sas";
 }
 
-/// A hello's features as they're stored: the ones that could be names, with
-/// spaces between.
-pub fn features_text(features: &[String]) -> String {
-    let named = |feature: &&str| {
-        (1..=24).contains(&feature.len()) && feature.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+/// The ones a machine listed that could be names.
+pub fn names(listed: &[String]) -> impl Iterator<Item = &str> {
+    let named = |name: &&str| {
+        (1..=24).contains(&name.len()) && name.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_')
     };
-    features.iter().map(String::as_str).filter(named).take(16).collect::<Vec<_>>().join(" ")
+    listed.iter().map(String::as_str).filter(named).take(16)
+}
+
+/// A hello's features as they're stored, with spaces between.
+pub fn features_text(features: &[String]) -> String {
+    names(features).collect::<Vec<_>>().join(" ")
 }
 
 /// The first protocol whose machines take power actions.
@@ -140,6 +144,10 @@ pub enum DeviceMessage {
         /// What the machine has ("shell"...); absent for everything.
         #[serde(default)]
         features: Option<Vec<String>>,
+        /// The kinds of script it runs for whoever may open a shell
+        /// ("shell", "powershell"...); none where that's off, or too old.
+        #[serde(default)]
+        scripts: Vec<String>,
     },
     /// The release the machine's updater found and is waiting to install
     /// (the machine's config says to ask first), or None once there's none.
@@ -463,8 +471,8 @@ pub enum DashboardCommand {
     StartView {
         device_id: String,
         join: SignedView,
-        /// Only for the machine's analytics: no capture is started for it and
-        /// it isn't watching anyone.
+        /// Only for the machine's analytics, or for scripts: no capture is
+        /// started for it and it isn't watching anyone.
         #[serde(default)]
         numbers: bool,
     },
@@ -609,6 +617,9 @@ pub struct MachineView {
     /// What the machine has ("screen", "shell"...), online or not; None for
     /// everything.
     pub features: Option<Vec<String>>,
+    /// While online: the kinds of script the machine runs for this user's
+    /// role (dev or owner).
+    pub scripts: Vec<String>,
     /// What this user tagged it with; nobody else is told.
     pub tags: Vec<String>,
 }

@@ -30,7 +30,7 @@ use crate::protocol::{
     DashboardCommand, DashboardEvent, DeviceCommand, DeviceMessage, MAX_SEALED_CLIPBOARD_IMAGE_LEN,
     MAX_SEALED_CLIPBOARD_IMAGE_REPLY_LEN, MAX_SEALED_CLIPBOARD_IMAGE_REQUEST_LEN, MAX_SEALED_CLIPBOARD_LEN, MAX_SEALED_END_PROCESS_LEN,
     MAX_SEALED_END_PROCESS_REPLY_LEN, MAX_SEALED_FILE_LEN,
-    MAX_DISPLAY_ID_LEN, MAX_DISPLAYS, MAX_PING_NONCE_LEN, MAX_SEALED_AUDIO_LEN, MAX_SEALED_AUDIO_REQUEST_LEN, MAX_SEALED_CONFIG_LEN, MAX_SEALED_CONFIG_REQUEST_LEN, MAX_SEALED_DISPLAY_LEN, MAX_SEALED_INPUT_LEN, MAX_SEALED_METRICS_LEN, MAX_SEALED_POWER_LEN, MAX_SEALED_METRICS_REQUEST_LEN, MAX_SEALED_QUALITY_LEN, MAX_SEALED_SAS_LEN, MAX_SEALED_SAS_REPLY_LEN, MAX_SEALED_SHELL_LEN, PROTOCOL_VERSION, answer_fits, clipboard_access, features_text,
+    MAX_DISPLAY_ID_LEN, MAX_DISPLAYS, MAX_PING_NONCE_LEN, MAX_SEALED_AUDIO_LEN, MAX_SEALED_AUDIO_REQUEST_LEN, MAX_SEALED_CONFIG_LEN, MAX_SEALED_CONFIG_REQUEST_LEN, MAX_SEALED_DISPLAY_LEN, MAX_SEALED_INPUT_LEN, MAX_SEALED_METRICS_LEN, MAX_SEALED_POWER_LEN, MAX_SEALED_METRICS_REQUEST_LEN, MAX_SEALED_QUALITY_LEN, MAX_SEALED_SAS_LEN, MAX_SEALED_SAS_REPLY_LEN, MAX_SEALED_SHELL_LEN, PROTOCOL_VERSION, answer_fits, clipboard_access, features_text, names,
     machine_auth_message,
 };
 use crate::registry::{
@@ -205,6 +205,7 @@ async fn authenticate_device(
         sleep,
         hibernate,
         features,
+        scripts,
     }) = next_device_message(stream, HELLO_TIMEOUT).await
     else {
         return Err(Refusal::Malformed);
@@ -214,7 +215,8 @@ async fn authenticate_device(
     }
     let hostname: String = hostname.chars().take(255).collect();
     let version = version.map(|version| version.chars().take(32).collect::<String>());
-    let info = DeviceInfo { version, protocol: protocol.unwrap_or(0), sleep, hibernate };
+    let scripts = names(&scripts).map(str::to_owned).collect();
+    let info = DeviceInfo { version, protocol: protocol.unwrap_or(0), sleep, hibernate, scripts };
     let features = features.map(|features| features_text(&features));
     let claim =
         resolve_claim(state, HelloClaim { machine, enroll_code_hash, public_key, key_storage, binding }).await?;
