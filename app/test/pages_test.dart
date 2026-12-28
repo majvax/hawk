@@ -3115,4 +3115,65 @@ void main() {
     expect(find.text('echo hi'), findsNothing);
     await tester.pump(const Duration(minutes: 2));
   }, variant: both);
+
+  testWidgets('a script is saved, used again and changed', (tester) async {
+    final size = debugDefaultTargetPlatformOverride == TargetPlatform.android ? phone : desktop;
+    final client = await open(tester, size, [
+      machine('db-1', hasScreen: false, scripts: const ['shell']),
+    ]);
+    String header(String name, {String language = 'shell'}) => jsonEncode({
+      'name': name,
+      'language': language,
+      'minutes': 30,
+      'at': DateTime(2027, 1, 4).millisecondsSinceEpoch,
+    });
+    client.savedOnes = [
+      SavedScript(
+        id: 'a',
+        version: 3,
+        header: header('Restart the print queue', language: 'powershell'),
+        script: 'Restart-Service Spooler',
+      ),
+      SavedScript(id: 'b', version: 1, header: header('Free space'), script: 'df -h /'),
+      const SavedScript(id: 'c', version: 1),
+    ];
+    await press(tester, 'SCRIPTS');
+    await tester.enterText(find.byType(TextField).first, 'nightly-backup --verify');
+    await tester.pumpAndSettle();
+    await press(tester, 'SAVE FOR LATER');
+    expect(find.text('SAVED'), findsOneWidget);
+    expect(client.savedOnes!.last.script, 'nightly-backup --verify');
+    await tester.enterText(find.byType(TextField).first, 'half written');
+    await tester.pumpAndSettle();
+    await press(tester, 'Saved');
+    expect(find.textContaining('can\'t be opened'), findsOneWidget);
+    await picture(tester, 'saved-${size.width.round()}');
+
+    // By name: Free space, nightly-backup, and the one for Windows, which stays
+    // that with no Windows PC there.
+    final last = find.text('USE').last;
+    await tester.ensureVisible(last);
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    expect(find.text('PowerShell'), findsOneWidget);
+    expect(find.text('no PowerShell'), findsOneWidget);
+    await press(tester, 'PUT IT BACK');
+    expect(find.text('half written'), findsWidgets);
+
+    // Another device was first.
+    final mine = client.savedOnes!.removeLast();
+    client.savedOnes!.add(SavedScript(id: mine.id, version: 2, header: mine.header, script: 'theirs'));
+    await press(tester, 'SAVE THE CHANGES');
+    expect(find.textContaining('changed on another device'), findsOneWidget);
+    await press(tester, 'SAVE AS A NEW ONE');
+    expect(find.textContaining('changed on another device'), findsNothing);
+    expect(client.savedOnes!.map((saved) => saved.script), containsAll(['theirs', 'half written']));
+
+    client.savedOnes = null;
+    await press(tester, 'Sent');
+    await press(tester, 'Saved');
+    expect(find.textContaining('Nothing sent from here yet'), findsOneWidget);
+    expect(find.text('Saved'), findsNothing);
+    expect(find.text('SAVE FOR LATER'), findsNothing);
+  }, variant: both);
 }
