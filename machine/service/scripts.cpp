@@ -1,6 +1,7 @@
 #include "scripts.hpp"
 
 #include "accounts.hpp"
+#include "crypto.hpp"
 #include "schedule.hpp"
 #include "win_util.hpp"
 
@@ -65,6 +66,10 @@ constexpr std::size_t kListedAtOnce = 20;
 // Output on its way from the program to the worker, in chunks.
 constexpr std::size_t kMaxUnread = 32;
 constexpr auto        kLook = std::chrono::milliseconds(50);
+// The key a copy goes with, in base64.
+constexpr std::size_t kMaxHanded = 170;
+// Without a word from the relay, a copy is sent again after this.
+constexpr auto kUnheard = std::chrono::seconds(120);
 
 constexpr std::string_view kSystem = "system";
 constexpr std::string_view kNoSchedule = "this machine doesn't have that schedule any more";
@@ -76,6 +81,13 @@ constexpr std::string_view kTimedOut = "timed_out";
 constexpr std::string_view kStopped = "stopped";
 constexpr std::string_view kFailed = "failed";            // it couldn't be started
 constexpr std::string_view kInterrupted = "interrupted";  // the service or the PC went down
+
+// What a copy of the results is sealed with, in base64: for this PC, and the
+// same for the account alone.
+struct HandedKey {
+    std::string key;
+    std::string sealed;
+};
 
 struct ScriptRequest {
     std::string                id;
@@ -89,6 +101,7 @@ struct ScriptRequest {
     schedule::When             when;
     bool                       catch_up = false;
     bool                       paused = false;
+    std::optional<HandedKey>   copy;
 };
 
 // One run, as it's kept on disk.
@@ -107,6 +120,7 @@ struct ScriptRecord {
     std::optional<std::int64_t> ended;
     std::uint64_t               length = 0;  // bytes it printed; more than are kept, maybe
     std::optional<std::string>  schedule;    // whose turn it was, if nobody sent it just then
+    std::optional<HandedKey>    copy;        // until the relay has one
 };
 
 // A script that runs by itself, as it's kept on disk, next to the script.
@@ -122,6 +136,7 @@ struct ScriptSchedule {
     bool                       paused = false;
     // Its last turn, run or not; or when it was set: schedule::Wall's count.
     std::int64_t taken = 0;
+    std::optional<HandedKey> copy;
 };
 
 // As viewers get it. Never whose it is, but whether it's theirs.
@@ -164,6 +179,16 @@ struct ScriptReply {
     std::optional<std::uint64_t> length = {};
 };
 
+// To the relay: ScriptResult in relay/src/protocol.rs.
+struct ScriptCopy {
+    std::string type = "script_result";
+    std::string to;
+    std::string run;
+    std::string key;
+    std::string about;
+    std::string output;
+};
+
 }  // namespace
 
 }  // namespace hawk::service
@@ -176,12 +201,25 @@ struct glz::meta<hawk::service::schedule::When> {
 };
 
 template <>
+struct glz::meta<hawk::service::HandedKey> {
+    using T                     = hawk::service::HandedKey;
+    static constexpr auto value = object("key", &T::key, "sealed", &T::sealed);
+};
+
+template <>
+struct glz::meta<hawk::service::ScriptCopy> {
+    using T                     = hawk::service::ScriptCopy;
+    static constexpr auto value = object("type", &T::type, "to", &T::to, "run", &T::run, "key", &T::key, "about",
+                                         &T::about, "output", &T::output);
+};
+
+template <>
 struct glz::meta<hawk::service::ScriptSchedule> {
     using T                     = hawk::service::ScriptSchedule;
     static constexpr auto value =
         object("id", &T::id, "by", &T::by, "name", &T::name, "language", &T::language, "minutes", &T::minutes,
                "account", &T::account, "when", &T::when, "catch_up", &T::catch_up, "paused", &T::paused, "taken",
-               &T::taken);
+               &T::taken, "copy", &T::copy);
 };
 
 template <>
@@ -190,7 +228,7 @@ struct glz::meta<hawk::service::ScriptRequest> {
     static constexpr auto value =
         object("id", &T::id, "name", &T::name, "language", &T::language, "minutes", &T::minutes, "length", &T::length,
                "offset", &T::offset, "received", &T::received, "account", &T::account, "when", &T::when,
-               "catch_up", &T::catch_up, "paused", &T::paused);
+               "catch_up", &T::catch_up, "paused", &T::paused, "copy", &T::copy);
 };
 
 template <>
@@ -199,7 +237,8 @@ struct glz::meta<hawk::service::ScriptRecord> {
     static constexpr auto value =
         object("id", &T::id, "by", &T::by, "name", &T::name, "language", &T::language, "minutes", &T::minutes,
                "account", &T::account, "state", &T::state, "code", &T::code, "message", &T::message, "sent", &T::sent,
-               "started", &T::started, "ended", &T::ended, "length", &T::length, "schedule", &T::schedule);
+               "started", &T::started, "ended", &T::ended, "length", &T::length, "schedule", &T::schedule, "copy",
+               &T::copy);
 };
 
 template <>
@@ -239,6 +278,25 @@ namespace {
 
 [[nodiscard]] bool is_over(const ScriptRecord& record) {
     return record.state != kWaiting && record.state != kRunning;
+}
+
+[[nodiscard]] std::optional<crypto::AesGcm> key_of(const HandedKey& handed) {
+    const auto key = crypto::base64_decode(handed.key);
+    return key.has_value() && handed.sealed.size() <= kMaxHanded ? crypto::AesGcm::create(*key) : std::nullopt;
+}
+
+// IV, ciphertext and tag, in base64. Bound to the run, and to which part of a
+// copy it is ("about" or "output").
+[[nodiscard]] std::string seal_part(const crypto::AesGcm& key, std::string_view run, std::string_view part,
+                                    std::string_view plain) {
+    using namespace std::string_view_literals;
+    std::string bound("hawk-result-v1\0"sv);
+    bound.append(part).append("\0"sv).append(run);
+    crypto::Bytes sealed(crypto::gcm_iv_size);
+    crypto::random(sealed);
+    const auto rest = key.encrypt(sealed, std::as_bytes(std::span(plain)), std::as_bytes(std::span(bound)));
+    sealed.insert(sealed.end(), rest.begin(), rest.end());
+    return crypto::base64_encode(sealed);
 }
 
 [[nodiscard]] bool is_valid_id(std::string_view id) {
@@ -584,7 +642,14 @@ struct Ended {
     std::optional<std::int32_t> code;
 };
 
-using Event = std::variant<Request, Drop, Connect, Printed, Ended>;
+// The relay can be told things now.
+struct Ready {};
+
+struct Copied {
+    std::string run;
+};
+
+using Event = std::variant<Request, Drop, Connect, Printed, Ended, Ready, Copied>;
 
 struct Watcher {
     std::uint64_t sent = 0;
@@ -648,6 +713,9 @@ struct Scripts::Impl {
     std::chrono::steady_clock::time_point                    looked;     // for turns that have come
     std::map<std::pair<std::uint64_t, std::string>, Upload>  uploads;  // by viewer and the run's id
     Program                                                  program;  // the running one's
+    bool                                                     ready = false;  // the relay can be told things
+    // The copy it hasn't answered yet, and since when.
+    std::optional<std::pair<std::uint64_t, std::chrono::steady_clock::time_point>> copying;
     std::jthread                                             follower;
 
     std::jthread worker;
@@ -712,6 +780,7 @@ struct Scripts::Impl {
                 looked = now;
                 take_turns();
             }
+            leave_copy();
         }
         close();
     }
@@ -911,7 +980,60 @@ struct Scripts::Impl {
             rest(run);
         }
         viewers = std::move(change.viewers);
+        ready = false;
+        copying.reset();
         change.done->set_value();
+    }
+
+    void on(const Ready&) { ready = true; }
+
+    void on(const Copied& copied) {
+        if (!copying.has_value()) {
+            return;
+        }
+        const auto found = runs.find(copying->first);
+        if (found == runs.end()) {
+            copying.reset();  // forgotten meanwhile
+        } else if (found->second.record.id == copied.run) {
+            copying.reset();
+            // What it was sealed with isn't needed here any more.
+            found->second.record.copy.reset();
+            static_cast<void>(save(found->first, found->second.record));
+        }
+    }
+
+    // Has the relay keep how a script went, for whoever sent it: one at a
+    // time, the oldest first, each until it says that it has it.
+    void leave_copy() {
+        const auto now = std::chrono::steady_clock::now();
+        if (!ready || !viewers.has_value() || !viewers->tell_relay ||
+            (copying.has_value() && now - copying->second < kUnheard)) {
+            return;
+        }
+        const auto found = std::ranges::find_if(
+            runs, [](const auto& it) { return is_over(it.second.record) && it.second.record.copy.has_value(); });
+        if (found == runs.end()) {
+            return;
+        }
+        const auto& [serial, run] = *found;
+        const ScriptRecord& record = run.record;
+        const auto          key = key_of(*record.copy);
+        if (!key.has_value()) {
+            return;
+        }
+        const std::string output = read_file(file(serial, "out"));
+        auto              about = shown(record, true);
+        about.from = record.length - std::min<std::uint64_t>(record.length, output.size());
+        const ScriptCopy copy{.to = record.by,
+                              .run = record.id,
+                              .key = record.copy->sealed,
+                              .about = seal_part(*key, record.id, "about", glz::write_json(about).value_or("{}")),
+                              .output = seal_part(*key, record.id, "output", output)};
+        // Also when it can't be sent: the connection is as good as gone.
+        copying.emplace(serial, now);
+        if (const auto json = glz::write_json(copy); !json.has_value() || !viewers->tell_relay(*json)) {
+            spdlog::warn("scripts: couldn't leave a copy of the results on the relay");
+        }
     }
 
     void on(const Drop& drop) {
@@ -1099,7 +1221,8 @@ struct Scripts::Impl {
                                 .started = std::nullopt,
                                 .ended = std::nullopt,
                                 .length = 0,
-                                .schedule = std::nullopt};
+                                .schedule = std::nullopt,
+                                .copy = header.copy.has_value() && key_of(*header.copy) ? header.copy : std::nullopt};
             std::optional<ScriptSchedule> schedule;
             if (scheduled) {
                 schedule = ScriptSchedule{.id = record.id,
@@ -1110,7 +1233,9 @@ struct Scripts::Impl {
                                           .account = record.account,
                                           .when = header.when,
                                           .catch_up = header.catch_up,
-                                          .paused = header.paused};
+                                          .paused = header.paused,
+                                          .taken = 0,
+                                          .copy = record.copy};
             }
             uploads.insert_or_assign({viewer, header.id},
                                      Upload{.record = std::move(record),
@@ -1388,7 +1513,8 @@ struct Scripts::Impl {
                                                    .started = std::nullopt,
                                                    .ended = std::nullopt,
                                                    .length = 0,
-                                                   .schedule = kept.id},
+                                                   .schedule = kept.id,
+                                                   .copy = kept.copy},
                                       owner_of(kept), schedule.script));
     }
 
@@ -1610,6 +1736,14 @@ void Scripts::connect(ScriptViewers viewers) {
 
 void Scripts::disconnect() {
     impl_->set_viewers(std::nullopt);
+}
+
+void Scripts::relay_ready() {
+    impl_->push(Ready{});
+}
+
+void Scripts::copied(std::string run) {
+    impl_->push(Copied{.run = std::move(run)});
 }
 
 void Scripts::handle(std::uint64_t viewer, ChannelMessage message) {
