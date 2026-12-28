@@ -11,6 +11,21 @@
 //!   stop  {id}
 //!   runs  {id}
 //!
+//! And from this machine's owner alone, for those that run by themselves
+//! (schedule.rs):
+//!
+//!   schedule   {id, name, language,           scheduled {id, last} + JSON
+//!               minutes, when, catch_up,      script    {id, offset, length}
+//!               paused, length} + its start             + bytes
+//!   schedules  {id}
+//!   unschedule {id}
+//!   pause      {id, paused}
+//!   script     {id}
+//!
+//! `part` goes on with a schedule as with a run. One sent again replaces what
+//! it was. Each of its turns is a run like any other, the owner's, which says
+//! whose turn it was; one that comes while the last still runs is passed over.
+//!
 //! The same numbers and names are in machine/service/scripts.hpp and
 //! dashboard/src/scripts/protocol.ts: change them together.
 //!
@@ -24,6 +39,8 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use jiff::civil::DateTime;
+use jiff::tz::TimeZone;
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -35,6 +52,7 @@ use tokio::task::JoinSet;
 use crate::access::{Access, Admission};
 use crate::hub::Message;
 use crate::pty::{CHUNK, exit_code, plain_environment};
+use crate::schedule::{self, When};
 use crate::shells::Reply;
 use crate::state::ScriptFolder;
 
@@ -45,10 +63,17 @@ pub mod op {
     pub const ACK: u8 = 35;
     pub const STOP: u8 = 36;
     pub const RUNS: u8 = 37;
+    pub const SCHEDULE: u8 = 38;
+    pub const SCHEDULES: u8 = 39;
+    pub const UNSCHEDULE: u8 = 40;
+    pub const PAUSE: u8 = 41;
+    pub const SCRIPT: u8 = 42;
     pub const STATE: u8 = 48;
     pub const OUTPUT: u8 = 49;
     pub const LISTED: u8 = 50;
     pub const ERROR: u8 = 51;
+    pub const SCHEDULED: u8 = 52;
+    pub const TEXT: u8 = 53;
 }
 
 /// What this machine runs, as its hello lists it: a script for whatever its
@@ -64,12 +89,18 @@ const MAX_WAITING: usize = 5;
 const MAX_UPLOADS: usize = 4;
 /// Runs remembered, output and all.
 const MAX_RUNS: usize = 100;
+/// Of them, those of one schedule: an hourly one would push out all others.
+const MAX_TURNS: usize = 30;
+const MAX_SCHEDULES: usize = 20;
+/// Room for [`schedule::run_id`] in a run's.
+const MAX_SCHEDULE_ID: usize = 24;
 const MAX_NAME: usize = 80;
 const MAX_MINUTES: u32 = 24 * 60;
 /// How long a script has to end once it's asked to.
 const GRACE: Duration = Duration::from_secs(3);
 /// Of the listing, in one message: well under [`CHUNK`].
 const LISTED_AT_ONCE: usize = 20;
+const NO_SCHEDULE: &str = "this machine doesn't have that schedule any more";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -111,6 +142,27 @@ pub struct Record {
     pub ended: Option<i64>,
     /// Bytes it printed; more than are kept, maybe.
     pub length: u64,
+    /// Whose turn it was, if nobody sent it just then.
+    #[serde(default)]
+    pub schedule: Option<String>,
+}
+
+/// A script that runs by itself, as it's kept on disk.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Schedule {
+    id: String,
+    /// The owner's identity key, base64.
+    by: String,
+    name: String,
+    language: String,
+    minutes: u32,
+    when: When,
+    /// Whether one missed while the computer was off is made up for.
+    catch_up: bool,
+    paused: bool,
+    /// Its last turn, run or not; or when it was set, on the wall.
+    taken: DateTime,
+    script: String,
 }
 
 /// The end of what a script printed.
@@ -170,6 +222,8 @@ struct Run {
 
 struct Upload {
     record: Record,
+    /// For one that's to run by itself.
+    schedule: Option<(When, bool, bool)>,
     length: usize,
     script: Vec<u8>,
 }
@@ -194,6 +248,8 @@ pub struct Scripts {
     runs: BTreeMap<u64, Run>,
     waiting: VecDeque<u64>,
     running: Option<u64>,
+    /// By number.
+    schedules: BTreeMap<u64, Schedule>,
     /// By viewer and the run's id: scripts still on their way here.
     uploads: HashMap<(u64, String), Upload>,
     tasks: JoinSet<()>,
@@ -211,9 +267,12 @@ struct Header {
     length: usize,
     offset: u64,
     received: u64,
+    when: When,
+    catch_up: bool,
+    paused: bool,
 }
 
-fn now() -> i64 {
+pub fn now() -> i64 {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     i64::try_from(now.as_millis()).unwrap_or(i64::MAX)
 }
@@ -240,7 +299,7 @@ impl Record {
         json!({
             "id": self.id, "name": self.name, "language": self.language, "minutes": self.minutes, "state": self.state,
             "code": self.code, "message": self.message, "sent": self.sent, "started": self.started, "ended": self.ended,
-            "length": self.length, "mine": mine,
+            "length": self.length, "mine": mine, "schedule": self.schedule,
         })
     }
 }
@@ -256,10 +315,12 @@ impl Scripts {
             }
             runs.insert(serial, Run::over(record));
         }
+        let schedules = folder.schedules().into_iter().collect();
         Self {
             folder,
             home,
             runs,
+            schedules,
             waiting: VecDeque::new(),
             running: None,
             uploads: HashMap::new(),
@@ -294,8 +355,15 @@ impl Scripts {
         if !(1..=40).contains(&header.id.len()) || !header.id.bytes().all(valid) {
             return Vec::new();
         }
+        if (op::SCHEDULE..=op::SCRIPT).contains(&asked.op) && who.role != "owner" {
+            return vec![error(viewer, &header.id, "only this machine's owner can schedule scripts")];
+        }
         match asked.op {
-            op::RUN => self.receive(viewer, who, &header, asked.data),
+            op::RUN | op::SCHEDULE => self.receive(viewer, who, &header, asked.data, asked.op == op::SCHEDULE),
+            op::SCHEDULES => self.list_schedules(viewer, &header.id),
+            op::UNSCHEDULE => self.unschedule(viewer, &header.id),
+            op::PAUSE => self.pause(viewer, &header.id, header.paused),
+            op::SCRIPT => self.script_of(viewer, &header.id),
             op::PART => {
                 let key = (viewer, header.id.clone());
                 let Some(upload) = self.uploads.get_mut(&key) else { return Vec::new() };
@@ -340,8 +408,16 @@ impl Scripts {
         found.find(|(_, run)| run.record.by == who.key).or(any).map(|(serial, _)| *serial)
     }
 
-    fn receive(&mut self, viewer: u64, who: &Admission, header: &Header, script: Vec<u8>) -> Vec<Reply> {
-        let sent_before = self.runs.iter().find(|(_, run)| run.record.by == who.key && run.record.id == header.id);
+    fn receive(
+        &mut self,
+        viewer: u64,
+        who: &Admission,
+        header: &Header,
+        script: Vec<u8>,
+        scheduled: bool,
+    ) -> Vec<Reply> {
+        let same = |run: &&Run| !scheduled && run.record.by == who.key && run.record.id == header.id;
+        let sent_before = self.runs.iter().find(|(_, run)| same(run));
         if let Some((serial, _)) = sent_before {
             return self.watch(*serial, viewer, who, 0);
         }
@@ -353,6 +429,8 @@ impl Scripts {
             Some("a script is 64 KB at most, and not empty")
         } else if self.uploads.keys().filter(|(other, _)| *other == viewer).count() >= MAX_UPLOADS {
             Some("too many scripts at once")
+        } else if scheduled && !(header.when.is_valid() && header.id.len() <= MAX_SCHEDULE_ID) {
+            Some("this machine can't run a script at those times")
         } else {
             None
         };
@@ -372,9 +450,11 @@ impl Scripts {
             started: None,
             ended: None,
             length: 0,
+            schedule: None,
         };
         let key = (viewer, header.id.clone());
-        self.uploads.insert(key.clone(), Upload { record, length: header.length, script });
+        let schedule = scheduled.then(|| (header.when.clone(), header.catch_up, header.paused));
+        self.uploads.insert(key.clone(), Upload { record, schedule, length: header.length, script });
         self.received(viewer, who, key)
     }
 
@@ -384,37 +464,210 @@ impl Scripts {
         if upload.script.len() < upload.length {
             return Vec::new();
         }
-        let Upload { record, length, script } = self.uploads.remove(&key).expect("it was just there");
+        let Upload { record, schedule, length, script } = self.uploads.remove(&key).expect("it was just there");
         if script.len() > length {
             return vec![error(viewer, &key.1, "the script isn't the length it was said to be")];
         }
-        if self.waiting.len() >= MAX_WAITING {
+        if let Some(terms) = schedule {
+            return self.schedule(viewer, record, terms, script);
+        }
+        let sent = |serial: &&u64| self.runs.get(*serial).is_some_and(|run| run.record.schedule.is_none());
+        if self.waiting.iter().filter(sent).count() >= MAX_WAITING {
             return vec![error(viewer, &key.1, "too many scripts are waiting on this machine")];
         }
-        let serial = self.runs.keys().next_back().map_or(1, |last| last + 1);
-        if let Err(why) = self.folder.save_script(serial, &script).and_then(|()| self.folder.save(serial, &record)) {
-            return vec![error(viewer, &key.1, &format!("couldn't keep the script: {why}"))];
-        }
         tracing::info!("viewer {viewer} sent the script {:?}", record.name);
-        let mut run = Run::over(record);
-        run.terms = Some(who.clone());
-        run.output = Some(Tail::default());
-        self.runs.insert(serial, run);
-        self.waiting.push_back(serial);
-        self.forget_old();
+        let serial = match self.put_in_line(record, who.clone(), &script) {
+            Ok(serial) => serial,
+            Err(why) => return vec![error(viewer, &key.1, &format!("couldn't keep the script: {why}"))],
+        };
         let mut replies = self.watch(serial, viewer, who, 0);
         replies.extend(self.start_next());
         replies
     }
 
-    /// The oldest that are over.
-    fn forget_old(&mut self) {
-        let extra = self.runs.len().saturating_sub(MAX_RUNS);
-        let old: Vec<u64> =
-            self.runs.iter().filter(|(_, run)| run.record.state.is_over()).map(|(serial, _)| *serial).take(extra).collect();
+    fn put_in_line(&mut self, record: Record, terms: Admission, script: &[u8]) -> Result<u64, String> {
+        let serial = self.runs.keys().next_back().map_or(1, |last| last + 1);
+        self.folder.save_script(serial, script)?;
+        self.folder.save(serial, &record)?;
+        let schedule = record.schedule.clone();
+        let mut run = Run::over(record);
+        run.terms = Some(terms);
+        run.output = Some(Tail::default());
+        self.runs.insert(serial, run);
+        self.waiting.push_back(serial);
+        if schedule.is_some() {
+            self.forget_old(MAX_TURNS, |run| run.record.schedule == schedule);
+        }
+        self.forget_old(MAX_RUNS, |_| true);
+        Ok(serial)
+    }
+
+    /// The oldest of these that are over, but for the last `most`.
+    fn forget_old(&mut self, most: usize, these: impl Fn(&Run) -> bool) {
+        let these: Vec<_> = self.runs.iter().filter(|(_, run)| these(run)).collect();
+        let extra = these.len().saturating_sub(most);
+        let over = these.into_iter().filter(|(_, run)| run.record.state.is_over());
+        let old: Vec<u64> = over.map(|(serial, _)| *serial).take(extra).collect();
         for serial in old {
             self.runs.remove(&serial);
             self.folder.remove(serial);
+        }
+    }
+
+    fn schedule(
+        &mut self,
+        viewer: u64,
+        record: Record,
+        (when, catch_up, paused): (When, bool, bool),
+        script: Vec<u8>,
+    ) -> Vec<Reply> {
+        let Record { id, by, name, language, minutes, .. } = record;
+        let known = self.numbered(&id);
+        let Ok(script) = String::from_utf8(script) else {
+            return vec![error(viewer, &id, "a script that's scheduled has to be text")];
+        };
+        if known.is_none() && self.schedules.len() >= MAX_SCHEDULES {
+            return vec![error(viewer, &id, "this machine has 20 schedules, and takes no more")];
+        }
+        let number = known.unwrap_or_else(|| self.schedules.keys().next_back().map_or(1, |last| last + 1));
+        let taken = schedule::wall(now(), &TimeZone::system());
+        let schedule = Schedule { id, by, name, language, minutes, when, catch_up, paused, taken, script };
+        if let Err(why) = self.folder.save_schedule(number, &schedule) {
+            return vec![error(viewer, &schedule.id, &format!("couldn't keep the schedule: {why}"))];
+        }
+        tracing::info!("viewer {viewer} scheduled the script {:?}", schedule.name);
+        let reply = self.scheduled(viewer, &schedule.id, true, &[&schedule]);
+        self.schedules.insert(number, schedule);
+        vec![reply]
+    }
+
+    fn numbered(&self, id: &str) -> Option<u64> {
+        self.schedules.iter().find(|(_, schedule)| schedule.id == id).map(|(number, _)| *number)
+    }
+
+    fn unschedule(&mut self, viewer: u64, id: &str) -> Vec<Reply> {
+        if let Some(number) = self.numbered(id) {
+            if let Err(why) = self.folder.remove_schedule(number) {
+                return vec![error(viewer, id, &format!("couldn't remove the schedule: {why}"))];
+            }
+            let gone = self.schedules.remove(&number);
+            tracing::info!("viewer {viewer} removed the schedule {:?}", gone.map(|gone| gone.name));
+        }
+        vec![self.scheduled(viewer, id, true, &[])]
+    }
+
+    fn pause(&mut self, viewer: u64, id: &str, paused: bool) -> Vec<Reply> {
+        let Some(number) = self.numbered(id) else { return vec![error(viewer, id, NO_SCHEDULE)] };
+        let mut schedule = self.schedules[&number].clone();
+        schedule.paused = paused;
+        // What it missed meanwhile isn't made up for.
+        schedule.taken = schedule::wall(now(), &TimeZone::system());
+        if let Err(why) = self.folder.save_schedule(number, &schedule) {
+            return vec![error(viewer, id, &format!("couldn't keep the schedule: {why}"))];
+        }
+        let reply = self.scheduled(viewer, id, true, &[&schedule]);
+        self.schedules.insert(number, schedule);
+        vec![reply]
+    }
+
+    fn script_of(&self, viewer: u64, id: &str) -> Vec<Reply> {
+        let Some(number) = self.numbered(id) else { return vec![error(viewer, id, NO_SCHEDULE)] };
+        let script = self.schedules[&number].script.as_bytes();
+        let part = |(n, part): (usize, &[u8])| {
+            (viewer, message(op::TEXT, &json!({ "id": id, "offset": n * CHUNK, "length": script.len() }), part))
+        };
+        script.chunks(CHUNK).enumerate().map(part).collect()
+    }
+
+    fn list_schedules(&self, viewer: u64, id: &str) -> Vec<Reply> {
+        let all: Vec<&Schedule> = self.schedules.values().collect();
+        let pages: Vec<&[&Schedule]> = if all.is_empty() { vec![&[]] } else { all.chunks(LISTED_AT_ONCE).collect() };
+        let last = pages.len() - 1;
+        pages.iter().enumerate().map(|(n, page)| self.scheduled(viewer, id, n == last, page)).collect()
+    }
+
+    /// Schedules as viewers get them, with when each is next and how it went
+    /// last. For one that was changed: how it is now, or nothing if it's gone.
+    fn scheduled(&self, viewer: u64, id: &str, last: bool, schedules: &[&Schedule]) -> Reply {
+        let zone = TimeZone::system();
+        let shown = |schedule: &&Schedule| {
+            let latest = self.runs.values().rev().find(|run| run.record.schedule.as_ref() == Some(&schedule.id));
+            let next = schedule::next(&schedule.when, schedule.taken, &zone).filter(|_| !schedule.paused);
+            json!({
+                "id": schedule.id, "name": schedule.name, "language": schedule.language, "minutes": schedule.minutes,
+                "when": schedule.when, "catch_up": schedule.catch_up, "paused": schedule.paused, "next": next,
+                "latest": latest.map(|run| run.record.shown(true)),
+            })
+        };
+        let shown: Vec<Value> = schedules.iter().map(shown).collect();
+        (viewer, message(op::SCHEDULED, &json!({ "id": id, "last": last }), json!(shown).to_string().as_bytes()))
+    }
+
+    /// Puts in line each schedule whose turn has come.
+    fn take_turns(&mut self, now: i64) -> Vec<Reply> {
+        let zone = TimeZone::system();
+        let here = schedule::wall(now, &zone);
+        for number in self.schedules.keys().copied().collect::<Vec<_>>() {
+            let schedule = self.schedules.get_mut(&number).expect("nothing removes them here");
+            if schedule.paused {
+                continue;
+            }
+            // The clock was wrong when it was set, or last ran.
+            if here.tomorrow().is_ok_and(|tomorrow| schedule.taken > tomorrow) {
+                schedule.taken = here;
+            }
+            let Some((turn, missed)) = schedule::due(&schedule.when, schedule.taken, now, &zone) else { continue };
+            schedule.taken = turn;
+            let schedule = schedule.clone();
+            if missed && !schedule.catch_up {
+                tracing::info!("the schedule {:?} missed its turn", schedule.name);
+            } else {
+                self.take_turn(&schedule, turn);
+            }
+            // Only now: a turn is known by its id if this is never reached.
+            if let Err(why) = self.folder.save_schedule(number, &schedule) {
+                tracing::error!("couldn't keep a schedule: {why}");
+            }
+        }
+        self.start_next()
+    }
+
+    fn take_turn(&mut self, schedule: &Schedule, turn: DateTime) {
+        let id = schedule::run_id(&schedule.id, turn);
+        let busy = |run: &Run| run.record.schedule.as_ref() == Some(&schedule.id) && !run.record.state.is_over();
+        if self.runs.values().any(|run| run.record.id == id) {
+            return;
+        }
+        if self.runs.values().any(busy) {
+            tracing::info!("the schedule {:?} still runs from its last turn", schedule.name);
+            return;
+        }
+        let record = Record {
+            id,
+            by: schedule.by.clone(),
+            name: schedule.name.clone(),
+            language: schedule.language.clone(),
+            minutes: schedule.minutes,
+            state: State::Waiting,
+            code: None,
+            message: None,
+            sent: now(),
+            started: None,
+            ended: None,
+            length: 0,
+            schedule: Some(schedule.id.clone()),
+        };
+        let owner = Admission {
+            key: schedule.by.clone(),
+            role: "owner",
+            issued: 0,
+            not_after: None,
+            single_view: None,
+            analytics: true,
+        };
+        tracing::info!("it's time for the script {:?}", schedule.name);
+        if let Err(why) = self.put_in_line(record, owner, schedule.script.as_bytes()) {
+            tracing::error!("couldn't keep a scheduled script: {why}");
         }
     }
 
@@ -538,8 +791,15 @@ impl Scripts {
         }
     }
 
-    /// Stops what its sender may no longer have here.
-    pub fn reap(&mut self, access: &Access, now: i64) -> Vec<Reply> {
+    /// Every second or so: stops what its sender may no longer have here, and
+    /// starts what's scheduled for now.
+    pub fn tick(&mut self, access: &Access, now: i64) -> Vec<Reply> {
+        let mut replies = self.reap(access, now / 1000);
+        replies.extend(self.take_turns(now));
+        replies
+    }
+
+    fn reap(&mut self, access: &Access, now: i64) -> Vec<Reply> {
         while self.tasks.try_join_next().is_some() {}
         let ended: Vec<(u64, &'static str)> = self
             .runs
@@ -968,5 +1228,126 @@ mod tests {
         setting.scripts.reap(&Access::default(), 100);
         let (header, _) = setting.over("a").await;
         assert_eq!((&header["state"], &header["message"]), (&json!("stopped"), &json!("this share has expired")));
+    }
+
+    fn listed(told: &Told) -> Vec<Value> {
+        assert_eq!(told.1, op::SCHEDULED, "{told:?}");
+        serde_json::from_slice(&told.3).unwrap()
+    }
+
+    fn every_night(id: &str, script: &str) -> Value {
+        let when = json!({ "every": "days", "days": [1, 2, 3, 4, 5, 6, 7], "hour": 3, "minute": 0 });
+        json!({ "id": id, "name": "Backup", "language": "shell", "minutes": 1, "length": script.len(), "when": when, "catch_up": true })
+    }
+
+    #[tokio::test]
+    async fn a_schedule_runs_by_itself_and_says_how_it_went() {
+        let mut setting = Setting::new("schedule");
+        let owner = who("me", "owner");
+        let script = "echo by itself; exit 4";
+        assert!(setting.ask(1, &owner, op::SCHEDULE, every_night("a", script), b"echo ").is_empty());
+        let rest = &script.as_bytes()[5..];
+        let set = listed(&setting.ask(1, &owner, op::PART, json!({ "id": "a", "offset": 5 }), rest)[0]);
+        assert_eq!((&set[0]["name"], &set[0]["latest"]), (&json!("Backup"), &Value::Null));
+        let next = set[0]["next"].as_i64().unwrap();
+        assert!((now()..now() + 25 * 60 * 60 * 1000).contains(&next));
+
+        let access = Access::default();
+        setting.scripts.tick(&access, next - 1);
+        assert!(setting.scripts.runs.is_empty());
+        // At its time, and once however often it's asked.
+        setting.scripts.tick(&access, next);
+        setting.scripts.tick(&access, next + 1000);
+        assert_eq!(setting.scripts.runs.len(), 1);
+        let record = setting.scripts.runs[&1].record.clone();
+        assert_eq!((record.schedule.as_deref(), record.by.as_str()), (Some("a"), "me"));
+        assert!(record.id.starts_with("a-") && record.id.ends_with("0300"), "{}", record.id);
+        setting.ask(1, &owner, op::WATCH, json!({ "id": record.id }), &[]);
+        assert_eq!(setting.over(&record.id).await.1, "by itself\n");
+
+        // Still there after a restart, and it doesn't run again.
+        let mut setting = Setting { scripts: Scripts::new(setting.folder.scripts().unwrap(), "/".into()), ..setting };
+        setting.scripts.tick(&access, next + 2000);
+        assert_eq!(setting.scripts.runs.len(), 1);
+        let all = listed(&setting.ask(1, &owner, op::SCHEDULES, json!({ "id": "all" }), &[])[0]);
+        assert_eq!((&all[0]["latest"]["code"], &all[0]["latest"]["schedule"]), (&json!(4), &json!("a")));
+        assert!(all[0]["next"].as_i64().unwrap() > next);
+        let text = setting.ask(1, &owner, op::SCRIPT, json!({ "id": "a" }), &[]);
+        assert_eq!((text[0].1, &text[0].2["length"], text[0].3.as_slice()), (op::TEXT, &json!(22), script.as_bytes()));
+
+        assert!(listed(&setting.ask(1, &owner, op::UNSCHEDULE, json!({ "id": "a" }), &[])[0]).is_empty());
+        setting.scripts.tick(&access, next + 3 * 24 * 60 * 60 * 1000);
+        assert_eq!(setting.scripts.runs.len(), 1);
+        assert!(Scripts::new(setting.folder.scripts().unwrap(), "/".into()).schedules.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_missed_turn_is_made_up_for_if_asked_and_none_overlap() {
+        let mut setting = Setting::new("missed");
+        let owner = who("me", "owner");
+        let access = Access::default();
+        const DAY: i64 = 24 * 60 * 60 * 1000;
+        let script = "sleep 300";
+        let set = listed(&setting.ask(1, &owner, op::SCHEDULE, every_night("a", script), script.as_bytes())[0]);
+        let mut not_made_up = every_night("b", script);
+        not_made_up["catch_up"] = json!(false);
+        setting.ask(1, &owner, op::SCHEDULE, not_made_up, script.as_bytes());
+        setting.ask(1, &owner, op::SCHEDULE, every_night("c", script), script.as_bytes());
+        let paused = listed(&setting.ask(1, &owner, op::PAUSE, json!({ "id": "c", "paused": true }), &[])[0]);
+        assert_eq!((&paused[0]["paused"], &paused[0]["next"]), (&json!(true), &Value::Null));
+        // Off for some nights, and back at noon: once, for the last of them.
+        let noon = set[0]["next"].as_i64().unwrap() + 4 * DAY + 9 * 60 * 60 * 1000;
+        setting.scripts.tick(&access, noon);
+        let ran = |setting: &Setting| -> Vec<String> {
+            setting.scripts.runs.values().map(|run| run.record.schedule.clone().unwrap()).collect()
+        };
+        assert_eq!(ran(&setting), ["a"]);
+        // It still runs the next night, so that turn is passed over; the
+        // other's comes at its time.
+        setting.scripts.tick(&access, noon + DAY - 9 * 60 * 60 * 1000 + 60 * 60 * 1000 * 2);
+        assert_eq!(ran(&setting), ["a"]);
+        let next = setting.ask(1, &owner, op::SCHEDULES, json!({ "id": "all" }), &[]);
+        let next = listed(&next[0])[1]["next"].as_i64().unwrap();
+        setting.scripts.tick(&access, next);
+        assert_eq!(ran(&setting), ["a", "b"]);
+        setting.scripts.close().await;
+    }
+
+    #[tokio::test]
+    async fn only_the_owner_schedules_and_what_makes_sense() {
+        let mut setting = Setting::new("refused");
+        let owner = who("me", "owner");
+        for op in [op::SCHEDULE, op::SCHEDULES, op::UNSCHEDULE, op::PAUSE, op::SCRIPT] {
+            let refused = setting.ask(2, &who("other", "dev"), op, every_night("a", "true"), b"true");
+            assert_eq!((refused.len(), refused[0].1), (1, op::ERROR));
+        }
+        let mut never = every_night("a", "true");
+        never["when"]["days"] = json!([]);
+        assert_eq!(setting.ask(1, &owner, op::SCHEDULE, never, b"true")[0].1, op::ERROR);
+        let long = every_night(&"a".repeat(MAX_SCHEDULE_ID + 1), "true");
+        assert_eq!(setting.ask(1, &owner, op::SCHEDULE, long, b"true")[0].1, op::ERROR);
+        for n in 0..MAX_SCHEDULES {
+            listed(&setting.ask(1, &owner, op::SCHEDULE, every_night(&format!("s{n}"), "true"), b"true")[0]);
+        }
+        assert_eq!(setting.ask(1, &owner, op::SCHEDULE, every_night("more", "true"), b"true")[0].1, op::ERROR);
+        // One that's there already can still change.
+        let changed = setting.ask(1, &owner, op::SCHEDULE, every_night("s3", "echo"), b"echo");
+        assert_eq!((listed(&changed[0]).len(), setting.scripts.schedules.len()), (1, MAX_SCHEDULES));
+        assert_eq!(setting.scripts.schedules[&4].script, "echo");
+    }
+
+    #[tokio::test]
+    async fn an_hourly_schedule_leaves_the_other_runs_there() {
+        let mut setting = Setting::new("turns");
+        setting.send("mine", "true");
+        setting.over("mine").await;
+        let mut record = setting.scripts.runs[&1].record.clone();
+        record.schedule = Some("a".into());
+        for n in 0..MAX_TURNS + 5 {
+            record.id = format!("a-{n}");
+            setting.scripts.put_in_line(record.clone(), who("me", "owner"), b"true").unwrap();
+        }
+        assert_eq!(setting.scripts.runs.len(), MAX_TURNS + 1);
+        assert_eq!(setting.scripts.runs[&1].record.id, "mine");
     }
 }
