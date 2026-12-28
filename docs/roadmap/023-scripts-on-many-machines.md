@@ -1,6 +1,6 @@
 # Scripts on many machines
 
-*Status: under way. Steps 1 to 4 are built. Step 5 of [managing many machines](022-managing-many-machines.md).*
+*Status: built. Step 5 of [managing many machines](022-managing-many-machines.md).*
 
 Run a script on one machine, on all with a tag, or every night, and see how it
 went on each. It's the most useful part of looking after many computers and
@@ -22,7 +22,7 @@ down. The results stay there too.
 
 | Who | Sees |
 |---|---|
-| The relay | That an account sent a machine a script, when, and how much it printed. Not its name, text or output |
+| The relay | That an account sent a machine a script, when, and how much it printed; of one that waits, how long it is and until when. Not its name, text or output |
 | The machine | All of it, in a record of its own that a viewer can't erase |
 | Others with a share | Nothing, unless theirs allows a shell |
 
@@ -117,17 +117,27 @@ Most harm will come from an honest script sent to the wrong machines.
 
 ## Machines that are off
 
-A session needs the machine to be there. For one that's off, the script would
-wait on the relay, so it can't be a session's: it has to be sealed for the
-machine and signed by the sender.
+A session needs the machine to be there. For one that's off, the script waits on
+the relay, so it can't be a session's: it's sealed for the machine and signed by
+the sender.
 
-- The machine publishes a key for this, signed with its own, and changes it
-  now and then. The relay can't swap it for one of its own.
+- The machine publishes a key for this, signed with its own, and changes it every
+  week. The relay can't swap it for one of its own. The machine keeps the old one
+  until nothing sealed for it can still run, then forgets it.
 - The sender signs the machine's id, the script's hash and id, and a last day
   to run it, a week away at most. The relay can hold it back or drop it, not
-  change it, send it elsewhere or run it again.
+  change it, send it elsewhere or run it again: the machine remembers those it
+  took for as long as they could come back.
 - The machine checks the signature and that the sender still may, when it
-  runs and not when it was sent: access taken away meanwhile counts.
+  has it and not when it was sent: access taken away meanwhile counts.
+- One that can't run, say because PowerShell isn't there, is a run that failed, so
+  its sender reads why in the results. Only what says nothing about its sender is
+  for the relay to pass on: too late, refused, or sealed for a key that's gone.
+- A machine whose clock is behind the sender's holds it until it knows the time.
+- Five wait for a machine from each account, and the sender can take one back.
+  Leaving one takes a fresh code, as running it does. Reading how it went doesn't.
+- On Windows it's held until somebody is signed in to run it as, unless it's for
+  SYSTEM.
 
 ## In order
 
@@ -136,7 +146,7 @@ machine and signed by the sender.
 2. *(built)* Schedules, kept and run by the machine.
 3. *(built)* Saved scripts, sealed with the account's own key.
 4. *(built)* A copy of the results on the relay, sealed by the machine.
-5. Waiting for machines that are off.
+5. *(built)* Waiting for machines that are off.
 
 Installing programs, Windows updates and settings for a group then build on
 it, as scripts of Hawk's own with a page for each.

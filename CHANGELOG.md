@@ -30,6 +30,11 @@ Each release's section becomes its release notes (see
   too. `HAWK_RESULTS_MB` sets how much each account can keep (64 MB). Update the
   relay, then the machines. See
   [When a machine is off](/docs/using#when-a-machine-is-off).
+- **Scripts wait for machines that are off.** Send one to all your machines, and
+  those that are off run it once they're back, up to a week later. It waits on the
+  relay, encrypted so only that machine can read it, and you can take it back until
+  then. In the native app too. Update the relay, then the machines. See
+  [When a machine is off](/docs/using#when-a-machine-is-off).
 - **All your machines on one page.** The overview now shows every machine's CPU,
   memory and network on one time line, from the last five minutes to ninety
   days, with totals and every disk, the fullest first. Point at a moment to

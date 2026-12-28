@@ -358,7 +358,28 @@ except a machine's owner, who sees every script run on it and can stop it.
 
 ### When a machine is off
 
-As soon as a script ends, its machine also leaves a copy of the results on your
+You can tick it all the same, where it says **off, can wait**. The script then
+waits for it on your relay, up to a day, 3 days or a week as you choose, and runs
+once the machine is back. The others don't wait for it.
+
+![The Scripts page with a script sent to seven machines: five are done, and two that are off haven't picked it up yet, with until when it waits for them](images/scripts-waiting.png)
+
+- **Only that machine can read it.** Your browser encrypts it for the machine and
+  signs it, so your relay can't read it, change it, send it elsewhere or have it run
+  twice.
+- **It checks you again when it's back.** If your share ended meanwhile, it doesn't
+  run.
+- **Take it back** while it hasn't been picked up. It's gone from the relay, and
+  doesn't run.
+- **Five can wait** for each machine from each account.
+- **On Windows**, it also waits for somebody to sign in, unless it's to run as
+  SYSTEM.
+- One that wasn't back in time says so, and stays listed for a week.
+- **Needs** a relay and machine that are up to date, and that the machine has
+  connected once since. A schedule isn't left on the relay: machines have to be on
+  to be given one.
+
+**The results wait for you too.** As soon as a script ends, its machine also leaves a copy of the results on your
 relay. So they're on the Scripts page of every device you sign in to, the native
 app too, whether the machine is still on or not.
 

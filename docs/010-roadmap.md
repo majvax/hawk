@@ -83,7 +83,7 @@ the top, and keeps the original plan.
 | 013 | [Documentation and about pages](roadmap/013-documentation-and-about.md) | first pass of `/docs` and the website built |
 | 014 | [On-machine indicator](roadmap/014-on-machine-indicator.md) | not built |
 | 022 | [Managing many machines](roadmap/022-managing-many-machines.md) | under way: overview, tags, alerts and inventory are built |
-| 023 | [Scripts on many machines](roadmap/023-scripts-on-many-machines.md) | under way: running now is built |
+| 023 | [Scripts on many machines](roadmap/023-scripts-on-many-machines.md) | built |
 
 ## Ideas under consideration
 
