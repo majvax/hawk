@@ -18,7 +18,8 @@
 //
 //   viewer -> machine                         machine -> viewer
 //   run   {id, name, language, minutes,       state  {id, state, ...}
-//          length, account?} + its start      output {id, offset} + bytes
+//          length, account?, copy?}          output {id, offset} + bytes
+//          + its start
 //   part  {id, offset} + the rest of it       listed {id, last} + JSON
 //   watch {id, offset}                        error  {id, message}
 //   ack   {id, received}
@@ -30,8 +31,8 @@
 //
 //   schedule   {id, name, language,           scheduled {id, last} + JSON
 //               minutes, account?, when,      script    {id, offset, length}
-//               catch_up, paused, length}               + bytes
-//               + its start
+//               catch_up, paused, length,               + bytes
+//               copy?} + its start
 //   schedules  {id}
 //   unschedule {id}
 //   pause      {id, paused}
@@ -49,6 +50,11 @@
 // sent twice, it runs once. A program is never held up by who watches it:
 // only the last 256 KB are kept, and offsets skip what's gone (a state's
 // `from` is where what's left starts).
+//
+// With `copy` {key, sealed}, on a run or a schedule, this PC also leaves a
+// copy of how it went on the relay, for when this PC is off: sealed with that
+// key, which goes along sealed for the account (client-core/src/results.rs).
+// It's sent until the relay says it has it.
 namespace hawk::service {
 
 namespace script_op {
@@ -89,6 +95,8 @@ struct ScriptViewers {
     // Whether what they sent may still run while they're away.
     std::function<bool(const ViewerHub::ShellOwner&)>          may_keep;
     std::function<void(std::uint64_t, const ChannelMessage&)> send;
+    // Says something to the relay itself; false if it couldn't.
+    std::function<bool(const std::string&)> tell_relay = {};
 };
 
 struct ScriptsOptions {
@@ -117,6 +125,10 @@ public:
     // returns once nothing uses them any more. Scripts run on.
     void connect(ScriptViewers viewers);
     void disconnect();
+    // The relay took this PC for who it is, so it can be told things.
+    void relay_ready();
+    // It has the copy of this run, or never will.
+    void copied(std::string run);
 
     // A message the hub opened for this viewer (script_op::is_request).
     void handle(std::uint64_t viewer, ChannelMessage message);

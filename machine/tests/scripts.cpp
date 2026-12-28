@@ -1,12 +1,14 @@
 // Runs scripts for viewers that aren't there (service/scripts.hpp), as
 // agent/src/scripts.rs's own tests do. As whoever runs this, on this PC.
 
+#include "service/crypto.hpp"
 #include "service/schedule.hpp"
 #include "service/scripts.hpp"
 
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdlib>
 #include <chrono>
@@ -15,6 +17,7 @@
 #include <format>
 #include <map>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -55,6 +58,7 @@ struct Desk {
     std::map<std::string, std::string> schedules;  // by what was asked
     std::string             text;
     std::string             listed;
+    std::vector<std::string> copies;  // left on the relay
     bool                    share_ended = false;
     bool                    acknowledges = true;
     Scripts*                scripts = nullptr;
@@ -150,6 +154,14 @@ struct Desk {
                 return sender.key == "owner" || !share_ended;
             },
             .send = [this](std::uint64_t viewer, const ChannelMessage& message) { send(viewer, message); },
+            .tell_relay = [this](const std::string& copy) {
+                {
+                    const std::lock_guard lock(mutex);
+                    copies.push_back(copy);
+                }
+                told.notify_all();
+                return true;
+            },
         });
     }
 };
@@ -282,6 +294,74 @@ schedule::When month(std::uint32_t day, std::uint32_t hour, std::uint32_t minute
 }
 
 // The examples of agent/src/schedule.rs.
+// The value of a field that's text without anything escaped in it.
+std::string field(const std::string& json, std::string_view name) {
+    const auto wanted = std::format(R"("{}":")", name);
+    const auto from = json.find(wanted);
+    if (from == std::string::npos) {
+        return {};
+    }
+    return json.substr(from + wanted.size(), json.find('"', from + wanted.size()) - from - wanted.size());
+}
+
+void copies(const fs::path& folder) {
+    namespace crypto = hawk::crypto;
+    std::array<std::byte, crypto::aes_key_size> key{};
+    crypto::random(key);
+    const std::string handed =
+        std::format(R"(,"copy":{{"key":"{}","sealed":"c2VhbGVk"}})", crypto::base64_encode(key));
+    const auto opened = [&](const std::string& copy, std::string_view part) -> std::string {
+        const auto sealed = crypto::base64_decode(field(copy, part));
+        if (!sealed.has_value() || sealed->size() < crypto::gcm_iv_size) {
+            return "nothing";
+        }
+        const std::string bound = std::string("hawk-result-v1") + '\0' + std::string(part) + '\0' + field(copy, "run");
+        const auto all = std::span<const std::byte>(*sealed);
+        const auto plain = crypto::AesGcm::create(key)->decrypt(all.first(crypto::gcm_iv_size), all.subspan(crypto::gcm_iv_size),
+                                                                std::as_bytes(std::span(bound)));
+        return plain.has_value() ? std::string(reinterpret_cast<const char*>(plain->data()), plain->size()) : "sealed";
+    };
+    Desk desk;
+    desk.folder = folder;
+    const auto sent = [&](std::size_t count, int seconds) {
+        return desk.wait([&] { return desk.copies.size() >= count; }, seconds);
+    };
+    {
+        Scripts scripts({.folder = folder, .as_self = true});
+        desk.open(scripts);
+        desk.run(kOwner, "copied", "cmd", "@echo off\necho a copy\nexit /b 3\n", handed);
+        desk.run(kOwner, "plain", "cmd", "@echo no copy\n");
+        desk.run(kOwner, "broken", "cmd", "@echo no copy\n", R"(,"copy":{"key":"c2hvcnQ=","sealed":""})");
+        desk.until(kOwner, "broken", "done");
+        check(!sent(1, 2), "nothing is left on the relay before it knows this PC");
+        scripts.relay_ready();
+        check(sent(1, 5), "and then a copy is");
+        check(!sent(2, 2), "once, and only where one was asked for");
+        scripts.disconnect();
+    }
+    {
+        Scripts scripts({.folder = folder, .as_self = true});
+        desk.open(scripts);
+        scripts.relay_ready();
+        check(sent(2, 5), "it's left again until the relay says it has it");
+        const std::string copy = desk.copies.back();
+        check(field(copy, "type") == "script_result" && field(copy, "to") == "owner" && field(copy, "run") == "copied" &&
+                  field(copy, "key") == "c2VhbGVk",
+              "with whom it's for and what it's sealed with");
+        check(!has(copy, "a test") && has(opened(copy, "output"), "a copy"), "sealed, it has the output");
+        const std::string about = opened(copy, "about");
+        check(has(about, R"("code":3)") && has(about, R"("state":"done")") && has(about, R"("from":0)"),
+              "and how it went");
+        scripts.copied("copied");
+        scripts.disconnect();
+        desk.open(scripts);
+        scripts.relay_ready();
+        check(!sent(3, 2), "and not again after that");
+        check(!has(desk.copies.back(), crypto::base64_encode(key)), "the key itself never leaves");
+        scripts.disconnect();
+    }
+}
+
 void the_calendar() {
     struct Example {
         schedule::When   when;
@@ -477,6 +557,7 @@ int main() {
         check(desk.wait([&] { return has(desk.listed, "\"hello\"") && has(desk.listed, "\"theirs\""); }, 5), "and listed");
         scripts.disconnect();
     }
+    copies(place / "copies");
     the_calendar();
     by_itself(place / "scheduled");
     std::error_code ignored;

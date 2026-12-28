@@ -186,6 +186,7 @@ struct RelayCommand {
     std::vector<svc::SignedStatement>            revocations;    // revocations
     bool                                         audio = false;  // start_capture: the relay passes sound on
     std::uint32_t                                bitrate = 0;    // bitrate: Auto's next step, bits per second
+    std::string                                  run;            // script_result_kept
 };
 
 }  // namespace
@@ -263,7 +264,7 @@ struct glz::meta<RelayCommand> {
         object("type", &T::type, "nonce", &T::nonce, "machine_id", &T::machine_id, "owner_key", &T::owner_key,
                "owner_binding", &T::owner_binding, "viewer", &T::viewer, "statement", &T::statement, "signature",
                &T::signature, "grant", &T::grant, "sealed", &T::sealed, "revocations", &T::revocations, "audio",
-               &T::audio, "bitrate", &T::bitrate);
+               &T::audio, "bitrate", &T::bitrate, "run", &T::run);
 };
 
 template <>
@@ -933,6 +934,7 @@ void OpenViewerHub(Connection& connection) {
             .is_owner = [&hub](std::uint64_t viewer) { return hub.may_open_system_shell(viewer); },
             .may_keep = [&hub](const svc::ViewerHub::ShellOwner& owner) { return hub.may_keep_shell(owner); },
             .send = [&hub](std::uint64_t viewer, const svc::ChannelMessage& message) { hub.send_shell(viewer, message); },
+            .tell_relay = [&client](const std::string& text) { return client.send_text(text).has_value(); },
         });
     }
     if (connection.recorder != nullptr) {
@@ -1113,6 +1115,14 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         SendPong(client, command.viewer, command.nonce);
     } else if (command.type == "revocations") {
         hub->apply_revocations(command.revocations);
+        // The first thing a relay says once it knows this PC.
+        if (scripts != nullptr) {
+            scripts->relay_ready();
+        }
+    } else if (command.type == "script_result_kept") {
+        if (scripts != nullptr) {
+            scripts->copied(command.run);
+        }
     } else {
         spdlog::info("relay: ignoring unknown command \"{}\"", command.type);
     }
