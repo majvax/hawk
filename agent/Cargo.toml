@@ -11,6 +11,7 @@ clap = { version = "4", features = ["derive"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 hawk-client = { path = "../client-core" }
 jiff = { version = "0.2.38", default-features = false, features = ["serde", "std", "tz-system", "tzdb-zoneinfo"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdh"] }
 ring = "0.17"
 rustix = { version = "1.1", features = ["event", "fs", "param", "pipe", "process", "pty", "stdio", "system", "termios"] }
 serde = { version = "1.0.229", features = ["derive"] }

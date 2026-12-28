@@ -24,7 +24,9 @@ use hawk_client::results::{Handed, Key, Part};
 use hawk_client::protocol::{Command, Event, Machine};
 use hawk_client::session::{Frame, Message, Reply, Request};
 use hawk_client::socket::{self, Incoming, Receiver, Sender};
+use hawk_client::statement::Signed;
 use hawk_client::view::{Update, View};
+use hawk_client::waiting::{Header, Mailbox, about, leave};
 use hawk_client::{statement, trust};
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -488,4 +490,77 @@ async fn a_script_through_a_real_relay() {
     assert_eq!(output, b"it-w1rks\nand-goes-1n\n");
     api.text(Method::DELETE, "/api/account/results/s1", None::<&Value>).await.unwrap();
     assert_eq!(api.get::<Value>("/api/account/results").await.unwrap(), json!([]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn a_script_waits_for_this_computer_on_a_real_relay() {
+    let (mut world, api, me) = enrolled(None).await;
+    let listed = async || api.get::<Value>("/api/account/waiting").await.unwrap();
+    let mailbox = soon(async {
+        loop {
+            if let Some(mailbox) = listed().await["mailboxes"].get(0) {
+                return mailbox.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    let id = mailbox["machine"].as_str().unwrap();
+    let (_, mut receiver) = socket::connect(&api).await.unwrap();
+    let machine: Machine = event(&mut receiver, |event| match event {
+        Event::Snapshot { mut machines, .. } => machines.pop(),
+        _ => None,
+    })
+    .await;
+    let key = from_base64(machine.public_key.as_ref().unwrap()).unwrap();
+    let signed: Signed = serde_json::from_value(mailbox.clone()).unwrap();
+    let mailbox = Mailbox::read(id, &key, &signed).unwrap();
+    assert_eq!(mailbox.scripts, ["shell"]);
+
+    // Off.
+    let mut agent = world.agent.take().unwrap();
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+    let ran = world.folder.join("ran");
+    let now = i64::try_from(std::time::UNIX_EPOCH.elapsed().unwrap().as_millis()).unwrap();
+    let header = Header { name: "Later".into(), language: "shell".into(), minutes: 1, account: None, copy: None };
+    let leave_it = async |run: &str| {
+        let script = format!("echo {run} >> '{}'; echo it-w$((1))rks", ran.display());
+        let left = leave(&me, &mailbox, run, &header, script.as_bytes(), now, now / 1000 + 3600).unwrap();
+        api.submit(Method::PUT, &format!("/api/machines/{id}/waiting/{run}"), &left).await
+    };
+    for run in ["one", "two", "three", "four", "five"] {
+        leave_it(run).await.unwrap();
+    }
+    assert!(leave_it("six").await.unwrap_err().to_string().contains("wait for this machine already"));
+    api.text(Method::DELETE, &format!("/api/machines/{id}/waiting/two"), None::<&Value>).await.unwrap();
+    let waiting = listed().await["scripts"].clone();
+    assert_eq!(waiting.as_array().unwrap().len(), 4);
+    let text = |name: &str| waiting[3][name].as_str().unwrap();
+    let known = about(&me, id, "one", text("key"), text("about")).unwrap();
+    assert_eq!((&known["name"], &waiting[3]["run"]), (&json!("Later"), &json!("one")));
+
+    // Back, and one more now that it's here.
+    world.run_agent();
+    let done = async |copies: usize| {
+        soon(async {
+            loop {
+                let kept: Value = api.get("/api/account/results").await.unwrap();
+                if kept.as_array().unwrap().len() == copies && listed().await["scripts"] == json!([]) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await;
+    };
+    done(4).await;
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), "one\nthree\nfour\nfive\n");
+    leave_it("six").await.unwrap();
+    done(5).await;
+    // The same again, as after an answer that got lost: it's known.
+    leave_it("six").await.unwrap();
+    done(5).await;
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), "one\nthree\nfour\nfive\nsix\n");
 }
