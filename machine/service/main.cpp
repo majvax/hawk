@@ -167,6 +167,13 @@ struct ProofMessage {
     std::string signature;  // base64 r || s
 };
 
+// Where scripts for this PC can be left while it's off (waiting.hpp).
+struct MailboxMessage {
+    std::string type = "mailbox";
+    std::string statement;
+    std::string signature;
+};
+
 // A message from the relay. Unknown fields are ignored, so commands can grow
 // parameters without breaking this parser. See DeviceCommand in
 // relay/src/protocol.rs for which command carries what. Viewers' requests
@@ -179,14 +186,15 @@ struct RelayCommand {
     std::string                                  owner_key;      // enrolled: base64 identity key
     std::string                                  owner_binding;  // enrolled: base64 HMAC under the code
     std::uint64_t                                viewer = 0;     // viewer_join, viewer_left, input, clipboard*, file, shell, metrics, audio_*, config_*, quality, sas, end_process, ping
-    std::string                                  statement;      // viewer_join
-    std::string                                  signature;      // viewer_join
-    std::optional<svc::SignedStatement>          grant;          // viewer_join
-    std::string                                  sealed;         // input, clipboard*, file, shell, metrics, power, audio_*, config_*, quality, sas, end_process
+    std::string                                  statement;      // viewer_join, waiting_script
+    std::string                                  signature;      // viewer_join, waiting_script
+    std::optional<svc::SignedStatement>          grant;          // viewer_join, waiting_script
+    std::string                                  sealed;         // input, clipboard*, file, shell, metrics, power, audio_*, config_*, quality, sas, end_process, waiting_script
     std::vector<svc::SignedStatement>            revocations;    // revocations
     bool                                         audio = false;  // start_capture: the relay passes sound on
     std::uint32_t                                bitrate = 0;    // bitrate: Auto's next step, bits per second
-    std::string                                  run;            // script_result_kept
+    std::string                                  run;            // script_result_kept, waiting_script*
+    std::string                                  by;             // waiting_script_withdrawn: an identity key
 };
 
 }  // namespace
@@ -264,7 +272,13 @@ struct glz::meta<RelayCommand> {
         object("type", &T::type, "nonce", &T::nonce, "machine_id", &T::machine_id, "owner_key", &T::owner_key,
                "owner_binding", &T::owner_binding, "viewer", &T::viewer, "statement", &T::statement, "signature",
                &T::signature, "grant", &T::grant, "sealed", &T::sealed, "revocations", &T::revocations, "audio",
-               &T::audio, "bitrate", &T::bitrate, "run", &T::run);
+               &T::audio, "bitrate", &T::bitrate, "run", &T::run, "by", &T::by);
+};
+
+template <>
+struct glz::meta<MailboxMessage> {
+    using T                     = MailboxMessage;
+    static constexpr auto value = object("type", &T::type, "statement", &T::statement, "signature", &T::signature);
 };
 
 template <>
@@ -444,6 +458,16 @@ bool DiscardFailedEnrollment(std::expected<Session, SessionProblem>& session) {
     return {};
 }
 
+// This PC's signature of a statement, base64; empty if there's none.
+[[nodiscard]] std::string SignStatement(const svc::MachineKey& key, const std::string& statement) {
+    const auto signature = key.sign(std::as_bytes(std::span(statement)));
+    if (!signature.has_value()) {
+        spdlog::error("relay: signing a statement failed: {}", signature.error());
+        return {};
+    }
+    return crypto::base64_encode(*signature);
+}
+
 // Signs the relay's challenge with the machine key.
 [[nodiscard]] std::string BuildProofMessage(const Session& session, std::string_view nonce_base64) {
     const auto nonce = crypto::base64_decode(nonce_base64);
@@ -568,6 +592,8 @@ struct Connection {
     // Forgotten when the stream stops.
     std::string display_choice;
     bool        display_pending = false;
+    // With scripts off, whether the relay was told that none can be left.
+    bool mailbox_closed = false;
 };
 
 // What the stream should be encoded at now.
@@ -935,6 +961,11 @@ void OpenViewerHub(Connection& connection) {
             .may_keep = [&hub](const svc::ViewerHub::ShellOwner& owner) { return hub.may_keep_shell(owner); },
             .send = [&hub](std::uint64_t viewer, const svc::ChannelMessage& message) { hub.send_shell(viewer, message); },
             .tell_relay = [&client](const std::string& text) { return client.send_text(text).has_value(); },
+            .machine = connection.session.machine_id.value_or(""),
+            .sign = [&key = connection.session.key](const std::string& text) { return SignStatement(key, text); },
+            .admit = [&hub](const std::string& viewer_key, const std::optional<svc::SignedStatement>& grant) {
+                return hub.admit_shell(viewer_key, grant);
+            },
         });
     }
     if (connection.recorder != nullptr) {
@@ -952,7 +983,7 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
     }
     auto& [client, capture, session, hub, files, images, shells, scripts, metrics, recorder, config, updater, capture_wanted,
            capture_audio, relay_audio, audio_device, quality_choice, auto_bitrate, encoding, encoder_pending,
-           display_choice, display_pending] =
+           display_choice, display_pending, mailbox_closed] =
         connection;
 
     if (command.type == "challenge") {
@@ -1118,10 +1149,31 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         // The first thing a relay says once it knows this PC.
         if (scripts != nullptr) {
             scripts->relay_ready();
+        } else if (!std::exchange(mailbox_closed, true)) {
+            const std::string statement = svc::mailbox_statement(
+                session.machine_id.value_or(""), {}, {},
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+                    .count());
+            const auto        json = glz::write_json(
+                MailboxMessage{.statement = statement, .signature = SignStatement(session.key, statement)});
+            if (!json.has_value() || !client.send_text(*json).has_value()) {
+                spdlog::warn("relay: couldn't say that this PC takes no scripts");
+            }
         }
     } else if (command.type == "script_result_kept") {
         if (scripts != nullptr) {
             scripts->copied(command.run);
+        }
+    } else if (command.type == "waiting_script") {
+        if (scripts != nullptr) {
+            scripts->left({.run = command.run,
+                           .order = {.statement = command.statement, .signature = command.signature},
+                           .grant = command.grant,
+                           .sealed = command.sealed});
+        }
+    } else if (command.type == "waiting_script_withdrawn") {
+        if (scripts != nullptr) {
+            scripts->withdrawn(command.run, command.by);
         }
     } else {
         spdlog::info("relay: ignoring unknown command \"{}\"", command.type);

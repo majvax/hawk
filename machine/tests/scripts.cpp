@@ -4,8 +4,12 @@
 #include "service/crypto.hpp"
 #include "service/schedule.hpp"
 #include "service/scripts.hpp"
+#include "service/waiting.hpp"
 
 #include <windows.h>
+#include <bcrypt.h>
+
+#include <glaze/glaze.hpp>
 
 #include <algorithm>
 #include <array>
@@ -15,6 +19,8 @@
 #include <condition_variable>
 #include <cstdio>
 #include <format>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <span>
@@ -26,6 +32,7 @@ namespace {
 
 namespace fs = std::filesystem;
 namespace op = hawk::service::script_op;
+namespace crypto = hawk::crypto;
 using hawk::service::ChannelMessage;
 using hawk::service::Scripts;
 using Sender = hawk::service::ViewerHub::ShellOwner;
@@ -305,7 +312,6 @@ std::string field(const std::string& json, std::string_view name) {
 }
 
 void copies(const fs::path& folder) {
-    namespace crypto = hawk::crypto;
     std::array<std::byte, crypto::aes_key_size> key{};
     crypto::random(key);
     const std::string handed =
@@ -362,6 +368,241 @@ void copies(const fs::path& folder) {
     }
 }
 
+// The time the scripts are told it is.
+std::atomic<std::int64_t> pretended{0};
+
+// Someone who leaves scripts, sealed and signed as an app does it.
+class Account {
+public:
+    Account() {
+        BCryptOpenAlgorithmProvider(&provider_, BCRYPT_ECDSA_P256_ALGORITHM, nullptr, 0);
+        BCryptGenerateKeyPair(provider_, &key_, 256, 0);
+        BCryptFinalizeKeyPair(key_, 0);
+        std::array<unsigned char, sizeof(BCRYPT_ECCKEY_BLOB) + 64> blob{};
+        ULONG                                                      size = 0;
+        BCryptExportKey(key_, nullptr, BCRYPT_ECCPUBLIC_BLOB, blob.data(), static_cast<ULONG>(blob.size()), &size, 0);
+        blob[sizeof(BCRYPT_ECCKEY_BLOB) - 1] = 4;
+        name = crypto::base64_encode(std::as_bytes(std::span(blob).subspan(sizeof(BCRYPT_ECCKEY_BLOB) - 1)));
+    }
+    ~Account() {
+        BCryptDestroyKey(key_);
+        BCryptCloseAlgorithmProvider(provider_, 0);
+    }
+    Account(const Account&) = delete;
+    Account& operator=(const Account&) = delete;
+    Account(Account&&) = delete;
+    Account& operator=(Account&&) = delete;
+
+    [[nodiscard]] hawk::service::LeftScript leave(const std::string& mailbox_key, const std::string& run,
+                                                  const std::string& script, std::int64_t issued, std::int64_t until,
+                                                  const std::string& more = "") const {
+        const std::string header = std::format(R"({{"name":"left {}","language":"cmd","minutes":1{}}})", run, more);
+        std::string       plain{'\0', '\0', static_cast<char>(header.size() >> 8), static_cast<char>(header.size())};
+        plain += header + script;
+        const auto    box = crypto::base64_decode(mailbox_key).value();
+        const auto    one_off = crypto::ExchangeKey::generate().value();
+        crypto::Bytes sealed = one_off.public_key();
+        crypto::Bytes both = sealed;
+        both.insert(both.end(), box.begin(), box.end());
+        const auto key = crypto::hkdf_sha256(one_off.agree(box).value(), crypto::sha256(both), "hawk-waiting-v1", 32);
+        std::array<std::byte, crypto::gcm_iv_size> iv{};
+        crypto::random(iv);
+        const std::string bound = std::string("hawk-waiting-v1") + '\0' + "m1" + '\0' + name + '\0' + run;
+        const auto        rest = crypto::AesGcm::create(key)->encrypt(iv, std::as_bytes(std::span(plain)),
+                                                                      std::as_bytes(std::span(bound)));
+        sealed.insert(sealed.end(), iv.begin(), iv.end());
+        sealed.insert(sealed.end(), rest.begin(), rest.end());
+        const std::string statement =
+            std::format("hawk-waiting-v1\nmachine=m1\nviewer={}\nrun={}\nhash={}\nissued={}\nnot_after={}", name, run,
+                        crypto::base64_encode(crypto::sha256(sealed)), issued, until);
+        auto                          hash = crypto::sha256(crypto::as_bytes(statement));
+        std::array<unsigned char, 64> signature{};
+        ULONG                         size = 0;
+        BCryptSignHash(key_, nullptr, reinterpret_cast<PUCHAR>(hash.data()), static_cast<ULONG>(hash.size()),
+                       signature.data(), static_cast<ULONG>(signature.size()), &size, 0);
+        return {.run = run,
+                .order = {.statement = statement,
+                          .signature = crypto::base64_encode(std::as_bytes(std::span(signature)))},
+                .grant = std::nullopt,
+                .sealed = crypto::base64_encode(sealed)};
+    }
+
+    std::string name;  // the public key, base64
+
+private:
+    BCRYPT_ALG_HANDLE provider_ = nullptr;
+    BCRYPT_KEY_HANDLE key_ = nullptr;
+};
+
+// What the dashboard sealed (client-core/tests/vectors.json).
+void from_the_dashboard() {
+    std::ifstream     file(HAWK_VECTORS, std::ios::binary);
+    const std::string json{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    glz::generic      vectors;
+    if (glz::read_json(vectors, json)) {
+        check(false, "the vectors are there: " HAWK_VECTORS);
+        return;
+    }
+    auto&      waiting = vectors["waiting"];
+    const auto text = [&](const char* name) { return waiting[name].get<std::string>(); };
+    const auto machine = text("machine");
+    const hawk::service::LeftScript left{.run = text("run"),
+                                         .order = {.statement = text("statement"), .signature = text("signature")},
+                                         .grant = std::nullopt,
+                                         .sealed = text("sealed")};
+    const auto sealed = crypto::base64_decode(left.sealed).value();
+    const auto order = hawk::service::read_order(machine, left, sealed);
+    check(order.has_value() && order->viewer == text("viewer") && order->issued == 1'800'000'000'000 &&
+              order->not_after == 1'800'086'400,
+          "what the dashboard signed holds up");
+    check(!hawk::service::read_order("another", left, sealed).has_value() &&
+              !hawk::service::read_order(machine, left, std::span(sealed).first(sealed.size() - 1)).has_value(),
+          "but not for another machine, or of something else");
+    auto pair = crypto::base64_decode(text("mailboxKey")).value();
+    pair.erase(pair.begin());
+    const auto secret = crypto::base64_decode(text("mailboxPrivate")).value();
+    pair.insert(pair.end(), secret.begin(), secret.end());
+    auto mailbox = hawk::service::ScriptMailbox::parse(
+        std::format(R"({{"keys":[{{"pair":"{}","made":1800000000000}}]}})", crypto::base64_encode(pair)));
+    bool       changed = true;
+    const auto key = mailbox.current(1'800'000'000'000, changed);
+    check(!changed && crypto::base64_encode(key) == text("mailboxKey"), "a key that was kept is the same again");
+    const auto opened = order.has_value() ? mailbox.open(machine, *order, sealed) : std::nullopt;
+    check(opened.has_value() && opened->script == waiting["left"]["script"].get<std::string>() &&
+              has(opened->header, R"("account":"system")") && has(opened->header, waiting["left"]["name"].get<std::string>()),
+          "and what it sealed opens");
+    check(hawk::service::mailbox_statement(machine, key, {"shell", "powershell"}, 1'800'000'000'000) ==
+              waiting["mailbox"]["statement"].get<std::string>(),
+          "the mailbox is said as the dashboard reads it");
+
+    constexpr std::int64_t kDay = 24LL * 60 * 60 * 1000;
+    const auto             next = mailbox.current(1'800'000'000'000 + 7 * kDay, changed);
+    check(changed && next != key && order.has_value() && mailbox.open(machine, *order, sealed).has_value(),
+          "another key comes after a week, and the old one still opens");
+    mailbox = hawk::service::ScriptMailbox::parse(mailbox.json());
+    static_cast<void>(mailbox.current(1'800'000'000'000 + 16 * kDay, changed));
+    check(changed && order.has_value() && !mailbox.open(machine, *order, sealed).has_value(), "until it's gone too");
+}
+
+void left_here(const fs::path& folder) {
+    constexpr std::int64_t kNow = 1'800'000'000'000;
+    constexpr std::int64_t kSoon = kNow / 1000 + 3600;
+    const Account          owner;
+    const Account          stranger;
+    std::string            key;
+    pretended = kNow;
+    const auto open = [&](Desk& desk, Scripts& scripts) {
+        desk.scripts = &scripts;
+        scripts.connect({
+            .sender = [&owner](std::uint64_t) { return Sender{.key = owner.name}; },
+            .is_owner = [](std::uint64_t) { return true; },
+            .may_keep = [](const Sender&) { return true; },
+            .send = [&desk](std::uint64_t viewer, const ChannelMessage& message) { desk.send(viewer, message); },
+            .tell_relay =
+                [&desk](const std::string& said) {
+                    {
+                        const std::lock_guard lock(desk.mutex);
+                        desk.copies.push_back(said);
+                    }
+                    desk.told.notify_all();
+                    return true;
+                },
+            .machine = "m1",
+            .sign = [](const std::string&) { return std::string("c2lnbmVk"); },
+            .admit = [&owner](const std::string& viewer, const std::optional<hawk::service::SignedStatement>&)
+                -> std::optional<Sender> { return viewer == owner.name ? std::optional(Sender{.key = viewer}) : std::nullopt; },
+        });
+    };
+    // What the relay was told of this run: "taken", why not, or nothing.
+    const auto done = [](Desk& desk, const std::string& run, int seconds = 10) -> std::string {
+        std::string found;
+        desk.wait(
+            [&] {
+                for (const auto& said : desk.copies) {
+                    if (field(said, "type") == "waiting_script_done" && field(said, "run") == run) {
+                        found = has(said, "\"problem\":\"") ? field(said, "problem") : "taken";
+                    }
+                }
+                return !found.empty();
+            },
+            seconds);
+        return found;
+    };
+    const auto how = [](Desk& desk, const std::string& run, std::string_view state) {
+        desk.ask(kOwner, op::watch, std::format(R"({{"id":"{}","offset":0}})", run));
+        return desk.until(kOwner, run, state);
+    };
+    const auto clock = [] { return pretended.load(); };
+    hawk::service::LeftScript one;
+    {
+        Desk    desk;
+        Scripts scripts({.folder = folder, .as_self = true, .clock = clock});
+        open(desk, scripts);
+        check(!desk.wait([&] { return !desk.copies.empty(); }, 1), "the relay isn't told before it knows this PC");
+        scripts.relay_ready();
+        desk.wait([&] { return !desk.copies.empty(); }, 5);
+        const std::string statement = field(desk.copies.at(0), "statement");
+        check(field(desk.copies.at(0), "type") == "mailbox" && has(statement, "machine=m1") && has(statement, "cmd"),
+              "where to leave scripts is said, and which kinds");
+        const auto from = statement.find("key=") + 4;
+        key = statement.substr(from, statement.find('\\', from) - from);
+
+        one = owner.leave(key, "one", "@echo it was left\n", kNow, kSoon);
+        auto changed = owner.leave(key, "changed", "@echo no\n", kNow, kSoon);
+        changed.sealed = owner.leave(key, "changed", "@echo another\n", kNow, kSoon).sealed;
+        scripts.left(owner.leave(key, "ahead", "@echo later\n", kNow + 600'000, kSoon));
+        scripts.left(owner.leave(key, "unwanted", "@echo no\n", kNow + 600'000, kSoon));
+        scripts.withdrawn("unwanted", owner.name);
+        scripts.left(one);
+        scripts.left(changed);
+        scripts.left(stranger.leave(key, "theirs", "@echo no\n", kNow, kSoon));
+        scripts.left(owner.leave(key, "late", "@echo no\n", kNow - 7'200'000, kNow / 1000));
+        scripts.left(owner.leave(key, "far", "@echo no\n", kNow, kNow / 1000 + 9 * 24 * 3600));
+        scripts.left(owner.leave(stranger.name, "sealed", "@echo no\n", kNow, kSoon));
+        scripts.left(owner.leave(key, "system", "@echo no\n", kNow, kSoon, R"(,"account":"system")"));
+        check(done(desk, "one") == "taken" && !how(desk, "one", "done").empty() &&
+                  has(desk.printed(kOwner, "one"), "it was left"),
+              "one that was left runs");
+        check(done(desk, "changed") == "refused" && done(desk, "theirs") == "refused" && done(desk, "far") == "refused",
+              "not one that was changed, a stranger's, or one for too long");
+        check(done(desk, "late") == "expired" && done(desk, "sealed") == "unreadable", "nor one that's late, or for another key");
+        check(done(desk, "system") == "taken" && has(how(desk, "system", "failed"), "as SYSTEM"),
+              "and not as SYSTEM, where that's off, which its sender can read");
+        check(done(desk, "ahead", 1).empty(), "one from later waits: the clock may be wrong");
+        pretended = kNow + 600'000;
+        check(done(desk, "ahead") == "taken" && !how(desk, "ahead", "done").empty(), "until it's right");
+        check(done(desk, "unwanted", 1).empty(), "and one that isn't wanted any more is gone");
+        scripts.disconnect();
+    }
+    {
+        // Another service, later, that has forgotten the run itself.
+        for (const auto& entry : fs::directory_iterator(folder)) {
+            if (entry.path().filename() != "mailbox.json") {
+                fs::remove(entry.path());
+            }
+        }
+        Desk    desk;
+        Scripts scripts({.folder = folder, .as_self = true, .clock = clock});
+        open(desk, scripts);
+        scripts.relay_ready();
+        scripts.left(one);
+        check(done(desk, "one") == "taken", "handed over again, the relay is told again");
+        check(has(desk.copies.at(0), key), "and it's the same key");
+        desk.ask(kOwner, op::watch, R"({"id":"one","offset":0})");
+        check(has(desk.refused(kOwner, "one"), "doesn't have that run"), "but it doesn't run twice");
+
+        desk.run(kOwner, "long", "cmd", "@ping -n 60 127.0.0.1 >nul\n");
+        desk.until(kOwner, "long", "running");
+        for (int i = 0; i < 6; ++i) {
+            scripts.left(owner.leave(key, std::format("n{}", i), "@echo n\n", kNow, kSoon));
+        }
+        check(done(desk, "n4") == "taken" && done(desk, "n5", 1).empty(), "five wait here, and the rest on the relay");
+        desk.ask(kOwner, op::stop, R"({"id":"long"})");
+        check(done(desk, "n5") == "taken" && !how(desk, "n5", "done").empty(), "which come once there's room");
+        scripts.disconnect();
+    }
+}
+
 void the_calendar() {
     struct Example {
         schedule::When   when;
@@ -414,9 +655,6 @@ void the_calendar() {
     check(due("2037-01-05T10:00")->at == at("2037-01-05T11:00"), "and years later");
     check(schedule::run_id("abc", at("2027-01-05T11:00")) == "abc-202701051100", "how a turn is named");
 }
-
-// The time the scripts are told it is.
-std::atomic<std::int64_t> pretended{0};
 
 std::string every_night(const std::string& id, const std::string& script, const std::string& more = "") {
     return std::format(R"({{"id":"{}","name":"at night","language":"cmd","minutes":1,"length":{},"when":)"
@@ -558,6 +796,8 @@ int main() {
         scripts.disconnect();
     }
     copies(place / "copies");
+    from_the_dashboard();
+    left_here(place / "left");
     the_calendar();
     by_itself(place / "scheduled");
     std::error_code ignored;

@@ -70,6 +70,13 @@ constexpr auto        kLook = std::chrono::milliseconds(50);
 constexpr std::size_t kMaxHanded = 170;
 // Without a word from the relay, a copy is sent again after this.
 constexpr auto kUnheard = std::chrono::seconds(120);
+// For one that was left here and can't run yet: how often that's looked at.
+constexpr auto kLookAgain = std::chrono::seconds(2);
+// How much a sender's clock may be ahead (ms). With more, it's this one
+// that's wrong: just started, and not told the time yet.
+constexpr std::int64_t kAhead = 5LL * 60 * 1000;
+// The longest one may have waited (s), and some.
+constexpr std::int64_t kLongest = (7LL * 24 + 1) * 60 * 60;
 
 constexpr std::string_view kSystem = "system";
 constexpr std::string_view kNoSchedule = "this machine doesn't have that schedule any more";
@@ -189,9 +196,34 @@ struct ScriptCopy {
     std::string output;
 };
 
+struct MailboxSaid {
+    std::string type = "mailbox";
+    std::string statement;
+    std::string signature;
+};
+
+struct LeftDone {
+    std::string                type = "waiting_script_done";
+    std::string                run;
+    std::string                by;
+    std::optional<std::string> problem;
+};
+
 }  // namespace
 
 }  // namespace hawk::service
+
+template <>
+struct glz::meta<hawk::service::MailboxSaid> {
+    using T                     = hawk::service::MailboxSaid;
+    static constexpr auto value = object("type", &T::type, "statement", &T::statement, "signature", &T::signature);
+};
+
+template <>
+struct glz::meta<hawk::service::LeftDone> {
+    using T                     = hawk::service::LeftDone;
+    static constexpr auto value = object("type", &T::type, "run", &T::run, "by", &T::by, "problem", &T::problem);
+};
 
 template <>
 struct glz::meta<hawk::service::schedule::When> {
@@ -649,7 +681,12 @@ struct Copied {
     std::string run;
 };
 
-using Event = std::variant<Request, Drop, Connect, Printed, Ended, Ready, Copied>;
+struct Withdrawn {
+    std::string run;
+    std::string by;
+};
+
+using Event = std::variant<Request, Drop, Connect, Printed, Ended, Ready, Copied, LeftScript, Withdrawn>;
 
 struct Watcher {
     std::uint64_t sent = 0;
@@ -716,6 +753,11 @@ struct Scripts::Impl {
     bool                                                     ready = false;  // the relay can be told things
     // The copy it hasn't answered yet, and since when.
     std::optional<std::pair<std::uint64_t, std::chrono::steady_clock::time_point>> copying;
+    ScriptMailbox                                            mailbox;
+    std::optional<crypto::Bytes>                             published;  // the key the relay was told, this time
+    std::vector<LeftScript>                                  held;       // left here, and not dealt with yet
+    std::chrono::steady_clock::time_point                    dealt;      // when they were last looked at
+    bool                                                     came = false;  // one of them since
     std::jthread                                             follower;
 
     std::jthread worker;
@@ -726,6 +768,7 @@ struct Scripts::Impl {
             spdlog::error("scripts: {}", *broken);
         } else {
             load();
+            mailbox = ScriptMailbox::parse(read_file(mailbox_file()));
         }
         worker = std::jthread([this] { work(); });
     }
@@ -781,6 +824,7 @@ struct Scripts::Impl {
                 take_turns();
             }
             leave_copy();
+            deal();
         }
         close();
     }
@@ -818,6 +862,8 @@ struct Scripts::Impl {
     [[nodiscard]] fs::path file(std::uint64_t serial, std::string_view kind) const {
         return options.folder / std::format("{}.{}", serial, kind);
     }
+
+    [[nodiscard]] fs::path mailbox_file() const { return options.folder / "mailbox.json"; }
 
     [[nodiscard]] fs::path workplace(std::uint64_t serial) const { return options.folder / std::to_string(serial); }
 
@@ -982,6 +1028,8 @@ struct Scripts::Impl {
         viewers = std::move(change.viewers);
         ready = false;
         copying.reset();
+        published.reset();
+        held.clear();  // the relay hands them over again
         change.done->set_value();
     }
 
@@ -999,6 +1047,159 @@ struct Scripts::Impl {
             // What it was sealed with isn't needed here any more.
             found->second.record.copy.reset();
             static_cast<void>(save(found->first, found->second.record));
+        }
+    }
+
+    void on(LeftScript& left) {
+        on(Withdrawn{.run = left.run, .by = said_sender(left)});
+        held.push_back(std::move(left));
+        came = true;
+    }
+
+    // Once it's in line, it's its sender's to stop.
+    void on(const Withdrawn& gone) {
+        std::erase_if(held, [&](const LeftScript& one) { return one.run == gone.run && said_sender(one) == gone.by; });
+    }
+
+    template <typename Message>
+    bool say(const Message& message) {
+        const auto json = glz::write_json(message);
+        return json.has_value() && viewers->tell_relay(*json);
+    }
+
+    // Says where to leave scripts for this PC, and puts in line those that
+    // were, as soon as they can be.
+    void deal() {
+        if (!ready || !viewers.has_value() || !viewers->tell_relay || !viewers->sign || !viewers->admit) {
+            return;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (published.has_value() && !came && now - dealt < kLookAgain) {
+            return;
+        }
+        dealt = now;
+        came = false;
+        publish();
+        for (auto& left : std::exchange(held, {})) {
+            const auto [verdict, problem] = take(left);
+            if (verdict == Verdict::later) {
+                held.push_back(std::move(left));
+                continue;
+            }
+            static_cast<void>(say(LeftDone{.run = left.run, .by = said_sender(left), .problem = problem}));
+        }
+        start_next();
+    }
+
+    void publish() {
+        crypto::Bytes key;
+        if (!broken.has_value()) {
+            bool changed = false;
+            key = mailbox.current(clock(), changed);
+            if (changed && !replace_file(mailbox_file(), mailbox.json())) {
+                spdlog::error("scripts: couldn't keep the mailbox's key (error {})", GetLastError());
+                key.clear();
+            }
+        }
+        if (published == key) {
+            return;
+        }
+        const auto  languages = script_languages();
+        const auto  statement = mailbox_statement(viewers->machine, languages.empty() ? crypto::Bytes{} : key, languages, clock());
+        std::string signature = viewers->sign(statement);
+        // Also when it can't be sent: the connection is as good as gone.
+        published = std::move(key);
+        if (signature.empty() || !say(MailboxSaid{.statement = statement, .signature = std::move(signature)})) {
+            spdlog::warn("scripts: couldn't tell the relay where to leave scripts");
+        }
+    }
+
+    enum class Verdict : std::uint8_t { later, settled };
+    struct Outcome {
+        Verdict                    verdict = Verdict::settled;
+        std::optional<std::string> problem;
+    };
+
+    [[nodiscard]] Outcome take(const LeftScript& left) {
+        const auto never = [](std::string_view why) { return Outcome{.problem = std::string(why)}; };
+        const auto now = clock();
+        const auto sealed = crypto::base64_decode(left.sealed);
+        const auto order = sealed.has_value() ? read_order(viewers->machine, left, *sealed) : std::nullopt;
+        if (broken.has_value() || !order.has_value() || !is_valid_id(order->run)) {
+            return never("refused");
+        }
+        if (mailbox.was_taken(*order)) {
+            return {};  // and the relay hasn't heard
+        }
+        if (order->issued > now + kAhead) {
+            return {.verdict = Verdict::later, .problem = {}};
+        }
+        if (now / 1000 >= order->not_after) {
+            return never("expired");
+        }
+        if (order->not_after - order->issued / 1000 > kLongest) {
+            return never("refused");
+        }
+        const auto who = viewers->admit(order->viewer, left.grant);
+        if (!who.has_value() || who->single_view) {
+            return never("refused");
+        }
+        const auto    opened = mailbox.open(viewers->machine, *order, *sealed);
+        ScriptRequest header;
+        if (!opened.has_value() ||
+            glz::read<glz::opts{.error_on_unknown_keys = false}>(header, opened->header)) {
+            return never("unreadable");
+        }
+        const bool as_system = header.account == kSystem;
+        if (is_full() || (!as_system && !options.as_self && !win::signed_in_user().token)) {
+            return {.verdict = Verdict::later, .problem = {}};  // until there's room, or somebody signs in
+        }
+        take(*order, *who, header, opened->script);
+        return {};
+    }
+
+    void take(const ScriptOrder& order, const ViewerHub::ShellOwner& who, const ScriptRequest& header,
+              const std::string& script) {
+        const bool                 as_system = header.account == kSystem;
+        std::optional<std::string> refused;
+        if (installed(header.language).empty()) {
+            refused = "this machine doesn't run that kind of script";
+        } else if (as_system && !(options.system && who.grant_issued == 0)) {
+            refused = "this machine doesn't let you run scripts as SYSTEM";
+        } else if (script.empty() || script.size() > kMaxScript) {
+            refused = "a script is 64 KB at most, and not empty";
+        }
+        const bool known = std::ranges::any_of(runs, [&](const auto& it) {
+            return it.second.record.by == who.key && it.second.record.id == order.run;
+        });
+        std::optional<std::uint64_t> serial;
+        if (!known) {
+            ScriptRecord record{.id = order.run,
+                                .by = who.key,
+                                .name = tidy(header.name),
+                                .language = header.language,
+                                .minutes = std::clamp(header.minutes, 1U, kMaxMinutes),
+                                .account = as_system ? std::optional<std::string>(kSystem) : std::nullopt,
+                                .state = std::string(kWaiting),
+                                .code = std::nullopt,
+                                .message = refused,
+                                .sent = order.issued,
+                                .started = std::nullopt,
+                                .ended = std::nullopt,
+                                .length = 0,
+                                .schedule = std::nullopt,
+                                .copy = header.copy.has_value() && key_of(*header.copy) ? header.copy : std::nullopt};
+            spdlog::info("scripts: \"{}\" was left here", record.name);
+            serial = put_in_line(std::move(record), who, script);
+        }
+        // Only now, and before it starts: until then the record has it.
+        mailbox.take(order);
+        if (!replace_file(mailbox_file(), mailbox.json())) {
+            spdlog::error("scripts: couldn't keep that a script was taken (error {})", GetLastError());
+        }
+        if (serial.has_value() && refused.has_value()) {
+            std::erase(waiting, *serial);
+            finish(*serial, kFailed, std::nullopt);
         }
     }
 
@@ -1262,9 +1463,7 @@ struct Scripts::Impl {
             schedule_script(viewer, std::move(*upload.schedule), std::move(upload.script));
             return;
         }
-        const auto sent = std::ranges::count_if(
-            waiting, [this](std::uint64_t serial) { return !runs.at(serial).record.schedule.has_value(); });
-        if (static_cast<std::size_t>(sent) >= kMaxWaiting) {
+        if (is_full()) {
             refuse(viewer, id, "too many scripts are waiting on this machine");
             return;
         }
@@ -1277,6 +1476,13 @@ struct Scripts::Impl {
         spdlog::info("scripts: viewer {} sent \"{}\"", viewer, name);
         watch(*serial, viewer, who, 0);
         start_next();
+    }
+
+    // Whether as many wait as may, but for the schedules'.
+    [[nodiscard]] bool is_full() const {
+        const auto sent = std::ranges::count_if(
+            waiting, [this](std::uint64_t serial) { return !runs.at(serial).record.schedule.has_value(); });
+        return static_cast<std::size_t>(sent) >= kMaxWaiting;
     }
 
     [[nodiscard]] std::optional<std::uint64_t> put_in_line(ScriptRecord record, const ViewerHub::ShellOwner& terms,
@@ -1744,6 +1950,14 @@ void Scripts::relay_ready() {
 
 void Scripts::copied(std::string run) {
     impl_->push(Copied{.run = std::move(run)});
+}
+
+void Scripts::left(LeftScript script) {
+    impl_->push(std::move(script));
+}
+
+void Scripts::withdrawn(std::string run, std::string by) {
+    impl_->push(Withdrawn{.run = std::move(run), .by = std::move(by)});
 }
 
 void Scripts::handle(std::uint64_t viewer, ChannelMessage message) {

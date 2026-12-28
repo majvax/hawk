@@ -1,6 +1,7 @@
 #pragma once
 
 #include "e2e.hpp"
+#include "waiting.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -55,6 +56,8 @@
 // copy of how it went on the relay, for when this PC is off: sealed with that
 // key, which goes along sealed for the account (client-core/src/results.rs).
 // It's sent until the relay says it has it.
+//
+// One can also be left for this PC while it's off (waiting.hpp).
 namespace hawk::service {
 
 namespace script_op {
@@ -97,6 +100,13 @@ struct ScriptViewers {
     std::function<void(std::uint64_t, const ChannelMessage&)> send;
     // Says something to the relay itself; false if it couldn't.
     std::function<bool(const std::string&)> tell_relay = {};
+    // For what's left here while it's off, all three; none is taken without.
+    // This PC's id, its signature (base64, empty if there's none), and
+    // whether someone who isn't here may still send it scripts.
+    std::string                                    machine = {};
+    std::function<std::string(const std::string&)> sign = {};
+    std::function<std::optional<ViewerHub::ShellOwner>(const std::string&, const std::optional<SignedStatement>&)>
+        admit = {};
 };
 
 struct ScriptsOptions {
@@ -129,6 +139,10 @@ public:
     void relay_ready();
     // It has the copy of this run, or never will.
     void copied(std::string run);
+    // One that waited there; and that its sender (`by`, their identity key)
+    // doesn't want it any more.
+    void left(LeftScript script);
+    void withdrawn(std::string run, std::string by);
 
     // A message the hub opened for this viewer (script_op::is_request).
     void handle(std::uint64_t viewer, ChannelMessage message);
