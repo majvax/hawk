@@ -165,6 +165,19 @@ target_compile_definitions(hawk-scripts-test PRIVATE HAWK_VECTORS="${CMAKE_CURRE
 target_link_libraries(hawk-scripts-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 bcrypt crypt32 wtsapi32 userenv shell32 ole32)
 target_set_warning(hawk-scripts-test OFF)
 
+# Who may do what, from a fleet's list of changes: `hawk-fleet-test`, by CI.
+add_executable(hawk-fleet-test EXCLUDE_FROM_ALL
+    tests/fleet.cpp
+    service/crypto.cpp
+    service/fleet.cpp
+)
+target_include_directories(hawk-fleet-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(hawk-fleet-test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+# What every reader of one is held to (client/tests/make-fleet.ts).
+target_compile_definitions(hawk-fleet-test PRIVATE HAWK_FLEETS="${CMAKE_CURRENT_SOURCE_DIR}/../../client/tests/fleet.json")
+target_link_libraries(hawk-fleet-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze bcrypt crypt32)
+target_set_warning(hawk-fleet-test OFF)
+
 # Standalone per-session helper: captures the desktop via DXGI Desktop
 # Duplication and replays the viewer's input with SendInput. Must run as an
 # ordinary process in the interactive user's own session — a Session 0
@@ -228,4 +241,5 @@ if(MINGW)
     target_link_options(hawk-alerts-test PRIVATE -static)
     target_link_options(hawk-inventory-test PRIVATE -static)
     target_link_options(hawk-scripts-test PRIVATE -static)
+    target_link_options(hawk-fleet-test PRIVATE -static)
 endif()

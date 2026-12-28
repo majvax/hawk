@@ -1,6 +1,6 @@
 # Fleets, groups and permissions
 
-*Status: designed, nothing built. It replaces the fixed modes first planned in [#27](https://github.com/majvax/hawk/issues/27).*
+*Status: started. The list of changes can be read, and nothing uses it yet. It replaces the fixed modes first planned in [#27](https://github.com/majvax/hawk/issues/27).*
 
 Today a machine has one owner, and a share has one of three roles. That does for
 someone and their friends. It doesn't for a company where three people look after
@@ -68,7 +68,8 @@ Giving access is three permissions: *Share one machine*, *Put people in groups* 
 *Change groups*. Each also takes, in **everything the group covers**, every permission
 the group has, before the change and after it.
 
-So nobody gives what they don't have. Paris IT can't change *Paris + Lyon IT* nor
+So nobody gives what they don't have, **nor for longer than they have it**: a technician
+added for a day can't let someone in for good, nor change a group. Paris IT can't change *Paris + Lyon IT* nor
 take it out of Paris, and National IT can. There are no ranks to keep in order.
 
 The owner has everything and can't be removed. They can hand the fleet over.
@@ -420,9 +421,26 @@ fleet=<id of the top fleet>
 number=42
 previous=<SHA-256 of change 41>
 by=<their public key>
-time=<ms>
-change=<what, as JSON>
+time=<unix seconds>
+change=group
+id=paris-it
+name=Paris IT
+permissions=screen.watch,files.get@user,terminal.open@user
+covers=fleet:paris
 ```
+
+- What a change needs are lines like the others, and not JSON: programs in three
+  languages have to read it, and JSON readers differ on repeated names, numbers and
+  odd text. Where two of them differ, someone has access on one machine and not on
+  the next.
+- **The account is part of the permission.** Otherwise whoever is in a group with
+  *Terminal* as the signed-in user, and in another with *Run scripts* as System, would
+  have a terminal as System.
+- **A permission that a machine doesn't know is kept**, so one with an older Hawk still
+  reads its fleet's list. A *kind of change* it doesn't know ends the list there, since
+  nothing after it can be relied on.
+- `time` never goes back from one change to the next. The relay refuses one that's
+  ahead of its clock.
 
 - The first one creates the fleet and names the owner's key.
 - Whoever reads the list goes through it from the start, and ignores it from the

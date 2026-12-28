@@ -1,0 +1,367 @@
+// Makes fleet.json: lists of changes, and what comes of them. Held to it are
+// client/src/fleet.rs, dashboard/src/security/fleet.ts and
+// agent/windows/service/fleet.cpp.
+//
+//   bun client/tests/make-fleet.ts
+//
+// What each should come to is written here by hand, never worked out by any of
+// them. Only needed when a rule changes: every run makes new keys.
+import { writeFileSync } from "node:fs";
+
+import { exportPublicKey, generateSigningKey, sha256, sign, statement, toBase64, utf8 } from "../../dashboard/src/security/crypto.js";
+
+type Fields = Record<string, string>;
+interface Signed {
+  statement: string;
+  signature: string;
+}
+// Who makes it, what, and with what. `raw` replaces or adds any field, `text`
+// changes the whole statement, and `signer` signs in place of `by`.
+type Step = [by: string, change: string, fields: Fields, twist?: { raw?: Fields; text?: (text: string) => string; signer?: string; signature?: string }];
+interface May {
+  who: string;
+  place: string;
+  time?: number;
+  has?: string[];
+  lacks?: string[];
+}
+interface Case {
+  name: string;
+  new?: boolean;
+  steps: Step[];
+  refused?: string;
+  may?: May[];
+}
+
+const NOW = 1_800_000_000;
+const DAY = 86_400;
+
+// --- The company ------------------------------------------------------------
+
+const NAMES = ["kim", "nia", "pat", "lou", "tom", "ana", "eve", "machine"] as const;
+const keys = new Map<string, { privateKey: CryptoKey; publicKey: string }>();
+for (const name of NAMES) {
+  const pair = await generateSigningKey();
+  keys.set(name, { privateKey: pair.privateKey, publicKey: toBase64(await exportPublicKey(pair.publicKey)) });
+}
+const key = (name: string): string => keys.get(name)?.publicKey ?? name;
+const person = (name: string): Fields => ({ person: key(name), address: `${name}@example.com` });
+const put = (group: string, name: string, until = "-", from = "-"): Fields => ({ group, ...person(name), from, until });
+
+const SITE = [
+  "screen.watch", "screen.control", "files.get@user", "terminal.open@user", "terminal.open@account:CORP\\helper desk",
+  "machines.add", "machines.move", "machines.remove", "fleets.create", "fleets.remove",
+  "access.share", "access.people", "access.groups",
+].join(",");
+const EVERYTHING = "*,*@any";
+
+// Company
+// ├── Paris   m1    the group "paris": pat; "both": lou
+// │   └── Paris North   m4
+// ├── Lyon    m2    "both"
+// └── Lille   m3
+// "national" has everything but the system account, everywhere: nia.
+const BASE: Step[] = [
+  ["kim", "create", { name: "Company", address: "kim@example.com" }],
+  ["kim", "add-fleet", { id: "paris", name: "Paris", parent: "top" }],
+  ["kim", "add-fleet", { id: "lyon", name: "Lyon", parent: "top" }],
+  ["kim", "add-fleet", { id: "lille", name: "Lille = the north", parent: "top" }],
+  ["kim", "add-fleet", { id: "north", name: "Paris North", parent: "paris" }],
+  ["kim", "add-machine", { id: "m1", key: key("machine"), into: "paris" }],
+  ["kim", "add-machine", { id: "m2", key: key("machine"), into: "lyon" }],
+  ["kim", "add-machine", { id: "m3", key: key("machine"), into: "lille" }],
+  ["kim", "add-machine", { id: "m4", key: key("machine"), into: "north" }],
+  ["kim", "group", { id: "national", name: "National IT", permissions: EVERYTHING, covers: "fleet:top" }],
+  ["kim", "group", { id: "paris-it", name: "Paris IT", permissions: SITE, covers: "fleet:paris" }],
+  ["kim", "group", { id: "both", name: "Paris + Lyon IT", permissions: `${SITE},power.restart`, covers: "fleet:paris,fleet:lyon" }],
+  ["kim", "put", put("national", "nia")],
+  ["kim", "put", put("paris-it", "pat")],
+  ["kim", "put", put("both", "lou")],
+];
+
+const group = (id: string, permissions: string, covers: string): Fields => ({ id, name: "A group", permissions, covers });
+const share = (id: string, name: string, machine: string, permissions: string, more: Fields = {}): Fields => ({
+  id, machine, ...person(name), permissions, from: "-", until: "-", once: "0", ...more,
+});
+const watcher: Step = ["kim", "share", share("s1", "ana", "m1", "screen.watch")];
+// Tom may do what Pat does, for a day.
+const forADay: Step = ["kim", "put", put("paris-it", "tom", String(NOW + DAY))];
+
+const CASES: Case[] = [
+  // What people may do.
+  {
+    name: "the owner may do everything, everywhere",
+    steps: [],
+    may: [
+      { who: "kim", place: "machine:m4", has: ["screen.watch", "terminal.open@system", "terminal.open@any", "terminal.open@account:x", "made.later", "*"] },
+      { who: "kim", place: "fleet:lille", has: ["access.groups"] },
+    ],
+  },
+  {
+    name: "a group reaches down, and not up or across",
+    steps: [],
+    may: [
+      { who: "pat", place: "machine:m1", has: ["screen.watch", "terminal.open@user"], lacks: ["power.restart", "terminal.open@any", "terminal.open", "*"] },
+      { who: "pat", place: "machine:m4", has: ["screen.watch"] },
+      { who: "pat", place: "fleet:north", has: ["machines.add"] },
+      { who: "pat", place: "machine:m2", lacks: ["screen.watch"] },
+      { who: "pat", place: "fleet:top", lacks: ["screen.watch"] },
+      { who: "lou", place: "machine:m2", has: ["screen.watch", "power.restart"] },
+      { who: "lou", place: "machine:m3", lacks: ["screen.watch"] },
+      { who: "eve", place: "machine:m1", lacks: ["screen.watch"] },
+      { who: "pat", place: "machine:m9", lacks: ["screen.watch"] },
+      { who: "nia", place: "fleet:nowhere", lacks: ["screen.watch"] },
+    ],
+  },
+  {
+    name: "any account isn't the system's, and everything includes what's added later",
+    steps: [],
+    may: [
+      {
+        who: "nia", place: "machine:m3",
+        has: ["made.later", "terminal.open@any", "terminal.open@user", "terminal.open@password", "terminal.open@account:CORP\\kim", "made.later@user"],
+        lacks: ["terminal.open@system", "terminal.open@future"],
+      },
+      { who: "pat", place: "machine:m1", has: ["terminal.open@account:CORP\\helper desk"], lacks: ["terminal.open@account:CORP\\kim", "files.get@account:CORP\\helper desk"] },
+    ],
+  },
+  {
+    name: "groups add up, each with its own accounts",
+    steps: [
+      ["kim", "group", group("g1", "terminal.open@user", "machine:m3")],
+      ["kim", "group", group("g2", "scripts.run@system", "fleet:lille")],
+      ["kim", "put", put("g1", "ana")],
+      ["kim", "put", put("g2", "ana")],
+    ],
+    may: [{ who: "ana", place: "machine:m3", has: ["terminal.open@user", "scripts.run@system"], lacks: ["terminal.open@system", "scripts.run@user"] }],
+  },
+  {
+    name: "being in a group can start, and end",
+    steps: [["kim", "put", put("paris-it", "tom", String(NOW + DAY), String(NOW + 10))]],
+    may: [
+      { who: "tom", place: "machine:m1", time: NOW + 9, lacks: ["screen.watch"] },
+      { who: "tom", place: "machine:m1", time: NOW + 10, has: ["screen.watch"] },
+      { who: "tom", place: "machine:m1", time: NOW + DAY - 1, has: ["screen.watch"] },
+      { who: "tom", place: "machine:m1", time: NOW + DAY, lacks: ["screen.watch"] },
+    ],
+  },
+  {
+    name: "a permission nobody here knows is kept",
+    steps: [["kim", "share", share("s1", "ana", "m1", "made.later@somehow:else,made.later")]],
+    may: [{ who: "ana", place: "machine:m1", has: ["made.later", "made.later@somehow:else"], lacks: ["made.later@user"] }],
+  },
+
+  // Groups.
+  {
+    name: "a site makes a group of its own, with what it has",
+    steps: [["pat", "group", group("g1", "screen.watch,terminal.open@user", "fleet:north,machine:m1")], ["pat", "put", put("g1", "ana")]],
+    may: [{ who: "ana", place: "machine:m4", has: ["screen.watch"] }, { who: "ana", place: "machine:m1", has: ["terminal.open@user"], lacks: ["access.people"] }],
+  },
+  { name: "nobody gives a permission they don't have", steps: [["pat", "group", group("g1", "power.restart", "fleet:paris")]], refused: "not allowed" },
+  { name: "nor another account", steps: [["pat", "group", group("g1", "terminal.open@any", "fleet:paris")]], refused: "not allowed" },
+  { name: "nor the system's, having any other", steps: [["nia", "group", group("g1", "terminal.open@system", "fleet:paris")]], refused: "not allowed" },
+  { name: "nor everything, having all there is now", steps: [["pat", "group", group("g1", "*", "fleet:paris")]], refused: "not allowed" },
+  { name: "nor where they have nothing", steps: [["pat", "group", group("g1", "screen.watch", "fleet:paris,fleet:lyon")]], refused: "not allowed" },
+  { name: "nor above", steps: [["pat", "group", group("g1", "screen.watch", "fleet:top")]], refused: "not allowed" },
+  { name: "a site can't change a group that reaches further", steps: [["pat", "group", { id: "both", name: "Ours", permissions: SITE, covers: "fleet:paris" }]], refused: "not allowed" },
+  { name: "nor take away what it doesn't have", steps: [["kim", "group", group("g1", "power.restart", "fleet:paris")], ["pat", "group", group("g1", "screen.watch", "fleet:paris")]], refused: "not allowed" },
+  { name: "nor remove such a group", steps: [["pat", "remove-group", { id: "both" }]], refused: "not allowed" },
+  { name: "but those over it can", steps: [["nia", "remove-group", { id: "both" }]], may: [{ who: "lou", place: "machine:m2", lacks: ["screen.watch"] }] },
+  {
+    name: "a changed group keeps its people",
+    steps: [["nia", "group", { id: "paris-it", name: "Paris", permissions: "screen.watch", covers: "fleet:lille" }]],
+    may: [{ who: "pat", place: "machine:m3", has: ["screen.watch"], lacks: ["screen.control"] }, { who: "pat", place: "machine:m1", lacks: ["screen.watch"] }],
+  },
+  { name: "changing groups is a permission", steps: [["kim", "group", group("g1", "screen.watch,access.people", "fleet:paris")], ["kim", "put", put("g1", "ana")], ["ana", "group", group("g2", "screen.watch", "fleet:paris")]], refused: "not allowed" },
+  { name: "having any part in it is too", steps: [["eve", "group", group("g1", "", "fleet:paris")]], refused: "not allowed" },
+  { name: "a group covers something", steps: [["kim", "group", group("g1", "screen.watch", "")]], refused: "unfit" },
+  { name: "and something that's there", steps: [["kim", "group", group("g1", "screen.watch", "machine:m9")]], refused: "unfit" },
+  { name: "a group that isn't there can't be removed", steps: [["kim", "remove-group", { id: "g9" }]], refused: "unfit" },
+
+  // People.
+  { name: "putting people in needs all that it gives", steps: [["pat", "put", put("both", "ana")]], refused: "not allowed" },
+  { name: "with it, that's enough", steps: [["pat", "put", put("paris-it", "ana")]], may: [{ who: "ana", place: "machine:m1", has: ["screen.control"] }] },
+  { name: "taking them out does as well", steps: [["pat", "take", { group: "both", person: key("lou") }]], refused: "not allowed" },
+  { name: "someone taken out is out", steps: [["nia", "take", { group: "paris-it", person: key("pat") }]], may: [{ who: "pat", place: "machine:m1", lacks: ["screen.watch"] }] },
+  {
+    name: "what they changed before stays, and nothing new is taken",
+    steps: [["pat", "put", put("paris-it", "ana")], ["nia", "take", { group: "paris-it", person: key("pat") }], ["pat", "put", put("paris-it", "eve")]],
+    refused: "not allowed",
+    may: [{ who: "ana", place: "machine:m1", has: ["screen.watch"] }, { who: "eve", place: "machine:m1", lacks: ["screen.watch"] }],
+  },
+  { name: "someone who isn't in it can't be taken out", steps: [["kim", "take", { group: "paris-it", person: key("eve") }]], refused: "unfit" },
+  { name: "nor be put in a group that isn't there", steps: [["kim", "put", put("g9", "eve")]], refused: "unfit" },
+  { name: "taking the owner out of a group leaves them the owner", steps: [["kim", "put", put("paris-it", "kim")], ["pat", "take", { group: "paris-it", person: key("kim") }]], may: [{ who: "kim", place: "machine:m1", has: ["*"] }] },
+
+  // Access that ends.
+  { name: "someone there for a day can't let anyone in for longer", steps: [forADay, ["tom", "put", put("paris-it", "eve")]], refused: "not allowed" },
+  { name: "nor by a second", steps: [forADay, ["tom", "put", put("paris-it", "eve", String(NOW + DAY + 1))]], refused: "not allowed" },
+  { name: "nor share for longer", steps: [forADay, ["tom", "share", share("s1", "eve", "m1", "screen.watch")]], refused: "not allowed" },
+  { name: "nor change groups, which don't end", steps: [forADay, ["tom", "group", group("g1", "screen.watch", "fleet:paris")]], refused: "not allowed" },
+  { name: "for as long as they are, they can", steps: [forADay, ["tom", "put", put("paris-it", "eve", String(NOW + DAY))]], may: [{ who: "eve", place: "machine:m1", has: ["screen.watch"] }] },
+  { name: "and take away what doesn't end", steps: [forADay, ["tom", "take", { group: "paris-it", person: key("pat") }]], may: [{ who: "pat", place: "machine:m1", lacks: ["screen.watch"] }] },
+  { name: "after it they can do nothing", steps: [forADay, ["tom", "add-fleet", { id: "f9", name: "Late", parent: "paris" }, { raw: { time: String(NOW + DAY) } }]], refused: "not allowed" },
+  { name: "nor say it's earlier than the change before", steps: [forADay, ["kim", "add-fleet", { id: "f8", name: "A", parent: "top" }, { raw: { time: String(NOW + DAY) } }], ["tom", "add-fleet", { id: "f9", name: "B", parent: "paris" }]], refused: "order" },
+
+  // Shares.
+  { name: "a share is one person's, on one machine", steps: [watcher], may: [{ who: "ana", place: "machine:m1", has: ["screen.watch"], lacks: ["screen.control"] }, { who: "ana", place: "machine:m4", lacks: ["screen.watch"] }, { who: "ana", place: "fleet:paris", lacks: ["screen.watch"] }] },
+  { name: "with at most what they have themselves", steps: [["pat", "share", share("s1", "ana", "m1", "screen.watch,power.restart")]], refused: "not allowed" },
+  { name: "and only where", steps: [["pat", "share", share("s1", "ana", "m2", "screen.watch")]], refused: "not allowed" },
+  { name: "it's shared again with other terms", steps: [watcher, ["pat", "share", share("s1", "ana", "m1", "screen.control", { until: String(NOW + 60), once: "1" })]], may: [{ who: "ana", place: "machine:m1", has: ["screen.control"], lacks: ["screen.watch"] }, { who: "ana", place: "machine:m1", time: NOW + 60, lacks: ["screen.control"] }] },
+  { name: "not by someone who has less than it gave", steps: [["kim", "share", share("s1", "ana", "m1", "power.restart")], ["pat", "share", share("s1", "ana", "m1", "screen.watch")]], refused: "not allowed" },
+  { name: "and taken back", steps: [watcher, ["pat", "remove-group", { id: "s1" }]], may: [{ who: "ana", place: "machine:m1", lacks: ["screen.watch"] }] },
+  { name: "nobody else is put in it", steps: [watcher, ["kim", "put", put("s1", "eve")]], refused: "unfit" },
+  { name: "nor is it made a group", steps: [watcher, ["kim", "group", group("s1", "screen.watch", "machine:m1")]], refused: "unfit" },
+  { name: "nor a group a share", steps: [["kim", "share", share("paris-it", "ana", "m1", "screen.watch")]], refused: "unfit" },
+  {
+    name: "sharing isn't changing groups",
+    steps: [["kim", "share", share("s1", "ana", "m1", "screen.watch,access.share")], ["kim", "group", group("g1", "screen.watch", "machine:m1")], ["ana", "remove-group", { id: "g1" }]],
+    refused: "not allowed",
+  },
+  {
+    name: "nor the other way round",
+    steps: [["kim", "share", share("s1", "ana", "m1", "screen.watch,access.groups")], ["kim", "share", share("s2", "eve", "m1", "screen.watch")], ["ana", "remove-group", { id: "s2" }]],
+    refused: "not allowed",
+  },
+  { name: "sharing a machine that isn't there", steps: [["kim", "share", share("s1", "ana", "m9", "screen.watch")]], refused: "unfit" },
+  { name: "once is yes or no", steps: [["kim", "share", share("s1", "ana", "m1", "screen.watch", { once: "2" })]], refused: "malformed" },
+
+  // Fleets.
+  { name: "a site makes fleets inside its own", steps: [["pat", "add-fleet", { id: "south", name: "Paris South", parent: "north" }]], may: [{ who: "pat", place: "fleet:south", has: ["machines.add"] }, { who: "nia", place: "fleet:south", has: ["machines.add"] }, { who: "lou", place: "fleet:south", has: ["machines.add"] }] },
+  { name: "and not beside it", steps: [["pat", "add-fleet", { id: "nice", name: "Nice", parent: "top" }]], refused: "not allowed" },
+  { name: "twice the same fleet", steps: [["kim", "add-fleet", { id: "paris", name: "Paris", parent: "lyon" }]], refused: "unfit" },
+  { name: "a fleet in one that isn't there", steps: [["kim", "add-fleet", { id: "f9", name: "Lost", parent: "f8" }]], refused: "unfit" },
+  { name: "renaming takes the fleet above", steps: [["pat", "rename-fleet", { id: "north", name: "Nord" }]] },
+  { name: "which a site hasn't for itself", steps: [["pat", "rename-fleet", { id: "paris", name: "HQ" }]], refused: "not allowed" },
+  { name: "the top one can be renamed", steps: [["nia", "rename-fleet", { id: "top", name: "The company" }]] },
+  { name: "a fleet with machines stays", steps: [["kim", "remove-fleet", { id: "north" }]], refused: "unfit" },
+  { name: "removing one is a permission as well", steps: [["kim", "add-fleet", { id: "nice", name: "Nice", parent: "top" }], ["pat", "remove-fleet", { id: "nice" }]], refused: "not allowed" },
+  { name: "or with fleets", steps: [["kim", "move-machine", { id: "m1", into: "lyon" }], ["kim", "remove-fleet", { id: "paris" }]], refused: "unfit" },
+  { name: "as does the top one", steps: [["kim", "create", { name: "Again", address: "kim@example.com" }]], refused: "unfit" },
+  {
+    name: "an empty one goes, and groups that covered only it",
+    steps: [
+      ["kim", "group", group("g1", "screen.watch", "fleet:north")],
+      ["kim", "group", group("g2", "screen.watch", "fleet:north,fleet:lille")],
+      ["kim", "put", put("g2", "ana")],
+      ["pat", "remove-machine", { id: "m4" }],
+      ["pat", "remove-fleet", { id: "north" }],
+      ["kim", "add-fleet", { id: "north", name: "Another", parent: "top" }],
+      ["kim", "add-machine", { id: "m4", key: key("machine"), into: "north" }],
+      ["kim", "put", put("g1", "ana")],
+    ],
+    refused: "unfit",
+    may: [{ who: "ana", place: "machine:m4", lacks: ["screen.watch"] }, { who: "ana", place: "machine:m3", has: ["screen.watch"] }],
+  },
+
+  // Machines.
+  { name: "a machine has its fleet's permissions at once", steps: [["pat", "add-machine", { id: "m5", key: key("machine"), into: "north" }]], may: [{ who: "pat", place: "machine:m5", has: ["screen.watch"] }, { who: "lou", place: "machine:m5", has: ["screen.watch"] }] },
+  { name: "it's added where they may", steps: [["pat", "add-machine", { id: "m5", key: key("machine"), into: "lille" }]], refused: "not allowed" },
+  { name: "and once", steps: [["kim", "add-machine", { id: "m1", key: key("machine"), into: "lille" }]], refused: "unfit" },
+  { name: "moving one takes it on both sides", steps: [["pat", "move-machine", { id: "m1", into: "lille" }]], refused: "not allowed" },
+  { name: "from where it was too", steps: [["lou", "move-machine", { id: "m3", into: "lyon" }]], refused: "not allowed" },
+  { name: "with it on both, and all that others get by it, it moves", steps: [["lou", "move-machine", { id: "m2", into: "north" }]], may: [{ who: "pat", place: "machine:m2", has: ["screen.watch"] }] },
+  {
+    name: "but not to give others more than the mover has",
+    steps: [["kim", "group", group("g1", "power.shutdown", "fleet:lyon")], ["lou", "move-machine", { id: "m1", into: "lyon" }]],
+    refused: "not allowed",
+  },
+  {
+    name: "those who had it before the move don't count",
+    steps: [["kim", "group", group("g1", "power.shutdown", "fleet:lyon,fleet:paris")], ["lou", "move-machine", { id: "m1", into: "lyon" }]],
+    may: [{ who: "pat", place: "machine:m1", lacks: ["screen.watch"] }],
+  },
+  { name: "a move to where it is", steps: [["kim", "move-machine", { id: "m1", into: "paris" }]], refused: "unfit" },
+  { name: "or nowhere", steps: [["kim", "move-machine", { id: "m1", into: "f9" }]], refused: "unfit" },
+  { name: "a machine that's removed takes its shares along", steps: [watcher, ["pat", "remove-machine", { id: "m1" }], ["pat", "add-machine", { id: "m1", key: key("machine"), into: "paris" }]], may: [{ who: "ana", place: "machine:m1", lacks: ["screen.watch"] }, { who: "pat", place: "machine:m1", has: ["screen.watch"] }] },
+  { name: "removing one is a permission", steps: [["pat", "remove-machine", { id: "m2" }]], refused: "not allowed" },
+
+  // The list itself.
+  { name: "a change by someone else's key", steps: [["kim", "remove-machine", { id: "m1" }, { signer: "eve" }]], refused: "signature" },
+  { name: "a signature that's none", steps: [["kim", "remove-machine", { id: "m1" }, { signature: "AAAA" }]], refused: "signature" },
+  { name: "a change after another list's", steps: [["kim", "remove-machine", { id: "m1" }, { raw: { previous: toBase64(await sha256(utf8("another"))) } }]], refused: "order" },
+  { name: "a number left out", steps: [["kim", "remove-machine", { id: "m1" }, { raw: { number: "17" } }]], refused: "order" },
+  { name: "another fleet's change", steps: [["kim", "remove-machine", { id: "m1" }, { raw: { fleet: "other" } }]], refused: "order" },
+  { name: "a change this Hawk doesn't know", steps: [["kim", "teleport", { id: "m1" }]], refused: "unknown" },
+  { name: "a field too many", steps: [["kim", "remove-machine", { id: "m1", unless: "raining" }]], refused: "malformed" },
+  { name: "a field missing", steps: [["kim", "add-machine", { id: "m5", key: key("machine") }]], refused: "malformed" },
+  { name: "a field under another name", steps: [["kim", "group", { id: "g1", name: "A", permission: "screen.watch", covers: "fleet:top" }]], refused: "malformed" },
+  { name: "a field twice", steps: [["kim", "remove-machine", { id: "m1" }, { text: (text) => `${text}\nid=m2` }]], refused: "malformed" },
+  { name: "a line that isn't one", steps: [["kim", "remove-machine", { id: "m1" }, { text: (text) => `${text}\n` }]], refused: "malformed" },
+  { name: "another kind of statement", steps: [["kim", "remove-machine", { id: "m1" }, { text: (text) => text.replace("hawk-fleet-v1", "hawk-fleet-v2") }]], refused: "malformed" },
+  ...["016", "+16", " 16", "16.0", "0x10", "1e1", "", "-1", "1000000000000000"].map((number): Case => ({
+    name: `the number written ${JSON.stringify(number)}`, steps: [["kim", "remove-machine", { id: "m1" }, { raw: { number } }]], refused: "malformed",
+  })),
+  ...["", "a b", "é", "a".repeat(65), "a/b"].map((id): Case => ({
+    name: `an id like ${JSON.stringify(id.slice(0, 9))}`, steps: [["kim", "add-fleet", { id, name: "A", parent: "top" }]], refused: "malformed",
+  })),
+  ...["", "a\tb", "a\u007f", "é".repeat(101)].map((name): Case => ({
+    name: `a name like ${JSON.stringify(name.slice(0, 9))}`, steps: [["kim", "add-fleet", { id: "f9", name, parent: "top" }]], refused: "malformed",
+  })),
+  { name: "a name as long as they get", steps: [["kim", "add-fleet", { id: "f9", name: "é".repeat(100), parent: "top" }]] },
+  ...["Screen.watch", "screen.", ".watch", "screen watch", "screen.watch,", ",", "terminal.open@", "terminal.open@account:", "terminal.open@Any", "terminal.open@:x", "**", "*.watch", "screen.watch1", "@user", `a@account:${"x".repeat(300)}`].map((permissions): Case => ({
+    name: `permissions like ${JSON.stringify(permissions.slice(0, 24))}`, steps: [["kim", "group", group("g1", permissions, "fleet:top")]], refused: "malformed",
+  })),
+  ...["top", "fleet:", "group:both", "fleet:top,", "fleet:top;fleet:lyon", "Fleet:top"].map((covers): Case => ({
+    name: `covering ${JSON.stringify(covers)}`, steps: [["kim", "group", group("g1", "screen.watch", covers)]], refused: "malformed",
+  })),
+  ...([
+    ["with a space", `${key("ana")} `],
+    ["without its end", key("ana").replace(/=+$/, "")],
+    // The last letter's spare bits set: another way to write the same key.
+    ["written another way", key("ana").replace(/(.)=$/, (_, last: string) => `${String.fromCharCode(last.charCodeAt(0) + 1)}=`)],
+    ["that's too short", toBase64(new Uint8Array(33).fill(4))],
+    ["of another form", toBase64(new Uint8Array(65).fill(5))],
+  ] as [string, string][]).map(([what, text]): Case => ({
+    name: `a key ${what}`, steps: [["kim", "put", { ...put("paris-it", "ana"), person: text }]], refused: "malformed",
+  })),
+  { name: "a change that's too long", steps: [["kim", "group", { ...group("g1", Array(6000).fill("screen.watch").join(","), "fleet:top") }]], refused: "malformed" },
+
+  // The first change.
+  { name: "a fleet of one's own", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }]], may: [{ who: "eve", place: "fleet:top", has: ["*"] }, { who: "kim", place: "fleet:top", lacks: ["screen.watch"] }] },
+  { name: "that doesn't start at one", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }, { raw: { number: "2" } }]], refused: "order" },
+  { name: "that follows something", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }, { raw: { previous: "" } }]], refused: "order" },
+  { name: "that isn't the making of it", new: true, steps: [["eve", "remove-machine", { id: "m1" }]], refused: "unfit" },
+  { name: "and can't be undone, empty as it is", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }], ["eve", "remove-fleet", { id: "top" }]], refused: "unfit" },
+  { name: "that somebody else signed", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }, { signer: "kim" }]], refused: "signature" },
+];
+
+// --- Signing them -------------------------------------------------------------
+
+async function signAll(steps: Step[], after: Signed[]): Promise<Signed[]> {
+  const list = [...after];
+  for (const [by, change, fields, twist = {}] of steps) {
+    const last = list.at(-1);
+    const all: Fields = {
+      fleet: "top",
+      number: String(list.length + 1),
+      previous: last === undefined ? "-" : toBase64(await sha256(utf8(last.statement))),
+      by: key(by),
+      time: String(NOW),
+      change,
+      ...fields,
+      ...twist.raw,
+    };
+    const text = (twist.text ?? ((same: string) => same))(statement("hawk-fleet-v1", Object.entries(all)));
+    const { privateKey } = keys.get(twist.signer ?? by) ?? {};
+    if (privateKey === undefined) throw new Error(`nobody is called ${by}`);
+    list.push({ statement: text, signature: twist.signature ?? toBase64(await sign(privateKey, text)) });
+  }
+  return list.slice(after.length);
+}
+
+const base = await signAll(BASE, []);
+const cases = [];
+for (const { name, steps, refused = null, may = [], new: fresh = false } of CASES) {
+  cases.push({
+    name,
+    new: fresh,
+    changes: await signAll(steps, fresh ? [] : base),
+    refused,
+    may: may.map(({ who, place, time = NOW, has = [], lacks = [] }) => ({ who: key(who), place, time, has, lacks })),
+  });
+}
+const names = new Set(cases.map(({ name }) => name));
+if (names.size !== cases.length) throw new Error("two cases have the same name");
+writeFileSync(new URL("fleet.json", import.meta.url), `${JSON.stringify({ base, cases }, null, 1)}\n`);
+console.log(`${cases.length} cases`);

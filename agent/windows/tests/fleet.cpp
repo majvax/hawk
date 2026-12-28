@@ -1,0 +1,122 @@
+// The examples every reader of a fleet's list is held to (see
+// client/tests/make-fleet.ts).
+
+#include "service/fleet.hpp"
+
+#include <glaze/glaze.hpp>
+
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace {
+
+struct May {
+    std::string              who;
+    std::string              place;
+    std::int64_t             time = 0;
+    std::vector<std::string> has;
+    std::vector<std::string> lacks;
+};
+
+struct Example {
+    std::string                                 name;
+    bool                                        fresh = false;
+    std::vector<hawk::service::SignedStatement> changes;
+    std::optional<std::string>                  refused;
+    std::vector<May>                            may;
+};
+
+struct Examples {
+    std::vector<hawk::service::SignedStatement> base;
+    std::vector<Example>                        cases;
+};
+
+using hawk::service::Fleet;
+
+const char* why(Fleet::Refused refused) {
+    switch (refused) {
+        case Fleet::Refused::malformed: return "malformed";
+        case Fleet::Refused::signature: return "signature";
+        case Fleet::Refused::order: return "order";
+        case Fleet::Refused::unknown: return "unknown";
+        case Fleet::Refused::unfit: return "unfit";
+        case Fleet::Refused::not_allowed: return "not allowed";
+    }
+    return "?";
+}
+
+// What's wrong with how this one is read, or nothing.
+std::string problem(const std::vector<hawk::service::SignedStatement>& base, const Example& example) {
+    auto list = example.fresh ? std::vector<hawk::service::SignedStatement>{} : base;
+    list.insert(list.end(), example.changes.begin(), example.changes.end());
+
+    std::optional<Fleet>       fleet;
+    std::optional<std::string> refused;
+    for (const auto& change : list) {
+        if (!fleet.has_value()) {
+            auto started = Fleet::start(change);
+            if (!started.has_value()) {
+                refused = why(started.error());
+                break;
+            }
+            fleet = std::move(*started);
+        } else if (const auto taken = fleet->add(change); !taken.has_value()) {
+            refused = why(taken.error());
+            break;
+        }
+    }
+    if (refused != example.refused) {
+        return "it was " + refused.value_or("taken");
+    }
+    const auto expected = static_cast<std::int64_t>(list.size()) - (refused.has_value() ? 1 : 0);
+    if ((fleet.has_value() ? fleet->number : 0) != expected) {
+        return "it stopped too early";
+    }
+    for (const auto& may : example.may) {
+        const auto held = fleet->permissions(may.who, may.place, may.time);
+        for (const auto& permission : may.has) {
+            if (!held.has(permission)) {
+                return "missing " + permission + " at " + may.place;
+            }
+        }
+        for (const auto& permission : may.lacks) {
+            if (held.has(permission)) {
+                return "has " + permission + " at " + may.place;
+            }
+        }
+    }
+    return {};
+}
+
+}  // namespace
+
+template <>
+struct glz::meta<Example> {
+    using T = Example;
+    static constexpr auto value =
+        object("name", &T::name, "new", &T::fresh, "changes", &T::changes, "refused", &T::refused, "may", &T::may);
+};
+
+int main() {
+    std::ifstream     file(HAWK_FLEETS, std::ios::binary);
+    const std::string json{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    Examples          examples;
+    if (const auto error = glz::read_json(examples, json)) {
+        std::printf("FAILED to read %s: %s\n", HAWK_FLEETS, glz::format_error(error, json).c_str());
+        return 1;
+    }
+    int failures = 0;
+    for (const auto& example : examples.cases) {
+        if (const auto wrong = problem(examples.base, example); !wrong.empty()) {
+            std::printf("FAILED %s: %s\n", example.name.c_str(), wrong.c_str());
+            ++failures;
+        }
+    }
+    std::printf("%zu examples, %d failed\n", examples.cases.size(), failures);
+    return failures == 0 && !examples.cases.empty() ? 0 : 1;
+}

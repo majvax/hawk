@@ -1,0 +1,104 @@
+#pragma once
+
+#include "e2e.hpp"
+
+#include <cstdint>
+#include <expected>
+#include <map>
+#include <optional>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+
+// Who may do what on the machines of a top fleet: its list of changes, each
+// signed by who made it, read from the start. The relay keeps the list but
+// has no say in it. A change its author wasn't allowed to make ends it.
+//
+// The same rules are in client/src/fleet.rs, which says more, and in
+// dashboard/src/security/fleet.ts. client/tests/fleet.json holds all three to
+// them: change them together.
+namespace hawk::service {
+
+struct FleetChange;
+
+// What someone may do: `screen.watch`, or with the account of the computer
+// it's done as, `terminal.open@user` (see fleet.rs).
+class Permissions {
+public:
+    Permissions() = default;
+    explicit Permissions(std::set<std::string, std::less<>> all) : all_(std::move(all)) {}
+
+    [[nodiscard]] bool has(std::string_view permission) const;
+    [[nodiscard]] bool includes(const Permissions& other) const;
+    void               add(const Permissions& other);
+
+private:
+    std::set<std::string, std::less<>> all_;
+};
+
+struct Fleet {
+    // Why a change isn't taken: `order` when it doesn't follow the newest,
+    // `unknown` when a newer Hawk made it, `unfit` when it's about something
+    // that isn't there, or is already.
+    enum class Refused : std::uint8_t { malformed, signature, order, unknown, unfit, not_allowed };
+    using Taken = std::expected<void, Refused>;
+
+    // `fleet:ID`, with all that's in it, or `machine:ID`.
+    using Places = std::set<std::string, std::less<>>;
+
+    struct Inner {
+        std::string                name;
+        std::optional<std::string> parent;  // none for the top one
+    };
+    struct Machine {
+        std::string key;  // its public key (base64), which whoever added it vouches for
+        std::string fleet;
+    };
+    struct Member {
+        std::string                 address;
+        std::optional<std::int64_t> from;   // unix seconds; none for right away
+        std::optional<std::int64_t> until;  // none until they're taken out
+    };
+    struct Group {
+        std::optional<std::string>                 name;  // none for a share: one person, for one machine
+        std::optional<std::int64_t>                once;  // a share that ends when they leave: the change that made it so
+        Permissions                                permissions;
+        Places                                     covers;
+        std::map<std::string, Member, std::less<>> people;  // by public key (base64)
+    };
+
+    std::string  id;
+    std::string  owner;  // public key (base64)
+    std::string  owner_address;
+    // Of the newest change, with its hash and its time (unix seconds).
+    std::int64_t number = 0;
+    std::string  head;
+    std::int64_t time = 0;
+
+    std::map<std::string, Inner, std::less<>>   fleets;  // the top one too
+    std::map<std::string, Machine, std::less<>> machines;
+    std::map<std::string, Group, std::less<>>   groups;
+
+    // From its first change. That it's the right one is for the caller to know.
+    [[nodiscard]] static std::expected<Fleet, Refused> start(const SignedStatement& first);
+
+    // Takes in the next change; nothing is different if it's refused.
+    [[nodiscard]] Taken add(const SignedStatement& signed_change);
+
+    // What `person` (their key, base64) may do at a place, at `when`.
+    [[nodiscard]] Permissions permissions(std::string_view person, std::string_view place, std::int64_t when) const;
+
+private:
+    [[nodiscard]] Permissions held(std::string_view person, std::string_view place, std::int64_t when,
+                                   std::optional<std::int64_t> until) const;
+    [[nodiscard]] bool        reaches(const Places& covers, std::string_view place) const;
+    [[nodiscard]] bool        exists(std::string_view place) const;
+    [[nodiscard]] bool        may(const FleetChange& change, std::string_view permission, std::string_view place) const;
+    [[nodiscard]] bool        may_give(const FleetChange& change, std::string_view permission,
+                                       std::initializer_list<const Group*> given, std::optional<std::int64_t> until) const;
+    void                      forget(const std::string& place);
+    [[nodiscard]] Taken       apply(const FleetChange& change);
+};
+
+}  // namespace hawk::service
