@@ -111,8 +111,8 @@ struct Viewer {
     // gets frames (which it couldn't decrypt anyway: the machine never
     // gives it the stream key).
     video: bool,
-    // Here for the machine's analytics alone, like a page with all the
-    // machines on it.
+    // Here for the machine's analytics or a script alone, like a page with
+    // all the machines on it.
     numbers: bool,
     // Set for a new viewer and whenever its queue overflowed: a dropped
     // frame breaks every delta after it, so skip ahead to the next keyframe.
@@ -139,6 +139,7 @@ struct Device {
     protocol: u32,
     sleep: bool,
     hibernate: bool,
+    scripts: Vec<String>,
     /// What the relay's clock measures frames' arrival from.
     epoch: Instant,
     stream: Stream,
@@ -208,6 +209,8 @@ pub struct DeviceInfo {
     /// Whether it can be put to sleep, and hibernated.
     pub sleep: bool,
     pub hibernate: bool,
+    /// The kinds of script it runs.
+    pub scripts: Vec<String>,
 }
 
 /// How long a machine that said it's restarting shows as such before it's
@@ -317,6 +320,7 @@ impl Inner {
                 .features
                 .as_ref()
                 .map(|features| features.split_whitespace().map(str::to_owned).collect()),
+            scripts: device.filter(|_| row.role.can_shell()).map(|device| device.scripts.clone()).unwrap_or_default(),
             tags: row.tags.clone(),
         }
     }
@@ -467,6 +471,7 @@ impl Registry {
             protocol: info.protocol,
             sleep: info.sleep,
             hibernate: info.hibernate,
+            scripts: info.scripts,
             epoch: Instant::now(),
             stream: Stream::default(),
         };
@@ -674,7 +679,7 @@ impl Registry {
         let Some(dashboard) = inner.dashboards.get(&dashboard_id) else { return false };
         let Some(row) = dashboard.access.get(machine_id) else { return false };
         let grant = row.grant.as_ref().map(SignedView::from);
-        if numbers && !row.analytics {
+        if numbers && !row.analytics && !row.role.can_shell() {
             return false;
         }
         let video = !numbers && row.role.can_view() && row.has(feature::SCREEN);
@@ -2094,7 +2099,7 @@ mod tests {
             let (handle, mut events) = handle(1);
             registry.add_dashboard(handle, vec![row(role)]);
             let (outbound, _device_rx) = mpsc::unbounded_channel();
-            let info = DeviceInfo { version: None, protocol: POWER_PROTOCOL, sleep, hibernate };
+            let info = DeviceInfo { version: None, protocol: POWER_PROTOCOL, sleep, hibernate, ..DeviceInfo::default() };
             registry.add_device(MACHINE, 1, info, outbound);
             last_view(&mut events).map(|view| (view.sleep, view.hibernate))
         };
@@ -2450,6 +2455,29 @@ mod tests {
         registry.stop_view(dashboard, MACHINE);
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerLeft { .. })));
         assert!(next(&mut device_rx).is_none(), "nothing to stop");
+    }
+
+    /// What scripts it runs is for those who may have a shell, and so is a
+    /// view for nothing else, with or without the machine's numbers.
+    #[test]
+    fn scripts_go_where_shells_may() {
+        for (role, may) in [(Role::Owner, true), (Role::Dev, true), (Role::Control, false), (Role::View, false)] {
+            let registry = Registry::default();
+            let (handle, mut events) = handle(1);
+            let mut row = row(role);
+            row.analytics = false;
+            let dashboard = registry.add_dashboard(handle, vec![row]);
+            let (outbound, mut device_rx) = mpsc::unbounded_channel();
+            let scripts = vec!["shell".to_owned()];
+            let connection =
+                registry.add_device(MACHINE, 1, DeviceInfo { scripts: scripts.clone(), ..DeviceInfo::default() }, outbound);
+            assert_eq!(last_view(&mut events).unwrap().scripts, if may { scripts } else { Vec::new() });
+            assert_eq!(registry.start_view(dashboard, MACHINE, join(), true), may);
+            assert_eq!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerJoin { .. })), may);
+            assert_eq!(registry.shell(dashboard, MACHINE, "sealed".to_owned()), may);
+            registry.remove_device(MACHINE, connection, auth::now());
+            assert!(last_view(&mut events).unwrap().scripts.is_empty());
+        }
     }
 
     /// Control has video and input, and no shell.
