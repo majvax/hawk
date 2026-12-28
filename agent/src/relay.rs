@@ -378,11 +378,11 @@ impl Agent {
     }
 
     /// Ends the shells and scripts there's no reason left to have, or that
-    /// the owner's signatures no longer allow.
+    /// the owner's signatures no longer allow; and starts what's scheduled.
     fn reap(&mut self) -> Vec<Reply> {
         let now = unix_seconds();
         self.shells.reap(&self.access, now);
-        self.scripts.as_mut().map(|scripts| scripts.reap(&self.access, now)).unwrap_or_default()
+        self.scripts.as_mut().map(|scripts| scripts.tick(&self.access, scripts::now())).unwrap_or_default()
     }
 
     fn drop_viewer(&mut self, viewer: u64) {
@@ -550,7 +550,7 @@ impl Agent {
                     return Ok(());
                 };
                 let replies = match (&mut self.scripts, message.op) {
-                    (Some(scripts), scripts::op::RUN..=scripts::op::RUNS) => scripts.handle(viewer, who, message),
+                    (Some(scripts), scripts::op::RUN..=scripts::op::SCRIPT) => scripts.handle(viewer, who, message),
                     _ => self.shells.handle(viewer, who, message),
                 };
                 send(link, hub, Channel::Shell, replies).await

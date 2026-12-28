@@ -170,7 +170,8 @@ impl Folder {
 }
 
 /// Runs by number: what's known of each (`.json`), the script itself, and
-/// what it printed (`.out`).
+/// what it printed (`.out`). And schedules by theirs, script and all
+/// (`.schedule`).
 pub struct ScriptFolder {
     path: PathBuf,
 }
@@ -180,11 +181,20 @@ impl ScriptFolder {
         self.path.join(format!("{run}.{kind}"))
     }
 
-    /// Those that can be read, in no order.
+    /// The runs that can be read, in no order.
     pub fn load<T: DeserializeOwned>(&self) -> Vec<(u64, T)> {
+        self.load_all(".json")
+    }
+
+    /// And the schedules.
+    pub fn schedules<T: DeserializeOwned>(&self) -> Vec<(u64, T)> {
+        self.load_all(".schedule")
+    }
+
+    fn load_all<T: DeserializeOwned>(&self, ending: &str) -> Vec<(u64, T)> {
         let files = fs::read_dir(&self.path).into_iter().flatten().flatten().map(|entry| entry.path());
         let run = |path: PathBuf| {
-            let number = path.file_name()?.to_str()?.strip_suffix(".json")?.parse().ok()?;
+            let number = path.file_name()?.to_str()?.strip_suffix(ending)?.parse().ok()?;
             match read(&path) {
                 Ok(run) => Some((number, run?)),
                 Err(error) => {
@@ -198,6 +208,15 @@ impl ScriptFolder {
 
     pub fn save(&self, run: u64, record: &impl Serialize) -> Result<(), String> {
         write(&self.file(run, "json"), &serde_json::to_vec_pretty(record).expect("a record is plain data"))
+    }
+
+    pub fn save_schedule(&self, number: u64, schedule: &impl Serialize) -> Result<(), String> {
+        write(&self.file(number, "schedule"), &serde_json::to_vec(schedule).expect("a schedule is plain data"))
+    }
+
+    pub fn remove_schedule(&self, number: u64) -> Result<(), String> {
+        let path = self.file(number, "schedule");
+        fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))
     }
 
     pub fn script(&self, run: u64) -> PathBuf {

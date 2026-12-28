@@ -9,7 +9,8 @@
 //! - `access`: who the owner lets in.
 //! - `hub`: the viewers here now, and the encryption with each.
 //! - `shells`, `pty`, `history`: the shells.
-//! - `scripts`: what's sent to run by itself, and what came of it.
+//! - `scripts`: what's sent to run here, and what came of it; `schedule`: when
+//!   those that run by themselves are due.
 //! - `metrics`: how busy the computer is, and has been.
 //! - `alerts`: when that's worth telling somebody.
 //! - `relay`: the connection.
@@ -30,6 +31,8 @@ mod pty;
 mod relay;
 #[cfg(target_os = "linux")]
 mod screen;
+#[cfg(target_os = "linux")]
+mod schedule;
 #[cfg(target_os = "linux")]
 mod scripts;
 #[cfg(target_os = "linux")]

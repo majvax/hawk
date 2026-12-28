@@ -2364,6 +2364,7 @@ dependencies = [
  "clap",
  "futures-util",
  "hawk-client",
+ "jiff",
  "reqwest",
  "ring",
  "rustix",
