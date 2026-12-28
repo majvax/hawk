@@ -7,13 +7,15 @@ is that user's. How to install it is in `/docs/machine` in the dashboard
 
 To the relay and the viewers it's what `machine/service` is on Windows: it
 proves its own key, lets in only who the owner signed for, and seals what it
-sends. `src/access.rs`, `src/hub.rs` and `src/shells.rs` mirror
-`machine/service/e2e.cpp` and `shell.cpp`: change them together.
+sends. `src/access.rs`, `src/hub.rs`, `src/shells.rs` and `src/config.rs` mirror
+`machine/service/e2e.cpp`, `shell.cpp` and `config.cpp`: change them together.
+What each share may do, and what's on by default, is the same on both.
 
 | File | |
 |---|---|
 | `src/unix.rs` | The commands. |
 | `src/state.rs` | This machine's key and what it remembers, on disk. |
+| `src/config.rs` | What its owner allows (`config.toml`), and changing it from the dashboard. |
 | `src/access.rs` | Who the owner's signatures let in. |
 | `src/hub.rs` | The viewers here now, and the encryption with each. |
 | `src/shells.rs`, `pty.rs`, `history.rs` | The shells. |
@@ -27,10 +29,9 @@ sends. `src/access.rs`, `src/hub.rs` and `src/shells.rs` mirror
 | `src/metrics/` | How busy the computer is, and has been: `read.rs` from `/proc` and `/sys`, `mod.rs` the history. |
 | `src/relay.rs` | Enrolling, and the connection. |
 
-It lists what it has as its features: `shell`, `metrics` unless they're
-switched off, and `screen` when there's a desktop to show. The relay offers viewers nothing else, whatever protocol it
-speaks: 2 with shells alone, which had them and nothing after, and 12 with a
-screen.
+It lists what it has as its features: `shell`, `metrics`, `config`, and `screen`
+when there's a desktop to show. The relay offers viewers nothing else. Whether
+its config lets anyone use them, it says as each viewer joins.
 
 ## The screen
 

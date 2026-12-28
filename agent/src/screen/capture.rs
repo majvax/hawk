@@ -53,6 +53,8 @@ pub struct Capture {
     events: Sender<Event>,
     /// The display chosen; it may not be there.
     chosen: Option<String>,
+    /// Never show, or name, any other than the primary one.
+    only_primary: bool,
     /// What was last said of the displays.
     told: Option<(Vec<Display>, String)>,
     rate: Rate,
@@ -66,7 +68,7 @@ pub struct Capture {
 }
 
 impl Capture {
-    pub fn new(chosen: Option<String>, rate: Rate, events: Sender<Event>) -> Result<Self, String> {
+    pub fn new(chosen: Option<String>, only_primary: bool, rate: Rate, events: Sender<Event>) -> Result<Self, String> {
         let desktop = Desktop::open()?;
         let (manager, memory) = (desktop.bind()?, desktop.bind()?);
         let now = Instant::now();
@@ -76,6 +78,7 @@ impl Capture {
             memory,
             events,
             chosen,
+            only_primary,
             told: None,
             rate,
             encoder: None,
@@ -122,6 +125,7 @@ impl Capture {
         loop {
             match orders.try_recv() {
                 Ok(Order::Display(name)) => self.chosen = Some(name),
+                Ok(Order::OnlyPrimary(only)) => self.only_primary = only,
                 Ok(Order::Rate(rate)) => self.rate = rate,
                 // A new encoder starts with one.
                 Ok(Order::Keyframe) => self.encoder = None,
@@ -134,9 +138,13 @@ impl Capture {
     /// The screen to show, telling who watches if that's news.
     fn choose(&mut self) -> Result<Option<wl_output::WlOutput>, String> {
         let outputs = &self.desktop.state.outputs;
-        // One just plugged in says its size a moment later.
-        let mut ready: Vec<_> = outputs.iter().filter(|output| output.size.0 > 0 && output.size.1 > 0).collect();
+        let mut ready: Vec<_> = outputs.iter().collect();
         ready.sort_by_key(|output| (output.position != (0, 0), output.position));
+        if self.only_primary {
+            ready.truncate(1);
+        }
+        // One just plugged in says its size a moment later.
+        ready.retain(|output| output.size.0 > 0 && output.size.1 > 0);
         let named = |name: &String| ready.iter().find(|output| output.name == *name);
         // One that isn't there changes nothing: unplugged, or all of them at
         // once, which only Windows machines show.

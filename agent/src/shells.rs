@@ -43,7 +43,8 @@ const HISTORY: usize = 192 * 1024;
 const MAX_PER_ACCOUNT: usize = 4;
 const MAX_SHELLS: usize = 8;
 const MAX_SIZE: (u16, u16) = (1000, 500);
-/// The user's login shell, as the dashboard asks for it.
+/// The user's login shell, or the config's command, as the dashboard asks for
+/// it.
 const LOGIN: &str = "default";
 /// The ones in /etc/shells worth offering; it also lists things that aren't
 /// for sitting in front of. Not `sh`, unless it's the login shell: where it's
@@ -93,6 +94,8 @@ struct Shell {
 
 pub struct Shells {
     user: User,
+    /// What [`LOGIN`] runs, in the login shell, if the config says so.
+    command: Option<String>,
     keep: Duration,
     shells: HashMap<Key, Shell>,
     serial: u64,
@@ -166,9 +169,14 @@ fn offered(login: &Path, listed: &str, exists: impl Fn(&Path) -> bool) -> BTreeM
 }
 
 impl Shells {
-    pub fn new(user: User, keep: Duration) -> Self {
+    pub fn new(mut user: User, command: Option<&str>, keep: Duration) -> Self {
         let (tell, events) = mpsc::channel(32);
-        Self { user, keep, shells: HashMap::new(), serial: 0, tasks: JoinSet::new(), tell, events }
+        if command.is_some() {
+            // The login shell by itself is one of the others then.
+            let login = user.shells.entry(LOGIN.to_owned()).or_insert_with(|| "/bin/sh".into()).clone();
+            user.shells.entry(base_name(&login)).or_insert(login);
+        }
+        Self { user, command: command.map(str::to_owned), keep, shells: HashMap::new(), serial: 0, tasks: JoinSet::new(), tell, events }
     }
 
     /// For [`Self::on_event`]. Dropping the future loses nothing.
@@ -259,12 +267,21 @@ impl Shells {
         shells.sort_by_key(|(id, _)| *id != LOGIN); // it goes first
         let shells: Vec<_> = shells
             .into_iter()
-            .map(|(id, path)| json!({ "id": id, "name": base_name(path), "accounts": ["user"], "bits": [] }))
+            .map(|(id, path)| json!({ "id": id, "name": self.name(id, path), "accounts": ["user"], "bits": [] }))
             .collect();
         let keep = self.keep.as_secs() / 60;
         json!({ "user": self.user.name, "shells": shells, "running": running, "keep_minutes": keep })
             .to_string()
             .into_bytes()
+    }
+
+    fn command(&self, id: &str) -> Option<&str> {
+        self.command.as_deref().filter(|_| id == LOGIN)
+    }
+
+    fn name(&self, id: &str, path: &Path) -> String {
+        let program = self.command(id).and_then(|command| command.split_whitespace().next());
+        base_name(program.map_or(path, Path::new))
     }
 
     /// False if it's open already.
@@ -283,7 +300,11 @@ impl Shells {
         // One of ours by name, never a path or a command.
         let wanted = header.shell.as_deref().unwrap_or(LOGIN);
         let path = self.user.shells.get(wanted).ok_or("the machine doesn't have that shell")?;
-        let program = Program { path: path.clone(), home: self.user.home.clone() };
+        let program = Program {
+            path: path.clone(),
+            command: self.command(wanted).map(str::to_owned),
+            home: self.user.home.clone(),
+        };
         self.serial += 1;
         let (serial, tell, told) = (self.serial, self.tell.clone(), key.clone());
         let pty = Pty::start(&program, header.size(), &mut self.tasks, move |what| {
@@ -293,7 +314,7 @@ impl Shells {
             }
         })
         .map_err(|error| format!("couldn't start {}: {error}", path.display()))?;
-        let name = base_name(path);
+        let name = self.name(wanted, path);
         tracing::info!("viewer {viewer} opened a {name}");
         let shell = Shell {
             serial,
@@ -399,13 +420,16 @@ mod tests {
     }
 
     fn shells(keep: u64) -> Shells {
-        let user = User {
+        Shells::new(user(), None, Duration::from_secs(keep))
+    }
+
+    fn user() -> User {
+        User {
             name: "me".into(),
             // Nothing can be written there, a shell's history included.
             home: "/proc".into(),
             shells: [(LOGIN.to_owned(), PathBuf::from("/bin/sh"))].into(),
-        };
-        Shells::new(user, Duration::from_secs(keep))
+        }
     }
 
     fn ask(shells: &mut Shells, viewer: u64, op: u8, header: Value, data: &[u8]) -> Vec<(u64, u8, Value, Vec<u8>)> {
@@ -450,6 +474,20 @@ mod tests {
         assert_eq!(code, Some(7));
         shells.reap(&Access::default(), 0);
         assert!(shells.shells.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_config_may_say_what_it_runs() {
+        let mut shells = Shells::new(user(), Some("echo ran $((1 + 1))x; exit 3"), Duration::from_secs(60));
+        let listed: Value = serde_json::from_slice(&shells.choices(1, &who("me"))).unwrap();
+        let names: Vec<_> = listed["shells"].as_array().unwrap().iter().map(|shell| shell["name"].clone()).collect();
+        assert_eq!(names, ["echo", "sh"], "the login shell can still be chosen");
+        open(&mut shells, 1, "a");
+        let (seen, code) = until(&mut shells, "never").await;
+        assert!(seen.contains("ran 2x") && code == Some(3), "{seen}");
+        ask(&mut shells, 1, op::OPEN, json!({ "id": "b", "shell": "sh" }), &[]);
+        ask(&mut shells, 1, op::INPUT, json!({ "id": "b" }), b"exit 4\n");
+        assert_eq!(until(&mut shells, "never").await.1, Some(4));
     }
 
     #[tokio::test]

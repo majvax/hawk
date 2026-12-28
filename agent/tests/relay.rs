@@ -21,7 +21,7 @@ use hawk_client::account::Identity;
 use hawk_client::api::{Api, LogIn, RelayAddress};
 use hawk_client::crypto::{from_base64, hkdf, hmac, sha256, to_base64};
 use hawk_client::results::{Handed, Key, Part};
-use hawk_client::protocol::{Command, Event, Machine};
+use hawk_client::protocol::{Answer, Command, Event, Machine};
 use hawk_client::session::{Frame, Message, Reply, Request};
 use hawk_client::socket::{self, Incoming, Receiver, Sender};
 use hawk_client::statement::Signed;
@@ -136,6 +136,13 @@ struct Viewer {
 
 impl Viewer {
     async fn connect(api: &Api, me: &Identity) -> Self {
+        let (viewer, machine, answer) = Self::meet(api, me).await;
+        assert!(answer.shell && answer.analytics);
+        assert_eq!(machine.scripts, ["shell"]);
+        viewer
+    }
+
+    async fn meet(api: &Api, me: &Identity) -> (Self, Machine, Answer) {
         let (mut sender, mut receiver) = socket::connect(api).await.unwrap();
         let machine = event(&mut receiver, |event| match event {
             Event::Snapshot { mut machines, .. } => machines.pop().filter(|machine| machine.online),
@@ -152,12 +159,11 @@ impl Viewer {
             unreachable!()
         };
         let screen = machine.features.as_ref().unwrap().iter().any(|feature| feature == "screen");
-        assert!(answer.shell && !answer.files && answer.analytics && answer.wrapped_key.is_empty() != screen);
-        assert_eq!(machine.scripts, ["shell"]);
+        assert!(!answer.files && answer.wrapped_key.is_empty() != screen);
         // What this relay offers a Windows machine's viewers.
-        assert!(!machine.power && !machine.sas && !machine.config && machine.end_process == screen && !machine.audio_devices);
+        assert!(!machine.power && !machine.sas && !machine.audio_devices && machine.config && machine.end_process);
         assert!(machine.quality == screen && machine.text == screen && machine.displays == screen);
-        viewer
+        (viewer, machine, answer)
     }
 
     async fn update(&mut self, wanted: impl Fn(&Update) -> bool) -> Update {
@@ -205,6 +211,14 @@ impl Viewer {
         message
     }
 
+    async fn config(&mut self, request: Request, change: &str) -> Value {
+        let command = self.view.request(request, change.as_bytes()).unwrap();
+        self.sender.send(&command).await.unwrap();
+        let config = |update: &Update| matches!(update, Update::Message(Reply::Config, _));
+        let Update::Message(_, message) = self.update(config).await else { unreachable!() };
+        message.header
+    }
+
     async fn numbers(&mut self, op: u8, header: Value) -> Value {
         let command = self.view.message(Request::Metrics, op, &header, &[]).unwrap();
         self.sender.send(&command).await.unwrap();
@@ -247,7 +261,7 @@ async fn enrolled(desktop: Option<PathBuf>) -> (World, Api, Identity) {
 
     let enroll = |code: &str| {
         let relay = world.address.clone();
-        world.agent(&["enroll", "--relay", &relay, "--code", code, "--allow-root"]).output().unwrap()
+        world.agent(&["enroll", "--relay", &relay, "--code", code, "--shell", "on", "--allow-root"]).output().unwrap()
     };
     let wrong = enroll("not-the-code");
     assert!(!wrong.status.success() && String::from_utf8_lossy(&wrong.stderr).contains("refused the code"));
@@ -276,7 +290,7 @@ async fn a_screen_through_a_real_relay() {
     let Some(desktop) = std::env::var_os("HAWK_TEST_DESKTOP").map(PathBuf::from) else {
         return eprintln!("skipped: HAWK_TEST_DESKTOP names no desktop to show");
     };
-    let (_world, api, me) = enrolled(Some(desktop)).await;
+    let (world, api, me) = enrolled(Some(desktop)).await;
     let mut viewer = Viewer::connect(&api, &me).await;
     let displays = |update: &Update| matches!(update, Update::Displays { .. });
     let Update::Displays { displays: all, current } = viewer.update(displays).await else { unreachable!() };
@@ -318,6 +332,20 @@ async fn a_screen_through_a_real_relay() {
     // The key changed as they left; this viewer was told.
     let told = viewer.picture().await.timestamp;
     while viewer.picture().await.timestamp < told + 1_000_000 {}
+
+    // Back to one display, at once, whichever was chosen.
+    let file = world.folder.join("agent/config.toml");
+    let written = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, written + "\n[[locked]]\nkeys = []\n").unwrap();
+    let shown = viewer.config(Request::ConfigGet, "").await;
+    let changes = json!({ "displays.shareable": "primary", "stream.quality": "high" });
+    let change = json!({ "version": shown["version"], "changes": changes }).to_string();
+    assert_eq!(viewer.config(Request::ConfigSet, &change).await["saved"], true);
+    if all.len() > 1 {
+        let only = |update: &Update| matches!(update, Update::Displays { displays, .. } if displays.len() == 1);
+        let Update::Displays { displays, current } = viewer.update(only).await else { unreachable!() };
+        assert!(displays[0].primary && displays[0].id == current);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -326,7 +354,7 @@ async fn the_numbers_through_a_real_relay() {
     let (_world, api, me) = enrolled(None).await;
     let mut viewer = Viewer::connect(&api, &me).await;
     let info = viewer.numbers(1, json!({})).await;
-    assert!(info["memory"].as_u64().unwrap() > 0 && info["ranges"].as_array().unwrap().contains(&json!("30d")));
+    assert!(info["memory"].as_u64().unwrap() > 0 && info["ranges"].as_array().unwrap().contains(&json!("7d")));
     // Every second, for as long as they're wanted.
     let mut times = Vec::new();
     while times.len() < 3 {
@@ -350,6 +378,41 @@ async fn the_numbers_through_a_real_relay() {
     assert_eq!(info["inventory"], true);
     let inside = viewer.numbers(7, json!({})).await;
     assert!(inside["memory"] == info["memory"] && inside["programs"].is_array(), "{}", inside["os"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn its_config_through_a_real_relay() {
+    let (mut world, api, me) = enrolled(None).await;
+    // Someone at the machine turns the shells off, and the agent starts over.
+    let file = world.folder.join("agent/config.toml");
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(written.contains("enabled = true"), "{written}");
+    std::fs::write(&file, written.replace("enabled = true", "enabled = false")).unwrap();
+    let agent = world.agent.as_mut().unwrap();
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+    // Until the relay has noticed.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    world.run_agent();
+
+    let (mut viewer, machine, answer) = Viewer::meet(&api, &me).await;
+    assert!(!answer.shell && answer.analytics && machine.scripts.is_empty());
+    let shown = viewer.config(Request::ConfigGet, "").await;
+    assert_eq!((&shown["writable"], &shown["error"]), (&json!(true), &json!("")));
+    let setting = |shown: &Value, key: &str| {
+        shown["settings"].as_array().unwrap().iter().find(|setting| setting["key"] == key).unwrap().clone()
+    };
+    let shell = setting(&shown, "shell.enabled");
+    assert_eq!((&shell["value"], &shell["locked"]), (&json!(false), &json!(true)));
+
+    let change = |changes: Value| json!({ "version": shown["version"], "changes": changes }).to_string();
+    let refused = viewer.config(Request::ConfigSet, &change(json!({ "shell.enabled": true }))).await;
+    assert!(refused["error"].as_str().unwrap().contains("locked") && refused["saved"] == false, "{refused}");
+    let saved = viewer.config(Request::ConfigSet, &change(json!({ "metrics.history_days": 14 }))).await;
+    assert_eq!((&saved["saved"], &setting(&saved, "metrics.history_days")["value"]), (&json!(true), &json!(14)));
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(written.contains("history_days = 14") && written.contains("enabled = false"), "{written}");
 }
 
 /// Somewhere to be told, on this computer: the body of every call to it.

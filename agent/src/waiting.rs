@@ -172,7 +172,7 @@ impl Mailbox {
             }
         };
         let verdict = match self.open(machine, &order, &held.sealed) {
-            _ if who.single_view.is_some() => Verdict::Never("refused"),
+            _ if who.single_view.is_some() || !who.may_open_shells() => Verdict::Never("refused"),
             Ok((header, script)) => Verdict::Now(Box::new(Taken { order, who, header, script })),
             Err(CryptoError) => Verdict::Never("unreadable"),
         };
@@ -272,6 +272,10 @@ pub mod tests {
         assert_eq!(check(&mailbox, &friends, &mut access, NOW), "refused");
         friends.grant = Some(grant(&owner, &friend_key, &[("single_view", "1")]));
         assert_eq!(check(&mailbox, &friends, &mut access, NOW), "refused");
+        for role in ["view", "control"] {
+            friends.grant = Some(grant(&owner, &friend_key, &[("role", role)]));
+            assert_eq!(check(&mailbox, &friends, &mut access, NOW), "refused", "{role}");
+        }
         friends.grant = Some(grant(&owner, &friend_key, &[]));
         assert_eq!(check(&mailbox, &friends, &mut access, NOW), "now");
         // Taken away since it was left.

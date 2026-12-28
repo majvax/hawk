@@ -1,8 +1,9 @@
 //! What the agent keeps between runs, in a folder only its user can read:
-//! which machine it is and its key (`machine.json`), and what the owner's
-//! signatures have said so far (`access.json`), and how busy the computer has
-//! been (`metrics.bin`) and when to say so (`alerts.json`), and the scripts it
-//! was sent, with what came of them (`scripts/`).
+//! which machine it is and its key (`machine.json`), what it allows
+//! (`config.toml`), what the owner's signatures have said so far
+//! (`access.json`), how busy the computer has been (`metrics.bin`) and when to
+//! say so (`alerts.json`), and the scripts it was sent, with what came of them
+//! (`scripts/`).
 
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Write};
@@ -10,11 +11,12 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use hawk_client::account::Identity;
-use hawk_client::api::RelayAddress;
 use hawk_client::crypto::{from_base64, to_base64};
 use hawk_client::tls::Pin;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+use crate::config::ConfigFile;
 
 const MACHINE: &str = "machine.json";
 const ACCESS: &str = "access.json";
@@ -22,11 +24,11 @@ const LOCK: &str = "lock";
 const METRICS: &str = "metrics.bin";
 const ALERTS: &str = "alerts.json";
 const SCRIPTS: &str = "scripts";
+const CONFIG: &str = "config.toml";
 const MAILBOX: &str = "mailbox.json";
 
-/// An enrolled machine.
+/// An enrolled machine. Where its relay is, its config says.
 pub struct Machine {
-    pub relay: RelayAddress,
     pub pin: Option<Pin>,
     /// The relay's name for it.
     pub id: String,
@@ -37,7 +39,6 @@ pub struct Machine {
 
 #[derive(Serialize, Deserialize)]
 struct Stored {
-    relay: String,
     pin: Option<String>,
     id: String,
     private_key: String,
@@ -96,7 +97,6 @@ impl Folder {
         let read = || {
             let public_key = from_base64(&stored.public_key).ok()?;
             Some(Machine {
-                relay: RelayAddress::parse(&stored.relay).ok()?,
                 pin: match &stored.pin {
                     Some(pin) => Some(Pin::parse(pin)?),
                     None => None,
@@ -124,7 +124,6 @@ impl Folder {
         self.write(
             MACHINE,
             &Stored {
-                relay: machine.relay.to_string(),
                 pin: machine.pin.map(|pin| pin.to_string()),
                 id: machine.id.clone(),
                 private_key: to_base64(machine.key.to_pkcs8()),
@@ -132,6 +131,10 @@ impl Folder {
                 owner_key: machine.owner_key.clone(),
             },
         )
+    }
+
+    pub fn config(&self) -> ConfigFile {
+        ConfigFile(self.path.join(CONFIG))
     }
 
     /// Where the computer's numbers go.
@@ -258,7 +261,7 @@ impl ScriptFolder {
 }
 
 /// Whole or not at all, whatever happens meanwhile.
-fn write(path: &Path, contents: &[u8]) -> Result<(), String> {
+pub fn write(path: &Path, contents: &[u8]) -> Result<(), String> {
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
     let written = || {
@@ -307,7 +310,6 @@ pub mod tests {
         assert!(folder.machine().unwrap().is_none());
         folder.save_access(&vec![1]).unwrap();
         let machine = Machine {
-            relay: RelayAddress::parse("relay.example.com:8443").unwrap(),
             pin: Pin::parse(&to_base64(&[7; 32])),
             id: "m1".into(),
             key: Identity::generate(),
@@ -315,7 +317,7 @@ pub mod tests {
         };
         folder.enroll(&machine).unwrap();
         let back = folder.machine().unwrap().unwrap();
-        assert_eq!((back.relay, back.pin, back.id), (machine.relay, machine.pin, machine.id));
+        assert_eq!((back.pin, back.id), (machine.pin, machine.id));
         assert_eq!(back.key.public_key(), machine.key.public_key());
         // Another owner's revocations mean nothing now.
         assert_eq!(folder.access::<Vec<u8>>().unwrap(), Vec::<u8>::new());

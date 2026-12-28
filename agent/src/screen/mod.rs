@@ -46,6 +46,7 @@ pub enum Event {
 
 enum Order {
     Display(String),
+    OnlyPrimary(bool),
     Rate(Rate),
     Keyframe,
 }
@@ -68,13 +69,13 @@ pub struct Screen {
 }
 
 impl Screen {
-    pub fn start(display: Option<String>, rate: Rate) -> Self {
+    pub fn start(display: Option<String>, only_primary: bool, rate: Rate) -> Self {
         let (sender, events) = events_channel(WAITING);
         let (orders, to_capture) = channel();
         let (actions, to_inject) = channel();
         let failures = sender.clone();
         thread::spawn(move || {
-            let ended = capture::Capture::new(display, rate, sender.clone()).and_then(|capture| capture.run(&to_capture));
+            let ended = capture::Capture::new(display, only_primary, rate, sender.clone()).and_then(|capture| capture.run(&to_capture));
             if let Err(why) = ended {
                 let _ = sender.blocking_send(Event::Failed(why));
             }
@@ -115,6 +116,11 @@ impl Screen {
 
     pub fn show(&self, display: String) {
         let _ = self.orders.send(Order::Display(display));
+    }
+
+    /// Whether to keep to the primary one, whichever was chosen.
+    pub fn only_primary(&self, only: bool) {
+        let _ = self.orders.send(Order::OnlyPrimary(only));
     }
 
     pub fn set_rate(&self, rate: Rate) {

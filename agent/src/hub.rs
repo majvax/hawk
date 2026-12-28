@@ -21,6 +21,8 @@ use crate::metrics::Target;
 pub const INPUT: &[u8] = b"hawk-input-v1";
 pub const QUALITY: &[u8] = b"hawk-quality-v1";
 pub const DISPLAY: &[u8] = b"hawk-display-v1";
+pub const CONFIG_GET: &[u8] = b"hawk-config-get-v1";
+const CONFIG_SET: &[u8] = b"hawk-config-set-v1";
 const END_PROCESS: &[u8] = b"hawk-end-process-v1";
 
 /// What carries messages both ways, each sealed under its own name.
@@ -28,6 +30,8 @@ const END_PROCESS: &[u8] = b"hawk-end-process-v1";
 pub enum Channel {
     Shell,
     Metrics,
+    /// This one only answers.
+    Config,
 }
 
 impl Channel {
@@ -35,6 +39,7 @@ impl Channel {
         match self {
             Self::Shell => b"hawk-shell-v1",
             Self::Metrics => b"hawk-metrics-v1",
+            Self::Config => b"hawk-config-v1",
         }
     }
 
@@ -42,6 +47,7 @@ impl Channel {
         match self {
             Self::Shell => "shell",
             Self::Metrics => "metrics",
+            Self::Config => "config",
         }
     }
 }
@@ -100,6 +106,7 @@ struct Viewer {
     replies: Replies,
     shell: Replies,
     metrics: Replies,
+    config: Replies,
 }
 
 impl Viewer {
@@ -110,6 +117,11 @@ impl Viewer {
 
     fn may_control(&self) -> bool {
         matches!(self.admission.role, "owner" | "control")
+    }
+
+    /// With control they could from the screen, and with a shell from there.
+    fn may_end_processes(&self) -> bool {
+        self.may_control() || self.admission.may_open_shells()
     }
 
     /// The stream's key, for this viewer's eyes only.
@@ -125,11 +137,13 @@ pub struct Hub {
     stream: Option<StreamKey>,
     /// Whether this computer tells its numbers at all.
     metrics: bool,
+    /// Whether it lets anyone open shells, or run scripts.
+    shells: bool,
 }
 
 impl Hub {
-    pub fn new(screen: bool, metrics: bool) -> Self {
-        Self { viewers: HashMap::new(), stream: screen.then(|| StreamKey::new(1)), metrics }
+    pub fn new(screen: bool, metrics: bool, shells: bool) -> Self {
+        Self { viewers: HashMap::new(), stream: screen.then(|| StreamKey::new(1)), metrics, shells }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -212,7 +226,7 @@ impl Hub {
             EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).map_err(|_| "key exchange failed")?;
         let public = exchange.compute_public_key().map_err(|_| "key exchange failed")?;
         let hash = sha256(request.statement.as_bytes());
-        // Nine keys of 32 bytes, of which this needs five.
+        // Nine keys of 32 bytes, of which this needs six.
         let keys = agree_ephemeral(exchange, &UnparsedPublicKey::new(&ECDH_P256, ephemeral), |shared| {
             hkdf::<288>(shared, &hash, "hawk-session-v1")
         })
@@ -236,13 +250,15 @@ impl Hub {
             replies: Replies::new(nth(2)),
             shell: Replies::new(nth(4)),
             metrics: Replies::new(nth(5)),
+            config: Replies::new(nth(7)),
         };
         let analytics = self.metrics && session.admission.analytics;
+        let shell = self.shells && session.admission.may_open_shells();
         let wrapped = self.stream.as_ref().filter(|_| session.may_watch()).map(|stream| session.wrap(stream));
         self.viewers.insert(viewer, session);
         let accept = json!({
             "type": "viewer_accept", "viewer": viewer, "statement": answer.statement, "signature": answer.signature,
-            "wrapped_key": wrapped.unwrap_or_default(), "clipboard": "off", "files": false, "analytics": analytics, "shell": true,
+            "wrapped_key": wrapped.unwrap_or_default(), "clipboard": "off", "files": false, "analytics": analytics, "shell": shell,
         });
         Ok((accept, news))
     }
@@ -291,7 +307,13 @@ impl Hub {
 
     /// A viewer's message on a channel they may use.
     pub fn open(&mut self, viewer: u64, channel: Channel, sealed: &str) -> Option<Message> {
-        if channel == Channel::Metrics && !(self.metrics && self.viewers.get(&viewer)?.admission.analytics) {
+        let who = &self.viewers.get(&viewer)?.admission;
+        let may = match channel {
+            Channel::Shell => self.shells && who.may_open_shells(),
+            Channel::Metrics => self.metrics && who.analytics,
+            Channel::Config => false,
+        };
+        if !may {
             return None;
         }
         let plain = self.open_as(viewer, sealed, channel.kind())?;
@@ -309,13 +331,20 @@ impl Hub {
         let replies = match channel {
             Channel::Shell => &mut session.shell,
             Channel::Metrics => &mut session.metrics,
+            Channel::Config => &mut session.config,
         };
         Some(json!({ "type": channel.name(), "viewer": viewer, "sealed": replies.seal(&plain, channel.kind()) }))
     }
 
-    /// The process a viewer wants ended. Whoever is let in at all may: each
-    /// has a shell, where they could do the same.
+    /// The change the owner wants made to this machine's config.
+    pub fn open_config_set(&mut self, viewer: u64, sealed: &str) -> Option<Vec<u8>> {
+        self.admission(viewer).filter(|who| who.role == "owner")?;
+        self.open_as(viewer, sealed, CONFIG_SET)
+    }
+
+    /// The process a viewer wants ended.
     pub fn open_end_process(&mut self, viewer: u64, sealed: &str) -> Option<Target> {
+        self.viewers.get(&viewer).filter(|viewer| viewer.may_end_processes())?;
         serde_json::from_slice(&self.open_as(viewer, sealed, END_PROCESS)?).ok()
     }
 
@@ -348,6 +377,8 @@ pub enum Command {
     Shell { viewer: u64, sealed: String },
     Metrics { viewer: u64, sealed: String },
     EndProcess { viewer: u64, sealed: String },
+    ConfigGet { viewer: u64, sealed: String },
+    ConfigSet { viewer: u64, sealed: String },
     StartCapture {},
     StopCapture {},
     Input { viewer: u64, sealed: String },
@@ -386,7 +417,7 @@ mod tests {
 
     impl Setting {
         fn new() -> Self {
-            Self { key: Identity::generate(), owner: Identity::generate(), access: Access::default(), hub: Hub::default() }
+            Self { key: Identity::generate(), owner: Identity::generate(), access: Access::default(), hub: Hub::new(false, false, true) }
         }
 
         /// The viewer's side of a session, from the code the apps use.
@@ -448,7 +479,7 @@ mod tests {
     #[test]
     fn the_numbers_are_for_who_the_owner_said() {
         let mut setting = Setting::new();
-        setting.hub = Hub::new(false, true);
+        setting.hub = Hub::new(false, true, false);
         let guest = Identity::generate();
         let ask = |view: &mut ViewSession| view.seal_message(Request::Metrics, 1, &json!({}), b"").unwrap();
         for (viewer, analytics) in [(1, "0"), (2, "1")] {
@@ -471,10 +502,55 @@ mod tests {
         }
     }
 
+    /// As on Windows (machine/service/e2e.cpp).
+    #[test]
+    fn each_share_may_do_what_it_says() {
+        let mut setting = Setting::new();
+        setting.hub = Hub::new(true, true, true);
+        let owner = Identity::from_pkcs8(setting.owner.to_pkcs8(), setting.owner.public_key()).unwrap();
+        let may = |setting: &mut Setting, viewer: u64, role: &str| {
+            let guest = Identity::generate();
+            let grant = grant(&setting.owner, &to_base64(guest.public_key()), &[("role", role)]);
+            let (who, grant) = if role == "owner" { (&owner, None) } else { (&guest, Some(&grant)) };
+            let mut view = setting.view(who);
+            let accept = setting.join(viewer, view.join(), grant);
+            assert_eq!(accept["type"], "viewer_accept", "{role}: {accept}");
+            view.accept(&answer(&accept)).unwrap();
+            let end = view.seal(Request::EndProcess, br#"{"pid":1,"started":2}"#).unwrap();
+            let get = view.seal(Request::ConfigGet, b"").unwrap();
+            let set = view.seal(Request::ConfigSet, b"{}").unwrap();
+            let shell = view.seal_message(Request::Shell, 6, &json!({ "id": "a" }), b"").unwrap();
+            let hub = &mut setting.hub;
+            let may = [
+                accept["wrapped_key"] != "",
+                hub.open_end_process(viewer, &end).is_some(),
+                hub.open_control(viewer, &get, CONFIG_GET).is_some(),
+                hub.open_config_set(viewer, &set).is_some(),
+                hub.open(viewer, Channel::Shell, &shell).is_some(),
+            ];
+            assert_eq!(accept["shell"], json!(may[4]), "{role}");
+            // It answers with its config under a key of its own.
+            let reply = Message { op: 0, header: b"{}".to_vec(), data: Vec::new() };
+            let sealed = hub.seal(viewer, Channel::Config, &reply).unwrap();
+            assert_eq!(sealed["type"], "config");
+            assert_eq!(view.open_message(Reply::Config, sealed["sealed"].as_str().unwrap()).unwrap().header, json!({}));
+            may
+        };
+        // Watch, end a process, read the config, change it, open a shell.
+        assert_eq!(may(&mut setting, 1, "owner"), [true; 5]);
+        assert_eq!(may(&mut setting, 2, "control"), [true, true, true, false, false]);
+        assert_eq!(may(&mut setting, 3, "view"), [true, false, false, false, false]);
+        assert_eq!(may(&mut setting, 4, "dev"), [false, true, false, false, true]);
+        // Not even the owner, where the config has shells off.
+        setting.hub.shells = false;
+        assert_eq!(may(&mut setting, 5, "owner"), [true, true, true, true, false]);
+        assert_eq!(may(&mut setting, 6, "dev"), [false, true, false, false, false]);
+    }
+
     #[test]
     fn only_who_may_watch_gets_the_pictures_and_only_until_they_leave() {
         let mut setting = Setting::new();
-        setting.hub = Hub::new(true, false);
+        setting.hub = Hub::new(true, false, true);
         let owner = Identity::from_pkcs8(setting.owner.to_pkcs8(), setting.owner.public_key()).unwrap();
         let mut view = setting.view(&owner);
         assert!(!setting.hub.watched());

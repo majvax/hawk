@@ -41,7 +41,10 @@ pub enum Event {
 /// What to run, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
+    /// A shell.
     pub path: PathBuf,
+    /// What it runs, rather than waiting to be told.
+    pub command: Option<String>,
     pub home: PathBuf,
 }
 
@@ -89,6 +92,9 @@ impl Pty {
         // environment has next to nothing in it.
         let name = program.path.file_name().unwrap_or_default().to_string_lossy();
         command.arg0(format!("-{name}")).current_dir(&program.home);
+        if let Some(line) = &program.command {
+            command.arg("-c").arg(line);
+        }
         plain_environment(&mut command, &program.home);
         command.env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("SHELL", &program.path);
         command.stdin(slave.try_clone()?).stdout(slave.try_clone()?).stderr(slave);
