@@ -45,6 +45,7 @@ class ScriptOrder {
     required this.system,
     required this.script,
     required this.machines,
+    this.wait,
     this.plan,
   });
 
@@ -52,6 +53,10 @@ class ScriptOrder {
   final int minutes;
   final bool system;
   final List<Machine> machines;
+
+  /// How long it waits for those that are off now. Without it, they get it if
+  /// they're back while the app is open.
+  final Duration? wait;
 
   /// For one that's to run by itself.
   final SchedulePlan? plan;
@@ -71,12 +76,20 @@ class SchedulePlan {
   final List<Machine> remove;
 }
 
-/// Why a machine can't be sent this kind of script; null if it can.
-String? unable(Machine machine, {required String language, required bool system, bool scheduled = false}) {
+/// Why a machine can't be sent this kind of script; null if it can. [takes] is
+/// what it can be left while it's off.
+String? unable(
+  Machine machine, {
+  required String language,
+  required bool system,
+  bool scheduled = false,
+  List<String> takes = const [],
+}) {
   if (machine.singleView) return 'a share for one viewing';
-  if (!machine.online) return 'offline';
-  if (machine.scripts.isEmpty) return 'scripts are off, or its Hawk is too old';
-  if (!machine.scripts.contains(language)) return 'no ${languageLabel(language)}';
+  if (!machine.online && (scheduled || takes.isEmpty)) return 'offline';
+  final runs = machine.online ? machine.scripts : takes;
+  if (runs.isEmpty) return 'scripts are off, or its Hawk is too old';
+  if (!runs.contains(language)) return 'no ${languageLabel(language)}';
   if (scheduled && machine.role != 'owner') return 'only its owner can schedule';
   return system && machine.role != 'owner' ? 'only its owner can use SYSTEM' : null;
 }
@@ -109,6 +122,12 @@ class _Job {
   /// The machine hasn't said anything of it.
   bool onlyCopy = false;
   bool reading = false;
+
+  /// Not worth asking for a code.
+  bool quiet = false;
+
+  /// The relay still says it came to nothing.
+  bool listed = false;
   final _text = StringBuffer();
   late ByteConversionSink _decoder;
 
@@ -158,6 +177,15 @@ class _Link {
   /// Part of its schedules came, and there are more.
   bool listing = false;
 }
+
+/// Why a machine didn't take one that was left for it.
+const _problems = {
+  'expired': 'It wasn\'t back in time.',
+  'refused': 'The machine refused it: your access may have changed since.',
+  'unreadable': 'The machine couldn\'t open it: it has a new key. Send it again.',
+};
+
+String _messageOf(Object error) => error is RelayError ? error.message : '$error';
 
 /// Sends a script to several machines and collects what each says, as in
 /// dashboard/src/scripts/runner.ts: on a connection of its own, only there
@@ -210,6 +238,10 @@ class ScriptRunner extends ChangeNotifier {
   /// Under what the relay takes from one connection, over which it drops.
   static const _bytesPerSecond = 512 * 1024;
 
+  /// The kinds of script each machine can be left while it's off.
+  Map<String, List<String>> get takes => _takes;
+  Map<String, List<String>> _takes = const {};
+
   /// The newest first.
   List<SentScript> get sent => _sent;
 
@@ -244,6 +276,7 @@ class ScriptRunner extends ChangeNotifier {
       at: DateTime.now(),
       mine: true,
       script: order.script,
+      wait: order.wait,
       rest: [
         if (first != null)
           for (final machine in order.machines)
@@ -268,8 +301,12 @@ class ScriptRunner extends ChangeNotifier {
   void stop(SentScript sent) {
     sent.rest = const [];
     for (final job in _of(sent)) {
+      if (job.result.phase == Phase.left) unawaited(_takeBack(job));
       if (!job.result.phase.isGoing) continue;
-      job.stopping = job.wanted = true;
+      job
+        ..quiet = false
+        ..stopping = true
+        ..wanted = true;
       if (_ready(job.result.machineId)) _say(job.result.machineId, ScriptOp.stop, {'id': sent.id});
     }
     _tell();
@@ -296,7 +333,9 @@ class ScriptRunner extends ChangeNotifier {
         unawaited(_readCopy(job, copy, otherwise: true));
         continue;
       }
-      job.wanted = true;
+      job
+        ..wanted = true
+        ..quiet = false;
       if (_ready(job.result.machineId)) _ask(job);
     }
     _settle();
@@ -307,6 +346,142 @@ class ScriptRunner extends ChangeNotifier {
     _finding.add(id);
     _sent.where((sent) => sent.id == id).forEach(read);
     lookBack(machines);
+  }
+
+  // --- Waiting on the relay --------------------------------------------------
+
+  /// Whether something is about to have run: a machine it waits for is back,
+  /// or has had it.
+  bool isExpecting(Iterable<Machine> machines) {
+    final online = {
+      for (final machine in machines)
+        if (machine.online) machine.id,
+    };
+    return _jobs.any(
+      (job) =>
+          job.result.phase == Phase.taken || (job.result.phase == Phase.left && online.contains(job.result.machineId)),
+    );
+  }
+
+  /// Has what waits for machines that are off among what was sent. What was
+  /// left from here and isn't there any more, its machine has.
+  Future<void> loadWaiting(Iterable<Machine> machines) async {
+    // One that's left while this is asked isn't gone for not being in it.
+    final before = [
+      for (final job in _jobs)
+        if (job.result.phase == Phase.left) job,
+    ];
+    final all = await _client.waitingScripts(owners: owners());
+    if (_closed || all == null) return;
+    all.ownersSeen.forEach((email, key) => onOwnerSeen(email, key));
+    _takes = all.takes;
+    final byId = {for (final machine in machines) machine.id: machine};
+    final listed = {for (final one in all.scripts) (one.machine, one.run): one};
+    for (final job in _jobs) {
+      final one = listed.remove((job.result.machineId, job.sent.id));
+      if (one != null) {
+        _settleLeft(job, one);
+      } else if (job.result.phase == Phase.left && before.contains(job)) {
+        // It may tell more, if that takes no code.
+        final online = byId[job.result.machineId]?.online ?? false;
+        job
+          ..known = true
+          ..quiet = online
+          ..wanted = online;
+        job.result
+          ..phase = Phase.taken
+          ..loaded = false;
+        if (online && _ready(job.result.machineId)) _ask(job);
+      }
+    }
+    for (final one in listed.values) {
+      final machine = byId[one.machine];
+      if (machine == null) continue;
+      final job = _job(_sentAs(one), machine)
+        ..wanted = false
+        ..result.phase = Phase.left;
+      _settleLeft(job, one);
+    }
+    _sent.sort((a, b) => b.at.compareTo(a.at));
+    _tell();
+    _settle();
+  }
+
+  SentScript _sentAs(WaitingScript one) {
+    final known = _sent.where((sent) => sent.id == one.run).firstOrNull;
+    if (known != null) return known;
+    final run = switch (one.about) {
+      final about? => jsonDecode(about),
+      null => null,
+    };
+    final sent = _sentOf(run is Map<String, Object?> ? run : const {}, one.run);
+    _add(sent);
+    return sent;
+  }
+
+  void _settleLeft(_Job job, WaitingScript one) {
+    if (job.result.phase != Phase.left) return;
+    job.result.until = DateTime.fromMillisecondsSinceEpoch(one.until * 1000);
+    if (one.problem == null) return;
+    job.listed = true;
+    job.result
+      ..phase = Phase.refused
+      ..message = _problems[one.problem] ?? 'The machine refused it.';
+  }
+
+  Future<void> _leaveFor(_Job job) async {
+    final sent = job.sent;
+    final until = DateTime.now().add(sent.wait!);
+    final script = LeftScript(
+      name: sent.name,
+      language: sent.language,
+      minutes: sent.minutes,
+      system: sent.system,
+      script: sent.script!,
+    );
+    Future<void> leave() => _client.leaveScript(
+      machine: job.result.machineId,
+      run: sent.id,
+      script: script,
+      until: until.millisecondsSinceEpoch ~/ 1000,
+    );
+    try {
+      try {
+        await leave();
+      } on RelayError catch (error) {
+        if (!error.stepUp) rethrow;
+        if (_closed) return;
+        if (!await (_steppingUp ??= _askOnce())) throw 'It wasn\'t confirmed with a code.';
+        await leave();
+      }
+      if (_closed || job.result.phase != Phase.sending) return;
+      job.result
+        ..phase = Phase.left
+        ..until = until;
+      if (job.stopping) await _takeBack(job);
+    } catch (error) {
+      job.result
+        ..phase = Phase.refused
+        ..message = _messageOf(error);
+    }
+    job.stopping = false;
+    _tell();
+  }
+
+  Future<void> _removeWaiting(_Job job) =>
+      _client.ask(method: 'DELETE', path: '/api/machines/${job.result.machineId}/waiting/${job.sent.id}');
+
+  Future<void> _takeBack(_Job job) async {
+    try {
+      await _removeWaiting(job);
+      if (job.result.phase != Phase.left) return;
+      job.result
+        ..phase = Phase.stopped
+        ..message = 'It was taken back before the machine had it.';
+    } catch (error) {
+      job.result.message = 'It couldn\'t be taken back: ${_messageOf(error)}';
+    }
+    _tell();
   }
 
   // --- Copies on the relay ---------------------------------------------------
@@ -334,7 +509,9 @@ class ScriptRunner extends ChangeNotifier {
         job
           ..copy = copy
           ..copied = run;
-        if ((job.wanted && job.result.away) || (job.result.phase.isGoing && !machine.online)) {
+        final phase = job.result.phase;
+        final unheard = phase == Phase.left || (phase == Phase.taken && (!job.wanted || job.quiet));
+        if (unheard || (job.wanted && job.result.away) || (phase.isGoing && !machine.online)) {
           _take(job, run);
           unawaited(_readCopy(job, copy));
         }
@@ -351,7 +528,7 @@ class ScriptRunner extends ChangeNotifier {
   }
 
   /// Whether the relay has a copy of some of its results.
-  bool isCopied(SentScript sent) => _of(sent).any((job) => job.copy != null);
+  bool isCopied(SentScript sent) => _of(sent).any((job) => job.copy != null || job.listed);
 
   /// As much of it as takes no machine, and so no code either.
   void readCopies(SentScript sent) {
@@ -366,7 +543,9 @@ class ScriptRunner extends ChangeNotifier {
     if (_closed) return;
     for (final job in [..._of(sent)]) {
       job.copy = null;
-      if (!job.onlyCopy) continue;
+      if (!job.onlyCopy && !job.listed) continue;
+      // What the relay only listed as having come to nothing.
+      if (job.listed) unawaited(_removeWaiting(job).catchError((Object _) {}));
       _jobs.remove(job);
       sent.results.remove(job.result);
     }
@@ -398,7 +577,7 @@ class ScriptRunner extends ChangeNotifier {
       job.copy = null;
       job.result.loaded = false;
       if (_machines?[job.result.machineId]?.online == false) {
-        job.result.message = 'The relay\'s copy couldn\'t be read: ${error is RelayError ? error.message : error}';
+        job.result.message = 'The relay\'s copy couldn\'t be read: ${_messageOf(error)}';
       } else if (otherwise) {
         read(job.sent); // the machine may have it still
       }
@@ -620,12 +799,26 @@ class ScriptRunner extends ChangeNotifier {
   }
 
   void _start(SentScript sent, List<Machine> machines) {
+    final leaving = <_Job>[];
     for (final machine in machines) {
       final job = _job(sent, machine);
-      if (_ready(machine.id)) _ask(job);
+      if (!machine.online && sent.wait != null) {
+        job.wanted = false;
+        leaving.add(job);
+      } else if (_ready(machine.id)) {
+        _ask(job);
+      }
     }
     _tell();
     _settle();
+    unawaited(_leaveAll(leaving));
+  }
+
+  /// One after the other: the first may ask for a code.
+  Future<void> _leaveAll(List<_Job> jobs) async {
+    for (final job in jobs) {
+      await _leaveFor(job);
+    }
   }
 
   // --- The connection --------------------------------------------------------
@@ -701,6 +894,8 @@ class ScriptRunner extends ChangeNotifier {
         final link = _link(machine)..elevated = elevated;
         if (elevated) {
           _checkReady(machine);
+        } else if (_onlyQuiet(machine)) {
+          _letBe(machine);
         } else if (link.asked) {
           _refuse(machine, 'It needs a fresh code.');
         } else {
@@ -728,6 +923,23 @@ class ScriptRunner extends ChangeNotifier {
   _Link _link(String machine) => _links.putIfAbsent(machine, _Link.new);
 
   bool _ready(String machine) => _links[machine]?.ready ?? false;
+
+  /// Whether nobody asked for anything of this machine just now.
+  bool _onlyQuiet(String machine) =>
+      !_looking.contains(machine) &&
+      _tasks.every((task) => task.machine != machine) &&
+      _jobs.every((job) => job.result.machineId != machine || !job.wanted || job.quiet);
+
+  /// Asked again, it says again whether it needs a code.
+  void _letBe(String machine) {
+    for (final job in _jobs) {
+      if (job.result.machineId == machine) job.wanted = false;
+    }
+    _links.remove(machine);
+    final reach = _reached = {...?_reached}..remove(machine);
+    _client.reachScripts(machines: reach.toList());
+    _settle();
+  }
 
   /// Once for all of them: each machine's view says it separately.
   Future<void> _elevate(String machine, _Link link) async {
@@ -856,7 +1068,7 @@ class ScriptRunner extends ChangeNotifier {
         _append(job, job.read(data));
         _say(machine, ScriptOp.ack, {'id': job.sent.id, 'received': job.received});
       case ScriptOp.error:
-        if (!job.known) job.result.phase = Phase.refused;
+        if (!job.known || job.result.phase == Phase.taken) job.result.phase = Phase.refused;
         final message = header['message'];
         job.result.message = message is String ? message : 'The machine refused.';
         job.wanted = false;
@@ -939,20 +1151,10 @@ class ScriptRunner extends ChangeNotifier {
 
   /// One that wasn't sent from here, or not since the app was opened.
   _Job _found(Map<String, Object?> run, Machine machine) {
-    final (id, at, length) = (run['id']! as String, run['sent'], run['length']);
+    final (id, length) = (run['id']! as String, run['length']);
     var sent = _sent.where((sent) => sent.id == id).firstOrNull;
     if (sent == null) {
-      final (name, language, minutes, schedule) = (run['name'], run['language'], run['minutes'], run['schedule']);
-      sent = SentScript(
-        id: id,
-        name: name is String ? name : 'Script',
-        language: language is String ? language : '',
-        minutes: minutes is int ? minutes : 0,
-        system: run['account'] == 'system',
-        at: DateTime.fromMillisecondsSinceEpoch(at is int ? at : 0),
-        mine: run['mine'] != false,
-        schedule: schedule is String ? schedule : null,
-      );
+      sent = _sentOf(run, id);
       _add(sent);
     }
     final job = _job(sent, machine);
@@ -960,6 +1162,21 @@ class ScriptRunner extends ChangeNotifier {
     return job
       ..wanted = false
       ..result.loaded = !job.result.phase.isGoing && length == 0;
+  }
+
+  SentScript _sentOf(Map<String, Object?> run, String id) {
+    final (name, language, minutes, schedule) = (run['name'], run['language'], run['minutes'], run['schedule']);
+    final at = run['sent'];
+    return SentScript(
+      id: id,
+      name: name is String ? name : 'Script',
+      language: language is String ? language : '',
+      minutes: minutes is int ? minutes : 0,
+      system: run['account'] == 'system',
+      at: DateTime.fromMillisecondsSinceEpoch(at is int ? at : 0),
+      mine: run['mine'] != false,
+      schedule: schedule is String ? schedule : null,
+    );
   }
 
   void _refuse(String machine, String reason) {

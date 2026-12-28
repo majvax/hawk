@@ -66,6 +66,7 @@ const _labels = {
   'view_rejected': (Category.sessions, 'Refused by the machine'),
   'view_elevated': (Category.sessions, 'Took control'),
   'shell_used': (Category.actions, 'Used a shell'),
+  'script_left': (Category.actions, 'Left a script for when it\'s back'),
   'files_used': (Category.actions, 'Used files'),
   'clipboard_image_pasted': (Category.actions, 'Pasted a picture'),
   'power': (Category.actions, 'Power action'),

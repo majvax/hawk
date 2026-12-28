@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'controls.dart';
@@ -25,14 +26,27 @@ const List<Choice<int>> _limits = [
   (1440, '24 hours'),
 ];
 
+/// For a machine that's off.
+const List<Choice<Duration>> _waits = [
+  (Duration(days: 1), 'a day'),
+  (Duration(days: 3), '3 days'),
+  (Duration(days: 7), 'a week'),
+];
+
+String _waitLabel(Duration? wait) => _waits.where((one) => one.$1 == wait).firstOrNull?.$2 ?? 'a day';
+
+/// Whether a machine that's back has its script: soon, then less often.
+const _askAgain = Duration(milliseconds: 1500), _askAgainAtMost = Duration(seconds: 30);
+
 /// Shown of an entry before it's opened: its last lines, or those that match.
 const _previewLines = 3, _matchingLines = 8;
 
-String _plural(int count, String one) => '$count $one${count == 1 ? '' : 's'}';
+String _plural(int count, String one, [String? more]) => '$count ${count == 1 ? one : more ?? '${one}s'}';
 
 Color _toneOf(Bucket bucket) => switch (bucket) {
   Bucket.failed => Hawk.err,
   Bucket.running => Hawk.accent,
+  Bucket.waiting => Hawk.warn,
   Bucket.done => Hawk.ok,
 };
 
@@ -41,6 +55,7 @@ class ScriptForm {
   final script = TextEditingController(), name = TextEditingController();
   int minutes = 10;
   bool system = false;
+  Duration wait = _waits.first.$1;
 
   /// The kind chosen, if any was.
   String? language;
@@ -167,7 +182,9 @@ class _ScriptsPageState extends State<ScriptsPage> {
   final _formKey = GlobalKey();
   String? _open;
   String? _error;
-  String? _copiesError;
+  String? _copiesError, _waitingError;
+  Timer? _asking;
+  Duration _delay = _askAgain;
   _View _chosen = _View.sent;
   bool _saving = false;
   String? _saveError;
@@ -176,7 +193,52 @@ class _ScriptsPageState extends State<ScriptsPage> {
   void initState() {
     super.initState();
     unawaited(widget.saved.load());
-    unawaited(_findCopies());
+    unawaited(_find());
+    _runner.addListener(_askInTime);
+  }
+
+  /// Which can be left one, and what waits, change with who's there.
+  @override
+  void didUpdateWidget(ScriptsPage old) {
+    super.didUpdateWidget(old);
+    Set<String> there(ScriptsPage page) => {for (final machine in page.machines) '${machine.id} ${machine.online}'};
+    if (setEquals(there(widget), there(old))) return;
+    unawaited(_findWaiting());
+    _askInTime();
+  }
+
+  Future<void> _find() async {
+    await _findWaiting();
+    if (mounted) await _findCopies();
+  }
+
+  /// For as long as one is to say how it went.
+  void _askInTime() {
+    if (!_runner.isExpecting(widget.machines)) {
+      _asking?.cancel();
+      _asking = null;
+      _delay = _askAgain;
+      return;
+    }
+    _asking ??= Timer(_delay, () async {
+      final next = _delay * 1.5;
+      _delay = next < _askAgainAtMost ? next : _askAgainAtMost;
+      await _find();
+      _asking = null;
+      if (mounted) _askInTime();
+    });
+  }
+
+  /// What waits for machines that are off.
+  Future<void> _findWaiting() async {
+    try {
+      await _runner.loadWaiting(widget.machines);
+      if (mounted) setState(() => _waitingError = null);
+    } catch (error) {
+      if (mounted) {
+        setState(() => _waitingError = 'What waits for machines that are off couldn\'t be read: ${describe(error)}');
+      }
+    }
   }
 
   /// How it went on machines that are off now.
@@ -211,9 +273,13 @@ class _ScriptsPageState extends State<ScriptsPage> {
 
   @override
   void dispose() {
+    _runner.removeListener(_askInTime);
+    _asking?.cancel();
     _search.dispose();
     super.dispose();
   }
+
+  List<String> _takes(Machine machine) => _runner.takes[machine.id] ?? const [];
 
   void _show(String id) => setState(() {
     if (_open != id) _search.clear();
@@ -317,7 +383,8 @@ class _ScriptsPageState extends State<ScriptsPage> {
     };
     final machines = [
       for (final machine in widget.machines)
-        if (failed.contains(machine.id) && unable(machine, language: sent.language, system: sent.system) == null)
+        if (failed.contains(machine.id) &&
+            unable(machine, language: sent.language, system: sent.system, takes: _takes(machine)) == null)
           machine,
     ];
     if (machines.isEmpty) return;
@@ -329,6 +396,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
           minutes: sent.minutes,
           system: sent.system,
           script: sent.script!,
+          wait: sent.wait ?? _waits.first.$1,
           machines: machines,
         ),
       ),
@@ -356,6 +424,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
         key: _formKey,
         form: _form,
         machines: widget.machines,
+        takes: _takes,
         saved: widget.saved,
         saving: _saving,
         saveError: _saveError,
@@ -444,7 +513,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
               : () {
                   if (_view == _View.schedules) return _runner.findSchedules(widget.machines);
                   _runner.lookBack(widget.machines);
-                  unawaited(_findCopies());
+                  unawaited(_find());
                 },
         ),
     ],
@@ -496,6 +565,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
     final all = _runner.sent;
     final sent = _shownOf(all);
     return [
+      if (_waitingError case final error?) ErrorNote(error),
       if (_copiesError case final error?) ErrorNote(error),
       if (all.length > 1) _list(all, sent!),
       if (sent == null)
@@ -521,6 +591,8 @@ class _ScriptsPageState extends State<ScriptsPage> {
             ? Hawk.accent
             : countOf(sent.results, Bucket.failed) > 0
             ? Hawk.err
+            : countOf(sent.results, Bucket.waiting) > 0
+            ? Hawk.warn
             : sent.results.isEmpty
             ? Hawk.idle
             : Hawk.ok;
@@ -558,6 +630,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
     final text = _search.text;
     final groups = grouped(search(results, text));
     final running = countOf(results, Bucket.running);
+    final waiting = countOf(results, Bucket.waiting);
     final failed = countOf(results, Bucket.failed);
     final names = {for (final machine in widget.machines) machine.id: machine.name};
     final rest = [for (final id in sent.rest) names[id] ?? 'a machine that\'s gone'];
@@ -582,10 +655,10 @@ class _ScriptsPageState extends State<ScriptsPage> {
         spacing: 8,
         runSpacing: 8,
         children: [
-          if (running > 0)
+          if (running + waiting > 0)
             ConfirmButton(
-              'Stop',
-              confirm: 'Stop on ${_plural(running, 'machine')}?',
+              running > 0 ? 'Stop' : 'Take it back',
+              confirm: '${running > 0 ? 'Stop on' : 'Take it back from'} ${_plural(running + waiting, 'machine')}?',
               small: true,
               onConfirm: () => _runner.stop(sent),
             ),
@@ -613,7 +686,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
           runSpacing: 8,
           children: [
             for (final bucket in Bucket.values)
-              if (countOf(results, bucket) case final count)
+              if (countOf(results, bucket) case final count when count > 0 || bucket != Bucket.waiting)
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   spacing: 7,
@@ -800,6 +873,7 @@ class _Composer extends StatelessWidget {
     super.key,
     required this.form,
     required this.machines,
+    required this.takes,
     required this.saved,
     required this.saving,
     required this.saveError,
@@ -810,6 +884,9 @@ class _Composer extends StatelessWidget {
 
   final ScriptForm form;
   final List<Machine> machines;
+
+  /// The kinds one can be left while it's off.
+  final List<String> Function(Machine machine) takes;
   final SavedScripts saved;
   final bool saving;
   final String? saveError;
@@ -828,13 +905,16 @@ class _Composer extends StatelessWidget {
       for (final language in languages)
         // One that's in the form already stays offered: it isn't another kind of
         // script because the machines that run it have gone offline.
-        if (language.id == form.language || machines.any((machine) => machine.scripts.contains(language.id))) language,
+        if (language.id == form.language ||
+            machines.any((machine) => (machine.online ? machine.scripts : takes(machine)).contains(language.id)))
+          language,
     ];
     final kind =
         offered.where((language) => language.id == form.language).firstOrNull ?? offered.firstOrNull ?? languages.first;
     final system = form.system && kind.id != 'shell';
     final scheduled = form.scheduled;
-    String? why(Machine machine) => unable(machine, language: kind.id, system: system, scheduled: scheduled);
+    String? why(Machine machine) =>
+        unable(machine, language: kind.id, system: system, scheduled: scheduled, takes: takes(machine));
     final editing = form.editing;
     // One that's offline keeps the schedule as it was.
     final remove = [
@@ -858,6 +938,7 @@ class _Composer extends StatelessWidget {
       for (final machine in machines)
         if (form.picked.contains(machine.id) && why(machine) == null) machine,
     ];
+    final off = targets.where((machine) => !machine.online).length;
     final all = able.isNotEmpty && able.every(form.picked.contains);
     final terms = form.terms(language: kind.id);
     final script = terms.script;
@@ -875,6 +956,7 @@ class _Composer extends StatelessWidget {
           minutes: form.minutes,
           system: system,
           script: script,
+          wait: form.wait,
           machines: targets,
           plan: scheduled
               ? SchedulePlan(
@@ -890,10 +972,12 @@ class _Composer extends StatelessWidget {
     }
 
     final verb = editing != null
-        ? 'Save'
+        ? 'Save on'
         : scheduled
-        ? 'Schedule'
-        : 'Run';
+        ? 'Schedule on'
+        : off > 0 && off == targets.length
+        ? 'Leave it for'
+        : 'Run on';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 16,
@@ -1036,13 +1120,24 @@ class _Composer extends StatelessWidget {
             ),
           ],
         ),
+        if (off > 0)
+          _named(
+            'For those that are off, it waits up to',
+            Select(
+              label: 'For those that are off, it waits up to',
+              options: _waits,
+              value: form.wait,
+              onChanged: (wait) => _change(() => form.wait = wait),
+            ),
+            hint: 'On your relay, which can\'t read it. It runs once the machine is back.',
+          ),
         if (size > maxScriptBytes) ErrorNote('The script is ${(size / 1024).ceil()} KB, and can be 64 KB at most.'),
         HawkButton(
           switch (targets) {
             [] => 'Choose machines to run it on',
             _ when never => 'Choose days to run it on',
-            [final only] => '$verb on ${only.name}',
-            _ => '$verb on ${targets.length} machines…',
+            [final only] => '$verb ${only.name}',
+            _ => '$verb ${targets.length} machines…',
           },
           look: Look.primary,
           onPressed: ready ? submit : null,
@@ -1380,10 +1475,10 @@ class _MachineRow extends StatelessWidget {
                   style: TextStyle(color: why == null ? Hawk.fg : Hawk.fg3),
                 ),
               ),
-              if (why case final why?)
+              if (why ?? (machine.online ? null : 'off, can wait') case final note?)
                 Expanded(
                   child: Text(
-                    why,
+                    note,
                     textAlign: TextAlign.right,
                     style: const TextStyle(fontSize: 11.5, color: Hawk.fg3),
                   ),
@@ -1408,17 +1503,22 @@ class _Review extends StatefulWidget {
 }
 
 class _ReviewState extends State<_Review> {
-  late String _first = widget.order.machines.first.id;
+  late final _here = [
+    for (final machine in widget.order.machines)
+      if (machine.online) machine,
+  ];
+  late String? _first = _here.firstOrNull?.id;
 
   @override
   Widget build(BuildContext context) {
-    final ScriptOrder(:machines, :name, :system, :plan) = widget.order;
+    final ScriptOrder(:machines, :name, :system, :plan, :wait) = widget.order;
+    final off = machines.length - _here.length;
     final on = _plural(machines.length, 'machine');
     final how = plan == null ? '' : '. ${plan.when.described}, by its own clock';
     void answer({Machine? first}) => Navigator.pop(context, (first: first));
     return HawkDialog(
       title: plan == null
-          ? 'Run on $on?'
+          ? '${_here.isEmpty ? 'Leave it for' : 'Run on'} $on?'
           : plan.id == null
           ? 'Schedule on $on?'
           : 'Change it on $on?',
@@ -1443,8 +1543,9 @@ class _ReviewState extends State<_Review> {
                     child: Row(
                       spacing: 8,
                       children: [
-                        const Dot(Hawk.ok),
+                        Dot(machine.online ? Hawk.ok : Hawk.idle),
                         Flexible(child: Text(machine.name)),
+                        if (!machine.online) const Text('off', style: TextStyle(color: Hawk.fg3)),
                         if (machine.role != 'owner')
                           Flexible(
                             child: Text(
@@ -1459,14 +1560,20 @@ class _ReviewState extends State<_Review> {
               ],
             ),
           ),
+          if (off > 0)
+            Text(
+              '${_here.isEmpty ? 'They\'re off' : '${_plural(off, 'of them is', 'of them are')} off'}: it waits up to '
+              '${_waitLabel(wait)} for each, and runs once it\'s back.',
+              style: const TextStyle(height: 1.5),
+            ),
           if (plan != null && plan.remove.isNotEmpty)
             Text('It will be removed from ${plan.remove.map((machine) => machine.name).join(', ')}.'),
-          if (plan == null) ...[
+          if (plan == null && _here.isNotEmpty) ...[
             const Label('Try it on one first'),
             Select(
               label: 'Try it on one first',
-              options: [for (final machine in machines) (machine.id, machine.name)],
-              value: _first,
+              options: [for (final machine in _here) (machine.id, machine.name)],
+              value: _first!,
               onChanged: (first) => setState(() => _first = first),
             ),
             HawkButton(
@@ -1479,7 +1586,9 @@ class _ReviewState extends State<_Review> {
       ),
       actions: [
         HawkButton('Cancel', look: Look.ghost, onPressed: () => Navigator.pop(context)),
-        if (plan == null)
+        if (plan == null && _here.isEmpty)
+          HawkButton('Leave it for them', look: Look.primary, onPressed: answer)
+        else if (plan == null)
           HawkButton('Run on all ${machines.length} now', onPressed: answer)
         else
           HawkButton(plan.id == null ? 'Schedule it' : 'Save it', look: Look.primary, onPressed: answer),
@@ -1572,7 +1681,7 @@ class _GroupEntryState extends State<_GroupEntry> {
               _whole(result),
             ]
           // A few going at once each show their own, once opened.
-          else if (bucket != Bucket.running || single)
+          else if ((bucket != Bucket.running && bucket != Bucket.waiting) || single)
             _preview(first),
         ],
       ),
@@ -1592,7 +1701,8 @@ class _GroupEntryState extends State<_GroupEntry> {
     }
     final (lines, before) = lastLines(result.output, _previewLines);
     if (lines.isNotEmpty) return _Output([if (before > 0 || result.cut) '…', ...lines].join('\n'));
-    final silent = result.loaded && result.phase != Phase.refused && result.bucket != Bucket.running;
+    final heard = result.phase != Phase.refused && result.phase != Phase.left && result.bucket != Bucket.running;
+    final silent = result.loaded && heard;
     return silent ? _note('It printed nothing.') : const SizedBox.shrink();
   }
 

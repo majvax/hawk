@@ -309,6 +309,48 @@ class FakeClient implements Client {
     null => throw const RelayError(message: 'not found', stepUp: false),
   };
 
+  /// What waits on the relay; null for one that holds none. By machine and run.
+  Map<(String, String), WaitingScript>? waiting;
+
+  /// The kinds each machine can be left.
+  Map<String, List<String>> takes = const {};
+
+  /// Why nothing can be left, once.
+  RelayError? leaveError;
+
+  /// Said instead, whenever it comes.
+  Completer<WaitingScripts?>? waitingAnswer;
+
+  @override
+  Future<WaitingScripts?> waitingScripts({required Map<String, String> owners}) async {
+    if (waitingAnswer case final answer?) return answer.future;
+    final waiting = this.waiting;
+    return waiting == null ? null : WaitingScripts(scripts: [...waiting.values], takes: takes, ownersSeen: const {});
+  }
+
+  @override
+  Future<void> leaveScript({
+    required String machine,
+    required String run,
+    required LeftScript script,
+    required int until,
+  }) async {
+    if (leaveError case final error?) {
+      leaveError = null;
+      throw error;
+    }
+    final about = {
+      'id': run,
+      'name': script.name,
+      'language': script.language,
+      'minutes': script.minutes,
+      if (script.system) 'account': 'system',
+      'state': 'waiting',
+      'sent': 5,
+    };
+    waiting![(machine, run)] = WaitingScript(machine: machine, run: run, about: jsonEncode(about), until: until);
+  }
+
   @override
   HandedKey handKey({required String machine}) => HandedKey(key: 'for $machine', sealed: 'sealed');
 
