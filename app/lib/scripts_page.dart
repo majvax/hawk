@@ -7,6 +7,7 @@ import 'controls.dart';
 import 'local_files.dart';
 import 'machine_filter.dart';
 import 'main.dart';
+import 'saved_scripts.dart';
 import 'schedules.dart';
 import 'script_results.dart';
 import 'scripts.dart';
@@ -55,6 +56,46 @@ class ScriptForm {
   Schedule? editing;
   Set<String> had = const {};
 
+  /// Which of the saved ones this is.
+  String? savedId;
+
+  /// What a saved one took the place of.
+  (Terms, String?)? before;
+
+  /// As it would be sent, or saved.
+  Terms terms({required String language}) {
+    final text = script.text.replaceAll(RegExp(r'\r\n?'), '\n');
+    final title = name.text.trim();
+    return (
+      name: title.isEmpty ? nameOf(text) : title,
+      language: language,
+      minutes: minutes,
+      system: system && language != 'shell',
+      script: text,
+    );
+  }
+
+  /// The machines chosen stay, and when it runs.
+  void _fill(Terms terms, String? id) {
+    script.text = terms.script;
+    name.text = terms.name;
+    minutes = terms.minutes;
+    system = terms.system;
+    language = terms.language;
+    savedId = id;
+  }
+
+  void use(Kept kept) {
+    final lost = script.text.trim().isNotEmpty && script.text != kept.terms.script;
+    before = lost ? (terms(language: language ?? kept.terms.language), savedId) : null;
+    _fill(kept.terms, kept.id);
+  }
+
+  void putBack() {
+    if (before case (final terms, final id)?) _fill(terms, id);
+    before = null;
+  }
+
   void edit(Schedule schedule, String text, Iterable<String> machines) {
     clear();
     script.text = text;
@@ -79,6 +120,8 @@ class ScriptForm {
     catchUp = true;
     editing = null;
     had = const {};
+    savedId = null;
+    before = null;
     picked.clear();
   }
 
@@ -95,6 +138,7 @@ class ScriptsPage extends StatefulWidget {
     super.key,
     required this.client,
     required this.runner,
+    required this.saved,
     required this.form,
     required this.machines,
     required this.wide,
@@ -102,6 +146,7 @@ class ScriptsPage extends StatefulWidget {
 
   final Client client;
   final ScriptRunner runner;
+  final SavedScripts saved;
   final ScriptForm form;
 
   /// Those this account may open a shell on.
@@ -112,6 +157,8 @@ class ScriptsPage extends StatefulWidget {
   State<ScriptsPage> createState() => _ScriptsPageState();
 }
 
+enum _View { sent, schedules, saved }
+
 String _when(DateTime at) => at.toLocal().toString().substring(0, 16);
 
 class _ScriptsPageState extends State<ScriptsPage> {
@@ -120,7 +167,17 @@ class _ScriptsPageState extends State<ScriptsPage> {
   final _formKey = GlobalKey();
   String? _open;
   String? _error;
-  bool _onSchedules = false;
+  _View _chosen = _View.sent;
+  bool _saving = false;
+  String? _saveError;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.saved.load());
+  }
+
+  _View get _view => _chosen == _View.saved && !widget.saved.supported ? _View.sent : _chosen;
 
   ScriptRunner get _runner => widget.runner;
   ScriptForm get _form => widget.form;
@@ -146,11 +203,11 @@ class _ScriptsPageState extends State<ScriptsPage> {
     }
     if (order.plan == null) {
       _show(_runner.run(order, first: first));
-      setState(() => _onSchedules = false);
+      setState(() => _chosen = _View.sent);
     } else {
       _runner.schedule(order);
       setState(() {
-        _onSchedules = true;
+        _chosen = _View.schedules;
         _form.clear();
       });
     }
@@ -191,8 +248,39 @@ class _ScriptsPageState extends State<ScriptsPage> {
     final id = group.latestId;
     if (id == null) return;
     _show(id);
-    setState(() => _onSchedules = false);
+    setState(() => _chosen = _View.sent);
     _runner.find(id, _online(group.having));
+  }
+
+  Future<void> _use(Kept kept) async {
+    setState(() {
+      _saveError = null;
+      _form.use(kept);
+    });
+    await _scrollTo(_formKey);
+  }
+
+  Future<void> _keep(Terms terms, Kept? replaces) async {
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    try {
+      final id = await widget.saved.save(terms, replaces: replaces);
+      _form.savedId = id;
+    } catch (error) {
+      _saveError = describe(error);
+    }
+    if (mounted) setState(() => _saving = false);
+  }
+
+  Future<void> _forget(String id) async {
+    try {
+      await widget.saved.remove(id);
+      if (mounted) setState(() => _error = null);
+    } catch (error) {
+      if (mounted) setState(() => _error = describe(error));
+    }
   }
 
   void _again(SentScript sent) {
@@ -235,12 +323,16 @@ class _ScriptsPageState extends State<ScriptsPage> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _runner,
+    listenable: Listenable.merge([_runner, widget.saved]),
     builder: (context, _) {
       final composer = _Composer(
         key: _formKey,
         form: _form,
         machines: widget.machines,
+        saved: widget.saved,
+        saving: _saving,
+        saveError: _saveError,
+        onSave: _keep,
         onReview: _review,
         onChanged: () => setState(() {}),
       );
@@ -248,7 +340,14 @@ class _ScriptsPageState extends State<ScriptsPage> {
         key: _resultsKey,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 14,
-        children: [_choice(), ...(_onSchedules ? _schedules() : _results())],
+        children: [
+          _choice(),
+          ...switch (_view) {
+            _View.sent => _results(),
+            _View.schedules => _schedules(),
+            _View.saved => _saved(),
+          },
+        ],
       );
       const padding = EdgeInsets.fromLTRB(14, 16, 14, 24);
       if (!widget.wide) {
@@ -290,23 +389,54 @@ class _ScriptsPageState extends State<ScriptsPage> {
     crossAxisAlignment: WrapCrossAlignment.center,
     children: [
       Segmented(
-        options: const [(false, 'Sent'), (true, 'Schedules')],
-        value: _onSchedules,
-        onChanged: (schedules) => setState(() => _onSchedules = schedules),
+        options: [
+          (_View.sent, 'Sent'),
+          (_View.schedules, 'Schedules'),
+          if (widget.saved.supported) (_View.saved, 'Saved'),
+        ],
+        value: _view,
+        onChanged: (view) {
+          // Again each time: another device may have saved one.
+          if (view == _View.saved) unawaited(widget.saved.load());
+          setState(() {
+            _chosen = view;
+            _error = null;
+          });
+        },
       ),
-      HawkButton(
-        _runner.looking
-            ? 'Asking the machines…'
-            : _onSchedules
-            ? 'Find schedules'
-            : 'Find earlier ones',
-        small: true,
-        onPressed: _runner.looking
-            ? null
-            : () => _onSchedules ? _runner.findSchedules(widget.machines) : _runner.lookBack(widget.machines),
-      ),
+      if (_view != _View.saved)
+        HawkButton(
+          _runner.looking
+              ? 'Asking the machines…'
+              : _view == _View.schedules
+              ? 'Find schedules'
+              : 'Find earlier ones',
+          small: true,
+          onPressed: _runner.looking
+              ? null
+              : () => _view == _View.schedules
+                    ? _runner.findSchedules(widget.machines)
+                    : _runner.lookBack(widget.machines),
+        ),
     ],
   );
+
+  List<Widget> _saved() {
+    final saved = widget.saved;
+    final all = saved.all;
+    return [
+      if (_error ?? saved.problem case final error?) ErrorNote(error),
+      if (all == null) ...[
+        if (saved.problem == null) const Text('Reading your scripts…', style: TextStyle(color: Hawk.fg2)),
+      ] else if (all.isEmpty && saved.unreadable.isEmpty)
+        const Text(
+          'Nothing saved yet. Write a script and choose Save for later: it\'s here on every device you sign in to, and only you can read it.',
+          style: TextStyle(color: Hawk.fg2, height: 1.5),
+        )
+      else
+        _SavedList(all, unreadable: saved.unreadable, onUse: _use, onRemove: _forget),
+    ];
+  }
 
   List<Widget> _schedules() {
     final groups = _runner.schedules;
@@ -511,17 +641,142 @@ class _Notice extends StatelessWidget {
   );
 }
 
+class _SavedList extends StatefulWidget {
+  const _SavedList(this.all, {required this.unreadable, required this.onUse, required this.onRemove});
+
+  final List<Kept> all;
+  final List<String> unreadable;
+  final ValueChanged<Kept> onUse;
+  final ValueChanged<String> onRemove;
+
+  @override
+  State<_SavedList> createState() => _SavedListState();
+}
+
+class _SavedListState extends State<_SavedList> {
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Widget _remove(String id) => ConfirmButton(
+    'Remove',
+    key: ValueKey(id),
+    confirm: 'Remove for good?',
+    small: true,
+    onConfirm: () => widget.onRemove(id),
+  );
+
+  Widget _row(Widget about, List<Widget> buttons, {bool first = false}) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    decoration: BoxDecoration(border: first ? null : const Border(top: Hawk.hairline)),
+    child: Row(
+      spacing: 8,
+      children: [
+        Expanded(child: about),
+        ...buttons,
+      ],
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final sought = _search.text.trim().toLowerCase();
+    final shown = [
+      for (final kept in widget.all)
+        if ('${kept.terms.name}\n${kept.terms.script}'.toLowerCase().contains(sought)) kept,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 14,
+      children: [
+        if (widget.all.length > 6)
+          Entry(
+            controller: _search,
+            label: 'Find saved scripts',
+            hint: 'Find saved scripts',
+            onChanged: (_) => setState(() {}),
+          ),
+        Container(
+          decoration: BoxDecoration(
+            color: Hawk.rail,
+            border: Border.all(color: Hawk.line),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final kept in shown)
+                _row(_about(kept.terms, kept.at), first: kept == shown.first, [
+                  HawkButton('Use', small: true, onPressed: () => widget.onUse(kept)),
+                  _remove(kept.id),
+                ]),
+              for (final id in widget.unreadable)
+                _row(
+                  const Text(
+                    'One that can\'t be opened: it\'s damaged, or was saved with another key.',
+                    style: TextStyle(color: Hawk.fg2),
+                  ),
+                  first: shown.isEmpty && id == widget.unreadable.first,
+                  [_remove(id)],
+                ),
+              if (shown.isEmpty && widget.all.isNotEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text('No saved script matches.', style: TextStyle(color: Hawk.fg3)),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _about(Terms terms, DateTime at) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: 2,
+    children: [
+      Text(
+        terms.name,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w600),
+      ),
+      Text(
+        '${languageLabel(terms.language)}${terms.system ? ' as SYSTEM' : ''} · saved ${_when(at).substring(0, 10)}',
+        style: const TextStyle(fontSize: 12, color: Hawk.fg3),
+      ),
+      Text(
+        terms.script.trim().split('\n').first,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: Hawk.mono.copyWith(fontSize: 12, color: Hawk.fg2),
+      ),
+    ],
+  );
+}
+
 class _Composer extends StatelessWidget {
   const _Composer({
     super.key,
     required this.form,
     required this.machines,
+    required this.saved,
+    required this.saving,
+    required this.saveError,
+    required this.onSave,
     required this.onReview,
     required this.onChanged,
   });
 
   final ScriptForm form;
   final List<Machine> machines;
+  final SavedScripts saved;
+  final bool saving;
+  final String? saveError;
+  final void Function(Terms terms, Kept? replaces) onSave;
   final ValueChanged<ScriptOrder> onReview;
   final VoidCallback onChanged;
 
@@ -534,7 +789,9 @@ class _Composer extends StatelessWidget {
   Widget build(BuildContext context) {
     final offered = [
       for (final language in languages)
-        if (machines.any((machine) => machine.scripts.contains(language.id))) language,
+        // One that's in the form already stays offered: it isn't another kind of
+        // script because the machines that run it have gone offline.
+        if (language.id == form.language || machines.any((machine) => machine.scripts.contains(language.id))) language,
     ];
     final kind =
         offered.where((language) => language.id == form.language).firstOrNull ?? offered.firstOrNull ?? languages.first;
@@ -565,15 +822,18 @@ class _Composer extends StatelessWidget {
         if (form.picked.contains(machine.id) && why(machine) == null) machine,
     ];
     final all = able.isNotEmpty && able.every(form.picked.contains);
-    final script = form.script.text.replaceAll(RegExp(r'\r\n?'), '\n');
+    final terms = form.terms(language: kind.id);
+    final script = terms.script;
     final size = utf8.encode(script).length;
-    final ready = targets.isNotEmpty && script.trim().isNotEmpty && size <= maxScriptBytes && !never;
+    final usable = script.trim().isNotEmpty && size <= maxScriptBytes;
+    final ready = targets.isNotEmpty && usable && !never;
+    final source = saved[form.savedId];
+    final unchanged = source?.terms == terms;
 
     void submit() {
-      final name = form.name.text.trim();
       onReview(
         ScriptOrder(
-          name: name.isEmpty ? nameOf(script) : name,
+          name: terms.name,
           language: kind.id,
           minutes: form.minutes,
           system: system,
@@ -605,6 +865,11 @@ class _Composer extends StatelessWidget {
           _Notice(
             'Changing the schedule ${editing.name}${editing.paused ? ', which stays paused' : ''}.',
             button: HawkButton('Leave it as it is', small: true, onPressed: () => _change(form.clear)),
+          ),
+        if (form.before != null)
+          _Notice(
+            'This took the place of what you were writing.',
+            button: HawkButton('Put it back', small: true, onPressed: () => _change(form.putBack)),
           ),
         if (offered.length > 1)
           _named(
@@ -745,6 +1010,39 @@ class _Composer extends StatelessWidget {
           look: Look.primary,
           onPressed: ready ? submit : null,
         ),
+        if (saved.supported)
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              HawkButton(
+                saving
+                    ? 'Saving…'
+                    : unchanged
+                    ? 'Saved'
+                    : source == null
+                    ? 'Save for later'
+                    : 'Save the changes',
+                small: true,
+                onPressed: usable && !saving && !unchanged ? () => onSave(terms, source) : null,
+              ),
+              if (source != null && !unchanged)
+                HawkButton(
+                  'Save as a new one',
+                  small: true,
+                  onPressed: usable && !saving ? () => onSave(terms, null) : null,
+                ),
+              if (source != null)
+                Text(
+                  source.terms.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: Hawk.fg3),
+                ),
+            ],
+          ),
+        if (saveError case final error?) ErrorNote(error),
       ],
     );
   }

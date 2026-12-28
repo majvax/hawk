@@ -23,6 +23,7 @@ import 'main.dart';
 import 'phone_alerts.dart';
 import 'metrics.dart';
 import 'relay.dart';
+import 'saved_scripts.dart';
 import 'scripts.dart';
 import 'scripts_page.dart';
 import 'settings_page.dart';
@@ -99,6 +100,9 @@ class _MachinesPageState extends State<MachinesPage> {
     stepUp: _stepUp,
   );
 
+  /// The ones the account keeps.
+  late final _saved = SavedScripts(widget.client);
+
   /// The script being written, there to come back to.
   final _script = ScriptForm();
 
@@ -162,6 +166,7 @@ class _MachinesPageState extends State<MachinesPage> {
     _alerts.dispose();
     _fleet.dispose();
     _scripts.dispose();
+    _saved.dispose();
     _script.dispose();
     super.dispose();
   }
@@ -389,6 +394,7 @@ class _MachinesPageState extends State<MachinesPage> {
       _ when _page == _Page.scripts => ScriptsPage(
         client: widget.client,
         runner: _scripts,
+        saved: _saved,
         form: _script,
         machines: [
           for (final machine in _machines)

@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `chord`, `files`, `input`, `issued_after`, `lock`, `metrics_header`, `settings`, `sign`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `chord`, `files`, `identity`, `input`, `issued_after`, `lock`, `metrics_header`, `settings`, `sign`, `with`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -184,6 +184,20 @@ abstract class Client implements RustOpaqueInterface {
   /// Connects once more, for scripts, until [`Client::stop_scripts`].
   /// `owners` as for [`Client::run`].
   Stream<ScriptEvent> runScripts({required Map<String, String> owners});
+
+  /// `header` is JSON (client-core/src/saved.rs). `replaces` is the version
+  /// it was made from; none for a new one. False if that isn't the latest any
+  /// more.
+  Future<bool> saveScript({
+    required String id,
+    required String header,
+    required String script,
+    PlatformInt64? replaces,
+  });
+
+  /// Those the account keeps on the relay, in no order. None if it's too old
+  /// to keep any.
+  Future<List<SavedScript>?> savedScripts();
 
   /// Shows that display to everyone watching. Answered with
   /// [`AppEvent::Displays`].
@@ -809,6 +823,38 @@ class RemoteFile {
           name == other.name &&
           size == other.size &&
           modified == other.modified;
+}
+
+/// A script the account keeps. Without a header and script, it's one that this
+/// account's key doesn't open.
+class SavedScript {
+  final String id;
+  final PlatformInt64 version;
+
+  /// JSON.
+  final String? header;
+  final String? script;
+
+  const SavedScript({
+    required this.id,
+    required this.version,
+    this.header,
+    this.script,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^ version.hashCode ^ header.hashCode ^ script.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SavedScript &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          version == other.version &&
+          header == other.header &&
+          script == other.script;
 }
 
 @freezed

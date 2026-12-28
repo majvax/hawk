@@ -126,6 +126,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RemoteFile> dco_decode_list_remote_file(dynamic raw);
 
   @protected
+  List<SavedScript> dco_decode_list_saved_script(dynamic raw);
+
+  @protected
   List<SoundOutput> dco_decode_list_sound_output(dynamic raw);
 
   @protected
@@ -156,6 +159,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String>? dco_decode_opt_list_String(dynamic raw);
 
   @protected
+  List<SavedScript>? dco_decode_opt_list_saved_script(dynamic raw);
+
+  @protected
   PcDisplay dco_decode_pc_display(dynamic raw);
 
   @protected
@@ -172,6 +178,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemoteFile dco_decode_remote_file(dynamic raw);
+
+  @protected
+  SavedScript dco_decode_saved_script(dynamic raw);
 
   @protected
   ScriptEvent dco_decode_script_event(dynamic raw);
@@ -311,6 +320,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<RemoteFile> sse_decode_list_remote_file(SseDeserializer deserializer);
 
   @protected
+  List<SavedScript> sse_decode_list_saved_script(SseDeserializer deserializer);
+
+  @protected
   List<SoundOutput> sse_decode_list_sound_output(SseDeserializer deserializer);
 
   @protected
@@ -341,6 +353,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
 
   @protected
+  List<SavedScript>? sse_decode_opt_list_saved_script(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   PcDisplay sse_decode_pc_display(SseDeserializer deserializer);
 
   @protected
@@ -359,6 +376,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   RemoteFile sse_decode_remote_file(SseDeserializer deserializer);
+
+  @protected
+  SavedScript sse_decode_saved_script(SseDeserializer deserializer);
 
   @protected
   ScriptEvent sse_decode_script_event(SseDeserializer deserializer);
@@ -529,6 +549,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_saved_script(
+    List<SavedScript> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_sound_output(
     List<SoundOutput> self,
     SseSerializer serializer,
@@ -568,6 +594,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_list_saved_script(
+    List<SavedScript>? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_pc_display(PcDisplay self, SseSerializer serializer);
 
   @protected
@@ -587,6 +619,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_remote_file(RemoteFile self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_saved_script(SavedScript self, SseSerializer serializer);
 
   @protected
   void sse_encode_script_event(ScriptEvent self, SseSerializer serializer);

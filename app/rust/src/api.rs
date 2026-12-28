@@ -13,6 +13,7 @@ use hawk_client::client::{Client as Connection, Settings};
 use hawk_client::crypto::{fingerprint, from_base64, to_base64};
 use hawk_client::enrollment::Code;
 use hawk_client::protocol::{self, Command, InputEvent};
+use hawk_client::saved;
 use hawk_client::session::Request;
 use hawk_client::statement;
 use hawk_client::tls::Pin;
@@ -334,6 +335,17 @@ impl From<ApiError> for RelayError {
     }
 }
 
+/// A script the account keeps. Without a header and script, it's one that this
+/// account's key doesn't open.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedScript {
+    pub id: String,
+    pub version: i64,
+    /// JSON.
+    pub header: Option<String>,
+    pub script: Option<String>,
+}
+
 /// A statement and its signature, for the relay to pass on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signed {
@@ -552,6 +564,46 @@ impl Client {
         Ok(self.api.text(method, &path, body.as_ref()).await?)
     }
 
+    /// Those the account keeps on the relay, in no order. None if it's too old
+    /// to keep any.
+    pub async fn saved_scripts(&self) -> Result<Option<Vec<SavedScript>>, RelayError> {
+        #[derive(serde::Deserialize)]
+        struct Row {
+            id: String,
+            version: i64,
+            sealed: String,
+        }
+        let rows: Vec<Row> = match self.api.get("/api/account/scripts").await {
+            Err(ApiError::Refused { status: 404, .. }) => return Ok(None),
+            rows => rows?,
+        };
+        let identity = self.identity()?;
+        let open = |Row { id, version, sealed }| {
+            let opened = from_base64(&sealed).and_then(|sealed| saved::open(&identity, &id, &sealed));
+            let (header, script) = opened.ok().unzip();
+            SavedScript { id, version, header, script }
+        };
+        Ok(Some(rows.into_iter().map(open).collect()))
+    }
+
+    /// `header` is JSON (client-core/src/saved.rs). `replaces` is the version
+    /// it was made from; none for a new one. False if that isn't the latest any
+    /// more.
+    pub async fn save_script(
+        &self,
+        id: String,
+        header: String,
+        script: String,
+        replaces: Option<i64>,
+    ) -> Result<bool, RelayError> {
+        let sealed = to_base64(&saved::seal(&self.identity()?, &id, &header, &script));
+        let body = json!({ "sealed": sealed, "replaces": replaces });
+        match self.api.text(Method::PUT, &format!("/api/account/scripts/{id}"), Some(&body)).await {
+            Err(ApiError::Refused { status: 409, .. }) => Ok(false),
+            done => Ok(done.map(|_| true)?),
+        }
+    }
+
     /// Signs out every other session. The account's key stays the same.
     pub async fn change_password(&self, email: String, current: String, next: String) -> Result<(), RelayError> {
         Ok(self.api.change_password(&email, &current, &next).await?)
@@ -560,6 +612,11 @@ impl Client {
     /// What the relay takes as the password where it wants one.
     pub async fn auth_key(&self, email: String, password: String) -> Result<String, RelayError> {
         Ok(self.api.auth_key(&email, &password).await?.to_string())
+    }
+
+    fn identity(&self) -> Result<Identity, RelayError> {
+        let missing = || RelayError { message: "sign in first".into(), step_up: false };
+        lock(&self.identity).clone().ok_or_else(missing)
     }
 
     /// This account's own, for others to compare.

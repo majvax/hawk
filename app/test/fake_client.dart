@@ -278,6 +278,22 @@ class FakeClient implements Client {
   void sendScript({required String machine, required int op, required String header, required List<int> data}) =>
       scriptsSaid.add((machine, op, jsonDecode(header) as Map<String, Object?>, data));
 
+  /// What the account keeps on the relay; null for one that's too old.
+  List<SavedScript>? savedOnes = [];
+
+  @override
+  Future<List<SavedScript>?> savedScripts() async => savedOnes == null ? null : [...savedOnes!];
+
+  @override
+  Future<bool> saveScript({required String id, required String header, required String script, int? replaces}) async {
+    final old = savedOnes!.where((saved) => saved.id == id).firstOrNull;
+    if (old?.version != replaces) return false;
+    savedOnes!
+      ..remove(old)
+      ..add(SavedScript(id: id, version: (replaces ?? 0) + 1, header: header, script: script));
+    return true;
+  }
+
   @override
   void elevateScripts({required String machine}) => calls.add('elevate $machine');
 
