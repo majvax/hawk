@@ -25,6 +25,7 @@ use crate::db::{self, EnrollmentOwner, MachineAuth};
 use crate::e2e;
 use crate::machine_alerts;
 use crate::error::ApiError;
+use crate::script_results;
 use crate::metrics::{METRICS, Peer};
 use crate::protocol::{
     DashboardCommand, DashboardEvent, DeviceCommand, DeviceMessage, MAX_SEALED_CLIPBOARD_IMAGE_LEN,
@@ -363,6 +364,7 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr) {
 
     let mut clipboard_budgets = HashMap::new();
     let mut image_reply_budgets = HashMap::new();
+    let mut result_budget = Budget::script_results();
     let mut answers_pings = false;
     while let Some(message) = next_from_machine(&mut stream, &mut answers_pings).await {
         match message {
@@ -380,6 +382,14 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr) {
                     }
                     Ok(DeviceMessage::Alert { t, over, ways }) => {
                         machine_alerts::on_alert(&state, &machine_id, machine.owner_id, t / 1000, over, ways).await;
+                        continue;
+                    }
+                    // Unanswered it's sent again, later.
+                    Ok(DeviceMessage::ScriptResult { to, run, key, about, output }) => {
+                        let sent = script_results::Sent { to: &to, run: &run, key: &key, about: &about, output: &output };
+                        if result_budget.take() && script_results::on_result(&state, &machine_id, &sent).await {
+                            state.registry.script_result_kept(&machine_id, connection, run);
+                        }
                         continue;
                     }
                     Ok(DeviceMessage::GoingDown { restart }) => {
@@ -893,6 +903,12 @@ impl Budget {
     /// and room for a large paste.
     fn shell_bytes() -> Self {
         Self::new(1024.0 * 1024.0, 1024.0 * 1024.0)
+    }
+
+    /// How scripts went, from one machine: everything it keeps at once,
+    /// after a while without the relay, and then as they end.
+    fn script_results() -> Self {
+        Self::new(1.0, 200.0)
     }
 
     fn new(per_second: f64, burst: f64) -> Self {

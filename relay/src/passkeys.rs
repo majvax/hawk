@@ -1846,6 +1846,7 @@ mod tests {
             passkeys: Arc::new(Passkeys::new(Some(&config()))),
             account_refusals: Arc::default(),
             alerts: Arc::new(crate::machine_alerts::Teller::new(false, None).unwrap()),
+            results_bytes: 0,
         };
         (state, events)
     }

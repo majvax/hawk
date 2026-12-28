@@ -29,6 +29,7 @@ mod registry;
 mod e2e;
 mod routes;
 mod saved_scripts;
+mod script_results;
 mod sign_in_alerts;
 mod sms;
 #[cfg(unix)]
@@ -104,6 +105,8 @@ pub struct AppState {
     pub account_refusals: Arc<Refused<(i64, Option<IpAddr>)>>,
     /// Tells owners that something is up with their machines.
     pub alerts: Arc<machine_alerts::Teller>,
+    /// What each account's copies of scripts' results may come to; 0 for none.
+    pub results_bytes: i64,
 }
 
 struct Config {
@@ -539,6 +542,7 @@ async fn main() -> Result<(), String> {
         passkeys: Arc::new(passkeys),
         account_refusals: Arc::default(),
         alerts: Arc::new(machine_alerts::Teller::from_env()?),
+        results_bytes: script_results::most_bytes(std::env::var("HAWK_RESULTS_MB").ok().as_deref())?,
     };
     spawn_cleanup(state.clone(), config.audit_retention_days);
     machines::spawn_share_clock(state.clone());
@@ -630,6 +634,9 @@ async fn main() -> Result<(), String> {
         .route("/api/account/mfa/{id}", delete(mfa::remove_factor))
         .route("/api/account/scripts", get(saved_scripts::list))
         .route("/api/account/scripts/{id}", put(saved_scripts::save).delete(saved_scripts::remove))
+        .route("/api/account/results", get(script_results::list))
+        .route("/api/account/results/{run}", delete(script_results::remove))
+        .route("/api/account/results/{machine}/{run}", get(script_results::output))
         .route("/api/users/lookup", post(api::lookup_user_key))
         .route("/api/sessions", get(api::list_sessions))
         .route("/api/sessions/revoke-others", post(api::revoke_other_sessions))

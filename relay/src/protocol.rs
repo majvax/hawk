@@ -164,6 +164,17 @@ pub enum DeviceMessage {
         over: bool,
         ways: Vec<crate::machine_alerts::Asked>,
     },
+    /// How a script went, sealed for the account that sent it (see
+    /// crate::script_results), all in base64. Answered with a
+    /// script_result_kept.
+    ScriptResult {
+        /// The account's identity key.
+        to: String,
+        run: String,
+        key: String,
+        about: String,
+        output: String,
+    },
     Proof {
         /// Base64 ECDSA P-256 signature, r||s, over
         /// [`machine_auth_message`] for the challenge.
@@ -348,6 +359,8 @@ pub enum DeviceCommand {
     /// The machine still checks the release's signature, and only ever
     /// moves forward, so a relay sending this on its own gains nothing.
     InstallUpdate,
+    /// The machine needn't send this script_result again.
+    ScriptResultKept { run: String },
 }
 
 /// A signed statement on the wire (see crate::e2e).
