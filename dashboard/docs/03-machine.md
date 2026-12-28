@@ -170,7 +170,9 @@ seconds.
   it. Whoever has a shell, or control, can do whatever you can on that
   computer.
 - **[Scripts](/docs/using#scripts)** run as your user too, for whoever has a
-  shell. `hawk-agent run --no-scripts` keeps them off.
+  shell. `hawk-agent run --no-scripts` keeps them off. Those
+  [on a schedule](/docs/using#on-a-schedule) run while the agent does, by the
+  computer's own clock.
 - **As root** it refuses to run, unless you add `--allow-root`: every shell
   would be a root shell.
 - **Its key** is in `~/.local/state/hawk-agent`, which only your user can
