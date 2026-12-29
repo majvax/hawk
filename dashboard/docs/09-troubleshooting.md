@@ -31,15 +31,10 @@ Look at the end of the machine's log.
 - **Enrollment code expired or used:** codes last an hour and work once.
   Make a new one with **Add machine** and run the install command again.
 
-## The machine says "Re-enroll needed"
+## The machine shows "Not added"
 
-It was enrolled before machines had their own keys. Remove it and enroll
-it again with a new code.
-
-## The machine shows "Unverified"
-
-Its key hasn't been checked, so nobody can watch it. See
-[Verify it](/docs/machine#4-verify-it-if-needed).
+It isn't in your fleet yet, so nobody can use it, you included. See
+[Add it yourself](/docs/machine#4-add-it-yourself-if-needed).
 
 ## The screen stays black or never starts
 
@@ -52,7 +47,7 @@ Its key hasn't been checked, so nobody can watch it. See
 ## "The machine refused this connection"
 
 The machine checked your share and said no. The reason follows the
-message. Usually the share ended or changed: ask the owner.
+message. Usually the share ended, or what you did isn't ticked in it: ask the owner.
 
 ## A picture won't paste, or doesn't come over
 

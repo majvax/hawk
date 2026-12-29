@@ -43,15 +43,15 @@ default — see `kRelayServerUrl` in `agent/windows/service/main.cpp`) and enrol
 - The code itself never leaves the PC: the relay gets its hash. The service
   MACs its public key with the code, and checks the owner key the relay
   answers with against the owner's own MAC under the same code. Only if that
-  matches does it pin the owner's key in `owner-key.txt`; from then on it
-  admits only viewers the owner has signed a grant for (see
+  matches does it keep that fleet's list of changes in `fleet.jsonl`; from then on it
+  admits only the owner and those the list lets in (see
   [End-to-end encryption](../docs/003-encryption.md)). It logs its own key's fingerprint
   (`machine key fingerprint`) on every connect, for the owner to compare.
 - `C:\ProgramData\HawkAgent\machine.txt` records which machine it enrolled
   as and the key's name (neither is secret). The code file is deleted once
   used; a rejected code is deleted too, and leaves the existing enrollment
-  and key untouched. `access-state.txt` remembers the newest grant and
-  revocation seen per viewer, so an old grant can't be replayed.
+  and key untouched. `access.json` remembers what isn't in the
+  list, such as which shares for one visit are used up.
 
 `-RelayPin` pins the relay's TLS key (`relay-pins.txt`): the service then
 refuses any relay whose certificate doesn't carry that key, even one that

@@ -87,7 +87,7 @@ same here and in the dashboard, and nobody you share machines with sees them. An
 | Analytics | Its processor, memory, graphics card, network, disks and temperatures, live or up to 90 days back |
 | Processes | What runs on it, and ending one of them |
 | Inventory | What it's made of and what's installed on it, to look through or save for a spreadsheet |
-| Config | Its settings. The owner changes them |
+| Config | Its settings, to see or change |
 | Activity | What happened on it: views, shells, files, power, shares. Pick what kind and how far back |
 | Sharing | Who else gets in, for how long, and to do what. For its owner |
 | Machine | Its name, its key's fingerprint, and removing it. For its owner |
@@ -97,7 +97,7 @@ same here and in the dashboard, and nobody you share machines with sees them. An
 ![A machine's analytics: charts of its processor and memory, and small ones of everything else](analytics.png)
 
 The first three come from the machine itself, over a connection to it like the screen's, so whoever else has access sees
-you watching. With a share for one viewing, the app asks before it uses that up. Touch a chart, or point at it, to read
+you watching. With a share for one visit, the app asks before it uses that up. Touch a chart, or point at it, to read
 what was then.
 
 <img src="processes.png" width="300" alt="The processes of a machine on a phone, with what each uses and a way to end it">
@@ -108,7 +108,8 @@ what was then.
 
 ![Sharing a machine: two people with what each may do, and the form to add someone](sharing.png)
 
-The app signs each share, and taking one back, with your account's key. The machine checks that itself, so the relay can't
+Tick what they may do, or press a ready-made set to start from. The app signs each share, and taking one back, into your
+fleet's list of changes with your account's key. The machine checks that itself, so the relay can't
 let anyone in. The first time you share with someone, the app keeps their key. If the relay later gives another one,
 nothing is signed until you've compared fingerprints with them and confirmed it.
 

@@ -25,8 +25,8 @@ On a phone each machine's charts are under its name.
 The numbers come from each machine while the page is open, end to end
 encrypted as in its **Analytics** tab: the relay passes them on and can't
 read them. This starts no screen capture, and doesn't count as watching the
-machine. A machine shared with you shows its numbers if its owner allowed
-analytics, and its owner sees in the activity log that you looked. It needs
+machine. A machine shared with you shows its numbers if its owner ticked
+**Numbers**, and its owner sees in the activity log that you looked. It needs
 a relay as new as the dashboard; the machines need no update.
 
 ## What's measured
@@ -108,12 +108,12 @@ In the **Processes** tab, **End** stops a process, as Task Manager's
 asked to end (`SIGTERM`), and may take a moment to. It asks you first,
 naming the process and its PID.
 
-- **Who:** the owner, and shares with control or shell access (with
-  analytics, to see the list). It needs a fresh code from your
+- **Who:** the owner, and those with *End processes* (and *Processes*, to see
+  the list). It needs a fresh code from your
   authenticator, as power actions do; the relay won't pass it on
-  otherwise, and the machine checks the role again.
-- **What:** a shared account ends only what the signed-in user could end
-  in Task Manager. The owner can end processes of any account, services
+  otherwise, and the machine checks again.
+- **What:** *End processes* covers what the signed-in user could end
+  in Task Manager. *End any process*, which the owner has, covers any account, services
   included.
 - **Never:** Windows' own (System, `csrss`, `wininit`, `smss`, `lsass`,
   `services`, `winlogon`, `svchost`, `dwm`, `fontdrvhost` and the like:
@@ -246,7 +246,8 @@ being able to read it, and stores none of it.
 ## Who can see it
 
 - **The owner**, always.
-- **A shared account**, only if you ticked **Analytics** when sharing (see
+- **Someone you share it with**, as far as you ticked it: numbers, history,
+  processes, hardware, installed programs and alerts each have their own (see
   [Sharing](/docs/sharing)). The machine checks your signature on that, so
   the relay can't grant it.
 - Nobody, with `enabled = false` in the machine's

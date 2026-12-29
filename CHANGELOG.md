@@ -11,6 +11,16 @@ Each release's section becomes its release notes (see
   `hawk-setup` you have, then install with the new one (`install agent` instead of
   `install machine`) and a new code. Nothing is moved over, the config file
   included.
+- **Say exactly who may do what.** A share now has a tick for each thing: watching,
+  sound, mouse and keyboard, the clipboard, files, terminals, scripts, health, power,
+  the config and more, with ready-made sets such as *View only* and *Technician* to
+  start from. Change one at any time and it applies at once, also to somebody
+  connected. In the native app too. Your machines are now in your **fleet**, whose
+  signed list of changes they check themselves. **Start over with machines and
+  shares:** update the relay, the machines and the app, then enroll each machine with a
+  new code and share it again. `view_pull` is gone from the config: tick *Read the
+  clipboard* instead. The metric `hawk_relay_views` now has `by="owner"` or
+  `by="others"` in place of `role`. See [Sharing](/docs/sharing#what-they-may-do).
 - **A script on many machines.** Write it once on the new **Scripts** page,
   choose the machines, Linux or Windows, and read what they all said in one
   place: what failed first, and those that said the same together. Try it on one

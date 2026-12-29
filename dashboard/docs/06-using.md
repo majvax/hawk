@@ -5,11 +5,17 @@ not. Select one to open it. Its tabs depend on what you're allowed to do:
 
 | Tab | Who gets it |
 |---|---|
-| **Screen** | Owner, *View only*, *Can control* |
-| **Terminal** | Owner, *Terminal only* |
-| **Files** | Owner, *Can control*, *Terminal only* |
-| **Config** | Owner (to change it), *Can control* (to read it) |
-| **Sharing**, **Machine** | Owner |
+| **Screen** | Who may watch the screen |
+| **Terminal** | Who may open one |
+| **Files** | Who may see the drop folder, get files or send them |
+| **Analytics**, **Processes**, **Inventory** | Who may see that part of its health |
+| **Config** | Who may see its config |
+| **Alerts** | Who may see them. The owner chooses who's told |
+| **Sharing** | The owner |
+| **Machine** | The owner, and who may rename it |
+
+A machine's owner has all of them. On one [shared with you](/docs/sharing), it's what
+its owner ticked.
 
 The connection to each machine is encrypted end to end before anything
 shows. If it can't be secured, the dashboard says why instead of showing
@@ -126,7 +132,7 @@ it. It's remembered in this browser.
 ## Displays
 
 When the machine has more than one screen, the menu above the picture draws
-them to scale, where they sit on its desktop. With control or as the owner,
+them to scale, where they sit on its desktop. With the mouse and keyboard,
 click one to see it, or **All displays** to see them in one picture. The
 picture changes without reconnecting.
 
@@ -150,7 +156,7 @@ all, is scaled down to fit; so is a single screen that large.
 ## Quality
 
 **Quality**, under **More ▾** above the screen, picks how the picture is
-encoded, with control or as the owner (no code needed: it changes nothing
+encoded, for those with the mouse and keyboard (no code needed: it changes nothing
 but the picture). Everyone watching shares one stream, so the choice is for
 all of them, and lasts until the stream stops; then the machine's own
 default (`stream.quality` in its
@@ -167,7 +173,7 @@ default (`stream.quality` in its
 
 A new bitrate takes effect at once; a new frame rate (to or from Low)
 starts the machine's encoder over, so the picture may hitch once.
-View-only shares don't get the menu, but see the preset in **Stats**.
+The others don't get the menu, but see the preset in **Stats**.
 
 ## Sound
 
@@ -183,8 +189,8 @@ watching something, turn on **Sync to sound** under **More ▾**: the
 sound gets a slightly deeper buffer and the picture waits for it, at the
 cost of a little delay. It's remembered in this browser.
 
-**More ▾** also lists the machine's output devices. With control (or as
-the owner) you can choose which one you hear, after confirming it's you;
+**More ▾** also lists the machine's output devices. If you may hear it,
+you can choose which one, after confirming it's you;
 the picture pauses for a moment while the machine switches. It changes
 what everyone watching hears, and goes back to the default when the
 stream stops.
@@ -288,7 +294,7 @@ says otherwise). The tab also lists what's in that folder, to download.
 - Files dropped on the screen stay in the drop folder, and you're told, if
   what's there takes none, if another window or folder is there by the time
   they've arrived, or if your connection dropped meanwhile. That's also where
-  they go with the *Terminal only* role.
+  they go without *Drop files on the screen*.
 - **Whole folders** can be dropped too. They arrive under their name, with
   everything in them, once all of it is there. One that stays in the drop folder
   isn't listed in the tab, and can't be downloaded.
@@ -327,15 +333,15 @@ thing and ignores it.
 
 Shells are off unless the machine's
 [config file](/docs/machine-config#shell) turns them on. The same file can
-let the owner run them **as SYSTEM**, or as **root** on Linux, which works with
-nobody signed in and has full control of the machine. Those tabs are marked, and one never opens
+allow them **as SYSTEM**, or as **root** on Linux, to the owner and those they ticked
+it for. That works with nobody signed in and has full control of the machine. Those tabs are marked, and one never opens
 without a click.
 
 ## Scripts
 
 **Scripts**, at the top, runs one script on as many machines as you choose and
 shows what came of it on one page. It's there once you have a machine you may
-open a shell on.
+run scripts on.
 
 ![The Scripts page: a script and the machines it's for, and the results, with what failed first and the machines that said the same in one entry](images/scripts.png)
 
@@ -406,8 +412,8 @@ Good to know:
   choose another limit, up to 24 hours. **Stop** does the same.
 - **One at a time** runs on each machine; five more can wait.
 - **It runs as whoever is signed in**, and fails if nobody is. A Linux machine can
-  [name a user](/docs/machine#whose-shells-they-are) for then. The owner can choose
-  **SYSTEM**, or **root** on Linux, instead, where the machine's
+  [name a user](/docs/machine#whose-shells-they-are) for then. Those who may can
+  choose **SYSTEM**, or **root** on Linux, instead, where the machine's
   [config file](/docs/machine-config#shell) allows shells as that.
 - **With two-factor on**, you're asked for a fresh code once, as for a shell.
 
@@ -435,7 +441,8 @@ copy with its output.
 ### On a schedule
 
 Under **When**, choose **On a schedule** to have a script run by itself: on days of
-the week, once a month, or every few hours. Only a machine's owner can.
+the week, once a month, or every few hours. It takes *Schedules* on
+the machine, and stops if you no longer have it.
 
 ![The Schedules tab: a backup check that runs every day at 03:00, how it last went on each machine, and when it's next. On the left, the same schedule being changed](images/schedules.png)
 
@@ -469,7 +476,7 @@ while leaving shells on. Schedules don't run meanwhile either.
 ## Config
 
 The machine's [config file](/docs/machine-config) as a form, while
-connected. With control you can read it; as the owner you can change what
+connected. If you may change it, you can edit what
 isn't locked, after confirming it's you, and **Save**. The machine checks
 every change and says why if it refuses one. Settings marked **after
 restart** wait for the machine's agent to start again; the rest apply at

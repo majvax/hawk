@@ -61,10 +61,11 @@ it already allows that), and shows the machine enrolling. The agent:
   instead. The dashboard shows which.
 - connects to the relay, proves it holds the key, and enrolls under your
   account. The code file is deleted once used.
-- pins your account's key, and from then on lets in only the people you
-  share it with.
+- checks that the fleet it's added to is yours, and from then on lets in only you
+  and the people you share it with.
 
-The machine appears in your list within a few seconds.
+The machine appears in your list within a few seconds, and the browser that made the
+code adds it to your fleet. If you have two-factor on, that can ask for a fresh code.
 
 ### From a terminal
 
@@ -83,22 +84,22 @@ hawk-setup install agent --relay relay.example.com --pin wqsPIpg8...xW0= --code 
 | `--setup-file` | The file the dashboard saves, instead of the three above. |
 | `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
 | `--files` | `on` or `off`: file transfer into and out of one folder. Off on a new machine; left out, a repair keeps what's set. |
-| `--shell` | `on` or `off`: a shell for the owner and *Terminal only* shares. Off on a new machine; left out, a repair keeps what's set. |
+| `--shell` | `on` or `off`: a shell for the owner and those they allow one. Off on a new machine; left out, a repair keeps what's set. |
 | `--quiet` | Print only warnings and errors. |
 
 Run it again with a different `--relay` or `--pin` to change them; the
 enrollment is kept. Without `--code`, an enrolled machine stays enrolled.
 
-## 4. Verify it, if needed
+## 4. Add it yourself, if needed
 
-Normally the browser that made the code verifies the machine on its own.
-If the machine shows **Unverified** (you enrolled it from another browser,
-or closed the tab), nobody can watch it until you check its key yourself:
+Normally the browser that made the code adds the machine on its own.
+If the machine shows **Not added** (you enrolled it from another browser,
+or closed the tab), nobody can use it, you included, until you check its key yourself:
 
-1. Open the machine's **Machine** tab and note the fingerprint.
+1. Open the machine and note the fingerprint.
 2. On the PC, find the line `machine key fingerprint` in
    `C:\ProgramData\HawkAgent\hawk-agent.log`.
-3. If they match, press **The fingerprints match**.
+3. If they match, press **The fingerprints match: add it**.
 
 If the dashboard says the key doesn't match the code you made, don't
 trust it: remove the machine and enroll it again with a new code.
@@ -145,7 +146,7 @@ The agent runs as root, and what it starts doesn't:
 - **While nobody is signed in**, as on a server, they're those of the user in
   `shell.user`. That's you, if you installed it with `sudo`; `--user NAME` picks
   another. With none there, there are no shells until somebody signs in.
-- **Root's are for the owner only**, never a share, and off unless
+- **Root's are for the owner** and those they ticked them for, and off unless
   `system = true` under `[[shell]]` allows them.
 
 ![Choosing root for a new shell on a Linux machine, with a warning](images/linux-root-shell.png)
@@ -221,8 +222,8 @@ sudo systemctl restart hawk-agent
 - **Shells** have that user's login shell and its history. They go on for 8 hours
   without anyone watching (`keep_minutes`), and end with the service, so also
   when it restarts.
-- **Sharing** has the same [levels](/docs/sharing#access-levels) as on
-  Windows. Without a screen there's only *Terminal only* to offer.
+- **Sharing** has the same [ticks](/docs/sharing#what-they-may-do) as on
+  Windows. Without a screen, those about it aren't there.
 - **Whoever has a shell, or control, can do whatever that user can.** If they may
   use `sudo` without a password, that's everything, this config file included.
 - **[Scripts](/docs/using#scripts)** run as that user too, for whoever has a
@@ -231,7 +232,7 @@ sudo systemctl restart hawk-agent
   machine's own clock.
 - **Its key** is in `/var/lib/hawk-agent`, which only root can read. It isn't
   kept in a TPM, so the dashboard shows *Software*.
-- **Verify it** with `sudo hawk-agent fingerprint`, if the dashboard asks.
+- **Its fingerprint** is what `sudo hawk-agent fingerprint` says, if the dashboard asks.
 - **It doesn't update itself** yet: download the new one, and run
   `sudo ./hawk-agent install` with nothing else. It stays enrolled, and keeps its
   config.
@@ -250,7 +251,8 @@ sudo systemctl restart hawk-agent
 | `C:\ProgramData\HawkAgent\hawk-agent.log` | The agent's log. It has no console window; look here. |
 | `C:\ProgramData\HawkAgent\config.toml` | What the machine allows. See [Machine config file](/docs/machine-config). |
 | `C:\ProgramData\HawkAgent\machine.txt` | Which machine it enrolled as, and its key's name. Not secret. |
-| `C:\ProgramData\HawkAgent\owner-key.txt` | The owner's key it trusts. |
+| `C:\ProgramData\HawkAgent\fleet.jsonl` | Its fleet's signed list of changes: who may do what here. |
+| `C:\ProgramData\HawkAgent\access.json` | What isn't in that list, such as which shares for one visit are used up. |
 | `C:\ProgramData\HawkAgent\relay-pins.txt` | The relay pins it accepts. |
 
 Only SYSTEM and administrators can read or change anything in
