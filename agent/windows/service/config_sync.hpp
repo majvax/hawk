@@ -64,7 +64,7 @@ struct ConfigChange {
 // be given from afar, whether this viewer may change them, and
 // `error` (why the file can't be shown, or why a change was refused).
 // `saved` answers a change that was written.
-[[nodiscard]] std::string config_reply(const ConfigSnapshot* snapshot, const Fleets& fleets, bool writable,
+[[nodiscard]] std::string config_reply(const ConfigSnapshot* snapshot, const Above& above, bool writable,
                                        bool may_loosen, bool saved, std::string_view error);
 
 }  // namespace hawk::service

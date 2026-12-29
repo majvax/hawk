@@ -262,7 +262,10 @@ constexpr std::size_t kMaxText = 1024;
                      .type = std::string(type_name(setting.type)),
                      .description = std::string(setting.description),
                      .choices = {},
-                     .min = setting.min,
+                     // Not back, from afar.
+                     .min = setting.type == SettingType::integer && setting.afar == Afar::onwards
+                                ? std::get<std::uint64_t>(setting.value(config))
+                                : setting.min,
                      .max = setting.max,
                      .unit = std::string(setting.unit),
                      .apply = setting.apply == SettingApply::live ? "live" : "restart",
@@ -352,11 +355,13 @@ std::expected<std::string, std::string> edit_config_text(std::string_view text, 
             if (const auto from = by->running.fleets.find(key); from != by->running.fleets.end()) {
                 return std::unexpected(std::format("{} is set by the fleet {}: change it there", key, from->second));
             }
-            if (value != setting->value(*current) &&
-                std::ranges::contains(refused_values(*current, *setting, by->may_loosen), value)) {
+            if (value != setting->value(*current) && refuses(*current, *setting, by->may_loosen, value)) {
+                const auto looser = setting->afar == Afar::stricter ? terms(*current).looser : Takes::here;
                 return std::unexpected(
-                    setting->afar == Afar::stricter && current->remote.loosen
+                    looser == Takes::now
                         ? std::format("you may not let people do more on this machine, as {} would", key)
+                    : looser == Takes::later
+                        ? std::format("this machine waits before {} can be that: set it in the settings of its fleet", key)
                         : std::format("{} can only be changed to that at the machine", key));
             }
         }
@@ -435,12 +440,12 @@ std::optional<ConfigChange> parse_config_change(std::string_view json) {
     return change;
 }
 
-std::string config_reply(const ConfigSnapshot* snapshot, const Fleets& fleets, bool writable, bool may_loosen,
+std::string config_reply(const ConfigSnapshot* snapshot, const Above& above, bool writable, bool may_loosen,
                          bool saved, std::string_view error) {
     ConfigReply reply{.version = {}, .settings = {}, .writable = writable, .saved = saved, .error = std::string(error)};
     if (snapshot != nullptr) {
         reply.version = snapshot->version;
-        const auto config = within(snapshot->config, fleets);
+        const auto config = within(snapshot->config, above);
         for (const auto& setting : settings()) {
             reply.settings.push_back(view_of(setting, config, may_loosen));
         }

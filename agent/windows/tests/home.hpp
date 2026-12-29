@@ -76,6 +76,7 @@ struct Home {
             std::printf("FAILED a machine is enrolled: %s\n", enrolled.error().c_str());
         }
         change("add-machine", {{"id", "m1"}, {"key", machine.name}, {"into", "home"}});
+        access.caught_up();
     }
 
     // The next change, by the owner unless said otherwise, without passing it
@@ -97,7 +98,7 @@ struct Home {
     bool change(std::string_view kind, const Fields& fields) {
         changes.push_back(sign(kind, fields));
         const auto before = access.number();
-        access.take({changes.back()});
+        access.take({changes.back()}, {}, kHomeNow);
         return access.number() == before + 1;
     }
 

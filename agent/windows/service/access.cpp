@@ -24,6 +24,7 @@ using std::unexpected;
 // One change a line, as the relay sends them.
 constexpr const wchar_t* kFleet = L"fleet.jsonl";
 constexpr const wchar_t* kNotes = L"access.json";
+constexpr const wchar_t* kAccepted = L"accepted";
 
 // How long a share for one visit still works after its viewer left, for a
 // dashboard that lost its connection.
@@ -34,6 +35,12 @@ constexpr const char* kNotInFleet = "this machine isn't in its fleet yet, or not
 constexpr const char* kNoList = "this machine doesn't know its fleet; its owner has to enroll it again";
 constexpr const char* kNoAccess = "you don't have access to this machine, or not any more";
 constexpr const char* kTakenAway = "you may not do this here any more";
+constexpr const char* kTooNew = "you've been given access, and this machine waits a while before that counts";
+constexpr const char* kNotAccepted = "you've been given access, and someone at this machine has to accept it first";
+
+// Of those a change is about, how many are named to the relay: whoever made it
+// knows them.
+constexpr std::size_t kMostPeople = 20;
 
 [[nodiscard]] std::string_view why(Fleet::Refused refused) {
     switch (refused) {
@@ -109,6 +116,7 @@ std::expected<void, std::string> Access::open(const std::string& machine, const 
     key_ = key;
     fleet_.reset();
     notes_ = {};
+    before_.clear();
 
     // Something unreadable isn't nothing yet: it could be hiding that a share
     // was used up.
@@ -129,6 +137,7 @@ std::expected<void, std::string> Access::open(const std::string& machine, const 
     }
 
     std::optional<Fleet> fleet;
+    std::vector<Fleet>   before;
     std::string_view     rest = **kept;
     std::size_t          whole = 0;  // how much of the file holds up
     while (!rest.empty()) {
@@ -143,8 +152,15 @@ std::expected<void, std::string> Access::open(const std::string& machine, const 
                 return unexpected(std::format("its first change doesn't hold up: {}", why(first.error())));
             }
             fleet = std::move(*first);
-        } else if (!fleet->add(change).has_value()) {
-            break;
+        } else {
+            const bool waited = std::ranges::contains(notes.waiting, fleet->number + 1, &Waiting::number);
+            auto       was = waited ? std::optional(fleet->about(machine)) : std::nullopt;
+            if (!fleet->add(change).has_value()) {
+                break;
+            }
+            if (was.has_value()) {
+                before.push_back(std::move(*was));
+            }
         }
         rest.remove_prefix(end + 1);
         whole += end + 1;
@@ -162,6 +178,9 @@ std::expected<void, std::string> Access::open(const std::string& machine, const 
     }
     fleet_ = std::move(fleet);
     notes_ = std::move(notes);
+    before_ = std::move(before);
+    // One that's to come again is new then.
+    notes_.waiting.resize(std::min(notes_.waiting.size(), before_.size()));
     return {};
 }
 
@@ -173,6 +192,8 @@ std::expected<void, std::string> Access::enroll(const std::string& machine, cons
     }
     const std::lock_guard lock(mutex_);
     if (!folder_.empty()) {
+        std::error_code ignored;
+        fs::remove(folder_ / kAccepted, ignored);  // it was about the last one
         // Neither counts before the machine's new id is saved too.
         if (!replace(folder_ / kFleet, lines({first})) || !replace(folder_ / kNotes, "{}")) {
             return unexpected(std::format("couldn't keep the fleet's list (error {})", GetLastError()));
@@ -182,6 +203,7 @@ std::expected<void, std::string> Access::enroll(const std::string& machine, cons
     key_ = key;
     fleet_ = std::move(*fleet);
     notes_ = {};
+    before_.clear();
     return {};
 }
 
@@ -190,46 +212,180 @@ std::int64_t Access::number() const {
     return fleet_.has_value() ? fleet_->number : 0;
 }
 
-Access::Above Access::above() const {
+void Access::go_by(const Terms& terms) {
     const std::lock_guard lock(mutex_);
-    return fleets_above();
+    terms_ = terms;
 }
 
-Access::Above Access::fleets_above() const {
+Above Access::above(std::int64_t now) const {
+    const std::lock_guard lock(mutex_);
+    return fleets_above(now);
+}
+
+Above Access::fleets_above(std::int64_t now) const {
     Above above;
     if (!fleet_.has_value()) {
         return above;
     }
     const auto listed = fleet_->machines.find(machine_);
-    if (listed != fleet_->machines.end() && listed->second.key == key_) {
-        for (const auto* fleet : fleet_->upwards(listed->second.fleet)) {
-            above.push_back(fleet->second);
+    if (listed == fleet_->machines.end() || listed->second.key != key_) {
+        return above;
+    }
+    for (const auto* fleet : fleet_->upwards(listed->second.fleet)) {
+        above.fleets.push_back(fleet->second);
+    }
+    const auto settings = fleet_->settings_of(machine_);
+    for (const auto* before : still(Takes::later, now)) {
+        const auto had = before->settings_of(machine_);
+        for (const auto& [key, setting] : settings) {
+            const auto old = had.find(key);
+            if (setting.looser && (old == had.end() || old->second != setting)) {
+                above.fresh.insert(key);
+            }
         }
     }
     return above;
 }
 
-void Access::take(const std::vector<SignedStatement>& changes, const std::function<void(const Above&)>& each) {
+void Access::take(const std::vector<SignedStatement>& changes, const Each& each, std::int64_t now) {
     const std::lock_guard lock(mutex_);
     if (!fleet_.has_value()) {
         return;
     }
     std::vector<SignedStatement> fresh;
+    const auto                   count = before_.size();
     for (const auto& change : changes) {
-        if (const auto taken = fleet_->add(change); taken.has_value()) {
-            fresh.push_back(change);
-            if (each) {
-                each(fleets_above());
-            }
-        } else {
+        auto before = notes_.joined ? std::optional(fleet_->about(machine_)) : std::nullopt;
+        if (const auto taken = fleet_->add(change); !taken.has_value()) {
             spdlog::warn("access: passing over a change to this machine's fleet: {}", why(taken.error()));
+            continue;
         }
+        fresh.push_back(change);
+        if (before.has_value()) {
+            const auto gains = fleet_->gains(*before, machine_);
+            const auto fields = parse_statement(change.statement, "hawk-fleet-v1");
+            Waiting    waiting{.number = fleet_->number,
+                               // A clock that's far behind would otherwise be
+                               // done waiting once it's right.
+                               .seen = std::max(now, fleet_->time),
+                               .by = fleet_->address(fields.has_value() ? field(*fields, "by") : "")
+                                         .value_or("someone who isn't in it any more"),
+                               .people = {},
+                               .settings = to_string(gains.settings)};
+            for (const auto& [address, permissions] : gains.people) {
+                waiting.people.emplace(address, permissions.to_string());
+            }
+            if (waits(waiting, now)) {
+                notes_.waiting.push_back(std::move(waiting));
+                before_.push_back(std::move(*before));
+            }
+        }
+        if (each) {
+            terms_ = each(fleets_above(now));
+        }
+    }
+    if (fresh.empty()) {
+        return;
+    }
+    // First that they wait, or they wouldn't after a restart.
+    if (before_.size() != count) {
+        save_notes();
     }
     // They count all the same: some may take something away. What isn't kept
     // comes again once the service has started anew.
-    if (!fresh.empty() && !folder_.empty() && !write(folder_ / kFleet, lines(fresh), true)) {
+    if (!folder_.empty() && !write(folder_ / kFleet, lines(fresh), true)) {
         spdlog::error("access: couldn't keep what's new in this machine's fleet (error {})", GetLastError());
     }
+}
+
+void Access::caught_up() {
+    const std::lock_guard lock(mutex_);
+    if (!fleet_.has_value() || notes_.joined) {
+        return;
+    }
+    const auto listed = fleet_->machines.find(machine_);
+    if (listed != fleet_->machines.end() && listed->second.key == key_) {
+        notes_.joined = true;
+        save_notes();
+    }
+}
+
+bool Access::is_new(Takes takes, std::int64_t seen, std::int64_t now) const {
+    return takes == Takes::here || (takes == Takes::later && now - seen < terms_.wait);
+}
+
+bool Access::waits(const Waiting& waiting, std::int64_t now) const {
+    return (!waiting.people.empty() && is_new(terms_.access, waiting.seen, now)) ||
+           (!waiting.settings.empty() && terms_.looser == Takes::later && is_new(Takes::later, waiting.seen, now));
+}
+
+std::vector<const Fleet*> Access::still(Takes takes, std::int64_t now) const {
+    std::vector<const Fleet*> all;
+    for (std::size_t i = 0; i < before_.size(); ++i) {
+        if (is_new(takes, notes_.waiting[i].seen, now)) {
+            all.push_back(&before_[i]);
+        }
+    }
+    return all;
+}
+
+std::vector<Access::Told> Access::waiting() const {
+    const std::lock_guard lock(mutex_);
+    std::vector<Told>     all;
+    for (const auto& waiting : notes_.waiting) {
+        const bool accept = !waiting.people.empty() && terms_.access == Takes::here;
+        Told       told{.number = waiting.number,
+                        .until = accept ? std::nullopt : std::optional(waiting.seen + terms_.wait),
+                        .by = waiting.by,
+                        .people = {},
+                        .settings = waiting.settings};
+        for (const auto& [address, permissions] : waiting.people) {
+            if (told.people.size() == kMostPeople) {
+                break;
+            }
+            told.people.push_back(address);
+        }
+        all.push_back(std::move(told));
+    }
+    return all;
+}
+
+std::int64_t Access::accepted() const {
+    std::error_code ignored;
+    if (folder_.empty() || !fs::exists(folder_ / kAccepted, ignored)) {
+        return 0;
+    }
+    const auto said = read(kAccepted);
+    fs::remove(folder_ / kAccepted, ignored);
+    if (!said.has_value()) {
+        spdlog::warn("access: what was accepted here doesn't count: {}", said.error());
+        return 0;
+    }
+    return parse_int(said->value_or("")).value_or(0);
+}
+
+bool Access::settle(std::int64_t now) {
+    const std::lock_guard lock(mutex_);
+    if (before_.empty()) {
+        return false;
+    }
+    const auto           number = accepted();
+    std::vector<Waiting> waiting;
+    std::vector<Fleet>   before;
+    for (std::size_t i = 0; i < before_.size(); ++i) {
+        if (notes_.waiting[i].number > number && waits(notes_.waiting[i], now)) {
+            waiting.push_back(std::move(notes_.waiting[i]));
+            before.push_back(std::move(before_[i]));
+        }
+    }
+    const bool any = before.size() < before_.size();
+    notes_.waiting = std::move(waiting);
+    before_ = std::move(before);
+    if (any) {
+        spdlog::info("access: what's new in this machine's fleet counts now{}", number > 0 ? ": it was accepted here" : "");
+        save_notes();
+    }
+    return any;
 }
 
 Access::Verdict Access::admit(const std::string& person, std::int64_t newest, std::int64_t now) {
@@ -280,30 +436,51 @@ Access::Verdict Access::standing(const std::string& person, const std::vector<Ad
         return Admission{
             .key = person, .owner = true, .permissions = Permissions::everything(), .visits = {}, .once = false};
     }
+    auto now_has = by(*fleet_, person, here_by, now);
+    if (now_has.ways == 0) {
+        return unexpected(kNoAccess);
+    }
+    bool once = now_has.visits.size() == now_has.ways;
+    for (const auto* before : still(terms_.access, now)) {
+        const auto had = by(*before, person, here_by, now);
+        now_has.permissions = now_has.permissions.both(had.permissions);
+        // Without the visits, there would be nothing left by that either.
+        once |= had.ways > 0 && had.visits.size() == had.ways;
+        std::ranges::copy_if(had.visits, std::back_inserter(now_has.visits), [&](const Admission::Visit& visit) {
+            return !std::ranges::contains(now_has.visits, visit);
+        });
+    }
+    if (now_has.permissions.empty()) {
+        return unexpected(terms_.access == Takes::here ? kNotAccepted : kTooNew);
+    }
+    return Admission{.key = person,
+                     .owner = false,
+                     .permissions = std::move(now_has.permissions),
+                     .visits = std::move(now_has.visits),
+                     .once = once};
+}
+
+Access::By Access::by(const Fleet& fleet, const std::string& person, const std::vector<Admission::Visit>& here_by,
+                      std::int64_t now) const {
     const auto used = [&](const Admission::Visit& visit) {
         const auto left = notes_.visits.find(note(visit));
         return left != notes_.visits.end() && now - left->second > kVisitGrace &&
-               std::ranges::find(here_by, visit) == here_by.end();
+               !std::ranges::contains(here_by, visit);
     };
-    Admission   admission{.key = person};
-    std::size_t ways = 0;
-    for (const auto* entry : fleet_->through(person, std::format("machine:{}", machine_), now)) {
+    By by;
+    for (const auto* entry : fleet.through(person, std::format("machine:{}", machine_), now)) {
         const auto& [id, group] = *entry;
         if (group.once.has_value()) {
             Admission::Visit visit{id, *group.once};
             if (used(visit)) {
                 continue;
             }
-            admission.visits.push_back(std::move(visit));
+            by.visits.push_back(std::move(visit));
         }
-        admission.permissions.add(group.permissions);
-        ++ways;
+        by.permissions.add(group.permissions);
+        ++by.ways;
     }
-    if (ways == 0) {
-        return unexpected(kNoAccess);
-    }
-    admission.once = admission.visits.size() == ways;
-    return admission;
+    return by;
 }
 
 void Access::left(const Admission& who, std::int64_t now) {

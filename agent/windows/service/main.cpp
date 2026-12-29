@@ -103,6 +103,13 @@ struct UpdateStatusMessage {
     std::optional<std::string> available;
 };
 
+// The changes to this machine's fleet that let people do more here and don't
+// count yet, all of them each time.
+struct WaitingMessage {
+    std::string                         type = "waiting";
+    std::vector<svc::Access::Told> changes;
+};
+
 // Tells the relay this machine is about to restart or shut down, so the
 // dashboards show it as restarting rather than just gone. Only ever sent
 // once Windows has accepted the shutdown.
@@ -596,6 +603,10 @@ struct Connection {
     // Something was turned on or off that this connection was made with, or
     // without: the next one has it right (RelayLoop).
     bool settled = true;
+    // The relay has passed on what's new in the fleet, so it knows this PC.
+    bool known = false;
+    // What it was told doesn't count yet.
+    std::vector<svc::Access::Told> waiting{};
     // With scripts off, whether the relay was told that none can be left.
     bool mailbox_closed = false;
 };
@@ -847,7 +858,7 @@ void ChooseQuality(Connection& connection, svc::QualityPreset preset) {
 
 // Writes down what the machine's fleets closed for good, before anything opens
 // it again.
-void Tighten(svc::MachineConfig& file, const svc::Access::Above& above) {
+void Tighten(svc::MachineConfig& file, const svc::Above& above) {
     const auto changes = svc::onwards(file, above);
     if (changes.empty()) {
         return;
@@ -861,15 +872,32 @@ void Tighten(svc::MachineConfig& file, const svc::Access::Above& above) {
         spdlog::error("config: couldn't keep what this machine's fleet closed for good: {}", kept.error());
     }
     svc::hold(file, changes);
-    for (const auto& [key, value] : changes) {
-        spdlog::info("config: {} is {} from now on, as this machine's fleet says; only someone here can set it back",
-                     key, std::get<std::string>(value));
+    for (const auto& change : changes) {
+        spdlog::info("config: {} is stricter from now on, as this machine's fleet says; only someone here can set it back",
+                     change.first);
+    }
+}
+
+// Tells the relay what doesn't count yet, for those who can stop it.
+void ReportWaiting(Connection& connection) {
+    auto waiting = connection.access.waiting();
+    if (waiting == connection.waiting) {
+        return;
+    }
+    connection.waiting = std::move(waiting);
+    if (auto json = glz::write_json(WaitingMessage{.changes = connection.waiting}); json.has_value()) {
+        if (auto sent = connection.client.send_text(*json); !sent.has_value()) {
+            spdlog::warn("relay: failed to say what's waiting here: {}", net::to_string(sent.error()));
+        }
     }
 }
 
 // Goes by the file and the fleets as they are now. That's a new connection if
 // something else has to run, which viewers have to be told.
 void Settle(Connection& connection) {
+    connection.access.go_by(svc::terms(connection.file));
+    connection.access.settle();
+    ReportWaiting(connection);
     const auto next = svc::within(connection.file, connection.access.above());
     connection.updater.follow(next.update);
     if (RunsOtherwise(connection.config, next)) {
@@ -1030,7 +1058,7 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
     }
     auto& [client, capture, session, access, hub, files, images, shells, scripts, metrics, recorder, file, config, updater, capture_wanted,
            capture_audio, relay_audio, audio_device, quality_choice, auto_bitrate, encoding, encoder_pending,
-           display_choice, display_pending, settled, mailbox_closed] =
+           display_choice, display_pending, settled, known, waiting, mailbox_closed] =
         connection;
 
     if (command.type == "challenge") {
@@ -1192,11 +1220,15 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
     } else if (command.type == "ping") {
         SendPong(client, command.viewer, command.nonce);
     } else if (command.type == "fleet_changes") {
-        hub->take_changes(command.changes, command.more, [&file](const svc::Access::Above& above) { Tighten(file, above); });
+        hub->take_changes(command.changes, command.more, [&file](const svc::Above& above) {
+            Tighten(file, above);
+            return svc::terms(file);
+        });
         // The first thing a relay says once it knows this PC.
         if (command.more) {
             return;
         }
+        known = true;
         Settle(connection);
         if (!settled) {
             return;
@@ -1260,7 +1292,8 @@ constexpr std::chrono::seconds kCaptureCheckInterval{1};
 constexpr std::chrono::seconds kCaptureRetryMax{30};
 
 // Keeps hawk-capture running for as long as a viewer wants the stream, and
-// notices shares that run out while there's none.
+// notices shares that run out while there's none, and what has waited for long
+// enough or was accepted here.
 // Signing in, signing out or switching user moves the console to another
 // session or ends the one hawk-capture ran in; this relaunches it there, so
 // the view goes from the sign-in screen into the session that opens without
@@ -1275,6 +1308,12 @@ void CaptureSupervisor(const std::stop_token& stop_token, std::mutex& lock, Conn
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
         const auto now = std::chrono::steady_clock::now();
         const std::scoped_lock guard(lock);
+        if (connection.known && connection.settled && connection.access.settle()) {
+            Settle(connection);
+            if (!connection.settled) {
+                connection.client.close();  // RelayLoop is waiting for a message
+            }
+        }
         if (connection.hub != nullptr) {
             connection.hub->check_access();
         }
@@ -1351,7 +1390,9 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
     std::unique_ptr<svc::Scripts>         scripts;
     bool                                  built = false;
     const auto                            build = [&] {
+        access.go_by(svc::terms(file));
         Tighten(file, access.above());
+        access.go_by(svc::terms(file));
         auto       next = svc::within(file, access.above());
         const bool same = built && next.metrics.enabled == config.metrics.enabled &&
                           next.metrics.history_days == config.metrics.history_days;
@@ -1651,7 +1692,7 @@ int RemoveIdentity() {
             result = 1;
         }
     }
-    static constexpr std::array kFiles{L"machine.txt",    L"fleet.jsonl",    L"access.json", L"enroll-code.txt",
+    static constexpr std::array kFiles{L"machine.txt",    L"fleet.jsonl",    L"access.json", L"accepted", L"enroll-code.txt",
                                        L"relay-pins.txt", L"credential.bin", L"status.json",
                                        L"alerts.json"};
     const std::filesystem::path data = R"(C:\ProgramData\HawkAgent)";

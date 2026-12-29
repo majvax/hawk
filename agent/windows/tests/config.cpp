@@ -73,52 +73,81 @@ void from_the_fleet() {
     const std::string loose(kAuto);
     const std::string on = "[[shell]]\nenabled = true\n";
     const auto paris = fleet("Paris", "+shell.enabled=true,+files.enabled=true,stream.quality=low,shell.keep_minutes=5");
-    auto       config = within(parse(loose), {paris});
+    auto       config = within(parse(loose), {{paris}});
     check(config.shell.enabled && config.files.enabled && !config.shell.system, "it turns things on");
     check(config.stream.quality == QualityPreset::low && config.shell.keep_minutes == 5, "and says how");
-    config = within(parse(""), {paris});
+    config = within(parse(""), {{paris}});
     check(!config.shell.enabled && !config.files.enabled && config.stream.quality == QualityPreset::low,
           "not where the machine keeps that to itself");
-    check(within(parse(on), {paris}).shell.enabled, "its own stands then");
+    check(within(parse(on), {{paris}}).shell.enabled, "its own stands then");
 
     const auto company = fleet("Company", "shell.enabled=false,files.enabled=false,metrics.enabled=false");
-    config = within(parse(loose), {paris, company});
+    config = within(parse(loose), {{paris, company}});
     check(config.shell.enabled && config.files.enabled && !config.metrics.enabled, "the nearest one's counts");
     check(config.fleets.at("shell.enabled") == "Paris" && config.fleets.at("metrics.enabled") == "Company", "by name");
-    check(!within(parse(on), {company}).shell.enabled, "off always counts");
+    check(!within(parse(on), {{company}}).shell.enabled, "off always counts");
 
     for (const std::string_view said : {"shell.enabled=true", "shell.enabled=yes", "+shell.enabled=yes"}) {
-        check(!within(parse(loose + on), {fleet("Paris", said)}).shell.enabled, std::string(said) + " is off");
+        check(!within(parse(loose + on), {{fleet("Paris", said)}}).shell.enabled, std::string(said) + " is off");
     }
-    check(within(parse(loose), {fleet("Paris", "displays.shareable=some")}).displays.shareable == ShareableDisplays::primary,
+    check(within(parse(loose), {{fleet("Paris", "displays.shareable=some")}}).displays.shareable == ShareableDisplays::primary,
           "a word nobody knows shares the least");
-    config = within(parse(loose), {fleet("Paris", "stream.quality=best,made_later.x=1,shell.keep_minutes=9999999,relay.url=x")});
+    config = within(parse(loose), {{fleet("Paris", "stream.quality=best,made_later.x=1,shell.keep_minutes=9999999,relay.url=x")}});
     check(config.stream.quality == QualityPreset::automatic && config.fleets.empty(), "what makes no sense is passed over");
-    check(within(parse(loose + on + "[[locked]]\nkeys = [\"shell.enabled\"]\n"), {company}).shell.enabled,
+    check(within(parse(loose + on + "[[locked]]\nkeys = [\"shell.enabled\"]\n"), {{company}}).shell.enabled,
           "what's locked is the machine's");
     auto mistaken = parse(loose + on);
     mistaken.mistaken = true;
-    check(!within(mistaken, {company}).shell.enabled && !within(mistaken, {paris}).files.enabled,
+    check(!within(mistaken, {{company}}).shell.enabled && !within(mistaken, {{paris}}).files.enabled,
           "a mistake in the file only lets it close");
 
-    check(refusal(loose, {{"stream.quality", std::string("high")}}, true, within(parse(loose), {paris})).contains("Paris"),
+    check(refusal(loose, {{"stream.quality", std::string("high")}}, true, within(parse(loose), {{paris}})).contains("Paris"),
           "it's changed where it's said");
     const ConfigSnapshot snapshot{.version = "v", .text = loose, .config = parse(loose)};
-    const auto           shown = config_reply(&snapshot, {paris}, true, false, false, "");
+    const auto           shown = config_reply(&snapshot, {{paris}}, true, false, false, "");
     check(shown.contains(R"("fleet":"Paris")") && shown.contains(R"("refused":[true])") && shown.contains(R"("refused":[])"),
           "and shown so");
 }
 
 void for_good() {
     auto       file = parse(kAuto);
-    const auto said = [&](std::string_view settings) { return onwards(file, {fleet("Paris", settings), fleet("Company", "stream.quality=low")}); };
+    const auto said = [&](std::string_view settings) { return onwards(file, {{fleet("Paris", settings), fleet("Company", "stream.quality=low")}}); };
     check(said("+remote.loosen=auto").empty() && said("remote.loosen=x").empty(), "nothing to close");
     const auto changes = said("remote.loosen=machine,update.policy=off");
     check(changes == ConfigChanges{{"remote.loosen", kMachine}, {"update.policy", std::string("off")}}, "it closes both");
     const auto text = edit_config_text(kAuto, changes, nullptr).value_or("");
-    check(!parse(text).remote.loosen && parse(text).update.policy == UpdatePolicy::off, "in its file");
+    check(parse(text).remote.loosen == Takes::here && parse(text).update.policy == UpdatePolicy::off, "in its file");
     hold(file, changes);
-    check(!file.remote.loosen && said("+remote.loosen=auto,+update.policy=auto").empty(), "and it stays so");
+    check(file.remote.loosen == Takes::here && said("+remote.loosen=auto,+update.policy=auto").empty(), "and it stays so");
+}
+
+void what_is_new() {
+    const auto usual = terms(parse(""));
+    check(usual.access == Takes::now && usual.looser == Takes::here && usual.wait == 24 * 3600, "new access counts at once");
+    const std::string text = "[[remote]]\nloosen = \"wait\"\naccess = \"accept\"\nwait_hours = 2\n";
+    const auto        waits = terms(parse(text));
+    check(waits.access == Takes::here && waits.looser == Takes::later && waits.wait == 7200, "or as the file says");
+    for (const std::string_view wrong : {"access = \"never\"", "loosen = \"no\"", "wait_hours = 0", "wait_hours = 721"}) {
+        check(!parse_machine_config("[[remote]]\n" + std::string(wrong) + "\n").has_value(), std::string(wrong) + " is a mistake");
+    }
+
+    const Above fresh{.fleets = {fleet("Paris", "+shell.enabled=true,scripts.enabled=false")}, .fresh = {"shell.enabled"}};
+    auto        config = within(parse(text), fresh);
+    check(!config.shell.enabled && !config.scripts.enabled && !config.fleets.contains("shell.enabled"), "its fleet's looser ones wait");
+    check(within(parse(text), {fresh.fleets}).shell.enabled && within(parse(kAuto), fresh).shell.enabled, "until they needn't");
+
+    check(refusal(text, {{"shell.enabled", true}}, true).contains("fleet"), "only its fleet can turn them on then");
+    const auto hours = [](std::uint64_t hours) { return ConfigChanges{{"remote.wait_hours", hours}}; };
+    check(refusal(text, hours(1), true).contains("at the machine") && refusal(text, hours(3), false).empty(), "it only gets longer");
+    check(!refusal(text, {{"remote.access", std::string("wait")}}, true).empty(), "and stricter");
+    const auto said = [&](std::string_view settings) { return onwards(parse(text), {{fleet("Paris", settings)}}); };
+    check(said("remote.wait_hours=1,remote.access=auto,remote.loosen=auto").empty(), "from its fleet too");
+    const auto changes = said("remote.wait_hours=72,remote.loosen=machine");
+    const auto after = terms(parse(edit_config_text(text, changes, nullptr).value_or("")));
+    check(changes.size() == 2 && after.wait == 72 * 3600 && after.looser == Takes::here, "which it keeps");
+    const ConfigSnapshot snapshot{.version = "v", .text = text, .config = parse(text)};
+    const auto           shown = config_reply(&snapshot, {}, true, true, false, "");
+    check(shown.contains(R"("min":2,"max":720)") && shown.contains(R"("refused":["auto","wait"])"), "and is shown so");
 }
 
 }  // namespace
@@ -127,6 +156,7 @@ int main() {
     from_afar();
     from_the_fleet();
     for_good();
+    what_is_new();
     std::printf("%d failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

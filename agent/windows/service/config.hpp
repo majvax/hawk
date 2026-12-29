@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -135,9 +136,18 @@ struct DisplaysConfig {
     ShareableDisplays shareable = ShareableDisplays::all;
 };
 
-// [[remote]]: whether what lets people do more can be turned on from afar.
+// When something new from afar counts: at once; once it's been here for a
+// while, for whoever could stop it; or once someone at the machine says so.
+enum class Takes : std::uint8_t { now, later, here };
+
+inline constexpr std::uint32_t max_wait_hours = 30 * 24;
+
+// [[remote]]: whether what lets people do more can be turned on from afar, and
+// when people who are given something new here have it.
 struct RemoteConfig {
-    bool loosen = false;
+    Takes         loosen = Takes::here;
+    Takes         access = Takes::now;
+    std::uint32_t wait_hours = 24;
 };
 
 struct MachineConfig {
@@ -207,8 +217,12 @@ struct MachineConfig {
 //   public_key = ""      # empty: the key this build trusts
 //
 //   [[remote]]
-//   loosen = "machine"   # auto | machine: whether what lets people do more can
-//                        # be turned on from the dashboard and the fleet too
+//   loosen = "machine"   # auto | wait | machine: whether what lets people do
+//                        # more can be turned on from the dashboard and the
+//                        # fleet too; wait: only by the fleet, and later
+//   access = "auto"      # auto | wait | accept: when people who are given
+//                        # something new here have it
+//   wait_hours = 24      # how long those wait
 //
 //   [[locked]]
 //   keys = ["shell.enabled", "relay.url"]   # replaces the default list
@@ -244,7 +258,7 @@ enum class Afar : std::uint8_t {
     any,       // whoever may change the config
     stricter,  // except to its loosest value, which lets people do more: that
                // takes [[remote]] loosen, and that they may
-    onwards,   // only to a choice further on, and never back
+    onwards,   // only to a choice further on or a higher number, and never back
     none,      // nobody, unless [[locked]] leaves it out
 };
 
@@ -273,21 +287,40 @@ struct Setting {
 // can't have left them out on purpose.
 [[nodiscard]] bool is_locked(const MachineConfig& config, std::string_view key);
 
-// Which values someone from afar can't give it, as `config` is.
+// Whether someone from afar can't make it this, as `config` is.
+[[nodiscard]] bool refuses(const MachineConfig& config, const Setting& setting, bool may_loosen,
+                           const SettingValue& value);
+// Those of a few that it does, to say so beforehand.
 [[nodiscard]] std::vector<SettingValue> refused_values(const MachineConfig& config, const Setting& setting,
                                                        bool may_loosen);
 
 // --- What the fleet says -----------------------------------------------------
 
 using ConfigChanges = std::map<std::string, SettingValue, std::less<>>;
-using Fleets = std::vector<Fleet::Inner>;
 
-// What the machine goes by, with what its fleets say: the one it's in first,
-// then the one that's in, and so on.
-[[nodiscard]] MachineConfig within(const MachineConfig& file, const Fleets& fleets);
+// What a machine's fleets say of its settings.
+struct Above {
+    // The one it's in first, then the one that's in, and so on.
+    std::vector<Fleet::Inner>          fleets{};
+    // The looser settings that haven't been here for long.
+    std::set<std::string, std::less<>> fresh{};
+};
+
+// When what's new from afar counts, for each thing it's about.
+struct Terms {
+    Takes        access = Takes::now;
+    // `here` is never, for those: they're this machine's own to say then.
+    Takes        looser = Takes::here;
+    std::int64_t wait = 24 * 3600;  // how long later is (s)
+};
+
+[[nodiscard]] Terms terms(const MachineConfig& config);
+
+// What the machine goes by, with what its fleets say.
+[[nodiscard]] MachineConfig within(const MachineConfig& file, const Above& above);
 
 // What they make stricter for good: see Afar::onwards.
-[[nodiscard]] ConfigChanges onwards(const MachineConfig& file, const Fleets& fleets);
+[[nodiscard]] ConfigChanges onwards(const MachineConfig& file, const Above& above);
 
 // Goes by these from now on, whatever the file says.
 void hold(MachineConfig& file, const ConfigChanges& changes);
