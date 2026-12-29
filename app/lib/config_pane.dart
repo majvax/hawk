@@ -85,10 +85,7 @@ class _ConfigPaneState extends State<ConfigPane> {
             ),
           ),
         if (!config.writable && config.settings.isNotEmpty)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 16),
-            child: Prose('Only the machine\'s owner can change these.'),
-          ),
+          const Padding(padding: EdgeInsets.only(bottom: 16), child: Prose('You can see these, not change them.')),
         for (final MapEntry(key: table, value: settings) in config.tables.entries)
           Block(
             table,
@@ -134,6 +131,15 @@ class _ConfigPaneState extends State<ConfigPane> {
             message: 'Only someone at the machine can change this (its config\'s [locked] list)',
             child: Tag('Locked'),
           ),
+        if (setting.fleet case final fleet?)
+          Tooltip(message: 'Set for the whole fleet: change it on the Fleets page', child: Tag('From $fleet'))
+        else if (setting.fixed && !setting.locked && widget.config.writable)
+          const Tooltip(
+            message:
+                'It lets people do more. That\'s for someone at the machine, or takes “Loosen settings” where the '
+                'machine has remote.loosen on auto',
+            child: Tag('Only at the machine'),
+          ),
         if (!setting.live)
           const Tooltip(
             message: 'Takes effect when the machine\'s agent next starts',
@@ -141,11 +147,14 @@ class _ConfigPaneState extends State<ConfigPane> {
           ),
       ],
     );
+    final lasting = changed && problem == null && setting.oneWay(value);
     final about = Text(
-      problem ?? '${setting.description} Default: ${setting.describe(setting.standard)}.'.trim(),
-      style: TextStyle(fontSize: 12, height: 1.45, color: problem == null ? Hawk.fg2 : Hawk.warn),
+      lasting
+          ? 'From here you can\'t set it back to ${setting.describe(setting.value)}.'
+          : problem ?? '${setting.description} Default: ${setting.describe(setting.standard)}.'.trim(),
+      style: TextStyle(fontSize: 12, height: 1.45, color: problem == null && !lasting ? Hawk.fg2 : Hawk.warn),
     );
-    final control = _control(setting, value, enabled: widget.editable && !setting.locked && !widget.saving);
+    final control = _control(setting, value, enabled: widget.editable && !setting.fixed && !widget.saving);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.only(top: 10),
@@ -184,7 +193,8 @@ class _ConfigPaneState extends State<ConfigPane> {
           options: [
             // One the file leaves out, or that isn't on the list, still shows.
             if (!setting.choices.contains(now)) (now, now.isEmpty ? '(not set)' : now),
-            for (final choice in setting.choices) (choice, choice),
+            for (final choice in setting.choices)
+              if (choice == setting.value || !setting.refused.contains(choice)) (choice, choice),
           ],
           value: now,
           onChanged: enabled ? (choice) => _set(setting, choice) : null,

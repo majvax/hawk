@@ -5,6 +5,8 @@ import {
   checkValue,
   formatValue,
   groupByTable,
+  isFixed,
+  isOneWay,
   parseConfig,
   settingName,
 } from "./machineConfig.js";
@@ -20,6 +22,8 @@ function setting(overrides: Partial<ConfigSetting> = {}): ConfigSetting {
     unit: "",
     apply: "live",
     locked: false,
+    fleet: null,
+    refused: [],
     value: "pull",
     default: "pull",
     ...overrides,
@@ -218,4 +222,16 @@ describe("edge cases", () => {
     expect(settingName(flat)).toBe("flat");
     expect(settingName(setting({ key: "a.b.c" }))).toBe("b.c");
   });
+});
+
+test("what lets people do more can be taken from here, not given", () => {
+  const terminals = (value: boolean): ConfigSetting => setting({ key: "shell.enabled", type: "boolean", value, refused: [true] });
+  expect(isFixed(terminals(false))).toBe(true);
+  expect(isFixed(terminals(true))).toBe(false);
+  expect(isOneWay(terminals(true), false)).toBe(true);
+  expect(changesFrom([terminals(false)], { "shell.enabled": true })).toEqual({});
+  const answer = setting({ key: "remote.loosen", choices: ["auto", "machine"], value: "machine", refused: ["auto"] });
+  expect(isFixed(answer)).toBe(true);
+  expect(isFixed({ ...answer, value: "auto", refused: [] })).toBe(false);
+  expect(isFixed(setting({ fleet: "Paris" }))).toBe(true);
 });

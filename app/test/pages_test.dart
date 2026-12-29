@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hawk/alerts.dart';
 import 'package:hawk/chart.dart';
+import 'package:hawk/controls.dart';
+import 'package:hawk/fleet_settings_block.dart';
 import 'package:hawk/kept.dart';
 import 'package:hawk/machine_alerts.dart';
 import 'package:hawk/machines_page.dart';
@@ -1713,6 +1715,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(client.changes.removeLast(), 'move-machine id=Living room PC into=lyon');
 
+      // What it says of its machines' settings.
+      final terminals = find.descendant(
+        of: find.byType(FleetSettingsBlock),
+        matching: find.text('Each machine\'s own'),
+      );
+      await tester.ensureVisible(terminals.first);
+      await tester.pumpAndSettle();
+      await tester.tap(terminals.first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('On').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Terminals on, for 2 machines. This can let people do more.'), findsOneWidget);
+      await tester.ensureVisible(find.text('SAVE THE SETTINGS'));
+      await tester.pumpAndSettle();
+      await picture(tester, 'fleet-settings-$name');
+      await press(tester, 'SAVE THE SETTINGS');
+      expect(client.changes.removeLast(), 'settings id=paris settings=+shell.enabled=true');
+
       // A new group, for more than Paris.
       await press(tester, 'NEW GROUP');
       await tester.enterText(field('Technicians'), 'Night shift');
@@ -2305,6 +2325,39 @@ void main() {
                 'value': true,
                 'default': false,
               },
+              {
+                'key': 'files.enabled',
+                'type': 'boolean',
+                'description': 'Files, in and out.',
+                'apply': 'live',
+                'locked': false,
+                'fleet': null,
+                'refused': [true],
+                'value': true,
+                'default': false,
+              },
+              {
+                'key': 'shell.system',
+                'type': 'boolean',
+                'description': 'Terminals as System too.',
+                'apply': 'live',
+                'locked': false,
+                'fleet': null,
+                'refused': [true],
+                'value': false,
+                'default': false,
+              },
+              {
+                'key': 'audio.enabled',
+                'type': 'boolean',
+                'description': 'Its sound.',
+                'apply': 'live',
+                'locked': false,
+                'fleet': 'Paris',
+                'refused': [],
+                'value': false,
+                'default': true,
+              },
             ],
           }),
         ),
@@ -2316,9 +2369,23 @@ void main() {
       expect(find.text('A whole number from 1 to 365.'), findsOneWidget);
       await press(tester, 'SAVE');
       expect(client.calls.last, 'config');
+      // Off is for good from here, on is for the machine, and the fleet has its say.
+      expect(find.text('FROM PARIS'), findsOneWidget);
+      expect(find.text('ONLY AT THE MACHINE'), findsOneWidget);
+      await press(tester, 'On');
+      expect(find.textContaining('From here you can\'t set it back'), findsNothing, reason: 'locked, the first one is');
+      final files = find.descendant(of: find.byType(Check), matching: find.text('On')).last;
+      await tester.ensureVisible(files);
+      await tester.pumpAndSettle();
+      await tester.tap(files);
+      await tester.pumpAndSettle();
+      expect(find.text('From here you can\'t set it back to on.'), findsOneWidget);
       await tester.enterText(find.byType(TextField), '30');
       await tester.pumpAndSettle();
       await picture(tester, 'config-$name');
+      await press(tester, 'DISCARD');
+      await tester.enterText(find.byType(TextField), '30');
+      await tester.pumpAndSettle();
       await press(tester, 'SAVE');
       expect(client.calls.last, 'config {"version":"v1","changes":{"metrics.history_days":30}}');
       // Refused, what was typed stays.

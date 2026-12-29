@@ -255,7 +255,7 @@ List<String> phrases(List<String> may) {
     if (some(['access.groups', 'access.people', 'access.share'])) 'give others access',
     if (some(['machines.add', 'machines.move', 'machines.remove'])) 'add, move or remove machines',
     if (some(['fleets.create', 'fleets.remove'])) 'change the fleets inside',
-    if (some(['config.change'])) 'change the config',
+    if (some(['config.loosen'])) 'change what the machines allow' else if (some(['config.change'])) 'change the config',
     if (some(['power.shut-down', 'power.restart', 'power.sleep', 'power.sign-out', 'power.lock'])) 'use the power menu',
     if (some(['activity.see', 'viewers.see', 'access.see'])) 'see who does what',
     if (some(['health.numbers', 'health.processes', 'health.hardware', 'health.programs', 'alerts.see']))

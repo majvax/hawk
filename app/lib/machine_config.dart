@@ -22,6 +22,8 @@ class Setting {
     this.unit = '',
     this.live = false,
     this.locked = false,
+    this.fleet,
+    this.refused = const [],
   });
 
   /// "clipboard.mode": the config file's table, a dot, the key.
@@ -41,6 +43,22 @@ class Setting {
 
   /// Only someone at the machine can change it.
   final bool locked;
+
+  /// The name of the fleet that decides it: it's changed there.
+  final String? fleet;
+
+  /// The values this account can't give it from here.
+  final List<Object> refused;
+
+  /// Whether there's nothing to change it to from here.
+  bool get fixed =>
+      locked ||
+      fleet != null ||
+      (value is bool && refused.contains(!(value as bool))) ||
+      (type == SettingType.choice && choices.every((one) => one == value || refused.contains(one)));
+
+  /// Whether only someone at the machine could undo a change of it to [next].
+  bool oneWay(Object? next) => next != value && refused.contains(value) && !refused.contains(next);
 
   /// A bool, an int or a String.
   final Object value;
@@ -72,6 +90,13 @@ class Setting {
       live: raw['apply'] == 'live',
       // Anything unclear is read-only: the machine would refuse it anyway.
       locked: raw['locked'] != false,
+      fleet: raw['fleet'] is String ? raw['fleet']! as String : null,
+      refused: raw['refused'] is List
+          ? [
+              for (final one in raw['refused']! as List)
+                if (known(one)) whole(one),
+            ]
+          : const [],
       value: whole(value),
       standard: whole(standard),
     );
@@ -125,7 +150,7 @@ class MachineConfig {
   final String version;
   final List<Setting> settings;
 
-  /// This account may change what isn't locked.
+  /// This account may change it.
   final bool writable;
 
   /// Answers a change that was made.
@@ -161,11 +186,11 @@ class MachineConfig {
     return tables;
   }
 
-  /// Only what differs, and never a locked setting. A null is a number that
+  /// Only what differs, and never one that can't be changed. A null is a number that
   /// isn't one.
   Map<String, Object?> changes(Map<String, Object?> draft) => {
     for (final setting in settings)
-      if (draft.containsKey(setting.key) && draft[setting.key] != setting.value && !setting.locked)
+      if (draft.containsKey(setting.key) && draft[setting.key] != setting.value && !setting.fixed)
         setting.key: draft[setting.key],
   };
 }

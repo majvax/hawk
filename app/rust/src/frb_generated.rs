@@ -4814,6 +4814,20 @@ impl SseDecode for crate::api::Fleet {
     }
 }
 
+impl SseDecode for crate::api::FleetSetting {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_key = <String>::sse_decode(deserializer);
+        let mut var_value = <String>::sse_decode(deserializer);
+        let mut var_looser = <bool>::sse_decode(deserializer);
+        return crate::api::FleetSetting {
+            key: var_key,
+            value: var_value,
+            looser: var_looser,
+        };
+    }
+}
+
 impl SseDecode for crate::api::Fleets {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4876,10 +4890,12 @@ impl SseDecode for crate::api::InnerFleet {
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_parent = <Option<String>>::sse_decode(deserializer);
+        let mut var_settings = <Vec<crate::api::FleetSetting>>::sse_decode(deserializer);
         return crate::api::InnerFleet {
             id: var_id,
             name: var_name,
             parent: var_parent,
+            settings: var_settings,
         };
     }
 }
@@ -4921,6 +4937,18 @@ impl SseDecode for Vec<crate::api::Fleet> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::Fleet>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::FleetSetting> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::FleetSetting>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -6133,6 +6161,23 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::Fleet> for crate::api::Fleet 
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::FleetSetting {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.key.into_into_dart().into_dart(),
+            self.value.into_into_dart().into_dart(),
+            self.looser.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::FleetSetting {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::FleetSetting> for crate::api::FleetSetting {
+    fn into_into_dart(self) -> crate::api::FleetSetting {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::Fleets {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -6190,6 +6235,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::InnerFleet {
             self.id.into_into_dart().into_dart(),
             self.name.into_into_dart().into_dart(),
             self.parent.into_into_dart().into_dart(),
+            self.settings.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6986,6 +7032,15 @@ impl SseEncode for crate::api::Fleet {
     }
 }
 
+impl SseEncode for crate::api::FleetSetting {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.key, serializer);
+        <String>::sse_encode(self.value, serializer);
+        <bool>::sse_encode(self.looser, serializer);
+    }
+}
+
 impl SseEncode for crate::api::Fleets {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -7033,6 +7088,7 @@ impl SseEncode for crate::api::InnerFleet {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.name, serializer);
         <Option<String>>::sse_encode(self.parent, serializer);
+        <Vec<crate::api::FleetSetting>>::sse_encode(self.settings, serializer);
     }
 }
 
@@ -7063,6 +7119,16 @@ impl SseEncode for Vec<crate::api::Fleet> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::Fleet>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::FleetSetting> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::FleetSetting>::sse_encode(item, serializer);
         }
     }
 }
