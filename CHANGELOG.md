@@ -21,6 +21,13 @@ Each release's section becomes its release notes (see
   new code and share it again. `view_pull` is gone from the config: tick *Read the
   clipboard* instead. The metric `hawk_relay_views` now has `by="owner"` or
   `by="others"` in place of `role`. See [Sharing](/docs/sharing#what-they-may-do).
+- **Say as whom.** Terminals, scripts, files and ending processes are now ticked for each
+  of the machine's accounts: the signed-in user, one by its name, any, or System. So a
+  share can be for one account only, and a server needs nobody signed in, on Windows as on
+  Linux. No password is asked for. Choose the account beside **New shell**, under **Run it
+  as** and **Whose files**, in the native app too. **`shell.user` and `--user` are gone:**
+  take `user` out of `[[shell]]` on Linux machines, or shells stay off. Share again, and
+  make schedules again. See [As whom](/docs/sharing#as-whom).
 - **A script on many machines.** Write it once on the new **Scripts** page,
   choose the machines, Linux or Windows, and read what they all said in one
   place: what failed first, and those that said the same together. Try it on one
@@ -100,13 +107,13 @@ Each release's section becomes its release notes (see
   the dashboard or your phone. Its analytics and processes too, with up to 90
   days of history kept on it. What viewers may do is up to its own config file,
   as on Windows: shells and scripts are off until you turn them on. One command
-  installs it as a service, and shells are the signed-in user's, or root's for the
-  owner alone if you allow that. No sound or clipboard yet, and no screen on GNOME or
+  installs it as a service, and shells are the signed-in user's or another
+  account's, or root's if you allow that. No sound or clipboard yet, and no screen on GNOME or
   KDE. Update the relay first. See [Linux machines](/docs/machine#linux-machines).
 - **Files on Linux machines.** Send files and whole folders, to servers without a
   screen too, and download from the machine's drop folder, in the native app as well.
   A transfer that was cut off goes on where it stopped. Off until you turn it on, as
-  on Windows, and always done as the signed-in user. See
+  on Windows, and never done as root. See
   [Linux machines](/docs/machine#files).
 - **Drop files on the Files tab**, not only on the screen. Folders too.
 - **Passkeys can be made in Edge and Chrome.** They refused what the relay

@@ -46,9 +46,6 @@ It has the tables for what it can do so far: `[[stream]]`, `[[displays]]`,
   `Hawk` in their downloads.
 - **`shell.command`** is empty for your login shell. Anything else is a command
   line that shell runs, such as `tmux new -A -s hawk`.
-- **`shell.user`** is whose shells, scripts and files they are while nobody is signed in
-  at the screen, as on a server. Never root; empty for nobody, as on Windows. Only
-  a Linux machine has it. Locking `shell.enabled` or `shell.command` locks it too.
 - **`shell.system`** allows shells and scripts as **root** to the owner and those
   they ticked it for, as it does SYSTEM on Windows.
 - **`relay.url`** is where its relay is, which enrolling writes there.
@@ -75,7 +72,7 @@ images = true            # pictures too, as PNG of up to 8 MB
 
 [[files]]
 enabled = true
-drop_dir = ""            # empty: the signed-in user's Downloads\Hawk
+drop_dir = ""            # empty: Downloads\Hawk of the account it's for
 max_size = 1073741824    # bytes per file, either way; at most 64 GiB
 
 [[shell]]
@@ -166,11 +163,12 @@ pictures stay text-only.
 
 File transfer goes through **one folder**, never an arbitrary path:
 uploads land in it, and only its contents can be downloaded. Every file
-operation runs as the signed-in user, never as SYSTEM. Files dropped on the
+operation runs as the signed-in user or the account that was chosen, never as SYSTEM, and
+each account has a folder of its own unless `drop_dir` is the same for all. Files dropped on the
 screen by someone with control are then dragged from there to where they let
 go, which they could also do with the mouse.
 
-- `drop_dir` must be an absolute path, and may use the user's environment
+- `drop_dir` must be an absolute path, and may use the account's environment
   variables. Write it as a literal string with single quotes, or double
   the backslashes:
 
@@ -190,11 +188,12 @@ Gives a terminal on the machine to the owner and to those they ticked **Terminal
 - The viewer picks an installed shell: Windows PowerShell, PowerShell 7
   (from its normal installer, in Program Files) or Command Prompt, in 64 or
   32 bits. `command` is the one offered as **Machine's default**.
-- The shell runs **as the signed-in user**, and only while someone is
-  signed in, unless `system` is on.
+- The shell runs **as the signed-in user**, or as [another account](/docs/sharing#as-whom)
+  by its name for those who may, also with nobody signed in. That account's password isn't
+  asked for. Even an administrator's shell isn't elevated, and one opened while they aren't
+  signed in has no access to network shares.
 - **`system = true`** allows shells as SYSTEM too, to the machine's owner and those
-  they ticked **Terminal as System** for. They work with nobody signed in, such as after a
-  restart, and have full control of the PC, so it's off by default and can
+  they ticked **Terminal as System** for. They have full control of the PC, so it's off by default and can
   only be turned on at the PC unless you unlock it. `command` never runs as SYSTEM, only the
   installed shells.
 - **Leaving doesn't end a shell.** It runs on without a viewer for
@@ -216,7 +215,8 @@ Gives a terminal on the machine to the owner and to those they ticked **Terminal
 scripts** for, but not with a share for one visit. They need `shell.enabled`,
 and `enabled = false` in `[[scripts]]` turns them off while shells stay on.
 
-- They run **as the signed-in user**, and fail with nobody signed in. As SYSTEM
+- They run **as the signed-in user**, and fail with nobody signed in, or as another
+  account by its name, which needs nobody. As SYSTEM
   only when whoever sends it may and asks for it, and `shell.system` is on.
 - With **Schedules** ticked they can be put [on a schedule](/docs/using#on-a-schedule), which the
   machine keeps and runs by itself. Turning scripts or shells off stops those
@@ -224,7 +224,7 @@ and `enabled = false` in `[[scripts]]` turns them off while shells stay on.
 - The machine keeps the last hundred, with the last 256 KB each printed, in
   `C:\ProgramData\HawkAgent\scripts`. Viewers can't delete them; removing the
   machine does.
-- What's kept has who sent each, whether it ran as SYSTEM and how it ended. The
+- What's kept has who sent each, which account it ran as and how it ended. The
   agent's log has its name and how it ended too.
 
 ## Metrics

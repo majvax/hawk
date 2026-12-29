@@ -112,8 +112,8 @@ naming the process and its PID.
   the list). It needs a fresh code from your
   authenticator, as power actions do; the relay won't pass it on
   otherwise, and the machine checks again.
-- **What:** *End processes* covers what the signed-in user could end
-  in Task Manager. *End any process*, which the owner has, covers any account, services
+- **What:** *End processes* covers those of the accounts
+  it's ticked for, the signed-in user's for one. *End any process*, which the owner has, covers any account, services
   included.
 - **Never:** Windows' own (System, `csrss`, `wininit`, `smss`, `lsass`,
   `services`, `winlogon`, `svchost`, `dwm`, `fontdrvhost` and the like:

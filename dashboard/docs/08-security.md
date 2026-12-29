@@ -53,11 +53,14 @@ have to trust with your screen.
   UAC prompts. That's what makes them controllable remotely. On Linux it runs as
   root, and the screen is shown by a helper that runs as the signed-in user and has
   none of the machine's keys.
-- **Shells and files run as the signed-in user.** The one exception is off
-  unless it's turned on at the machine: `shell.system` allows shells as SYSTEM, or as
-  root on Linux, to the owner and to those they ticked it for. The machine checks
-  both itself, for every shell, and writes who opened it to its own log. The relay's
-  activity log only says that a shell was used, not that it was SYSTEM's.
+- **Shells, scripts and files run as one of the computer's accounts**: the signed-in
+  user, or another whose name the share has. The machine starts them as that account
+  without its password, so whoever is given it has what that account has. A name never
+  reaches SYSTEM, root or a service's account, and an administrator's shell on Windows
+  isn't elevated. `shell.system`, off unless it's turned on at the machine, allows shells
+  as SYSTEM, or as root on Linux, to the owner and to those they ticked it for. The
+  machine checks all of this itself, every time, and writes who opened a shell and as whom
+  to its own log. The relay's activity log only says that a shell was used, not as whom.
 - **A shell left running belongs to the account that opened it**, by its
   identity key. Nobody else sees or reaches it, the machine's owner
   included, and coming back takes the same fresh second factor as opening
@@ -75,7 +78,7 @@ have to trust with your screen.
   power actions: it takes the permission, a fresh second factor
   (the relay won't pass it on without), and the machine checks
   again. It's end-to-end encrypted, so the relay logs that a process was
-  ended but not which. *End processes* covers what the signed-in user could end;
+  ended but not which. *End processes* covers those of the accounts they may use;
   *End any process* those of all accounts, for which the request runs as the
   agent. Either way the machine refuses PID 0 and 4, Windows' own
   processes (`csrss`, `wininit`, `smss`, `lsass`, `services`, `winlogon`,

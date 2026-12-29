@@ -652,7 +652,7 @@ constexpr std::array kSettings{
             .value = [](const MachineConfig& c) -> SettingValue { return c.files.enabled; }},
     Setting{.key = "files.drop_dir",
             .type = SettingType::text,
-            .description = "Where files land and are fetched from. Empty: the signed-in user's Downloads\\Hawk.",
+            .description = "Where files land and are fetched from. Empty: Downloads\\Hawk of the account it's done as.",
             .locked = true,
             .value = [](const MachineConfig& c) -> SettingValue { return c.files.drop_dir; }},
     Setting{.key = "files.max_size",

@@ -196,6 +196,8 @@ says which, any number of these:
   On Windows an administrator's shell isn't elevated.
 - On Linux, an account with `sudo` and no password is as good as root. The page
   warns about it.
+- Files are never System's: there's no drop folder of its own, and sending one there
+  would be running it. *Drop files on the screen* is the signed-in user's.
 - A password goes to the machine sealed and isn't kept, so a schedule can't use one.
   Wrong ones are limited.
 - **System can't be fully taken back.** Someone who had it could have left

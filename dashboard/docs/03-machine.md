@@ -138,23 +138,27 @@ most distributions have. Its log is `journalctl -u hawk-agent`.
 
 ### Whose shells they are
 
-The agent runs as root, and what it starts doesn't:
+The agent runs as root, and what it starts doesn't. A shell, a script or a drop folder is
+always that of one of the machine's accounts, as on Windows:
 
-- **Shells, scripts and files are the signed-in user's**, whoever sits at the screen, as on
-  Windows. That user can't read this machine's key or change its config file
-  without `sudo`.
-- **While nobody is signed in**, as on a server, they're those of the user in
-  `shell.user`. That's you, if you installed it with `sudo`; `--user NAME` picks
-  another. With none there, there are no shells until somebody signs in.
-- **Root's are for the owner** and those they ticked them for, and off unless
-  `system = true` under `[[shell]]` allows them.
+- **The signed-in user's**, whoever sits at the screen, unless you choose another. That
+  user can't read this machine's key or change its config file without `sudo`.
+- **Another account's**, by its name: `web`, say. It needs nobody signed in, so it's how
+  to use a server. You can choose any person's account on your own machines, and others
+  those you [shared](/docs/sharing#as-whom).
+- **Root's** are for the owner and those they ticked them for, and off unless
+  `system = true` under `[[shell]]` allows them. Asking for `root` by its name doesn't get
+  around that, and neither does a service's account.
+
+An account that has `sudo` without a password is as good as root.
 
 ![Choosing root for a new shell on a Linux machine, with a warning](images/linux-root-shell.png)
 
 ### Files
 
 The *Files* tab sends files to the machine, and downloads those in its drop
-folder: `Hawk`, in the signed-in user's downloads. Drop files or whole folders on
+folder: `Hawk`, in the downloads of the signed-in user, or of the account you choose
+under **Whose files**. Drop files or whole folders on
 the tab, or press **Send files**. It works without a desktop too.
 
 ![The Files tab of a Linux server: a file and a folder just sent, and the files to download](images/linux-files.png)
@@ -164,8 +168,8 @@ They're off until you turn them on: `sudo ./hawk-agent install --files on`, or
 
 - **Another folder** is `drop_dir`. Only what's directly in it can be downloaded,
   no links or folders.
-- **Everything is done as that user**, never as root: they can read and write what's
-  sent, and nothing goes where they couldn't put it themselves.
+- **Everything is done as that account**, never as root: it can read and write what's
+  sent, and nothing goes where it couldn't put it itself.
 - **Dropped on the screen**, files go to that folder as well, not to what's under
   the pointer.
 - **They're never executable**, and never replace one that's there: the new one
