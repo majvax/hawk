@@ -23,11 +23,17 @@ export function PermissionPicker({
   value,
   onChange,
   fits,
+  most,
+  wide = false,
 }: {
   value: readonly string[];
   onChange: (next: string[]) => void;
   // Whether the machine has a part: what's about the others isn't shown.
   fits: (feature: Feature) => boolean;
+  // What whoever gives it has: nobody gives more. Everything, if left out.
+  most?: Permissions | undefined;
+  // For a fleet, and not one machine.
+  wide?: boolean;
 }): JSX.Element {
   const has = new Permissions(new Set(value));
   const [added, setAdded] = useState<string[]>([]); // with nothing ticked yet, perhaps
@@ -55,7 +61,7 @@ export function PermissionPicker({
           type="checkbox"
           checked={has.has(id)}
           // It's in "any account" then, and goes with that.
-          disabled={implied(value, id)}
+          disabled={implied(value, id) || (most?.has(id) === false && !has.has(id))}
           onChange={(event) => onChange(ticked(value, id as Permission, event.target.checked))}
         />
         <span>
@@ -68,14 +74,16 @@ export function PermissionPicker({
   return (
     <div className="permissions">
       <div className="seg" role="group" aria-label="Start from">
-        {setsFor(fits).map(({ name, permissions }) => (
+        {setsFor(fits)
+          .filter(({ permissions }) => most?.includes(new Permissions(new Set(permissions))) !== false)
+          .map(({ name, permissions }) => (
           <button key={name} type="button" aria-pressed={isSet(permissions)} onClick={() => onChange(permissions)}>
             {name}
           </button>
         ))}
       </div>
       <div className="permission-sections">
-        {sectionsFor(fits).map((section) => (
+        {sectionsFor(fits, wide).map((section) => (
           <fieldset key={section.name}>
             <legend className="label faint">{section.name}</legend>
             {ticksOf(section)}

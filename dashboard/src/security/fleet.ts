@@ -98,7 +98,7 @@ export interface Group {
   people: ReadonlyMap<string, Member>;
 }
 
-type Given = Pick<Group, "permissions" | "covers">;
+export type Given = Pick<Group, "permissions" | "covers">;
 
 // A top fleet, as of its newest change.
 export class Fleet {
@@ -187,7 +187,8 @@ export class Fleet {
     return new Permissions(held);
   }
 
-  private reaches(covers: ReadonlySet<Place>, place: Place): boolean {
+  // Whether that's in what is covered.
+  reaches(covers: ReadonlySet<Place>, place: Place): boolean {
     const id = place.slice(place.indexOf(":") + 1);
     let fleet: string | null | undefined = id;
     if (place.startsWith("machine:")) {
@@ -205,7 +206,7 @@ export class Fleet {
     return false;
   }
 
-  private exists(place: Place): boolean {
+  has(place: Place): boolean {
     const id = place.slice(place.indexOf(":") + 1);
     return place.startsWith("machine:") ? this.machines.has(id) : this.fleets.has(id);
   }
@@ -214,16 +215,20 @@ export class Fleet {
     if (!this.permissions(change.by, place, change.time).has(permission)) throw new Refused("not allowed");
   }
 
-  // Whoever gives access, or takes it, has all that it is, everywhere it
-  // reaches. Given, it doesn't outlast theirs.
-  private mayGive(change: Change, permission: string, groups: (Given | undefined)[], until: number | null): void {
+  // Whether `by` may give access, or take it: they have all that it is,
+  // everywhere it reaches. Given, it doesn't outlast theirs: null for good.
+  gives(by: string, permission: string, groups: (Given | undefined)[], time: number, until: number | null): boolean {
     const given = groups.filter((group) => group !== undefined);
-    for (const place of given.flatMap(({ covers }) => [...covers])) {
-      const held = this.held(change.by, place, change.time, until);
-      if (!held.has(permission) || !given.every(({ permissions }) => held.includes(permissions))) {
-        throw new Refused("not allowed");
-      }
-    }
+    return given
+      .flatMap(({ covers }) => [...covers])
+      .every((place) => {
+        const held = this.held(by, place, time, until);
+        return held.has(permission) && given.every(({ permissions }) => held.includes(permissions));
+      });
+  }
+
+  private mayGive(change: Change, permission: string, groups: (Given | undefined)[], until: number | null): void {
+    if (!this.gives(change.by, permission, groups, change.time, until)) throw new Refused("not allowed");
   }
 
   // Before it's gone: groups let go of it, and end if that was all they had.
@@ -317,7 +322,7 @@ export class Fleet {
         const [id, name, permissions] = [change.id("id"), change.text("name"), change.permissions()];
         const covers = new Set(change.list("covers", isPlace));
         const before = this.groups.get(id);
-        unfit(covers.size === 0 || ![...covers].every((place) => this.exists(place)) || before?.name === null);
+        unfit(covers.size === 0 || ![...covers].every((place) => this.has(place)) || before?.name === null);
         this.mayGive(change, "access.groups", [before, { permissions, covers }], null);
         this.groups.set(id, { name, once: null, permissions, covers, people: before?.people ?? new Map<string, Member>() });
         return;

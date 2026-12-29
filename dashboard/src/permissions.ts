@@ -32,6 +32,17 @@ export type Permission =
   | "alerts.change"
   | "machine.update"
   | "machine.rename"
+  | "viewers.see"
+  | "activity.see"
+  | "access.see"
+  | "access.share"
+  | "access.people"
+  | "access.groups"
+  | "machines.add"
+  | "machines.move"
+  | "machines.remove"
+  | "fleets.create"
+  | "fleets.remove"
   | AsAccount;
 
 // Done as one of the computer's accounts, which is part of the permission. As
@@ -54,6 +65,8 @@ export interface Tick {
   needs?: Permission;
   // The part of a machine it's about, if that's another than its section's.
   feature?: Feature;
+  // Of no use on one machine alone.
+  wide?: boolean;
 }
 
 export interface Section {
@@ -133,6 +146,39 @@ export const SECTIONS: Section[] = [
       { id: "alerts.change", label: "Change alerts", hint: "What's watched, and who is told", needs: "alerts.see" },
       { id: "machine.update", label: "Update the agent" },
       { id: "machine.rename", label: "Rename" },
+    ],
+  },
+  {
+    name: "The fleet",
+    ticks: [
+      { id: "viewers.see", label: "See who is connected" },
+      { id: "activity.see", label: "See activity", hint: "What was done, and by whom" },
+      { id: "access.see", label: "See who has access", hint: "People, groups and what they may do" },
+      {
+        id: "access.share",
+        label: "Share one machine",
+        hint: "With one person, at most what they have themselves",
+        needs: "access.see",
+      },
+      {
+        id: "access.people",
+        label: "Put people in groups",
+        hint: "And take them out. Only in groups with nothing more than they have",
+        needs: "access.see",
+        wide: true,
+      },
+      {
+        id: "access.groups",
+        label: "Change groups",
+        hint: "Make them, what they may do and what they cover",
+        needs: "access.see",
+        wide: true,
+      },
+      { id: "machines.add", label: "Add machines", wide: true },
+      { id: "machines.move", label: "Move machines", hint: "Between fleets, with this on both sides", wide: true },
+      { id: "machines.remove", label: "Remove machines" },
+      { id: "fleets.create", label: "Create fleets inside", hint: "And rename them", wide: true },
+      { id: "fleets.remove", label: "Remove fleets", hint: "Once empty", wide: true },
     ],
   },
 ];
@@ -253,11 +299,11 @@ export const SETS: Preset[] = [
   { name: "Administrators", permissions: EVERYTHING },
 ];
 
-// What there is to tick on a machine, by what it has.
-export function sectionsFor(fits: Fits): Section[] {
+// What there is to tick on a machine, by what it has; or, `wide`, on a fleet.
+export function sectionsFor(fits: Fits, wide = false): Section[] {
   return SECTIONS.filter(({ feature }) => feature === undefined || fits(feature)).map((section) => ({
     ...section,
-    ticks: section.ticks.filter(({ feature }) => feature === undefined || fits(feature)),
+    ticks: section.ticks.filter((tick) => (tick.feature === undefined || fits(tick.feature)) && (wide || tick.wide !== true)),
   }));
 }
 
@@ -336,7 +382,8 @@ const PARTS: readonly (readonly [string, readonly string[]])[] = [
   ["Terminal and scripts", ["terminal", "scripts"]],
   ["Health", ["health", "alerts.see"]],
   ["Power", ["power"]],
-  ["The machine", ["config", "machine", "alerts.change"]],
+  ["The machine", ["config", "machine.", "alerts.change"]],
+  ["The fleet", ["viewers", "activity", "access", "machines", "fleets"]],
 ];
 
 // In a word or two: the set it is, or the parts there's something of.

@@ -14,6 +14,7 @@
 // encrypted under the password.
 
 import { activeRelay } from "../relay.js";
+import type { Into } from "./lists.js";
 
 // One store per relay for a standalone dashboard, which can be signed in to
 // several from the same origin; account ids are only unique per relay.
@@ -37,6 +38,7 @@ export interface StoredIdentity {
 interface PendingEnrollment {
   codeHash: string;
   code: string;
+  at: Into;
   createdAt: number;
 }
 
@@ -98,15 +100,16 @@ export async function forgetIdentity(): Promise<void> {
 // Longer than an enrollment code lives, so a slow install still gets checked.
 const ENROLLMENT_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
-export async function savePendingEnrollment(codeHash: string, code: string): Promise<void> {
-  const entry: PendingEnrollment = { codeHash, code, createdAt: Date.now() };
+export async function savePendingEnrollment(codeHash: string, code: string, at: Into): Promise<void> {
+  const entry: PendingEnrollment = { codeHash, code, at, createdAt: Date.now() };
   await run("enrollments", "readwrite", (store) => store.put(entry));
 }
 
-export async function pendingEnrollment(codeHash: string): Promise<string | null> {
+export async function pendingEnrollment(codeHash: string): Promise<{ code: string; at: Into } | null> {
   const entry = (await run("enrollments", "readonly", (store) => store.get(codeHash))) as PendingEnrollment | undefined;
-  if (entry === undefined || Date.now() - entry.createdAt > ENROLLMENT_KEEP_MS) return null;
-  return entry.code;
+  // One from before there was a choice of fleet is of no use.
+  if (entry?.at === undefined || Date.now() - entry.createdAt > ENROLLMENT_KEEP_MS) return null;
+  return entry;
 }
 
 export async function forgetPendingEnrollment(codeHash: string): Promise<void> {

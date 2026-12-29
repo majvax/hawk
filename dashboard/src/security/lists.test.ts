@@ -102,12 +102,18 @@ async function someone(email: string) {
 const machineOf = (patch: Partial<Machine>): Machine =>
   ({ id: "m1", ownerEmail: "kim@example.com", owner: true, fleet: null, enrollCodeHash: null, enrollBinding: null, ...patch }) as Machine;
 
+// In that account's own fleet, made if need be.
+async function addOwn(identity: Parameters<typeof lists.ownList>[0], machine: Machine): Promise<void> {
+  const { fleet } = await lists.ownList(identity);
+  await lists.addMachine(identity, machine, { fleet: fleet.id, into: fleet.id });
+}
+
 async function setting() {
   const kim = await someone("kim@example.com");
   caller = kim.key;
   const machineKey = (await someone("")).key;
   const added = machineOf({ publicKey: machineKey, owner: false });
-  await lists.addMachine(kim.identity, added);
+  await addOwn(kim.identity, added);
   const [fleet] = kept.keys();
   return { kim, machineKey, machine: machineOf({ publicKey: machineKey, fleet: fleet! }) };
 }
@@ -165,7 +171,7 @@ describe("fleets", () => {
     const [before] = kept.keys();
     const again = await someone("kim@example.com");
     caller = again.key;
-    await lists.addMachine(again.identity, machineOf({ publicKey: machine.publicKey }));
+    await addOwn(again.identity, machineOf({ publicKey: machine.publicKey }));
     const other = [...kept.keys()].find((id) => id !== before)!;
     expect(await trustMachine(identity, { ...theirs, fleet: other })).toEqual({ ok: false, reason: "owner-key-changed" });
   });
@@ -217,6 +223,19 @@ describe("enrolling", () => {
     expect(fleet.machines.get("m1")).toEqual({ key: key.key, fleet: fleet.id });
     // The code is no use any more.
     expect(await checkEnrollment(kim.identity, machine, true)).toBe("unknown");
+  });
+
+  test("it goes in the fleet its code was made for", async () => {
+    const { kim, machine } = await setting();
+    const top = machine.fleet!;
+    await lists.change(kim.identity, top, "add-fleet", [["id", "paris"], ["name", "Paris"], ["parent", top]]);
+    const { code } = await createEnrollment(kim.identity, { fleet: top, into: "paris" });
+    const key = await someone("");
+    const enrollBinding = toBase64(await binding(code, "hawk-enroll-machine-v1", key.identity.publicKey));
+    const added = machineOf({ id: "m2", publicKey: key.key, enrollCodeHash: await codeHash(code), enrollBinding });
+    expect(await checkEnrollment(kim.identity, added, true)).toBe("added");
+    const { fleet } = await lists.readList(kim.identity, top);
+    expect(fleet.machines.get("m2")).toEqual({ key: key.key, fleet: "paris" });
   });
 });
 

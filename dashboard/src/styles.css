@@ -1970,6 +1970,92 @@ select {
   grid-column: 2;
 }
 
+/* --- Fleets ------------------------------------------------------------- */
+
+.fleet-top {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.fleet-of {
+  padding: 8px 12px 4px;
+}
+
+.fleet-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fleet-item:hover {
+  background: var(--hover);
+}
+
+.fleet-item[aria-current="true"] {
+  background: var(--raise);
+  box-shadow: inset 2px 0 var(--fg);
+}
+
+.fleet-move {
+  width: auto;
+  max-width: 220px;
+}
+
+.table td.wrap {
+  white-space: normal;
+}
+
+.table .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.group-form {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.covers {
+  display: grid;
+  gap: 8px;
+  max-width: 560px;
+}
+
+.covers summary {
+  color: var(--fg-2);
+  cursor: pointer;
+}
+
+.covers details > .input {
+  margin: 8px 0;
+}
+
+/* What's about to be signed, in full. */
+.signs {
+  padding: 8px 12px;
+  border-left: 2px solid var(--fg);
+  color: var(--fg);
+}
+
 /* --- Settings / admin pages -------------------------------------------- */
 
 .page {

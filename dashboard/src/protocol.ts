@@ -45,6 +45,8 @@ export interface Machine {
   // HMAC of its key under that code, for the browser that made the code.
   enrollCodeHash: string | null;
   enrollBinding: string | null;
+  // And the top fleet the code was for.
+  enrollFleet: string | null;
   // Owner only, while online: the service's release, and a newer one its
   // updater is holding until the owner says to install it.
   version?: string | null;

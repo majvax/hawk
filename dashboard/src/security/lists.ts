@@ -199,18 +199,23 @@ export const share = (identity: Identity, fleet: Fleet, share: Share): Promise<L
 export const unshare = (identity: Identity, fleet: Fleet, share: Share): Promise<List> =>
   change(identity, fleet.id, "remove-group", [["id", share.id]]);
 
-// Puts a machine in this account's fleet whose key is known to be its own.
-export async function addMachine(identity: Identity, machine: Machine, ask = true): Promise<void> {
+// Where a machine goes: a top fleet, and the one inside, or that itself.
+export interface Into {
+  fleet: string;
+  into: string;
+}
+
+// Puts a machine whose key is known to be its own in a fleet.
+export async function addMachine(identity: Identity, machine: Machine, { fleet, into }: Into, ask = true): Promise<void> {
   if (machine.publicKey === null) throw new Error("this machine has no key; enroll it again");
-  const { fleet } = await ownList(identity);
   await change(
     identity,
-    fleet.id,
+    fleet,
     "add-machine",
     [
       ["id", machine.id],
       ["key", machine.publicKey],
-      ["into", fleet.id],
+      ["into", into],
     ],
     ask,
   );

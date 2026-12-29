@@ -511,11 +511,20 @@ function MachineStrip({
   );
 }
 
-function Enrollment({ enrollment, onDone }: { enrollment: EnrollmentCode; onDone: () => void }): JSX.Element {
+export function Enrollment({
+  enrollment,
+  into,
+  onDone,
+}: {
+  enrollment: EnrollmentCode;
+  // The fleet it goes in, by name.
+  into?: string;
+  onDone: () => void;
+}): JSX.Element {
   return (
     <div className="enroll" role="region" aria-label="Add a machine">
       <div className="block-head">
-        <h2 style={{ flex: 1 }}>Add a machine</h2>
+        <h2 style={{ flex: 1 }}>Add a machine{into !== undefined && ` to ${into}`}</h2>
         <a className="btn btn-ghost btn-sm" href={docsUrl("/docs/machine")} target="_blank" rel="noopener">
           Setup guide
         </a>
@@ -535,7 +544,7 @@ function Enrollment({ enrollment, onDone }: { enrollment: EnrollmentCode; onDone
           <span>
             On the PC, put this file in the same folder as <span className="mono">hawk-setup.exe</span> from the
             release, and run it: the values below are filled in. Until the code is used or expires, whoever has the
-            file can add a machine to your account.
+            file can add a machine to your fleet.
           </span>
           <button type="button" className="btn btn-primary" onClick={() => saveSetupFile(enrollment, relayHost())}>
             Save the setup file
@@ -577,7 +586,7 @@ function Enrollment({ enrollment, onDone }: { enrollment: EnrollmentCode; onDone
         <li>
           <span>
             The machine shows up in the list once it connects. This browser then checks its key against the code
-            and adds it to your fleet, which can take a fresh second factor: its Machine tab asks for one. Made the
+            and adds it to the fleet, which can take a fresh second factor: its Machine tab asks for one. Made the
             code elsewhere? Compare fingerprints there instead.
           </span>
           <span />
@@ -1701,10 +1710,10 @@ function tabsFor(machine: Machine): [DetailTab, string][] {
   }
   if (may(machine, "config.see") && has("config")) tabs.push(["config", "Config"]);
   if (machine.owner || (may(machine, "alerts.see") && has("metrics"))) tabs.push(["alerts", "Alerts"]);
-  // The owner sees everyone's doings here; the others, only their own.
+  // Everyone's doings, for those who may see them; for the others, their own.
   tabs.push(["activity", "Activity"]);
-  if (machine.owner) tabs.push(["sharing", "Sharing"]);
-  if (machine.owner || may(machine, "machine.rename")) tabs.push(["machine", "Machine"]);
+  if (may(machine, "access.see") || may(machine, "access.share")) tabs.push(["sharing", "Sharing"]);
+  if (may(machine, "machine.rename") || may(machine, "machines.remove")) tabs.push(["machine", "Machine"]);
   return tabs;
 }
 
