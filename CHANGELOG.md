@@ -27,7 +27,7 @@ Each release's section becomes its release notes (see
   Linux. No password is asked for. Choose the account beside **New shell**, under **Run it
   as** and **Whose files**, in the native app too. **`shell.user` and `--user` are gone:**
   take `user` out of `[[shell]]` on Linux machines, or shells stay off. Share again, and
-  make schedules again. See [As whom](/docs/sharing#as-whom).
+  make the schedules of Linux machines again. See [As whom](/docs/sharing#as-whom).
 - **A script on many machines.** Write it once on the new **Scripts** page,
   choose the machines, Linux or Windows, and read what they all said in one
   place: what failed first, and those that said the same together. Try it on one
