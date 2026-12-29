@@ -85,11 +85,12 @@ fn note((id, once): &Visit) -> String {
 }
 
 impl Access {
-    /// By the list as it was kept.
+    /// By the list as it was kept, up to where it stops making sense: `number`
+    /// says how much of it that is.
     pub fn new(machine: String, key: String, changes: &[Signed], notes: Notes) -> Result<Self, Refused> {
         match Fleet::read(changes) {
-            (Some(fleet), None) => Ok(Self { machine, key, fleet, notes }),
-            (_, refused) => Err(refused.unwrap_or(Refused::Malformed)),
+            (Some(fleet), _) => Ok(Self { machine, key, fleet, notes }),
+            (None, refused) => Err(refused.unwrap_or(Refused::Malformed)),
         }
     }
 
@@ -329,6 +330,19 @@ pub mod tests {
         let later = home.sign("rename-fleet", &[("id", "home"), ("name", "Ours")]);
         assert_eq!(home.access.take(vec![home.changes[2].clone(), later]).len(), 1, "the one it had is passed over");
         assert_eq!(home.access.number(), 4);
+    }
+
+    #[test]
+    fn a_gap_in_what_was_kept_is_filled_again() {
+        let mut home = Home::new();
+        let guest = Identity::generate();
+        home.share(&guest, "screen.watch", &[]);
+        let gap = [&home.changes[..1], &home.changes[2..]].concat();
+        let mut again = Access::new("m1".into(), key(&home.machine), &gap, Notes::default()).unwrap();
+        assert_eq!((again.number(), again.who(&key(&guest), NOW)), (1, Err(NOT_IN_FLEET)));
+        assert_eq!(again.take(home.changes[1..].to_vec()).len(), 2);
+        assert!(again.who(&key(&guest), NOW).is_ok());
+        assert!(Access::new("m1".into(), key(&home.machine), &gap[1..], Notes::default()).is_err());
     }
 
     #[test]
