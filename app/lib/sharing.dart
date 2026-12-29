@@ -82,7 +82,7 @@ class _SharingPanelState extends State<SharingPanel> {
   String get _fleet => widget.machine.fleet!;
 
   /// The set to start from: without a screen there's nothing to view.
-  List<String> get _usual => fitting(sets[widget.machine.hasScreen ? 0 : 2].$2, widget.machine.hasPart);
+  List<String> get _usual => setsFor(widget.machine.hasPart).first.$2;
 
   @override
   void initState() {

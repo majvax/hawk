@@ -24,17 +24,16 @@ class PermissionPicker extends StatelessWidget {
         spacing: 6,
         runSpacing: 6,
         children: [
-          for (final (name, set) in sets)
-            if (fitting(set, fits) case final fitted when fitted.isNotEmpty)
-              Semantics(
-                selected: same(value, fitted),
-                child: HawkButton(
-                  name,
-                  small: true,
-                  look: same(value, fitted) ? Look.primary : Look.plain,
-                  onPressed: () => onChanged(fitted),
-                ),
+          for (final (name, set) in setsFor(fits))
+            Semantics(
+              selected: same(value, set),
+              child: HawkButton(
+                name,
+                small: true,
+                look: same(value, set) ? Look.primary : Look.plain,
+                onPressed: () => onChanged(set),
               ),
+            ),
         ],
       ),
       LayoutBuilder(
@@ -44,16 +43,15 @@ class PermissionPicker extends StatelessWidget {
             spacing: 18,
             runSpacing: 14,
             children: [
-              for (final section in sections)
-                if (section.part == null || fits(section.part!))
-                  SizedBox(
-                    width: (box.maxWidth - 18 * (columns - 1)) / columns,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 4,
-                      children: [Label(section.name), for (final tick in section.ticks) _tick(tick)],
-                    ),
+              for (final section in sectionsFor(fits))
+                SizedBox(
+                  width: (box.maxWidth - 18 * (columns - 1)) / columns,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 4,
+                    children: [Label(section.name), for (final tick in section.ticks) _tick(tick)],
                   ),
+                ),
             ],
           );
         },

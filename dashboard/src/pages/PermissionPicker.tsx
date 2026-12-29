@@ -2,7 +2,7 @@
 // tick for each thing.
 import type { JSX } from "react";
 
-import { type Permission, SECTIONS, SETS, fitting, ticked } from "../permissions.js";
+import { type Permission, sectionsFor, setsFor, ticked } from "../permissions.js";
 import type { Feature } from "../protocol.js";
 import { Permissions } from "../security/fleet.js";
 
@@ -17,22 +17,19 @@ export function PermissionPicker({
   fits: (feature: Feature) => boolean;
 }): JSX.Element {
   const has = new Permissions(new Set(value));
-  const offered = SETS.map((set) => ({ ...set, permissions: fitting(set.permissions, fits) }));
   const isSet = (permissions: string[]): boolean =>
     permissions.length === value.length && permissions.every((permission) => value.includes(permission));
   return (
     <div className="permissions">
       <div className="seg" role="group" aria-label="Start from">
-        {offered
-          .filter(({ permissions }) => permissions.length > 0)
-          .map(({ name, permissions }) => (
-            <button key={name} type="button" aria-pressed={isSet(permissions)} onClick={() => onChange(permissions)}>
-              {name}
-            </button>
-          ))}
+        {setsFor(fits).map(({ name, permissions }) => (
+          <button key={name} type="button" aria-pressed={isSet(permissions)} onClick={() => onChange(permissions)}>
+            {name}
+          </button>
+        ))}
       </div>
       <div className="permission-sections">
-        {SECTIONS.filter(({ feature }) => feature === undefined || fits(feature)).map(({ name, ticks }) => (
+        {sectionsFor(fits).map(({ name, ticks }) => (
           <fieldset key={name}>
             <legend className="label faint">{name}</legend>
             {ticks.map(({ id, label, hint }) => (
