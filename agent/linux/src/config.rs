@@ -1,7 +1,12 @@
 //! This machine's own settings, `config.toml`: what viewers may do here,
-//! whatever the relay says. Read as it starts. The owner can change those that
-//! aren't locked from the dashboard too, sealed end to end; whatever widens
-//! what the machine allows is locked unless `[[locked]]` says otherwise.
+//! whatever the relay says. Those who may can change most of them from the
+//! dashboard too, sealed end to end, or for the whole fleet it's in, whose
+//! signed list says so (client/src/fleet.rs). What the fleet says counts more
+//! than the file.
+//!
+//! From afar they can always be made stricter. What lets people do more is for
+//! the machine to allow: `[[remote]] loosen`, which only someone here can turn on.
+//! `[[locked]]` keeps a setting to the machine altogether.
 //!
 //! The file, its rules and what the dashboard is sent are
 //! agent/windows/service/config.hpp's and config_sync.hpp's: change them together.
@@ -15,6 +20,7 @@ use std::path::PathBuf;
 
 use hawk_client::api::RelayAddress;
 use hawk_client::crypto::{sha256, to_base64};
+use hawk_client::fleet::Inner;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
@@ -40,6 +46,20 @@ enum Kind {
     Text { check: fn(&str) -> Result<(), &'static str> },
 }
 
+/// Who can change it from afar, and to what.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Afar {
+    /// Whoever may change the config.
+    Any,
+    /// Except to its loosest value, which lets people do more: that takes
+    /// [`LOOSEN`], and that they may.
+    Stricter,
+    /// Only to a choice further on, and never back.
+    Onwards,
+    /// Nobody, unless `[[locked]]` leaves it out.
+    None,
+}
+
 struct Setting {
     /// The table, a dot, the key.
     key: &'static str,
@@ -47,12 +67,16 @@ struct Setting {
     description: &'static str,
     /// Takes effect at once, rather than when the agent next starts.
     live: bool,
-    /// Only someone at the machine can change it.
-    locked: bool,
+    afar: Afar,
     /// What it is when its table makes no sense, where the default would
     /// allow more than was meant.
     broken: Option<Value>,
 }
+
+/// Whether what lets people do more can be turned on from afar.
+const LOOSEN: &str = "remote.loosen";
+
+const HERE: &str = "machine";
 
 const QUALITIES: &[&str] = &["auto", "low", "balanced", "high", "max"];
 
@@ -64,7 +88,7 @@ const SETTINGS: &[Setting] = &[
         description: "How the picture is encoded until a viewer with control picks otherwise: auto (follows the \
                       connection), low (1 Mbps, 30 fps), balanced (4 Mbps), high (8 Mbps) or max (16 Mbps).",
         live: true,
-        locked: false,
+        afar: Afar::Any,
         broken: None,
     },
     Setting {
@@ -73,63 +97,63 @@ const SETTINGS: &[Setting] = &[
         description: "Which screens viewers can see and choose from: all, or only the primary one. The others aren't \
                       even listed.",
         live: true,
-        locked: true,
+        afar: Afar::Stricter,
         broken: Some(Value::Text(String::new())), // which isn't "all"
     },
     Setting {
         key: "files.enabled",
         kind: Kind::Flag(false),
         description: "File transfer into and out of the drop folder, for those who may.",
-        live: false,
-        locked: true,
+        live: true,
+        afar: Afar::Stricter,
         broken: Some(Value::Flag(false)),
     },
     Setting {
         key: "files.drop_dir",
         kind: Kind::Text { check: folder },
         description: "Where files land and are fetched from. Empty: Hawk, in the downloads of the account it's done as.",
-        live: false,
-        locked: true,
+        live: true,
+        afar: Afar::None,
         broken: None,
     },
     Setting {
         key: "files.max_size",
         kind: Kind::Number { default: 1 << 30, min: 1, max: 64 << 30, unit: "bytes" },
         description: "The largest file sent either way.",
-        live: false,
-        locked: false,
+        live: true,
+        afar: Afar::Any,
         broken: None,
     },
     Setting {
         key: "shell.enabled",
         kind: Kind::Flag(false),
         description: "Terminals as whoever is signed in, for those who may open them.",
-        live: false,
-        locked: true,
+        live: true,
+        afar: Afar::Stricter,
         broken: Some(Value::Flag(false)),
     },
     Setting {
         key: "shell.command",
         kind: Kind::Text { check: any },
         description: "What a shell runs when none of the installed ones is chosen. Empty: the account's login shell.",
-        live: false,
-        locked: true,
+        live: true,
+        afar: Afar::None,
         broken: None,
     },
     Setting {
         key: "shell.system",
         kind: Kind::Flag(false),
         description: "Terminals and scripts as root too, for those who may.",
-        live: false,
-        locked: true,
+        live: true,
+        afar: Afar::Stricter,
         broken: Some(Value::Flag(false)),
     },
     Setting {
         key: "shell.keep_minutes",
         kind: Kind::Number { default: 480, min: 0, max: 7 * 24 * 60, unit: "minutes" },
         description: "How long a shell keeps running after its viewer leaves, to come back to. 0 ends it at once.",
-        live: false,
-        locked: false,
+        live: true,
+        afar: Afar::Any,
         broken: None,
     },
     Setting {
@@ -137,24 +161,24 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Flag(true),
         description: "Scripts sent from the dashboard, for those who may run them. Off wherever \
                       shell.enabled is.",
-        live: false,
-        locked: true,
+        live: true,
+        afar: Afar::Stricter,
         broken: Some(Value::Flag(false)),
     },
     Setting {
         key: "metrics.enabled",
         kind: Kind::Flag(true),
         description: "Sample this machine's health and keep its history here, for the Analytics tab.",
-        live: false,
-        locked: false,
+        live: true,
+        afar: Afar::Any,
         broken: None,
     },
     Setting {
         key: "metrics.history_days",
         kind: Kind::Number { default: 7, min: 1, max: 90, unit: "days" },
         description: "How long the history is kept.",
-        live: false,
-        locked: false,
+        live: true,
+        afar: Afar::Any,
         broken: None,
     },
     Setting {
@@ -162,7 +186,17 @@ const SETTINGS: &[Setting] = &[
         kind: Kind::Text { check: relay },
         description: "The relay this machine connects to.",
         live: false,
-        locked: true,
+        afar: Afar::None,
+        broken: None,
+    },
+    Setting {
+        key: LOOSEN,
+        kind: Kind::Choice { default: HERE, of: &["auto", HERE] },
+        description: "Whether what lets people do more (terminals, files, every screen) can be turned on from the \
+                      dashboard and its fleet too: auto, or only at the machine. Only someone at the machine can \
+                      set it back to auto.",
+        live: true,
+        afar: Afar::Onwards,
         broken: None,
     },
 ];
@@ -190,6 +224,40 @@ impl Setting {
             Kind::Choice { default, .. } => Value::Text(default.to_owned()),
             Kind::Text { .. } => Value::Text(String::new()),
         }
+    }
+
+    /// As a fleet's list has it, or as strict as it gets if that makes no sense.
+    /// None if it doesn't matter then.
+    fn read(&self, said: &str) -> Option<Value> {
+        let value = match self.kind {
+            Kind::Flag(_) => said.parse().ok().map(Value::Flag),
+            Kind::Number { .. } => said.parse().ok().map(Value::Number),
+            Kind::Choice { .. } | Kind::Text { .. } => Some(Value::Text(said.to_owned())),
+        };
+        value.filter(|value| self.check(value).is_ok()).or_else(|| self.strictest())
+    }
+
+    /// Whether it lets people do more than its other values.
+    fn is_loose(&self, value: &Value) -> bool {
+        self.afar == Afar::Stricter
+            && match self.kind {
+                Kind::Choice { of, .. } => *value == Value::Text(of[0].to_owned()),
+                _ => *value == Value::Flag(true),
+            }
+    }
+
+    fn strictest(&self) -> Option<Value> {
+        match (self.afar, &self.kind) {
+            (Afar::Stricter, Kind::Choice { of, .. }) => of.last().map(|last| Value::Text((*last).to_owned())),
+            (Afar::Stricter, _) => Some(Value::Flag(false)),
+            _ => None,
+        }
+    }
+
+    /// How far on a choice is.
+    fn place(&self, value: &Value) -> Option<usize> {
+        let (Kind::Choice { of, .. }, Value::Text(text)) = (&self.kind, value) else { return None };
+        of.iter().position(|choice| choice == text)
     }
 
     fn table(&self) -> &'static str {
@@ -225,17 +293,37 @@ fn find(key: &str) -> Option<&'static Setting> {
     SETTINGS.iter().find(|setting| setting.key == key)
 }
 
+/// See [`Config::parts`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parts {
+    pub shells: bool,
+    pub scripts: bool,
+    /// Where they are, and how large they may be.
+    pub files: Option<(String, u64)>,
+    pub history_days: Option<u32>,
+}
+
 /// What the file says, with defaults for what it leaves out.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     values: BTreeMap<&'static str, Value>,
     /// None for each setting's own.
     locked: Option<Vec<String>>,
+    /// Something is wrong with the file, so nothing in it can be loosened. What
+    /// its fleet makes stricter still holds.
+    mistaken: bool,
+    /// The settings its fleet decides, each with the name of the one that says it.
+    fleets: BTreeMap<&'static str, String>,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { values: SETTINGS.iter().map(|setting| (setting.key, setting.default())).collect(), locked: None }
+        Self {
+            values: SETTINGS.iter().map(|setting| (setting.key, setting.default())).collect(),
+            locked: None,
+            mistaken: false,
+            fleets: BTreeMap::new(),
+        }
     }
 }
 
@@ -299,21 +387,94 @@ impl Config {
         self.flag("metrics.enabled").then(|| self.number("metrics.history_days").try_into().unwrap_or(1))
     }
 
+    /// What the agent has running because of it.
+    pub fn parts(&self) -> Parts {
+        Parts {
+            shells: self.shells(),
+            scripts: self.scripts(),
+            files: self.files().then(|| (self.drop_folder().to_owned(), self.max_file_size())),
+            history_days: self.history_days(),
+        }
+    }
+
+    /// Goes by these from now on, whatever the file says.
+    pub fn hold(&mut self, changes: &BTreeMap<String, Value>) {
+        for (key, value) in changes {
+            self.values.extend(find(key).map(|setting| (setting.key, value.clone())));
+        }
+    }
+
     pub fn relay(&self) -> Option<RelayAddress> {
         Some(self.text("relay.url")).filter(|url| !url.is_empty()).and_then(|url| RelayAddress::parse(url).ok())
     }
 
-    /// Takes what takes effect at once from a config just saved.
-    pub fn take_live(&mut self, saved: &Self) {
-        for setting in SETTINGS.iter().filter(|setting| setting.live) {
-            self.values.insert(setting.key, saved.values[setting.key].clone());
+    /// What it goes by, with what its fleets say: the one it's in first, then
+    /// the one that's in, and so on.
+    pub fn within<'a>(&self, fleets: impl IntoIterator<Item = &'a Inner>) -> Self {
+        let mut config = self.clone();
+        for fleet in fleets {
+            for (key, said) in fleet.settings.iter() {
+                let Some(setting) = find(key).filter(|setting| matches!(setting.afar, Afar::Any | Afar::Stricter)) else {
+                    continue;
+                };
+                if config.fleets.contains_key(setting.key) || (!self.mistaken && self.is_locked(setting)) {
+                    continue;
+                }
+                let Some(mut value) = setting.read(&said.value) else { continue };
+                if setting.is_loose(&value) {
+                    if !said.looser {
+                        value = setting.strictest().expect("it has a looser one");
+                    } else if !self.may_loosen() {
+                        // Its own stands, and what's further up has no say.
+                        config.fleets.insert(setting.key, String::new());
+                        continue;
+                    }
+                }
+                config.values.insert(setting.key, value);
+                config.fleets.insert(setting.key, fleet.name.clone());
+            }
+        }
+        config.fleets.retain(|_, name| !name.is_empty());
+        config
+    }
+
+    pub fn may_loosen(&self) -> bool {
+        !self.mistaken && self.text(LOOSEN) == "auto"
+    }
+
+    /// What its fleets make stricter for good: see [`Afar::Onwards`].
+    pub fn onwards<'a>(&self, fleets: impl IntoIterator<Item = &'a Inner>) -> BTreeMap<String, Value> {
+        let mut changes = BTreeMap::new();
+        for (key, said) in fleets.into_iter().flat_map(|fleet| fleet.settings.iter()) {
+            let Some(setting) = find(key).filter(|setting| setting.afar == Afar::Onwards) else { continue };
+            let value = Value::Text(said.value.clone());
+            let now = changes.get(key).unwrap_or(&self.values[setting.key]);
+            if !self.is_locked(setting) && setting.place(&value) > setting.place(now) {
+                changes.insert(key.to_owned(), value);
+            }
+        }
+        changes
+    }
+
+    /// Which values someone from afar can't give it, as it is.
+    fn refused(&self, setting: &Setting, may_loosen: bool) -> Vec<Value> {
+        match (setting.afar, &setting.kind) {
+            (Afar::Stricter, kind) if !may_loosen || !self.may_loosen() => match kind {
+                Kind::Choice { of, .. } => vec![Value::Text(of[0].to_owned())],
+                _ => vec![Value::Flag(true)],
+            },
+            (Afar::Onwards, Kind::Choice { of, .. }) => {
+                let now = setting.place(&self.values[setting.key]).unwrap_or(of.len());
+                of[..now].iter().map(|choice| Value::Text((*choice).to_owned())).collect()
+            }
+            _ => Vec::new(),
         }
     }
 
     /// Whether the dashboard may only read it. A list that locks shells locks
     /// scripts too, and one that locks what a shell is, root's.
     fn is_locked(&self, setting: &Setting) -> bool {
-        let Some(locked) = &self.locked else { return setting.locked };
+        let Some(locked) = &self.locked else { return setting.afar == Afar::None };
         let listed = |key: &str| locked.iter().any(|name| name == key);
         listed(setting.key)
             || match setting.key {
@@ -324,6 +485,7 @@ impl Config {
     }
 
     fn lock_all(&mut self) {
+        self.mistaken = true;
         self.locked = Some(SETTINGS.iter().map(|setting| setting.key.to_owned()).collect());
     }
 
@@ -444,9 +606,18 @@ struct Change {
     changes: BTreeMap<String, Value>,
 }
 
-/// The text with these changes: each a setting that isn't locked, and the
-/// whole result one it would start with.
-fn edit(text: &str, changes: &BTreeMap<String, Value>) -> Result<(String, Config), String> {
+/// Who makes a change, from afar.
+#[derive(Clone, Copy)]
+pub struct Editor<'a> {
+    /// They have that permission too.
+    pub may_loosen: bool,
+    /// What it goes by now, its fleets counted.
+    pub running: &'a Config,
+}
+
+/// The text with these changes: each one they may make, and the whole result
+/// one it would start with. With nobody, it's this machine's own change.
+fn edit(text: &str, changes: &BTreeMap<String, Value>, by: Option<Editor>) -> Result<(String, Config), String> {
     let mut edited = document(text)?;
     let before = Config::parse(text)?;
     if changes.is_empty() {
@@ -459,6 +630,18 @@ fn edit(text: &str, changes: &BTreeMap<String, Value>) -> Result<(String, Config
             return Err(format!("{key} is locked: only someone at the machine can change it"));
         }
         setting.check(value)?;
+        if let Some(Editor { may_loosen, running }) = by {
+            if let Some(fleet) = running.fleets.get(setting.key) {
+                return Err(format!("{key} is set by the fleet {fleet}: change it there"));
+            }
+            if *value != before.values[setting.key] && before.refused(setting, may_loosen).contains(value) {
+                return Err(if setting.afar == Afar::Stricter && before.may_loosen() {
+                    format!("you may not let people do more on this machine, as {key} would")
+                } else {
+                    format!("{key} can only be changed to that at the machine")
+                });
+            }
+        }
         set(&mut edited, setting, value)?;
         meant.values.insert(setting.key, value.clone());
     }
@@ -487,6 +670,12 @@ system = false       # as root too, for those who may
 [[files]]
 enabled = false
 drop_dir = ""        # empty: Hawk, in the account's downloads
+
+# Whether shells, files and the rest that lets people do more can be turned on from the
+# dashboard and this machine's fleet too: "auto", or "machine" for only here. Turning
+# them off can always be done from there.
+[[remote]]
+loosen = "machine"
 "#;
 
 /// What was said while setting it up; the rest stays as it is.
@@ -495,6 +684,8 @@ pub struct Wanted {
     pub relay: Option<RelayAddress>,
     pub shells: Option<bool>,
     pub files: Option<bool>,
+    /// Whether to let these be turned on from afar.
+    pub loosen: Option<bool>,
 }
 
 /// Where it is.
@@ -542,6 +733,7 @@ impl ConfigFile {
         let changes = [
             ("shell.enabled", wanted.shells.map(Value::Flag)),
             ("files.enabled", wanted.files.map(Value::Flag)),
+            (LOOSEN, wanted.loosen.map(|on| Value::Text(if on { "auto" } else { HERE }.to_owned()))),
             ("relay.url", wanted.relay.as_ref().map(|relay| Value::Text(relay.machine_socket()))),
         ];
         for (key, value) in changes.into_iter().filter_map(|(key, value)| Some((key, value?))) {
@@ -559,42 +751,51 @@ impl ConfigFile {
         write(&self.0, text.as_bytes())
     }
 
-    /// Makes the change the owner asked for, if it's against the file as it is
-    /// and its rules allow it. What to answer, and the config if it changed.
-    pub fn change(&self, asked: &[u8]) -> (Vec<u8>, Option<Config>) {
-        let saved = || {
-            let change: Change = serde_json::from_slice(asked).map_err(|_| "the change couldn't be read")?;
-            let text = self.text()?.unwrap_or_default();
-            if change.version != version(&text) {
-                return Err("the config changed on the machine since you loaded it; here it is as it is now".to_owned());
-            }
-            let (text, config) = edit(&text, &change.changes)?;
-            self.save(&text)?;
-            Ok(config)
-        };
-        match saved() {
-            Ok(config) => (self.shown(true, true, ""), Some(config)),
-            Err(why) => (self.shown(true, false, &why), None),
+    /// Makes the change somebody asked for, if it's against the file as it is
+    /// and its rules allow it. What went wrong, or the file as it's read now.
+    pub fn change(&self, asked: &[u8], by: Editor) -> Result<Config, String> {
+        let change: Change = serde_json::from_slice(asked).map_err(|_| "the change couldn't be read")?;
+        let text = self.text()?.unwrap_or_default();
+        if change.version != version(&text) {
+            return Err("the config changed on the machine since you loaded it; here it is as it is now".to_owned());
         }
+        let (text, config) = edit(&text, &change.changes, Some(by))?;
+        self.save(&text)?;
+        Ok(config)
     }
 
-    /// The file as it is now, for a viewer who `writable` says may change it.
-    pub fn shown(&self, writable: bool, saved: bool, error: &str) -> Vec<u8> {
+    /// Makes what [`Config::onwards`] said so for good.
+    pub fn tighten(&self, changes: &BTreeMap<String, Value>) -> Result<Config, String> {
+        let (text, config) = edit(&self.text()?.unwrap_or_default(), changes, None)?;
+        self.save(&text)?;
+        Ok(config)
+    }
+
+    /// The file as it is now, for a viewer who `writable` says may change it, and
+    /// what its fleets say.
+    pub fn shown<'a>(
+        &self,
+        fleets: impl IntoIterator<Item = &'a Inner>,
+        (writable, may_loosen): (bool, bool),
+        saved: bool,
+        error: &str,
+    ) -> Vec<u8> {
         let read = self.text().map(Option::unwrap_or_default).and_then(|text| Ok((version(&text), Config::parse(&text)?)));
         let (version, config, error) = match read {
             Ok((version, config)) => (version, Some(config), error.to_owned()),
             Err(why) if error.is_empty() => (String::new(), None, format!("the machine's config: {why}; fix it there")),
             Err(_) => (String::new(), None, error.to_owned()),
         };
+        let config = config.map(|config| config.within(fleets));
         let settings: Vec<Json> =
-            config.iter().flat_map(|config| SETTINGS.iter().map(|setting| view(setting, config))).collect();
+            config.iter().flat_map(|config| SETTINGS.iter().map(|setting| view(setting, config, may_loosen))).collect();
         json!({ "version": version, "settings": settings, "writable": writable, "saved": saved, "error": error })
             .to_string()
             .into_bytes()
     }
 }
 
-fn view(setting: &Setting, config: &Config) -> Json {
+fn view(setting: &Setting, config: &Config, may_loosen: bool) -> Json {
     let (kind, choices, min, max, unit): (_, &[&str], _, _, _) = match setting.kind {
         Kind::Flag(_) => ("boolean", &[], 0, 0, ""),
         Kind::Number { min, max, unit, .. } => ("integer", &[], min, max, unit),
@@ -605,6 +806,7 @@ fn view(setting: &Setting, config: &Config) -> Json {
         "key": setting.key, "type": kind, "description": setting.description, "choices": choices,
         "min": min, "max": max, "unit": unit, "apply": if setting.live { "live" } else { "restart" },
         "locked": config.is_locked(setting), "value": config.values[setting.key], "default": setting.default(),
+        "fleet": config.fleets.get(setting.key), "refused": config.refused(setting, may_loosen),
     })
 }
 
@@ -612,6 +814,7 @@ fn view(setting: &Setting, config: &Config) -> Json {
 mod tests {
     use super::*;
     use crate::state::tests::Scratch;
+    use hawk_client::fleet::Settings;
     use std::os::unix::fs::PermissionsExt;
 
     fn file(name: &str, text: &str) -> (Scratch, ConfigFile) {
@@ -692,30 +895,28 @@ mod tests {
         write(&file.0, good.as_bytes()).unwrap();
         fs::set_permissions(&file.0, fs::Permissions::from_mode(0o666)).unwrap();
         assert!(!file.load().shells());
-        assert!(file.change(b"{}").1.is_none());
+        assert!(file.change(b"{}", Editor { may_loosen: true, running: &config }).is_err());
     }
 
     #[test]
     fn a_change_keeps_the_rest_of_the_file() {
         let text = "# mine\n[[metrics]]\nhistory_days = 30 # a month\n\n[[shell]] # careful\nenabled = false\n";
-        let (edited, config) = edit(text, &changes(json!({ "metrics.history_days": 14, "stream.quality": "low" }))).unwrap();
+        let (edited, config) = edit(text, &changes(json!({ "metrics.history_days": 14, "stream.quality": "low" })), None).unwrap();
         assert_eq!(edited, text.replace("30", "14") + "\n[[stream]]\nquality = \"low\"\n");
         assert_eq!((config.history_days(), config.quality()), (Some(14), "low"));
-        let quoted = edit("[[locked]]\nkeys = []\n", &changes(json!({ "shell.command": "tmux new -A -s \"a\\b\"" })));
+        let quoted = edit("[[locked]]\nkeys = []\n", &changes(json!({ "shell.command": "tmux new -A -s \"a\\b\"" })), None);
         assert_eq!(quoted.unwrap().1.shell_command(), Some("tmux new -A -s \"a\\b\""));
     }
 
     #[test]
     fn only_what_is_not_locked_changes_and_only_to_what_it_can_be() {
-        let refused = |text: &str, change: Json| edit(text, &changes(change)).unwrap_err();
-        for key in ["shell.enabled", "shell.system", "scripts.enabled", "files.enabled"] {
-            assert!(refused("", json!({ key: true })).contains("locked"), "{key}");
-        }
+        let running = Config::default();
+        let by = Some(Editor { may_loosen: true, running: &running });
+        let refused = |text: &str, change: Json| edit(text, &changes(change), by).unwrap_err();
         assert!(refused("", json!({ "relay.url": "wss://evil.example" })).contains("locked"));
-        assert!(refused("", json!({ "displays.shareable": "all" })).contains("locked"));
         assert!(refused("", json!({ "metrics.history_days": 14, "shell.command": "sh" })).contains("locked"));
         // The machine's own list replaces that one.
-        assert!(edit("[[locked]]\nkeys = []\n", &changes(json!({ "shell.enabled": true }))).unwrap().1.shells());
+        assert!(edit("[[locked]]\nkeys = []\n", &changes(json!({ "shell.command": "fish" })), by).is_ok());
         assert!(refused("[[locked]]\nkeys = [\"stream.quality\"]\n", json!({ "stream.quality": "low" })).contains("locked"));
         for change in [json!({ "scripts.enabled": true }), json!({ "shell.system": true })] {
             assert!(refused("[[locked]]\nkeys = [\"shell.enabled\"]\n", change).contains("locked"));
@@ -734,23 +935,109 @@ mod tests {
         assert!(refused("[[shell]]\nenabled = 2\n", json!({ "stream.quality": "low" })).contains("shell.enabled"));
     }
 
+    fn fleet(name: &str, settings: &str) -> Inner {
+        Inner { name: name.into(), parent: None, settings: Settings::parse(settings).unwrap() }
+    }
+
+    const AUTO: &str = "[[remote]]\nloosen = \"auto\"\n";
+
+    #[test]
+    fn stricter_from_anywhere_and_looser_if_the_machine_says_so() {
+        let running = Config::default();
+        let all = |may_loosen| Some(Editor { may_loosen, running: &running });
+        let loose = [json!({ "shell.enabled": true }), json!({ "shell.system": true }), json!({ "files.enabled": true })];
+        for change in loose {
+            let change = changes(change);
+            assert!(edit("", &change, all(true)).unwrap_err().contains("at the machine"));
+            assert!(edit(AUTO, &change, all(false)).unwrap_err().contains("may not"));
+            assert!(edit(AUTO, &change, all(true)).is_ok());
+        }
+        let on = "[[shell]]\nenabled = true\n[[displays]]\nshareable = \"all\"\n";
+        let off = json!({ "shell.enabled": false, "scripts.enabled": false, "displays.shareable": "primary" });
+        let (_, config) = edit(on, &changes(off), all(false)).unwrap();
+        assert!(!config.shells() && !config.scripts() && config.only_primary());
+        // What's on already can be sent along.
+        assert!(edit(on, &changes(json!({ "shell.enabled": true, "stream.quality": "low" })), all(false)).is_ok());
+
+        // And that itself only goes one way.
+        let answer = |to: &str| changes(json!({ "remote.loosen": to }));
+        let (text, _) = edit(AUTO, &answer(HERE), all(false)).unwrap();
+        assert!(edit(&text, &answer("auto"), all(true)).unwrap_err().contains("at the machine"));
+        // Not even together with it.
+        let both = changes(json!({ "remote.loosen": "auto", "shell.enabled": true }));
+        assert!(edit("", &both, all(true)).is_err());
+    }
+
+    #[test]
+    fn its_fleet_counts_more_than_the_file() {
+        let load = |text: &str, fleets: &[Inner]| Config::parse(text).unwrap().within(fleets);
+        let on = fleet("Paris", "+shell.enabled=true,+files.enabled=true,stream.quality=low,shell.keep_minutes=5");
+        let config = load(AUTO, std::slice::from_ref(&on));
+        assert!(config.shells() && config.files() && config.scripts() && !config.root_shells());
+        assert_eq!((config.quality(), config.keep_minutes()), ("low", 5));
+        // Where it isn't taken from afar, the rest still is.
+        let config = load("", std::slice::from_ref(&on));
+        assert!(!config.shells() && !config.files() && config.quality() == "low");
+        assert!(load("[[shell]]\nenabled = true\n", std::slice::from_ref(&on)).shells(), "its own stands");
+
+        // The nearest one's, and off always.
+        let company = fleet("Company", "shell.enabled=false,files.enabled=false,metrics.enabled=false");
+        let config = load(AUTO, &[on.clone(), company.clone()]);
+        assert!(config.shells() && config.files() && config.history_days().is_none());
+        assert_eq!((config.fleets["shell.enabled"].as_str(), config.fleets["metrics.enabled"].as_str()), ("Paris", "Company"));
+        assert!(!load("[[shell]]\nenabled = true\n", std::slice::from_ref(&company)).shells());
+
+        // What was signed without saying what it does is as strict as can be,
+        // as is what nobody can read.
+        for said in ["shell.enabled=true", "shell.enabled=yes", "+shell.enabled=yes"] {
+            assert!(!load(&format!("{AUTO}[[shell]]\nenabled = true\n"), &[fleet("Paris", said)]).shells(), "{said}");
+        }
+        assert!(load(AUTO, &[fleet("Paris", "displays.shareable=some")]).only_primary());
+        assert_eq!(load(AUTO, &[fleet("Paris", "stream.quality=best,made_later.x=1")]).quality(), "auto");
+
+        // Kept at the machine, or only its own to say.
+        let locked = format!("{AUTO}[[shell]]\nenabled = true\n[[locked]]\nkeys = [\"shell.enabled\"]\n");
+        assert!(load(&locked, std::slice::from_ref(&company)).shells());
+        assert!(load(AUTO, &[fleet("Paris", "relay.url=x")]).relay().is_none());
+        // A mistake in the file doesn't keep the fleet from closing it.
+        let (mistaken, _) = Config::read(&document(&format!("{AUTO}[[shell]]\nenabled = true\n[[x]]\n")).unwrap());
+        assert!(mistaken.shells() && !mistaken.within(&[company]).shells() && !mistaken.within(&[on]).files());
+
+        let shown = |by| view(find("shell.enabled").unwrap(), &load(AUTO, &[fleet("Paris", "shell.enabled=false")]), by);
+        assert_eq!((&shown(true)["fleet"], &shown(true)["refused"]), (&json!("Paris"), &json!([])));
+        assert_eq!(shown(false)["refused"], json!([true]));
+        let running = load(AUTO, &[fleet("Paris", "stream.quality=low")]);
+        let by = Some(Editor { may_loosen: true, running: &running });
+        assert!(edit(AUTO, &changes(json!({ "stream.quality": "high" })), by).unwrap_err().contains("Paris"));
+    }
+
+    #[test]
+    fn a_fleet_can_close_it_for_good() {
+        let (_scratch, file) = file("config-onwards", AUTO);
+        let onwards = |said: &str| file.load().onwards(&[fleet("Paris", said), fleet("Company", "stream.quality=low")]);
+        assert!(onwards("+remote.loosen=auto").is_empty() && onwards("remote.loosen=x").is_empty());
+        let change = onwards("remote.loosen=machine");
+        assert!(!file.tighten(&change).unwrap().may_loosen());
+        assert!(!file.load().may_loosen() && onwards("remote.loosen=machine").is_empty() && onwards("+remote.loosen=auto").is_empty());
+    }
+
     #[test]
     fn a_change_is_against_the_file_as_it_was_shown() {
         let (_scratch, file) = file("config-change", "[[stream]]\nquality = \"high\"\n");
         let read = |shown: &[u8]| serde_json::from_slice::<Json>(shown).unwrap();
-        let shown = read(&file.shown(false, false, ""));
+        let show = |saved, error: &str| read(&file.shown([], (false, false), saved, error));
+        let shown = show(false, "");
         assert_eq!((&shown["writable"], &shown["saved"], &shown["error"]), (&json!(false), &json!(false), &json!("")));
         let settings = shown["settings"].as_array().unwrap();
         assert_eq!(settings.len(), SETTINGS.len());
         assert_eq!((&settings[0]["value"], &settings[0]["default"], &settings[0]["apply"]), (&json!("high"), &json!("auto"), &json!("live")));
 
         let ask = json!({ "version": shown["version"], "changes": { "stream.quality": "low" } }).to_string();
-        let (answer, config) = file.change(ask.as_bytes());
-        let mut running = Config::default();
-        running.take_live(&config.unwrap());
-        assert_eq!((running.quality(), read(&answer)["saved"].as_bool()), ("low", Some(true)));
-        let (answer, config) = file.change(ask.as_bytes());
-        assert!(config.is_none() && read(&answer)["error"].as_str().unwrap().contains("changed on the machine"));
-        assert_eq!(read(&answer)["settings"][0]["value"], "low");
+        let running = Config::default();
+        let by = Editor { may_loosen: false, running: &running };
+        assert_eq!(file.change(ask.as_bytes(), by).unwrap().quality(), "low");
+        let why = file.change(ask.as_bytes(), by).unwrap_err();
+        assert!(why.contains("changed on the machine"));
+        assert_eq!(show(false, &why)["settings"][0]["value"], "low");
     }
 }

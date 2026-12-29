@@ -440,15 +440,72 @@ async fn its_config_through_a_real_relay() {
         shown["settings"].as_array().unwrap().iter().find(|setting| setting["key"] == key).unwrap().clone()
     };
     let shell = setting(&shown, "shell.enabled");
-    assert_eq!((&shell["value"], &shell["locked"]), (&json!(false), &json!(true)));
+    assert_eq!((&shell["value"], &shell["refused"]), (&json!(false), &json!([true])));
 
     let change = |changes: Value| json!({ "version": shown["version"], "changes": changes }).to_string();
     let refused = viewer.config(Request::ConfigSet, &change(json!({ "shell.enabled": true }))).await;
-    assert!(refused["error"].as_str().unwrap().contains("locked") && refused["saved"] == false, "{refused}");
+    assert!(refused["error"].as_str().unwrap().contains("at the machine") && refused["saved"] == false, "{refused}");
     let saved = viewer.config(Request::ConfigSet, &change(json!({ "metrics.history_days": 14 }))).await;
     assert_eq!((&saved["saved"], &setting(&saved, "metrics.history_days")["value"]), (&json!(true), &json!(14)));
     let written = std::fs::read_to_string(&file).unwrap();
     assert!(written.contains("history_days = 14") && written.contains("enabled = false"), "{written}");
+}
+
+/// The owner's change, once the machine has made a new connection because of it.
+async fn told(api: &Api, me: &Identity, viewer: Viewer, settings: &str) -> (Viewer, Machine, Answer) {
+    let mut list = fleets::own(api, me, EMAIL, now()).await.unwrap();
+    let id = list.fleet.id.clone();
+    let mut receiver = viewer.receiver;
+    fleets::change(api, me, &mut list, now(), "settings", &[("id", &id), ("settings", settings)]).await.unwrap();
+    event(&mut receiver, |event| matches!(event, Event::MachineUpdated { machine } if !machine.online).then_some(())).await;
+    Viewer::meet(api, me).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn a_fleets_settings_through_a_real_relay() {
+    let (mut world, api, me) = enrolled(None).await;
+    let file = world.folder.join("agent/config.toml");
+    let written = std::fs::read_to_string(&file).unwrap();
+    assert!(written.contains("loosen = \"machine\""));
+    std::fs::write(&file, written.replace("loosen = \"machine\"", "loosen = \"auto\"")).unwrap();
+    let agent = world.agent.as_mut().unwrap();
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    world.run_agent();
+    let viewer = Viewer::connect(&api, &me).await;
+
+    // All off, without anyone going there or starting anything over.
+    let off = "shell.enabled=false,scripts.enabled=false,files.enabled=false,metrics.enabled=false";
+    let (viewer, machine, answer) = told(&api, &me, viewer, off).await;
+    assert!(!answer.shell && !answer.files && !answer.analytics && machine.scripts.is_empty());
+    assert!(world.agent.as_mut().unwrap().try_wait().unwrap().is_none(), "it's still the same one");
+
+    // And on.
+    let on = "+shell.enabled=true,stream.quality=low";
+    let (mut viewer, machine, answer) = told(&api, &me, viewer, on).await;
+    assert!(answer.shell && answer.files && answer.analytics && machine.scripts == ["shell"]);
+    viewer.ask(1, json!({ "id": "a", "cols": 80, "rows": 24, "keep": true }), &[]).await;
+    assert_eq!(viewer.shell().await.op, 17);
+    let shown = viewer.config(Request::ConfigGet, "").await;
+    let setting = |shown: &Value, key: &str| {
+        shown["settings"].as_array().unwrap().iter().find(|setting| setting["key"] == key).unwrap().clone()
+    };
+    let quality = setting(&shown, "stream.quality");
+    assert_eq!((&quality["value"], quality["fleet"].is_string()), (&json!("low"), true), "{quality}");
+
+    // Something else about them leaves an open shell alone.
+    let (mut viewer, _, _) = told(&api, &me, viewer, &format!("{on},files.enabled=false")).await;
+    viewer.ask(7, json!({ "id": "a" }), &[]).await;
+    assert_eq!(viewer.shell().await.op, 22, "it's still there");
+
+    // The config from afar does the same, both ways while the machine lets it.
+    let change = |shown: &Value, changes: Value| json!({ "version": shown["version"], "changes": changes }).to_string();
+    let saved = viewer.config(Request::ConfigSet, &change(&shown, json!({ "remote.loosen": "machine" }))).await;
+    assert_eq!((&saved["saved"], &setting(&saved, "remote.loosen")["refused"]), (&json!(true), &json!(["auto"])));
+    let (_, _, answer) = told(&api, &me, viewer, "shell.enabled=false").await;
+    assert!(!answer.shell && answer.files);
 }
 
 /// Somewhere to be told, on this computer: the body of every call to it.

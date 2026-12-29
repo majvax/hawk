@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hawk_client::fleet::{Fleet, Kind, Permissions, Place, Refused};
+use hawk_client::fleet::{Fleet, Inner, Kind, Permissions, Place, Refused};
 use hawk_client::statement::Signed;
 use serde::{Deserialize, Serialize};
 
@@ -98,6 +98,12 @@ impl Access {
     /// Of the newest change that's here.
     pub fn number(&self) -> u64 {
         self.fleet.number
+    }
+
+    /// The fleet this machine is in, and those that's in, for their settings.
+    pub fn above(&self) -> impl Iterator<Item = &Inner> {
+        let machine = self.fleet.machines.get(&self.machine).filter(|listed| listed.key == self.key);
+        machine.into_iter().flat_map(|machine| self.fleet.upwards(&machine.fleet)).map(|(_, inner)| inner)
     }
 
     /// Takes in what the relay passed on, and gives back what's new of it, to

@@ -99,6 +99,8 @@ pub enum Kind {
     FleetCreated,
     FleetRenamed,
     FleetRemoved,
+    /// What it says its machines' settings are.
+    FleetSettingsChanged,
     GroupCreated,
     /// Its name, what it may do or what it covers.
     GroupChanged,
@@ -123,7 +125,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 50] = [
+    pub const ALL: [Self; 51] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -156,6 +158,7 @@ impl Kind {
         Self::FleetCreated,
         Self::FleetRenamed,
         Self::FleetRemoved,
+        Self::FleetSettingsChanged,
         Self::GroupCreated,
         Self::GroupChanged,
         Self::GroupRemoved,
@@ -210,6 +213,7 @@ impl Kind {
             Self::FleetCreated => "fleet_created",
             Self::FleetRenamed => "fleet_renamed",
             Self::FleetRemoved => "fleet_removed",
+            Self::FleetSettingsChanged => "fleet_settings_changed",
             Self::GroupCreated => "group_created",
             Self::GroupChanged => "group_changed",
             Self::GroupRemoved => "group_removed",
@@ -306,6 +310,9 @@ pub struct Details {
     pub single_view: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permissions: Option<String>,
+    /// All that a fleet says now, as in its list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<String>,
     /// The admin's two-factor policy, as changed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub require_mfa: Option<bool>,

@@ -1173,9 +1173,9 @@ impl Registry {
         true
     }
 
-    /// Passes a sealed change to the config on if this dashboard is the
-    /// owner's and is watching it, elevated: it's the machine's rules for
-    /// everyone it's shared with.
+    /// Passes a sealed change to the config on if this dashboard may change it
+    /// and is watching it, elevated: it's the machine's rules for everyone it's
+    /// shared with.
     pub fn config_set(&self, dashboard_id: DashboardId, machine_id: &str, sealed: String) -> bool {
         // A machine too old to have the config channel isn't sent one.
         if self.lock().devices.get(machine_id).is_none_or(|device| device.protocol < CONFIG_PROTOCOL) {

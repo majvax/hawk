@@ -540,10 +540,17 @@ fn fleet_events(
         }
     }
     for (id, fleet) in &after.fleets {
-        match before.fleets.get(id) {
-            None => events.push(named(Audited::FleetCreated, &fleet.name)),
-            Some(was) if was.name != fleet.name => events.push(named(Audited::FleetRenamed, &fleet.name)),
-            Some(_) => {}
+        let Some(was) = before.fleets.get(id) else {
+            events.push(named(Audited::FleetCreated, &fleet.name));
+            continue;
+        };
+        if was.name != fleet.name {
+            events.push(named(Audited::FleetRenamed, &fleet.name));
+        }
+        if was.settings != fleet.settings {
+            let settings = Some(fleet.settings.to_string());
+            let details = Details { settings, ..Details::name(&fleet.name) };
+            events.push(named(Audited::FleetSettingsChanged, &fleet.name).details(details));
         }
     }
     let fleets_gone = before.fleets.iter().filter(|(id, _)| !after.fleets.contains_key(*id));
@@ -891,6 +898,10 @@ pub(crate) mod tests {
             assert_eq!(
                 log("rename-fleet", &[("id", "paris"), ("name", "Lyon")]),
                 said("fleet_renamed", "Lyon", None, None)
+            );
+            assert_eq!(
+                log("settings", &[("id", "paris"), ("settings", "+shell.enabled=true")]),
+                said("fleet_settings_changed", "Lyon", None, None)
             );
             assert_eq!(log("take", &[("group", "it"), ("person", &ana.key)]), said("group_left", "Paris IT", Some(2), None));
             assert!(sees(2).is_empty());

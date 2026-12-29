@@ -157,16 +157,28 @@ fn offered(login: &Path, command: bool, listed: &str, exists: impl Fn(&Path) -> 
 impl Shells {
     pub fn new(accounts: Accounts, config: &Config) -> Self {
         let (tell, events) = mpsc::channel(32);
-        Self {
+        let mut shells = Self {
             accounts,
-            system: config.root_shells(),
-            command: config.shell_command().map(str::to_owned),
-            keep: Duration::from_secs(config.keep_minutes() * 60),
+            system: false,
+            command: None,
+            keep: Duration::ZERO,
             shells: HashMap::new(),
             serial: 0,
             tasks: JoinSet::new(),
             tell,
             events,
+        };
+        shells.follow(config);
+        shells
+    }
+
+    /// What it changes, from now on.
+    pub fn follow(&mut self, config: &Config) {
+        self.system = config.root_shells();
+        self.command = config.shell_command().map(str::to_owned);
+        self.keep = Duration::from_secs(config.keep_minutes() * 60);
+        if !config.shells() {
+            self.shells.clear();
         }
     }
 
@@ -395,7 +407,8 @@ impl Shells {
             let told = shell.ended.is_some() && (shell.reported || !shell.keep);
             let forgotten = shell.viewer.is_none() && shell.left_at.elapsed() > keep;
             let needed = as_account(may::TERMINAL, &shell.account);
-            !told && !forgotten && access.ended(&shell.owner, &needed, now).is_none()
+            let allowed = self.system || shell.account != As::System;
+            allowed && !told && !forgotten && access.ended(&shell.owner, &needed, now).is_none()
         });
     }
 
