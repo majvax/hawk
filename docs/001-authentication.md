@@ -5,7 +5,8 @@ Accounts on the relay, signing in, and proving it's you. The relay's side is in
 
 ## Accounts
 
-Accounts are invite-only; there is no open sign-up.
+Accounts are invite-only unless the relay's setting `joining.who` lets people
+join (`relay/src/joining.rs`).
 
 - **First run:** with no accounts in the database, the relay logs a one-time
   link (`.../invite/<token>`) that creates the first account and puts it in
@@ -14,6 +15,23 @@ Accounts are invite-only; there is no open sign-up.
   it's used replaces the link.
 - **Inviting:** an operator with `accounts.invite` creates single-use invite links
   (valid 7 days) in the dashboard's Admin tab, and can revoke unused ones.
+- **Joining:** `/api/signup` without a token works when `joining.who` is
+  `approved` or `anyone`, and only once somebody runs the relay, so a stranger
+  can't be its first account. `GET /api/joining` says which it is, for the
+  sign-in page.
+  - The account is a row in `users` from the start, with its identity key.
+    `users.joining` is `ask` until an operator with `accounts.approve` answers,
+    and `confirm` until the first sign-in or the opened link. There's no session
+    before that: `login` checks the password, then says what's missing. An
+    account that asks isn't listed among the users, can't be looked up to share
+    with, or put in a group. Refusing deletes the row.
+  - **Which addresses have an account isn't given away:** an address that's taken
+    gets the same answer as a free one, and its owner a mail, at most one an hour.
+    Where nothing has to be waited for that can't be hidden, and it's a 409.
+  - **Brakes:** 5 an hour per address (a /64 for IPv6), 200 waiting at once, notes
+    of 200 characters, one mail an hour to those who approve, which doesn't quote
+    what a stranger typed. Accounts without an invite whose link ran out are
+    deleted hourly while addresses have to be confirmed.
 - **Relay groups** (`relay/src/relay_groups.rs`) say who runs the relay, and
   which part: an account may do what any of its groups allows, `*` being
   everything. They replace the single admin flag. Three rules are checked in
@@ -184,8 +202,9 @@ Optional. With `HAWK_SMTP_URL` (`smtps://user:password@host:465`, or
 
 - **Verification links.** A new account gets a link (valid 24 hours, only
   its hash stored) to confirm its address. It works in any browser, signed
-  in or not. Until it's opened, the account can sign in, but no one can
-  share a machine with it and it can't enroll one. The dashboard can send
+  in or not. Until it's opened, the account can't sign in, unless it runs the
+  relay or `joining.confirmed-email` is off; then no one can share a machine
+  with it and it can't enroll one. Signing in, or the dashboard's banner, sends
   the link again, at most once a minute and 5 times an hour.
 - **Security notices**, listed above. They never contain a link to act on.
 

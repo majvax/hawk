@@ -59,6 +59,15 @@ Each release's section becomes its release notes (see
   you choose from how many machines, under **Large changes** on your top fleet's page. In the
   native app too. Update the relay, the machines and the app together. See
   [A second person](/docs/fleets#a-second-person).
+- **Let people join your relay.** Under **Admin → Joining**, choose who can have an account:
+  only who's invited, as before, anyone once you approve them, or anyone. People ask from the
+  sign-in page and can say who they are, and they're listed first in the Admin tab for
+  whoever may approve. With a mail server you're told that someone waits, and they're told the
+  answer. Also `hawk-relay asking`, `approve` and `refuse`, in `hawk-relay manage`, and in the
+  native app. **On a relay with a mail server, new and old accounts now have to confirm their
+  address before signing in**, except those who run the relay; turn it off there if you'd
+  rather not. Update the relay and the app together. See
+  [Letting people join](/docs/accounts#letting-people-join).
 - **What those who run a relay see of your machines.** By default, no longer their names,
   which are online, or what's done on them: only accounts, sign-ins and the relay itself. Two
   settings under **Admin → What operators see** show them, for a company's relay say, with a

@@ -345,7 +345,7 @@ Built so far: the permissions for what an operator can already do, listed in
 Every setting can be changed at any time, whatever the relay started as. The first
 value is what the starting point fills in.
 
-Built so far (`relay/src/settings.rs`): two-factor, addresses that may connect, what's
+Built so far (`relay/src/settings.rs`): who can join, confirmed emails, two-factor, addresses that may connect, what's
 recommended to whoever installs, what operators see, room for results, alerts to private
 addresses, and keeping. They're one table on the relay, which the dashboard, the app and the terminal
 draw, so each of the others is a line in it once what it decides is built. A setting nobody

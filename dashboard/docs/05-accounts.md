@@ -1,6 +1,7 @@
 # Accounts and sign-in
 
-Accounts are by invitation only. There's no open sign-up page.
+Accounts are by invitation only, unless whoever runs the relay
+[lets people join](#letting-people-join).
 
 ## The first account
 
@@ -22,6 +23,31 @@ links in the **Admin** tab. Each works once and
 expires after 7 days, and unused ones can be revoked. Send the link to the
 person; they choose their own email and password.
 
+## Letting people join
+
+Under **Admin → Joining**, someone who may change it chooses who can have an account without
+an invite. Invite links keep working whatever it says.
+
+| Who can join | What happens |
+|---|---|
+| **Only who's invited** | There's no way to ask. How every relay starts. |
+| **Anyone, once approved** | The sign-in page has **Ask for an account**. They choose an email and a password, and can say who they are. Nothing works until someone approves them. |
+| **Anyone** | The sign-in page has **Create an account**, and they're in. Think twice on a relay anyone can reach. |
+
+![Joining set to anyone once approved, and two people who ask to join](images/asking-to-join.png)
+
+Those who asked are listed first in the **Admin** tab, for whoever may
+[approve them](#who-runs-the-relay).
+
+- **Approve** lets them in. **Refuse** deletes what they entered; they can ask again.
+- **What they say about themselves isn't checked.** *Not confirmed* means that not even the
+  address is known to be theirs.
+- With a [mail server](/docs/relay#email), those who may approve are told that someone waits, at
+  most once an hour, and people are told the answer.
+- Someone who gives an address that already has an account gets the same answer as anyone, and
+  the address's owner is told by email. Without a mail server or approval that can't be hidden.
+- One address can ask for 5 accounts an hour, and at most 200 people can wait at once.
+
 ## Who runs the relay
 
 Under **Admin → Groups**, share out the work of running the relay. Give a group a name,
@@ -32,9 +58,9 @@ several groups may do what any of them allows.
 
 | Part | What you can tick |
 |---|---|
-| **Accounts** | See them, invite people, disable and enable them, reset their two-factor, lift their [limits on addresses](#limit-where-your-account-works) |
+| **Accounts** | See them, invite people, approve or refuse [those who ask](#letting-people-join), disable and enable them, reset their two-factor, lift their [limits on addresses](#limit-where-your-account-works) |
 | **Activity** | See sign-ins and what's done on the relay itself, see what's done on machines, see names of machines and which are online. The last two only as far as the relay's settings [show them](/docs/relay#what-operators-see) |
-| **Settings** | See them, change each part of them: security, what new machines are recommended, what operators see, limits, alerts, how long things are kept |
+| **Settings** | See them, change each part of them: who can join, security, what new machines are recommended, what operators see, limits, alerts, how long things are kept |
 | **Groups** | See them and who is in them, put people in them and take them out, make, change and remove them |
 
 *Everything* also covers whatever a later Hawk adds. **Administrators** has it, and is there
@@ -164,9 +190,15 @@ If the relay has a mail server (see
 [Running the relay](/docs/relay#email)), new accounts get a link to
 confirm their address. It works for 24 hours, in any browser.
 
-Until the address is confirmed, the account can sign in, but **can't add
-machines, and no one can share a machine with it**. The dashboard shows a
-banner with **Send the link again**, usable once a minute.
+**The account can't sign in until its address is confirmed.** Signing in with
+the right password sends the link again, at most once a minute. Accounts nobody
+invited are deleted if the link isn't opened in time.
+
+Those who [run the relay](#who-runs-the-relay) can sign in without, so they can
+mend a mail server that doesn't work, or turn off **Confirmed email needed** under
+**Admin → Joining**. Then everyone can sign in without, but until the address is
+confirmed the account **can't add machines, and no one can share a machine with
+it**. The dashboard shows a banner with **Send the link again**.
 
 The relay also emails you when your sign-in settings change: a passkey or
 an authenticator added or removed, new recovery codes, a sign-in with a

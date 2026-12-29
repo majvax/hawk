@@ -215,6 +215,7 @@ and a change counts at once, with no restart:
 
 | Part | Settings |
 |---|---|
+| **Joining** | [Who can have an account](/docs/accounts#letting-people-join): only who's invited, anyone once approved, or anyone; and whether an [email has to be confirmed](/docs/accounts#email-confirmation) first |
 | **Security** | [Two-factor for every account](/docs/accounts#requiring-it-for-everyone), how long a browser is trusted, and [which addresses may connect](#limit-who-can-connect) |
 | **New machines** | [What setup recommends](#recommend-settings-for-new-machines) |
 | **What operators see** | [Names of machines and which are online, and what's done on them](#what-operators-see) |
@@ -388,8 +389,8 @@ sudo /opt/hawk/hawk-relay status
 In Docker: `docker compose exec relay hawk-relay status`.
 
 **`hawk-relay manage`** puts all of it on one screen that keeps itself up to
-date: an overview, the users, the machines, what happened lately, the groups and the settings. The keys are
-at the bottom: invite someone, disable an account, reset someone's
+date: an overview, the users, the machines, what happened lately, the groups, the settings and those who ask to join. The keys are
+at the bottom: invite someone, approve someone, disable an account, reset someone's
 two-factor, put someone in a group, back up, update. It asks before it changes anything.
 
 | Command | What it does |
@@ -404,13 +405,15 @@ two-factor, put someone in a group, back up, update. It asks before it changes a
 | `machines` | Every machine, whose it is, whether it's online and its release, if the settings [show them](#what-operators-see). |
 | `activity` | The last 100 things that happened, as far as the settings [show them](#what-operators-see). The dashboard's **Admin → Activity** has the rest. |
 | `invite` | Makes an invite link, for one new account. |
+| `asking` | Those who [asked for an account](/docs/accounts#letting-people-join) and wait for an answer. |
+| `approve <email>`, `refuse <email>` | Lets one of them in, or not, which deletes what they entered. |
 | `disable <email>`, `enable <email>` | Signs someone out and keeps them out, or lets them back in. Not the last one who may do everything. |
 | `reset-two-factor <email>` | For someone who lost their second factor and their recovery codes. It works on an administrator's account too. |
 | `clear-networks <email>` | Lifts an account's [limits on where it can be used from](/docs/accounts#limit-where-your-account-works). |
 | `backup` | Backs up the database now, into the [backups' folder](#scheduled-backups). It counts as one of those kept. |
 | `update`, `update --check` | Installs the newest release, or only looks for one. For a relay installed by hawk-setup. |
 
-`status`, `users`, `groups`, `settings`, `machines`, `activity`, `invite` and `backup` take
+`status`, `users`, `asking`, `groups`, `settings`, `machines`, `activity`, `invite` and `backup` take
 `--json`, for scripts. A command that fails says why and exits with something other
 than 0.
 
