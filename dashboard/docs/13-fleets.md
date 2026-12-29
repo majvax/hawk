@@ -48,6 +48,34 @@ terminal … on 2 machines.* If you have two-factor on, it can ask for a fresh c
   is marked *From Example Ltd* there. One that covers `Paris` doesn't reach Lyon.
 - **Changes apply at once**, to everyone in the group.
 
+## Settings
+
+A fleet's **Settings** are for every machine in it, those added later included. Turn
+terminals on for a whole office, keep every history for 30 days, or turn files off
+everywhere, with one change.
+
+![The settings of the fleet Paris: terminals on, files off as in Example Ltd, and what saving would do](images/fleet-settings.png)
+
+- **What the nearest fleet says counts.** Paris can say something else than Example Ltd.
+  What no fleet sets is each machine's own, from its [config file](/docs/machine-config).
+- **It counts more than the machine's file**, and goes back to that once the fleet no
+  longer says anything. The machine's **Config** tab marks it with the fleet's name.
+- **Before you save, a sentence says what it does**, and to how many machines: *Terminals on,
+  for 500 machines.*
+- **Machines follow within seconds**, or when they're next online. Nothing restarts.
+
+It takes *Change its config*. Turning on what lets people do more (terminals, scripts,
+System, files, every display) also takes **Loosen settings**.
+
+**Each machine decides whether that can be done from afar.** By default it can't: a fleet can
+turn terminals off, and only someone at the machine can turn them on. Install a
+company's machines with `--loosen-from-afar on` to decide it from here. See
+[Letting people do more from afar](/docs/machine-config#letting-people-do-more-from-afar).
+
+**Two settings only go one way**, under *Who decides*: new versions of Hawk, and letting
+people do more. A fleet can make them stricter, and each machine then keeps that for good.
+Going back takes someone at each of them.
+
 ## What can they do here?
 
 Open a fleet and press **What can they do here?** beside someone. It lists what they may do
@@ -75,6 +103,9 @@ These ticks, under **The fleet**, let people do what only the owner could:
 | **Create fleets inside** | And rename them |
 | **Remove fleets** | Once empty |
 
+A fleet's [settings](#settings) take *Change its config* and *Loosen settings*, under **The
+machine**.
+
 **Nobody can give more than they have.** Somebody with *Change groups* on Paris can only
 make groups for Paris, with what they may do there themselves, and for no longer than they
 have it. Machines check that too, so the relay can't get around it.
@@ -90,4 +121,4 @@ The **Administrators** set has all of these.
   administrator on one of the machines can read the rest.
   [It will be split later](https://github.com/majvax/hawk/issues/115).
 - **The [activity log](/docs/accounts#activity)** has every change: who made a group, who
-  put whom in it, and which machine was moved where.
+  put whom in it, which machine was moved where, and what settings were changed.

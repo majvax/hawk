@@ -81,7 +81,9 @@ fleet's list in `client/src/fleet.rs`, `dashboard/src/security/fleet.ts` and
   answer (the schema, the values, or why a change was refused) uses an
   eighth per-viewer key with its own counter. The relay passes requests on
   for `config.see`, and changes for `config.change`, elevated;
-  the machine checks the permission and every value again. At most 16 KB a
+  the machine checks the permission and every value again, and takes one that lets
+  people do more only with `config.loosen` and if its own file allows that from afar.
+  A fleet's settings are in its signed list instead, which the relay can read. At most 16 KB a
   request, one a second per dashboard.
 - **Without the screen**, a viewer never gets the
   stream key, and the relay neither starts capture for them nor forwards

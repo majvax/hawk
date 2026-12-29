@@ -37,6 +37,14 @@ Each release's section becomes its release notes (see
   given to others, who can never give more than they have. In the native app too.
   **Update the relay and the app together:** older apps can't add machines to this relay.
   See [Fleets and groups](/docs/fleets).
+- **Settings for a whole fleet.** Turn terminals on for an office, or files off everywhere,
+  with one change on the fleet's page. Machines follow within seconds, without a
+  restart, and so do changes in the Config tab. **What lets people do more can only be turned
+  on at the machine**, unless it's installed with `--loosen-from-afar on` or its file says
+  `loosen = "auto"` under `[[remote]]`, so someone in your account can't open a terminal
+  where there was none. It takes the new tick *Loosen settings*. In the native app too.
+  Update the relay, the machines and the app together. See
+  [Settings](/docs/fleets#settings).
 - **A script on many machines.** Write it once on the new **Scripts** page,
   choose the machines, Linux or Windows, and read what they all said in one
   place: what failed first, and those that said the same together. Try it on one

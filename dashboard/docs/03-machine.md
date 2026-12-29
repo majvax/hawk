@@ -87,6 +87,7 @@ hawk-setup install agent --relay relay.example.com --pin wqsPIpg8...xW0= --code 
 | `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
 | `--files` | `on` or `off`: file transfer into and out of one folder. Off on a new machine; left out, a repair keeps what's set. |
 | `--shell` | `on` or `off`: a shell for the owner and those they allow one. Off on a new machine; left out, a repair keeps what's set. |
+| `--loosen-from-afar` | `on` or `off`: whether shells, files and whatever else lets people do more can be turned on [from the dashboard and its fleet](/docs/machine-config#letting-people-do-more-from-afar), or only at the PC. Off on a new machine; left out, a repair keeps what's set. |
 | `--quiet` | Print only warnings and errors. |
 
 Run it again with a different `--relay` or `--pin` to change them; the
@@ -134,7 +135,8 @@ mouse and keyboard. There's no sound or clipboard yet. The agent is one program,
 
    **Shells, scripts and files are off**, as on Windows. Add `--shell on` or
    `--files on` to have them, or turn them on later in its
-   [config file](#its-config-file).
+   [config file](#its-config-file). With `--loosen-from-afar on`, you can turn
+   them on from the dashboard too.
 
 That's all: it runs now, and whenever the machine does. It needs systemd, which
 most distributions have. Its log is `journalctl -u hawk-agent`.
@@ -214,7 +216,7 @@ desktop by itself once you sign in, within 15 seconds.
 What viewers may do is decided on the machine, by the same
 [config file](/docs/machine-config#on-linux) as on Windows, with the same
 defaults and the same locked settings. It's `/etc/hawk-agent/config.toml`, which
-only root can change, and the owner sees it in the **Config** tab.
+only root can change, and those who may see and change it in the **Config** tab.
 
 To turn shells on, set `enabled = true` under `[[shell]]`, then restart it:
 
@@ -222,7 +224,7 @@ To turn shells on, set `enabled = true` under `[[shell]]`, then restart it:
 sudo systemctl restart hawk-agent
 ```
 
-![A Linux machine's Config tab, with the locked settings marked](images/linux-config.png)
+![A Linux machine's Config tab, with what its fleets decide and the locked settings marked](images/linux-config.png)
 
 ### Good to know
 

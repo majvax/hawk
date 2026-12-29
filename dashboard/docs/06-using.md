@@ -484,10 +484,11 @@ while leaving shells on. Schedules don't run meanwhile either.
 
 The machine's [config file](/docs/machine-config) as a form, while
 connected. If you may change it, you can edit what
-isn't locked, after confirming it's you, and **Save**. The machine checks
-every change and says why if it refuses one. Settings marked **after
-restart** wait for the machine's agent to start again; the rest apply at
-once.
+isn't locked or decided by its [fleet](/docs/fleets#settings), after confirming it's you, and
+**Save**. The machine checks every change and says why if it refuses one. Settings marked
+**after restart** wait for the machine's agent to start again; the rest apply at
+once. What lets people do more, such as terminals, may only be turned on
+[at the machine](/docs/machine-config#letting-people-do-more-from-afar).
 
 ## Who's watching
 

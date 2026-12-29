@@ -105,6 +105,9 @@ have to trust with your screen.
 - **It only lets in viewers a signed share or group is for**, and only for
   what that allows. It also enforces its own config file, whatever
   the dashboard shows.
+- **Terminals, files and System can't be turned on from afar**, even with the owner's
+  password, unless someone at the machine
+  [allowed it](/docs/machine-config#letting-people-do-more-from-afar). Turning them off always can.
 
 ## Protecting your account
 
