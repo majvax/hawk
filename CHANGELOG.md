@@ -45,6 +45,13 @@ Each release's section becomes its release notes (see
   where there was none. It takes the new tick *Loosen settings*. In the native app too.
   Update the relay, the machines and the app together. See
   [Settings](/docs/fleets#settings).
+- **Time to stop what's wrong.** A machine can wait a day before new access or a looser
+  setting counts, or have new access accepted by someone at the machine. Those who could stop it are told, and
+  the fleet's page and the machine's Sharing tab list what waits. Choose it when installing,
+  with `--new-access wait` or `accept` and `--loosen-from-afar wait`, or in the setup
+  window. A fleet can ask it of all its machines. Accept at the machine in the setup window,
+  or with `hawk-setup waiting --accept` or `sudo hawk-agent waiting --accept`. Taking access away
+  never waits. In the native app too. See [New access](/docs/machine-config#new-access).
 - **A script on many machines.** Write it once on the new **Scripts** page,
   choose the machines, Linux or Windows, and read what they all said in one
   place: what failed first, and those that said the same together. Try it on one

@@ -90,7 +90,9 @@ enabled = true           # the Analytics, Processes and Inventory tabs
 history_days = 7         # how long the machine keeps its history, 1 to 90
 
 [[remote]]
-loosen = "machine"       # auto | machine: where terminals, files and the like can be turned on
+loosen = "machine"       # auto | wait | machine: where terminals, files and the like can be turned on
+access = "auto"          # auto | wait | accept: when somebody given access here has it
+wait_hours = 24          # how long "wait" is, 1 to 720
 
 [[locked]]               # what can only be changed here; see below
 keys = ["shell.command", "files.drop_dir", "relay.url", "update.manifest_url", "update.public_key"]
@@ -129,23 +131,70 @@ turned **on** only at the machine, unless it allows otherwise:
 
 ```toml
 [[remote]]
-loosen = "auto"          # auto | machine
+loosen = "auto"          # auto | wait | machine
 ```
 
 - **`machine`**, the default: only someone at the machine can turn them on, with this file or
   `hawk-setup`. The Config tab marks them **Only at the machine**.
+- **`wait`**: the machine's [fleet](/docs/fleets#settings) can, and it counts a day later. Until
+  then it can be [stopped](#what-waits). The Config tab marks them **By its fleet, or there**.
 - **`auto`**: from the dashboard and the machine's fleet too, by its owner and those with
   *Loosen settings* ticked. That's for a company's machines, which nobody wants to visit
   one by one.
 
-**It only goes one way from afar.** It can be set from `auto` to `machine` in the dashboard,
-and from then on only someone at the machine can set it back. `update.policy` works the
-same way: from `auto` to `notify` to `off`.
+**It only goes one way from afar.** It can be set from `auto` to `wait` to `machine` in the
+dashboard, and from then on only someone at the machine can set it back. `access`, `wait_hours`
+and `update.policy` work the same way: only stricter, or longer.
 
-To answer it while installing, use `--loosen-from-afar on`, or tick **Let these be turned
-on from afar** in the setup window.
+To answer it while installing, use `--loosen-from-afar on`, `wait` or `off`, or choose it in the
+setup window.
 
 If something in the file is wrong, nothing can be turned on from afar until it's fixed.
+
+## New access
+
+When you share a machine or put someone in a group, they can use it at once. A machine can be
+more careful, so that someone in your account can't quickly let others in:
+
+```toml
+[[remote]]
+access = "wait"          # auto | wait | accept
+wait_hours = 24
+```
+
+- **`auto`**, the default: at once.
+- **`wait`**: a day later, or however long `wait_hours` says.
+- **`accept`**: once someone at the machine accepts it.
+
+It's for whatever gives somebody more: a share, a group, another tick, a later end. **Taking
+away always counts at once.** The owner of the fleet has everything from the start.
+
+While installing it's `--new-access auto`, `wait` or `accept`, or **New access** in the
+setup window.
+
+### What waits
+
+![What waits on the machines of the fleet Paris: somebody new, until it's accepted there, and terminals, until the next day](images/waiting.png)
+
+- **Everyone who could stop it is told**, by the ways their
+  [alerts](/docs/analytics#alerts) go, or by email.
+- **It's listed under Waiting**, on the fleet's page and in the machine's **Sharing** tab, with
+  who it's from and when it counts.
+- **To stop it, take it back:** end the share, take them out of the group, or change the
+  setting back.
+- **To have it now, accept it at the machine**, as its administrator. On Windows, open
+  `hawk-setup` and press **Accept**, or use the first command here. On Linux, use the second:
+
+  ```sh
+  hawk-setup waiting --accept
+  sudo hawk-agent waiting --accept
+  ```
+
+  Without `--accept`, they only list what waits.
+- **Someone new who connects too early** is told that it still waits, and until when. A share
+  for one visit isn't used up by that.
+
+The machine keeps to this itself, by its own clock, so the relay can't shorten it.
 
 ## Locked settings
 
