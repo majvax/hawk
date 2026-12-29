@@ -31,7 +31,8 @@ describe("a fleet's settings", () => {
       expect(entry.includes("Afar::stricter"), key).toBe(looser !== undefined);
       expect(entry.includes("Afar::onwards"), key).toBe(forGood === true);
       if (hint === "On Windows") continue;
-      const one = linux.split(key === "remote.loosen" ? "key: LOOSEN" : `key: "${key}"`)[1]?.split(/Setting \{|\n\];/)[0] ?? "";
+      const named: Record<string, string> = { "remote.loosen": "LOOSEN", "remote.access": "ACCESS", "remote.wait_hours": "WAIT" };
+      const one = linux.split(`key: ${named[key] ?? `"${key}"`}`)[1]?.split(/Setting \{|\n\];/)[0] ?? "";
       expect(one.includes("Afar::Stricter"), key).toBe(looser !== undefined);
       expect(one.includes("Afar::Onwards"), key).toBe(forGood === true);
     }

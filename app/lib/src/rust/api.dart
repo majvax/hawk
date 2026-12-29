@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `change`, `chord`, `files`, `fleet_shown`, `identity`, `input`, `learn`, `list`, `lock`, `metrics_header`, `own_list`, `settings`, `unix_seconds`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -962,6 +962,9 @@ class Machine {
   /// The access ends with one visit.
   final bool singleView;
 
+  /// What doesn't count yet there, for those who may see who has access.
+  final List<WaitingChange> waiting;
+
   /// Who is watching; only the owner is told.
   final List<String>? watching;
 
@@ -1005,6 +1008,7 @@ class Machine {
     this.lastSeen,
     this.accessEnds,
     required this.singleView,
+    required this.waiting,
     this.watching,
     this.tags,
   });
@@ -1046,6 +1050,7 @@ class Machine {
       lastSeen.hashCode ^
       accessEnds.hashCode ^
       singleView.hashCode ^
+      waiting.hashCode ^
       watching.hashCode ^
       tags.hashCode;
 
@@ -1089,6 +1094,7 @@ class Machine {
           lastSeen == other.lastSeen &&
           accessEnds == other.accessEnds &&
           singleView == other.singleView &&
+          waiting == other.waiting &&
           watching == other.watching &&
           tags == other.tags;
 }
@@ -1585,6 +1591,50 @@ enum TransferState {
   done,
   failed,
   cancelled,
+}
+
+/// A change to its fleet that lets people do more on a machine, which it waits
+/// with.
+class WaitingChange {
+  final PlatformInt64 number;
+
+  /// Unix seconds; None until someone at the machine accepts it.
+  final PlatformInt64? until;
+
+  /// The address of who made it, and of those it lets do more: some of them,
+  /// if they're many.
+  final String by;
+  final List<String> people;
+
+  /// The settings that let people do more, as in the fleet's list.
+  final String settings;
+
+  const WaitingChange({
+    required this.number,
+    this.until,
+    required this.by,
+    required this.people,
+    required this.settings,
+  });
+
+  @override
+  int get hashCode =>
+      number.hashCode ^
+      until.hashCode ^
+      by.hashCode ^
+      people.hashCode ^
+      settings.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is WaitingChange &&
+          runtimeType == other.runtimeType &&
+          number == other.number &&
+          until == other.until &&
+          by == other.by &&
+          people == other.people &&
+          settings == other.settings;
 }
 
 /// One of this account's that a machine hasn't taken.

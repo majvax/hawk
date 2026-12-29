@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::Receiver;
 use tokio::time::MissedTickBehavior;
 
-use crate::api::{AppEvent, Machine, PcDisplay, ScriptEvent, SoundOutput, lock};
+use crate::api::{AppEvent, Machine, PcDisplay, ScriptEvent, SoundOutput, WaitingChange, lock};
 use crate::files::{self, Files};
 use crate::pictures::Pictures;
 use crate::sound::Sound;
@@ -87,6 +87,11 @@ fn names(permissions: &Permissions) -> Vec<String> {
     permissions.iter().map(str::to_owned).collect()
 }
 
+fn waiting(change: &protocol::WaitingChange) -> WaitingChange {
+    let protocol::WaitingChange { number, until, by, people, settings } = change.clone();
+    WaitingChange { number: number.try_into().unwrap_or(i64::MAX), until, by, people, settings }
+}
+
 fn list(machines: &[protocol::Machine]) -> Vec<Machine> {
     let mut machines: Vec<_> = machines
         .iter()
@@ -126,6 +131,7 @@ fn list(machines: &[protocol::Machine]) -> Vec<Machine> {
             last_seen: machine.last_seen_at,
             access_ends: machine.access_expires_at,
             single_view: machine.single_view,
+            waiting: machine.waiting.iter().map(waiting).collect(),
             tags: machine.tags.clone(),
             watching: machine.viewers.clone(),
         })

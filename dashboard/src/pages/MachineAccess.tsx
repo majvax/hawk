@@ -41,6 +41,7 @@ import {
   recipient,
 } from "./People.js";
 import { PermissionPicker } from "./PermissionPicker.js";
+import { Waiting } from "./Waiting.js";
 
 export function SharingPanel({ machine, identity }: { machine: Machine; identity: Identity }): JSX.Element {
   const fits = (feature: Feature): boolean => hasFeature(machine, feature);
@@ -167,6 +168,8 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
           }}
         />
       )}
+
+      <Waiting machines={[machine]} one />
 
       <div className="block">
         <div className="block-head">

@@ -57,6 +57,13 @@ class Setting {
       (value is bool && refused.contains(!(value as bool))) ||
       (type == SettingType.choice && choices.every((one) => one == value || refused.contains(one)));
 
+  /// Whether its fleet can still turn on what can't be turned on from here:
+  /// the machine waits before that counts, and tells of it.
+  bool byFleet(List<Setting> all) =>
+      all.any((one) => one.key == 'remote.loosen' && one.value == 'wait') &&
+      key != 'update.policy' &&
+      table != 'remote';
+
   /// Whether only someone at the machine could undo a change of it to [next].
   bool oneWay(Object? next) => next != value && refused.contains(value) && !refused.contains(next);
 

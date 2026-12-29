@@ -3856,6 +3856,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<WaitingChange> dco_decode_list_waiting_change(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_waiting_change).toList();
+  }
+
+  @protected
   List<WaitingScript> dco_decode_list_waiting_script(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_waiting_script).toList();
@@ -3890,8 +3896,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Machine dco_decode_machine(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 37)
-      throw Exception('unexpected arr length: expect 37 but see ${arr.length}');
+    if (arr.length != 38)
+      throw Exception('unexpected arr length: expect 38 but see ${arr.length}');
     return Machine(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
@@ -3928,8 +3934,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       lastSeen: dco_decode_opt_box_autoadd_i_64(arr[32]),
       accessEnds: dco_decode_opt_box_autoadd_i_64(arr[33]),
       singleView: dco_decode_bool(arr[34]),
-      watching: dco_decode_opt_list_String(arr[35]),
-      tags: dco_decode_opt_list_String(arr[36]),
+      waiting: dco_decode_list_waiting_change(arr[35]),
+      watching: dco_decode_opt_list_String(arr[36]),
+      tags: dco_decode_opt_list_String(arr[37]),
     );
   }
 
@@ -4273,6 +4280,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BigInt dco_decode_usize(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dcoDecodeU64(raw);
+  }
+
+  @protected
+  WaitingChange dco_decode_waiting_change(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    return WaitingChange(
+      number: dco_decode_i_64(arr[0]),
+      until: dco_decode_opt_box_autoadd_i_64(arr[1]),
+      by: dco_decode_String(arr[2]),
+      people: dco_decode_list_String(arr[3]),
+      settings: dco_decode_String(arr[4]),
+    );
   }
 
   @protected
@@ -5020,6 +5042,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<WaitingChange> sse_decode_list_waiting_change(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <WaitingChange>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_waiting_change(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<WaitingScript> sse_decode_list_waiting_script(
     SseDeserializer deserializer,
   ) {
@@ -5096,6 +5132,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_lastSeen = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_accessEnds = sse_decode_opt_box_autoadd_i_64(deserializer);
     var var_singleView = sse_decode_bool(deserializer);
+    var var_waiting = sse_decode_list_waiting_change(deserializer);
     var var_watching = sse_decode_opt_list_String(deserializer);
     var var_tags = sse_decode_opt_list_String(deserializer);
     return Machine(
@@ -5134,6 +5171,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       lastSeen: var_lastSeen,
       accessEnds: var_accessEnds,
       singleView: var_singleView,
+      waiting: var_waiting,
       watching: var_watching,
       tags: var_tags,
     );
@@ -5544,6 +5582,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   BigInt sse_decode_usize(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getBigUint64();
+  }
+
+  @protected
+  WaitingChange sse_decode_waiting_change(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_number = sse_decode_i_64(deserializer);
+    var var_until = sse_decode_opt_box_autoadd_i_64(deserializer);
+    var var_by = sse_decode_String(deserializer);
+    var var_people = sse_decode_list_String(deserializer);
+    var var_settings = sse_decode_String(deserializer);
+    return WaitingChange(
+      number: var_number,
+      until: var_until,
+      by: var_by,
+      people: var_people,
+      settings: var_settings,
+    );
   }
 
   @protected
@@ -6263,6 +6318,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_waiting_change(
+    List<WaitingChange> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_waiting_change(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_waiting_script(
     List<WaitingScript> self,
     SseSerializer serializer,
@@ -6332,6 +6399,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_i_64(self.lastSeen, serializer);
     sse_encode_opt_box_autoadd_i_64(self.accessEnds, serializer);
     sse_encode_bool(self.singleView, serializer);
+    sse_encode_list_waiting_change(self.waiting, serializer);
     sse_encode_opt_list_String(self.watching, serializer);
     sse_encode_opt_list_String(self.tags, serializer);
   }
@@ -6676,6 +6744,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_usize(BigInt self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putBigUint64(self);
+  }
+
+  @protected
+  void sse_encode_waiting_change(WaitingChange self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_64(self.number, serializer);
+    sse_encode_opt_box_autoadd_i_64(self.until, serializer);
+    sse_encode_String(self.by, serializer);
+    sse_encode_list_String(self.people, serializer);
+    sse_encode_String(self.settings, serializer);
   }
 
   @protected

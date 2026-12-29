@@ -88,7 +88,7 @@ export function FleetSettings({
           {changes.map(({ text, kind }) => (
             <p key={text} className={kind === "" ? "prose" : "prose warn"}>
               {text}
-              {kind === "looser" && " This can let people do more. Machines that keep that to themselves don't take it."}
+              {kind === "looser" && " This can let people do more. Machines that keep that to themselves don't take it, and those that wait do later."}
               {kind === "for good" && " Going back takes someone at each of them."}
             </p>
           ))}

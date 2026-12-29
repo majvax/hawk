@@ -78,7 +78,8 @@ class _FleetSettingsBlockState extends State<FleetSettingsBlock> {
                         switch (weight) {
                           Weight.none => '',
                           Weight.looser =>
-                            ' This can let people do more. Machines that keep that to themselves don\'t take it.',
+                            ' This can let people do more. Machines that keep that to themselves don\'t take it, and '
+                                'those that wait do later.',
                           Weight.forGood => ' Going back takes someone at each of them.',
                         },
                     style: TextStyle(height: 1.45, color: weight == Weight.none ? Hawk.fg : Hawk.warn),

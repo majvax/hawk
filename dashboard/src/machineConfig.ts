@@ -103,6 +103,13 @@ export const isFixed = (setting: ConfigSetting): boolean =>
   (setting.type === "boolean" && setting.refused.includes(!setting.value)) ||
   (setting.type === "choice" && setting.choices.every((one) => one === setting.value || setting.refused.includes(one)));
 
+// Whether its fleet can still turn on what can't be turned on from here: the
+// machine waits before that counts, and tells of it.
+export const byFleet = (settings: readonly ConfigSetting[], setting: ConfigSetting): boolean =>
+  settings.some(({ key, value }) => key === "remote.loosen" && value === "wait") &&
+  setting.key !== "update.policy" &&
+  !setting.key.startsWith("remote.");
+
 // Whether only someone at the machine could undo a change of it to `value`.
 export const isOneWay = (setting: ConfigSetting, value: SettingValue): boolean =>
   value !== setting.value && setting.refused.includes(setting.value) && !setting.refused.includes(value);

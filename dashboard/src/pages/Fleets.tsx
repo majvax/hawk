@@ -42,6 +42,7 @@ import {
 } from "./People.js";
 import { FleetSettings } from "./FleetSettings.js";
 import { PermissionPicker } from "./PermissionPicker.js";
+import { Waiting } from "./Waiting.js";
 
 const ALL_FIT = (): boolean => true;
 
@@ -381,6 +382,8 @@ function FleetPane({ id, onEnroll, ...shown }: Shown & { id: string; onEnroll: (
             </div>
           </form>
         )}
+
+        <Waiting machines={machinesIn(fleet, new Set([place])).flatMap((id) => machines.get(id) ?? [])} />
 
         <div className="block">
           <div className="block-head">

@@ -109,8 +109,22 @@ const fleetOptions = <({String name, List<FleetOption> settings})>[
       FleetOption(
         'remote.loosen',
         'Letting people do more',
-        [('machine', 'Only at the machine')],
+        [('wait', 'By its fleet, after a wait'), ('machine', 'Only at the machine')],
         hint: 'Terminals, files, System and every display',
+        forGood: true,
+      ),
+      FleetOption(
+        'remote.access',
+        'New access counts',
+        [('wait', 'After a wait'), ('accept', 'Once accepted at the machine')],
+        hint: 'For people who are given something new, not when it\'s taken away',
+        forGood: true,
+      ),
+      FleetOption(
+        'remote.wait_hours',
+        'The wait',
+        [('24', 'A day'), ('72', '3 days'), ('168', 'A week')],
+        hint: 'Where something waits; those who could stop it are told at once',
         forGood: true,
       ),
     ],

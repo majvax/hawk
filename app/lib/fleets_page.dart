@@ -13,6 +13,7 @@ import 'permissions.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
+import 'waiting.dart';
 import 'widgets.dart';
 
 // Fleets inside fleets, with the machines, groups and people of each; a
@@ -497,6 +498,7 @@ class _FleetPaneState extends State<_FleetPane> {
     ]..sort((a, b) => _machineName(widget.machines, a).compareTo(_machineName(widget.machines, b)));
     final inside = fleet.fleets.any((inner) => inner.parent == id);
     final all = fleet.machinesIn([_here]).length;
+    final machines = {for (final machine in widget.machines) machine.id: machine};
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -521,6 +523,9 @@ class _FleetPaneState extends State<_FleetPane> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (_inside case final isNew?) _naming(isNew ? 'A new fleet in $name' : 'Rename $name', isNew),
+              WaitingBlock([
+                for (final id in fleet.machinesIn([_here])) ?machines[id],
+              ]),
               Block(
                 'Machines',
                 children: [

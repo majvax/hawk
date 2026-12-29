@@ -134,12 +134,19 @@ class _ConfigPaneState extends State<ConfigPane> {
         if (setting.fleet case final fleet?)
           Tooltip(message: 'Set for the whole fleet: change it on the Fleets page', child: Tag('From $fleet'))
         else if (setting.fixed && !setting.locked && widget.config.writable)
-          const Tooltip(
-            message:
-                'It lets people do more. That\'s for someone at the machine, or takes “Loosen settings” where the '
-                'machine has remote.loosen on auto',
-            child: Tag('Only at the machine'),
-          ),
+          setting.byFleet(widget.config.settings)
+              ? const Tooltip(
+                  message:
+                      'It lets people do more. This machine waits before that counts, so it\'s set for its fleet, on the '
+                      'Fleets page',
+                  child: Tag('By its fleet, or there'),
+                )
+              : const Tooltip(
+                  message:
+                      'It lets people do more. That\'s for someone at the machine, or takes “Loosen settings” where the '
+                      'machine has remote.loosen on auto',
+                  child: Tag('Only at the machine'),
+                ),
         if (!setting.live)
           const Tooltip(
             message: 'Takes effect when the machine\'s agent next starts',
