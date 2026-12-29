@@ -1695,7 +1695,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(kims);
       await tester.pumpAndSettle();
-      expect(find.textContaining('WHAT CAN KIM@EXAMPLE.COM DO HERE?'), findsOneWidget);
+      // Below everyone, and brought into view.
+      expect(
+        tester.getBottomLeft(find.textContaining('WHAT CAN KIM@EXAMPLE.COM DO HERE?')).dy,
+        lessThan(size.height - 60),
+      );
       expect(find.textContaining('Watch the screen, Sound'), findsOneWidget);
       await picture(tester, 'fleet-can-$name');
 
