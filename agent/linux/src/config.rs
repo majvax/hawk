@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use hawk_client::api::RelayAddress;
 use hawk_client::crypto::{sha256, to_base64};
 use hawk_client::fleet::Inner;
+use hawk_client::recommended::{CHOICES, Said};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
@@ -404,6 +405,16 @@ impl Config {
         self.text("stream.quality")
     }
 
+    /// The settings [`crate::unix`] asks about, as they are.
+    pub fn chosen(&self) -> Said {
+        let text = |value: &Value| match value {
+            Value::Flag(flag) => flag.to_string(),
+            Value::Number(number) => number.to_string(),
+            Value::Text(text) => text.clone(),
+        };
+        CHOICES.iter().filter_map(|choice| Some((choice.key.to_owned(), text(self.values.get(choice.key)?)))).collect()
+    }
+
     pub fn only_primary(&self) -> bool {
         self.text("displays.shareable") != "all"
     }
@@ -762,12 +773,8 @@ wait_hours = 24
 #[derive(Debug, Default)]
 pub struct Wanted {
     pub relay: Option<RelayAddress>,
-    pub shells: Option<bool>,
-    pub files: Option<bool>,
-    /// Whether these can be turned on from afar, as the file says it.
-    pub loosen: Option<&'static str>,
-    /// When new access counts, likewise.
-    pub access: Option<&'static str>,
+    /// By its keys (client/src/recommended.rs).
+    pub settings: Said,
 }
 
 /// Where it is.
@@ -812,19 +819,23 @@ impl ConfigFile {
         let failed = |why: String| format!("{}: {why}", self.0.display());
         let text = self.text().map_err(failed)?.unwrap_or_else(|| NEW.to_owned());
         let mut document = document(&text).map_err(failed)?;
-        let changes = [
-            ("shell.enabled", wanted.shells.map(Value::Flag)),
-            ("files.enabled", wanted.files.map(Value::Flag)),
-            (LOOSEN, wanted.loosen.map(|choice| Value::Text(choice.to_owned()))),
-            (ACCESS, wanted.access.map(|choice| Value::Text(choice.to_owned()))),
-            ("relay.url", wanted.relay.as_ref().map(|relay| Value::Text(relay.machine_socket()))),
-        ];
-        for (key, value) in changes.into_iter().filter_map(|(key, value)| Some((key, value?))) {
-            set(&mut document, find(key).expect("it's a setting"), &value).map_err(failed)?;
+        let mut change = |setting: &Setting, value: &Value| set(&mut document, setting, value).map_err(failed);
+        if let Some(relay) = &wanted.relay {
+            change(find("relay.url").expect("it's a setting"), &Value::Text(relay.machine_socket()))?;
+        }
+        for (key, said) in &wanted.settings {
+            // Some are for Windows alone.
+            let Some(setting) = find(key) else { continue };
+            change(setting, &setting.parse(said).ok_or_else(|| failed(format!("{key} can't be {said}")))?)?;
         }
         let text = document.to_string();
         Config::parse(&text).map_err(failed)?;
         Ok(text)
+    }
+
+    /// Whether there's none yet.
+    pub fn is_new(&self) -> bool {
+        matches!(self.text(), Ok(None))
     }
 
     pub fn save(&self, text: &str) -> Result<(), String> {
@@ -901,6 +912,7 @@ mod tests {
     use super::*;
     use crate::state::tests::Scratch;
     use hawk_client::fleet::Settings;
+    use hawk_client::recommended::{looser, recommended};
     use std::os::unix::fs::PermissionsExt;
 
     fn file(name: &str, text: &str) -> (Scratch, ConfigFile) {
@@ -928,22 +940,27 @@ mod tests {
         assert!(!config.shells() && !config.scripts() && !config.only_primary() && config.relay().is_none());
         assert_eq!((config.quality(), config.keep_minutes(), config.history_days()), ("auto", 480, Some(7)));
 
-        let set_up = |relay: &RelayAddress, shells| {
-            let wanted = Wanted { relay: Some(relay.clone()), shells, ..Wanted::default() };
+        let on = |key: &str| Said::from([(key.to_owned(), "true".to_owned())]);
+        let set_up = |relay: &RelayAddress, settings| {
+            let wanted = Wanted { relay: Some(relay.clone()), settings };
             file.save(&file.set_up(&wanted).unwrap()).unwrap();
             file.load()
         };
         let relay = RelayAddress::parse("relay.example.com:8443").unwrap();
-        let new = set_up(&relay, None);
+        assert!(file.is_new());
+        // Some of them are for Windows alone.
+        let new = set_up(&relay, recommended(&Said::new()));
+        assert!(!file.is_new() && looser(&new.chosen(), &Said::new()).is_empty());
         assert!(!new.shells() && new.relay() == Some(relay.clone()));
         assert!(!new.files() && new.drop_folder().is_empty() && new.max_file_size() == 1 << 30);
-        assert!(set_up(&relay, Some(true)).scripts());
-        let files = Wanted { files: Some(true), ..Wanted::default() };
+        assert!(set_up(&relay, on("shell.enabled")).scripts());
+        assert!(file.set_up(&Wanted { settings: Said::from([("shell.enabled".into(), "?".into())]), ..Wanted::default() }).is_err());
+        let files = Wanted { settings: on("files.enabled"), ..Wanted::default() };
         file.save(&file.set_up(&files).unwrap()).unwrap();
         assert!(file.load().files() && file.load().shells());
         // Enrolled again, without a word about shells: they stay as they are.
         let other = RelayAddress::parse("ws://localhost:8080").unwrap();
-        let again = set_up(&other, None);
+        let again = set_up(&other, Said::new());
         assert!(again.shells() && again.relay() == Some(other));
         assert!(file.load().shells() && !file.load().root_shells());
         let text = fs::read_to_string(&file.0).unwrap();

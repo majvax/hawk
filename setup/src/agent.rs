@@ -19,6 +19,7 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
 use crate::agent_config::{self, UpdateSettings};
 use crate::probe::{self, RelayAddress};
+use crate::recommended::{self, CHOICES, Said};
 use crate::release::{Overrides, Release, Staging};
 use crate::report::Report;
 use crate::waiting::{self, Waiting};
@@ -677,15 +678,10 @@ pub struct InstallOptions {
     pub relay: Option<String>,
     pub pins: Vec<String>,
     pub code: Option<String>,
-    pub policy: Option<String>,
-    /// File transfer and the shell, on or off; None keeps what the config
-    /// says (off on a new machine).
-    pub files: Option<bool>,
-    pub shell: Option<bool>,
-    /// Whether these, and the rest that lets people do more, can be turned on
-    /// from afar, and when new access counts, as the config says them.
-    pub loosen: Option<String>,
-    pub access: Option<String>,
+    /// What was chosen, by the names the config has (client/src/recommended.rs).
+    /// The rest stays as the config says, and on a new machine it's as
+    /// recommended.
+    pub settings: Said,
     pub overrides: Overrides,
     /// Development builds only: install these binaries, unchecked.
     pub unsigned_from: Option<PathBuf>,
@@ -699,6 +695,7 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     }
     clean_leftovers();
     secure_data_dir(report)?;
+    let is_new = read_checked(&config_path())?.is_none();
     let mut config = read_config()?;
     let relay_text = options.relay.clone().or_else(|| agent_config::relay_url(&config));
     let Some(relay_text) = relay_text else {
@@ -715,16 +712,14 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     {
         return Err(format!("\"{code}\" doesn't look like an enrollment code"));
     }
-    if let Some(policy) = &options.policy
-        && !matches!(policy.as_str(), "off" | "notify" | "auto")
-    {
-        return Err(format!("update policy \"{policy}\" isn't off, notify or auto"));
-    }
-    for (choice, all) in [(&options.loosen, ["auto", "wait", "machine"]), (&options.access, ["auto", "wait", "accept"])] {
-        if let Some(choice) = choice
-            && !all.contains(&choice.as_str())
-        {
-            return Err(format!("\"{choice}\" isn't one of {}", all.join(", ")));
+    for (key, value) in &options.settings {
+        let choice = CHOICES.iter().find(|choice| choice.key == key).ok_or_else(|| format!("there's no setting {key}"))?;
+        let mut values: Vec<_> = choice.values.iter().map(|value| value.value).collect();
+        if key == "update.policy" {
+            values.push("off");
+        }
+        if !values.contains(&value.as_str()) {
+            return Err(format!("{key} can't be \"{value}\", only {}", values.join(", ")));
         }
     }
 
@@ -741,6 +736,8 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     if checks.iter().any(|check| !check.ok) {
         return Err("fix the problems above, then run hawk-setup again. Nothing was changed.".into());
     }
+
+    let by_relay = probe::recommended(&relay);
 
     report.step("Getting the release");
     let staging = staging()?;
@@ -761,7 +758,7 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     swap_in(&unpacked, report)?;
 
     agent_config::set_relay_url(&mut config, &relay.socket_url());
-    let mut update = UpdateSettings { policy: options.policy.clone(), ..UpdateSettings::default() };
+    let mut update = UpdateSettings::default();
     if let Some(channel) = options.overrides.channel {
         update.channel = Some(channel.as_str().to_owned());
     }
@@ -772,24 +769,19 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         update.public_key = Some(options.overrides.public_key.clone());
     }
     agent_config::set_update(&mut config, &update);
-    for (key, choice) in [("loosen", &options.loosen), ("access", &options.access)] {
-        if let Some(choice) = choice {
-            agent_config::set_remote(&mut config, key, choice);
-        }
+    if is_new {
+        agent_config::choose(&mut config, &recommended::recommended(&by_relay));
     }
-    for (feature, on) in [("files", options.files), ("shell", options.shell)] {
-        if let Some(on) = on {
-            agent_config::set_enabled(&mut config, feature, on);
-        }
-    }
+    agent_config::choose(&mut config, &options.settings);
     write_atomically(&config_path(), &config.to_string())?;
     report.detail(format!("Relay: {}", relay.socket_url()));
-    let on_off = |on: bool| if on { "on" } else { "off" };
-    report.detail(format!(
-        "File transfer {}, shell {}",
-        on_off(agent_config::enabled(&config, "files")),
-        on_off(agent_config::enabled(&config, "shell"))
-    ));
+    let looser = recommended::looser(&agent_config::chosen(&config), &by_relay);
+    if looser.is_empty() {
+        report.detail("What it allows: as recommended");
+    }
+    for one in looser {
+        report.warn(format!("{}: {}. {}", one.label, one.name.to_lowercase(), one.opens));
+    }
     if !pins.is_empty() {
         write_atomically(&data_dir().join("relay-pins.txt"), &(pins.join("\n") + "\n"))?;
         report.detail(format!("Pinned the relay's key ({} pin{})", pins.len(), if pins.len() == 1 { "" } else { "s" }));
@@ -1043,11 +1035,7 @@ pub struct Summary {
     /// Whether the settings below could be read: that takes an administrator.
     pub settings_read: bool,
     pub relay: Option<String>,
-    pub update_policy: Option<String>,
-    pub files: bool,
-    pub shell: bool,
-    pub loosen: String,
-    pub access: String,
+    pub settings: Said,
 }
 
 pub fn summary() -> Summary {
@@ -1059,11 +1047,7 @@ pub fn summary() -> Summary {
         status: service_status(),
         settings_read: config.is_some(),
         relay: config.as_ref().and_then(agent_config::relay_url),
-        update_policy: config.as_ref().map(|config| agent_config::update_settings(config).policy.unwrap_or("notify".into())),
-        files: config.as_ref().is_some_and(|config| agent_config::enabled(config, "files")),
-        shell: config.as_ref().is_some_and(|config| agent_config::enabled(config, "shell")),
-        loosen: config.as_ref().map(|config| agent_config::remote(config, "loosen")).unwrap_or_default(),
-        access: config.as_ref().map(|config| agent_config::remote(config, "access")).unwrap_or_default(),
+        settings: config.as_ref().map(agent_config::chosen).unwrap_or_default(),
     }
 }
 
@@ -1073,7 +1057,7 @@ pub fn summary() -> Summary {
 pub fn waiting() -> Result<Vec<Waiting>, String> {
     let Some(notes) = read_checked(&data_dir().join("access.json"))? else { return Ok(Vec::new()) };
     let config = read_config()?;
-    let accept = agent_config::remote(&config, "access") == "accept";
+    let accept = agent_config::access(&config) == "accept";
     waiting::read(&notes, accept, agent_config::wait_hours(&config), crate::setup_file::now())
 }
 

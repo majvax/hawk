@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use crate::agent;
+use crate::recommended::Said;
 use crate::release::Overrides;
 use crate::report::{Kind, Report, Sink};
 use crate::setup_file;
@@ -67,17 +68,19 @@ fn preflight(relay: String, pins: Vec<String>) -> Result<Vec<agent::Check>, Stri
     Ok(agent::preflight(Some(&address), &pins))
 }
 
+/// What the relay recommends on top of Hawk.
+#[tauri::command(async)]
+fn recommended(relay: String) -> Result<Said, String> {
+    Ok(crate::probe::recommended(&crate::probe::RelayAddress::parse(&relay)?))
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct AgentForm {
     relay: String,
     pin: String,
     code: String,
-    policy: String,
-    files: bool,
-    shell: bool,
-    loosen: String,
-    access: String,
+    settings: Said,
 }
 
 #[tauri::command(async)]
@@ -89,11 +92,7 @@ fn install_agent(app: AppHandle, form: AgentForm) -> Result<(), String> {
             relay: Some(form.relay),
             pins,
             code: Some(form.code).filter(|code| !code.trim().is_empty()),
-            policy: Some(form.policy),
-            files: Some(form.files),
-            shell: Some(form.shell),
-            loosen: Some(form.loosen),
-            access: Some(form.access),
+            settings: form.settings,
             overrides: Overrides::default(),
             unsigned_from: None,
             wait: std::time::Duration::from_secs(90),
@@ -156,6 +155,7 @@ pub fn run() -> ExitCode {
         .invoke_handler(tauri::generate_handler![
             status,
             preflight,
+            recommended,
             install_agent,
             accept,
             install_app,

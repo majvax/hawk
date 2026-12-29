@@ -13,6 +13,10 @@ mod archive;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod agent_config;
 mod probe;
+/// Hawk's own recommendations, as every part of it has them.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[path = "../../client/src/recommended.rs"]
+mod recommended;
 mod release;
 mod report;
 #[cfg_attr(not(all(windows, feature = "gui")), allow(dead_code))]
@@ -128,10 +132,23 @@ enum InstallPart {
         /// repair keeps what's set.
         #[arg(long, value_enum)]
         files: Option<Switch>,
-        /// A shell for the owner and terminal-only shares, as the signed-in user. Off on a
-        /// new machine; a repair keeps what's set.
+        /// Terminals and scripts, for those who may have them. Off on a new machine; a
+        /// repair keeps what's set.
         #[arg(long, value_enum)]
         shell: Option<Switch>,
+        /// Those as System too, for those who may: with full control of this PC. Off on a
+        /// new machine; a repair keeps what's set.
+        #[arg(long, value_enum)]
+        system: Option<Switch>,
+        /// Which screens can be watched. All on a new machine, unless the relay
+        /// recommends less; a repair keeps what's set.
+        #[arg(long, value_enum)]
+        screens: Option<Screens>,
+        /// Whether what's copied here can be read: every copy is sent, read when asked, or
+        /// off. "pull" on a new machine, unless the relay recommends less; a repair keeps
+        /// what's set.
+        #[arg(long, value_enum)]
+        clipboard: Option<Clipboard>,
         /// Whether shells, files and the rest that lets people do more can be turned on
         /// later from the dashboard and this PC's fleet too: "wait" for only by its
         /// fleet, and a day later. Off on a new machine, and once stricter only set back
@@ -239,10 +256,17 @@ enum Switch {
     Off,
 }
 
-impl Switch {
-    fn is_on(self) -> bool {
-        matches!(self, Self::On)
-    }
+#[derive(Clone, Copy, ValueEnum)]
+enum Screens {
+    All,
+    Primary,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Clipboard {
+    Sync,
+    Pull,
+    Off,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -257,6 +281,65 @@ enum NewAccess {
     Auto,
     Wait,
     Accept,
+}
+
+/// As the config has it.
+#[cfg(windows)]
+trait InConfig {
+    fn in_config(self) -> &'static str;
+}
+
+#[cfg(windows)]
+impl InConfig for Switch {
+    fn in_config(self) -> &'static str {
+        match self {
+            Self::On => "true",
+            Self::Off => "false",
+        }
+    }
+}
+
+#[cfg(windows)]
+impl InConfig for Screens {
+    fn in_config(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Primary => "primary",
+        }
+    }
+}
+
+#[cfg(windows)]
+impl InConfig for Clipboard {
+    fn in_config(self) -> &'static str {
+        match self {
+            Self::Sync => "sync",
+            Self::Pull => "pull",
+            Self::Off => "off",
+        }
+    }
+}
+
+#[cfg(windows)]
+impl InConfig for Loosen {
+    fn in_config(self) -> &'static str {
+        match self {
+            Self::On => "auto",
+            Self::Wait => "wait",
+            Self::Off => "machine",
+        }
+    }
+}
+
+#[cfg(windows)]
+impl InConfig for NewAccess {
+    fn in_config(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Wait => "wait",
+            Self::Accept => "accept",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -354,7 +437,7 @@ fn unsupported(what: &str) -> String {
 fn install(part: InstallPart, report: &Report) -> Result<(), String> {
     match part {
         #[cfg(windows)]
-        InstallPart::Agent { relay, pins, code, setup_file, updates, files, shell, loosen_from_afar, new_access, wait, unsigned_from, source } => {
+        InstallPart::Agent { relay, pins, code, setup_file, updates, files, shell, system, screens, clipboard, loosen_from_afar, new_access, wait, unsigned_from, source } => {
             let (relay, pins, code) = match setup_file {
                 None => (relay, pins, code),
                 Some(path) => {
@@ -368,24 +451,22 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     (Some(file.relay), file.pin.into_iter().collect(), Some(file.code))
                 }
             };
+            let chosen = [
+                ("update.policy", updates.map(Policy::as_str)),
+                ("files.enabled", files.map(InConfig::in_config)),
+                ("shell.enabled", shell.map(InConfig::in_config)),
+                ("shell.system", system.map(InConfig::in_config)),
+                ("displays.shareable", screens.map(InConfig::in_config)),
+                ("clipboard.mode", clipboard.map(InConfig::in_config)),
+                ("remote.loosen", loosen_from_afar.map(InConfig::in_config)),
+                ("remote.access", new_access.map(InConfig::in_config)),
+            ];
             agent::install(
                 agent::InstallOptions {
                     relay,
                     pins,
                     code,
-                    policy: updates.map(|policy| policy.as_str().to_owned()),
-                    files: files.map(Switch::is_on),
-                    shell: shell.map(Switch::is_on),
-                    loosen: loosen_from_afar.map(|loosen| match loosen {
-                        Loosen::On => "auto".to_owned(),
-                        Loosen::Wait => "wait".to_owned(),
-                        Loosen::Off => "machine".to_owned(),
-                    }),
-                    access: new_access.map(|access| match access {
-                        NewAccess::Auto => "auto".to_owned(),
-                        NewAccess::Wait => "wait".to_owned(),
-                        NewAccess::Accept => "accept".to_owned(),
-                    }),
+                    settings: chosen.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?.to_owned()))).collect(),
                     overrides: source.overrides(),
                     unsigned_from,
                     wait: std::time::Duration::from_secs(wait),
@@ -539,19 +620,10 @@ fn status(json: bool) -> Result<(), String> {
             }
             if agent.settings_read || windows::is_admin() {
                 println!("  relay     {}", agent.relay.as_deref().unwrap_or("not set"));
-                println!("  updates   {}", agent.update_policy.as_deref().unwrap_or("notify"));
-                println!("  files     {}", if agent.files { "on" } else { "off" });
-                println!("  shell     {}", if agent.shell { "on" } else { "off" });
-                println!("  loosened  {}", match agent.loosen.as_str() {
-                    "auto" => "here or from afar",
-                    "wait" => "here, or later by its fleet",
-                    _ => "only here",
-                });
-                println!("  access    new: {}", match agent.access.as_str() {
-                    "auto" => "at once",
-                    "wait" => "later",
-                    _ => "once it's accepted here: hawk-setup waiting",
-                });
+                for choice in recommended::CHOICES {
+                    let now = agent.settings.get(choice.key).map_or("", String::as_str);
+                    println!("  {}: {}", choice.label, choice.name_of(now));
+                }
             } else {
                 println!("  settings  run this as an administrator to see them");
             }

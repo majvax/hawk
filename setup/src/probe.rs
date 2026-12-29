@@ -14,6 +14,11 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{DigitallySignedStruct, SignatureScheme};
 use sha2::{Digest, Sha256};
 
+use crate::recommended::{self, Said};
+
+/// Far more than an answer about a relay's recommendations takes.
+const MAX_ANSWER: u64 = 16 * 1024;
+
 /// A relay address as a person types it, as the pieces the probe and the
 /// service need.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -162,6 +167,35 @@ pub fn proxied_pin(address: &RelayAddress) -> Result<String, String> {
     ask(&here).or_else(|_| ask(&resolve(address)?))
 }
 
+/// What the relay recommends for the machines added to it (relay/src/recommended.rs):
+/// nothing, when it doesn't say. Only what's stricter than Hawk's counts, so it
+/// doesn't matter here whose answer it is.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn recommended(address: &RelayAddress) -> Said {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        settings: Said,
+    }
+    let ask = || -> Option<Answer> {
+        let (mut stream, _) = connect(address).ok()?;
+        // 1.0, so that it comes in one piece.
+        let request = format!("GET /api/recommended HTTP/1.0\r\nHost: {}\r\n\r\n", address.display());
+        stream.write_all(request.as_bytes()).ok()?;
+        let mut answer = Vec::new();
+        // Whatever ends it: not every server says goodbye.
+        let _ = stream.take(MAX_ANSWER).read_to_end(&mut answer);
+        body_of(&answer).and_then(|body| serde_json::from_slice(body).ok())
+    };
+    ask().map(|answer| recommended::stricter(&answer.settings)).unwrap_or_default()
+}
+
+/// Of an answer that says all is well.
+fn body_of(answer: &[u8]) -> Option<&[u8]> {
+    let head = answer.windows(4).position(|end| end == b"\r\n\r\n")?;
+    let line = String::from_utf8_lossy(&answer[..head]);
+    (line.split_whitespace().nth(1) == Some("200")).then(|| &answer[head + 4..])
+}
+
 fn status_of(stream: &mut (impl Read + Write), address: &RelayAddress, path: &str) -> Result<u16, String> {
     let request = format!("GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n", address.display());
     stream.write_all(request.as_bytes()).map_err(|error| error.to_string())?;
@@ -257,6 +291,13 @@ mod tests {
         }
         assert!(RelayAddress::parse("http://relay.example.com").is_err());
         assert!(RelayAddress::parse("").is_err());
+    }
+
+    #[test]
+    fn reads_an_answer() {
+        assert_eq!(body_of(b"HTTP/1.1 200 OK\r\nx: y\r\n\r\n{}"), Some(&b"{}"[..]));
+        assert_eq!(body_of(b"HTTP/1.1 404 Not Found\r\n\r\n{}"), None);
+        assert_eq!(body_of(b"200"), None);
     }
 
     #[test]

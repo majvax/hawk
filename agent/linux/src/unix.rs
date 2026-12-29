@@ -2,8 +2,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use hawk_client::api::RelayAddress;
+use hawk_client::api::{Api, RelayAddress};
 use hawk_client::crypto::fingerprint;
+use hawk_client::recommended::{self, Said};
 use hawk_client::tls::Pin;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -83,6 +84,14 @@ struct Setup {
     /// have a terminal. Off on a new machine; left as it is otherwise
     #[arg(long)]
     files: Option<Switch>,
+    /// Shells and scripts as root too, for those who may. Off on a new machine; left as it
+    /// is otherwise
+    #[arg(long)]
+    system: Option<Switch>,
+    /// Which screens can be watched. All on a new machine, unless the relay recommends
+    /// less; left as it is otherwise
+    #[arg(long)]
+    screens: Option<Screens>,
     /// Whether shells, files and the rest that lets people do more can be turned on later
     /// from the dashboard and this machine's fleet too: "wait" for only by its fleet, and a
     /// day later. Off on a new machine, and once stricter only set back here; left as it is
@@ -94,6 +103,12 @@ struct Setup {
     /// and once stricter only set back here; left as it is otherwise
     #[arg(long)]
     new_access: Option<NewAccess>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Screens {
+    All,
+    Primary,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -114,6 +129,48 @@ enum NewAccess {
 enum Switch {
     On,
     Off,
+}
+
+impl Setup {
+    /// What was said, by the config's keys.
+    fn settings(&self) -> Said {
+        let switch = |switch| match switch {
+            Switch::On => "true",
+            Switch::Off => "false",
+        };
+        let all = [
+            ("shell.enabled", self.shell.map(switch)),
+            ("shell.system", self.system.map(switch)),
+            ("files.enabled", self.files.map(switch)),
+            ("displays.shareable", self.screens.map(|screens| match screens {
+                Screens::All => "all",
+                Screens::Primary => "primary",
+            })),
+            ("remote.loosen", self.loosen_from_afar.map(|loosen| match loosen {
+                Loosen::On => "auto",
+                Loosen::Wait => "wait",
+                Loosen::Off => "machine",
+            })),
+            ("remote.access", self.new_access.map(|access| match access {
+                NewAccess::Auto => "auto",
+                NewAccess::Wait => "wait",
+                NewAccess::Accept => "accept",
+            })),
+        ];
+        all.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?.to_owned()))).collect()
+    }
+}
+
+/// What the relay recommends for the machines added to it: nothing, when it
+/// doesn't say.
+fn recommended_by(relay: &RelayAddress, pin: Option<Pin>) -> Said {
+    #[derive(serde::Deserialize)]
+    struct Answer {
+        settings: Said,
+    }
+    let ask = async { Api::new(relay.clone(), pin, None)?.get::<Answer>("/api/recommended").await };
+    let answer = runtime().ok().and_then(|runtime| runtime.block_on(ask).ok());
+    answer.map(|answer| recommended::stricter(&answer.settings)).unwrap_or_default()
 }
 
 pub fn main() -> ExitCode {
@@ -148,25 +205,12 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
     }
     let relay = setup.relay.as_deref().map(RelayAddress::parse).transpose().map_err(|error| error.to_string())?;
     let pin = setup.pin.as_deref().map(|pin| Pin::parse(pin).ok_or("that isn't a relay's key pin")).transpose()?;
-    let is_on = |switch| matches!(switch, Switch::On);
-    let wanted = Wanted {
-        relay: relay.clone(),
-        shells: setup.shell.map(is_on),
-        files: setup.files.map(is_on),
-        loosen: setup.loosen_from_afar.map(|loosen| match loosen {
-            Loosen::On => "auto",
-            Loosen::Wait => "wait",
-            Loosen::Off => "machine",
-        }),
-        access: setup.new_access.map(|access| match access {
-            NewAccess::Auto => "auto",
-            NewAccess::Wait => "wait",
-            NewAccess::Accept => "accept",
-        }),
-    };
     // Before the code is used up on it.
     let file = folder.config();
-    let text = file.set_up(&wanted)?;
+    let by_relay = relay.as_ref().map(|relay| recommended_by(relay, pin)).unwrap_or_default();
+    let mut settings = if file.is_new() { recommended::recommended(&by_relay) } else { Said::new() };
+    settings.extend(setup.settings());
+    let text = file.set_up(&Wanted { relay: relay.clone(), settings })?;
     if let (Some(relay), Some(code)) = (&relay, &setup.code) {
         // Whether there's a screen, it says once it runs.
         let (machine, first) = runtime()?.block_on(relay::enroll(relay, pin, code, features(false)))?;
@@ -179,15 +223,17 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
     let files = if config.files() { "on" } else { "off" };
     println!("Shells and scripts are {shells}.\nFiles are {files}. That, and the rest it allows: {}", file.0.display());
     let (terms, wait) = (config.terms(), hours(config.terms().wait));
-    match terms.looser {
-        Takes::Now => println!("What lets people do more can be turned on from the dashboard and this machine's fleet too."),
-        Takes::Later => println!("What lets people do more can be turned on by this machine's fleet too, {wait} later."),
-        Takes::Here => {}
-    }
     match terms.access {
         Takes::Now => {}
         Takes::Later => println!("Whoever is given access here has it {wait} later."),
         Takes::Here => println!("Whoever is given access here has it once it's accepted with: sudo hawk-agent waiting --accept"),
+    }
+    let looser = recommended::looser(&config.chosen(), &by_relay);
+    if !looser.is_empty() {
+        println!("More than recommended:");
+    }
+    for one in looser {
+        println!("  {}: {}. {}", one.label, one.name.to_lowercase(), one.opens);
     }
     Ok(())
 }

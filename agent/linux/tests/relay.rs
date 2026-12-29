@@ -900,9 +900,17 @@ async fn a_service_through_a_real_relay() {
     let _service = Service;
     let refused = Service::agent(&["install"]);
     assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("isn't enrolled yet"));
+    // A new machine starts as its relay recommends, and says what's looser.
+    let recommended = json!({ "recommended": { "displays.shareable": "primary" } });
+    api.text(Method::PUT, "/api/admin/policy", Some(&recommended)).await.unwrap();
     let installed =
         Service::agent(&["install", "--relay", &world.address, "--code", CODE, "--shell", "on", "--files", "on"]);
     assert!(installed.status.success(), "{}", String::from_utf8_lossy(&installed.stderr));
+    let said = String::from_utf8_lossy(&installed.stdout);
+    let (_, looser) = said.split_once("More than recommended:").unwrap();
+    assert!(looser.contains("Terminals and scripts: on.") && looser.contains("Files: on."), "{said}");
+    assert!(!looser.contains("Screens"), "{said}");
+    assert!(std::fs::read_to_string("/etc/hawk-agent/config.toml").unwrap().contains("shareable = \"primary\""));
     add(&api, &me).await;
 
     // Shells are of the user that's named, and what decides about them is out of reach.
