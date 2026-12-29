@@ -329,25 +329,27 @@ sudo /opt/hawk/hawk-relay status
 In Docker: `docker compose exec relay hawk-relay status`.
 
 **`hawk-relay manage`** puts all of it on one screen that keeps itself up to
-date: an overview, the users, the machines and what happened lately. The keys are
+date: an overview, the users, the machines, what happened lately and the groups. The keys are
 at the bottom: invite someone, disable an account, reset someone's
-two-factor, back up, update. It asks before it changes anything.
+two-factor, put someone in a group, back up, update. It asks before it changes anything.
 
 | Command | What it does |
 |---|---|
 | `manage` | The screen. |
 | `status` | Version, address, certificate and when it expires, pin, connections, backups. |
 | `users` | The accounts: machines online, two-factor, disabled or not. |
+| `groups` | The [groups that run the relay](/docs/accounts#who-runs-the-relay), who is in them and what they may do. |
+| `add-to-group <email> <group>`, `take-out <email> <group>` | Puts someone in one of them, or takes them out. `add-to-group sam@example.com Administrators` lets someone do everything. |
 | `machines` | Every machine, whose it is, whether it's online and its release. |
 | `activity` | The last 100 things that happened. The dashboard's **Admin → Activity** has the rest. |
 | `invite` | Makes an invite link, for one new account. |
-| `disable <email>`, `enable <email>` | Signs someone out and keeps them out, or lets them back in. Not the last admin. |
-| `reset-two-factor <email>` | For someone who lost their second factor and their recovery codes. It works on the admin's account too. |
+| `disable <email>`, `enable <email>` | Signs someone out and keeps them out, or lets them back in. Not the last one who may do everything. |
+| `reset-two-factor <email>` | For someone who lost their second factor and their recovery codes. It works on an administrator's account too. |
 | `clear-networks <email>` | Lifts an account's [limits on where it can be used from](/docs/accounts#limit-where-your-account-works). |
 | `backup` | Backs up the database now, into the [backups' folder](#scheduled-backups). It counts as one of those kept. |
 | `update`, `update --check` | Installs the newest release, or only looks for one. For a relay installed by hawk-setup. |
 
-`status`, `users`, `machines`, `activity`, `invite` and `backup` take
+`status`, `users`, `groups`, `machines`, `activity`, `invite` and `backup` take
 `--json`, for scripts. A command that fails says why and exits with something other
 than 0.
 

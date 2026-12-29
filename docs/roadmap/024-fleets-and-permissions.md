@@ -1,6 +1,6 @@
 # Fleets, groups and permissions
 
-*Status: started. Fleets inside fleets, groups, settings for a fleet, who decides for a machine, the second person and what setup recommends are built. Everything from step 6 on is still to come. It replaces the fixed modes first planned in [#27](https://github.com/majvax/hawk/issues/27).*
+*Status: started. Fleets inside fleets, groups, settings for a fleet, who decides for a machine, the second person, what setup recommends and the relay's own groups are built. The rest of step 6, and what follows, is still to come. It replaces the fixed modes first planned in [#27](https://github.com/majvax/hawk/issues/27).*
 
 Today a machine has one owner, and a share has one of three roles. That does for
 someone and their friends. It doesn't for a company where three people look after
@@ -331,6 +331,9 @@ Running the relay has groups too, apart from those of machines:
 | **Relay groups** | See them · Put people in them · Change them, only with what they have themselves |
 
 *Download a backup* comes with a warning: it holds every account.
+
+Built so far: the permissions for what an operator can already do, listed in
+`relay/src/relay_groups.rs`. The others come with what they're for.
 
 - None of them opens a machine, or shows more of one than the settings allow.
 - Whoever has root on the server has them all: it's their relay.

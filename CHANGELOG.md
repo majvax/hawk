@@ -59,6 +59,13 @@ Each release's section becomes its release notes (see
   you choose from how many machines, under **Large changes** on your top fleet's page. In the
   native app too. Update the relay, the machines and the app together. See
   [A second person](/docs/fleets#a-second-person).
+- **Groups for running the relay.** Instead of one admin, make groups such as a help desk under
+  **Admin → Groups** and tick what each may do: invite people, reset their two-factor, see
+  everyone's activity, change the settings. Nobody can give more than they have, or act on
+  someone who may do more, and somebody can always do everything. Admins are now in
+  *Administrators*. Also `hawk-relay groups`, `add-to-group` and `take-out`, in
+  `hawk-relay manage`, and in the native app. Update the relay and the app together. See
+  [Who runs the relay](/docs/accounts#who-runs-the-relay).
 - **Setup recommends safe settings.** Installing starts with little: terminals, files and
   System are off, and nothing can be turned on from afar. **Install as recommended** is one
   button. Or choose yourself, and each looser choice says what it lets someone do before
