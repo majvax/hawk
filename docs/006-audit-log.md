@@ -3,7 +3,7 @@
 `audit_events` records who did what, on which machine, from which address
 (see [Client addresses](004-security.md#client-addresses)) and browser. Account
 events (sign-ins and failures, wrong codes, step-up, password and factor
-changes, invites, accounts disabled, the MFA policy, addresses the lists refused, an account's networks changed, sign-in alerts turned on or off, ways to be told about machines added or removed, browsers trusted or forgotten), machine events
+changes, invites, accounts disabled, the MFA policy, addresses the lists refused, an account's networks changed, sign-in alerts turned on or off, ways to be told about machines added or removed, browsers trusted or forgotten, relay groups made, changed and removed, people put in them and taken out), machine events
 (enrolled, renamed, removed, shared, unshared) and view events (started
 when the machine accepts, ended with its length and sealed shell/file
 bytes each way, refused, elevated mid-view; the first shell, file and
@@ -19,4 +19,4 @@ dropped, counted and logged at warn. `GET /api/audit` (cursor-paginated,
 newest first: `machine`, `user`, `kind` comma separated, `since`, `until`,
 `before`, `limit` up to 200) shows a user what they did, what was done to
 their account, and everything on the machines they own;
-`GET /api/admin/audit` shows the admin everything.
+`GET /api/admin/audit` shows everything to those with `activity.see`.

@@ -8,14 +8,22 @@ Accounts on the relay, signing in, and proving it's you. The relay's side is in
 Accounts are invite-only; there is no open sign-up.
 
 - **First run:** with no accounts in the database, the relay logs a one-time
-  link (`.../invite/<token>`) that creates the **admin** account. Only
+  link (`.../invite/<token>`) that creates the first account and puts it in
+  *Administrators*. Only
   someone who can read the server's output can claim it. Restarting before
   it's used replaces the link.
-- **Inviting:** the admin creates single-use invite links (valid 7 days) in
-  the dashboard's Admin tab, and can revoke unused ones.
-- **Admin:** lists users and can disable/enable them. Disabling ends the
+- **Inviting:** an operator with `accounts.invite` creates single-use invite links
+  (valid 7 days) in the dashboard's Admin tab, and can revoke unused ones.
+- **Relay groups** (`relay/src/relay_groups.rs`) say who runs the relay, and
+  which part: an account may do what any of its groups allows, `*` being
+  everything. They replace the single admin flag. Three rules are checked in
+  one transaction with each change: nobody gives, changes or takes away more
+  than they have; nobody acts on an account that may do more than theirs; and
+  an account that isn't disabled is always left with everything. Every change
+  asks for step-up and is in the activity log.
+- **Disabling** an account ends the
   user's sessions, closes their open dashboards and disconnects the
-  machines they own, immediately. Being admin does not grant access to
+  machines they own, immediately. No relay group grants access to
   other people's machines.
 - **Settings:** every user's Settings tab, in the dashboard and the native
   app, picks the accent color (kept on that device), shows their identity key's fingerprint,

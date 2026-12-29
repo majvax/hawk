@@ -10,18 +10,46 @@ On its first start, with no accounts yet, the relay logs a one-time link:
 no accounts yet. Create the admin account at: https://relay.example.com/invite/...
 ```
 
-Open it to create the **admin** account. Only someone who can read the
+Open it to create the first account, an **administrator**: it may do everything on the
+relay. Only someone who can read the
 relay's output can do this. Restarting the relay before the link is used
 replaces it with a new one.
 
 ## Inviting people
 
-The admin makes invite links in the **Admin** tab. Each works once and
+An administrator, or someone who [may invite people](#who-runs-the-relay), makes invite
+links in the **Admin** tab. Each works once and
 expires after 7 days, and unused ones can be revoked. Send the link to the
 person; they choose their own email and password.
 
-Being admin doesn't give access to anyone else's machines. Admins manage
-accounts, nothing more.
+## Who runs the relay
+
+Under **Admin → Groups**, share out the work of running the relay. Give a group a name,
+tick what it may do, and put people in it by email. They need an account first. Someone in
+several groups may do what any of them allows.
+
+![The Admin tab's Groups section: Administrators, who may do everything, and a Help desk group](images/relay-groups.png)
+
+| Part | What you can tick |
+|---|---|
+| **Accounts** | See them, invite people, disable and enable them, reset their two-factor, lift their [limits on addresses](#limit-where-your-account-works) |
+| **Activity** | See everyone's |
+| **Settings** | See them, change two-factor for everyone, change what new machines are recommended |
+| **Groups** | See them and who is in them, put people in them and take them out, make, change and remove them |
+
+*Everything* also covers whatever a later Hawk adds. **Administrators** has it, and is there
+from the start with the first account in it. It's a group like any other: rename it, or add
+people to it.
+
+- **Nobody gives more than they have.** Someone who only looks after accounts can't make a
+  group that changes the settings, or join one.
+- **Nobody acts on an account that may do more** than theirs. A help desk can't reset an
+  administrator's two-factor.
+- **Somebody can always do everything.** The last account that can isn't disabled or taken out.
+- The Admin tab shows people only the parts they may see. A change takes effect at once.
+
+**No group here opens a machine**, or shows what's on one. That's up to the machine's owner
+and its [fleet](/docs/fleets), whose groups are separate.
 
 ## Passwords
 
@@ -111,11 +139,11 @@ Watching a screen and reading its clipboard don't ask.
 
 ### Lost your phone (or passkey) and your recovery codes?
 
-The admin can **Reset two-factor** for your account in the Admin tab. It
+An administrator can **Reset two-factor** for your account in the Admin tab. It
 removes every passkey, authenticator and recovery code, and signs you
 out. Then sign in with your password and set it up again.
 
-The admin can't reset their own there, only with
+Nobody can reset their own there, only with
 `hawk-relay reset-two-factor <email>` [on the relay's computer](/docs/relay#manage-it-from-the-terminal).
 Keep your recovery codes somewhere safe.
 
@@ -123,8 +151,8 @@ Keep your recovery codes somewhere safe.
 
 In the Admin tab, **Require two-factor** sends everyone who doesn't have it
 to set it up (a passkey or an authenticator app) as soon as they sign in.
-They can't do anything else until they have. The admin needs it first
-before turning this on.
+They can't do anything else until they have. Whoever turns this on needs
+it first.
 
 **Browsers can be trusted for**, below it, sets how long
 [a trusted browser](#trusting-a-browser) goes without being asked, or
@@ -212,7 +240,7 @@ The relay keeps a log of who did what, and from which address:
   you own or may see the activity of.
 - **A machine's Activity tab**: for its owner and those with *See activity*, every view of
   it and what was done in it. Anyone else sees only their own.
-- **Admin → Activity**: everything, for the admin, including failed
+- **Admin → Activity**: everything, for those who [may see it](#who-runs-the-relay), including failed
   sign-ins for addresses that have no account, and networks the relay's
   [address lists](/docs/relay#limit-who-can-connect) kept out.
 
@@ -220,7 +248,8 @@ What's recorded: sign-ins and failures, wrong second-factor codes and
 passkey answers, step-ups (and whether with a passkey, a code or a recovery
 code), password and two-factor changes (which kind of factor), browsers trusted and forgotten, invites, accounts disabled,
 machines enrolled, renamed, moved and removed, shares granted and revoked, fleets and
-groups made, changed and removed, people put in groups and taken out; each
+groups made, changed and removed, people put in groups and taken out, the relay's own groups
+included; each
 view's start, end and length, when it took control, and the first time it
 used a shell, files or pasted a picture, with how much shell and file
 traffic went each way; power actions, Ctrl+Alt+Del, processes ended
@@ -231,12 +260,12 @@ Events are kept 90 days unless the relay's operator sets otherwise. The
 address is the one the relay sees: behind a reverse proxy, the proxy's,
 unless the operator [named it as trusted](/docs/relay#behind-a-reverse-proxy).
 It's shown to whoever it was, the owner of the machine it was on, those with *See
-activity* there, and the admin; not to the account something was done to (a shared user doesn't see
+activity* there, and those who may see everyone's; not to the account something was done to (a shared user doesn't see
 the owner's address on the share).
 
 ## Disabling an account
 
-The admin can disable an account in the Admin tab. It's signed out at
+An administrator can disable an account in the Admin tab. It's signed out at
 once, and the machines it owns are disconnected until it's enabled again.
 
 Failed sign-ins are limited to 10 per 15 minutes from one address.
