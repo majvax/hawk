@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use hawk_client::fleet::{Fleet, Place, Settings};
+use hawk_client::fleet::{Fleet, Kind, Place, Proposal, Settings};
 use hawk_client::may;
 use rusqlite::{Connection, params};
 use time::OffsetDateTime;
@@ -89,6 +89,60 @@ pub fn loosened(conn: &Connection, before: &Fleet, after: &Fleet, by: &str) -> r
     Ok(notices)
 }
 
+/// What to tell of the change that made `fleet` what it is, if it proposes one:
+/// whoever could agree to it can also stop it.
+pub fn proposed(conn: &Connection, fleet: &Fleet, by: &str) -> rusqlite::Result<Option<Notice>> {
+    let Some(proposal) = fleet.proposals.get(&fleet.number) else { return Ok(None) };
+    let now = auth::now();
+    let mut people = crate::fleets::people(fleet);
+    people.retain(|person| *person == proposal.by || fleet.may_agree(fleet.number, person, now));
+    let alone = match fleet.alone_from(fleet.number) {
+        Some(from) => format!(", or once the owner goes ahead alone, from {}", at(from)),
+        None => String::new(),
+    };
+    Ok(Some(Notice {
+        machine: String::new(),
+        name: fleet.fleets.get(&fleet.id).map(|top| top.name.clone()).unwrap_or_default(),
+        text: format!(
+            "{by} wants to {}. It counts once somebody else who may do it agrees{alone}. Agree or turn it down under Fleets.",
+            what(conn, fleet, proposal)?
+        ),
+        to: db::users_with_keys(conn, people)?.into_values().collect(),
+    }))
+}
+
+/// "put ana@example.com in Paris IT".
+fn what(conn: &Connection, fleet: &Fleet, proposal: &Proposal) -> rusqlite::Result<String> {
+    let get = |name: &str| proposal.fields.get(name).map_or("", String::as_str);
+    let fleet_name = |id: &str| fleet.fleets.get(id).map_or("a fleet", |fleet| &fleet.name);
+    Ok(match proposal.kind.as_str() {
+        "settings" => {
+            let before = fleet.fleets.get(get("id")).map(|fleet| fleet.settings.clone()).unwrap_or_default();
+            let looser = Settings::parse(get("settings")).unwrap_or_default().looser_than(&before);
+            let name = fleet_name(get("id"));
+            // What held them back may only be gone.
+            if looser.is_empty() { format!("let people do more in {name}") } else { format!("turn on {} in {name}", names(&looser)) }
+        }
+        "move-machine" => {
+            let machine = db::machine_name(conn, get("id"))?.unwrap_or_default();
+            format!("move {machine} to {}, whose settings let people do more", fleet_name(get("into")))
+        }
+        "group" => format!("let the group {} do more", get("name")),
+        "put" => {
+            let group = fleet.groups.get(get("group")).map(|group| &group.kind);
+            let name = if let Some(Kind::Group { name }) = group { name.as_str() } else { "a group" };
+            format!("put {} in {name}", get("address"))
+        }
+        "share" => format!("share {} with {}", db::machine_name(conn, get("machine"))?.unwrap_or_default(), get("address")),
+        _ => "change which changes take a second person".to_owned(),
+    })
+}
+
+fn at(time: i64) -> String {
+    let format = format_description!("[day padding:none] [month repr:long], [hour]:[minute] UTC");
+    OffsetDateTime::from_unix_timestamp(time).ok().and_then(|time| time.format(format).ok()).unwrap_or_default()
+}
+
 /// A machine says what it waits with, all of it each time.
 pub async fn on_waiting(state: &AppState, machine_id: &str, connection: u64, waiting: Vec<WaitingChange>) {
     let tidied = waiting.into_iter().take(MOST_WAITING).map(|change| WaitingChange {
@@ -130,10 +184,9 @@ fn waits(change: &WaitingChange) -> String {
         [one] => format!("gave {one} access, or more of it"),
         [first, more @ ..] => format!("gave {first} and {} others access, or more of it", more.len()),
     };
-    let format = format_description!("[day padding:none] [month repr:long], [hour]:[minute] UTC");
-    let when = match until.map(OffsetDateTime::from_unix_timestamp) {
-        Some(Ok(until)) => format!("from {}", until.format(format).unwrap_or_default()),
-        _ => "once someone at the machine accepts it".to_owned(),
+    let when = match until {
+        Some(until) => format!("from {}", at(*until)),
+        None => "once someone at the machine accepts it".to_owned(),
     };
     format!("{by} {what}. It counts {when}. If that's wrong, take it back before.")
 }

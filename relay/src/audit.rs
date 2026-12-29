@@ -107,6 +107,10 @@ pub enum Kind {
     GroupRemoved,
     GroupJoined,
     GroupLeft,
+    ChangeProposed,
+    ChangeAgreed,
+    ProposalDropped,
+    SecondPersonChanged,
     // Views, and what was done in them.
     ViewStarted,
     ViewEnded,
@@ -125,7 +129,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 51] = [
+    pub const ALL: [Self; 55] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -164,6 +168,10 @@ impl Kind {
         Self::GroupRemoved,
         Self::GroupJoined,
         Self::GroupLeft,
+        Self::ChangeProposed,
+        Self::ChangeAgreed,
+        Self::ProposalDropped,
+        Self::SecondPersonChanged,
         Self::ViewStarted,
         Self::ViewEnded,
         Self::ViewRejected,
@@ -219,6 +227,10 @@ impl Kind {
             Self::GroupRemoved => "group_removed",
             Self::GroupJoined => "group_joined",
             Self::GroupLeft => "group_left",
+            Self::ChangeProposed => "change_proposed",
+            Self::ChangeAgreed => "change_agreed",
+            Self::ProposalDropped => "proposal_dropped",
+            Self::SecondPersonChanged => "second_person_changed",
             Self::ViewStarted => "view_started",
             Self::ViewEnded => "view_ended",
             Self::ViewRejected => "view_rejected",

@@ -46,6 +46,8 @@ pub enum Problem {
     /// They have a fleet already.
     Another,
     Ahead,
+    /// A proposal from before now, whose wait would be over early.
+    Behind,
     Full,
     Refused(Refused),
 }
@@ -57,9 +59,11 @@ impl From<Problem> for ApiError {
             Problem::NotTheirs => Self::bad_request("it isn't signed with your account's key"),
             Problem::Another => Self::Conflict("you have a fleet already".into()),
             Problem::Ahead => Self::bad_request("this device's clock is ahead: set it right and try again"),
+            Problem::Behind => Self::bad_request("this device's clock is behind: set it right and try again"),
             Problem::Full => Self::bad_request("this fleet has had as many changes as it can"),
             Problem::Refused(Refused::Order) => Self::Conflict("the fleet was changed meanwhile".into()),
             Problem::Refused(Refused::NotAllowed) => Self::Forbidden,
+            Problem::Refused(Refused::SecondPerson) => Self::bad_request("it takes a second person: propose it"),
             Problem::Refused(Refused::Unfit) => {
                 Self::bad_request("it's about something that isn't there any more, or is there already")
             }
@@ -153,6 +157,9 @@ impl Fleets {
         }
         if fleet.time > now + AHEAD {
             return Ok(Err(Problem::Ahead));
+        }
+        if fleet.proposals.contains_key(&fleet.number) && fleet.time < now - AHEAD {
+            return Ok(Err(Problem::Behind));
         }
         let tx = conn.unchecked_transaction()?;
         keep(&tx, &fleet, change)?;
@@ -439,8 +446,10 @@ pub async fn change(
             let gone = db::follow_fleet(conn, &id, &after.owner, |machine| after.machines.contains_key(machine))?;
             let before = before.unwrap_or_else(|| Arc::clone(&after));
             let users = db::users_with_keys(conn, people(&before).union(&people(&after)).copied())?;
-            let events = events(conn, &before, &after, &users)?;
-            let notices = fleet_notices::loosened(conn, &before, &after, &by_email)?;
+            let mut events = events(conn, &before, &after, &users)?;
+            events.extend(proposal_events(&before, &after, &signed, &users));
+            let mut notices = fleet_notices::loosened(conn, &before, &after, &by_email)?;
+            notices.extend(fleet_notices::proposed(conn, &after, &by_email)?);
             Ok(Ok(Done { before, after, gone, users, events, notices }))
         })
         .await??;
@@ -525,6 +534,45 @@ fn events(
     }
     fleet_events(conn, before, after, users, &mut events)?;
     Ok(events)
+}
+
+/// And for what takes a second person, by the change that was made.
+fn proposal_events(before: &Fleet, after: &Fleet, change: &Signed, users: &HashMap<String, i64>) -> Vec<Event> {
+    let owner = users.get(&after.owner).copied().unwrap_or_default();
+    let mut events = Vec::new();
+    let fields = hawk_client::statement::parse(&change.statement, "hawk-fleet-v1").unwrap_or_default();
+    let number = fields.get("proposal").and_then(|number| number.parse().ok()).unwrap_or(after.number);
+    let kind = match fields.get("change") {
+        Some(&"propose") => Some(Audited::ChangeProposed),
+        Some(&"agree") => Some(Audited::ChangeAgreed),
+        Some(&"drop") => Some(Audited::ProposalDropped),
+        _ => None,
+    };
+    if let Some((kind, proposal)) = kind.zip(before.proposals.get(&number).or(after.proposals.get(&number))) {
+        let get = |name: &str| proposal.fields.get(name).cloned();
+        let group = get("group").and_then(|id| match &before.groups.get(&id)?.kind {
+            Kind::Group { name } => Some(name.clone()),
+            Kind::Share { .. } => None,
+        });
+        let fleet = || get("into").or(get("id")).and_then(|id| Some(before.fleets.get(&id)?.name.clone()));
+        let details = Details {
+            name: get("name").or(group).or_else(fleet),
+            settings: get("settings"),
+            permissions: get("permissions"),
+            ..Details::default()
+        };
+        let mut event = Event::new(kind).in_fleet_of(owner).details(details);
+        event.subject_id = users.get(&proposal.by).copied();
+        events.push(event);
+    }
+    if before.second != after.second {
+        let name = after.second.map_or("off".to_owned(), |second| {
+            let from = if second.machines == 1 { "any machine".to_owned() } else { format!("from {} machines", second.machines) };
+            format!("{from}, or the owner after {} hours", second.hours)
+        });
+        events.push(Event::new(Audited::SecondPersonChanged).in_fleet_of(owner).details(Details::name(&name)));
+    }
+    events
 }
 
 /// The same for machines that moved, fleets inside, and groups with their people.
@@ -917,6 +965,57 @@ pub(crate) mod tests {
     }
 
     /// Whoever enrolled it may leave, and the company's machine stays.
+    #[tokio::test]
+    async fn a_large_change_waits_for_a_second_person() {
+        with_db(|conn, _| {
+            let home = Home::new(conn, &["m1", "m2"]);
+            let now = auth::now();
+            let [kim, ana, _] = &home.people;
+            let users: HashMap<_, _> = (1..).zip(&home.people).map(|(id, person)| (person.sender.key.clone(), id)).collect();
+            let fleet = || home.fleets.get(conn, "home").unwrap().unwrap();
+            let group = [("id", "all"), ("name", "IT"), ("permissions", "*,*@any"), ("covers", "fleet:home")];
+            home.change(conn, "group", &group);
+            home.change(conn, "put", &[
+                ("group", "all"), ("person", &ana.sender.key), ("address", "ana@example.com"), ("from", "-"), ("until", "-"),
+            ]);
+            home.change(conn, "second-person", &[("machines", "2"), ("hours", "24")]);
+            let make = |who: &Person, time, kind, fields: &[(&str, &str)]| {
+                let change = who.next(&fleet(), time, kind, fields);
+                let before = fleet();
+                home.fleets.add(conn, &who.sender, "home", &change, now).unwrap().map(|after| {
+                    let events = proposal_events(&before, &after, &change, &users);
+                    let events: Vec<_> = events.into_iter().map(|event| (event.kind, event.subject_id)).collect();
+                    (events, fleet_notices::proposed(conn, &after, &who.sender.email).unwrap())
+                })
+            };
+            let looser = [("id", "home"), ("settings", "+shell.enabled=true")];
+            let proposal = [&[("what", "settings")], &looser[..]].concat();
+            assert_eq!(make(kim, now, "settings", &looser), Err(Problem::Refused(Refused::SecondPerson)));
+            // Its wait would be over already.
+            assert_eq!(make(kim, now - 86_400, "propose", &proposal), Err(Problem::Behind));
+            let (events, notice) = make(kim, now, "propose", &proposal).unwrap();
+            assert_eq!(events, [(Audited::ChangeProposed, Some(1))]);
+            let notice = format!("{:?}", notice.unwrap());
+            assert!(notice.contains("kim@example.com wants to turn on terminals in Home. It counts once"), "{notice}");
+            assert!(notice.contains("goes ahead alone, from ") && notice.contains("to: {1, 2}"), "{notice}");
+
+            let number = fleet().number.to_string();
+            let about = [("proposal", number.as_str())];
+            assert_eq!(make(kim, now, "agree", &about), Err(Problem::Refused(Refused::NotAllowed)));
+            assert!(fleet().settings("home").is_empty());
+            assert_eq!(make(ana, now, "agree", &about).unwrap(), (vec![(Audited::ChangeAgreed, Some(1))], None));
+            assert_eq!(fleet().settings("home").to_string(), "+shell.enabled=true");
+
+            let off = [("what", "second-person"), ("machines", "-"), ("hours", "-")];
+            let (_, notice) = make(ana, now, "propose", &off).unwrap();
+            assert!(!format!("{notice:?}").contains("goes ahead alone"), "only the owner does");
+            let number = fleet().number.to_string();
+            let dropped = make(kim, now, "drop", &[("proposal", &number)]).unwrap();
+            assert_eq!(dropped, (vec![(Audited::ProposalDropped, Some(2))], None));
+        })
+        .await;
+    }
+
     #[tokio::test]
     async fn a_machine_is_its_fleets_owners_whoever_adds_it() {
         with_db(|conn, _| {
