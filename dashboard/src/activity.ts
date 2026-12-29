@@ -88,6 +88,11 @@ const LABELS: Record<string, [Exclude<Category, "all">, string]> = {
   invite_revoked: ["account", "Invite revoked"],
   mfa_policy_changed: ["account", "Two-factor policy changed"],
   recommendation_changed: ["machines", "Recommendation for new machines changed"],
+  relay_group_created: ["account", "Relay group made"],
+  relay_group_changed: ["account", "Relay group changed"],
+  relay_group_removed: ["account", "Relay group removed"],
+  relay_group_joined: ["account", "Put in a relay group"],
+  relay_group_left: ["account", "Taken out of a relay group"],
   backup_taken: ["account", "Backup taken"],
   alert_way_added: ["account", "Way to be alerted added"],
   alert_way_removed: ["account", "Way to be alerted removed"],
@@ -215,7 +220,10 @@ export function describeDetails(event: ActivityEvent): string {
   if (details.recoveryCode === true) parts.push("with a recovery code");
   if (details.trustedDevice === true) parts.push("on a trusted browser");
   if (details.newAddress === true || details.newBrowser === true) parts.push(`from ${newInSignIn(details)}`);
-  if (details.permissions !== undefined) parts.push(summary(details.permissions.split(",")));
+  if (details.permissions !== undefined) {
+    const permissions = details.permissions.split(",");
+    parts.push(event.kind.startsWith("relay_") ? onRelay(permissions) : summary(permissions));
+  }
   if (details.settings !== undefined) parts.push(settingsText(details.settings));
   if (details.singleView === true) parts.push("one visit");
   if (details.requireMfa !== undefined) parts.push(details.requireMfa ? "required" : "optional");
@@ -225,6 +233,10 @@ export function describeDetails(event: ActivityEvent): string {
   }
   return parts.join(" · ");
 }
+
+// What a relay group may do; its own page has them by name.
+const onRelay = (permissions: string[]): string =>
+  permissions.includes("*") ? "everything" : `${permissions.length} ${permissions.length === 1 ? "permission" : "permissions"}`;
 
 const describeThrough = (through: string): string =>
   through === "owner" ? "as the owner" : through === "share" ? "by a share" : `by ${through}`;
