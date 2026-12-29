@@ -22,6 +22,9 @@ use tokio::sync::{mpsc::UnboundedSender, watch};
 pub use read::Info;
 use read::{Reader, Sample};
 
+use hawk_client::may;
+
+use crate::access::Admission;
 use crate::alerts::{Alerts, Notice, Rules};
 use crate::hub::Message;
 
@@ -322,7 +325,20 @@ impl Metrics {
     }
 
     /// Answers a viewer; what takes longer comes to `lists` instead.
-    pub fn answer(&self, viewer: u64, owner: bool, asked: &Message, lists: &Lists) -> Vec<Message> {
+    pub fn answer(&self, viewer: u64, who: &Admission, asked: &Message, lists: &Lists) -> Vec<Message> {
+        let needed = match asked.op {
+            op::SUBSCRIBE => may::NUMBERS,
+            op::HISTORY => may::HISTORY,
+            op::PROCESSES => may::PROCESSES,
+            op::ALERTS => may::ALERTS_SEE,
+            op::SET_ALERTS => may::ALERTS_CHANGE,
+            op::INVENTORY if who.may(may::PROGRAMS) => may::PROGRAMS,
+            op::INVENTORY => may::HARDWARE,
+            _ => return Vec::new(),
+        };
+        if !who.may(needed) {
+            return vec![refused("you may not see or change this on this machine")];
+        }
         match asked.op {
             op::SUBSCRIBE => {
                 let mut answers = vec![message(op::INFO, &self.info)];
@@ -341,7 +357,6 @@ impl Metrics {
                 }
             }
             op::ALERTS => vec![message(op::ALERTS_NOW, &self.alerts().shown())],
-            op::SET_ALERTS if !owner => vec![refused("only its owner sets this machine's alerts")],
             op::SET_ALERTS => {
                 let mut alerts = self.alerts();
                 let wanted = serde_json::from_slice::<WantedAlerts>(&asked.header).map_err(|_| "unreadable alerts");
@@ -353,8 +368,9 @@ impl Metrics {
             op::INVENTORY => {
                 // It may take a moment, and programs of their own.
                 let (info, lists) = (self.info.clone(), lists.clone());
+                let (hardware, software) = (who.may(may::HARDWARE), who.may(may::PROGRAMS));
                 std::thread::spawn(move || {
-                    let _ = lists.send((viewer, message(op::INVENTORY_DATA, &inventory::read(&info))));
+                    let _ = lists.send((viewer, message(op::INVENTORY_DATA, &inventory::read(&info, hardware, software))));
                 });
                 Vec::new()
             }

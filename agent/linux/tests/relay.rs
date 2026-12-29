@@ -21,7 +21,8 @@ use std::time::Duration;
 
 use hawk_client::account::Identity;
 use hawk_client::api::{Api, LogIn, RelayAddress};
-use hawk_client::crypto::{from_base64, hkdf, hmac, sha256, to_base64};
+use hawk_client::crypto::{from_base64, sha256, to_base64};
+use hawk_client::enrollment::Code;
 use hawk_client::results::{Handed, Key, Part};
 use hawk_client::protocol::{Answer, Command, Event, Machine};
 use hawk_client::session::{Frame, Message, Reply, Request};
@@ -29,7 +30,7 @@ use hawk_client::socket::{self, Incoming, Receiver, Sender};
 use hawk_client::statement::Signed;
 use hawk_client::view::{Update, View};
 use hawk_client::waiting::{Header, Mailbox, about, leave};
-use hawk_client::{statement, trust};
+use hawk_client::{fleets, trust};
 use reqwest::Method;
 use serde_json::{Value, json};
 
@@ -152,7 +153,9 @@ impl Viewer {
             _ => None,
         })
         .await;
-        let (view, join) = View::start(me, trust::check(me, &machine, None).unwrap());
+        let list = fleets::read(api, machine.fleet.as_ref().unwrap(), None, 0).await.unwrap();
+        let pinned = Some(from_base64(&list.fleet.owner).unwrap());
+        let (view, join) = View::start(me, trust::check(me, &machine, &list.fleet, pinned.as_deref()).unwrap());
         sender.send(&join).await.unwrap();
         sender.send(&Command::elevate(&machine.id)).await.unwrap();
         let mut viewer = Self { sender, receiver, view, machine: machine.id.clone() };
@@ -260,6 +263,10 @@ impl Viewer {
     }
 }
 
+fn now() -> i64 {
+    i64::try_from(std::time::UNIX_EPOCH.elapsed().unwrap().as_secs()).unwrap()
+}
+
 /// A relay with an account, and a code to enroll with.
 async fn signed_up() -> (World, Api, Identity) {
     let (world, invite) = World::start();
@@ -269,24 +276,23 @@ async fn signed_up() -> (World, Api, Identity) {
     let me = me.identity;
 
     // The owner's half of enrolling, as the dashboard does it.
-    let key = hkdf::<32>(CODE.as_bytes(), &[], "hawk-enroll-v1");
-    let binding = hmac(key.as_slice(), &[b"hawk-enroll-owner-v1\0".as_slice(), me.public_key()].concat());
-    let body = json!({ "codeHash": to_base64(&sha256(CODE.as_bytes())), "ownerBinding": to_base64(&binding) });
+    let (code, list) = (Code::parse(CODE), fleets::own(&api, &me, EMAIL, now()).await.unwrap());
+    let binding = code.fleet_binding(&list.first.statement);
+    let body = json!({ "codeHash": code.hash(), "fleet": list.fleet.id, "fleetBinding": binding });
     let _: Value = api.post("/api/machines/enroll", &body).await.unwrap();
     (world, api, me)
 }
 
-/// The owner vouches for the machine that used the code.
-async fn endorse(api: &Api, me: &Identity) {
+/// The owner puts the machine that used the code in their fleet.
+async fn add(api: &Api, me: &Identity) {
     let (_, mut receiver) = socket::connect(api).await.unwrap();
     let machine: Machine = event(&mut receiver, |event| match event {
         Event::Snapshot { mut machines, .. } => machines.pop(),
         _ => None,
     })
     .await;
-    let endorsement = me.sign(statement::machine(&machine.id, machine.public_key.as_ref().unwrap()));
-    let path = format!("/api/machines/{}/endorsement", machine.id);
-    api.submit(Method::POST, &path, &json!({ "signature": endorsement.signature })).await.unwrap();
+    let mut list = fleets::own(api, me, EMAIL, now()).await.unwrap();
+    fleets::add_machine(api, me, &mut list, now(), &machine, &Code::parse(CODE)).await.unwrap();
 }
 
 /// A relay with an account that has this computer, which is running.
@@ -311,7 +317,7 @@ async fn enrolled(desktop: Option<PathBuf>) -> (World, Api, Identity) {
     let shown = world.agent(&["fingerprint"]).output().unwrap();
     assert!(String::from_utf8_lossy(&enrolled.stdout).contains(String::from_utf8_lossy(&shown.stdout).trim()));
     world.run_agent();
-    endorse(&api, &me).await;
+    add(&api, &me).await;
     (world, api, me)
 }
 
@@ -790,7 +796,7 @@ async fn a_service_through_a_real_relay() {
     let installed =
         Service::agent(&["install", "--relay", &world.address, "--code", CODE, "--shell", "on", "--files", "on", "--user", &user]);
     assert!(installed.status.success(), "{}", String::from_utf8_lossy(&installed.stderr));
-    endorse(&api, &me).await;
+    add(&api, &me).await;
 
     // Shells are the user's, and what decides about them is out of reach.
     let mut viewer = Viewer::connect(&api, &me).await;

@@ -1,56 +1,17 @@
 //! What travels on the dashboard socket. Mirrors relay/src/protocol.rs and
 //! dashboard/src/protocol.ts.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::fleet::Permissions;
 use crate::statement::Signed;
 
 /// Bumped with relay/src/protocol.rs when a message changes in a way the
 /// other side can't follow.
-pub const PROTOCOL_VERSION: u32 = 12;
-
-/// What a user may do with a machine. Not a ladder: dev gets a shell and
-/// files, but neither the screen nor input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Role {
-    View,
-    Control,
-    Dev,
-    Owner,
-}
-
-impl Role {
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        Some(match text {
-            "view" => Self::View,
-            "control" => Self::Control,
-            "dev" => Self::Dev,
-            "owner" => Self::Owner,
-            _ => return None,
-        })
-    }
-
-    pub fn can_view(self) -> bool {
-        self != Self::Dev
-    }
-
-    /// Sends mouse and keyboard input.
-    pub fn can_control(self) -> bool {
-        matches!(self, Self::Control | Self::Owner)
-    }
-
-    pub fn can_use_files(self) -> bool {
-        self != Self::View
-    }
-
-    pub fn can_open_shells(self) -> bool {
-        matches!(self, Self::Dev | Self::Owner)
-    }
-}
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// A machine as the signed-in user sees it. The flags at the end say what
-/// it takes right now from this user's role; all are off while it's offline.
+/// it takes right now from this user; all are off while it's offline.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Machine {
@@ -58,40 +19,41 @@ pub struct Machine {
     pub name: String,
     pub hostname: String,
     pub owner_email: String,
-    pub role: Role,
+    /// Whether it's this user's own.
+    pub owner: bool,
+    /// The top fleet it's in; None until whoever enrolled it has added it,
+    /// and then nothing can be done with it.
+    pub fleet: Option<String>,
+    /// What this user may do on it, as the relay sees it. The machine goes by
+    /// the fleet's list.
+    #[serde(deserialize_with = "permissions")]
+    pub permissions: Permissions,
     pub online: bool,
     /// Unix seconds.
     pub last_seen_at: Option<i64>,
-    /// Unix seconds, when a temporary share ends.
+    /// Unix seconds, when the last of their access ends.
     pub access_expires_at: Option<i64>,
-    /// The share is used up by one viewing.
+    /// Access ends when they leave.
     #[serde(default)]
     pub single_view: bool,
     /// Who is watching; only the owner is told.
     pub viewers: Option<Vec<String>>,
-    /// Base64. Not to be trusted before [`crate::trust::check`].
+    /// Base64. The one to trust is in the fleet's list: [`crate::trust::check`].
     pub public_key: Option<String>,
-    pub owner_public_key: Option<String>,
-    pub endorsement: Option<String>,
     /// `tpm` or `software`; None if it must be enrolled again.
     #[serde(default)]
     pub key_storage: Option<String>,
-    /// Base64, from a new machine until its owner has vouched for it: the
+    /// Base64, from a new machine until it's in a fleet: the
     /// one-time code it was added with, and its key bound to it. See
     /// [`crate::enrollment::Code::was_used_by`].
     pub enroll_code_hash: Option<String>,
     pub enroll_binding: Option<String>,
     /// Since when it's online, as RFC 3339.
     pub connected_at: Option<String>,
-    /// Whether the owner has signed a grant for this user.
-    #[serde(default)]
-    pub granted: bool,
     pub version: Option<String>,
     pub update_available: Option<String>,
     #[serde(default)]
     pub restarting: bool,
-    #[serde(default)]
-    pub analytics: bool,
     #[serde(default)]
     pub power: bool,
     #[serde(default)]
@@ -125,6 +87,13 @@ pub struct Machine {
     /// What this account calls it. None from a relay that doesn't keep any.
     #[serde(default)]
     pub tags: Option<Vec<String>>,
+}
+
+/// One this version can't read gives nothing.
+fn permissions<'de, D: Deserializer<'de>>(given: D) -> Result<Permissions, D::Error> {
+    let names = Vec::<String>::deserialize(given)?;
+    let known: Vec<Permissions> = names.iter().filter_map(|name| Permissions::read(name)).collect();
+    Ok(known.iter().collect())
 }
 
 impl Machine {

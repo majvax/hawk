@@ -18,11 +18,13 @@ use hawk_client::account::Identity;
 use hawk_client::client::{Client, News, Numbers, Settings};
 use hawk_client::crypto::{AesKey, counter_nonce, from_base64, to_base64};
 use hawk_client::enrollment::Code;
+use hawk_client::fleet::{Fleet, Permissions};
+use hawk_client::fleets::{self, FleetError, List};
 use hawk_client::protocol::{Command, Event, InputEvent, Machine};
 use hawk_client::socket::{self, Incoming, Receiver};
 use hawk_client::tls::Pin;
 use hawk_client::view::{Update, View};
-use hawk_client::{saved, statement, trust};
+use hawk_client::{may, saved, trust};
 use reqwest::Method;
 use rustls::pki_types::CertificateDer;
 use serde_json::{Value, json};
@@ -163,29 +165,28 @@ fn totp(secret: &str) -> String {
     format!("{:06}", number % 1_000_000)
 }
 
+fn now() -> i64 {
+    i64::try_from(std::time::UNIX_EPOCH.elapsed().unwrap().as_secs()).unwrap()
+}
+
 async fn enroll(relay: &Relay, api: &Api, owner: &Identity) -> (FakeMachine, Code) {
     let code = Code::generate();
-    let registered: Value = api
-        .post(
-            "/api/machines/enroll",
-            &json!({ "codeHash": code.hash(), "ownerBinding": code.owner_binding(owner.public_key()) }),
-        )
-        .await
-        .unwrap();
+    let list = fleets::own(api, owner, EMAIL, now()).await.unwrap();
+    let binding = code.fleet_binding(&list.first.statement);
+    let body = json!({ "codeHash": code.hash(), "fleet": list.fleet.id, "fleetBinding": binding });
+    let registered: Value = api.post("/api/machines/enroll", &body).await.unwrap();
     assert_eq!(registered["relayPin"], relay.pin.to_string());
     (FakeMachine::enroll(&relay.address, relay.tls(), &code, "TEST-PC").await, code)
 }
 
 /// As the owner's client does, once the code shows that it's their machine.
-async fn endorse(api: &Api, owner: &Identity, machine: &Machine, code: &Code) {
-    assert_eq!(machine.enroll_code_hash, Some(code.hash()));
-    let (key, binding) = (machine.public_key.as_ref().unwrap(), machine.enroll_binding.as_ref().unwrap());
-    assert!(code.was_used_by(key, binding));
-    assert!(!Code::generate().was_used_by(key, binding));
-    assert!(!code.was_used_by(&to_base64(owner.public_key()), binding));
-    let endorsement = owner.sign(statement::machine(&machine.id, machine.public_key.as_ref().unwrap()));
-    let path = format!("/api/machines/{}/endorsement", machine.id);
-    api.submit(Method::POST, &path, &json!({ "signature": endorsement.signature })).await.unwrap();
+async fn add(api: &Api, owner: &Identity, machine: &Machine, code: &Code) -> List {
+    assert_eq!((machine.enroll_code_hash.as_ref(), &machine.fleet), (Some(&code.hash()), &None));
+    let mut list = fleets::own(api, owner, EMAIL, now()).await.unwrap();
+    let wrong = fleets::add_machine(api, owner, &mut list, now(), machine, &Code::generate()).await;
+    assert!(matches!(wrong, Err(FleetError::NotEnrolled)));
+    fleets::add_machine(api, owner, &mut list, now(), machine, code).await.unwrap();
+    list
 }
 
 /// The next viewer's request, and the types of what the machine heard first.
@@ -253,7 +254,7 @@ async fn a_cut_link_comes_back_with_its_view() {
     let owner = Identity::from_pkcs8(me.identity.to_pkcs8(), me.identity.public_key()).unwrap();
     let (client, mut told) = Client::start(Arc::clone(&api), me.identity, Settings::default());
     let mine = news(&mut told, |news| if let News::Machines(mut all) = news { all.pop() } else { None }).await;
-    endorse(&api, &owner, &mine, &code).await;
+    add(&api, &owner, &mine, &code).await;
     client.watch(&machine.id);
 
     for picture in [b"before", b"after!"] {
@@ -289,14 +290,14 @@ async fn a_machines_numbers_come_without_watching_it() {
     let owner = Identity::from_pkcs8(me.identity.to_pkcs8(), me.identity.public_key()).unwrap();
     let (client, mut told) = Client::start(Arc::clone(&api), me.identity, Settings::default());
     let mine = news(&mut told, |news| if let News::Machines(mut all) = news { all.pop() } else { None }).await;
-    endorse(&api, &owner, &mine, &code).await;
+    add(&api, &owner, &mine, &code).await;
     client.watch_numbers(true);
 
     let (before, request) = joined(&mut machine).await;
     assert!(!before.contains(&"start_capture".to_owned()), "{before:?}");
     let viewer = machine.accept(&request).await;
     let numbers = |news| if let News::Numbers { machine, numbers } = news { Some((machine, numbers)) } else { None };
-    // The key wasn't vouched for yet when it was first tried.
+    // It wasn't in the fleet yet when it was first tried.
     while news(&mut told, numbers).await != (mine.id.clone(), Numbers::Ready) {}
     client.ask_numbers(&mine.id, 1, json!({}));
     machine.hear("metrics").await;
@@ -324,9 +325,9 @@ async fn a_machines_shells_are_reached_beside_its_view() {
     let owner = Identity::from_pkcs8(me.identity.to_pkcs8(), me.identity.public_key()).unwrap();
     let (client, mut told) = Client::start(Arc::clone(&api), me.identity, Settings::default());
     let mine = news(&mut told, |news| if let News::Machines(mut all) = news { all.pop() } else { None }).await;
-    endorse(&api, &owner, &mine, &code).await;
-    let vouched = |news| matches!(news, News::Machines(all) if all[0].endorsement.is_some()).then_some(());
-    news(&mut told, vouched).await;
+    add(&api, &owner, &mine, &code).await;
+    let added = |news| matches!(news, News::Machines(all) if all[0].fleet.is_some()).then_some(());
+    news(&mut told, added).await;
 
     // Another connection, as the app has: this one views the machine itself.
     machine.shells = true;
@@ -470,8 +471,11 @@ async fn an_owner_installs_an_update_without_a_view() {
     let api = Arc::new(relay.api(Some(relay.pin)));
     api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
     let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
-    let (mut machine, _) = enroll(&relay, &api, &me.identity).await;
+    let (mut machine, code) = enroll(&relay, &api, &me.identity).await;
+    let owner = Identity::from_pkcs8(me.identity.to_pkcs8(), me.identity.public_key()).unwrap();
     let (client, mut told) = Client::start(Arc::clone(&api), me.identity, Settings::default());
+    let mine = news(&mut told, |news| if let News::Machines(mut all) = news { all.pop() } else { None }).await;
+    add(&api, &owner, &mine, &code).await;
     machine.say(json!({ "type": "update_status", "available": "9.9.9" })).await;
     news(&mut told, |news| match news {
         News::Machines(all) => (all.first()?.update_available.as_deref() == Some("9.9.9")).then_some(()),
@@ -507,23 +511,23 @@ async fn a_client_signs_in_and_views_a_machine() {
     let Ok(LogIn::Done(me)) = api.log_in(&EMAIL.to_uppercase(), PASSWORD).await else { panic!("sign-in failed") };
     assert_eq!(api.session().await.unwrap().unwrap().email, EMAIL);
 
-    // Enroll the machine and vouch for its key.
+    // Enroll the machine and put it in the fleet.
     let (mut machine, code) = enroll(&relay, &api, &me.identity).await;
 
     let (mut sender, mut receiver) = socket::connect(&api).await.unwrap();
     let Event::Snapshot { machines, .. } = next_event(&mut receiver).await else { panic!("no snapshot first") };
     assert_eq!((machines[0].hostname.as_str(), machines[0].online), ("TEST-PC", true));
-    assert_eq!(trust::check(&me.identity, &machines[0], None), Err(trust::TrustError::Unendorsed));
-    endorse(&api, &me.identity, &machines[0], &code).await;
-    let endorsed: Machine = loop {
+    let list = add(&api, &me.identity, &machines[0], &code).await;
+    assert_eq!(trust::check(&me.identity, &machines[0], &list.fleet, None), Err(trust::TrustError::NotAdded));
+    let added: Machine = loop {
         match next_event(&mut receiver).await {
-            Event::MachineUpdated { machine } if machine.endorsement.is_some() => break *machine,
+            Event::MachineUpdated { machine } if machine.fleet.is_some() => break *machine,
             _ => {}
         }
     };
 
     // Watch it. The frame is sent right behind the answer.
-    let trusted = trust::check(&me.identity, &endorsed, None).unwrap();
+    let trusted = trust::check(&me.identity, &added, &list.fleet, None).unwrap();
     let (mut view, join) = View::start(&me.identity, trusted);
     assert!(view.input(&InputEvent::MouseMove { x: 0.0, y: 0.0 }).is_err());
     sender.send(&join).await.unwrap();
@@ -531,8 +535,8 @@ async fn a_client_signs_in_and_views_a_machine() {
     let viewer = machine.accept(&request).await;
     machine.send_frame(true, 123_456, b"a picture").await;
     let accepted = update_where(&mut receiver, &mut view, |update| matches!(update, Update::Accepted { .. })).await;
-    let Update::Accepted { role, answer } = accepted else { unreachable!() };
-    assert!(role.can_control() && answer.files && !answer.shell);
+    let Update::Accepted { permissions, answer } = accepted else { unreachable!() };
+    assert!(permissions.has(may::CONTROL) && answer.files && !answer.shell);
     let frame = soon(async {
         loop {
             if let Some(frame) = view.next_frame() {
@@ -612,14 +616,14 @@ async fn a_client_signs_in_and_views_a_machine() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a built relay in HAWK_RELAY_BIN"]
-async fn the_relay_takes_what_an_owner_signs() {
+async fn the_relay_takes_what_who_may_signs() {
     let relay = Relay::start();
     let api = relay.api(Some(relay.pin));
     let me = api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
     let (_machine, code) = enroll(&relay, &api, &me.identity).await;
     let (_sender, mut receiver) = socket::connect(&api).await.unwrap();
     let Event::Snapshot { machines, .. } = next_event(&mut receiver).await else { panic!("no snapshot first") };
-    endorse(&api, &me.identity, &machines[0], &code).await;
+    let mut list = add(&api, &me.identity, &machines[0], &code).await;
 
     // Someone else, invited by the relay's admin.
     let invite: Value = api.post("/api/admin/invites", &json!({})).await.unwrap();
@@ -632,34 +636,49 @@ async fn the_relay_takes_what_an_owner_signs() {
     let key = person["publicKey"].as_str().unwrap();
     assert_eq!(key, to_base64(friend.identity.public_key()));
 
-    let id = machines[0].id.as_str();
-    let shares = format!("/api/machines/{id}/shares");
-    let share = |role: &str, expires_at: Option<i64>, by: &Identity, issued: i64| {
-        let terms = statement::Terms { role: role.into(), starts_at: None, expires_at, single_view: true, analytics: true };
-        json!({
-            "email": "friend@example.com", "role": role, "expiresAt": expires_at, "singleView": true, "analytics": true,
-            "grant": by.sign(statement::grant(id, key, &terms, issued)),
-        })
+    let ends = Some(now() + 3600);
+    let mut share = fleets::Share {
+        id: fleets::new_id(),
+        machine: machines[0].id.clone(),
+        person: key.into(),
+        address: "friend@example.com".into(),
+        permissions: Permissions::parse(may::WATCH).unwrap(),
+        from: None,
+        until: None,
+        once: true,
     };
-    let since_1970 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
-    let ends = Some(i64::try_from(since_1970.as_secs()).unwrap() + 3600);
-    // Only the owner's word counts.
-    assert!(api.submit(Method::PUT, &shares, &share("view", None, &friend.identity, 1000)).await.is_err());
-    api.submit(Method::PUT, &shares, &share("view", None, &me.identity, 1000)).await.unwrap();
-    api.submit(Method::PUT, &shares, &share("control", ends, &me.identity, 1001)).await.unwrap();
+    fleets::share(&api, &me.identity, &mut list, now(), &share).await.unwrap();
+    // Only they, not whom it's with, may give more.
+    let mut theirs_of_it = fleets::read(&theirs, &list.fleet.id, None, list.fleet.number).await.unwrap();
+    assert_eq!(theirs_of_it, list);
+    (share.permissions, share.until) = (Permissions::parse("screen.watch,screen.control").unwrap(), ends);
+    let refused = fleets::share(&theirs, &friend.identity, &mut theirs_of_it, now(), &share).await;
+    assert!(matches!(refused, Err(FleetError::Refused(_))), "{refused:?}");
+    let forged = friend.identity.sign(list.fleet.next(key, now(), "remove-group", &[("id", &share.id)]));
+    let path = format!("/api/fleets/{}/changes", list.fleet.id);
+    assert!(theirs.submit(Method::POST, &path, &forged).await.is_err());
+    // From a device that hasn't heard of the last change.
+    let mut behind = List { fleet: Fleet::start(&list.first).unwrap(), first: list.first.clone() };
+    behind.fleet.number = 1;
+    fleets::change(&api, &me.identity, &mut behind, now(), "rename-fleet", &[("id", &list.fleet.id), ("name", "Home")])
+        .await
+        .unwrap();
+    list = behind;
+    fleets::share(&api, &me.identity, &mut list, now(), &share).await.unwrap();
+    assert_eq!(fleets::shares(&list.fleet, &share.machine), [share.clone()]);
 
     let (_sender, mut seen) = socket::connect(&theirs).await.unwrap();
     let Event::Snapshot { machines: shared, .. } = next_event(&mut seen).await else { panic!("no snapshot first") };
-    assert!(shared[0].role.can_control() && shared[0].single_view);
+    assert!(shared[0].permissions == share.permissions && shared[0].single_view && !shared[0].owner);
     assert_eq!(shared[0].access_expires_at, ends);
-    trust::check(&friend.identity, &shared[0], Some(me.identity.public_key())).unwrap();
+    trust::check(&friend.identity, &shared[0], &list.fleet, Some(me.identity.public_key())).unwrap();
 
-    // Taking it back has to be newer than what was granted.
-    let listed: Value = api.get(&shares).await.unwrap();
-    let grant = listed[0]["grant"]["statement"].as_str().unwrap();
-    let path = format!("{shares}/{}", listed[0]["userId"]);
-    let revoke = |issued| json!({ "revocation": me.identity.sign(statement::revocation(id, key, issued)) });
-    assert!(api.submit(Method::DELETE, &path, &revoke(1001)).await.is_err());
-    api.submit(Method::DELETE, &path, &revoke(statement::issued_after(Some(grant), 0))).await.unwrap();
-    assert_eq!(api.get::<Value>(&shares).await.unwrap(), json!([]));
+    fleets::change(&api, &me.identity, &mut list, now(), "remove-group", &[("id", &share.id)]).await.unwrap();
+    assert_eq!(fleets::shares(&list.fleet, &share.machine), []);
+    loop {
+        if let Event::MachineRemoved { id } = next_event(&mut seen).await {
+            break assert_eq!(id, share.machine);
+        }
+    }
+    assert!(fleets::read(&theirs, &list.fleet.id, None, 0).await.is_err());
 }

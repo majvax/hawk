@@ -9,7 +9,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use hawk_client::account::Identity;
-use hawk_client::crypto::{AesKey, counter_nonce, from_base64, hkdf, hmac, sha256, to_base64};
+use hawk_client::crypto::{AesKey, counter_nonce, from_base64, hkdf, sha256, to_base64};
 use hawk_client::enrollment::Code;
 use hawk_client::statement;
 use ring::agreement::{ECDH_P256, EphemeralPrivateKey, UnparsedPublicKey, agree_ephemeral};
@@ -39,17 +39,10 @@ pub struct Viewer {
     pub keys: Vec<[u8; 32]>,
 }
 
-/// What the machine proves about its key with an enrollment code.
-fn binding(code: &str, context: &str, public_key: &[u8]) -> [u8; 32] {
-    let key = hkdf::<32>(code.as_bytes(), &[], "hawk-enroll-v1");
-    hmac(key.as_slice(), &[context.as_bytes(), public_key].concat())
-}
-
 impl FakeMachine {
     /// `relay` is its https:// or http:// address, and `code` a registered
     /// enrollment code.
     pub async fn enroll(relay: &str, tls: rustls::ClientConfig, code: &Code, hostname: &str) -> Self {
-        let symbols = code.to_string().replace('-', "");
         let url = format!("{}/v1/ws", relay.replacen("http", "ws", 1));
         let connector = Connector::Rustls(Arc::new(tls));
         let (socket, _) = connect_async_tls_with_config(url, None, true, Some(connector)).await.unwrap();
@@ -66,13 +59,15 @@ impl FakeMachine {
             .say(json!({
                 "type": "hello", "machine_id": hostname, "enroll_code_hash": code.hash(),
                 "public_key": to_base64(&public), "key_storage": "software",
-                "binding": to_base64(&binding(&symbols, "hawk-enroll-machine-v1\0", &public)), "protocol": 12, "sleep": true, "hibernate": true,
+                "binding": code.machine_binding(&public), "protocol": 13, "sleep": true, "hibernate": true,
             }))
             .await;
         let nonce = from_base64(machine.hear("challenge").await["nonce"].as_str().unwrap()).unwrap();
         let proof = machine.sign_bytes(&[b"hawk-machine-auth-v1\0".as_slice(), &nonce].concat());
         machine.say(json!({ "type": "proof", "signature": proof })).await;
-        machine.id = machine.hear("enrolled").await["machine_id"].as_str().unwrap().to_owned();
+        let enrolled = machine.hear("enrolled").await;
+        assert!(code.is_for(enrolled["fleet"]["statement"].as_str().unwrap(), enrolled["binding"].as_str().unwrap()));
+        machine.id = enrolled["machine_id"].as_str().unwrap().to_owned();
         machine
     }
 
@@ -128,7 +123,7 @@ impl FakeMachine {
             &[
                 ("machine", &self.id),
                 ("join", &to_base64(&hash)),
-                ("role", "owner"),
+                ("permissions", "*,*@*"),
                 ("ephemeral", &to_base64(exchange.compute_public_key().unwrap().as_ref())),
             ],
         ));

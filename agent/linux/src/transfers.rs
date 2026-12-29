@@ -6,12 +6,14 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use hawk_client::may;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
+use crate::access::Admission;
 use crate::account::{Account, Accounts};
 use crate::config::Config;
 use crate::files::{Local, QUEUE, Settings, op};
@@ -110,6 +112,21 @@ impl Files {
     pub fn drop_viewer(&self, viewer: u64) {
         let _ = self.asks.send(Ask::Gone(viewer));
     }
+}
+
+/// What to answer instead, when that's not theirs to ask.
+pub fn refusal(who: &Admission, asked: &Message) -> Option<Message> {
+    let needed = match asked.op {
+        op::LIST if !who.may(may::FILES_SEE) => {
+            // What else it says is for sending, too.
+            let nothing = json!({ "dir": "", "files": [], "places": false, "folders": true });
+            return Some(Message { op: op::LISTING, header: nothing.to_string().into_bytes(), data: Vec::new() });
+        }
+        op::OFFER | op::CHUNK => may::FILES_SEND,
+        op::FETCH => may::FILES_GET,
+        _ => return None,
+    };
+    (!who.may(needed)).then(|| error(asked, "you may not do that with this machine's files"))
 }
 
 /// The connection there is now, and where its viewers' answers go.
@@ -236,6 +253,14 @@ async fn attend(accounts: Accounts, settings: Settings, mut asked: mpsc::Unbound
 
 /// Without a helper to say it.
 fn refuse(now: &Now, viewer: u64, asked: &Message, why: &str) {
+    let error = error(asked, why);
+    if let Some((_, tell)) = answers_to(now) {
+        // Not waiting for room: what else is asked shouldn't.
+        tokio::spawn(async move { tell.send((viewer, error)).await });
+    }
+}
+
+fn error(asked: &Message, why: &str) -> Message {
     #[derive(Default, Deserialize)]
     #[serde(default)]
     struct About {
@@ -243,10 +268,7 @@ fn refuse(now: &Now, viewer: u64, asked: &Message, why: &str) {
     }
     let About { id } = serde_json::from_slice(&asked.header).unwrap_or_default();
     let header = json!({ "id": id, "message": why }).to_string().into_bytes();
-    if let Some((_, tell)) = answers_to(now) {
-        // Not waiting for room: what else is asked shouldn't.
-        tokio::spawn(async move { tell.send((viewer, Message { op: op::ERROR, header, data: Vec::new() })).await });
-    }
+    Message { op: op::ERROR, header, data: Vec::new() }
 }
 
 // --- The helper's side ---

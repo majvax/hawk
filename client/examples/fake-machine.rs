@@ -29,9 +29,8 @@ use hawk_client::api::{Api, LogIn, RelayAddress};
 use hawk_client::crypto::{sha256, to_base64};
 use hawk_client::enrollment::Code;
 use hawk_client::session::Message;
-use hawk_client::statement;
+use hawk_client::fleets;
 use hawk_client::tls::{self, Pin};
-use reqwest::Method;
 use serde_json::{Value, json};
 
 #[path = "../tests/fake/mod.rs"]
@@ -100,20 +99,22 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     };
     let code = Code::generate();
-    let body = json!({ "codeHash": code.hash(), "ownerBinding": code.owner_binding(me.identity.public_key()) });
+    let now = i64::try_from(std::time::UNIX_EPOCH.elapsed()?.as_secs())?;
+    let mut list = fleets::own(&api, &me.identity, &email, now).await?;
+    let binding = code.fleet_binding(&list.first.statement);
+    let body = json!({ "codeHash": code.hash(), "fleet": list.fleet.id, "fleetBinding": binding });
     let _: Value = api.post("/api/machines/enroll", &body).await?;
     let mut machine = FakeMachine::enroll(&relay.to_string(), tls::config(pin), &code, "FAKE-PC").await;
-    let endorsement = me.identity.sign(statement::machine(&machine.id, &machine.public_key()));
-    let path = format!("/api/machines/{}", machine.id);
-    let body = json!({ "signature": endorsement.signature });
-    api.submit(Method::POST, &format!("{path}/endorsement"), &body).await?;
+    let (id, key, into) = (machine.id.clone(), machine.public_key(), list.fleet.id.clone());
+    let fields = [("id", id.as_str()), ("key", &key), ("into", &into)];
+    fleets::change(&api, &me.identity, &mut list, now, "add-machine", &fields).await?;
     println!("FAKE-PC is online with {} pictures. Ctrl+C stops it.", pictures.len());
 
     tokio::select! {
         () = play(&mut machine, &pictures, &sound, folder, copied) => println!("the relay hung up"),
         _ = tokio::signal::ctrl_c() => {}
     }
-    api.submit(Method::DELETE, &path, &json!({})).await?;
+    fleets::change(&api, &me.identity, &mut list, now, "remove-machine", &[("id", &id)]).await?;
     api.log_out().await?;
     Ok(())
 }

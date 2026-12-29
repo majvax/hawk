@@ -9,8 +9,9 @@
 //!
 //! - [`api`]: the relay's HTTP API, and signing in ([`api::Api::log_in`]).
 //! - [`account`]: what a password turns into, and the identity key.
-//! - [`trust`]: whether a machine's key is the one its owner vouched for.
+//! - [`trust`]: whether a machine's key is the one its fleet vouches for.
 //! - [`fleet`]: who may do what, from the list of changes they signed.
+//! - [`fleets`]: those lists, from the relay and back.
 //! - [`may`]: the permissions there are.
 //! - [`session`]: one encrypted view of a machine.
 //! - [`socket`]: the live connection, and [`view`] what to do with it.
@@ -27,6 +28,7 @@ pub mod client;
 pub mod crypto;
 pub mod enrollment;
 pub mod fleet;
+pub mod fleets;
 pub mod may;
 pub mod protocol;
 pub mod results;

@@ -12,10 +12,12 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 use crate::account::Identity;
 use crate::api::{Api, Compatibility};
 use crate::crypto::random;
+use crate::fleet::Permissions;
+use crate::fleets::{self, FleetError, List};
 use crate::protocol::{Command, Event, Machine};
 use crate::session::{Frame, Message, Request, SessionError};
 use crate::socket::{self, Incoming, Receiver, Sender, SocketError};
-use crate::trust;
+use crate::trust::{self, TrustError, TrustedMachine};
 use crate::view::{Update, View};
 use fleet::{Fleet, Purpose};
 
@@ -35,6 +37,9 @@ const NEWS_WAITING: usize = 64;
 pub struct Settings {
     /// The key first seen for each owner, by email ([`News::OwnerSeen`]).
     pub owners: HashMap<String, Vec<u8>>,
+    /// The newest change seen in each fleet's list, by its id
+    /// ([`News::ListSeen`]).
+    pub lists: HashMap<String, u64>,
     /// How often to check that a quiet link still works. One that died
     /// without a word is noticed within twice this.
     pub heartbeat: Duration,
@@ -45,7 +50,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { owners: HashMap::new(), heartbeat: Duration::from_secs(15), view_heartbeat: Duration::from_secs(5) }
+        Self { owners: HashMap::new(), lists: HashMap::new(), heartbeat: Duration::from_secs(15), view_heartbeat: Duration::from_secs(5) }
     }
 }
 
@@ -62,6 +67,8 @@ pub enum News {
     Machines(Vec<Machine>),
     /// Store this key under the owner's email, for [`Settings::owners`].
     OwnerSeen { email: String, key: Vec<u8> },
+    /// Store this number under the fleet's id, for [`Settings::lists`].
+    ListSeen { fleet: String, number: u64 },
     /// Something about the open view. After [`Update::Ended`] it starts again
     /// once the machine is back.
     View(Update),
@@ -144,6 +151,7 @@ impl Client {
             view: None,
             refused: None,
             fleet: Fleet::default(),
+            lists: Lists::default(),
             attempt: 0,
         };
         tokio::spawn(connection.run());
@@ -256,20 +264,68 @@ struct Connection {
     /// What the wanted machine looked like when its view was turned down.
     refused: Option<Admission>,
     fleet: Fleet,
+    lists: Lists,
     attempt: u32,
+}
+
+type Read = (String, Result<List, FleetError>);
+
+/// The lists of the fleets its machines are in, which say whose keys to
+/// trust. They're read when one is needed, beside everything else.
+struct Lists {
+    known: HashMap<String, List>,
+    /// Those that may have more by now.
+    behind: HashSet<String>,
+    /// Those being read.
+    asked: HashSet<String>,
+    /// Why one can't be, until something changes.
+    failed: HashMap<String, String>,
+    done: mpsc::UnboundedSender<Read>,
+    read: mpsc::UnboundedReceiver<Read>,
+}
+
+impl Default for Lists {
+    fn default() -> Self {
+        let (done, read) = mpsc::unbounded_channel();
+        Self {
+            known: HashMap::new(),
+            behind: HashSet::new(),
+            asked: HashSet::new(),
+            failed: HashMap::new(),
+            done,
+            read,
+        }
+    }
+}
+
+impl Lists {
+    fn mark(&mut self, fleet: Option<&String>) {
+        if let Some(id) = fleet {
+            self.failed.remove(id);
+            self.behind.insert(id.clone());
+        }
+    }
+
+    /// After news of a machine: whether its list says as much already.
+    fn follow(&mut self, before: Option<&Machine>, now: &Machine) {
+        let listed = now.fleet.as_ref().and_then(|id| self.known.get(id)?.fleet.machines.get(&now.id));
+        let as_listed = listed.is_some_and(|listed| Some(&listed.key) == now.public_key.as_ref());
+        let same = before.is_some_and(|before| (&before.fleet, &before.permissions) == (&now.fleet, &now.permissions));
+        if !as_listed || !same {
+            self.mark(now.fleet.as_ref());
+        }
+    }
 }
 
 /// What a machine's answer depends on. A refusal updates the machine too, so
 /// trying again on any change would go round in circles.
-type Admission = (Option<String>, Option<String>, Option<String>, crate::protocol::Role, bool, Option<i64>);
+type Admission = (Option<String>, Option<String>, Permissions, Option<i64>);
 
 fn admission(machine: &Machine) -> Admission {
     (
         machine.public_key.clone(),
-        machine.owner_public_key.clone(),
-        machine.endorsement.clone(),
-        machine.role,
-        machine.granted,
+        machine.fleet.clone(),
+        machine.permissions.clone(),
         machine.access_expires_at,
     )
 }
@@ -392,6 +448,7 @@ impl Connection {
                     Ok(Incoming::Event(event)) => commands = self.on_event(*event).await?,
                     Err(error) => return Ok(error.to_string()),
                 },
+                Some((fleet, read)) = self.lists.read.recv() => commands = self.on_list(fleet, read).await?,
                 () = sleep_until(checked + every) => {
                     checked = Instant::now();
                     if pinged.is_some_and(|at| receiver.last_heard() < at) {
@@ -429,6 +486,9 @@ impl Connection {
                 let mut commands: Vec<Command> = self.view.take().map(View::stop).into_iter().collect();
                 self.wanted = machine;
                 self.refused = None;
+                for failed in std::mem::take(&mut self.lists.failed).into_keys() {
+                    self.lists.behind.insert(failed);
+                }
                 self.fleet.unsettled = true;
                 commands.extend(self.resume().await?);
                 Ok(commands)
@@ -469,6 +529,9 @@ impl Connection {
         match event {
             Event::Snapshot { machines, numbers } => {
                 self.attempt = 0; // the relay let us in
+                for machine in &machines {
+                    self.lists.mark(machine.fleet.as_ref());
+                }
                 self.machines = machines;
                 self.fleet.able = numbers;
                 if self.fleet.purpose != Purpose::Nothing && !numbers {
@@ -476,6 +539,7 @@ impl Connection {
                 }
             }
             Event::MachineUpdated { machine } => {
+                self.lists.follow(self.machines.iter().find(|known| known.id == machine.id), &machine);
                 self.machines.retain(|known| known.id != machine.id);
                 self.machines.push(*machine);
             }
@@ -537,24 +601,73 @@ impl Connection {
         if self.view.is_some() || !machine.online || self.refused.as_ref() == Some(&admission(machine)) {
             return Ok(None);
         }
-        let email = machine.owner_email.clone();
-        let mut trusted = match trust::check(&self.identity, machine, self.settings.owners.get(&email).map(Vec::as_slice)) {
-            Ok(trusted) => trusted,
-            Err(error) => {
-                self.refuse(error.to_string()).await?;
+        let machine = machine.clone();
+        let trusted = match self.trusted(&machine).await? {
+            None => return Ok(None),
+            Some(Ok(trusted)) => trusted,
+            Some(Err(why)) => {
+                self.refuse(why).await?;
                 return Ok(None);
             }
         };
-        if let Some(key) = trusted.first_seen_owner.take() {
-            self.settings.owners.insert(email.clone(), key.clone());
-            self.tell(News::OwnerSeen { email, key }).await?;
-        }
         self.refused = None;
         // The relay turns a view of its numbers into this one.
         self.fleet.views.remove(&trusted.id);
         let (view, join) = View::start(&self.identity, trusted);
         self.view = Some(view);
         Ok(Some(join))
+    }
+
+    /// Whether that machine's key holds up, by its fleet's list; None while
+    /// that's on its way.
+    async fn trusted(&mut self, machine: &Machine) -> Result<Option<Result<TrustedMachine, String>>, End> {
+        let Some(id) = &machine.fleet else { return Ok(Some(Err(TrustError::NotAdded.to_string()))) };
+        if let Some(why) = self.lists.failed.get(id) {
+            return Ok(Some(Err(why.clone())));
+        }
+        let list = self.lists.known.get(id).filter(|_| !self.lists.behind.contains(id));
+        let Some(list) = list else {
+            if self.lists.asked.insert(id.clone()) {
+                self.lists.behind.remove(id);
+                let (api, id, done) = (Arc::clone(&self.api), id.clone(), self.lists.done.clone());
+                let (known, seen) = (self.lists.known.get(&id).cloned(), self.settings.lists.get(&id).copied());
+                tokio::spawn(async move {
+                    let read = fleets::read(&api, &id, known, seen.unwrap_or(0)).await;
+                    let _ = done.send((id, read));
+                });
+            }
+            return Ok(None);
+        };
+        let email = &machine.owner_email;
+        let pinned = self.settings.owners.get(email).map(Vec::as_slice);
+        let mut trusted = match trust::check(&self.identity, machine, &list.fleet, pinned) {
+            Ok(trusted) => trusted,
+            Err(error) => return Ok(Some(Err(error.to_string()))),
+        };
+        if let Some(key) = trusted.first_seen_owner.take() {
+            self.settings.owners.insert(email.clone(), key.clone());
+            self.tell(News::OwnerSeen { email: email.clone(), key }).await?;
+        }
+        Ok(Some(Ok(trusted)))
+    }
+
+    /// A list is there: what waited for it goes on.
+    async fn on_list(&mut self, fleet: String, read: Result<List, FleetError>) -> Result<Vec<Command>, End> {
+        self.lists.asked.remove(&fleet);
+        match read {
+            Ok(list) => {
+                let number = list.fleet.number;
+                self.lists.known.insert(fleet.clone(), list);
+                if self.settings.lists.insert(fleet.clone(), number) != Some(number) {
+                    self.tell(News::ListSeen { fleet, number }).await?;
+                }
+            }
+            Err(error) => {
+                self.lists.failed.insert(fleet, error.to_string());
+            }
+        }
+        self.fleet.unsettled = true;
+        Ok(self.resume().await?.into_iter().collect())
     }
 
     /// Opens the views for numbers that are missing, and stops those nobody
@@ -584,21 +697,16 @@ impl Connection {
             commands.extend(self.fleet.views.remove(&id).filter(|_| there).map(View::stop));
         }
         for machine in missing {
-            let known = self.settings.owners.get(&machine.owner_email).map(Vec::as_slice);
-            match trust::check(&self.identity, &machine, known) {
-                Ok(mut trusted) => {
-                    if let Some(key) = trusted.first_seen_owner.take() {
-                        let email = machine.owner_email.clone();
-                        self.settings.owners.insert(email.clone(), key.clone());
-                        self.tell(News::OwnerSeen { email, key }).await?;
-                    }
+            match self.trusted(&machine).await? {
+                None => {}
+                Some(Ok(trusted)) => {
                     let (view, join) = View::start_numbers(&self.identity, trusted);
                     self.fleet.views.insert(machine.id, view);
                     commands.push(join);
                 }
-                Err(error) => {
+                Some(Err(why)) => {
                     self.fleet.refused.insert(machine.id.clone(), admission(&machine));
-                    let numbers = Numbers::Refused(error.to_string());
+                    let numbers = Numbers::Refused(why);
                     self.tell(News::Numbers { machine: machine.id, numbers }).await?;
                 }
             }

@@ -1,3 +1,5 @@
+use std::sync::Mutex;
+
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -9,15 +11,23 @@ use super::*;
 use crate::api::RelayAddress;
 use crate::crypto::to_base64;
 use crate::protocol::PROTOCOL_VERSION;
-use crate::statement;
+use crate::statement::{self, Signed};
 
 const HEARTBEAT: Duration = Duration::from_millis(300);
 
-/// Stands in for a relay, one connection at a time.
+/// Stands in for a relay.
 struct Relay {
-    listener: TcpListener,
+    /// Those that opened the socket; None for one that was turned away.
+    opened: mpsc::UnboundedReceiver<Option<Socket>>,
+    says: Arc<Mutex<Says>>,
+    me: Arc<Identity>,
+}
+
+struct Says {
     protocol: u32,
     signed_in: bool,
+    /// The one fleet's.
+    changes: Vec<Signed>,
 }
 
 type Socket = WebSocketStream<TcpStream>;
@@ -28,60 +38,83 @@ async fn soon<T>(future: impl Future<Output = T>) -> T {
 
 impl Relay {
     async fn start() -> (Self, Client, mpsc::Receiver<News>, Value) {
-        Self::start_with(HEARTBEAT, HEARTBEAT).await
+        Self::start_with(Settings { heartbeat: HEARTBEAT, view_heartbeat: HEARTBEAT, ..Settings::default() }).await
     }
 
-    async fn start_with(
-        heartbeat: Duration,
-        view_heartbeat: Duration,
-    ) -> (Self, Client, mpsc::Receiver<News>, Value) {
+    async fn start_with(settings: Settings) -> (Self, Client, mpsc::Receiver<News>, Value) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
         let api = Api::new(RelayAddress::parse(&address).unwrap(), None, Some("token".into())).unwrap();
         let me = Identity::generate();
         let key = to_base64(Identity::generate().public_key());
         let machine = json!({
-            "id": "m1", "name": "PC", "hostname": "PC", "ownerEmail": "me@example.com", "role": "owner", "online": true,
-            "publicKey": key, "ownerPublicKey": to_base64(me.public_key()),
-            "endorsement": me.sign(statement::machine("m1", &key)).signature,
+            "id": "m1", "name": "PC", "hostname": "PC", "ownerEmail": "me@example.com", "online": true,
+            "owner": true, "fleet": "home", "permissions": ["*", "*@*"], "publicKey": key,
         });
-        let settings = Settings { heartbeat, view_heartbeat, ..Settings::default() };
+        let changes = trust::tests::fleet(&me, "me@example.com", &key);
+        let says = Arc::new(Mutex::new(Says { protocol: PROTOCOL_VERSION, signed_in: true, changes }));
+        let (open, opened) = mpsc::unbounded_channel();
+        tokio::spawn(answer(listener, Arc::clone(&says), open));
+        let again = Identity::from_pkcs8(me.to_pkcs8(), me.public_key()).unwrap();
         let (client, news) = Client::start(Arc::new(api), me, settings);
-        (Self { listener, protocol: PROTOCOL_VERSION, signed_in: true }, client, news, machine)
+        (Self { opened, says, me: Arc::new(again) }, client, news, machine)
     }
 
-    /// Answers requests until one opens the socket; None once it was refused.
-    async fn socket(&self) -> Option<Socket> {
-        soon(async {
-            loop {
-                let (mut stream, _) = self.listener.accept().await.unwrap();
-                let mut head = [0; 2048];
-                let size = stream.peek(&mut head).await.unwrap();
-                let version = head[..size].starts_with(b"GET /api/version");
-                if !version && self.signed_in {
-                    return Some(tokio_tungstenite::accept_async(stream).await.unwrap());
-                }
-                // Closing with some of it unread would reset the connection.
-                let _ = stream.read(&mut head).await.unwrap();
-                let body = json!({ "protocol": self.protocol }).to_string();
-                let status = if version { "200 OK" } else { "401 Unauthorized" };
-                let answer = format!(
-                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                stream.write_all(answer.as_bytes()).await.unwrap();
-                if !version {
-                    return None;
-                }
-            }
-        })
-        .await
+    fn says(&self) -> std::sync::MutexGuard<'_, Says> {
+        self.says.lock().unwrap()
     }
 
-    async fn socket_with(&self, machine: &Value) -> Socket {
+    /// Adds a machine to the fleet.
+    fn list(&self, id: &str, key: &str) {
+        let mut says = self.says();
+        let fleet = crate::fleet::Fleet::read(&says.changes).0.unwrap();
+        let fields = [("id", id), ("key", key), ("into", "home")];
+        says.changes.push(self.me.sign(fleet.next(&to_base64(self.me.public_key()), 0, "add-machine", &fields)));
+    }
+
+    /// The next that opens; None once it was refused.
+    async fn socket(&mut self) -> Option<Socket> {
+        soon(self.opened.recv()).await.unwrap()
+    }
+
+    async fn socket_with(&mut self, machine: &Value) -> Socket {
         let mut socket = self.socket().await.unwrap();
         say(&mut socket, json!({ "type": "snapshot", "machines": [machine] })).await;
         socket
+    }
+}
+
+/// Answers requests, one at a time.
+async fn answer(listener: TcpListener, says: Arc<Mutex<Says>>, open: mpsc::UnboundedSender<Option<Socket>>) {
+    while let Ok((mut stream, _)) = listener.accept().await {
+        let mut head = [0; 2048];
+        let size = stream.peek(&mut head).await.unwrap();
+        let asked = String::from_utf8_lossy(&head[..size]).into_owned();
+        let (body, signed_in) = {
+            let says = says.lock().unwrap();
+            let after = asked.split_once("/api/fleets/home/changes?after=").map(|(_, rest)| rest.split(' ').next());
+            let body = match after {
+                Some(after) => Some(json!(says.changes[after.unwrap().parse::<usize>().unwrap()..])),
+                None => asked.starts_with("GET /api/version").then(|| json!({ "protocol": says.protocol })),
+            };
+            (body, says.signed_in)
+        };
+        if body.is_none() && signed_in {
+            let _ = open.send(Some(tokio_tungstenite::accept_async(stream).await.unwrap()));
+            continue;
+        }
+        // Closing with some of it unread would reset the connection.
+        let _ = stream.read(&mut head).await.unwrap();
+        let status = if body.is_some() { "200 OK" } else { "401 Unauthorized" };
+        let text = body.as_ref().map(Value::to_string).unwrap_or_default();
+        let answer = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}",
+            text.len()
+        );
+        stream.write_all(answer.as_bytes()).await.unwrap();
+        if body.is_none() {
+            let _ = open.send(None);
+        }
     }
 }
 
@@ -138,7 +171,7 @@ fn changed(machine: &Value, field: &str, value: Value) -> Value {
 
 #[tokio::test]
 async fn a_dropped_link_comes_back_with_its_view() {
-    let (relay, client, mut told, machine) = Relay::start().await;
+    let (mut relay, client, mut told, machine) = Relay::start().await;
     client.watch("m1");
     let mut socket = relay.socket_with(&machine).await;
     assert_eq!(hear(&mut socket).await.as_deref(), Some("start_view"));
@@ -154,14 +187,16 @@ async fn a_dropped_link_comes_back_with_its_view() {
 
 #[tokio::test]
 async fn a_link_that_died_silently_is_noticed() {
-    let (relay, _client, mut told, machine) = Relay::start().await;
+    let (mut relay, _client, mut told, machine) = Relay::start().await;
     let _unread = relay.socket_with(&machine).await;
     assert_eq!(news(&mut told, reconnecting).await, "the relay stopped answering");
 }
 
 #[tokio::test]
 async fn a_dead_link_is_noticed_sooner_with_a_view_open() {
-    let (relay, client, mut told, machine) = Relay::start_with(Duration::from_secs(60), HEARTBEAT).await;
+    let settings =
+        Settings { heartbeat: Duration::from_secs(60), view_heartbeat: HEARTBEAT, ..Settings::default() };
+    let (mut relay, client, mut told, machine) = Relay::start_with(settings).await;
     let _unread = relay.socket_with(&machine).await;
     assert!(timeout(HEARTBEAT * 4, news(&mut told, reconnecting)).await.is_err());
     client.watch("m1");
@@ -170,7 +205,7 @@ async fn a_dead_link_is_noticed_sooner_with_a_view_open() {
 
 #[tokio::test]
 async fn a_quiet_link_is_kept() {
-    let (relay, client, mut told, machine) = Relay::start().await;
+    let (mut relay, client, mut told, machine) = Relay::start().await;
     let mut socket = relay.socket_with(&machine).await;
     for _ in 0..3 {
         assert_eq!(hear(&mut socket).await, None);
@@ -185,7 +220,7 @@ async fn a_quiet_link_is_kept() {
 
 #[tokio::test]
 async fn a_refused_view_waits_for_a_change() {
-    let (relay, client, mut told, machine) = Relay::start().await;
+    let (mut relay, client, mut told, machine) = Relay::start().await;
     client.watch("m1");
     let mut socket = relay.socket_with(&machine).await;
     assert_eq!(hear(&mut socket).await.as_deref(), Some("start_view"));
@@ -194,19 +229,59 @@ async fn a_refused_view_waits_for_a_change() {
     assert_eq!(news(&mut told, refused).await, "not today");
     say(&mut socket, changed(&machine, "viewers", json!([]))).await;
     assert_eq!(hear(&mut socket).await, None);
-    say(&mut socket, changed(&machine, "granted", json!(true))).await;
+    say(&mut socket, changed(&machine, "permissions", json!(["*", "*@*", "screen.watch"]))).await;
     assert_eq!(hear(&mut socket).await.as_deref(), Some("start_view"));
 
     // A key nobody vouched for isn't tried at all.
     say(&mut socket, json!({ "type": "capture_ended", "deviceId": "m1" })).await;
-    say(&mut socket, changed(&machine, "endorsement", json!("bm8="))).await;
-    assert_eq!(news(&mut told, refused).await, "this machine's key isn't signed by its owner");
+    say(&mut socket, changed(&machine, "fleet", Value::Null)).await;
+    assert_eq!(news(&mut told, refused).await, "this machine hasn't been added yet");
     assert_eq!(hear(&mut socket).await, None);
 }
 
 #[tokio::test]
+async fn whose_key_to_trust_is_in_the_fleets_list() {
+    let (mut relay, client, mut told, machine) = Relay::start().await;
+    let refused = |news| if let News::Refused(reason) = news { Some(reason) } else { None };
+    let seen = |news| if let News::ListSeen { number, .. } = news { Some(number) } else { None };
+    let mut another = machine.clone();
+    another["id"] = json!("m2");
+    client.watch("m2");
+    let mut socket = relay.socket_with(&another).await;
+    assert_eq!(news(&mut told, seen).await, 2);
+    assert_eq!(news(&mut told, refused).await, "the fleet it's said to be in doesn't have this machine");
+    client.watch("m1");
+    assert_eq!(news(&mut told, |news| matches!(news, News::Removed).then_some(())).await, ());
+    // It's added from another device: what's new of the list is read.
+    let key = Identity::generate();
+    relay.list("m2", &to_base64(key.public_key()));
+    client.watch("m2");
+    say(&mut socket, changed(&another, "publicKey", json!(to_base64(key.public_key())))).await;
+    assert_eq!(news(&mut told, seen).await, 3);
+    let command = hear_all(&mut socket).await.unwrap();
+    assert_eq!(command["type"], "start_view");
+    let join = command["join"]["statement"].as_str().unwrap();
+    assert!(join.contains("\nfleet_number=3\n"), "{join}");
+}
+
+#[tokio::test]
+async fn a_list_that_went_back_is_not_gone_by() {
+    let settings = Settings { lists: HashMap::from([("home".to_owned(), 3)]), ..Settings::default() };
+    let (mut relay, client, mut told, machine) = Relay::start_with(settings).await;
+    client.watch("m1");
+    let mut socket = relay.socket_with(&machine).await;
+    let refused = |news| if let News::Refused(reason) = news { Some(reason) } else { None };
+    let why = "the relay shows an older list of changes than this device has seen";
+    assert_eq!(news(&mut told, refused).await, why);
+    assert_eq!(hear(&mut socket).await, None);
+    relay.list("m2", &to_base64(Identity::generate().public_key()));
+    client.watch("m1");
+    assert_eq!(hear(&mut socket).await.as_deref(), Some("start_view"));
+}
+
+#[tokio::test]
 async fn a_view_follows_its_machine() {
-    let (relay, client, mut told, machine) = Relay::start().await;
+    let (mut relay, client, mut told, machine) = Relay::start().await;
     client.watch("m1");
     let mut away = machine.clone();
     away["online"] = json!(false);
@@ -234,7 +309,7 @@ fn numbers(news: News) -> Option<(String, Numbers)> {
 
 #[tokio::test]
 async fn numbers_come_beside_the_open_view() {
-    let (relay, client, mut told, machine) = Relay::start().await;
+    let (mut relay, client, mut told, machine) = Relay::start().await;
     let started = |only| Some(("start_view m1".to_owned(), only));
     client.watch_numbers(true);
     let mut socket = relay.socket().await.unwrap();
@@ -244,7 +319,7 @@ async fn numbers_come_beside_the_open_view() {
         other["id"] = json!(id);
     }
     others[0]["singleView"] = json!(true);
-    others[1]["role"] = json!("view");
+    others[1]["permissions"] = json!(["screen.watch"]);
     let machines = json!([machine, others[0], others[1]]);
     say(&mut socket, json!({ "type": "snapshot", "machines": machines, "numbers": true })).await;
     assert_eq!(hear_whom(&mut socket).await, started(true));
@@ -270,7 +345,7 @@ async fn numbers_come_beside_the_open_view() {
     assert_eq!(news(&mut told, numbers).await, refused);
     say(&mut socket, changed(&machine, "viewers", json!([]))).await;
     assert_eq!(hear(&mut socket).await, None);
-    say(&mut socket, changed(&machine, "granted", json!(true))).await;
+    say(&mut socket, changed(&machine, "permissions", json!(["*", "*@*", "screen.watch"]))).await;
     assert_eq!(hear_whom(&mut socket).await, started(true));
 
     client.watch_numbers(false);
@@ -280,7 +355,7 @@ async fn numbers_come_beside_the_open_view() {
 
 #[tokio::test]
 async fn an_older_relay_is_not_asked_for_numbers() {
-    let (relay, client, mut told, machine) = Relay::start().await;
+    let (mut relay, client, mut told, machine) = Relay::start().await;
     client.watch_numbers(true);
     let mut socket = relay.socket_with(&machine).await;
     assert_eq!(news(&mut told, numbers).await, ("m1".to_owned(), Numbers::Unsupported));
@@ -290,7 +365,7 @@ async fn an_older_relay_is_not_asked_for_numbers() {
 
 #[tokio::test]
 async fn an_answer_to_the_view_before_is_passed_over() {
-    let (relay, client, mut told, machine) = Relay::start().await;
+    let (mut relay, client, mut told, machine) = Relay::start().await;
     client.watch("m1");
     let mut socket = relay.socket_with(&machine).await;
     assert_eq!(hear(&mut socket).await.as_deref(), Some("start_view"));
@@ -311,7 +386,7 @@ async fn the_end_is_said_once() {
     let (mut relay, client, mut told, machine) = Relay::start().await;
     drop(relay.socket_with(&machine).await);
     news(&mut told, reconnecting).await;
-    relay.signed_in = false;
+    relay.says().signed_in = false;
     client.retry_now();
     assert!(relay.socket().await.is_none());
     news(&mut told, |news| matches!(news, News::SignedOut).then_some(())).await;
@@ -319,7 +394,7 @@ async fn the_end_is_said_once() {
     assert_eq!(client.act(|view| view.paste("x")).await, Err(ActError::NotWatching));
 
     let (mut relay, _client, mut told, _) = Relay::start().await;
-    relay.protocol += 1;
+    relay.says().protocol += 1;
     let newer = |news| matches!(news, News::Incompatible(Compatibility::RelayTooNew)).then_some(());
     tokio::select! {
         _ = relay.socket() => panic!("connected anyway"),
@@ -329,7 +404,7 @@ async fn the_end_is_said_once() {
 
 #[tokio::test]
 async fn letting_go_closes_it() {
-    let (relay, client, _told, machine) = Relay::start().await;
+    let (mut relay, client, _told, machine) = Relay::start().await;
     let mut socket = relay.socket_with(&machine).await;
     drop(client);
     soon(async { while !matches!(socket.next().await, None | Some(Ok(Message::Close(_)))) {} }).await;
@@ -337,9 +412,12 @@ async fn letting_go_closes_it() {
 
 #[tokio::test]
 async fn a_try_that_hangs_is_given_up() {
-    let (relay, _client, mut told, _) = Relay::start().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = RelayAddress::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+    let api = Api::new(address, None, Some("token".into())).unwrap();
+    let (_client, mut told) = Client::start(Arc::new(api), Identity::generate(), Settings::default());
     // Taken, and never answered: as when the link drops right after.
-    let _hanging = soon(relay.listener.accept()).await.unwrap();
+    let _hanging = soon(listener.accept()).await.unwrap();
     let reason = timeout(FIRST_ANSWER + Duration::from_secs(2), async {
         loop {
             if let Some(reason) = reconnecting(told.recv().await.unwrap()) {

@@ -73,7 +73,7 @@ fn reply(kind: &Value) -> Reply {
 /// tests/relay.rs goes through the exchange itself.
 fn keys(view: &Value) -> Keys {
     let join_hash = sha256(text(&view["join"]["statement"]).as_bytes());
-    let mut keys = Keys::derive(&bytes(&view["shared"]), &join_hash, Role::Owner);
+    let mut keys = Keys::derive(&bytes(&view["shared"]), &join_hash, Permissions::everything());
     keys.add_stream_key(text(&view["answer"]["wrappedKey"])).unwrap();
     keys
 }
@@ -153,12 +153,15 @@ fn the_dashboards_signatures_hold_up() {
     let (machine, view) = (&vectors["machine"], &vectors["view"]);
     assert_eq!(fingerprint(&bytes(&machine["publicKey"])), text(&machine["fingerprint"]));
     let shared: Machine = serde_json::from_value(serde_json::json!({
-        "id": machine["id"], "name": "PC", "hostname": "PC", "ownerEmail": "o@example.com", "role": "control",
-        "online": true, "publicKey": machine["publicKey"], "ownerPublicKey": machine["ownerPublicKey"],
-        "endorsement": machine["endorsement"],
+        "id": machine["id"], "name": "PC", "hostname": "PC", "ownerEmail": "o@example.com", "owner": false,
+        "online": true, "fleet": "home", "permissions": ["screen.watch"], "publicKey": machine["publicKey"],
     }))
     .unwrap();
-    assert!(trust::check(&Identity::generate(), &shared, None).is_ok());
+    let changes: Vec<Signed> = serde_json::from_value(vectors["fleet"].clone()).unwrap();
+    let list = crate::fleets::List::read(&changes).unwrap();
+    assert_eq!(list.fleet.owner, text(&machine["ownerPublicKey"]));
+    let trusted = trust::check(&Identity::generate(), &shared, &list.fleet, None).unwrap();
+    assert_eq!(trusted.key, bytes(&machine["publicKey"]));
     let signed = |key: &Value, signed: &Value| {
         statement::verify(&bytes(key), text(&signed["statement"]), text(&signed["signature"]))
     };
@@ -225,7 +228,7 @@ fn everything_sent_is_sealed_as_the_dashboard_does() {
     }
     assert_eq!(list(&view["requests"])[2]["text"].as_str().unwrap().as_bytes(), [PowerAction::Restart as u8]);
 
-    let machine = TrustedMachine { id: "machine-1".into(), key: vec![], first_seen_owner: None };
+    let machine = TrustedMachine { id: "machine-1".into(), key: vec![], number: 2, first_seen_owner: None };
     let mut session = ViewSession::start(&Identity::generate(), machine);
     session.keys = Some(keys);
     for expected in list(&view["messages"]) {
@@ -263,7 +266,7 @@ fn everything_received_opens_once() {
 
 #[test]
 fn only_the_last_stream_keys_are_kept() {
-    let mut keys = Keys::derive(&[1; 32], &[2; 32], Role::View);
+    let mut keys = Keys::derive(&[1; 32], &[2; 32], Permissions::default());
     for id in 1..=5u32 {
         let wrapped = to_base64(&keys.wrap.seal(&[id.to_be_bytes().as_slice(), &[0; 32]].concat(), b"hawk-stream-key-v1"));
         keys.add_stream_key(&wrapped).unwrap();
@@ -287,26 +290,23 @@ fn a_code_binds_the_same_keys() {
     let code = Code::parse(text(&enrollment["code"]));
     assert_eq!(code.to_string(), text(&enrollment["code"]));
     assert_eq!(code.hash(), text(&enrollment["hash"]));
-    assert_eq!(code.owner_binding(&bytes(&machine["ownerPublicKey"])), text(&enrollment["ownerBinding"]));
+    let first = text(&vectors["fleet"][0]["statement"]);
+    assert_eq!(code.fleet_binding(first), text(&enrollment["fleetBinding"]));
+    assert!(code.is_for(first, text(&enrollment["fleetBinding"])));
     let bound = text(&enrollment["machineBinding"]);
     assert!(code.was_used_by(text(&machine["publicKey"]), bound));
-    // Neither another key nor the owner's own proof will do.
     assert!(!code.was_used_by(text(&machine["ownerPublicKey"]), bound));
-    assert!(!code.was_used_by(text(&machine["ownerPublicKey"]), text(&enrollment["ownerBinding"])));
 }
 
 #[test]
-fn sharing_signs_the_same() {
+fn a_share_the_dashboard_made_reads_the_same() {
     let vectors = vectors();
-    let (share, machine) = (&vectors["share"], text(&vectors["machine"]["id"]));
-    let recipient = text(&share["recipient"]);
-    let owner = bytes(&vectors["machine"]["ownerPublicKey"]);
-    let terms = serde_json::from_value(share["terms"].clone()).unwrap();
-    let (grant, revocation) = (text(&share["grant"]["statement"]), text(&share["revocation"]["statement"]));
-    assert!(statement::verify(&owner, grant, text(&share["grant"]["signature"])));
-    assert!(statement::verify(&owner, revocation, text(&share["revocation"]["signature"])));
-    let issued = |text: &str| text.rsplit_once("issued=").unwrap().1.parse().unwrap();
-    assert_eq!(statement::grant(machine, recipient, &terms, issued(grant)), grant);
-    assert_eq!(statement::revocation(machine, recipient, issued(revocation)), revocation);
-    assert_eq!(statement::issued_after(Some(grant), 0), issued(grant) + 1);
+    let share = &vectors["share"];
+    let changes: Vec<Signed> = serde_json::from_value(vectors["fleet"].clone()).unwrap();
+    let list = crate::fleets::List::read(&changes).unwrap();
+    let shares = crate::fleets::shares(&list.fleet, text(&vectors["machine"]["id"]));
+    let [read] = shares.as_slice() else { panic!("{shares:?}") };
+    assert_eq!((read.person.as_str(), read.address.as_str()), (text(&share["person"]), text(&share["address"])));
+    assert_eq!(read.permissions.to_string(), text(&share["permissions"]));
+    assert_eq!((read.from, read.until, read.once), (None, share["until"].as_i64(), true));
 }

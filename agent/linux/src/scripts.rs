@@ -1,6 +1,6 @@
 //! Scripts sent to this machine (docs/roadmap/023): run one at a time, as
 //! whoever is signed in (account.rs), with the output kept for whoever sent
-//! them. They come over the shell channel, from whoever may open a shell.
+//! them. They come over the shell channel, from whoever may run them.
 //!
 //!   viewer -> machine                         machine -> viewer
 //!   run   {id, name, language, minutes,       state  {id, state, ...}
@@ -11,8 +11,8 @@
 //!   stop  {id}
 //!   runs  {id}
 //!
-//! And from this machine's owner alone, for those that run by themselves
-//! (schedule.rs):
+//! And for those that run by themselves (schedule.rs), from whoever may have
+//! them do so; the owner has everyone's, and others their own:
 //!
 //!   schedule   {id, name, language,           scheduled {id, last} + JSON
 //!               minutes, when, catch_up,      script    {id, offset, length}
@@ -24,8 +24,8 @@
 //!   script     {id}
 //!
 //! `part` goes on with a schedule as with a run. One sent again replaces what
-//! it was. Each of its turns is a run like any other, the owner's, which says
-//! whose turn it was; one that comes while the last still runs is passed over.
+//! it was. Each of its turns is a run like any other of its author's, which says
+//! which schedule it was; one that comes while the last still runs is passed over.
 //!
 //! The same numbers and names are in agent/windows/service/scripts.hpp and
 //! dashboard/src/scripts/protocol.ts: change them together.
@@ -50,6 +50,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use hawk_client::crypto::to_base64;
+use hawk_client::may;
 use hawk_client::results::{Handed, Part};
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
@@ -61,7 +62,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use crate::access::{Access, Admission};
+use crate::access::{Access, Admission, as_account};
 use crate::account::{Account, Accounts};
 use crate::config::Config;
 use crate::hub::Message;
@@ -122,6 +123,7 @@ const LENT: &str = "/run/hawk-agent";
 /// Of the listing, in one message: well under [`CHUNK`].
 const LISTED_AT_ONCE: usize = 20;
 const NOT_AS_ROOT: &str = "this machine doesn't let you run scripts as root";
+const NOT_ANY: &str = "you may not run scripts on this machine";
 const NO_SCHEDULE: &str = "this machine doesn't have that schedule any more";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -304,8 +306,6 @@ pub struct Dealt {
     /// For the relay.
     pub say: Vec<Value>,
     pub replies: Vec<Reply>,
-    /// Whether who has access has something new to save.
-    pub news: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -419,15 +419,15 @@ impl Scripts {
         if !(1..=40).contains(&header.id.len()) || !header.id.bytes().all(valid) {
             return Vec::new();
         }
-        if (op::SCHEDULE..=op::SCRIPT).contains(&asked.op) && who.role != "owner" {
-            return vec![error(viewer, &header.id, "only this machine's owner can schedule scripts")];
+        if (op::SCHEDULE..=op::SCRIPT).contains(&asked.op) && !who.may(may::SCRIPTS_SCHEDULE) {
+            return vec![error(viewer, &header.id, "you may not schedule scripts on this machine")];
         }
         match asked.op {
             op::RUN | op::SCHEDULE => self.receive(viewer, who, &header, asked.data, asked.op == op::SCHEDULE),
-            op::SCHEDULES => self.list_schedules(viewer, &header.id),
-            op::UNSCHEDULE => self.unschedule(viewer, &header.id),
-            op::PAUSE => self.pause(viewer, &header.id, header.paused),
-            op::SCRIPT => self.script_of(viewer, &header.id),
+            op::SCHEDULES => self.list_schedules(viewer, who, &header.id),
+            op::UNSCHEDULE => self.unschedule(viewer, who, &header.id),
+            op::PAUSE => self.pause(viewer, who, &header.id, header.paused),
+            op::SCRIPT => self.script_of(viewer, who, &header.id),
             op::PART => {
                 let key = (viewer, header.id.clone());
                 let Some(upload) = self.uploads.get_mut(&key) else { return Vec::new() };
@@ -468,12 +468,17 @@ impl Scripts {
     /// A run this account sent; or anyone's, for the owner.
     fn find(&self, who: &Admission, id: &str) -> Option<u64> {
         let mut found = self.runs.iter().rev().filter(|(_, run)| run.record.id == id);
-        let any = found.clone().next().filter(|_| who.role == "owner");
+        let any = found.clone().next().filter(|_| who.owner);
         found.find(|(_, run)| run.record.by == who.key).or(any).map(|(serial, _)| *serial)
     }
 
-    fn may_be_root(&self, who: &Admission) -> bool {
-        self.system && who.role == "owner"
+    /// Why they can't have one run as that account, if so.
+    fn refuses(&self, who: &Admission, system: bool) -> Option<&'static str> {
+        match system {
+            true if !self.system || !who.may_as(may::SCRIPTS, true) => Some(NOT_AS_ROOT),
+            false if !who.may_as(may::SCRIPTS, false) => Some(NOT_ANY),
+            _ => None,
+        }
     }
 
     fn receive(
@@ -490,10 +495,10 @@ impl Scripts {
             return self.watch(*serial, viewer, who, 0);
         }
         let system = header.account.as_deref() == Some(SYSTEM);
-        let refused = if who.single_view.is_some() {
-            Some("a share for one viewing can't run scripts")
-        } else if system && !self.may_be_root(who) {
-            Some(NOT_AS_ROOT)
+        let refused = if who.once {
+            Some("a share for one visit can't run scripts")
+        } else if let Some(why) = self.refuses(who, system) {
+            Some(why)
         } else if !LANGUAGES.contains(&header.language.as_str()) {
             Some("this machine doesn't run that kind of script")
         } else if header.length == 0 || header.length > MAX_SCRIPT {
@@ -542,7 +547,7 @@ impl Scripts {
             return vec![error(viewer, &key.1, "the script isn't the length it was said to be")];
         }
         if let Some(terms) = schedule {
-            return self.schedule(viewer, record, terms, script);
+            return self.schedule(viewer, who, record, terms, script);
         }
         if self.is_full() {
             return vec![error(viewer, &key.1, "too many scripts are waiting on this machine")];
@@ -585,12 +590,10 @@ impl Scripts {
     }
 
     /// Puts in line what was left here, as soon as it can be.
-    pub fn deal(&mut self, machine: (&str, &str), access: &mut Access, now: i64) -> Dealt {
+    pub fn deal(&mut self, machine: &str, access: &Access, now: i64) -> Dealt {
         let mut dealt = Dealt::default();
         for held in std::mem::take(&mut self.held) {
-            let (verdict, news) = self.mailbox.check(&held, machine, access, now);
-            dealt.news |= news;
-            let problem = match verdict {
+            let problem = match self.mailbox.check(&held, machine, access, now) {
                 // Until there's room, or somebody signs in.
                 Verdict::Now(taken) if self.is_full() || !self.has_account(&taken.header) => {
                     self.held.push(held);
@@ -622,8 +625,8 @@ impl Scripts {
         let system = header.account.as_deref() == Some(SYSTEM);
         let refused = if !LANGUAGES.contains(&header.language.as_str()) {
             Some("this machine doesn't run that kind of script")
-        } else if system && !self.may_be_root(&who) {
-            Some(NOT_AS_ROOT)
+        } else if let Some(why) = self.refuses(&who, system) {
+            Some(why)
         } else if script.is_empty() || script.len() > MAX_SCRIPT {
             Some("a script is 64 KB at most, and not empty")
         } else {
@@ -699,12 +702,16 @@ impl Scripts {
     fn schedule(
         &mut self,
         viewer: u64,
+        who: &Admission,
         record: Record,
         (when, catch_up, paused): (When, bool, bool),
         script: Vec<u8>,
     ) -> Vec<Reply> {
         let Record { id, by, name, language, minutes, copy, system, .. } = record;
-        let known = self.numbered(&id);
+        let known = self.numbered(who, &id);
+        if known.is_none() && self.schedules.values().any(|schedule| schedule.id == id) {
+            return vec![error(viewer, &id, NO_SCHEDULE)];
+        }
         let Ok(script) = String::from_utf8(script) else {
             return vec![error(viewer, &id, "a script that's scheduled has to be text")];
         };
@@ -723,12 +730,14 @@ impl Scripts {
         vec![reply]
     }
 
-    fn numbered(&self, id: &str) -> Option<u64> {
-        self.schedules.iter().find(|(_, schedule)| schedule.id == id).map(|(number, _)| *number)
+    /// One of theirs; or anyone's, for the owner.
+    fn numbered(&self, who: &Admission, id: &str) -> Option<u64> {
+        let theirs = |schedule: &Schedule| schedule.id == id && (who.owner || schedule.by == who.key);
+        self.schedules.iter().find(|(_, schedule)| theirs(schedule)).map(|(number, _)| *number)
     }
 
-    fn unschedule(&mut self, viewer: u64, id: &str) -> Vec<Reply> {
-        if let Some(number) = self.numbered(id) {
+    fn unschedule(&mut self, viewer: u64, who: &Admission, id: &str) -> Vec<Reply> {
+        if let Some(number) = self.numbered(who, id) {
             if let Err(why) = self.folder.remove_schedule(number) {
                 return vec![error(viewer, id, &format!("couldn't remove the schedule: {why}"))];
             }
@@ -738,8 +747,8 @@ impl Scripts {
         vec![self.scheduled(viewer, id, true, &[])]
     }
 
-    fn pause(&mut self, viewer: u64, id: &str, paused: bool) -> Vec<Reply> {
-        let Some(number) = self.numbered(id) else { return vec![error(viewer, id, NO_SCHEDULE)] };
+    fn pause(&mut self, viewer: u64, who: &Admission, id: &str, paused: bool) -> Vec<Reply> {
+        let Some(number) = self.numbered(who, id) else { return vec![error(viewer, id, NO_SCHEDULE)] };
         let mut schedule = self.schedules[&number].clone();
         schedule.paused = paused;
         // What it missed meanwhile isn't made up for.
@@ -752,8 +761,8 @@ impl Scripts {
         vec![reply]
     }
 
-    fn script_of(&self, viewer: u64, id: &str) -> Vec<Reply> {
-        let Some(number) = self.numbered(id) else { return vec![error(viewer, id, NO_SCHEDULE)] };
+    fn script_of(&self, viewer: u64, who: &Admission, id: &str) -> Vec<Reply> {
+        let Some(number) = self.numbered(who, id) else { return vec![error(viewer, id, NO_SCHEDULE)] };
         let script = self.schedules[&number].script.as_bytes();
         let part = |(n, part): (usize, &[u8])| {
             (viewer, message(op::TEXT, &json!({ "id": id, "offset": n * CHUNK, "length": script.len() }), part))
@@ -761,8 +770,9 @@ impl Scripts {
         script.chunks(CHUNK).enumerate().map(part).collect()
     }
 
-    fn list_schedules(&self, viewer: u64, id: &str) -> Vec<Reply> {
-        let all: Vec<&Schedule> = self.schedules.values().collect();
+    fn list_schedules(&self, viewer: u64, who: &Admission, id: &str) -> Vec<Reply> {
+        let theirs = |schedule: &&Schedule| who.owner || schedule.by == who.key;
+        let all: Vec<&Schedule> = self.schedules.values().filter(theirs).collect();
         let pages: Vec<&[&Schedule]> = if all.is_empty() { vec![&[]] } else { all.chunks(LISTED_AT_ONCE).collect() };
         let last = pages.len() - 1;
         pages.iter().enumerate().map(|(n, page)| self.scheduled(viewer, id, n == last, page)).collect()
@@ -785,8 +795,9 @@ impl Scripts {
         (viewer, message(op::SCHEDULED, &json!({ "id": id, "last": last }), json!(shown).to_string().as_bytes()))
     }
 
-    /// Puts in line each schedule whose turn has come.
-    fn take_turns(&mut self, now: i64) -> Vec<Reply> {
+    /// Puts in line each schedule whose turn has come, if its author may still
+    /// have it run.
+    fn take_turns(&mut self, access: &Access, now: i64) -> Vec<Reply> {
         let zone = TimeZone::system();
         let here = schedule::wall(now, &zone);
         for number in self.schedules.keys().copied().collect::<Vec<_>>() {
@@ -808,7 +819,13 @@ impl Scripts {
             if missed && !schedule.catch_up {
                 tracing::info!("the schedule {:?} missed its turn", schedule.name);
             } else {
-                self.take_turn(&schedule, turn);
+                match access.who(&schedule.by, now / 1000) {
+                    Ok(who) if who.once || !who.may(may::SCRIPTS_SCHEDULE) => {
+                        tracing::warn!("the schedule {:?} doesn't run: its author may not have any", schedule.name);
+                    }
+                    Ok(who) => self.take_turn(&schedule, turn, who),
+                    Err(why) => tracing::warn!("the schedule {:?} doesn't run for its author: {why}", schedule.name),
+                }
             }
             // Only now: a turn is known by its id if this is never reached.
             if let Err(why) = self.folder.save_schedule(number, &schedule) {
@@ -818,10 +835,14 @@ impl Scripts {
         self.start_next()
     }
 
-    fn take_turn(&mut self, schedule: &Schedule, turn: DateTime) {
+    fn take_turn(&mut self, schedule: &Schedule, turn: DateTime, who: Admission) {
         let id = schedule::run_id(&schedule.id, turn);
         let busy = |run: &Run| run.record.schedule.as_ref() == Some(&schedule.id) && !run.record.state.is_over();
         if self.runs.values().any(|run| run.record.id == id) {
+            return;
+        }
+        if let Some(why) = self.refuses(&who, schedule.system) {
+            tracing::warn!("the schedule {:?} doesn't run for its author: {why}", schedule.name);
             return;
         }
         if self.runs.values().any(busy) {
@@ -845,16 +866,8 @@ impl Scripts {
             copy: schedule.copy.clone(),
             system: schedule.system,
         };
-        let owner = Admission {
-            key: schedule.by.clone(),
-            role: "owner",
-            issued: 0,
-            not_after: None,
-            single_view: None,
-            analytics: true,
-        };
         tracing::info!("it's time for the script {:?}", schedule.name);
-        if let Err(why) = self.put_in_line(record, owner, schedule.script.as_bytes()) {
+        if let Err(why) = self.put_in_line(record, who, schedule.script.as_bytes()) {
             tracing::error!("couldn't keep a scheduled script: {why}");
         }
     }
@@ -956,7 +969,7 @@ impl Scripts {
             .runs
             .values()
             .rev()
-            .filter(|run| who.role == "owner" || run.record.by == who.key)
+            .filter(|run| who.owner || run.record.by == who.key)
             .map(|run| run.record.shown(run.record.by == who.key))
             .collect();
         let pages: Vec<&[Value]> = if shown.is_empty() { vec![&[]] } else { shown.chunks(LISTED_AT_ONCE).collect() };
@@ -1031,7 +1044,7 @@ impl Scripts {
     /// starts what's scheduled for now.
     pub fn tick(&mut self, access: &Access, now: i64) -> Vec<Reply> {
         let mut replies = self.reap(access, now / 1000);
-        replies.extend(self.take_turns(now));
+        replies.extend(self.take_turns(access, now));
         replies
     }
 
@@ -1040,7 +1053,10 @@ impl Scripts {
         let ended: Vec<(u64, &'static str)> = self
             .runs
             .iter()
-            .filter_map(|(serial, run)| Some((*serial, access.ended(run.terms.as_ref()?, now)?)))
+            .filter_map(|(serial, run)| {
+                let needed = as_account(may::SCRIPTS, run.record.system);
+                Some((*serial, access.ended(run.terms.as_ref()?, &needed, now)?))
+            })
             .collect();
         ended.into_iter().flat_map(|(serial, why)| self.stop(serial, Some(why))).collect()
     }
@@ -1276,10 +1292,12 @@ async fn end(child: &mut Child, group: Option<Pid>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::access::tests::{self, Home, admission};
     use crate::account::tests::me as myself;
     use crate::config::Config;
     use crate::state::{Folder, Paths};
     use crate::state::tests::Scratch;
+    use hawk_client::account::Identity;
 
     type Told = (u64, u8, Value, Vec<u8>);
 
@@ -1289,8 +1307,9 @@ mod tests {
         _scratch: Scratch,
     }
 
-    fn who(key: &str, role: &'static str) -> Admission {
-        Admission { key: key.into(), role, issued: 1, not_after: None, single_view: None, analytics: true }
+    /// The owner, or someone who may run scripts as the user.
+    fn who(key: &str, role: &str) -> Admission {
+        admission(key, role == "owner", "scripts.run@user")
     }
 
     fn told(replies: Vec<Reply>) -> Vec<Told> {
@@ -1311,7 +1330,7 @@ mod tests {
 
         fn send(&mut self, id: &str, script: &str) -> Vec<Told> {
             let header = json!({ "id": id, "name": "Test", "language": "shell", "minutes": 1, "length": script.len() });
-            self.ask(1, &who("me", "dev"), op::RUN, header, script.as_bytes())
+            self.ask(1, &who("me", "guest"), op::RUN, header, script.as_bytes())
         }
 
         /// Until this run is over: how it ended, and what viewer 1 read of it
@@ -1331,7 +1350,7 @@ mod tests {
                                 let received = header["offset"].as_u64().unwrap() + data.len() as u64;
                                 seen.extend(data);
                                 let ack = json!({ "id": id, "received": received });
-                                replies.extend(self.ask(1, &who("me", "dev"), op::ACK, ack, &[]));
+                                replies.extend(self.ask(1, &who("me", "guest"), op::ACK, ack, &[]));
                             } else if !matches!(header["state"].as_str(), Some("waiting" | "running")) {
                                 return header;
                             }
@@ -1374,7 +1393,7 @@ mod tests {
             let header = json!({
                 "id": id, "name": "Test", "language": "shell", "minutes": 1, "length": script.len(), "copy": copy,
             });
-            setting.ask(1, &who("me", "dev"), op::RUN, header, script.as_bytes());
+            setting.ask(1, &who("me", "guest"), op::RUN, header, script.as_bytes());
         };
         run(&mut setting, "a", json!(handed));
         assert!(setting.scripts.next_copy().is_none(), "it isn't over");
@@ -1412,21 +1431,20 @@ mod tests {
     #[tokio::test]
     async fn what_was_left_here_runs_once() {
         use crate::waiting::tests::{NOW, header, left};
-        let (owner, machine) = (hawk_client::account::Identity::generate(), hawk_client::account::Identity::generate());
-        let owner_key = to_base64(owner.public_key());
-        let mut access = Access::default();
+        let home = Home::new();
+        let (owner, machine, owner_key) = (&home.owner, &home.machine, tests::key(&home.owner));
         let mut setting = Setting::new("left");
         let key = setting.scripts.publish(NOW).unwrap();
         assert!(setting.scripts.publish(NOW).is_none(), "the relay knows");
 
-        let one = left(&owner, &machine, &key, "a", &header(), "echo hi", NOW);
-        let bad = left(&owner, &machine, &key, "b", &hawk_client::waiting::Header { language: "cmd".into(), ..header() }, "dir", NOW);
+        let one = left(owner, machine, &key, "a", &header(), "echo hi", NOW);
+        let bad = left(owner, machine, &key, "b", &hawk_client::waiting::Header { language: "cmd".into(), ..header() }, "dir", NOW);
         setting.scripts.hold(one.clone());
         setting.scripts.hold(one.clone());
         setting.scripts.hold(bad);
-        setting.scripts.hold(left(&owner, &machine, &key, "c", &header(), "echo no", NOW));
+        setting.scripts.hold(left(owner, machine, &key, "c", &header(), "echo no", NOW));
         setting.scripts.withdraw("c", &owner_key);
-        let dealt = setting.scripts.deal(("m1", &owner_key), &mut access, NOW);
+        let dealt = setting.scripts.deal("m1", &home.access, NOW);
         let said: Vec<_> = dealt.say.iter().map(|said| (said["run"].as_str().unwrap(), &said["problem"])).collect();
         assert_eq!(said, [("a", &Value::Null), ("b", &Value::Null)]);
         let record = |setting: &Setting, id: &str| {
@@ -1449,15 +1467,15 @@ mod tests {
         setting.scripts.runs.clear();
         assert_eq!(setting.scripts.publish(NOW).unwrap(), key);
         setting.scripts.hold(one);
-        let dealt = setting.scripts.deal(("m1", &owner_key), &mut access, NOW);
+        let dealt = setting.scripts.deal("m1", &home.access, NOW);
         assert_eq!((dealt.say.len(), &dealt.say[0]["problem"]), (1, &Value::Null));
         assert!(setting.scripts.runs.is_empty());
 
         // As many as wait here; the rest wait on the relay.
         for n in 0..8 {
-            setting.scripts.hold(left(&owner, &machine, &key, &format!("n{n}"), &header(), "sleep 60", NOW));
+            setting.scripts.hold(left(owner, machine, &key, &format!("n{n}"), &header(), "sleep 60", NOW));
         }
-        assert_eq!(setting.scripts.deal(("m1", &owner_key), &mut access, NOW).say.len(), 6);
+        assert_eq!(setting.scripts.deal("m1", &home.access, NOW).say.len(), 6);
         assert_eq!(setting.scripts.held.len(), 2);
         setting.scripts.close().await;
     }
@@ -1476,9 +1494,9 @@ mod tests {
             }
         };
         // Not by someone else, who isn't even told that it's there.
-        assert!(setting.ask(2, &who("other", "dev"), op::STOP, json!({ "id": "a" }), &[]).is_empty());
-        assert_eq!(setting.ask(2, &who("other", "dev"), op::WATCH, json!({ "id": "a" }), &[])[0].1, op::ERROR);
-        setting.ask(1, &who("me", "dev"), op::STOP, json!({ "id": "a" }), &[]);
+        assert!(setting.ask(2, &who("other", "guest"), op::STOP, json!({ "id": "a" }), &[]).is_empty());
+        assert_eq!(setting.ask(2, &who("other", "guest"), op::WATCH, json!({ "id": "a" }), &[])[0].1, op::ERROR);
+        setting.ask(1, &who("me", "guest"), op::STOP, json!({ "id": "a" }), &[]);
         assert_eq!(setting.over("a").await.0["state"], "stopped");
         let alive = std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "));
         assert!(!alive, "what it started is still there");
@@ -1518,20 +1536,20 @@ mod tests {
         let output = setting.scripts.runs[&1].output.as_ref().unwrap();
         assert_eq!((output.kept.len(), output.end()), (KEEP, 3_000_009));
         // It catches up from what's left, and knows that some isn't.
-        let next = setting.ask(1, &who("me", "dev"), op::ACK, json!({ "id": "a", "received": unread }), &[]);
+        let next = setting.ask(1, &who("me", "guest"), op::ACK, json!({ "id": "a", "received": unread }), &[]);
         assert_eq!(next[0].2["offset"], 3_000_009 - KEEP as u64);
 
         // From the disk, once nobody was reading it any more.
         setting.scripts.drop_viewer(1);
         assert!(setting.scripts.runs[&1].output.is_none());
-        let again = setting.ask(3, &who("me", "dev"), op::WATCH, json!({ "id": "a", "offset": 3_000_001 }), &[]);
+        let again = setting.ask(3, &who("me", "guest"), op::WATCH, json!({ "id": "a", "offset": 3_000_001 }), &[]);
         assert_eq!((again[1].1, again[1].3.as_slice()), (op::OUTPUT, b"the end\n".as_slice()));
     }
 
     #[tokio::test]
     async fn sent_twice_it_runs_once_and_only_whole() {
         let mut setting = Setting::new("twice");
-        let me = who("me", "dev");
+        let me = who("me", "guest");
         let header = json!({ "id": "a", "name": "\u{7}", "language": "shell", "minutes": 1, "length": 10 });
         assert!(setting.ask(1, &me, op::RUN, header.clone(), b"echo ").is_empty());
         assert!(setting.scripts.runs.is_empty());
@@ -1547,7 +1565,8 @@ mod tests {
         for bad in [header("c", "powershell", 5), header("c", "shell", MAX_SCRIPT + 1), header("c", "shell", 0)] {
             assert_eq!(setting.ask(1, &me, op::RUN, bad, b"echo ")[0].1, op::ERROR);
         }
-        let once = Admission { single_view: Some("x".into()), ..me };
+        let mut once = me;
+        once.once = true;
         assert_eq!(setting.ask(1, &once, op::RUN, header("d", "shell", 5), b"echo ")[0].1, op::ERROR);
         assert_eq!(setting.scripts.runs.len(), 1);
     }
@@ -1570,10 +1589,10 @@ mod tests {
             assert_eq!((page.1, &page.2["last"]), (op::LISTED, &json!(true)));
             serde_json::from_slice(&page.3).unwrap()
         };
-        let mine = listed(&mut setting, &who("me", "dev"));
+        let mine = listed(&mut setting, &who("me", "guest"));
         let states: Vec<_> = mine.as_array().unwrap().iter().map(|run| run["state"].as_str().unwrap()).collect();
         assert_eq!(states, ["interrupted", "interrupted", "done"]);
-        assert_eq!(listed(&mut setting, &who("other", "dev")), json!([]));
+        assert_eq!(listed(&mut setting, &who("other", "guest")), json!([]));
         // The owner sees what was run here, whoever sent it.
         let all = listed(&mut setting, &who("owner", "owner"));
         assert_eq!((all.as_array().unwrap().len(), &all[0]["mine"]), (3, &json!(false)));
@@ -1584,15 +1603,16 @@ mod tests {
     #[tokio::test]
     async fn it_stops_with_the_access_of_whoever_sent_it() {
         let mut setting = Setting::new("access");
-        let mut guest = who("guest", "dev");
-        guest.not_after = Some(100);
+        let (mut home, guest) = (Home::new(), Identity::generate());
+        home.share(&guest, "scripts.run@user", &[("until", "1800000100")]);
+        let guest = home.admit(&guest).unwrap();
         let header = json!({ "id": "a", "language": "shell", "minutes": 1, "length": 9 });
         setting.ask(1, &guest, op::RUN, header, b"sleep 300");
-        setting.scripts.reap(&Access::default(), 99);
+        setting.scripts.reap(&home.access, tests::NOW + 99);
         assert!(setting.scripts.runs[&1].stop.is_some());
-        setting.scripts.reap(&Access::default(), 100);
+        setting.scripts.reap(&home.access, tests::NOW + 100);
         let (header, _) = setting.over("a").await;
-        assert_eq!((&header["state"], &header["message"]), (&json!("stopped"), &json!("this share has expired")));
+        assert_eq!((&header["state"], &header["message"]), (&json!("stopped"), &json!("you don't have access to this machine, or not any more")));
     }
 
     fn listed(told: &Told) -> Vec<Value> {
@@ -1608,7 +1628,8 @@ mod tests {
     #[tokio::test]
     async fn a_schedule_runs_by_itself_and_says_how_it_went() {
         let mut setting = Setting::new("schedule");
-        let owner = who("me", "owner");
+        let home = Home::new();
+        let (owner, access) = (home.owner(), &home.access);
         let script = "echo by itself; exit 4";
         assert!(setting.ask(1, &owner, op::SCHEDULE, every_night("a", script), b"echo ").is_empty());
         let rest = &script.as_bytes()[5..];
@@ -1617,22 +1638,21 @@ mod tests {
         let next = set[0]["next"].as_i64().unwrap();
         assert!((now()..now() + 25 * 60 * 60 * 1000).contains(&next));
 
-        let access = Access::default();
-        setting.scripts.tick(&access, next - 1);
+        setting.scripts.tick(access, next - 1);
         assert!(setting.scripts.runs.is_empty());
         // At its time, and once however often it's asked.
-        setting.scripts.tick(&access, next);
-        setting.scripts.tick(&access, next + 1000);
+        setting.scripts.tick(access, next);
+        setting.scripts.tick(access, next + 1000);
         assert_eq!(setting.scripts.runs.len(), 1);
         let record = setting.scripts.runs[&1].record.clone();
-        assert_eq!((record.schedule.as_deref(), record.by.as_str()), (Some("a"), "me"));
+        assert_eq!((record.schedule.as_deref(), record.by.as_str()), (Some("a"), owner.key.as_str()));
         assert!(record.id.starts_with("a-") && record.id.ends_with("0300"), "{}", record.id);
         setting.ask(1, &owner, op::WATCH, json!({ "id": record.id }), &[]);
         assert_eq!(setting.over(&record.id).await.1, "by itself\n");
 
         // Still there after a restart, and it doesn't run again.
         let mut setting = Setting { scripts: Scripts::new(setting.folder.scripts().unwrap(), myself(), &Config::default()), ..setting };
-        setting.scripts.tick(&access, next + 2000);
+        setting.scripts.tick(access, next + 2000);
         assert_eq!(setting.scripts.runs.len(), 1);
         let all = listed(&setting.ask(1, &owner, op::SCHEDULES, json!({ "id": "all" }), &[])[0]);
         assert_eq!((&all[0]["latest"]["code"], &all[0]["latest"]["schedule"]), (&json!(4), &json!("a")));
@@ -1641,7 +1661,7 @@ mod tests {
         assert_eq!((text[0].1, &text[0].2["length"], text[0].3.as_slice()), (op::TEXT, &json!(22), script.as_bytes()));
 
         assert!(listed(&setting.ask(1, &owner, op::UNSCHEDULE, json!({ "id": "a" }), &[])[0]).is_empty());
-        setting.scripts.tick(&access, next + 3 * 24 * 60 * 60 * 1000);
+        setting.scripts.tick(access, next + 3 * 24 * 60 * 60 * 1000);
         assert_eq!(setting.scripts.runs.len(), 1);
         assert!(Scripts::new(setting.folder.scripts().unwrap(), myself(), &Config::default()).schedules.is_empty());
     }
@@ -1649,8 +1669,8 @@ mod tests {
     #[tokio::test]
     async fn a_missed_turn_is_made_up_for_if_asked_and_none_overlap() {
         let mut setting = Setting::new("missed");
-        let owner = who("me", "owner");
-        let access = Access::default();
+        let home = Home::new();
+        let (owner, access) = (home.owner(), &home.access);
         const DAY: i64 = 24 * 60 * 60 * 1000;
         let script = "sleep 300";
         let set = listed(&setting.ask(1, &owner, op::SCHEDULE, every_night("a", script), script.as_bytes())[0]);
@@ -1662,28 +1682,28 @@ mod tests {
         assert_eq!((&paused[0]["paused"], &paused[0]["next"]), (&json!(true), &Value::Null));
         // Off for some nights, and back at noon: once, for the last of them.
         let noon = set[0]["next"].as_i64().unwrap() + 4 * DAY + 9 * 60 * 60 * 1000;
-        setting.scripts.tick(&access, noon);
+        setting.scripts.tick(access, noon);
         let ran = |setting: &Setting| -> Vec<String> {
             setting.scripts.runs.values().map(|run| run.record.schedule.clone().unwrap()).collect()
         };
         assert_eq!(ran(&setting), ["a"]);
         // It still runs the next night, so that turn is passed over; the
         // other's comes at its time.
-        setting.scripts.tick(&access, noon + DAY - 9 * 60 * 60 * 1000 + 60 * 60 * 1000 * 2);
+        setting.scripts.tick(access, noon + DAY - 9 * 60 * 60 * 1000 + 60 * 60 * 1000 * 2);
         assert_eq!(ran(&setting), ["a"]);
         let next = setting.ask(1, &owner, op::SCHEDULES, json!({ "id": "all" }), &[]);
         let next = listed(&next[0])[1]["next"].as_i64().unwrap();
-        setting.scripts.tick(&access, next);
+        setting.scripts.tick(access, next);
         assert_eq!(ran(&setting), ["a", "b"]);
         setting.scripts.close().await;
     }
 
     #[tokio::test]
-    async fn only_the_owner_schedules_and_what_makes_sense() {
+    async fn only_who_may_schedules_and_what_makes_sense() {
         let mut setting = Setting::new("refused");
         let owner = who("me", "owner");
         for op in [op::SCHEDULE, op::SCHEDULES, op::UNSCHEDULE, op::PAUSE, op::SCRIPT] {
-            let refused = setting.ask(2, &who("other", "dev"), op, every_night("a", "true"), b"true");
+            let refused = setting.ask(2, &who("other", "guest"), op, every_night("a", "true"), b"true");
             assert_eq!((refused.len(), refused[0].1), (1, op::ERROR));
         }
         let mut never = every_night("a", "true");
@@ -1699,6 +1719,36 @@ mod tests {
         let changed = setting.ask(1, &owner, op::SCHEDULE, every_night("s3", "echo"), b"echo");
         assert_eq!((listed(&changed[0]).len(), setting.scripts.schedules.len()), (1, MAX_SCHEDULES));
         assert_eq!(setting.scripts.schedules[&4].script, "echo");
+    }
+
+    #[tokio::test]
+    async fn a_guests_schedules_are_theirs_and_stop_with_their_access() {
+        let mut setting = Setting::new("guests");
+        let (mut home, guest) = (Home::new(), Identity::generate());
+        home.share(&guest, "scripts.run@user,scripts.schedule", &[]);
+        let (owner, theirs) = (home.owner(), home.admit(&guest).unwrap());
+        let set = listed(&setting.ask(1, &theirs, op::SCHEDULE, every_night("a", "true"), b"true")[0]);
+        listed(&setting.ask(2, &owner, op::SCHEDULE, every_night("b", "true"), b"true")[0]);
+        let mut seen = |who: &Admission| listed(&setting.ask(1, who, op::SCHEDULES, json!({ "id": "all" }), &[])[0]).len();
+        assert_eq!((seen(&owner), seen(&theirs)), (2, 1));
+        // The owner's isn't theirs to look at, change or replace.
+        for op in [op::SCRIPT, op::PAUSE, op::SCHEDULE] {
+            let refused = setting.ask(1, &theirs, op, every_night("b", "true"), b"true");
+            assert_eq!((refused.len(), refused[0].1), (1, op::ERROR));
+        }
+        setting.ask(1, &theirs, op::UNSCHEDULE, json!({ "id": "b" }), &[]);
+        assert_eq!(setting.scripts.schedules.len(), 2);
+        let as_root = json!({ "account": "system" });
+        let mut header = every_night("c", "true");
+        header.as_object_mut().unwrap().extend(as_root.as_object().unwrap().clone());
+        assert_eq!(setting.ask(1, &theirs, op::SCHEDULE, header, b"true")[0].1, op::ERROR);
+
+        let ran = |setting: &Setting| setting.scripts.runs.values().map(|run| run.record.by.clone()).collect::<Vec<_>>();
+        let next = set[0]["next"].as_i64().unwrap();
+        home.share(&guest, "scripts.run@user", &[]);
+        setting.scripts.tick(&home.access, next);
+        assert_eq!(ran(&setting), [owner.key], "theirs passed over");
+        setting.scripts.close().await;
     }
 
     #[tokio::test]

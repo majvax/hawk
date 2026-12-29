@@ -21,6 +21,8 @@ const CONTEXT: &str = "hawk-fleet-v1";
 /// In every change.
 const COMMON: usize = 6;
 const MAX_STATEMENT: usize = 64 * 1024;
+/// It can't be given: accounts of kinds to come are in it.
+const OWNERS: &str = "*@*";
 
 /// Why a change isn't taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -80,20 +82,27 @@ impl Place {
 pub struct Permissions(BTreeSet<String>);
 
 impl Permissions {
-    /// The owner's. `*@*` can't be given: accounts of kinds to come are in it.
+    /// The owner's.
     pub fn everything() -> Self {
-        Self(["*", "*@*"].map(str::to_owned).into())
+        Self(["*", OWNERS].map(str::to_owned).into())
     }
 
     pub fn parse(text: &str) -> Option<Self> {
         list(text, |permission| is_permission(permission).then(|| permission.to_owned())).map(Self)
     }
 
+    /// Those someone has, as a machine or the relay says them: the owner's are
+    /// among those, and not what [`Permissions::parse`] takes from a change.
+    pub fn read(text: &str) -> Option<Self> {
+        let known = |permission: &str| permission == OWNERS || is_permission(permission);
+        list(text, |permission| known(permission).then(|| permission.to_owned())).map(Self)
+    }
+
     pub fn has(&self, permission: &str) -> bool {
         let Some((name, account)) = permission.split_once('@') else {
             return self.0.contains(permission) || self.0.contains("*");
         };
-        if self.0.contains("*@*") {
+        if self.0.contains(OWNERS) {
             return true;
         }
         let any = matches!(account, "user" | "password") || account.starts_with("account:");
@@ -108,6 +117,16 @@ impl Permissions {
 
     pub fn iter(&self) -> impl Iterator<Item = &str> {
         self.0.iter().map(String::as_str)
+    }
+}
+
+/// As [`Permissions::read`] takes them.
+impl fmt::Display for Permissions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, permission) in self.0.iter().enumerate() {
+            write!(f, "{}{permission}", if index > 0 { "," } else { "" })?;
+        }
+        Ok(())
     }
 }
 

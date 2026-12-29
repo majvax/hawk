@@ -1,0 +1,218 @@
+//! The lists of changes ([`crate::fleet`]) of the fleets this account is in:
+//! read from the relay, and added to.
+
+use serde::Deserialize;
+
+use crate::account::Identity;
+use crate::api::{Api, ApiError};
+use crate::crypto::{random, to_base64};
+use crate::enrollment::Code;
+use crate::fleet::{self, Fleet, Group, Kind, Permissions, Place, Refused};
+use crate::protocol::Machine;
+use crate::statement::Signed;
+
+/// How often a change is made again because somebody else's came first.
+const TRIES: usize = 5;
+
+#[derive(Debug, thiserror::Error)]
+pub enum FleetError {
+    #[error(transparent)]
+    Api(#[from] ApiError),
+    /// What the relay sent isn't a list its people signed.
+    #[error("the relay sent a list of changes that doesn't hold up ({0})")]
+    Bad(Refused),
+    /// It has gone back, by itself or for us alone.
+    #[error("the relay shows an older list of changes than this device has seen")]
+    Older,
+    /// It wouldn't be taken from this account.
+    #[error("this can't be changed: {0}")]
+    Refused(Refused),
+    /// The relay says it did.
+    #[error("this machine wasn't enrolled with that code")]
+    NotEnrolled,
+}
+
+/// A fleet, and what a machine is given to know it by.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct List {
+    pub fleet: Fleet,
+    pub first: Signed,
+}
+
+impl List {
+    /// The list from the start.
+    pub fn read(changes: &[Signed]) -> Result<Self, FleetError> {
+        let (fleet, refused) = Fleet::read(changes);
+        match (fleet, refused, changes.first()) {
+            (Some(fleet), None, Some(first)) => Ok(Self { fleet, first: first.clone() }),
+            (_, refused, _) => Err(FleetError::Bad(refused.unwrap_or(Refused::Malformed))),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Entry {
+    id: String,
+    mine: bool,
+}
+
+/// That fleet as of now. `known` is what it was before, if that's still at
+/// hand, and `seen` the newest change this device knows it had.
+pub async fn read(api: &Api, id: &str, known: Option<List>, seen: u64) -> Result<List, FleetError> {
+    let after = known.as_ref().map_or(0, |list| list.fleet.number);
+    let changes: Vec<Signed> = api.get(&format!("/api/fleets/{id}/changes?after={after}")).await?;
+    let list = match known {
+        Some(mut list) => {
+            for change in &changes {
+                list.fleet.add(change).map_err(FleetError::Bad)?;
+            }
+            list
+        }
+        None => List::read(&changes)?,
+    };
+    if list.fleet.id != id {
+        return Err(FleetError::Bad(Refused::Unfit));
+    }
+    if list.fleet.number < seen {
+        return Err(FleetError::Older);
+    }
+    Ok(list)
+}
+
+/// This account's own, made if there's none yet. `now` is in unix seconds.
+pub async fn own(api: &Api, identity: &Identity, email: &str, now: i64) -> Result<List, FleetError> {
+    let key = to_base64(identity.public_key());
+    let all: Vec<Entry> = api.get("/api/fleets").await?;
+    if let Some(mine) = all.iter().find(|entry| entry.mine) {
+        let list = read(api, &mine.id, None, 0).await?;
+        return if list.fleet.owner == key { Ok(list) } else { Err(FleetError::Bad(Refused::NotAllowed)) };
+    }
+    let first = identity.sign(fleet::create(&new_id(), &key, email, email, now));
+    api.submit(reqwest::Method::POST, "/api/fleets", &first).await?;
+    List::read(&[first])
+}
+
+/// Signs a change and has the relay keep it. It takes a recently proved
+/// second factor. Again, after what somebody else changed meanwhile.
+pub async fn change(
+    api: &Api,
+    identity: &Identity,
+    list: &mut List,
+    now: i64,
+    kind: &str,
+    fields: &[(&str, &str)],
+) -> Result<(), FleetError> {
+    let key = to_base64(identity.public_key());
+    let path = format!("/api/fleets/{}/changes", list.fleet.id);
+    let mut tries = 0;
+    loop {
+        let signed = identity.sign(list.fleet.next(&key, now, kind, fields));
+        let mut after = list.fleet.clone();
+        // Before anyone else is asked: what isn't allowed isn't sent.
+        let fits = after.add(&signed);
+        if fits.is_ok() {
+            match api.submit(reqwest::Method::POST, &path, &signed).await {
+                Err(ApiError::Refused { status: 409, .. }) if tries < TRIES => {}
+                Err(error) => return Err(error.into()),
+                Ok(()) => {
+                    list.fleet = after;
+                    return Ok(());
+                }
+            }
+        }
+        // What's known here may be behind.
+        let before = list.fleet.number;
+        *list = read(api, &list.fleet.id, Some(list.clone()), before).await?;
+        if list.fleet.number == before {
+            fits.map_err(FleetError::Refused)?;
+        }
+        tries += 1;
+    }
+}
+
+/// Puts a machine in it that was just enrolled with `code`.
+pub async fn add_machine(
+    api: &Api,
+    identity: &Identity,
+    list: &mut List,
+    now: i64,
+    machine: &Machine,
+    code: &Code,
+) -> Result<(), FleetError> {
+    let proof = machine.public_key.as_ref().zip(machine.enroll_binding.as_ref());
+    let (key, _) = proof.filter(|(key, binding)| code.was_used_by(key, binding)).ok_or(FleetError::NotEnrolled)?;
+    let into = list.fleet.id.clone();
+    change(api, identity, list, now, "add-machine", &[("id", &machine.id), ("key", key), ("into", &into)]).await
+}
+
+/// One person's access to one machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Share {
+    pub id: String,
+    pub machine: String,
+    /// Their public key (base64).
+    pub person: String,
+    pub address: String,
+    pub permissions: Permissions,
+    /// Unix seconds; None for right away.
+    pub from: Option<i64>,
+    /// Unix seconds; None until it's taken back.
+    pub until: Option<i64>,
+    /// It ends when they leave.
+    pub once: bool,
+}
+
+/// Those of a machine, by address.
+pub fn shares(fleet: &Fleet, machine: &str) -> Vec<Share> {
+    let place = Place::Machine(machine.to_owned());
+    let share = |(id, group): (&String, &Group)| {
+        let Kind::Share { once } = group.kind else { return None };
+        let (person, member) = group.people.first_key_value().filter(|_| group.covers.contains(&place))?;
+        Some(Share {
+            id: id.clone(),
+            machine: machine.to_owned(),
+            person: person.clone(),
+            address: member.address.clone(),
+            permissions: group.permissions.clone(),
+            from: member.from,
+            until: member.until,
+            once: once.is_some(),
+        })
+    };
+    let mut shares: Vec<Share> = fleet.groups.iter().filter_map(share).collect();
+    shares.sort_by(|a, b| a.address.cmp(&b.address));
+    shares
+}
+
+/// Gives someone access, in place of the share with the same id if there is one.
+pub async fn share(
+    api: &Api,
+    identity: &Identity,
+    list: &mut List,
+    now: i64,
+    share: &Share,
+) -> Result<(), FleetError> {
+    let key = list.fleet.machines.get(&share.machine).ok_or(FleetError::Refused(Refused::Unfit))?.key.clone();
+    let time = |time: Option<i64>| time.map_or_else(|| "-".to_owned(), |time| time.to_string());
+    let (permissions, from, until) = (share.permissions.to_string(), time(share.from), time(share.until));
+    let fields = [
+        ("id", share.id.as_str()),
+        ("machine", &share.machine),
+        ("key", &key),
+        ("person", &share.person),
+        ("address", &share.address),
+        ("permissions", &permissions),
+        ("from", &from),
+        ("until", &until),
+        ("once", if share.once { "1" } else { "0" }),
+    ];
+    change(api, identity, list, now, "share", &fields).await
+}
+
+/// For a fleet, or something in one.
+///
+/// # Panics
+/// If the operating system has no random numbers to give.
+pub fn new_id() -> String {
+    random::<16>().iter().map(|byte| format!("{byte:02x}")).collect()
+}

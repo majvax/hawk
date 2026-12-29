@@ -7,7 +7,8 @@ use bytes::Bytes;
 use serde::Deserialize;
 
 use crate::account::Identity;
-use crate::protocol::{Answer, Command, Display, Event, InputEvent, PowerAction, Role};
+use crate::fleet::Permissions;
+use crate::protocol::{Answer, Command, Display, Event, InputEvent, PowerAction};
 use crate::session::{Frame, Message, Reply, Request, SessionError, ViewSession};
 use crate::trust::TrustedMachine;
 
@@ -29,7 +30,7 @@ const FAILED: u8 = 2;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Update {
     /// The machine accepted, and its answer holds up.
-    Accepted { role: Role, answer: Answer },
+    Accepted { permissions: Permissions, answer: Answer },
     /// The machine or its config said no.
     Rejected(String),
     /// Whether input, files and shells get through. When they don't, step
@@ -89,8 +90,8 @@ impl View {
     }
 
     /// None until the machine accepts.
-    pub fn role(&self) -> Option<Role> {
-        self.session.role()
+    pub fn permissions(&self) -> Option<&Permissions> {
+        self.session.permissions()
     }
 
     /// None for events about other machines, and for anything that doesn't
@@ -102,8 +103,8 @@ impl View {
             // One to a view of the same machine that this one took over from.
             Event::ViewAccepted { device_id, answer } if ours(device_id) && !session.is_answered_by(answer) => None,
             Event::ViewAccepted { device_id, answer } if ours(device_id) => {
-                let role = session.accept(answer)?;
-                Some(Update::Accepted { role, answer: answer.clone() })
+                let permissions = session.accept(answer)?;
+                Some(Update::Accepted { permissions, answer: answer.clone() })
             }
             Event::StreamKey { device_id, wrapped_key } if ours(device_id) => {
                 session.add_stream_key(wrapped_key)?;
@@ -145,7 +146,7 @@ impl View {
     }
 
     pub fn next_frame(&mut self) -> Option<Frame> {
-        self.role()?;
+        self.permissions()?;
         while let Some(frame) = self.waiting.pop_front() {
             if let Some(frame) = self.session.open_frame(&frame) {
                 return Some(frame);

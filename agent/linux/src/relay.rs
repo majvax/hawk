@@ -9,7 +9,11 @@ use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use hawk_client::account::Identity;
 use hawk_client::api::RelayAddress;
-use hawk_client::crypto::{fingerprint, from_base64, hkdf, hmac, hmac_matches, is_public_key, sha256, to_base64};
+use hawk_client::crypto::{fingerprint, from_base64, to_base64};
+use hawk_client::enrollment::Code;
+use hawk_client::fleet::Fleet;
+use hawk_client::may;
+use hawk_client::statement::Signed;
 use hawk_client::tls::{self, Pin};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
@@ -19,7 +23,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use tokio_tungstenite::tungstenite::{Message as Frame, protocol::frame::coding::CloseCode};
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
 
-use crate::access::{Access, unix_seconds};
+use crate::access::{Access, Admission, unix_seconds};
 use crate::config::Config;
 use crate::desk::{Desk, Screen};
 use crate::hub::{self, Allows, Channel, Command, Hub, Message};
@@ -29,12 +33,12 @@ use crate::screen::{Event, Rate};
 use crate::scripts::{self, Scripts};
 use crate::shells::{NOBODY, Reply, Shells};
 use crate::state::{Folder, Machine};
-use crate::transfers::Files;
+use crate::transfers::{self, Files};
 use crate::waiting::{self, Left};
 
-/// Up to a machine's displays. What Windows machines alone have of it, the
+/// Up to going by its fleet's list. What Windows machines alone have of it, the
 /// relay tells by the features.
-const PROTOCOL: u32 = 12;
+const PROTOCOL: u32 = 13;
 
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
 const PING_EVERY: Duration = Duration::from_secs(20);
@@ -144,57 +148,41 @@ fn hostname() -> String {
     rustix::system::uname().nodename().to_string_lossy().into_owned()
 }
 
-/// As it's hashed and keyed with: however it was typed.
-fn canonical(code: &str) -> String {
-    let letter = |typed: char| match typed.to_ascii_uppercase() {
-        'O' => '0',
-        'I' | 'L' => '1',
-        other => other,
-    };
-    code.chars().filter(char::is_ascii_alphanumeric).map(letter).collect()
-}
-
-/// The HMAC input and key by which the code's holder vouches for a key.
-fn binding(code: &str, context: &str, public_key: &[u8]) -> ([u8; 32], Vec<u8>) {
-    let key = *hkdf::<32>(code.as_bytes(), &[], "hawk-enroll-v1");
-    (key, [context.as_bytes(), b"\0", public_key].concat())
-}
-
 /// Makes this a machine of the account that made `code`. The relay is never
-/// told the code, only its hash, so it can't put its own key in the owner's
-/// place.
-pub async fn enroll(relay: &RelayAddress, pin: Option<Pin>, code: &str, features: Vec<&str>) -> Result<Machine, String> {
-    let code = canonical(code);
+/// told the code, only its hash, so it can't put it in a fleet of its own. Also
+/// gives the first change of the one it's in.
+pub async fn enroll(
+    relay: &RelayAddress,
+    pin: Option<Pin>,
+    code: &str,
+    features: Vec<&str>,
+) -> Result<(Machine, Signed), String> {
+    let code = Code::parse(code);
     let key = Identity::generate();
-    let (mac, message) = binding(&code, "hawk-enroll-machine-v1", key.public_key());
     let hello = json!({
-        "enroll_code_hash": to_base64(&sha256(code.as_bytes())), "public_key": to_base64(key.public_key()),
-        "key_storage": "software", "binding": to_base64(&hmac(&mac, &message)),
+        "enroll_code_hash": code.hash(), "public_key": to_base64(key.public_key()),
+        "key_storage": "software", "binding": code.machine_binding(key.public_key()),
     });
     let enrolling = async {
         let mut link = Link::open(relay, pin).await?;
         link.introduce(&key, &features, hello).await?;
         loop {
-            if let Command::Enrolled { machine_id, owner_key, owner_binding } = link.answer().await? {
-                return Ok((machine_id, owner_key, owner_binding));
+            if let Command::Enrolled { machine_id, fleet, binding } = link.answer().await? {
+                return Ok((machine_id, fleet, binding));
             }
         }
     };
-    let (id, owner_key, owner_binding) = enrolling.await.map_err(|ended| match ended {
+    let (id, first, binding) = enrolling.await.map_err(|ended| match ended {
         Ended::Refused => "the relay refused the code: it's wrong, expired or already used".to_owned(),
         Ended::Lost(why) => why,
         Ended::Changed => "the connection ended".to_owned(),
     })?;
-    let genuine = from_base64(&owner_key).ok().filter(|key| is_public_key(key)).is_some_and(|owner| {
-        let (mac, message) = binding(&code, "hawk-enroll-owner-v1", &owner);
-        from_base64(&owner_binding).is_ok_and(|tag| hmac_matches(&mac, &message, &tag))
-    });
-    if !genuine {
-        return Err("the owner's key the relay sent doesn't match the code, so it isn't trusted. Remove the machine \
+    if !code.is_for(&first.statement, &binding) || Fleet::start(&first).is_err() {
+        return Err("the fleet the relay named doesn't match the code, so it isn't trusted. Remove the machine \
                     in the dashboard and enroll it again with a new code"
             .to_owned());
     }
-    Ok(Machine { pin, id, key, owner_key })
+    Ok((Machine { pin, id, key }, first))
 }
 
 pub struct Agent {
@@ -236,8 +224,11 @@ const AUTO_BITRATE: std::ops::RangeInclusive<u32> = 500_000..=12_000_000;
 /// The viewers of one connection, and what they see and hold.
 struct Views {
     hub: Hub,
-    /// The relay has said whose access was taken away.
+    /// The relay has said what's new in the fleet. Nobody is let in before,
+    /// nor anyone's script taken.
     known: bool,
+    /// Those who asked too early.
+    early: Vec<(u64, Signed)>,
     /// It has someone who wants pictures.
     wanted: bool,
     screen: Option<Screen>,
@@ -266,6 +257,7 @@ impl Views {
         Self {
             hub: Hub::new(allows),
             known: false,
+            early: Vec::new(),
             wanted: false,
             screen: None,
             failed: None,
@@ -349,7 +341,9 @@ impl Views {
 
 impl Agent {
     pub fn new(folder: Folder, machine: Machine, config: Config, has: Has) -> Result<Self, String> {
-        let access = folder.access()?;
+        let (key, changes) = (to_base64(machine.key.public_key()), folder.changes()?);
+        let access = Access::new(machine.id.clone(), key, &changes, folder.notes()?)
+            .map_err(|why| format!("what's kept of its fleet doesn't hold up ({why}); enroll again"))?;
         let relay = config.relay().ok_or("its config doesn't say where its relay is: url, in [[relay]]")?;
         let Has { shells, scripts, files, desk, metrics } = has;
         Ok(Self { folder, machine, relay, config, access, shells, scripts, files, desk, metrics })
@@ -412,8 +406,8 @@ impl Agent {
         self.scripts.as_mut().map(|scripts| scripts.on_event(event)).unwrap_or_default()
     }
 
-    /// Ends the shells and scripts there's no reason left to have, or that
-    /// the owner's signatures no longer allow; and starts what's scheduled.
+    /// Ends the shells and scripts there's no reason left to have, or whose
+    /// people may no longer have them; and starts what's scheduled.
     fn reap(&mut self) -> Vec<Reply> {
         let now = unix_seconds();
         self.shells.reap(&self.access, now);
@@ -442,7 +436,7 @@ impl Agent {
         let mut link = self.meanwhile(async move { Link::open(&relay, pin).await }).await?;
         let screen = self.desk.is_there();
         link.introduce(&self.machine.key, &features(screen), json!({
-            "machine": self.machine.id, "scripts": if self.scripts.is_some() { &scripts::LANGUAGES[..] } else { &[] },
+            "machine": self.machine.id, "fleet_number": self.access.number(), "scripts": if self.scripts.is_some() { &scripts::LANGUAGES[..] } else { &[] },
         })).await?;
         tracing::info!("connected to {}", self.relay);
 
@@ -503,45 +497,37 @@ impl Agent {
     async fn on_command(&mut self, command: Command, views: &mut Views, link: &mut Link) -> Result<(), Ended> {
         let hub = &mut views.hub;
         match command {
-            Command::ViewerJoin { viewer, statement, signature, grant } => {
-                let request = hawk_client::statement::Signed { statement, signature };
-                let Machine { id, key, owner_key, .. } = &self.machine;
-                let (answer, news) =
-                    hub.join((id, key, owner_key), &mut self.access, viewer, &request, grant.as_ref(), unix_seconds());
-                // Before the answer: a grant that isn't remembered could be
-                // brought back after a newer one.
-                if news {
-                    self.save();
-                }
-                let refused = hub.admission(viewer).is_none();
-                link.say(&answer).await?;
-                if refused {
-                    self.drop_viewer(viewer);
-                    views.let_go(viewer);
-                    rekey(views, link).await?;
-                } else if let Some(screen) = &views.screen {
-                    screen.keyframe();
-                }
-                // A newer grant ends the ones before it.
-                self.turn_away(views, link).await
+            Command::ViewerJoin { viewer, statement, signature } => {
+                self.on_join(viewer, Signed { statement, signature }, views, link).await
             }
             Command::ViewerLeft { viewer } => {
+                views.early.retain(|(early, _)| *early != viewer);
                 if let Some(admission) = hub.leave(viewer)
                     && self.access.left(&admission, unix_seconds())
                 {
-                    self.save();
+                    self.keep_notes();
                 }
                 self.drop_viewer(viewer);
                 views.let_go(viewer);
                 rekey(views, link).await
             }
-            Command::Revocations { revocations } => {
-                if self.access.revoke(&self.machine.id, &self.machine.owner_key, &revocations) {
-                    self.save();
+            Command::FleetChanges { changes, more } => {
+                let new = self.access.take(changes);
+                // They count all the same: some may take something away.
+                if !new.is_empty()
+                    && let Err(error) = self.folder.add_changes(&new)
+                {
+                    tracing::error!("couldn't keep what's new in this machine's fleet: {error}");
                 }
                 self.turn_away(views, link).await?;
-                // Only from here on may anyone's script be taken.
-                if !std::mem::replace(&mut views.known, true) && self.scripts.is_none() {
+                if more {
+                    return Ok(());
+                }
+                let first = !std::mem::replace(&mut views.known, true);
+                for (viewer, request) in std::mem::take(&mut views.early) {
+                    self.on_join(viewer, request, views, link).await?;
+                }
+                if first && self.scripts.is_none() {
                     return self.say_mailbox(None, link).await;
                 }
                 self.take_what_waits(&mut views.hub, link).await
@@ -555,13 +541,13 @@ impl Agent {
                 Ok(())
             }
             Command::Input { viewer, sealed } => {
-                if let Some(event) = self.opened(hub, viewer, &sealed, hub::INPUT) {
+                if let Some(event) = self.opened(hub, viewer, may::CONTROL, &sealed, hub::INPUT) {
                     views.act(viewer, &event);
                 }
                 Ok(())
             }
             Command::Quality { viewer, sealed } => {
-                let chosen = self.opened(hub, viewer, &sealed, hub::QUALITY).and_then(|name| String::from_utf8(name).ok());
+                let chosen = self.opened(hub, viewer, may::CONTROL, &sealed, hub::QUALITY).and_then(|name| String::from_utf8(name).ok());
                 if let Some((name, rate)) = chosen.and_then(|name| preset(&name)) {
                     tracing::info!("viewer {viewer} chose the {name} quality");
                     (views.preset, views.chose) = (name, true);
@@ -572,7 +558,7 @@ impl Agent {
                 Ok(())
             }
             Command::Display { viewer, sealed } => {
-                let chosen = self.opened(hub, viewer, &sealed, hub::DISPLAY);
+                let chosen = self.opened(hub, viewer, may::CONTROL, &sealed, hub::DISPLAY);
                 if let Some(name) = chosen.and_then(|name| String::from_utf8(name).ok()) {
                     tracing::info!("viewer {viewer} chose the display {name:?}");
                     if let Some(screen) = &views.screen {
@@ -594,51 +580,47 @@ impl Agent {
             }
             Command::File { viewer, sealed } => {
                 let Some(message) = hub.open(viewer, Channel::File, &sealed) else { return Ok(()) };
-                if let (Some(files), Some(who)) = (&self.files, hub.admission(viewer))
-                    && self.still_in(hub, viewer)
-                {
-                    files.handle(viewer, fingerprint(&from_base64(&who.key).unwrap_or_default()), message);
+                if let (Some(files), Some(who)) = (&self.files, self.now(hub, viewer)) {
+                    if let Some(refusal) = transfers::refusal(&who, &message) {
+                        return send(link, hub, Channel::File, [(viewer, refusal)]).await;
+                    }
+                    let person = fingerprint(&from_base64(&who.key).unwrap_or_default());
+                    files.handle(viewer, person, message);
                 }
                 Ok(())
             }
             Command::Shell { viewer, sealed } => {
                 let Some(message) = hub.open(viewer, Channel::Shell, &sealed) else { return Ok(()) };
-                let now = unix_seconds();
-                let Some(who) = hub.admission(viewer).filter(|who| self.access.ended(who, now).is_none()) else {
-                    return Ok(());
-                };
+                let Some(who) = self.now(hub, viewer) else { return Ok(()) };
                 let replies = match (&mut self.scripts, message.op) {
-                    (Some(scripts), scripts::op::RUN..=scripts::op::SCRIPT) => scripts.handle(viewer, who, message),
-                    _ => self.shells.handle(viewer, who, message),
+                    (Some(scripts), scripts::op::RUN..=scripts::op::SCRIPT) => scripts.handle(viewer, &who, message),
+                    _ => self.shells.handle(viewer, &who, message),
                 };
                 send(link, hub, Channel::Shell, replies).await
             }
             Command::Metrics { viewer, sealed } => {
                 let Some(asked) = hub.open(viewer, Channel::Metrics, &sealed) else { return Ok(()) };
-                if !self.still_in(hub, viewer) {
-                    return Ok(());
-                }
+                let Some(who) = self.now(hub, viewer) else { return Ok(()) };
                 match asked.op {
+                    metrics::op::SUBSCRIBE if !who.may(may::NUMBERS) => {}
                     metrics::op::SUBSCRIBE => drop(views.counting.insert(viewer)),
                     metrics::op::UNSUBSCRIBE => drop(views.counting.remove(&viewer)),
                     _ => {}
                 }
-                let owner = hub.admission(viewer).is_some_and(|who| who.role == "owner");
-                let answers = self.metrics.as_ref().map(|metrics| metrics.answer(viewer, owner, &asked, &views.lists));
+                let answers = self.metrics.as_ref().map(|metrics| metrics.answer(viewer, &who, &asked, &views.lists));
                 let answers = answers.into_iter().flatten().map(|answer| (viewer, answer));
                 send(link, hub, Channel::Metrics, answers).await
             }
             Command::EndProcess { viewer, sealed } => {
                 let Some(target) = hub.open_end_process(viewer, &sealed) else { return Ok(()) };
-                if !self.still_in(hub, viewer) {
-                    return Ok(());
-                }
-                // A share ends what the user could; the owner, whatever can be.
-                let ended = if hub.admission(viewer).is_some_and(|who| who.role == "owner") {
+                let Some(who) = self.now(hub, viewer) else { return Ok(()) };
+                let ended = if who.may_as(may::END_PROCESSES, true) {
                     metrics::end(target, None)
-                } else {
+                } else if who.may_as(may::END_PROCESSES, false) {
                     let user = self.shells.user().ok_or_else(|| NOBODY.to_owned());
                     user.and_then(|user| metrics::end(target, Some(user.uid)))
+                } else {
+                    Err("you may not end this computer's processes".to_owned())
                 };
                 tracing::info!("viewer {viewer} asked to end process {}: {ended:?}", target.pid);
                 match hub.seal_end_process(viewer, target, &ended) {
@@ -647,15 +629,16 @@ impl Agent {
                 }
             }
             Command::ConfigGet { viewer, sealed } => {
-                if self.opened(hub, viewer, &sealed, hub::CONFIG_GET).is_none() {
+                if self.opened(hub, viewer, may::CONFIG_SEE, &sealed, hub::CONFIG_GET).is_none() {
                     return Ok(());
                 }
-                let owner = hub.admission(viewer).is_some_and(|who| who.role == "owner");
-                send(link, hub, Channel::Config, [(viewer, shown(self.folder.config().shown(owner, false, "")))]).await
+                let may_change = self.now(hub, viewer).is_some_and(|who| who.may(may::CONFIG_CHANGE));
+                let config = self.folder.config().shown(may_change, false, "");
+                send(link, hub, Channel::Config, [(viewer, shown(config))]).await
             }
             Command::ConfigSet { viewer, sealed } => {
                 let Some(asked) = hub.open_config_set(viewer, &sealed) else { return Ok(()) };
-                if !self.still_in(hub, viewer) {
+                if self.now(hub, viewer).is_none_or(|who| !who.may(may::CONFIG_CHANGE)) {
                     return Ok(());
                 }
                 let (answer, saved) = self.folder.config().change(&asked);
@@ -674,10 +657,9 @@ impl Agent {
                 }
                 self.leave_copy(link).await
             }
-            Command::WaitingScript { run, statement, signature, grant, sealed } => {
+            Command::WaitingScript { run, statement, signature, sealed } => {
                 let (Some(scripts), Ok(sealed)) = (&mut self.scripts, from_base64(&sealed)) else { return Ok(()) };
-                let signed = hawk_client::statement::Signed { statement, signature };
-                scripts.hold(Left { run, signed, grant, sealed });
+                scripts.hold(Left { run, signed: Signed { statement, signature }, sealed });
                 self.take_what_waits(&mut views.hub, link).await
             }
             Command::WaitingScriptWithdrawn { run, by } => {
@@ -690,10 +672,34 @@ impl Agent {
         }
     }
 
-    /// What someone who may still control this computer sealed.
-    fn opened(&self, hub: &mut Hub, viewer: u64, sealed: &str, kind: &[u8]) -> Option<Vec<u8>> {
-        let event = hub.open_control(viewer, sealed, kind)?;
-        self.still_in(hub, viewer).then_some(event)
+    async fn on_join(&mut self, viewer: u64, request: Signed, views: &mut Views, link: &mut Link) -> Result<(), Ended> {
+        if !views.known {
+            views.early.retain(|(early, _)| *early != viewer);
+            views.early.push((viewer, request));
+            return Ok(());
+        }
+        let machine = (self.machine.id.as_str(), &self.machine.key);
+        let (answer, news) = views.hub.join(machine, &mut self.access, viewer, &request, unix_seconds());
+        if news {
+            self.keep_notes();
+        }
+        let refused = views.hub.admission(viewer).is_none();
+        link.say(&answer).await?;
+        if refused {
+            self.drop_viewer(viewer);
+            views.let_go(viewer);
+            rekey(views, link).await?;
+        } else if let Some(screen) = &views.screen {
+            screen.keyframe();
+        }
+        // It may have brought word of changes that aren't here.
+        self.turn_away(views, link).await
+    }
+
+    /// What someone sealed who may still do this.
+    fn opened(&self, hub: &mut Hub, viewer: u64, permission: &str, sealed: &str, kind: &[u8]) -> Option<Vec<u8>> {
+        let event = hub.open_with(viewer, permission, sealed, kind)?;
+        self.now(hub, viewer).filter(|who| who.may(permission)).map(|_| event)
     }
 
     /// Has the relay keep how a script went, for whoever sent it.
@@ -715,10 +721,7 @@ impl Agent {
         let now = scripts::now();
         let Some(scripts) = &mut self.scripts else { return Ok(()) };
         let key = scripts.publish(now);
-        let dealt = scripts.deal((&self.machine.id, &self.machine.owner_key), &mut self.access, now);
-        if dealt.news {
-            self.save();
-        }
+        let dealt = scripts.deal(&self.machine.id, &self.access, now);
         if key.is_some() {
             self.say_mailbox(key.as_deref(), link).await?;
         }
@@ -740,30 +743,30 @@ impl Agent {
         Ok(())
     }
 
-    /// Whether the owner's signatures still allow them here, right now.
-    fn still_in(&self, hub: &Hub, viewer: u64) -> bool {
-        hub.admission(viewer).is_some_and(|who| self.access.ended(who, unix_seconds()).is_none())
+    /// What a viewer may do right now, with a share that just ended counted too.
+    fn now(&self, hub: &Hub, viewer: u64) -> Option<Admission> {
+        self.access.again(hub.admission(viewer)?, unix_seconds()).ok()
     }
 
-    /// Ends what the owner's signatures no longer allow: viewers, shells and scripts.
+    /// Ends what the fleet's list no longer allows: viewers, shells and scripts.
     async fn turn_away(&mut self, views: &mut Views, link: &mut Link) -> Result<(), Ended> {
         let now = unix_seconds();
-        let refused = views.hub.turn_away(&self.access, now);
+        let (refused, fewer) = views.hub.turn_away(&self.access, now);
         for (viewer, rejection) in &refused {
             self.drop_viewer(*viewer);
             views.let_go(*viewer);
             link.say(rejection).await?;
         }
-        if !refused.is_empty() {
+        if fewer {
             rekey(views, link).await?;
         }
         let replies = self.reap();
         send(link, &mut views.hub, Channel::Shell, replies).await
     }
 
-    fn save(&self) {
-        if let Err(error) = self.folder.save_access(&self.access) {
-            tracing::error!("couldn't save who has access: {error}");
+    fn keep_notes(&self) {
+        if let Err(error) = self.folder.save_notes(&self.access.notes) {
+            tracing::error!("couldn't keep who was here: {error}");
         }
     }
 }
@@ -850,14 +853,4 @@ async fn send(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_code_is_the_same_however_it_is_typed() {
-        assert_eq!(canonical(" 7k3qd-wx2mp-4hz8r-oIl "), "7K3QDWX2MP4HZ8R011");
-    }
 }

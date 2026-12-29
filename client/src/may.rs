@@ -133,6 +133,18 @@ mod tests {
     }
 
     #[test]
+    fn what_someone_has_is_read_back_as_it_was() {
+        for permissions in ["", "screen.watch", "files.get,terminal.open@account:web"].map(Permissions::parse) {
+            let permissions = permissions.unwrap();
+            assert_eq!(Permissions::read(&permissions.to_string()), Some(permissions));
+        }
+        let owners = Permissions::everything();
+        assert_eq!(Permissions::parse(&owners.to_string()), None, "a change can't give it");
+        assert_eq!(Permissions::read(&owners.to_string()), Some(owners));
+        assert_eq!(Permissions::read("Screen"), None);
+    }
+
+    #[test]
     fn as_some_account_or_other() {
         let has = |text: &str, name| Permissions::parse(text).unwrap().has_as_any(name);
         assert!(has("terminal.open@account:web", TERMINAL));
