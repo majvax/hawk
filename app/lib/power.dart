@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'permissions.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -8,18 +9,24 @@ import 'widgets.dart';
 /// (dashboard/src/pages/Machines.tsx): change them together. What closes
 /// apps, or that the machine may not come back from by itself, has a warning.
 enum Power {
-  lock(PowerAction.lock, 'Lock', null),
-  signOut(PowerAction.signOut, 'Sign out', 'Signs out whoever is using it; unsaved work is lost.'),
-  sleep(PowerAction.sleep, 'Sleep', 'It can\'t be reached until someone wakes it.'),
-  hibernate(PowerAction.hibernate, 'Hibernate', 'It can\'t be reached until someone turns it on.'),
-  restart(PowerAction.restart, 'Restart', 'Every app is closed, saved or not.'),
-  shutDown(PowerAction.shutDown, 'Shut down', 'Every app is closed, and it stays off until someone turns it on.');
+  lock(PowerAction.lock, 'Lock', null, 'power.lock'),
+  signOut(PowerAction.signOut, 'Sign out', 'Signs out whoever is using it; unsaved work is lost.', 'power.sign-out'),
+  sleep(PowerAction.sleep, 'Sleep', 'It can\'t be reached until someone wakes it.', 'power.sleep'),
+  hibernate(PowerAction.hibernate, 'Hibernate', 'It can\'t be reached until someone turns it on.', 'power.sleep'),
+  restart(PowerAction.restart, 'Restart', 'Every app is closed, saved or not.', 'power.restart'),
+  shutDown(
+    PowerAction.shutDown,
+    'Shut down',
+    'Every app is closed, and it stays off until someone turns it on.',
+    'power.shut-down',
+  );
 
-  const Power(this.action, this.label, this.warning);
+  const Power(this.action, this.label, this.warning, this.permission);
 
   final PowerAction action;
   final String label;
   final String? warning;
+  final String permission;
 
   String sent(String name) => switch (this) {
     lock => 'Locked $name: its sign-in screen comes up, and the session waits behind it.',
@@ -34,7 +41,8 @@ enum Power {
     if (machine.canPower)
       for (final power in values)
         if (power != sleep || machine.canSleep)
-          if (power != hibernate || machine.canHibernate) power,
+          if (power != hibernate || machine.canHibernate)
+            if (machine.may(power.permission)) power,
   ];
 }
 

@@ -31,6 +31,8 @@ class Setting {
       client,
       owners: () => const {'friend@example.com': 'a key'},
       onOwnerSeen: (email, key) => seen.add((email, key)),
+      lists: () => const {'home': 3},
+      onListSeen: (fleet, number) => seen.add((fleet, '$number')),
       stepUp: () async {
         asked++;
         return confirms;
@@ -645,7 +647,7 @@ void main() {
   test('schedules are found on one\'s own machines, with their scripts and runs', () {
     fakeAsync((clock) {
       final setting = Setting(clock, ['a', 'b']);
-      final theirs = machine('theirs', role: 'dev', scripts: const ['shell']);
+      final theirs = machine('theirs', permissions: named('Terminal only'), scripts: const ['shell']);
       setting.runner.findSchedules([...setting.machines, theirs, Setting.linux('off', online: false)]);
       setting.tell(ScriptEvent.machines(machines: [...setting.machines, theirs]));
       expect(setting.client.reached, ['a', 'b']);

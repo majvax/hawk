@@ -6,6 +6,8 @@ import 'controls.dart';
 import 'format.dart';
 import 'kept.dart';
 import 'main.dart';
+import 'permission_picker.dart';
+import 'permissions.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
@@ -14,56 +16,26 @@ import 'widgets.dart';
 // Who a machine is shared with, for its owner, as in
 // dashboard/src/pages/MachineAccess.tsx.
 //
-// Each share is signed here, and so is taking one back: the machine checks the
-// signatures itself, so the relay can't add anyone. A person's key is kept the
-// first time it's seen, and another one later is refused until the owner has
-// checked it with them.
-
-class Share {
-  Share(Json json)
-    : userId = json['userId']! as int,
-      email = json['email']! as String,
-      publicKey = json['publicKey'] as String?,
-      grant = (json['grant'] as Json?)?['statement'] as String?,
-      terms = ShareTerms(
-        role: json['role']! as String,
-        startsAt: json['startsAt'] as int?,
-        expiresAt: json['expiresAt'] as int?,
-        singleView: json['singleView']! as bool,
-        analytics: json['analytics']! as bool,
-      );
-
-  final int userId;
-  final String email;
-
-  /// Null until they've signed in once.
-  final String? publicKey;
-
-  /// What was signed for it.
-  final String? grant;
-  final ShareTerms terms;
-}
+// Every share is a change to the fleet's list that's signed here, and so is
+// taking one back: the machine reads that list itself, so the relay can't let
+// anyone in. A person's key is kept the first time it's seen, and another one
+// later is refused until the owner has checked it with them.
 
 int _now() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
-/// "until 14:30 · one viewing".
-String describeTerms(ShareTerms terms) => [
-  if (terms.startsAt case final starts? when starts > _now()) 'from ${formatShortTime(starts)}',
-  if (terms.expiresAt case final ends?) 'until ${formatShortTime(ends)}',
-  if (terms.singleView) 'one viewing',
+/// "until 14:30 · one visit".
+String describeLimits({required int? from, required int? until, bool once = false}) => [
+  if (from != null && from > _now()) 'from ${formatShortTime(from)}',
+  if (until != null) 'until ${formatShortTime(until)}',
+  if (once) 'one visit',
 ].join(' · ');
-
-ShareTerms _with(ShareTerms terms, {String? role, int? expiresAt, bool? analytics}) => ShareTerms(
-  role: role ?? terms.role,
-  startsAt: terms.startsAt,
-  expiresAt: expiresAt ?? terms.expiresAt,
-  singleView: terms.singleView,
-  analytics: analytics ?? terms.analytics,
-);
 
 /// How long, in seconds.
 const _forever = 0;
 const _until = -1;
+
+/// As it was, for a share that's changed.
+const _same = -2;
 const _durations = [
   (_forever, 'Until revoked'),
   (30 * 60, 'For 30 minutes'),
@@ -95,29 +67,28 @@ class _SharingPanelState extends State<SharingPanel> {
   /// Whose key isn't the one kept for them, and that new one.
   ({String email, String key})? _changed;
 
-  late String _role = _roles.first.$1;
+  /// The one the form is about, if it isn't a new one.
+  Share? _editing;
+  late List<String> _permissions = _usual;
   int _duration = _forever;
   int? _ends;
   bool _later = false;
   int? _starts;
-  bool _singleView = false;
-  bool _analytics = false;
+  bool _once = false;
+  final _formKey = GlobalKey();
 
   Client get _client => widget.client;
   String get _relay => _client.relay();
-  String get _path => '/api/machines/${Uri.encodeComponent(widget.machine.id)}/shares';
+  String get _fleet => widget.machine.fleet!;
 
-  /// Without a screen there's nothing to view or control.
-  List<Choice<String>> get _roles => [
-    if (widget.machine.hasScreen) ...const [('view', 'View only'), ('control', 'Can control')],
-    ('dev', 'Terminal only'),
-  ];
+  /// The set to start from: without a screen there's nothing to view.
+  List<String> get _usual => fitting(sets[widget.machine.hasScreen ? 0 : 2].$2, widget.machine.hasPart);
 
   @override
   void initState() {
     super.initState();
     unawaited(_load());
-    // Shares start, end and get used up by themselves.
+    // Shares get used up, and are changed on other devices.
     _refresh = Timer.periodic(const Duration(seconds: 30), (_) => _load());
   }
 
@@ -130,8 +101,8 @@ class _SharingPanelState extends State<SharingPanel> {
 
   Future<void> _load() async {
     try {
-      final shares = await _client.get(_path) as List;
-      if (mounted) setState(() => _shares = [for (final share in shares) Share(share as Json)]);
+      final shares = await _client.shares(fleet: _fleet, machine: widget.machine.id);
+      if (mounted) setState(() => _shares = shares);
     } catch (error) {
       if (mounted) setState(() => _error = describe(error));
     }
@@ -158,7 +129,8 @@ class _SharingPanelState extends State<SharingPanel> {
     }
   }
 
-  Future<bool> _share(String email, ShareTerms terms, String? before) => _run(() async {
+  /// Their address and key, if the key is the one kept for them.
+  Future<({String address, String key})> _person(String email) async {
     final person = await _client.send('POST', '/api/users/lookup', {'email': email}) as Json;
     final (address, key) = (person['email']! as String, person['publicKey'] as String?);
     if (key == null) {
@@ -173,29 +145,53 @@ class _SharingPanelState extends State<SharingPanel> {
       if (mounted) setState(() => _changed = (email: address, key: key));
       throw '$address\'s key changed since it was first seen here.';
     }
-    final grant = _client.signShare(machine: widget.machine.id, recipient: key, terms: terms, before: before);
-    await _client.send('PUT', _path, {
-      'email': address,
-      'role': terms.role,
-      'startsAt': terms.startsAt,
-      'expiresAt': terms.expiresAt,
-      'singleView': terms.singleView,
-      'analytics': terms.analytics,
-      'grant': _signed(grant),
-    });
+    return (address: address, key: key);
+  }
+
+  Future<bool> _give(Share share) => _run(() => _client.share(fleet: _fleet, machine: widget.machine.id, share: share));
+
+  Future<bool> _revoke(Share share) => _run(() => _client.unshare(fleet: _fleet, share: share.id));
+
+  /// Pushes a temporary share's end back by an hour, from now if it's over.
+  Future<bool> _extend(Share share) {
+    final end = share.until!;
+    return _give(_as(share, until: (end > _now() ? end : _now()) + 3600));
+  }
+
+  static Share _as(Share share, {required int until}) => Share(
+    id: share.id,
+    person: share.person,
+    address: share.address,
+    permissions: share.permissions,
+    from: share.from,
+    until: until,
+    once: share.once,
+    used: share.used,
+  );
+
+  void _reset() => setState(() {
+    _editing = null;
+    _email.clear();
+    _permissions = _usual;
+    _duration = _forever;
+    _later = false;
+    _once = false;
   });
 
-  Future<bool> _revoke(Share share) => _run(() async {
-    final (key, grant) = (share.publicKey, share.grant);
-    final revocation = key == null || grant == null
-        ? null
-        : _client.signRevocation(machine: widget.machine.id, recipient: key, before: grant);
-    await _client.send('DELETE', '$_path/${share.userId}', {
-      'revocation': revocation == null ? null : _signed(revocation),
+  /// Opens the form with a share's terms.
+  void _edit(Share share) {
+    setState(() {
+      _editing = share;
+      _email.text = share.address;
+      _permissions = share.permissions;
+      _duration = _same;
+      _later = false;
+      _once = share.once;
+      _error = null;
     });
-  });
-
-  static Json _signed(Signed signed) => {'statement': signed.statement, 'signature': signed.signature};
+    final form = _formKey.currentContext;
+    if (form != null) unawaited(Scrollable.ensureVisible(form, duration: const Duration(milliseconds: 200)));
+  }
 
   Future<void> _submit() async {
     final email = _email.text.trim().toLowerCase();
@@ -204,20 +200,40 @@ class _SharingPanelState extends State<SharingPanel> {
     if ((_later && _starts == null) || (_duration == _until && _ends == null)) {
       return setState(() => _error = 'Choose the date and time.');
     }
+    if (_permissions.isEmpty) return setState(() => _error = 'Tick what they may do.');
+    final editing = _editing;
     final starts = _later ? _starts : null;
-    final terms = ShareTerms(
-      role: _role,
-      startsAt: starts,
-      expiresAt: switch (_duration) {
-        _forever => null,
-        _until => _ends,
-        _ => (starts ?? _now()) + _duration,
-      },
-      singleView: _singleView,
-      analytics: _analytics,
-    );
-    final before = _shares?.where((share) => share.email == email).firstOrNull?.grant;
-    if (await _share(email, terms, before) && mounted) _email.clear();
+    final from = _duration == _same && !_later ? editing?.from : starts;
+    final until = switch (_duration) {
+      _same => editing?.until,
+      _forever => null,
+      _until => _ends,
+      _ => (starts ?? _now()) + _duration,
+    };
+    if (until != null && until <= (from != null && from > _now() ? from : _now())) {
+      return setState(() => _error = 'It would be over before it starts: choose a later end.');
+    }
+    final (permissions, once) = (_permissions, _once);
+    final done = await _run(() async {
+      final (:address, :key) = await _person(email);
+      // One share for each person: another takes its place.
+      final before = editing ?? _shares?.where((share) => share.address == address).firstOrNull;
+      await _client.share(
+        fleet: _fleet,
+        machine: widget.machine.id,
+        share: Share(
+          id: before?.id ?? _client.newShareId(),
+          person: key,
+          address: address,
+          permissions: permissions,
+          from: from,
+          until: until,
+          once: once,
+          used: false,
+        ),
+      );
+    });
+    if (done && mounted) _reset();
   }
 
   Future<void> _trust(String email, String key) async {
@@ -300,9 +316,8 @@ class _SharingPanelState extends State<SharingPanel> {
   }
 
   Widget _entry(Share share) {
-    final terms = share.terms;
-    void change(ShareTerms terms) => unawaited(_share(share.email, terms, share.grant));
-    final window = describeTerms(terms);
+    final limits = describeLimits(from: share.from, until: share.until, once: share.once);
+    final over = share.used || (share.until != null && share.until! <= _now());
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -316,36 +331,34 @@ class _SharingPanelState extends State<SharingPanel> {
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(share.email, style: const TextStyle(fontWeight: FontWeight.w500)),
+              Text(share.address, style: const TextStyle(fontWeight: FontWeight.w500)),
               ..._key(share),
-              if (terms.startsAt case final starts? when starts > _now()) const Tag('Scheduled'),
-              Text(window.isEmpty ? 'until revoked' : window, style: Hawk.mono.copyWith(fontSize: 11, color: Hawk.fg2)),
+              if (share.from case final from? when from > _now()) const Tag('Scheduled'),
+              if (over) const Tag('Over'),
             ],
           ),
+          Tooltip(
+            message: share.permissions.join(', '),
+            child: Text.rich(
+              TextSpan(
+                text: summary(share.permissions, widget.machine.hasPart),
+                children: [
+                  TextSpan(
+                    text: '   ${limits.isEmpty ? 'until revoked' : limits}',
+                    style: Hawk.mono.copyWith(fontSize: 11, color: Hawk.fg2),
+                  ),
+                ],
+              ),
+            ),
+          ),
           Wrap(
-            spacing: 12,
+            spacing: 8,
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Segmented<String>(
-                options: _roles,
-                value: terms.role,
-                onChanged: _busy ? null : (role) => change(_with(terms, role: role)),
-              ),
-              if (widget.machine.hasMetrics)
-                Check(
-                  'Analytics',
-                  value: terms.analytics,
-                  onChanged: _busy ? null : (on) => change(_with(terms, analytics: on)),
-                ),
-              if (terms.expiresAt case final ends?)
-                HawkButton(
-                  '+1 h',
-                  onPressed: _busy
-                      ? null
-                      : () => change(_with(terms, expiresAt: (ends > _now() ? ends : _now()) + 3600)),
-                ),
-              ConfirmButton('Revoke', confirm: 'Confirm', onConfirm: () => _revoke(share)),
+              HawkButton('Change', small: true, onPressed: _busy ? null : () => _edit(share)),
+              if (share.until != null) HawkButton('+1 h', small: true, onPressed: _busy ? null : () => _extend(share)),
+              ConfirmButton('Revoke', confirm: 'Confirm', small: true, onConfirm: () => _revoke(share)),
             ],
           ),
         ],
@@ -354,21 +367,17 @@ class _SharingPanelState extends State<SharingPanel> {
   }
 
   List<Widget> _key(Share share) {
-    final key = share.publicKey;
-    if (key == null) return const [Tag('No key yet', tone: Hawk.warn)];
-    final print = _client.fingerprint(key: key);
-    final known = kept.owners(_relay)[share.email];
+    final print = _client.fingerprint(key: share.person);
+    final known = kept.owners(_relay)[share.address];
     return [
       Tooltip(
         message: 'Fingerprint $print',
         child: Text(print.split(' ').take(2).join(' '), style: Hawk.mono.copyWith(color: Hawk.fg2)),
       ),
-      if (known != null && known != key)
+      if (known != null && known != share.person)
         const Tag('Changed', tone: Hawk.err)
-      else if (kept.isVerified(_relay, share.email, key))
-        const Tag('Verified', tone: Hawk.ok)
-      else if (share.grant == null)
-        const Tag('Unsigned', tone: Hawk.warn),
+      else if (kept.isVerified(_relay, share.address, share.person))
+        const Tag('Verified', tone: Hawk.ok),
     ];
   }
 
@@ -380,29 +389,41 @@ class _SharingPanelState extends State<SharingPanel> {
         if (picked != null && mounted) setState(() => onPicked(picked));
       },
     );
+    final editing = _editing;
     return Block(
-      'Share with someone',
+      key: _formKey,
+      editing == null ? 'Share with someone' : 'Change what ${editing.address} may do',
       children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Field(
-            label: 'Account email',
-            hint: 'name@example.com',
-            controller: _email,
-            keyboard: TextInputType.emailAddress,
-            last: true,
-            onSubmitted: _submit,
+        if (editing == null)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Field(
+              label: 'Account email',
+              hint: 'name@example.com',
+              controller: _email,
+              keyboard: TextInputType.emailAddress,
+              last: true,
+              onSubmitted: _submit,
+            ),
           ),
-        ),
         Wrap(
           spacing: 12,
           runSpacing: 10,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Segmented(options: _roles, value: _role, onChanged: (role) => setState(() => _role = role)),
             Select(
               label: 'For how long',
-              options: _durations,
+              options: [
+                if (editing != null)
+                  (
+                    _same,
+                    'As it is: ${switch (describeLimits(from: editing.from, until: editing.until)) {
+                      '' => 'until revoked',
+                      final limits => limits,
+                    }}',
+                  ),
+                ..._durations,
+              ],
               value: _duration,
               onChanged: (duration) => setState(() => _duration = duration),
             ),
@@ -415,17 +436,34 @@ class _SharingPanelState extends State<SharingPanel> {
           children: [
             Check('Start later', value: _later, onChanged: (on) => setState(() => _later = on)),
             if (_later) time('Choose the start', _starts, (at) => _starts = at),
-            Check('One viewing only', value: _singleView, onChanged: (on) => setState(() => _singleView = on)),
-            if (widget.machine.hasMetrics)
-              Check('Analytics', value: _analytics, onChanged: (on) => setState(() => _analytics = on)),
+            Check('One visit only', value: _once, onChanged: (on) => setState(() => _once = on)),
           ],
         ),
-        HawkButton(_busy ? 'Sharing…' : 'Share', look: Look.primary, onPressed: _busy ? null : _submit),
+        PermissionPicker(
+          value: _permissions,
+          fits: widget.machine.hasPart,
+          onChanged: (permissions) => setState(() => _permissions = permissions),
+        ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            HawkButton(
+              _busy
+                  ? 'Signing…'
+                  : editing == null
+                  ? 'Share'
+                  : 'Save',
+              look: Look.primary,
+              onPressed: _busy ? null : _submit,
+            ),
+            if (editing != null) HawkButton('Cancel', look: Look.ghost, onPressed: _reset),
+          ],
+        ),
         const Prose(
-          'They need an account on this relay first. View only can watch the screen but never send input. A temporary '
-          'share is revoked when it runs out, cutting off a live view; one viewing only ends the share once they stop '
-          'watching. Analytics lets them see the machine\'s health and its processes. Sharing again with the same '
-          'person replaces the terms. The app signs each share, and the machine checks the signature itself.',
+          'They need an account on this relay first. What isn\'t ticked, the machine refuses, and its config still has '
+          'the last word. Access that runs out ends a live view too; one visit only is over once they leave. The app '
+          'signs each share into your fleet\'s list of changes, and the machine checks the signature itself.',
         ),
       ],
     );

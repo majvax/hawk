@@ -29,6 +29,7 @@ import 'scripts_page.dart';
 import 'settings_page.dart';
 import 'sharing.dart';
 import 'sign_in_page.dart';
+import 'permissions.dart';
 import 'src/rust/api.dart';
 import 'tags.dart';
 import 'theme.dart';
@@ -97,6 +98,8 @@ class _MachinesPageState extends State<MachinesPage> {
     widget.client,
     owners: () => kept.owners(widget.client.relay()),
     onOwnerSeen: (email, key) => tryKeeping(kept.ownerSeen(widget.client.relay(), email, key)),
+    lists: () => kept.lists(widget.client.relay()),
+    onListSeen: (fleet, number) => tryKeeping(kept.listSeen(widget.client.relay(), fleet, number)),
     stepUp: _stepUp,
   );
 
@@ -237,7 +240,8 @@ class _MachinesPageState extends State<MachinesPage> {
   }
 
   void _connect() {
-    _connection = widget.client.run(owners: kept.owners(widget.client.relay())).listen((event) {
+    final relay = widget.client.relay();
+    _connection = widget.client.run(owners: kept.owners(relay), lists: kept.lists(relay)).listen((event) {
       switch (event) {
         case AppEvent_Connected():
           _connected.value = true;
@@ -248,7 +252,9 @@ class _MachinesPageState extends State<MachinesPage> {
           _openAsked();
           machines.forEach(_checkKey);
         case AppEvent_OwnerSeen(:final email, :final key):
-          tryKeeping(kept.ownerSeen(widget.client.relay(), email, key));
+          tryKeeping(kept.ownerSeen(relay, email, key));
+        case AppEvent_ListSeen(:final fleet, :final number):
+          tryKeeping(kept.listSeen(relay, fleet, number));
         case AppEvent_SignedOut(:final reason, :final over):
           if (over) tryKeeping(kept.signedOut());
           _leave(reason);
@@ -290,10 +296,11 @@ class _MachinesPageState extends State<MachinesPage> {
     });
     final client = widget.client;
     try {
-      final made = client.newEnrollment();
+      final made = await confirmed(context, client, () => client.newEnrollment(email: widget.account));
+      if (made == null || !mounted) return;
       // First: a machine that uses it is checked against it, whenever that is.
       tryKeeping(kept.codeMade(made.hash, made.code));
-      final body = {'codeHash': made.hash, 'ownerBinding': made.ownerBinding};
+      final body = {'codeHash': made.hash, 'fleet': made.fleet, 'fleetBinding': made.fleetBinding};
       final answer = await confirmed(context, client, () => client.send('POST', '/api/machines/enroll', body));
       if (answer case {'expiresAt': final int expiresAt, 'relayPin': final String? pin} when mounted) {
         setState(() {
@@ -308,10 +315,10 @@ class _MachinesPageState extends State<MachinesPage> {
     }
   }
 
-  /// A new machine that used a code made here proves its key with it. Then the
-  /// key gets this account's word, so that it can be watched.
+  /// A new machine that used a code made here proves its key with it. Then
+  /// it's put in this account's fleet with that key, and can be used.
   void _checkKey(Machine machine) {
-    if (machine.role != 'owner' || machine.verified || _checks.containsKey(machine.id)) return;
+    if (machine.fleet != null || _checks.containsKey(machine.id)) return;
     final (hash, key, proof) = (machine.enrollCode, machine.publicKey, machine.enrollProof);
     if (hash == null || key == null || proof == null) return;
     final code = kept.code(hash);
@@ -321,26 +328,25 @@ class _MachinesPageState extends State<MachinesPage> {
       _checks[machine.id] = matches ? KeyCheck.matches : KeyCheck.mismatch;
       if (hash == _code?.hash) _added = machine.id;
     });
-    if (matches) unawaited(_vouch(machine, key, hash));
+    if (matches) unawaited(_put(machine, key, hash));
   }
 
-  Future<void> _vouch(Machine machine, String key, String hash) async {
-    final path = '/api/machines/${Uri.encodeComponent(machine.id)}/endorsement';
+  Future<void> _put(Machine machine, String key, String hash) async {
     try {
-      final signed = widget.client.signMachine(machine: machine.id, key: key);
       final done = await confirmed(
         context,
         widget.client,
         () async {
-          await widget.client.send('POST', path, {'signature': signed.signature});
+          await widget.client.addMachine(email: widget.account, machine: machine.id, key: key);
           return true;
         },
-        why: '${machine.name} connected with your code, and its key matches. Vouch for it, so that it can be watched.',
+        why:
+            '${machine.name} connected with your code, and its key matches. Add it to your fleet, so that it can be used.',
       );
       if (done == true) tryKeeping(kept.codeDone(hash));
     } catch (error) {
       // Its Machine tab has a button to try again.
-      debugPrint('Not verified: ${describe(error)}');
+      debugPrint('Not added: ${describe(error)}');
     }
   }
 
@@ -369,11 +375,19 @@ class _MachinesPageState extends State<MachinesPage> {
   }
 
   static List<_Tab> _tabs(Machine machine) => [
-    if (machine.canSeeMetrics) ...[_Tab.analytics, _Tab.processes, _Tab.inventory],
-    if (machine.canSeeConfig) _Tab.config,
-    if (machine.role == 'owner') _Tab.alerts,
-    _Tab.activity,
-    if (machine.role == 'owner') ...[_Tab.sharing, _Tab.machine],
+    // Until it's in a fleet, there's only putting it there.
+    if (machine.fleet != null) ...[
+      if (machine.hasMetrics) ...[
+        if (machine.may('health.numbers')) _Tab.analytics,
+        if (machine.may('health.processes')) _Tab.processes,
+        if (machine.may('health.hardware') || machine.may('health.programs')) _Tab.inventory,
+      ],
+      if (machine.canSeeConfig) _Tab.config,
+      if (machine.mine || (machine.hasMetrics && machine.may('alerts.see'))) _Tab.alerts,
+      _Tab.activity,
+      if (machine.mine) _Tab.sharing,
+    ],
+    if (machine.mine || machine.fleet == null || machine.may('machine.rename')) _Tab.machine,
   ];
 
   // --- Layout ----------------------------------------------------------------
@@ -398,7 +412,7 @@ class _MachinesPageState extends State<MachinesPage> {
         form: _script,
         machines: [
           for (final machine in _machines)
-            if (machine.role == 'owner' || machine.role == 'dev') machine,
+            if (_runsScripts(machine)) machine,
         ],
         wide: wide,
       ),
@@ -477,8 +491,10 @@ class _MachinesPageState extends State<MachinesPage> {
   Widget _addButton({Look look = Look.plain, bool small = false}) =>
       HawkButton('Add machine', look: look, small: small, onPressed: _adding ? null : _add);
 
+  static bool _runsScripts(Machine machine) => hasAsAny(machine.permissions, 'scripts.run');
+
   bool _has(_Page page) => switch (page) {
-    _Page.scripts => _page == page || _machines.any((machine) => machine.role == 'owner' || machine.role == 'dev'),
+    _Page.scripts => _page == page || _machines.any(_runsScripts),
     _Page.admin => _account?.isAdmin ?? false,
     _ => true,
   };
@@ -602,7 +618,7 @@ class _MachinesPageState extends State<MachinesPage> {
               for (final machine in _found)
                 _RailItem(
                   name: machine.name,
-                  details: [machine.hostname, roleName(machine.role).toLowerCase()].join('  '),
+                  details: [machine.hostname, machine.access.toLowerCase()].join('  '),
                   tone: _tone(machine),
                   dimmed: !machine.online,
                   tag: _tag(machine),
@@ -690,12 +706,19 @@ class _MachinesPageState extends State<MachinesPage> {
             tag: _warning,
             access: _access,
             onOpen: _open,
-            onConnect: (machine) => _watch(machine, pane: machine.canView ? Pane.screen : Pane.terminal),
+            onConnect: (machine) => _watch(machine, pane: _first(machine)),
           ),
         if (_machines.isEmpty && _connected.value) Padding(padding: const EdgeInsets.all(14), child: _noMachines()),
       ],
     );
   }
+
+  /// Where connecting to it leads.
+  static Pane _first(Machine machine) => machine.canView
+      ? Pane.screen
+      : machine.canShell
+      ? Pane.terminal
+      : Pane.files;
 
   Widget? _addFailure() => switch (_addError) {
     final error? => Padding(padding: const EdgeInsets.all(14), child: ErrorNote(error)),
@@ -720,7 +743,7 @@ class _MachinesPageState extends State<MachinesPage> {
     final watching = machine.watching;
     final ends = machine.accessEnds;
     final tabs = _tabs(machine);
-    final tab = tabs.contains(_tab) ? _tab : _Tab.activity;
+    final tab = [_tab, _Tab.activity].where(tabs.contains).firstOrNull ?? tabs.first;
     return ListView(
       padding: EdgeInsets.zero,
       children: [
@@ -765,6 +788,12 @@ class _MachinesPageState extends State<MachinesPage> {
                     onPressed: machine.online ? () => _watch(machine, pane: Pane.terminal) : null,
                   ),
                 ),
+              if (machine.canUseFiles && !machine.canView && !machine.canShell)
+                HawkButton(
+                  'Files',
+                  look: Look.accent,
+                  onPressed: machine.online ? () => _watch(machine, pane: Pane.files) : null,
+                ),
               if (machine.canView)
                 HawkButton('Connect', look: Look.accent, onPressed: machine.online ? () => _watch(machine) : null),
             ],
@@ -791,11 +820,11 @@ class _MachinesPageState extends State<MachinesPage> {
             (label: 'Last seen', value: machine.lastSeen == null ? 'never' : formatTime(machine.lastSeen!), dot: null)
           else if (uptime(machine) case final uptime?)
             (label: 'Uptime', value: formatUptime(uptime.inSeconds), dot: null),
-          (label: 'Access', value: roleName(machine.role), dot: null),
-          if (machine.role != 'owner') (label: 'Owner', value: machine.owner, dot: null),
+          (label: 'Access', value: machine.access, dot: null),
+          if (!machine.mine && machine.fleet != null) (label: 'Owner', value: machine.owner, dot: null),
           if (ends != null) (label: 'Share ends', value: formatTime(ends), dot: null),
-          if (machine.singleView) (label: 'Share', value: 'One viewing', dot: null),
-          if (machine.role == 'owner') (label: 'Machine key', value: keyStorageName(machine), dot: null),
+          if (machine.singleView) (label: 'Share', value: 'One visit', dot: null),
+          if (machine.mine) (label: 'Machine key', value: keyStorageName(machine), dot: null),
           if (machine.version != null) (label: 'Version', value: machine.version!, dot: null),
           if (watching != null)
             (label: 'Watching', value: watching.isEmpty ? 'nobody' : watching.join(', '), dot: null),
@@ -827,7 +856,12 @@ class _MachinesPageState extends State<MachinesPage> {
             ),
             _Tab.activity => ActivityList(client: widget.client, machine: machine.id),
             _Tab.sharing => SharingPanel(client: widget.client, machine: machine),
-            _Tab.machine => MachineSettings(client: widget.client, machine: machine, check: _checks[machine.id]),
+            _Tab.machine => MachineSettings(
+              client: widget.client,
+              account: widget.account,
+              machine: machine,
+              check: _checks[machine.id],
+            ),
             _ => const SizedBox(),
           },
         ),
@@ -842,8 +876,9 @@ class _MachinesPageState extends State<MachinesPage> {
 
   List<Widget> _alertsOf(Machine machine) => [
     if (_alerts.active(machine.id) case final firing when firing.isNotEmpty) AlertTag(firing),
-    // An owner's are on the tab.
-    if (machine.role != 'owner') HawkButton('Alerts', small: true, onPressed: () => _setAlerts(machine)),
+    // For the others, on the tab.
+    if (machine.fleet != null && !_tabs(machine).contains(_Tab.alerts))
+      HawkButton('Alerts', small: true, onPressed: () => _setAlerts(machine)),
   ];
 
   Widget _updateButton(Machine machine, String update) {
@@ -860,9 +895,10 @@ class _MachinesPageState extends State<MachinesPage> {
   }
 
   String? _hint(Machine machine) => switch (machine) {
+    Machine(fleet: null) => 'It isn\'t in your fleet yet, so nobody has access to it, you included.',
     Machine(online: false) => 'It connects by itself once it\'s on and has a network.',
-    Machine(hasScreen: false) => 'This machine has a terminal and no screen.',
-    Machine(canView: false) => 'Your access is to its terminal, not its screen.',
+    Machine(hasScreen: false) => 'This machine has no screen.',
+    Machine(canView: false) => 'Your access is to other things than its screen.',
     _ => null,
   };
 
@@ -879,10 +915,10 @@ class _MachinesPageState extends State<MachinesPage> {
   };
 
   String _access(Machine machine) => [
-    roleName(machine.role),
+    machine.access,
     if (machine.accessEnds case final ends?) 'until ${formatShortTime(ends)}',
-    if (machine.singleView) 'one viewing',
-    if (machine.role != 'owner') machine.owner,
+    if (machine.singleView) 'one visit',
+    if (!machine.mine && machine.fleet != null) machine.owner,
   ].join(' · ');
 
   Widget? _tag(Machine machine) =>
@@ -894,19 +930,10 @@ class _MachinesPageState extends State<MachinesPage> {
 
   Widget? _warning(Machine machine) => switch (machine) {
     _ when _alerts.active(machine.id).isNotEmpty => AlertTag(_alerts.active(machine.id)),
-    Machine(role: 'owner', keyStorage: null) => const Tag('Re-enroll', tone: Hawk.err),
-    Machine(publicKey: _?, verified: false) => const Tag('Unverified', tone: Hawk.warn),
+    Machine(fleet: null) => const Tag('Not added', tone: Hawk.warn),
     _ => null,
   };
 }
-
-String roleName(String role) => switch (role) {
-  'owner' => 'Owner',
-  'control' => 'Can control',
-  'view' => 'View only',
-  'dev' => 'Terminal only',
-  _ => role,
-};
 
 class _RailItem extends StatelessWidget {
   const _RailItem({

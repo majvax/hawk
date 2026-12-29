@@ -30,6 +30,24 @@ void main() {
     expect(next.shell('m3'), null);
   });
 
+  test('a list of changes doesn\'t go back', () async {
+    final vault = FakeVault();
+    final first = Kept(vault);
+    await first.listSeen(relay, 'home', 7);
+    await first.listSeen(relay, 'home', 5);
+    await first.listSeen(relay, 'other', 2);
+    await first.listSeen('https://other.example.com', 'home', 1);
+    expect(first.lists(relay), {'home': 7, 'other': 2});
+    // Nor by one that was seen while the keyring was locked.
+    vault.locked = true;
+    final next = Kept(vault);
+    await expectLater(next.listSeen(relay, 'home', 6), throwsA(anything));
+    await expectLater(next.listSeen(relay, 'other', 3), throwsA(anything));
+    vault.locked = false;
+    await next.load();
+    expect(next.lists(relay), {'home': 7, 'other': 3});
+  });
+
   test('the sound stays off once turned off', () async {
     final vault = FakeVault();
     final first = Kept(vault);

@@ -14,6 +14,7 @@ import 'main.dart';
 import 'metrics.dart';
 import 'processes_pane.dart';
 import 'relay.dart';
+import 'permissions.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -80,7 +81,7 @@ class _LiveTabsState extends State<LiveTabs> {
   void initState() {
     super.initState();
     _events = widget.events.listen(_onEvent);
-    // A share for one viewing is used up by this: only if they say so.
+    // A share for one visit is used up by this: only if they say so.
     if (_machine.online && !_machine.singleView) _connect();
   }
 
@@ -126,7 +127,7 @@ class _LiveTabsState extends State<LiveTabs> {
     if (live != _subscribed) {
       _subscribed = live;
       _client.askMetrics(op: live ? MetricsOp.subscribe : MetricsOp.unsubscribe);
-      if (live) _askHistory(HistoryRange.last5m);
+      if (live && _machine.may('health.history')) _askHistory(HistoryRange.last5m);
     }
   }
 
@@ -275,6 +276,7 @@ class _LiveTabsState extends State<LiveTabs> {
       machine: _machine,
       alerts: _metrics.alerts,
       note: ready ? null : _shown(),
+      editable: _machine.may('alerts.change'),
       saving: _runs(_alerting),
       failure: _metrics.error ?? _note,
       onSave: _saveAlerts,
@@ -287,7 +289,7 @@ class _LiveTabsState extends State<LiveTabs> {
       if (!_machine.online && _notice == null) return _line('The machine is offline.');
       if (!_asked) {
         return _line(
-          'Your access is for one viewing, and connecting for this uses it.',
+          'Your access is for one visit, and connecting for this uses it.',
           action: HawkButton('Connect', look: Look.accent, onPressed: () => setState(_connect)),
         );
       }
@@ -295,10 +297,7 @@ class _LiveTabsState extends State<LiveTabs> {
     }
     if (widget.tab == LiveTab.config) return _configTab();
     if (!_allowed) {
-      return _line(
-        'This machine doesn\'t share its analytics with you: its config has them off, or your share doesn\'t include '
-        'them.',
-      );
+      return _line('This machine\'s config has its analytics off.');
     }
     if (_forAlerts) {
       return _line(
@@ -309,14 +308,24 @@ class _LiveTabsState extends State<LiveTabs> {
     }
     if (widget.tab == LiveTab.inventory) {
       final inventory = _metrics.inventory;
-      if (inventory != null) return InventoryPane(inventory: inventory, note: _note, onSave: _savePrograms);
+      if (inventory != null) {
+        return InventoryPane(
+          inventory: inventory,
+          hardware: _machine.may('health.hardware'),
+          programs: _machine.may('health.programs'),
+          note: _note,
+          onSave: _savePrograms,
+        );
+      }
       return _line(
         _metrics.info?.inventory == false
             ? 'This machine\'s Hawk can\'t tell what\'s in it yet. Update it to use this.'
             : _metrics.error ?? 'Asking the machine…',
       );
     }
-    if (widget.tab == LiveTab.analytics) return AnalyticsPane(metrics: _metrics, onAsk: _askHistory);
+    if (widget.tab == LiveTab.analytics) {
+      return AnalyticsPane(metrics: _metrics, history: _machine.may('health.history'), onAsk: _askHistory);
+    }
     final canEnd = _machine.canEndProcesses;
     return _under(
       canEnd && !_elevated ? 'Ending a process' : null,
@@ -340,16 +349,16 @@ class _LiveTabsState extends State<LiveTabs> {
               action: HawkButton('Try again', onPressed: () => setState(_readConfig)),
             );
     }
-    final owner = _machine.role == 'owner';
+    final mayChange = _machine.may('config.change');
     return _under(
-      owner && !_elevated ? 'Changing the config' : null,
+      mayChange && !_elevated ? 'Changing the config' : null,
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (_note case final note?) Padding(padding: const EdgeInsets.only(bottom: 16), child: ErrorNote(note)),
           ConfigPane(
             config: config,
-            editable: owner && _elevated && config.writable,
+            editable: mayChange && _elevated && config.writable,
             saving: _runs(_saving),
             onSave: _saveConfig,
           ),

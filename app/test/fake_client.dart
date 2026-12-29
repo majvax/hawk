@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:hawk/kept.dart';
 import 'package:hawk/local_files.dart';
+import 'package:hawk/permissions.dart';
 import 'package:hawk/src/rust/api.dart';
 
 /// The system's store for secrets, which can be locked.
@@ -65,7 +66,7 @@ class FakeClient implements Client {
   Map<String, String>? owners;
 
   @override
-  Stream<AppEvent> run({required Map<String, String> owners}) {
+  Stream<AppEvent> run({required Map<String, String> owners, required Map<String, int> lists}) {
     this.owners = owners;
     return events.stream;
   }
@@ -197,13 +198,52 @@ class FakeClient implements Client {
     return answer == null ? '' : jsonEncode(answer);
   }
 
-  @override
-  Signed signShare({required String machine, required String recipient, required ShareTerms terms, String? before}) =>
-      Signed(statement: 'share $machine with $recipient as ${terms.role} after $before', signature: 'signed');
+  /// Who each machine is shared with, by its id.
+  final shared = <String, List<Share>>{};
+
+  /// What was changed in a fleet, in order: what's there before it's done.
+  final changes = <String>[];
+
+  /// Why changes aren't taken.
+  RelayError? changeError;
+
+  Future<void> _change(String what) async {
+    if (changeError case final error?) throw error;
+    changes.add(what);
+  }
 
   @override
-  Signed signRevocation({required String machine, required String recipient, String? before}) =>
-      Signed(statement: 'revoke $machine from $recipient after $before', signature: 'signed');
+  Future<List<Share>> shares({required String fleet, required String machine}) async => [...?shared[machine]];
+
+  @override
+  Future<void> share({required String fleet, required String machine, required Share share}) async {
+    await _change('share $machine by ${share.id}');
+    final shares = shared[machine] ??= [];
+    final before = shares.indexWhere((other) => other.id == share.id);
+    before < 0 ? shares.add(share) : shares[before] = share;
+  }
+
+  @override
+  Future<void> unshare({required String fleet, required String share}) async {
+    await _change('unshare $share');
+    for (final shares in shared.values) {
+      shares.removeWhere((other) => other.id == share);
+    }
+  }
+
+  @override
+  String newShareId() => 'new share ${++_newShares}';
+  int _newShares = 0;
+
+  @override
+  Future<void> addMachine({required String email, required String machine, required String key}) =>
+      _change('add $machine with $key');
+
+  @override
+  Future<void> removeMachine({required String fleet, required String machine}) => _change('remove $machine');
+
+  @override
+  Future<String?> machineKey({required String fleet, required String machine}) async => 'key of $machine';
 
   @override
   Future<void> changePassword({required String email, required String current, required String next}) async {
@@ -218,25 +258,23 @@ class FakeClient implements Client {
   String ownFingerprint() => 'CAFE BABE of mine';
 
   @override
-  Enrollment newEnrollment() =>
-      const Enrollment(code: '01234-56789-ABCDE-FGHJK-MNPQR', hash: 'the hash', ownerBinding: 'the binding');
+  Future<Enrollment> newEnrollment({required String email}) async =>
+      const Enrollment(code: _code, hash: 'the hash', fleet: 'home', fleetBinding: 'the binding');
+
+  static const _code = '01234-56789-ABCDE-FGHJK-MNPQR';
 
   /// Whether machines have the codes they say they used.
   bool honest = true;
 
   @override
   bool enrolledWith({required String code, required String key, required String proof}) =>
-      honest && code == newEnrollment().code && proof == 'proof of the hash';
+      honest && code == _code && proof == 'proof of the hash';
 
   /// What was written, by where.
   final written = <LocalFile, String>{};
 
   @override
   Future<void> writeFile({required LocalFile to, required String text}) async => written[to] = text;
-
-  @override
-  Signed signMachine({required String machine, required String key}) =>
-      Signed(statement: '$machine has $key', signature: 'signed $key');
 
   @override
   String fingerprint({required String key}) => 'F00D BEEF of $key';
@@ -266,7 +304,7 @@ class FakeClient implements Client {
   final scriptsSaid = <(String, int, Map<String, Object?>, List<int>)>[];
 
   @override
-  Stream<ScriptEvent> runScripts({required Map<String, String> owners}) =>
+  Stream<ScriptEvent> runScripts({required Map<String, String> owners, required Map<String, int> lists}) =>
       (scripts = StreamController<ScriptEvent>()).stream;
 
   @override
@@ -394,13 +432,14 @@ class FakeClient implements Client {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
+/// This account's own, or somebody else's shared with these permissions.
 Machine machine(
   String name, {
-  String role = 'owner',
+  List<String>? permissions,
   bool online = true,
   bool hasScreen = true,
   List<String>? watching = const [],
-  bool verified = true,
+  bool added = true,
   String? enrollCode,
   bool singleView = false,
   String? update,
@@ -411,33 +450,43 @@ Machine machine(
   id: name,
   name: name,
   hostname: name.toLowerCase().replaceAll(' ', '-'),
-  owner: role == 'owner' ? 'you@example.com' : 'friend@example.com',
-  role: role,
+  owner: permissions == null ? 'you@example.com' : 'friend@example.com',
+  mine: added && permissions == null,
+  fleet: added ? 'home' : null,
+  permissions: _allowed(permissions, added),
   online: online,
   restarting: false,
-  canView: hasScreen && role != 'dev',
+  canView: hasScreen && has(_allowed(permissions, added), 'screen.watch'),
   hasScreen: hasScreen,
-  canShell: role == 'owner' || role == 'dev',
-  canSendFiles: hasScreen && role != 'view',
-  canPower: hasScreen && (role == 'owner' || role == 'control'),
+  hasShell: true,
+  hasFiles: hasScreen,
+  canShell: hasAsAny(_allowed(permissions, added), 'terminal.open'),
+  canUseFiles: hasScreen && has(_allowed(permissions, added), 'files.send'),
+  canPower: hasScreen && has(_allowed(permissions, added), 'power.lock'),
   canSleep: true,
   canHibernate: false,
-  canPressSas: hasScreen && (role == 'owner' || role == 'control'),
+  canPressSas: hasScreen && has(_allowed(permissions, added), 'screen.sas'),
   listsOutputs: hasScreen,
   connectedAt: online ? DateTime.now().subtract(const Duration(days: 2, hours: 1)).toUtc().toIso8601String() : null,
   version: '1.0.0',
   update: update,
   hasMetrics: hasScreen,
-  canSeeMetrics: hasScreen,
-  canSeeConfig: hasScreen,
-  canEndProcesses: hasScreen,
+  canSeeConfig: hasScreen && has(_allowed(permissions, added), 'config.see'),
+  canEndProcesses: hasScreen && hasAsAny(_allowed(permissions, added), 'health.end'),
   publicKey: 'key of $name',
-  verified: verified,
   keyStorage: 'tpm',
   enrollCode: enrollCode,
   enrollProof: enrollCode == null ? null : 'proof of $enrollCode',
   lastSeen: online ? null : 1766600000,
   singleView: singleView,
-  watching: role == 'owner' ? watching : null,
+  watching: permissions == null ? watching : null,
   tags: tags,
 );
+
+/// The owner's.
+const owners = ['*', '*@*'];
+
+List<String> _allowed(List<String>? permissions, bool added) => added ? permissions ?? owners : const [];
+
+/// One of the ready-made sets.
+List<String> named(String name) => sets.firstWhere((set) => set.$1 == name).$2;

@@ -8,6 +8,7 @@ import 'controls.dart';
 import 'kept.dart';
 import 'metrics.dart';
 import 'notifications.dart';
+import 'permissions.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -298,7 +299,7 @@ class _AlertsDialogState extends State<AlertsDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final samples = widget.machine.canSeeMetrics;
+    final samples = widget.machine.hasMetrics && widget.machine.may('health.numbers');
     return HawkDialog(
       title: 'Alerts for ${widget.machine.name}',
       body: Column(
@@ -308,7 +309,7 @@ class _AlertsDialogState extends State<AlertsDialog> {
           Prose(
             'Checked by this app while it\'s open: the machine\'s numbers are end-to-end encrypted, so the relay can\'t '
             'watch them for you. CPU, memory, disk and temperature are checked while you\'re connected to the machine, '
-            'or have its Analytics, Processes or Config open${samples ? '' : ', and need a share with analytics'}. '
+            'or have its Analytics, Processes or Config open${samples ? '' : ', and need a share with its numbers'}. '
             'Offline is checked for every machine.',
           ),
           for (final kind in AlertKind.values) _rule(kind, enabled: samples || !kind.needsSamples),

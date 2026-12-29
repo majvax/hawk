@@ -46,6 +46,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Map<String, String> dco_decode_Map_String_String_None(dynamic raw);
 
   @protected
+  Map<String, PlatformInt64> dco_decode_Map_String_i_64_None(dynamic raw);
+
+  @protected
   Map<String, List<String>> dco_decode_Map_String_list_String_None(dynamic raw);
 
   @protected
@@ -93,7 +96,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ResultCopy dco_decode_box_autoadd_result_copy(dynamic raw);
 
   @protected
-  ShareTerms dco_decode_box_autoadd_share_terms(dynamic raw);
+  Share dco_decode_box_autoadd_share(dynamic raw);
 
   @protected
   Stats dco_decode_box_autoadd_stats(dynamic raw);
@@ -138,6 +141,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<(String, PlatformInt64)> dco_decode_list_record_string_i_64(dynamic raw);
+
+  @protected
   List<(String, List<String>)> dco_decode_list_record_string_list_string(
     dynamic raw,
   );
@@ -153,6 +159,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SavedScript> dco_decode_list_saved_script(dynamic raw);
+
+  @protected
+  List<Share> dco_decode_list_share(dynamic raw);
 
   @protected
   List<SoundOutput> dco_decode_list_sound_output(dynamic raw);
@@ -206,6 +215,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PowerAction dco_decode_power_action(dynamic raw);
 
   @protected
+  (String, PlatformInt64) dco_decode_record_string_i_64(dynamic raw);
+
+  @protected
   (String, List<String>) dco_decode_record_string_list_string(dynamic raw);
 
   @protected
@@ -227,10 +239,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScriptEvent dco_decode_script_event(dynamic raw);
 
   @protected
-  ShareTerms dco_decode_share_terms(dynamic raw);
-
-  @protected
-  Signed dco_decode_signed(dynamic raw);
+  Share dco_decode_share(dynamic raw);
 
   @protected
   SoundOutput dco_decode_sound_output(dynamic raw);
@@ -279,6 +288,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Map<String, String> sse_decode_Map_String_String_None(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  Map<String, PlatformInt64> sse_decode_Map_String_i_64_None(
     SseDeserializer deserializer,
   );
 
@@ -334,7 +348,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ResultCopy sse_decode_box_autoadd_result_copy(SseDeserializer deserializer);
 
   @protected
-  ShareTerms sse_decode_box_autoadd_share_terms(SseDeserializer deserializer);
+  Share sse_decode_box_autoadd_share(SseDeserializer deserializer);
 
   @protected
   Stats sse_decode_box_autoadd_stats(SseDeserializer deserializer);
@@ -381,6 +395,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<(String, PlatformInt64)> sse_decode_list_record_string_i_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<(String, List<String>)> sse_decode_list_record_string_list_string(
     SseDeserializer deserializer,
   );
@@ -398,6 +417,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<SavedScript> sse_decode_list_saved_script(SseDeserializer deserializer);
+
+  @protected
+  List<Share> sse_decode_list_share(SseDeserializer deserializer);
 
   @protected
   List<SoundOutput> sse_decode_list_sound_output(SseDeserializer deserializer);
@@ -459,6 +481,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PowerAction sse_decode_power_action(SseDeserializer deserializer);
 
   @protected
+  (String, PlatformInt64) sse_decode_record_string_i_64(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   (String, List<String>) sse_decode_record_string_list_string(
     SseDeserializer deserializer,
   );
@@ -484,10 +511,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ScriptEvent sse_decode_script_event(SseDeserializer deserializer);
 
   @protected
-  ShareTerms sse_decode_share_terms(SseDeserializer deserializer);
-
-  @protected
-  Signed sse_decode_signed(SseDeserializer deserializer);
+  Share sse_decode_share(SseDeserializer deserializer);
 
   @protected
   SoundOutput sse_decode_sound_output(SseDeserializer deserializer);
@@ -542,6 +566,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_Map_String_String_None(
     Map<String, String> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_Map_String_i_64_None(
+    Map<String, PlatformInt64> self,
     SseSerializer serializer,
   );
 
@@ -616,10 +646,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
-  void sse_encode_box_autoadd_share_terms(
-    ShareTerms self,
-    SseSerializer serializer,
-  );
+  void sse_encode_box_autoadd_share(Share self, SseSerializer serializer);
 
   @protected
   void sse_encode_box_autoadd_stats(Stats self, SseSerializer serializer);
@@ -673,6 +700,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_record_string_i_64(
+    List<(String, PlatformInt64)> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_record_string_list_string(
     List<(String, List<String>)> self,
     SseSerializer serializer,
@@ -701,6 +734,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     List<SavedScript> self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_list_share(List<Share> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_sound_output(
@@ -775,6 +811,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_power_action(PowerAction self, SseSerializer serializer);
 
   @protected
+  void sse_encode_record_string_i_64(
+    (String, PlatformInt64) self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_record_string_list_string(
     (String, List<String>) self,
     SseSerializer serializer,
@@ -802,10 +844,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_script_event(ScriptEvent self, SseSerializer serializer);
 
   @protected
-  void sse_encode_share_terms(ShareTerms self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_signed(Signed self, SseSerializer serializer);
+  void sse_encode_share(Share self, SseSerializer serializer);
 
   @protected
   void sse_encode_sound_output(SoundOutput self, SseSerializer serializer);

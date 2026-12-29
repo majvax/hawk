@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'controls.dart';
 import 'format.dart';
 import 'main.dart';
+import 'permissions.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
@@ -103,7 +104,13 @@ class Happening {
     bool on(String name) => details[name] == true;
     final parts = <String>[];
     if (_json['subjectEmail'] case final String subject when _json['subjectId'] != _json['userId']) parts.add(subject);
-    if (_json['role'] case final String role when kind != 'view_ended') parts.add('as $role');
+    if (_json['through'] case final String through when kind != 'view_ended') {
+      parts.add(switch (through) {
+        'owner' => 'as the owner',
+        'share' => 'by a share',
+        _ => 'by $through',
+      });
+    }
     if (details['reason'] case final String reason) parts.add(reason);
     if (details['factor'] case final String factor) {
       final changed = kind == 'mfa_added' || kind == 'mfa_removed';
@@ -130,8 +137,8 @@ class Happening {
         parts.add('from a new browser');
       case (false, false):
     }
-    if (on('singleView')) parts.add('one viewing');
-    if (on('analytics')) parts.add('with analytics');
+    if (details['permissions'] case final String permissions) parts.add(summary(permissions.split(',')));
+    if (on('singleView')) parts.add('one visit');
     if (details['requireMfa'] case final bool required) parts.add(required ? 'required' : 'optional');
     if (details['trustedDeviceDays'] case final int days) {
       parts.add(days == 0 ? 'no trusted browsers' : 'browsers trusted for $days ${days == 1 ? 'day' : 'days'}');

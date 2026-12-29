@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `chord`, `files`, `identity`, `input`, `issued_after`, `lock`, `metrics_header`, `settings`, `sign`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `change`, `chord`, `files`, `identity`, `input`, `learn`, `list`, `lock`, `metrics_header`, `own_list`, `settings`, `unix_seconds`, `with`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -21,6 +21,13 @@ Future<void> keep({required String value}) =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>>
 abstract class Client implements RustOpaqueInterface {
+  /// Puts a machine in this account's fleet, `key` being known to be its own.
+  Future<void> addMachine({
+    required String email,
+    required String machine,
+    required String key,
+  });
+
   /// Any of the relay's routes, with JSON both ways.
   Future<String> ask({
     required String method,
@@ -118,15 +125,23 @@ abstract class Client implements RustOpaqueInterface {
 
   Future<void> logOut();
 
+  /// The key a machine has in its fleet's list, base64. None if it isn't
+  /// there.
+  Future<String?> machineKey({required String fleet, required String machine});
+
   /// A fraction of the screen, from its top left.
   void moveMouse({required double x, required double y});
 
   /// The machine's sound, in this view and the next ones.
   void mute({required bool muted});
 
-  /// A new one-time code, for the relay to be told of. Only its hash and the
-  /// binding go there.
-  Enrollment newEnrollment();
+  /// A new one-time code, for the relay to be told of: only its hash and
+  /// the binding go there. `email` is this account's address; its fleet is
+  /// made if there's none yet.
+  Future<Enrollment> newEnrollment({required String email});
+
+  /// For a new [`Share`].
+  String newShareId();
 
   /// This account's own, for others to compare.
   String ownFingerprint();
@@ -175,6 +190,9 @@ abstract class Client implements RustOpaqueInterface {
   /// The relay's address, always written the same.
   String relay();
 
+  /// Takes it out, and with it everyone's access.
+  Future<void> removeMachine({required String fleet, required String machine});
+
   /// Signed in as when [`Client::session`] was called, if the session
   /// isn't over since: [`Client::run`] tells.
   static Client resume({required String session}) =>
@@ -190,12 +208,19 @@ abstract class Client implements RustOpaqueInterface {
   /// `events` until [`AppEvent::SignedOut`] or [`Client::log_out`].
   ///
   /// `owners` has the keys of [`AppEvent::OwnerSeen`], by email. A machine whose
-  /// owner's key is another one is refused.
-  Stream<AppEvent> run({required Map<String, String> owners});
+  /// owner's key is another one is refused. `lists` has the numbers of
+  /// [`AppEvent::ListSeen`], by fleet: a list that has gone back since is, too.
+  Stream<AppEvent> run({
+    required Map<String, String> owners,
+    required Map<String, PlatformInt64> lists,
+  });
 
   /// Connects once more, for scripts, until [`Client::stop_scripts`].
-  /// `owners` as for [`Client::run`].
-  Stream<ScriptEvent> runScripts({required Map<String, String> owners});
+  /// `owners` and `lists` as for [`Client::run`].
+  Stream<ScriptEvent> runScripts({
+    required Map<String, String> owners,
+    required Map<String, PlatformInt64> lists,
+  });
 
   /// `header` is JSON (client/src/saved.rs). `replaces` is the version
   /// it was made from; none for a new one. False if that isn't the latest any
@@ -253,23 +278,16 @@ abstract class Client implements RustOpaqueInterface {
   /// owner's. Answered with [`AppEvent::Metrics`], as asking for them is.
   void setAlerts({required String rules});
 
-  /// The owner's word that `key` is that machine's.
-  Signed signMachine({required String machine, required String key});
-
-  Signed signRevocation({
+  /// Gives someone access to a machine, in place of the share with the same
+  /// id if there is one.
+  Future<void> share({
+    required String fleet,
     required String machine,
-    required String recipient,
-    String? before,
+    required Share share,
   });
 
-  /// The owner's word that `recipient` (a key, base64) may use that machine
-  /// on these terms. `before` is the statement it replaces.
-  Signed signShare({
-    required String machine,
-    required String recipient,
-    required ShareTerms terms,
-    String? before,
-  });
+  /// Who that machine is shared with, by address.
+  Future<List<Share>> shares({required String fleet, required String machine});
 
   /// Makes the account the link is for, and signs in to it.
   Future<void> signUp({
@@ -293,6 +311,9 @@ abstract class Client implements RustOpaqueInterface {
   void turnWheel({required double x, required double y});
 
   void typeText({required String text});
+
+  /// Takes a share back.
+  Future<void> unshare({required String fleet, required String share});
 
   /// Transfers last until the view is left.
   /// Gives back the transfer's id.
@@ -321,13 +342,12 @@ sealed class AppEvent with _$AppEvent {
   const factory AppEvent.machines({required List<Machine> machines}) =
       AppEvent_Machines;
 
-  /// The machine let us in. `can_shell` is off too if its config says so.
-  /// So is `files`. `clipboard` is whether its clipboard is shared with us
-  /// at all, and `pictures` whether that goes for pictures too.
-  /// `metrics` is whether we may read how it's doing.
+  /// The machine let us in, to do this. What its config says no to is off
+  /// here: `shell` its terminals, `files`, `clipboard` and `pictures` on it,
+  /// and `metrics` how it's doing.
   const factory AppEvent.watching({
-    required bool canControl,
-    required bool canShell,
+    required List<String> permissions,
+    required bool shell,
     required bool clipboard,
     required bool pictures,
     required bool files,
@@ -462,6 +482,13 @@ sealed class AppEvent with _$AppEvent {
     required String key,
   }) = AppEvent_OwnerSeen;
 
+  /// The newest change to this fleet so far: keep its number for
+  /// [`Client::run`].
+  const factory AppEvent.listSeen({
+    required String fleet,
+    required PlatformInt64 number,
+  }) = AppEvent_ListSeen;
+
   /// Back to signing in, and why. Nothing follows. Unless the session is
   /// `over`, it can still be resumed, say by a newer app.
   const factory AppEvent.signedOut({
@@ -477,16 +504,21 @@ class Enrollment {
 
   /// What the relay knows it by.
   final String hash;
-  final String ownerBinding;
+
+  /// The one it's for, and what tells the machine so.
+  final String fleet;
+  final String fleetBinding;
 
   const Enrollment({
     required this.code,
     required this.hash,
-    required this.ownerBinding,
+    required this.fleet,
+    required this.fleetBinding,
   });
 
   @override
-  int get hashCode => code.hashCode ^ hash.hashCode ^ ownerBinding.hashCode;
+  int get hashCode =>
+      code.hashCode ^ hash.hashCode ^ fleet.hashCode ^ fleetBinding.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -495,7 +527,8 @@ class Enrollment {
           runtimeType == other.runtimeType &&
           code == other.code &&
           hash == other.hash &&
-          ownerBinding == other.ownerBinding;
+          fleet == other.fleet &&
+          fleetBinding == other.fleetBinding;
 }
 
 class FilesNow {
@@ -611,28 +644,42 @@ class Machine {
   final String id;
   final String name;
   final String hostname;
+
+  /// The owner's address.
   final String owner;
-  final String role;
+
+  /// It's this account's own.
+  final bool mine;
+
+  /// The one it's in. None until whoever enrolled it has added it
+  /// ([`Client::add_machine`]), and nobody has access before.
+  final String? fleet;
+
+  /// What this account may do on it, by name, as the relay sees it
+  /// (client/src/may.rs). The machine has the last word.
+  final List<String> permissions;
   final bool online;
 
   /// On its way back from a restart it announced.
   final bool restarting;
 
-  /// Whether there's a screen, and this account's role watches it (dev
-  /// doesn't).
+  /// Whether there's a screen, and this account may watch it.
   final bool canView;
   final bool hasScreen;
+  final bool hasShell;
+  final bool hasFiles;
 
-  /// Whether files can go to and from it, and this account's role may.
-  final bool canSendFiles;
+  /// Whether files can go to or from it, and this account may do something
+  /// with them.
+  final bool canUseFiles;
 
-  /// Whether it can have shells, and this account's role opens them.
+  /// Whether it can have shells, and this account may open some.
   final bool canShell;
 
   /// The kinds of script it runs for this account, while it's online.
   final List<String> scripts;
 
-  /// Whether it takes these, and this account's role may ask.
+  /// Whether it takes these, and this account may ask for some of them.
   final bool canPower;
   final bool canSleep;
   final bool canHibernate;
@@ -645,25 +692,22 @@ class Machine {
   /// The version it's ready to install; only the owner is told.
   final String? update;
 
-  /// Whether its health can be shared.
+  /// Whether it measures its health.
   final bool hasMetrics;
 
-  /// Whether this account may read it, or the config, or end processes.
-  final bool canSeeMetrics;
+  /// Whether this account may read its config, or end processes.
   final bool canSeeConfig;
   final bool canEndProcesses;
 
-  /// Base64: what [`Client::sign_machine`] vouches for.
+  /// Base64, as the relay has it. The one to trust is in the fleet's list:
+  /// [`Client::machine_key`].
   final String? publicKey;
-
-  /// Whether its owner vouched for that key. Nobody can watch it before.
-  final bool verified;
 
   /// Where it keeps the key: `tpm` or `software`. None if it must be enrolled
   /// again.
   final String? keyStorage;
 
-  /// For [`Client::enrolled_with`], from when it's added until it's verified:
+  /// For [`Client::enrolled_with`], until it's in a fleet:
   /// what its one-time code is known by, and its proof that it had it.
   final String? enrollCode;
   final String? enrollProof;
@@ -677,7 +721,7 @@ class Machine {
   /// Unix seconds, when a temporary share ends.
   final PlatformInt64? accessEnds;
 
-  /// The share is used up by one viewing.
+  /// The access ends with one visit.
   final bool singleView;
 
   /// Who is watching; only the owner is told.
@@ -692,12 +736,16 @@ class Machine {
     required this.name,
     required this.hostname,
     required this.owner,
-    required this.role,
+    required this.mine,
+    this.fleet,
+    required this.permissions,
     required this.online,
     required this.restarting,
     required this.canView,
     required this.hasScreen,
-    required this.canSendFiles,
+    required this.hasShell,
+    required this.hasFiles,
+    required this.canUseFiles,
     required this.canShell,
     required this.scripts,
     required this.canPower,
@@ -708,11 +756,9 @@ class Machine {
     this.version,
     this.update,
     required this.hasMetrics,
-    required this.canSeeMetrics,
     required this.canSeeConfig,
     required this.canEndProcesses,
     this.publicKey,
-    required this.verified,
     this.keyStorage,
     this.enrollCode,
     this.enrollProof,
@@ -730,12 +776,16 @@ class Machine {
       name.hashCode ^
       hostname.hashCode ^
       owner.hashCode ^
-      role.hashCode ^
+      mine.hashCode ^
+      fleet.hashCode ^
+      permissions.hashCode ^
       online.hashCode ^
       restarting.hashCode ^
       canView.hashCode ^
       hasScreen.hashCode ^
-      canSendFiles.hashCode ^
+      hasShell.hashCode ^
+      hasFiles.hashCode ^
+      canUseFiles.hashCode ^
       canShell.hashCode ^
       scripts.hashCode ^
       canPower.hashCode ^
@@ -746,11 +796,9 @@ class Machine {
       version.hashCode ^
       update.hashCode ^
       hasMetrics.hashCode ^
-      canSeeMetrics.hashCode ^
       canSeeConfig.hashCode ^
       canEndProcesses.hashCode ^
       publicKey.hashCode ^
-      verified.hashCode ^
       keyStorage.hashCode ^
       enrollCode.hashCode ^
       enrollProof.hashCode ^
@@ -770,12 +818,16 @@ class Machine {
           name == other.name &&
           hostname == other.hostname &&
           owner == other.owner &&
-          role == other.role &&
+          mine == other.mine &&
+          fleet == other.fleet &&
+          permissions == other.permissions &&
           online == other.online &&
           restarting == other.restarting &&
           canView == other.canView &&
           hasScreen == other.hasScreen &&
-          canSendFiles == other.canSendFiles &&
+          hasShell == other.hasShell &&
+          hasFiles == other.hasFiles &&
+          canUseFiles == other.canUseFiles &&
           canShell == other.canShell &&
           scripts == other.scripts &&
           canPower == other.canPower &&
@@ -786,11 +838,9 @@ class Machine {
           version == other.version &&
           update == other.update &&
           hasMetrics == other.hasMetrics &&
-          canSeeMetrics == other.canSeeMetrics &&
           canSeeConfig == other.canSeeConfig &&
           canEndProcesses == other.canEndProcesses &&
           publicKey == other.publicKey &&
-          verified == other.verified &&
           keyStorage == other.keyStorage &&
           enrollCode == other.enrollCode &&
           enrollProof == other.enrollProof &&
@@ -1014,62 +1064,70 @@ sealed class ScriptEvent with _$ScriptEvent {
     required String email,
     required String key,
   }) = ScriptEvent_OwnerSeen;
+
+  /// As [`AppEvent::ListSeen`].
+  const factory ScriptEvent.listSeen({
+    required String fleet,
+    required PlatformInt64 number,
+  }) = ScriptEvent_ListSeen;
 }
 
-/// When and how long a share grants access, and to what. Times are Unix
-/// seconds.
-class ShareTerms {
-  final String role;
-  final PlatformInt64? startsAt;
-  final PlatformInt64? expiresAt;
-  final bool singleView;
-  final bool analytics;
+/// One person's access to one machine. Times are Unix seconds.
+class Share {
+  final String id;
 
-  const ShareTerms({
-    required this.role,
-    this.startsAt,
-    this.expiresAt,
-    required this.singleView,
-    required this.analytics,
+  /// Their public key, base64.
+  final String person;
+  final String address;
+  final List<String> permissions;
+
+  /// None for right away.
+  final PlatformInt64? from;
+
+  /// None until it's taken back.
+  final PlatformInt64? until;
+
+  /// It ends when they leave.
+  final bool once;
+
+  /// They did.
+  final bool used;
+
+  const Share({
+    required this.id,
+    required this.person,
+    required this.address,
+    required this.permissions,
+    this.from,
+    this.until,
+    required this.once,
+    required this.used,
   });
 
   @override
   int get hashCode =>
-      role.hashCode ^
-      startsAt.hashCode ^
-      expiresAt.hashCode ^
-      singleView.hashCode ^
-      analytics.hashCode;
+      id.hashCode ^
+      person.hashCode ^
+      address.hashCode ^
+      permissions.hashCode ^
+      from.hashCode ^
+      until.hashCode ^
+      once.hashCode ^
+      used.hashCode;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
-      other is ShareTerms &&
+      other is Share &&
           runtimeType == other.runtimeType &&
-          role == other.role &&
-          startsAt == other.startsAt &&
-          expiresAt == other.expiresAt &&
-          singleView == other.singleView &&
-          analytics == other.analytics;
-}
-
-/// A statement and its signature, for the relay to pass on.
-class Signed {
-  final String statement;
-  final String signature;
-
-  const Signed({required this.statement, required this.signature});
-
-  @override
-  int get hashCode => statement.hashCode ^ signature.hashCode;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is Signed &&
-          runtimeType == other.runtimeType &&
-          statement == other.statement &&
-          signature == other.signature;
+          id == other.id &&
+          person == other.person &&
+          address == other.address &&
+          permissions == other.permissions &&
+          from == other.from &&
+          until == other.until &&
+          once == other.once &&
+          used == other.used;
 }
 
 class SoundOutput {

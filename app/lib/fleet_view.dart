@@ -9,6 +9,7 @@ import 'controls.dart';
 import 'fleet.dart';
 import 'format.dart';
 import 'metrics.dart';
+import 'permissions.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -330,7 +331,7 @@ class _FleetViewState extends State<FleetView> {
     final watching = machine.watching ?? const [];
     final about = [
       sample == null ? presence(machine) : 'up ${formatUptime(sample.uptime)}',
-      if (machine.role != 'owner' || machine.accessEnds != null || machine.singleView) widget.access(machine),
+      if (!machine.mine || machine.accessEnds != null || machine.singleView) widget.access(machine),
       if (watching.isNotEmpty) 'watched by ${watching.join(', ')}',
     ].join(' · ');
     return Column(
@@ -365,9 +366,13 @@ class _FleetViewState extends State<FleetView> {
     );
   }
 
-  Widget? _button(Machine machine) => machine.canView || machine.canShell
+  Widget? _button(Machine machine) => machine.canView || machine.canShell || machine.canUseFiles
       ? HawkButton(
-          machine.canView ? 'Connect' : 'Terminal',
+          machine.canView
+              ? 'Connect'
+              : machine.canShell
+              ? 'Terminal'
+              : 'Files',
           small: true,
           onPressed: machine.online ? () => widget.onConnect(machine) : null,
         )
@@ -376,9 +381,10 @@ class _FleetViewState extends State<FleetView> {
   /// Why a lane is empty.
   Widget _silence(Machine machine) => Text(switch (machine) {
     Machine(online: false) => 'Offline',
+    Machine(fleet: null) => 'Not in your fleet yet: open it to add it',
     Machine(hasMetrics: false) => 'It doesn\'t measure how it\'s doing',
-    Machine(canSeeMetrics: false) => 'Its owner hasn\'t shared its analytics with you',
-    Machine(singleView: true) => 'Shared for one viewing: its numbers are in it',
+    _ when !machine.may('health.numbers') => 'Its owner hasn\'t shared its numbers with you',
+    Machine(singleView: true) => 'Shared for one visit: its numbers are in it',
     _ when widget.fleet.refusal(machine.id) != null => 'No numbers: ${widget.fleet.refusal(machine.id)}',
     _ when !widget.fleet.able => 'Update the relay to see its numbers here',
     _ => 'Waiting for its numbers…',

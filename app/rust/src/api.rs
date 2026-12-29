@@ -12,6 +12,8 @@ use hawk_client::api::{Api, ApiError, LogIn, Method, PendingLogIn, RelayAddress,
 use hawk_client::client::{Client as Connection, Settings};
 use hawk_client::crypto::{fingerprint, from_base64, to_base64};
 use hawk_client::enrollment::Code;
+use hawk_client::fleet::Permissions;
+use hawk_client::fleets::{self, FleetError, List};
 use hawk_client::protocol::{self, Command, InputEvent};
 use hawk_client::results::{Handed, Key, Part};
 use hawk_client::saved;
@@ -37,22 +39,32 @@ pub struct Machine {
     pub id: String,
     pub name: String,
     pub hostname: String,
+    /// The owner's address.
     pub owner: String,
-    pub role: String,
+    /// It's this account's own.
+    pub mine: bool,
+    /// The one it's in. None until whoever enrolled it has added it
+    /// ([`Client::add_machine`]), and nobody has access before.
+    pub fleet: Option<String>,
+    /// What this account may do on it, by name, as the relay sees it
+    /// (client/src/may.rs). The machine has the last word.
+    pub permissions: Vec<String>,
     pub online: bool,
     /// On its way back from a restart it announced.
     pub restarting: bool,
-    /// Whether there's a screen, and this account's role watches it (dev
-    /// doesn't).
+    /// Whether there's a screen, and this account may watch it.
     pub can_view: bool,
     pub has_screen: bool,
-    /// Whether files can go to and from it, and this account's role may.
-    pub can_send_files: bool,
-    /// Whether it can have shells, and this account's role opens them.
+    pub has_shell: bool,
+    pub has_files: bool,
+    /// Whether files can go to or from it, and this account may do something
+    /// with them.
+    pub can_use_files: bool,
+    /// Whether it can have shells, and this account may open some.
     pub can_shell: bool,
     /// The kinds of script it runs for this account, while it's online.
     pub scripts: Vec<String>,
-    /// Whether it takes these, and this account's role may ask.
+    /// Whether it takes these, and this account may ask for some of them.
     pub can_power: bool,
     pub can_sleep: bool,
     pub can_hibernate: bool,
@@ -62,20 +74,18 @@ pub struct Machine {
     pub version: Option<String>,
     /// The version it's ready to install; only the owner is told.
     pub update: Option<String>,
-    /// Whether its health can be shared.
+    /// Whether it measures its health.
     pub has_metrics: bool,
-    /// Whether this account may read it, or the config, or end processes.
-    pub can_see_metrics: bool,
+    /// Whether this account may read its config, or end processes.
     pub can_see_config: bool,
     pub can_end_processes: bool,
-    /// Base64: what [`Client::sign_machine`] vouches for.
+    /// Base64, as the relay has it. The one to trust is in the fleet's list:
+    /// [`Client::machine_key`].
     pub public_key: Option<String>,
-    /// Whether its owner vouched for that key. Nobody can watch it before.
-    pub verified: bool,
     /// Where it keeps the key: `tpm` or `software`. None if it must be enrolled
     /// again.
     pub key_storage: Option<String>,
-    /// For [`Client::enrolled_with`], from when it's added until it's verified:
+    /// For [`Client::enrolled_with`], until it's in a fleet:
     /// what its one-time code is known by, and its proof that it had it.
     pub enroll_code: Option<String>,
     pub enroll_proof: Option<String>,
@@ -85,7 +95,7 @@ pub struct Machine {
     pub last_seen: Option<i64>,
     /// Unix seconds, when a temporary share ends.
     pub access_ends: Option<i64>,
-    /// The share is used up by one viewing.
+    /// The access ends with one visit.
     pub single_view: bool,
     /// Who is watching; only the owner is told.
     pub watching: Option<Vec<String>>,
@@ -97,11 +107,10 @@ pub struct Machine {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppEvent {
     Machines { machines: Vec<Machine> },
-    /// The machine let us in. `can_shell` is off too if its config says so.
-    /// So is `files`. `clipboard` is whether its clipboard is shared with us
-    /// at all, and `pictures` whether that goes for pictures too.
-    /// `metrics` is whether we may read how it's doing.
-    Watching { can_control: bool, can_shell: bool, clipboard: bool, pictures: bool, files: bool, metrics: bool },
+    /// The machine let us in, to do this. What its config says no to is off
+    /// here: `shell` its terminals, `files`, `clipboard` and `pictures` on it,
+    /// and `metrics` how it's doing.
+    Watching { permissions: Vec<String>, shell: bool, clipboard: bool, pictures: bool, files: bool, metrics: bool },
     /// Whether input gets through; if not, ask for a code and step up.
     Elevated { elevated: bool },
     /// The picture's size, once it's known or when it changes.
@@ -163,6 +172,9 @@ pub enum AppEvent {
     Reconnecting { reason: String },
     /// Someone's key, seen for the first time: keep it for [`Client::run`].
     OwnerSeen { email: String, key: String },
+    /// The newest change to this fleet so far: keep its number for
+    /// [`Client::run`].
+    ListSeen { fleet: String, number: i64 },
     /// Back to signing in, and why. Nothing follows. Unless the session is
     /// `over`, it can still be resumed, say by a newer app.
     SignedOut { reason: String, over: bool },
@@ -191,6 +203,8 @@ pub enum ScriptEvent {
     Reconnecting,
     /// As [`AppEvent::OwnerSeen`].
     OwnerSeen { email: String, key: String },
+    /// As [`AppEvent::ListSeen`].
+    ListSeen { fleet: String, number: i64 },
 }
 
 /// The last second of the stream.
@@ -304,7 +318,9 @@ pub struct Enrollment {
     pub code: String,
     /// What the relay knows it by.
     pub hash: String,
-    pub owner_binding: String,
+    /// The one it's for, and what tells the machine so.
+    pub fleet: String,
+    pub fleet_binding: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -330,6 +346,15 @@ pub struct RelayError {
     pub message: String,
     /// It wants a second factor proved again first: [`Client::step_up`].
     pub step_up: bool,
+}
+
+impl From<FleetError> for RelayError {
+    fn from(error: FleetError) -> Self {
+        match error {
+            FleetError::Api(error) => error.into(),
+            error => Self { step_up: false, message: error.to_string() },
+        }
+    }
 }
 
 impl From<ApiError> for RelayError {
@@ -400,28 +425,22 @@ pub struct WaitingScripts {
     pub owners_seen: HashMap<String, String>,
 }
 
-/// A statement and its signature, for the relay to pass on.
+/// One person's access to one machine. Times are Unix seconds.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Signed {
-    pub statement: String,
-    pub signature: String,
-}
-
-impl From<statement::Signed> for Signed {
-    fn from(signed: statement::Signed) -> Self {
-        Self { statement: signed.statement, signature: signed.signature }
-    }
-}
-
-/// When and how long a share grants access, and to what. Times are Unix
-/// seconds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShareTerms {
-    pub role: String,
-    pub starts_at: Option<i64>,
-    pub expires_at: Option<i64>,
-    pub single_view: bool,
-    pub analytics: bool,
+pub struct Share {
+    pub id: String,
+    /// Their public key, base64.
+    pub person: String,
+    pub address: String,
+    pub permissions: Vec<String>,
+    /// None for right away.
+    pub from: Option<i64>,
+    /// None until it's taken back.
+    pub until: Option<i64>,
+    /// It ends when they leave.
+    pub once: bool,
+    /// They did.
+    pub used: bool,
 }
 
 /// One relay, and the account signed in to it.
@@ -436,15 +455,25 @@ pub struct Client {
     scripts: Mutex<Option<Connection>>,
     /// As the relay last told of them.
     machines: Mutex<Vec<protocol::Machine>>,
+    /// The fleets' lists of changes, as they were last read here, and the
+    /// newest change each is known to have had, by id.
+    lists: tokio::sync::Mutex<HashMap<String, List>>,
+    seen: Mutex<HashMap<String, u64>>,
     /// Where to leave scripts, by machine: signed by it, and its key trusted.
     mailboxes: Mutex<HashMap<String, Mailbox>>,
     screen: Mutex<Screen>,
 }
 
 /// An owner's key that can't be read matches none: it isn't one never seen.
-fn settings(owners: HashMap<String, String>) -> Settings {
+fn settings(owners: HashMap<String, String>, lists: HashMap<String, i64>) -> Settings {
     let owners = owners.into_iter().map(|(email, key)| (email, from_base64(&key).unwrap_or_default())).collect();
-    Settings { owners, ..Settings::default() }
+    let lists = lists.into_iter().map(|(fleet, number)| (fleet, u64::try_from(number).unwrap_or(0))).collect();
+    Settings { owners, lists, ..Settings::default() }
+}
+
+fn unix_seconds() -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(now.as_secs()).unwrap_or(i64::MAX)
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -481,6 +510,8 @@ impl Client {
             connection: Arc::default(),
             scripts: Mutex::default(),
             machines: Mutex::default(),
+            lists: tokio::sync::Mutex::default(),
+            seen: Mutex::default(),
             mailboxes: Mutex::default(),
             screen: Mutex::new(Screen::default()),
         })
@@ -562,23 +593,36 @@ impl Client {
     /// `events` until [`AppEvent::SignedOut`] or [`Client::log_out`].
     ///
     /// `owners` has the keys of [`AppEvent::OwnerSeen`], by email. A machine whose
-    /// owner's key is another one is refused.
-    pub async fn run(&self, owners: HashMap<String, String>, events: StreamSink<AppEvent>) {
+    /// owner's key is another one is refused. `lists` has the numbers of
+    /// [`AppEvent::ListSeen`], by fleet: a list that has gone back since is, too.
+    pub async fn run(
+        &self,
+        owners: HashMap<String, String>,
+        lists: HashMap<String, i64>,
+        events: StreamSink<AppEvent>,
+    ) {
         let Some(identity) = lock(&self.identity).clone() else {
             let _ = events.add(AppEvent::SignedOut { reason: "sign in first".into(), over: true });
             return;
         };
-        let (connection, news) = Connection::start(self.api.clone(), identity, settings(owners));
+        let settings = settings(owners, lists);
+        lock(&self.seen).clone_from(&settings.lists);
+        let (connection, news) = Connection::start(self.api.clone(), identity, settings);
         *lock(&self.connection) = Some(connection);
         view::run(news, &self.connection, &self.screen, &self.machines, |event| events.add(event).is_ok()).await;
         *lock(&self.connection) = None;
     }
 
     /// Connects once more, for scripts, until [`Client::stop_scripts`].
-    /// `owners` as for [`Client::run`].
-    pub async fn run_scripts(&self, owners: HashMap<String, String>, events: StreamSink<ScriptEvent>) {
+    /// `owners` and `lists` as for [`Client::run`].
+    pub async fn run_scripts(
+        &self,
+        owners: HashMap<String, String>,
+        lists: HashMap<String, i64>,
+        events: StreamSink<ScriptEvent>,
+    ) {
         let Some(identity) = lock(&self.identity).clone() else { return };
-        let (connection, news) = Connection::start(self.api.clone(), identity, settings(owners));
+        let (connection, news) = Connection::start(self.api.clone(), identity, settings(owners, lists));
         *lock(&self.scripts) = Some(connection);
         view::run_scripts(news, |event| events.add(event).is_ok()).await;
     }
@@ -738,13 +782,16 @@ impl Client {
             listed => listed?,
         };
         let identity = self.identity()?;
-        let owners = settings(owners).owners;
+        let owners = settings(owners, HashMap::new()).owners;
         let (mut mailboxes, mut owners_seen) = (HashMap::new(), HashMap::new());
         let machines = lock(&self.machines).clone();
         for Address { machine, statement, signature } in listed.mailboxes {
             let Some(known) = machines.iter().find(|known| known.id == machine) else { continue };
             let pinned = owners.get(&known.owner_email).map(Vec::as_slice);
-            let Ok(trusted) = trust::check(&identity, known, pinned) else { continue };
+            let Some(fleet) = &known.fleet else { continue };
+            // Without its list there's no telling whose key it is.
+            let Ok(list) = self.list(fleet).await else { continue };
+            let Ok(trusted) = trust::check(&identity, known, &list.fleet, pinned) else { continue };
             if let Some(key) = &trusted.first_seen_owner {
                 owners_seen.insert(known.owner_email.clone(), to_base64(key));
             }
@@ -777,9 +824,7 @@ impl Client {
         let mailbox = mailbox.ok_or_else(|| wrong("It's off, and hasn't said where to leave scripts for it."))?;
         let LeftScript { name, language, minutes, system, script } = script;
         let header = Header { name, language, minutes, account: system.then(|| "system".to_owned()), copy: None };
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
-        let now = i64::try_from(now).unwrap_or_default();
-        let left = waiting::leave(&self.identity()?, &mailbox, &run, &header, script.as_bytes(), now, until)
+        let left = waiting::leave(&self.identity()?, &mailbox, &run, &header, script.as_bytes(), unix_seconds() * 1000, until)
             .map_err(|_| wrong("It couldn't be sealed for that machine."))?;
         self.api.text(Method::PUT, &format!("/api/machines/{machine}/waiting/{run}"), Some(&left)).await?;
         Ok(())
@@ -806,14 +851,48 @@ impl Client {
         Ok(fingerprint(lock(&self.identity).as_ref().ok_or_else(|| anyhow!("sign in first"))?.public_key()))
     }
 
-    /// A new one-time code, for the relay to be told of. Only its hash and the
-    /// binding go there.
-    #[frb(sync)]
-    pub fn new_enrollment(&self) -> Result<Enrollment> {
-        let identity = lock(&self.identity).clone().ok_or_else(|| anyhow!("sign in first"))?;
+    /// That fleet as of now.
+    async fn list(&self, fleet: &str) -> Result<List, RelayError> {
+        let mut lists = self.lists.lock().await;
+        let seen = lock(&self.seen).get(fleet).copied().unwrap_or(0);
+        let list = fleets::read(&self.api, fleet, lists.get(fleet).cloned(), seen).await?;
+        lists.insert(fleet.to_owned(), list.clone());
+        self.learn(&list);
+        Ok(list)
+    }
+
+    /// This account's own. `email` is its address.
+    async fn own_list(&self, email: &str) -> Result<List, RelayError> {
+        let list = fleets::own(&self.api, &self.identity()?, email, unix_seconds()).await?;
+        if lock(&self.seen).get(&list.fleet.id).is_some_and(|seen| list.fleet.number < *seen) {
+            return Err(FleetError::Older.into());
+        }
+        self.learn(&list);
+        Ok(list)
+    }
+
+    /// Signs a change to it and has the relay keep it.
+    async fn change(&self, mut list: List, kind: &str, fields: &[(&str, &str)]) -> Result<(), RelayError> {
+        fleets::change(&self.api, &self.identity()?, &mut list, unix_seconds(), kind, fields).await?;
+        self.learn(&list);
+        Ok(())
+    }
+
+    fn learn(&self, list: &List) {
+        lock(&self.seen).insert(list.fleet.id.clone(), list.fleet.number);
+        if let Some(connection) = lock(&self.connection).as_ref() {
+            connection.learn(list.clone());
+        }
+    }
+
+    /// A new one-time code, for the relay to be told of: only its hash and
+    /// the binding go there. `email` is this account's address; its fleet is
+    /// made if there's none yet.
+    pub async fn new_enrollment(&self, email: String) -> Result<Enrollment, RelayError> {
+        let list = self.own_list(&email).await?;
         let code = Code::generate();
-        let owner_binding = code.owner_binding(identity.public_key());
-        Ok(Enrollment { code: code.to_string(), hash: code.hash(), owner_binding })
+        let fleet_binding = code.fleet_binding(&list.first.statement);
+        Ok(Enrollment { code: code.to_string(), hash: code.hash(), fleet: list.fleet.id, fleet_binding })
     }
 
     /// Whether the machine with this key had that code, going by its proof.
@@ -827,34 +906,64 @@ impl Client {
         files::write_whole(to, text.as_bytes())
     }
 
-    /// The owner's word that `recipient` (a key, base64) may use that machine
-    /// on these terms. `before` is the statement it replaces.
-    #[frb(sync)]
-    pub fn sign_share(
-        &self,
-        machine: String,
-        recipient: String,
-        terms: ShareTerms,
-        before: Option<String>,
-    ) -> Result<Signed> {
-        let ShareTerms { role, starts_at, expires_at, single_view, analytics } = terms;
-        let terms = statement::Terms { role, starts_at, expires_at, single_view, analytics };
-        self.sign(statement::grant(&machine, &recipient, &terms, issued_after(before.as_deref())))
+    /// Puts a machine in this account's fleet, `key` being known to be its own.
+    pub async fn add_machine(&self, email: String, machine: String, key: String) -> Result<(), RelayError> {
+        let list = self.own_list(&email).await?;
+        let into = list.fleet.id.clone();
+        self.change(list, "add-machine", &[("id", &machine), ("key", &key), ("into", &into)]).await
     }
 
-    #[frb(sync)]
-    pub fn sign_revocation(&self, machine: String, recipient: String, before: Option<String>) -> Result<Signed> {
-        self.sign(statement::revocation(&machine, &recipient, issued_after(before.as_deref())))
+    /// Takes it out, and with it everyone's access.
+    pub async fn remove_machine(&self, fleet: String, machine: String) -> Result<(), RelayError> {
+        self.change(self.list(&fleet).await?, "remove-machine", &[("id", &machine)]).await
     }
 
-    /// The owner's word that `key` is that machine's.
-    #[frb(sync)]
-    pub fn sign_machine(&self, machine: String, key: String) -> Result<Signed> {
-        self.sign(statement::machine(&machine, &key))
+    /// The key a machine has in its fleet's list, base64. None if it isn't
+    /// there.
+    pub async fn machine_key(&self, fleet: String, machine: String) -> Result<Option<String>, RelayError> {
+        Ok(self.list(&fleet).await?.fleet.machines.get(&machine).map(|listed| listed.key.clone()))
     }
 
-    fn sign(&self, statement: String) -> Result<Signed> {
-        Ok(lock(&self.identity).as_ref().ok_or_else(|| anyhow!("sign in first"))?.sign(statement).into())
+    /// Who that machine is shared with, by address.
+    pub async fn shares(&self, fleet: String, machine: String) -> Result<Vec<Share>, RelayError> {
+        let list = self.list(&fleet).await?;
+        let all = fleets::all(&self.api).await?;
+        let used = all.into_iter().find(|entry| entry.id == fleet).map(|entry| entry.used).unwrap_or_default();
+        let share = |share: fleets::Share| Share {
+            used: used.contains(&share.id),
+            id: share.id,
+            person: share.person,
+            address: share.address,
+            permissions: share.permissions.iter().map(str::to_owned).collect(),
+            from: share.from,
+            until: share.until,
+            once: share.once,
+        };
+        Ok(fleets::shares(&list.fleet, &machine).into_iter().map(share).collect())
+    }
+
+    /// Gives someone access to a machine, in place of the share with the same
+    /// id if there is one.
+    pub async fn share(&self, fleet: String, machine: String, share: Share) -> Result<(), RelayError> {
+        let wrong = || RelayError { message: "that isn't something to allow".into(), step_up: false };
+        let permissions = Permissions::parse(&share.permissions.join(",")).ok_or_else(wrong)?;
+        let Share { id, person, address, from, until, once, .. } = share;
+        let share = fleets::Share { id, machine, person, address, permissions, from, until, once };
+        let mut list = self.list(&fleet).await?;
+        fleets::share(&self.api, &self.identity()?, &mut list, unix_seconds(), &share).await?;
+        self.learn(&list);
+        Ok(())
+    }
+
+    /// Takes a share back.
+    pub async fn unshare(&self, fleet: String, share: String) -> Result<(), RelayError> {
+        self.change(self.list(&fleet).await?, "remove-group", &[("id", &share)]).await
+    }
+
+    /// For a new [`Share`].
+    #[frb(sync)]
+    pub fn new_share_id(&self) -> String {
+        fleets::new_id()
     }
 
     /// For people to compare two keys by.
@@ -1166,11 +1275,6 @@ impl Client {
         *lock(&self.identity) = None;
         Ok(self.api.log_out().await?)
     }
-}
-
-fn issued_after(before: Option<&str>) -> i64 {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis());
-    statement::issued_after(before, i64::try_from(now).unwrap_or(0))
 }
 
 /// None for what no key types.

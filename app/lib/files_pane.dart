@@ -30,6 +30,9 @@ class FilesPane extends StatelessWidget {
     required this.files,
     required this.downloads,
     required this.connected,
+    required this.see,
+    required this.get,
+    required this.send,
   });
 
   final Client client;
@@ -38,6 +41,9 @@ class FilesPane extends StatelessWidget {
   final FilesNow? files;
   final Downloads downloads;
   final bool connected;
+
+  /// What of it they may.
+  final bool see, get, send;
 
   Future<void> _try(BuildContext context, Future<void> Function() act) async {
     try {
@@ -70,8 +76,9 @@ class FilesPane extends StatelessWidget {
                   style: Hawk.mono.copyWith(fontSize: 11.5, color: Hawk.fg2),
                 ),
               ),
-              HawkButton('Refresh', look: Look.ghost, onPressed: connected ? client.listFiles : null),
-              HawkButton('Send files', look: Look.accent, onPressed: connected ? () => _try(context, _send) : null),
+              if (see) HawkButton('Refresh', look: Look.ghost, onPressed: connected ? client.listFiles : null),
+              if (send)
+                HawkButton('Send files', look: Look.accent, onPressed: connected ? () => _try(context, _send) : null),
             ],
           ),
         ),
@@ -84,21 +91,27 @@ class FilesPane extends StatelessWidget {
               ],
               const _Heading('On the machine'),
               if (files?.error case final error?) _Note(error),
-              if (files != null && files.dir != null && files.remote.isEmpty)
-                const _Note(
-                  'Nothing here yet. Files sent to the machine land in this folder, '
-                  'and anything put in it can be downloaded from here.',
+              if (!see)
+                const _Note('You may send files, but not see what\'s on the machine.')
+              else if (files != null && files.dir != null && files.remote.isEmpty)
+                _Note(
+                  [
+                    'Nothing here yet.',
+                    if (send) 'Files sent to the machine land in this folder.',
+                    if (get) 'Anything put in it can be downloaded from here.',
+                  ].join(' '),
                 ),
               for (final file in files?.remote ?? const <RemoteFile>[])
                 _Row(
                   name: file.name,
                   about: '${formatBytes(file.size)}   ${_formatTime(file.modified)}',
                   actions: [
-                    HawkButton(
-                      'Download',
-                      small: true,
-                      onPressed: connected ? () => _try(context, () => downloads.start(file)) : null,
-                    ),
+                    if (get)
+                      HawkButton(
+                        'Download',
+                        small: true,
+                        onPressed: connected ? () => _try(context, () => downloads.start(file)) : null,
+                      ),
                   ],
                 ),
             ],

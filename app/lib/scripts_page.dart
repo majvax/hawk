@@ -1548,7 +1548,7 @@ class _ReviewState extends State<_Review> {
                         Dot(machine.online ? Hawk.ok : Hawk.idle),
                         Flexible(child: Text(machine.name)),
                         if (!machine.online) const Text('off', style: TextStyle(color: Hawk.fg3)),
-                        if (machine.role != 'owner')
+                        if (!machine.mine)
                           Flexible(
                             child: Text(
                               machine.owner,

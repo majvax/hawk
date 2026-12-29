@@ -50,10 +50,19 @@ impl List {
     }
 }
 
-#[derive(Deserialize)]
-struct Entry {
-    id: String,
-    mine: bool,
+/// One of the fleets this account is in, as the relay lists them.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Entry {
+    pub id: String,
+    /// This account's own.
+    pub mine: bool,
+    /// Its shares for one visit that had it.
+    #[serde(default)]
+    pub used: Vec<String>,
+}
+
+pub async fn all(api: &Api) -> Result<Vec<Entry>, FleetError> {
+    Ok(api.get("/api/fleets").await?)
 }
 
 /// That fleet as of now. `known` is what it was before, if that's still at
@@ -82,8 +91,7 @@ pub async fn read(api: &Api, id: &str, known: Option<List>, seen: u64) -> Result
 /// This account's own, made if there's none yet. `now` is in unix seconds.
 pub async fn own(api: &Api, identity: &Identity, email: &str, now: i64) -> Result<List, FleetError> {
     let key = to_base64(identity.public_key());
-    let all: Vec<Entry> = api.get("/api/fleets").await?;
-    if let Some(mine) = all.iter().find(|entry| entry.mine) {
+    if let Some(mine) = all(api).await?.iter().find(|entry| entry.mine) {
         let list = read(api, &mine.id, None, 0).await?;
         return if list.fleet.owner == key { Ok(list) } else { Err(FleetError::Bad(Refused::NotAllowed)) };
     }
