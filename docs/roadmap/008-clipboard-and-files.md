@@ -16,10 +16,10 @@ directions are *not* symmetrical:
   *Get clipboard*, and that single read is logged. **sync** (every copy on
   the machine is pushed to viewers allowed to read it) is something the
   machine's owner opts into.
-* Capped at 256 KB of UTF-8, rate-limited by the relay, and never offered
-  to a **view** share unless `view_pull` says so.
-* **Pictures** follow the same rules (paste in with control, pull or sync
-  out, `view_pull` for view shares), and `images = false` keeps the
+* Capped at 256 KB of UTF-8, rate-limited by the relay, and reading and
+  pasting are each a permission of their own.
+* **Pictures** follow the same rules (the same two permissions, pull or sync
+  out), and `images = false` keeps the
   clipboard to text. They travel as PNG, the one image format browsers put
   on their clipboard: the machine sends the `PNG` format an app put there
   as it is, or encodes `CF_DIBV5` / `CF_DIB` (24- or 32-bit, either way up;
@@ -46,7 +46,6 @@ tab (see *Synced configuration file*):
 [[clipboard]]
 mode = "pull"        # off | pull | sync
 max_size = 262144    # bytes of UTF-8, at most 262144
-view_pull = false    # let view-only shares read it too
 images = true        # pictures too, as PNG of up to 8 MB
 ```
 

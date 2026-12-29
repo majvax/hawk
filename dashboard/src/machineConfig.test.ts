@@ -115,11 +115,11 @@ describe("changesFrom", () => {
   test("only what differs, and never a locked setting", () => {
     const settings = [
       setting(),
-      setting({ key: "clipboard.view_pull", type: "boolean", value: false }),
+      setting({ key: "clipboard.images", type: "boolean", value: false }),
       setting({ key: "shell.enabled", type: "boolean", value: false, locked: true }),
     ];
-    expect(changesFrom(settings, { "clipboard.mode": "pull", "clipboard.view_pull": true, "shell.enabled": true })).toEqual(
-      { "clipboard.view_pull": true },
+    expect(changesFrom(settings, { "clipboard.mode": "pull", "clipboard.images": true, "shell.enabled": true })).toEqual(
+      { "clipboard.images": true },
     );
     expect(changesFrom(settings, {})).toEqual({});
   });
@@ -130,10 +130,10 @@ describe("layout", () => {
     const groups = groupByTable([
       setting({ key: "clipboard.mode" }),
       setting({ key: "audio.enabled" }),
-      setting({ key: "clipboard.view_pull" }),
+      setting({ key: "clipboard.images" }),
     ]);
     expect(groups.map(([table, settings]) => [table, settings.map(settingName)])).toEqual([
-      ["clipboard", ["mode", "view_pull"]],
+      ["clipboard", ["mode", "images"]],
       ["audio", ["enabled"]],
     ]);
   });

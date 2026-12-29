@@ -1,6 +1,6 @@
 # `dev` role: a shell, and nothing else
 
-*Status: built.*
+*Status: built, and since replaced: a share now has [permissions](024-fleets-and-permissions.md) instead of a role, with* Terminal only *as a ready-made set.*
 
 A third share role beside **view** and **control**. It grants a terminal on
 the machine (and file transfer, where the machine allows it) and no video

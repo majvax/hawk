@@ -49,8 +49,8 @@ It has the tables for what it can do so far: `[[stream]]`, `[[displays]]`,
 - **`shell.user`** is whose shells, scripts and files they are while nobody is signed in
   at the screen, as on a server. Never root; empty for nobody, as on Windows. Only
   a Linux machine has it. Locking `shell.enabled` or `shell.command` locks it too.
-- **`shell.system`** lets the owner, and never a share, open shells and run
-  scripts as **root**, as it does SYSTEM on Windows.
+- **`shell.system`** allows shells and scripts as **root** to the owner and those
+  they ticked it for, as it does SYSTEM on Windows.
 - **`relay.url`** is where its relay is, which enrolling writes there.
 - **The primary display** is the one at the top left, at 0,0.
 - **A file others can write to** is ignored, and shells and files are off.
@@ -71,7 +71,6 @@ enabled = true           # what the machine plays goes to its viewers
 [[clipboard]]
 mode = "pull"            # off | pull | sync
 max_size = 262144        # bytes of text, at most 262144 (256 KB)
-view_pull = false        # let view-only shares read it too
 images = true            # pictures too, as PNG of up to 8 MB
 
 [[files]]
@@ -82,7 +81,7 @@ max_size = 1073741824    # bytes per file, either way; at most 64 GiB
 [[shell]]
 enabled = true
 command = "powershell.exe -NoLogo"   # or pwsh.exe, cmd.exe, ...
-system = false           # let the owner open shells as SYSTEM
+system = false           # allow shells as SYSTEM, to those who may
 keep_minutes = 480       # how long a shell goes on after its viewer leaves
 
 [[scripts]]
@@ -144,18 +143,15 @@ that doesn't parse turns sound off too.
 Text, and pictures unless `images = false`. The two directions are
 treated differently:
 
-- **Pasting into the machine** needs control access. It's input in all
-  but name.
-- **Reading the machine's clipboard** depends on `mode`:
+- **Pasting into the machine** takes *Paste into it*.
+- **Reading the machine's clipboard** takes *Read the clipboard*, and depends on
+  `mode`:
 
 | `mode` | What viewers get |
 |---|---|
 | `off` | Nothing, either way. |
 | `pull` (default) | They choose **Clipboard ▾ → Copy the machine's clipboard to mine** to read it once. Each read is logged. |
 | `sync` | Every copy on the machine is sent to viewers allowed to read it. |
-
-View-only shares can never paste, and can read only with
-`view_pull = true`.
 
 Pictures follow the same rules as text, and go as PNG: up to 8 MB, and
 8K pixels (7680×4320, or 16384 on a side). A larger one is skipped, and
@@ -189,15 +185,15 @@ go, which they could also do with the mouse.
 
 ## Shell
 
-Gives a terminal on the machine to the owner and to **Terminal only** shares.
+Gives a terminal on the machine to the owner and to those they ticked **Terminal** for.
 
 - The viewer picks an installed shell: Windows PowerShell, PowerShell 7
   (from its normal installer, in Program Files) or Command Prompt, in 64 or
   32 bits. `command` is the one offered as **Machine's default**.
 - The shell runs **as the signed-in user**, and only while someone is
   signed in, unless `system` is on.
-- **`system = true`** lets the machine's **owner**, and never a share, open
-  shells as SYSTEM instead. They work with nobody signed in, such as after a
+- **`system = true`** allows shells as SYSTEM too, to the machine's owner and those
+  they ticked **Terminal as System** for. They work with nobody signed in, such as after a
   restart, and have full control of the PC, so it's off by default and can
   only be turned on at the PC unless you unlock it. `command` never runs as SYSTEM, only the
   installed shells.
@@ -207,7 +203,7 @@ Gives a terminal on the machine to the owner and to **Terminal only** shares.
   leaves.
 - **Close**, that time running out, the share expiring or being revoked, and
   the PC or the agent restarting all end it, with everything it started.
-  A one-viewing share's shells end when it leaves.
+  The shells of a share for one visit end when it leaves.
 - Each account can have 4 shells, and the machine 8, counting the ones left
   running.
 - Every shell is logged on the machine with who opened it, which one, as
@@ -216,13 +212,13 @@ Gives a terminal on the machine to the owner and to **Terminal only** shares.
 
 ## Scripts
 
-[Scripts](/docs/using#scripts) run for whoever may open a shell: the owner and
-**Terminal only** shares, but not one-viewing shares. They need `shell.enabled`,
+[Scripts](/docs/using#scripts) run for the owner and those they ticked **Run
+scripts** for, but not with a share for one visit. They need `shell.enabled`,
 and `enabled = false` in `[[scripts]]` turns them off while shells stay on.
 
 - They run **as the signed-in user**, and fail with nobody signed in. As SYSTEM
-  only when the owner asks for it and `shell.system` is on.
-- The owner can put them [on a schedule](/docs/using#on-a-schedule), which the
+  only when whoever sends it may and asks for it, and `shell.system` is on.
+- With **Schedules** ticked they can be put [on a schedule](/docs/using#on-a-schedule), which the
   machine keeps and runs by itself. Turning scripts or shells off stops those
   too, and turning `shell.system` off those that run as SYSTEM.
 - The machine keeps the last hundred, with the last 256 KB each printed, in

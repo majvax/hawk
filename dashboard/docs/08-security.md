@@ -25,11 +25,13 @@ have to trust with your screen.
   it back until its last day.
 - **Learn your password.** Your browser derives what it sends from it.
   The relay stores a hash of that, and your identity key encrypted.
-- **Give anyone access to your machine.** The machine checks your signed
-  shares itself, so a relay that tried to add a viewer would be refused.
+- **Give anyone access to your machine.** The machine reads your fleet's list of
+  changes and checks your signature on each itself, so a relay that tried to add
+  a viewer would be refused. The changes follow one another: none can be left out,
+  altered or put elsewhere without it showing.
 - **Pose as your machine.** The machine's key lives in its TPM, where it
-  can't be copied off. Your browser verifies it when you enroll it, and
-  viewers check every stream against your verification.
+  can't be copied off. Your browser checks it when you enroll it and signs it into the
+  fleet's list, and viewers check every stream against that.
 
 ## What the relay can do
 
@@ -38,7 +40,8 @@ have to trust with your screen.
   watched, used a shell or files, from which address, and how many
   encrypted bytes went through, but never what they said.
 - **Refuse service:** drop connections, or not pass messages on. It can
-  delay a revocation, but not past the share's end time.
+  hold back the end of a share for as long as it cuts the machine off from newer
+  changes, but not past the share's end time.
 - **Serve a modified dashboard.** The dashboard you load comes from the
   relay. A compromised relay could send one that leaks your keys. That's
   the main limit of a web app, and why the planned native app and
@@ -51,30 +54,29 @@ have to trust with your screen.
   root, and the screen is shown by a helper that runs as the signed-in user and has
   none of the machine's keys.
 - **Shells and files run as the signed-in user.** The one exception is off
-  unless it's turned on at the machine: `shell.system` lets the owner, never a
-  share, open shells as SYSTEM, or as root on Linux. The machine checks both itself, for every
-  shell, and writes who opened it to its own log. The relay's activity log
-  only says that a shell was used, not that it was SYSTEM's.
+  unless it's turned on at the machine: `shell.system` allows shells as SYSTEM, or as
+  root on Linux, to the owner and to those they ticked it for. The machine checks
+  both itself, for every shell, and writes who opened it to its own log. The relay's
+  activity log only says that a shell was used, not that it was SYSTEM's.
 - **A shell left running belongs to the account that opened it**, by its
   identity key. Nobody else sees or reaches it, the machine's owner
   included, and coming back takes the same fresh second factor as opening
   one. It ends when the share does.
-- **A script goes where a shell may, by the same rules**: the same role, the
+- **A script goes by the same rules as a shell**, with a permission of its own: the
   same fresh second factor, the same encryption, and the machine checks each
   time. The relay sees that a shell was used, not the script, its name or what
-  it printed. As SYSTEM only for the owner, where `shell.system` is on. The
+  it printed. As SYSTEM only for those who may, where `shell.system` is on. The
   machine keeps a record of each that viewers can't erase, and its owner sees
   them all.
-- **Only a machine's owner can schedule a script.** It goes on running after
-  its sender has gone, so a share, which can end, isn't enough. The machine
-  keeps it and starts it: the relay can't read, add or start one. It
-  stops if the machine gets another owner.
+- **A schedule stops when its sender's share does.** The machine keeps it, starts it,
+  and checks each time that whoever made it still may. The relay can't read, add or
+  start one.
 - **Ending a process** (the Processes tab) is a privileged request, like
-  power actions: control, shell or the owner's role, a fresh second factor
-  (the relay won't pass it on without), and the machine checks the role
+  power actions: it takes the permission, a fresh second factor
+  (the relay won't pass it on without), and the machine checks
   again. It's end-to-end encrypted, so the relay logs that a process was
-  ended but not which. A shared account's request runs as the signed-in
-  user, so it ends only what that user could; the owner's runs as the
+  ended but not which. *End processes* covers what the signed-in user could end;
+  *End any process* those of all accounts, for which the request runs as the
   agent. Either way the machine refuses PID 0 and 4, Windows' own
   processes (`csrss`, `wininit`, `smss`, `lsass`, `services`, `winlogon`,
   `svchost`, `dwm`, `fontdrvhost`, System), anything marked critical or protected, and Hawk itself, and it
@@ -82,7 +84,7 @@ have to trust with your screen.
   machine refuses PID 1 and Hawk itself.
 - **A machine checks its own alerts.** Its numbers are sealed for you, so the
   relay can't hold them against a limit; the machine does, and only its owner
-  sets the limits. What it then asks the relay to pass on ("CPU over 90%") the
+  and those they allowed set the limits. What it then asks the relay to pass on ("CPU over 90%") the
   relay and the service that carries it can read, unless you turn details off
   for that way. The relay only uses ways the owner's own account set up,
   whatever the machine asks for, and keeps their addresses encrypted. It

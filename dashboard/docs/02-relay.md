@@ -440,7 +440,7 @@ scrape_configs:
 |---|---|
 | `hawk_relay_build_info` | The release and protocol, as labels. |
 | `hawk_relay_machines_connected`, `hawk_relay_dashboards_connected` | Connected now. |
-| `hawk_relay_views{role}` | Views open now, by the viewer's role. |
+| `hawk_relay_views{by}` | Views open now: `by="owner"` or `by="others"`. |
 | `hawk_relay_bytes_total{peer,direction}` | Bytes over machine and dashboard sockets, `in` and `out`. |
 | `hawk_relay_frames_dropped_total` | Video frames dropped for viewers that fell behind. |
 | `hawk_relay_http_requests_total{route,class}` | Requests by route template (`/api/invites/{token}`, never the token) and `2xx`… `5xx`. |
