@@ -187,7 +187,7 @@ export function phrases(may: Permissions): string[] {
     ...some("give others access", "access.groups", "access.people", "access.share"),
     ...some("add, move or remove machines", "machines.add", "machines.move", "machines.remove"),
     ...some("change the fleets inside", "fleets.create", "fleets.remove"),
-    ...some("change the config", "config.change"),
+    ...(may.has("config.loosen") ? ["change what the machines allow"] : some("change the config", "config.change")),
     ...some("use the power menu", "power.shut-down", "power.restart", "power.sleep", "power.sign-out", "power.lock"),
     ...some("see who does what", "activity.see", "viewers.see", "access.see"),
     ...some("see how it's doing", "health.numbers", "health.processes", "health.hardware", "health.programs", "alerts.see"),

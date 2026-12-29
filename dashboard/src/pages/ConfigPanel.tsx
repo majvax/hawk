@@ -8,6 +8,8 @@ import {
   checkValue,
   formatValue,
   groupByTable,
+  isFixed,
+  isOneWay,
   settingName,
 } from "../machineConfig.js";
 import { Alert, Tag } from "../ui.js";
@@ -58,7 +60,7 @@ function SettingControl({
             </option>
           )}
           {setting.choices.map((choice) => (
-            <option key={choice} value={choice}>
+            <option key={choice} value={choice} disabled={choice !== setting.value && setting.refused.includes(choice)}>
               {choice}
             </option>
           ))}
@@ -94,7 +96,7 @@ function SettingControl({
 }
 
 // The machine's config, as a form generated from the schema it sends.
-// `editable` is the owner, elevated; anyone else reads it.
+// `editable` is someone who may change it, elevated; anyone else reads it.
 export function ConfigPanel({
   config,
   editable,
@@ -159,7 +161,7 @@ export function ConfigPanel({
         </Alert>
       )}
       {!config.writable && config.settings.length > 0 && (
-        <span className="field-hint">Only the machine's owner can change these.</span>
+        <span className="field-hint">You can see these, not change them.</span>
       )}
 
       {groupByTable(config.settings).map(([table, settings]) => (
@@ -179,6 +181,12 @@ export function ConfigPanel({
                         locked
                       </Tag>
                     )}
+                    {setting.fleet !== null && <Tag title="Set for the whole fleet: change it on the Fleets page">from {setting.fleet}</Tag>}
+                    {!setting.locked && setting.fleet === null && isFixed(setting) && config.writable && (
+                      <Tag title="It lets people do more. That's for someone at the machine, or takes “Loosen settings” where the machine has remote.loosen on auto">
+                        only at the machine
+                      </Tag>
+                    )}
                     {setting.apply === "restart" && (
                       <Tag tone="idle" title="Takes effect when the machine's agent next starts">
                         after restart
@@ -188,12 +196,14 @@ export function ConfigPanel({
                   <SettingControl
                     setting={setting}
                     value={value}
-                    disabled={!editable || setting.locked || pending}
+                    disabled={!editable || isFixed(setting) || pending}
                     onChange={(next) => setDraft((current) => ({ ...current, [setting.key]: next }))}
                   />
                   <span className="field-hint">
                     {problem !== null ? (
                       <span className="warn">{problem}</span>
+                    ) : isOneWay(setting, value) ? (
+                      <span className="warn">From here you can't set it back to {formatValue(setting, setting.value)}.</span>
                     ) : (
                       <>
                         {setting.description} Default: {formatValue(setting, setting.default)}.

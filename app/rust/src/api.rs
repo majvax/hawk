@@ -357,12 +357,25 @@ pub struct Fleet {
     pub groups: Vec<Group>,
 }
 
+#[frb]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InnerFleet {
     pub id: String,
     pub name: String,
     /// None for the top one.
     pub parent: Option<String>,
+    /// What it says of its machines', and of those in the fleets inside that
+    /// don't say otherwise; by name, `shell.enabled`.
+    #[frb(default = "const []")]
+    pub settings: Vec<FleetSetting>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FleetSetting {
+    pub key: String,
+    pub value: String,
+    /// Whoever signed it says that it lets people do more.
+    pub looser: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -423,6 +436,15 @@ fn fleet_shown(fleet: &hawk_client::fleet::Fleet, me: &str) -> Fleet {
         id: id.clone(),
         name: inner.name.clone(),
         parent: inner.parent.clone(),
+        settings: inner
+            .settings
+            .iter()
+            .map(|(key, setting)| FleetSetting {
+                key: key.to_owned(),
+                value: setting.value.clone(),
+                looser: setting.looser,
+            })
+            .collect(),
     });
     let machines =
         fleet.machines.iter().map(|(id, machine)| ListedMachine { id: id.clone(), fleet: machine.fleet.clone() });

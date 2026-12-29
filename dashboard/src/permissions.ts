@@ -29,6 +29,7 @@ export type Permission =
   | "power.shut-down"
   | "config.see"
   | "config.change"
+  | "config.loosen"
   | "alerts.change"
   | "machine.update"
   | "machine.rename"
@@ -143,6 +144,12 @@ export const SECTIONS: Section[] = [
     ticks: [
       { id: "config.see", label: "See its config" },
       { id: "config.change", label: "Change its config", needs: "config.see" },
+      {
+        id: "config.loosen",
+        label: "Loosen settings",
+        hint: "Turn on terminals, files and what else lets people do more, where the machine allows it",
+        needs: "config.change",
+      },
       { id: "alerts.change", label: "Change alerts", hint: "What's watched, and who is told", needs: "alerts.see" },
       { id: "machine.update", label: "Update the agent" },
       { id: "machine.rename", label: "Rename" },

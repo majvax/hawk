@@ -24,6 +24,10 @@ export interface ConfigSetting {
   apply: "live" | "restart";
   // Only someone at the machine can change it.
   locked: boolean;
+  // The name of the fleet that decides it: it's changed there.
+  fleet: string | null;
+  // The values this viewer can't give it from here.
+  refused: SettingValue[];
   value: SettingValue;
   default: SettingValue;
 }
@@ -33,7 +37,7 @@ export interface ConfigState {
   // refuses one made against a file that changed since.
   version: string;
   settings: ConfigSetting[];
-  // This viewer may change the unlocked settings (the owner).
+  // This viewer may change the config.
   writable: boolean;
   // Answers a change that was saved.
   saved: boolean;
@@ -49,7 +53,7 @@ function isValue(value: unknown): value is SettingValue {
 
 function parseSetting(raw: unknown): ConfigSetting | null {
   if (typeof raw !== "object" || raw === null) return null;
-  const { key, type, description, choices, min, max, unit, apply, locked, value, default: fallback } = raw as Record<
+  const { key, type, description, choices, min, max, unit, apply, locked, fleet, refused, value, default: fallback } = raw as Record<
     string,
     unknown
   >;
@@ -67,6 +71,8 @@ function parseSetting(raw: unknown): ConfigSetting | null {
     apply: apply === "live" ? "live" : "restart",
     // Anything unclear is read-only: the machine would refuse it anyway.
     locked: locked !== false,
+    fleet: typeof fleet === "string" ? fleet : null,
+    refused: Array.isArray(refused) ? refused.filter(isValue) : [],
     value,
     default: fallback,
   };
@@ -89,6 +95,17 @@ export function parseConfig(header: unknown): ConfigState | null {
     error: typeof error === "string" ? error : "",
   };
 }
+
+// Whether there's nothing to change it to from here.
+export const isFixed = (setting: ConfigSetting): boolean =>
+  setting.locked ||
+  setting.fleet !== null ||
+  (setting.type === "boolean" && setting.refused.includes(!setting.value)) ||
+  (setting.type === "choice" && setting.choices.every((one) => one === setting.value || setting.refused.includes(one)));
+
+// Whether only someone at the machine could undo a change of it to `value`.
+export const isOneWay = (setting: ConfigSetting, value: SettingValue): boolean =>
+  value !== setting.value && setting.refused.includes(setting.value) && !setting.refused.includes(value);
 
 // Why `value` can't be `setting`'s, or null when it can.
 export function checkValue(setting: ConfigSetting, value: SettingValue): string | null {
@@ -123,7 +140,7 @@ export function changesFrom(
   const changes: Record<string, SettingValue> = {};
   for (const setting of settings) {
     const value = draft[setting.key];
-    if (value !== undefined && value !== setting.value && !setting.locked) changes[setting.key] = value;
+    if (value !== undefined && value !== setting.value && !isFixed(setting)) changes[setting.key] = value;
   }
   return changes;
 }

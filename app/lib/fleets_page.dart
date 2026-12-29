@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'controls.dart';
+import 'fleet_settings.dart';
+import 'fleet_settings_block.dart';
 import 'groups.dart';
 import 'main.dart';
 import 'people.dart';
@@ -27,7 +29,7 @@ enum OpenKind { fleet, group, newGroup }
 typedef Open = ({String top, OpenKind kind, String id});
 
 /// What it takes for a fleet to be of any use to someone here.
-const _uses = ['access.see', 'machines.add', 'machines.move', 'fleets.create', 'fleets.remove'];
+const _uses = ['access.see', 'machines.add', 'machines.move', 'fleets.create', 'fleets.remove', 'config.change'];
 
 bool _everything(String part) => true;
 
@@ -532,6 +534,12 @@ class _FleetPaneState extends State<_FleetPane> {
                 _people(),
                 if (_asking case final person?) _whatCan(person),
               ],
+              FleetSettingsBlock(
+                fleet: fleet,
+                id: id,
+                busy: busy,
+                onSave: (settings) => widget.onChange('settings', [('id', id), ('settings', writeSettings(settings))]),
+              ),
             ],
           ),
         ),

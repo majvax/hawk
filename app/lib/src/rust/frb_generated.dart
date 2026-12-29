@@ -3631,6 +3631,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FleetSetting dco_decode_fleet_setting(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    return FleetSetting(
+      key: dco_decode_String(arr[0]),
+      value: dco_decode_String(arr[1]),
+      looser: dco_decode_bool(arr[2]),
+    );
+  }
+
+  @protected
   Fleets dco_decode_fleets(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -3685,12 +3698,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   InnerFleet dco_decode_inner_fleet(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 3)
-      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
     return InnerFleet(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
       parent: dco_decode_opt_String(arr[2]),
+      settings: dco_decode_list_fleet_setting(arr[3]),
     );
   }
 
@@ -3719,6 +3733,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<Fleet> dco_decode_list_fleet(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_fleet).toList();
+  }
+
+  @protected
+  List<FleetSetting> dco_decode_list_fleet_setting(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_fleet_setting).toList();
   }
 
   @protected
@@ -4660,6 +4680,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  FleetSetting sse_decode_fleet_setting(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_key = sse_decode_String(deserializer);
+    var var_value = sse_decode_String(deserializer);
+    var var_looser = sse_decode_bool(deserializer);
+    return FleetSetting(key: var_key, value: var_value, looser: var_looser);
+  }
+
+  @protected
   Fleets sse_decode_fleets(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_all = sse_decode_list_fleet(deserializer);
@@ -4710,7 +4739,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_id = sse_decode_String(deserializer);
     var var_name = sse_decode_String(deserializer);
     var var_parent = sse_decode_opt_String(deserializer);
-    return InnerFleet(id: var_id, name: var_name, parent: var_parent);
+    var var_settings = sse_decode_list_fleet_setting(deserializer);
+    return InnerFleet(
+      id: var_id,
+      name: var_name,
+      parent: var_parent,
+      settings: var_settings,
+    );
   }
 
   @protected
@@ -4750,6 +4785,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <Fleet>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_fleet(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<FleetSetting> sse_decode_list_fleet_setting(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <FleetSetting>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_fleet_setting(deserializer));
     }
     return ans_;
   }
@@ -5922,6 +5971,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_fleet_setting(FleetSetting self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.key, serializer);
+    sse_encode_String(self.value, serializer);
+    sse_encode_bool(self.looser, serializer);
+  }
+
+  @protected
   void sse_encode_fleets(Fleets self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_fleet(self.all, serializer);
@@ -5963,6 +6020,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.name, serializer);
     sse_encode_opt_String(self.parent, serializer);
+    sse_encode_list_fleet_setting(self.settings, serializer);
   }
 
   @protected
@@ -5990,6 +6048,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_fleet(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_fleet_setting(
+    List<FleetSetting> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_fleet_setting(item, serializer);
     }
   }
 

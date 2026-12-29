@@ -1,6 +1,7 @@
 // The audit log as the Activity views show it (relay/src/audit.rs): what each
 // kind of event is called, which kinds a filter means, and the particulars
 // worth a column. Pure, so it's tested on its own.
+import { settingsText } from "./fleetSettings.js";
 import { summary } from "./permissions.js";
 
 // What the relay recorded beyond who, where and when. Only these fields
@@ -20,6 +21,7 @@ export interface ActivityDetails {
   expiresAt?: number;
   singleView?: boolean;
   permissions?: string; // what a share gives, comma-separated
+  settings?: string; // what a fleet says of its machines' settings
   requireMfa?: boolean;
   newAddress?: boolean; // a sign-in from a network the account hadn't used
   newBrowser?: boolean;
@@ -99,6 +101,7 @@ const LABELS: Record<string, [Exclude<Category, "all">, string]> = {
   machine_moved: ["machines", "Machine moved"],
   fleet_created: ["machines", "Fleet created"],
   fleet_renamed: ["machines", "Fleet renamed"],
+  fleet_settings_changed: ["machines", "Fleet settings changed"],
   fleet_removed: ["machines", "Fleet removed"],
   group_created: ["machines", "Group created"],
   group_changed: ["machines", "Group changed"],
@@ -208,6 +211,7 @@ export function describeDetails(event: ActivityEvent): string {
   if (details.trustedDevice === true) parts.push("on a trusted browser");
   if (details.newAddress === true || details.newBrowser === true) parts.push(`from ${newInSignIn(details)}`);
   if (details.permissions !== undefined) parts.push(summary(details.permissions.split(",")));
+  if (details.settings !== undefined) parts.push(settingsText(details.settings));
   if (details.singleView === true) parts.push("one visit");
   if (details.requireMfa !== undefined) parts.push(details.requireMfa ? "required" : "optional");
   if (details.trustedDeviceDays !== undefined) {

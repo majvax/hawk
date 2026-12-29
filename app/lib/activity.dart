@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'controls.dart';
 import 'format.dart';
 import 'main.dart';
+import 'fleet_settings.dart';
 import 'permissions.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
@@ -63,6 +64,7 @@ const _labels = {
   'machine_moved': (Category.machines, 'Machine moved'),
   'fleet_created': (Category.machines, 'Fleet created'),
   'fleet_renamed': (Category.machines, 'Fleet renamed'),
+  'fleet_settings_changed': (Category.machines, 'Fleet settings changed'),
   'fleet_removed': (Category.machines, 'Fleet removed'),
   'group_created': (Category.machines, 'Group created'),
   'group_changed': (Category.machines, 'Group changed'),
@@ -149,6 +151,7 @@ class Happening {
       case (false, false):
     }
     if (details['permissions'] case final String permissions) parts.add(summary(permissions.split(',')));
+    if (details['settings'] case final String settings) parts.add(settingsText(settings));
     if (on('singleView')) parts.add('one visit');
     if (details['requireMfa'] case final bool required) parts.add(required ? 'required' : 'optional');
     if (details['trustedDeviceDays'] case final int days) {

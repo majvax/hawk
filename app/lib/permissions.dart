@@ -94,6 +94,12 @@ const sections = [
     ticks: [
       Tick('config.see', 'See its config'),
       Tick('config.change', 'Change its config', needs: 'config.see'),
+      Tick(
+        'config.loosen',
+        'Loosen settings',
+        hint: 'Turn on terminals, files and what else lets people do more, where the machine allows it',
+        needs: 'config.change',
+      ),
       Tick('alerts.change', 'Change alerts', hint: 'What\'s watched, and who is told', needs: 'alerts.see'),
       Tick('machine.update', 'Update the agent'),
       Tick('machine.rename', 'Rename'),

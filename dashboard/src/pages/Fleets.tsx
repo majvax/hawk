@@ -40,6 +40,7 @@ import {
   limitsOf,
   recipient,
 } from "./People.js";
+import { FleetSettings } from "./FleetSettings.js";
 import { PermissionPicker } from "./PermissionPicker.js";
 
 const ALL_FIT = (): boolean => true;
@@ -48,7 +49,7 @@ const ALL_FIT = (): boolean => true;
 type Open = { top: string; kind: "fleet" | "group" | "new"; id: string };
 
 // What it takes for a fleet to be of any use to someone here.
-const USES = ["access.see", "machines.add", "machines.move", "fleets.create", "fleets.remove"];
+const USES = ["access.see", "machines.add", "machines.move", "fleets.create", "fleets.remove", "config.change"];
 
 // Makes a change; whether it went through.
 type Change = (kind: string, fields: [string, string][]) => Promise<boolean>;
@@ -500,6 +501,15 @@ function FleetPane({ id, onEnroll, ...shown }: Shown & { id: string; onEnroll: (
             {asking !== "" && <WhatCan key={asking} {...shown} person={asking} fleetId={id} onClose={() => setAsking("")} />}
           </>
         )}
+
+        <FleetSettings
+          fleet={fleet}
+          id={id}
+          mayChange={may("config.change")}
+          mayLoosen={may("config.loosen")}
+          busy={busy}
+          onSave={(settings) => onChange("settings", [["id", id], ["settings", settings]])}
+        />
       </div>
     </>
   );
