@@ -52,6 +52,16 @@ It then checks everything before it changes anything:
 - whether there's a TPM for the machine's key;
 - that the relay answers, **with the key you pinned**.
 
+Then it asks what this PC allows. **Install as recommended** starts with little: you can
+see and use the PC, and terminals, files and System are off until somebody at the PC turns
+them on. What it recommends is listed above the button, and what comes from your
+[relay](/docs/relay#recommend-settings-for-new-machines) is marked.
+
+![What Hawk recommends for this PC, with Install as recommended first and Choose myself below](images/setup-recommended.png)
+
+With **Choose myself**, each choice that's looser says what it lets someone do. The last
+page lists them all, before anything is installed.
+
 Then it installs to `C:\Program Files\Hawk\Agent`, registers `HawkAgent`
 (LocalSystem, starts at boot, restarts if it ever fails), lets services
 press `Ctrl+Alt+Del` (Windows' `SoftwareSASGeneration` policy, for
@@ -87,9 +97,16 @@ hawk-setup install agent --relay relay.example.com --pin wqsPIpg8...xW0= --code 
 | `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
 | `--files` | `on` or `off`: file transfer into and out of one folder. Off on a new machine; left out, a repair keeps what's set. |
 | `--shell` | `on` or `off`: a shell for the owner and those they allow one. Off on a new machine; left out, a repair keeps what's set. |
+| `--system` | `on` or `off`: shells as System too, for those who may. Off on a new machine; left out, a repair keeps what's set. |
+| `--screens` | `all` or `primary`: which screens can be watched. `all` on a new machine; left out, a repair keeps what's set. |
+| `--clipboard` | `sync`, `pull` or `off`: whether [what's copied on the PC](/docs/machine-config#clipboard) can be read. `pull` on a new machine; left out, a repair keeps what's set. |
 | `--loosen-from-afar` | `on`, `wait` or `off`: whether shells, files and whatever else lets people do more can be turned on [from the dashboard and its fleet](/docs/machine-config#letting-people-do-more-from-afar), or only at the PC. With `wait`, its fleet can, and it counts a day later. Off on a new machine; left out, a repair keeps what's set. |
 | `--new-access` | `auto`, `wait` or `accept`: whether somebody who's given access has it [at once, a day later, or once it's accepted at the PC](/docs/machine-config#new-access). `auto` on a new machine; left out, a repair keeps what's set. |
 | `--quiet` | Print only warnings and errors. |
+
+What's left out on a new machine is as recommended, by Hawk and by your
+[relay](/docs/relay#recommend-settings-for-new-machines). It ends by saying what's looser than
+that, and what it lets someone do.
 
 Run it again with a different `--relay` or `--pin` to change them; the
 enrollment is kept. Without `--code`, an enrolled machine stays enrolled.
@@ -137,8 +154,9 @@ mouse and keyboard. There's no sound or clipboard yet. The agent is one program,
    **Shells, scripts and files are off**, as on Windows. Add `--shell on` or
    `--files on` to have them, or turn them on later in its
    [config file](#its-config-file). With `--loosen-from-afar on`, you can turn
-   them on from the dashboard too. `--new-access` is
-   [there as well](/docs/machine-config#new-access).
+   them on from the dashboard too. `--new-access`, `--system` and `--screens` are
+   there as well, as [on Windows](#from-a-terminal). What you leave out is as Hawk and
+   your relay recommend, and it says what's looser than that.
 
 That's all: it runs now, and whenever the machine does. It needs systemd, which
 most distributions have. Its log is `journalctl -u hawk-agent`.

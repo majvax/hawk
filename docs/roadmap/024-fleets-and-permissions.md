@@ -1,6 +1,6 @@
 # Fleets, groups and permissions
 
-*Status: started. Fleets inside fleets, groups, settings for a fleet, who decides for a machine and the second person are built. What setup recommends is still to come, and so is everything from step 6 on. It replaces the fixed modes first planned in [#27](https://github.com/majvax/hawk/issues/27).*
+*Status: started. Fleets inside fleets, groups, settings for a fleet, who decides for a machine, the second person and what setup recommends are built. Everything from step 6 on is still to come. It replaces the fixed modes first planned in [#27](https://github.com/majvax/hawk/issues/27).*
 
 Today a machine has one owner, and a share has one of three roles. That does for
 someone and their friends. It doesn't for a company where three people look after
@@ -301,7 +301,8 @@ a setting opens. So setup recommends:
 - **A relay can only recommend something stricter** than Hawk does. Otherwise a dishonest
   one would talk people into opening their computers. Setup ignores the rest.
 - It stays a recommendation: it's their computer. Later, the machine's page shows what's
-  looser than recommended, with a way to tighten it.
+  looser than recommended, with a way to tighten it. What its fleet decides isn't
+  listed: that was agreed to there, and warning of it on 500 machines would say nothing.
 
 On a managed relay it's the fleet that decides, signed by its people, and setup only
 says what it is.

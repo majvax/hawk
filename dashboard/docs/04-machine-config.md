@@ -120,6 +120,15 @@ it).
 - If the file was edited on the machine since the tab loaded it, the
   change is refused and the tab shows the file as it is now.
 
+### More than recommended
+
+At the top, the tab lists what lets people do more than Hawk recommends, or than your
+[relay](/docs/relay#recommend-settings-for-new-machines) does, and what that opens. **Set to
+off** beside it puts it back; then **Save**. It's only a reminder: if you want terminals on,
+leave them on. What a fleet decides isn't listed, since it was agreed to there.
+
+![A machine's Config tab, listing terminals, files and all screens as more than recommended, each with a button to set it back](images/looser.png)
+
 ## Letting people do more from afar
 
 Whoever gets into your account shouldn't be able to turn on terminals on your computer
@@ -169,7 +178,7 @@ wait_hours = 24
 It's for whatever gives somebody more: a share, a group, another tick, a later end. **Taking
 away always counts at once.** The owner of the fleet has everything from the start.
 
-While installing it's `--new-access auto`, `wait` or `accept`, or **New access** in the
+While installing it's `--new-access auto`, `wait` or `accept`, or **New access counts** in the
 setup window.
 
 ### What waits
