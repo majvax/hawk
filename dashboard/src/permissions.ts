@@ -1,6 +1,7 @@
 // What there is to allow on a machine, as people are shown it, and the
 // ready-made sets. The names are client/src/may.rs's, which the machines go
 // by; client/tests/vectors.json holds both to the same.
+import { type Account, nameOf, named } from "./accounts.js";
 import type { Feature, Machine, PowerAction } from "./protocol.js";
 import { Permissions } from "./security/fleet.js";
 
@@ -11,9 +12,6 @@ export type Permission =
   | "screen.sas"
   | "clipboard.read"
   | "clipboard.paste"
-  | "files.see"
-  | "files.get"
-  | "files.send"
   | "files.drop"
   | "terminal.keep"
   | "scripts.wait"
@@ -36,9 +34,17 @@ export type Permission =
   | "machine.rename"
   | AsAccount;
 
-// Done as one of the computer's accounts, which is part of the permission.
-export type AccountPermission = "terminal.open" | "scripts.run" | "health.end";
-type AsAccount = `${AccountPermission}@${"user" | "system"}`;
+// Done as one of the computer's accounts, which is part of the permission. As
+// "any", it's as any person's, without its password.
+export type AccountPermission =
+  | "terminal.open"
+  | "scripts.run"
+  | "files.see"
+  | "files.get"
+  | "files.send"
+  | "health.end";
+export type Whose = Account | "any";
+type AsAccount = `${AccountPermission}@${Whose}`;
 
 export interface Tick {
   id: Permission;
@@ -57,6 +63,12 @@ export interface Section {
   ticks: Tick[];
 }
 
+// One of a computer's accounts, or a kind of them, and what may be done as it.
+export interface AccountSection extends Section {
+  whose: Whose;
+  hint: string;
+}
+
 export const SECTIONS: Section[] = [
   {
     name: "Screen",
@@ -73,21 +85,12 @@ export const SECTIONS: Section[] = [
       { id: "screen.sas", label: "Ctrl+Alt+Del", hint: "On Windows", needs: "screen.watch" },
       { id: "clipboard.read", label: "Read the clipboard", hint: "Text and pictures", needs: "screen.watch" },
       { id: "clipboard.paste", label: "Paste into it", hint: "Text and pictures", needs: "screen.watch" },
-    ],
-  },
-  {
-    name: "Files",
-    feature: "files",
-    ticks: [
-      { id: "files.see", label: "See the drop folder" },
-      { id: "files.get", label: "Get files", hint: "Out of the drop folder", needs: "files.see" },
-      { id: "files.send", label: "Send files", hint: "Into the drop folder" },
       {
         id: "files.drop",
         label: "Drop files on the screen",
         hint: "Where the pointer is: the desktop, an open folder, a program",
-        needs: "files.send",
-        feature: "screen",
+        needs: "files.send@user",
+        feature: "files",
       },
     ],
   },
@@ -95,19 +98,7 @@ export const SECTIONS: Section[] = [
     name: "Terminal and scripts",
     feature: "shell",
     ticks: [
-      { id: "terminal.open@user", label: "Terminal", hint: "As the signed-in user, with all their files" },
-      {
-        id: "terminal.open@system",
-        label: "Terminal as System",
-        hint: "Root on Linux. It can't be fully taken back: they could leave themselves another way in",
-      },
       { id: "terminal.keep", label: "Leave terminals running", hint: "And come back to them" },
-      { id: "scripts.run@user", label: "Run scripts", hint: "As the signed-in user: the same as a terminal" },
-      {
-        id: "scripts.run@system",
-        label: "Run scripts as System",
-        hint: "Root on Linux. It can't be fully taken back either",
-      },
       { id: "scripts.wait", label: "Scripts for when it's off", hint: "They wait, and run later" },
       { id: "scripts.schedule", label: "Schedules", hint: "Have scripts run again and again" },
     ],
@@ -119,18 +110,6 @@ export const SECTIONS: Section[] = [
       { id: "health.numbers", label: "Numbers", hint: "Processor, memory, disks and network, live" },
       { id: "health.history", label: "History", hint: "The same over time", needs: "health.numbers" },
       { id: "health.processes", label: "Processes", hint: "See what's running" },
-      {
-        id: "health.end@user",
-        label: "End processes",
-        hint: "Those of the signed-in user",
-        needs: "health.processes",
-      },
-      {
-        id: "health.end@system",
-        label: "End any process",
-        hint: "Other accounts' and the computer's own too",
-        needs: "health.processes",
-      },
       { id: "health.hardware", label: "Hardware", hint: "The model, disks and graphics card" },
       { id: "health.programs", label: "Installed programs" },
       { id: "alerts.see", label: "See alerts", hint: "What's watched, and what happened" },
@@ -160,8 +139,77 @@ export const SECTIONS: Section[] = [
 
 const TICKS = SECTIONS.flatMap(({ ticks }) => ticks);
 
+type Fits = (feature: Feature) => boolean;
+
+interface AccountTick {
+  name: AccountPermission;
+  label: string;
+  hint?: string;
+  needs?: AccountPermission | "health.processes";
+  feature: Feature;
+  // Never as System.
+  peoples?: boolean;
+}
+
+export const ACCOUNT_TICKS: AccountTick[] = [
+  { name: "terminal.open", label: "Terminal", feature: "shell" },
+  { name: "scripts.run", label: "Run scripts", hint: "The same as a terminal", feature: "shell" },
+  { name: "files.see", label: "See the drop folder", feature: "files", peoples: true },
+  { name: "files.get", label: "Get files", hint: "Out of the drop folder", needs: "files.see", feature: "files", peoples: true },
+  { name: "files.send", label: "Send files", hint: "Into the drop folder", feature: "files", peoples: true },
+  { name: "health.end", label: "End processes", hint: "Those of the account", needs: "health.processes", feature: "metrics" },
+];
+
+const WHOSE: Record<"user" | "named" | "any" | "system", string> = {
+  user: "Whoever is at the computer, with all their files",
+  named: "Signed in or not. On Linux, one with sudo and no password is as good as root",
+  any: "Every person's, without their password. On Linux, one with sudo and no password is as good as root",
+  system: "Root on Linux, where the machine allows it. It can't be fully taken back: they could leave themselves another way in",
+};
+
+function accountSection(whose: Whose): AccountSection {
+  const name = nameOf(whose);
+  const kind = name !== null ? "named" : (whose as "user" | "any" | "system");
+  const names = { user: "As the signed-in user", named: `As ${name}`, any: "As any account", system: "As System" };
+  const ticks = ACCOUNT_TICKS.filter(({ peoples }) => whose !== "system" || peoples !== true);
+  return {
+    whose,
+    name: names[kind],
+    hint: WHOSE[kind],
+    ticks: ticks.map(({ name: permission, label, hint, needs, feature }) => ({
+      id: `${permission}@${whose}`,
+      label: whose === "system" && permission === "health.end" ? "End any process" : label,
+      hint: whose === "system" && permission === "health.end" ? "The computer's own too" : hint,
+      needs: needs === undefined || needs === "health.processes" ? needs : `${needs}@${whose}`,
+      feature,
+    })),
+  };
+}
+
+// The names there's something of among these.
+export function accountsIn(permissions: readonly string[]): string[] {
+  const names = permissions.flatMap((permission) => nameOf(permission.slice(permission.indexOf("@") + 1)) ?? []);
+  return [...new Set(names)].sort();
+}
+
+// What there is to tick for each account: `names` are those by name.
+export function accountSections(names: readonly string[], fits: Fits): AccountSection[] {
+  return (["user", ...names.map(named), "any", "system"] as const)
+    .map(accountSection)
+    .map((section) => ({ ...section, ticks: section.ticks.filter(({ feature }) => feature === undefined || fits(feature)) }))
+    .filter(({ ticks }) => ticks.length > 0);
+}
+
+// Why a name can't be added; null if it can.
+export function nameProblem(name: string): string | null {
+  if (["root", "system", "nt authority\\system"].includes(name.toLowerCase())) return "That's System, which has ticks of its own.";
+  // They go in a list with commas, sealed as text of so many bytes.
+  if (/[,\p{Cc}]/u.test(name) || new TextEncoder().encode(name).length > 200) return "No account is called that.";
+  return null;
+}
+
 const VIEW = ["screen.watch", "screen.sound", "clipboard.read"];
-const FILES = ["files.see", "files.get", "files.send"];
+const FILES = ["files.see@user", "files.get@user", "files.send@user"];
 const ALL_POWER = ["power.lock", "power.sign-out", "power.restart", "power.sleep", "power.shut-down"];
 const TERMINAL = ["terminal.open@user", "terminal.keep", "scripts.run@user", "scripts.wait"];
 const HEALTH = [
@@ -205,8 +253,6 @@ export const SETS: Preset[] = [
   { name: "Administrators", permissions: EVERYTHING },
 ];
 
-type Fits = (feature: Feature) => boolean;
-
 // What there is to tick on a machine, by what it has.
 export function sectionsFor(fits: Fits): Section[] {
   return SECTIONS.filter(({ feature }) => feature === undefined || fits(feature)).map((section) => ({
@@ -217,21 +263,43 @@ export function sectionsFor(fits: Fits): Section[] {
 
 // The sets there are for it, without what it doesn't have.
 export function setsFor(fits: Fits): Preset[] {
-  const there = new Set<string>(sectionsFor(fits).flatMap(({ ticks }) => ticks.map(({ id }) => id)));
+  const sections = [...sectionsFor(fits), ...accountSections([], fits)];
+  const there = new Set<string>(sections.flatMap(({ ticks }) => ticks.map(({ id }) => id)));
   return SETS.filter(({ feature }) => feature === undefined || fits(feature))
     .map((set) => ({ ...set, permissions: set.permissions.filter((id) => id.startsWith("*") || there.has(id)) }))
     .filter(({ permissions }) => permissions.length > 0);
 }
+
+// What's ticked before anything is chosen: nothing that opens a terminal.
+export const firstSet = (fits: Fits): string[] =>
+  setsFor(fits).find(({ permissions }) => !new Permissions(new Set(permissions)).hasAsAny("terminal.open"))?.permissions ?? [];
 
 const same = (one: readonly string[], other: readonly string[]): boolean =>
   one.length === other.length && one.every((permission) => other.includes(permission));
 
 // Every one there is, each by itself.
 function each(permissions: readonly string[]): Set<string> {
-  const has = new Permissions(new Set(permissions));
-  const other = permissions.filter((permission) => !permission.startsWith("*"));
-  return new Set([...TICKS.map(({ id }) => id).filter((id) => has.has(id)), ...other]);
+  return new Set(
+    permissions.flatMap((permission) => {
+      if (permission === "*") return TICKS.map(({ id }) => id as string);
+      if (!permission.startsWith("*@")) return [permission];
+      const whose = permission.slice(2) as Whose | "*";
+      return (whose === "*" ? (["any", "system"] as const) : [whose]).flatMap((one) => accountSection(one).ticks.map(({ id }) => id));
+    }),
+  );
 }
+
+function needsOf(id: string): string | undefined {
+  const at = id.indexOf("@");
+  if (at < 0) return TICKS.find((tick) => tick.id === id)?.needs;
+  return accountSection(id.slice(at + 1) as Whose).ticks.find((tick) => tick.id === id)?.needs;
+}
+
+const includes = (permissions: Iterable<string>, id: string): boolean => new Permissions(new Set(permissions)).has(id);
+
+// Whether it's had only because "any account" is: it goes with that tick.
+export const implied = (permissions: readonly string[], id: string): boolean =>
+  id.includes("@") && includes(permissions, id) && !each(permissions).has(id);
 
 // With a tick changed, and what goes with it: "Mouse and keyboard" ticks
 // "Watch the screen", and goes when that does.
@@ -239,19 +307,37 @@ export function ticked(permissions: readonly string[], id: Permission, on: boole
   const all = each(permissions);
   if (on === all.has(id)) return [...permissions];
   if (on) {
-    for (let next: Permission | undefined = id; next !== undefined; ) {
-      all.add(next);
-      next = TICKS.find((tick) => tick.id === next)?.needs;
+    for (let next: string | undefined = id; next !== undefined; next = needsOf(next)) {
+      if (!includes(all, next)) all.add(next);
     }
   } else {
-    const gone: string[] = [id];
-    for (const next of gone) {
-      all.delete(next);
-      gone.push(...TICKS.filter(({ needs }) => needs === next).map((tick) => tick.id));
+    const unmet = (one: string): boolean => {
+      const need = needsOf(one);
+      return need !== undefined && !includes(all, need);
+    };
+    // Those that did without before still do.
+    const kept = [...all].filter((one) => !unmet(one));
+    all.delete(id);
+    for (let gone: string[] | null = null; gone === null || gone.length > 0; ) {
+      gone = kept.filter((one) => all.has(one) && unmet(one));
+      for (const one of gone) all.delete(one);
     }
   }
   return [...all];
 }
+
+// All there is as an account, taken away.
+export const withoutAccount = (permissions: readonly string[], name: string): string[] =>
+  permissions.filter((permission) => !permission.endsWith(`@account:${name}`));
+
+const PARTS: readonly (readonly [string, readonly string[]])[] = [
+  ["Screen", ["screen", "clipboard"]],
+  ["Files", ["files"]],
+  ["Terminal and scripts", ["terminal", "scripts"]],
+  ["Health", ["health", "alerts.see"]],
+  ["Power", ["power"]],
+  ["The machine", ["config", "machine", "alerts.change"]],
+];
 
 // In a word or two: the set it is, or the parts there's something of.
 export function summary(permissions: readonly string[], fits: Fits = () => true): string {
@@ -259,9 +345,17 @@ export function summary(permissions: readonly string[], fits: Fits = () => true)
   if (set !== undefined) return set.name;
   const has = new Permissions(new Set(permissions));
   if (has.has("*@*")) return "Owner";
-  const parts = SECTIONS.filter(({ ticks }) => ticks.some(({ id }) => has.has(id))).map(({ name }) => name);
+  const all = [...each(permissions)];
+  const parts = PARTS.filter(([, names]) => all.some((id) => names.some((name) => id.startsWith(name)))).map(([part]) => part);
   if (parts.length === 0) return "None";
-  return parts.length === SECTIONS.length ? "A bit of everything" : parts.join(", ");
+  // As the signed-in user goes without saying.
+  const others = [
+    ...accountsIn(all),
+    ...(all.some((id) => id.endsWith("@any")) ? ["any account"] : []),
+    ...(all.some((id) => id.endsWith("@system")) ? ["System"] : []),
+  ];
+  const as = others.length === 0 ? "" : ` (${all.some((id) => id.endsWith("@user")) ? "also " : ""}as ${others.join(", ")})`;
+  return `${parts.length === PARTS.length ? "A bit of everything" : parts.join(", ")}${as}`;
 }
 
 export const POWER: Record<PowerAction, Permission> = {
@@ -284,9 +378,21 @@ export function permissionsOf({ permissions }: Pick<Machine, "permissions">): Pe
 export const may = (machine: Pick<Machine, "permissions">, permission: Permission): boolean =>
   permissionsOf(machine).has(permission);
 
+export const mayAs = (machine: Pick<Machine, "permissions">, name: AccountPermission, whose: Whose): boolean =>
+  permissionsOf(machine).has(`${name}@${whose}`);
+
 export const mayOpenTerminals = (machine: Pick<Machine, "permissions">): boolean =>
   permissionsOf(machine).hasAsAny("terminal.open");
 export const mayRunScripts = (machine: Pick<Machine, "permissions">): boolean =>
   permissionsOf(machine).hasAsAny("scripts.run");
 export const mayUseFiles = (machine: Pick<Machine, "permissions">): boolean =>
-  (["files.see", "files.get", "files.send", "files.drop"] as const).some((name) => may(machine, name));
+  (["files.see", "files.get", "files.send"] as const).some((name) => permissionsOf(machine).hasAsAny(name)) ||
+  may(machine, "files.drop");
+
+// Whose files are shown first.
+export function filesAccount(machine: Pick<Machine, "permissions">): Account {
+  const as = (account: Account): boolean =>
+    (["files.see", "files.get", "files.send"] as const).some((name) => mayAs(machine, name, account));
+  const [first] = accountsIn(machine.permissions).map(named).filter(as);
+  return as("user") ? "user" : (first ?? "user");
+}

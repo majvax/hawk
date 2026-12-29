@@ -1,8 +1,10 @@
 import { type DragEvent, type JSX, useRef, useState } from "react";
 
+import { nameOf } from "../accounts.js";
 import { type RemoteFile, type Transfer, memorySink, pickFileSink } from "../transfer/fileTransfers.js";
 import { droppedItems } from "../transfer/folders.js";
 import type { FileActions, FilesState } from "../useDashboard.js";
+import { AccountPicker } from "./AccountPicker.js";
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -46,6 +48,7 @@ function TransferRow({ transfer, actions }: { transfer: Transfer; actions: FileA
             {transfer.direction === "up" ? "↑" : "↓"}
           </span>
           <span className="truncate">{transfer.name}</span>
+          {nameOf(transfer.account) !== null && <span className="tag">{nameOf(transfer.account)}</span>}
         </div>
       </td>
       <td className="num muted">{formatBytes(transfer.size)}</td>
@@ -86,14 +89,16 @@ export function FilesPanel({
   see,
   get,
   send,
+  any,
 }: {
   files: FilesState;
   actions: FileActions;
   connected: boolean;
-  // What of it they may.
+  // What of it they may, as the account that's chosen.
   see: boolean;
   get: boolean;
   send: boolean;
+  any: boolean; // of any person's
 }): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
@@ -132,8 +137,18 @@ export function FilesPanel({
       <div className="files-head">
         <span className="files-title">Files</span>
         <span className="muted truncate" title={files.listing?.dir}>
-          {files.listing !== null ? files.listing.dir : "the machine's drop folder"}
+          {files.listing !== null && files.listing.dir !== "" ? files.listing.dir : "the machine's drop folder"}
         </span>
+        {(files.accounts.length > 1 || any) && (
+          <AccountPicker
+            label="Whose files"
+            value={files.account}
+            offered={files.accounts}
+            any={any}
+            disabled={!connected}
+            onChange={actions.choose}
+          />
+        )}
         <span className="spacer" />
         {see && (
           <button type="button" className="btn btn-sm btn-ghost" onClick={actions.list} disabled={!connected}>
@@ -170,6 +185,7 @@ export function FilesPanel({
       )}
 
       {files.listingError !== null && <div className="empty">{files.listingError}</div>}
+      {files.listing !== null && files.listing.problem !== null && <div className="empty">{files.listing.problem}.</div>}
       {!see && <div className="empty">Drop files or folders here to send them. You may not see what's on the machine.</div>}
       <div className="table-wrap" hidden={!see}>
         <table className="table">
@@ -182,7 +198,7 @@ export function FilesPanel({
             </tr>
           </thead>
           <tbody>
-            {files.listing !== null && files.listing.files.length === 0 && (
+            {files.listing !== null && files.listing.problem === null && files.listing.files.length === 0 && (
               <tr>
                 <td colSpan={4} className="muted">
                   Nothing here yet.

@@ -111,7 +111,7 @@ describe("the script runner", () => {
     const { runner, machines, order, take, answer, result, other } = world();
     const id = runner.run({ ...order, machines: ["a", "b"] }, machines);
     await settled();
-    const header = { id, name: "Try", language: "shell", minutes: 10, length: 7 };
+    const header = { id, name: "Try", language: "shell", minutes: 10, account: "user", length: 7 };
     expect(take()).toEqual(["a", "b"].map((name) => ({ machine: name, op: SCRIPT_OP.run, header, data: "echo hi" })));
     expect(result("a")?.phase).toBe("sending");
 
@@ -262,7 +262,7 @@ describe("the script runner", () => {
   });
 
   const when = { every: "days", hours: 6, days: [1, 2, 3, 4, 5, 6, 7], day: 1, hour: 3, minute: 0 } as const;
-  const night = { name: "Backup", language: "shell", minutes: 10, system: false, when: { ...when, days: [...when.days] }, catchUp: true };
+  const night = { name: "Backup", language: "shell", minutes: 10, account: "user", when: { ...when, days: [...when.days] }, catchUp: true };
   const kept = (id: string, more: object = {}) => ({ ...night, id, when, catch_up: true, paused: false, next: 5, ...more });
 
   test("a schedule goes to each machine, and says how it is there", async () => {
@@ -275,7 +275,7 @@ describe("the script runner", () => {
       const to = said.filter((one) => one.machine === name);
       expect(to.map(({ op, data }) => [op, data.length])).toEqual([[SCRIPT_OP.schedule, PART_BYTES], [SCRIPT_OP.part, 5]]);
     }
-    expect(said[0]?.header).toEqual({ id, name: "Backup", language: "shell", minutes: 10, length: PART_BYTES + 5, when, catch_up: true, paused: false });
+    expect(said[0]?.header).toEqual({ id, name: "Backup", language: "shell", minutes: 10, account: "user", length: PART_BYTES + 5, when, catch_up: true, paused: false });
     expect(id.length).toBeLessThanOrEqual(24);
 
     answer("a", SCRIPT_OP.scheduled, { id, last: true }, JSON.stringify([kept(id)]));
@@ -371,7 +371,7 @@ describe("copies on the relay", () => {
     const { runner, machines, order, take } = world({ hand: async (id) => handed(id) });
     runner.run({ ...order, machines: ["a", "b"] }, machines);
     const when = { every: "days", days: [1], hour: 3, minute: 0 } as never;
-    runner.schedule({ ...order, system: false, when, catchUp: true, machines: ["a"] }, machines);
+    runner.schedule({ ...order, account: "user", when, catchUp: true, machines: ["a"] }, machines);
     await settled();
     const got = take().map(({ machine: to, op, header }) => [to, op, header.copy]);
     expect(got).toContainEqual(["a", SCRIPT_OP.run, handed("a")]);

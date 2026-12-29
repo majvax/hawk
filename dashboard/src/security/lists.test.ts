@@ -136,8 +136,8 @@ describe("fleets", () => {
     const after = await lists.share(kim.identity, fleet, given);
     expect(lists.sharesOf(after.fleet, "m1")).toEqual([given]);
     expect(lists.sharesOf(fleet, "m1")).toEqual([]);
-    const changed = await lists.share(kim.identity, after.fleet, { ...given, permissions: ["files.see"], until: null });
-    expect(lists.sharesOf(changed.fleet, "m1")).toEqual([{ ...given, permissions: ["files.see"], until: null }]);
+    const changed = await lists.share(kim.identity, after.fleet, { ...given, permissions: ["files.see@user"], until: null });
+    expect(lists.sharesOf(changed.fleet, "m1")).toEqual([{ ...given, permissions: ["files.see@user"], until: null }]);
     expect(lists.sharesOf((await lists.unshare(kim.identity, changed.fleet, given)).fleet, "m1")).toEqual([]);
     await lists.removeMachine(kim.identity, machine);
     expect(await trustMachine(kim.identity, machine)).toEqual({ ok: false, reason: "not-listed" });

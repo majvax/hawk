@@ -7,7 +7,7 @@ import type { Terms } from "./saved.js";
 (globalThis as { window?: unknown }).window ??= globalThis;
 const { loadSaved, newSavedId, sealSaved } = await import("./saved.js");
 
-const terms = (name: string): Terms => ({ name, language: "shell", minutes: 10, system: false, script: `echo ${name}\n` });
+const terms = (name: string): Terms => ({ name, language: "shell", minutes: 10, account: "user", script: `echo ${name}\n` });
 
 describe("saved scripts", () => {
   const real = globalThis.fetch;

@@ -1,6 +1,7 @@
 // Scripts that run by themselves: how the machines tell of them, and how
 // that's shown. The machines work out when each is due (agent/linux/src/schedule.rs
 // and agent/windows/service/schedule.hpp), by their own clocks.
+import { type Account, accountOf } from "../accounts.js";
 import { type RunRecord, parseRun } from "./protocol.js";
 
 // Those of the fields that `every` needs; the others don't matter.
@@ -30,7 +31,7 @@ export interface Schedule {
   name: string;
   language: string;
   minutes: number;
-  system: boolean;
+  account: Account;
   when: When;
   catchUp: boolean; // one missed while the machine was off runs once it's back
   paused: boolean;
@@ -66,7 +67,7 @@ export function parseSchedule(raw: unknown): Schedule | null {
     name: typeof name === "string" ? name : "Script",
     language: typeof language === "string" ? language : "",
     minutes: typeof minutes === "number" ? minutes : 0,
-    system: account === "system",
+    account: accountOf(account),
     when: parsed,
     catchUp: catch_up === true,
     paused: paused === true,
@@ -108,8 +109,8 @@ export function describeWhen(when: When): string {
 
 // Everything but when it's next and how it went: whether two machines have
 // the same.
-export const termsOf = ({ name, language, minutes, system, when, catchUp, paused }: Schedule): string =>
-  JSON.stringify([name, language, minutes, system, describeWhen(when), catchUp, paused]);
+export const termsOf = ({ name, language, minutes, account, when, catchUp, paused }: Schedule): string =>
+  JSON.stringify([name, language, minutes, account, describeWhen(when), catchUp, paused]);
 
 // By schedule, the machines that have it together. `plans` has those sent from
 // here, for one that no machine has said it has.

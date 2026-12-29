@@ -1,7 +1,9 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import type { Account, OfferedAccount } from "./accounts.js";
 import { getSession } from "./api.js";
 import { IN_APP } from "./desktop.js";
+import { filesAccount } from "./permissions.js";
 import { socketProtocols, socketUrl } from "./relay.js";
 import {
   type EndProcessAnswer,
@@ -178,16 +180,22 @@ const CLIPBOARD_WAIT_MS = 5000;
 export interface FilesState {
   // Whether the machine lets this viewer send and fetch files.
   enabled: boolean;
+  account: Account; // whose folder it's about
   listing: Listing | null;
+  accounts: OfferedAccount[]; // those there are to choose from
+  places: boolean; // files can go where they're let go on the screen
   listingError: string | null;
   transfers: Transfer[];
 }
 
-const NO_FILES: FilesState = { enabled: false, listing: null, listingError: null, transfers: [] };
+const NO_FILES: FilesState = { enabled: false, account: "user", accounts: [], places: false, listing: null, listingError: null, transfers: [] };
 
 export interface FileActions {
   list: () => void;
-  upload: (files: (File | Folder)[], place?: { x: number; y: number }) => void;
+  // Another account's folder.
+  choose: (account: Account) => void;
+  // To the account that's chosen, or else this one.
+  upload: (files: (File | Folder)[], to?: { place?: { x: number; y: number }; account?: Account }) => void;
   download: (file: RemoteFile, sink: Sink) => void;
   cancel: (id: string) => void;
   retry: (id: string) => void;
@@ -528,7 +536,11 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
           ? NO_FILES
           : {
               enabled: filesEnabledRef.current,
-              listing: manager.listing,
+              account: manager.account,
+              // Not another account's, while this one's is on its way.
+              listing: manager.listing?.account === manager.account ? manager.listing : null,
+              accounts: manager.listing?.accounts ?? [],
+              places: manager.listing?.places === true,
               listingError: manager.listingError,
               transfers: manager.snapshot(),
             },
@@ -948,8 +960,9 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   // Fresh transfers and shells for the machine now being viewed (null: none).
   const resetTools = useCallback(
     (deviceId: string | null): void => {
+      const machine = machinesRef.current.find(({ id }) => id === deviceId);
       fileManagerRef.current?.close();
-      fileManagerRef.current = deviceId === null ? null : new FileManager(publishFiles);
+      fileManagerRef.current = machine === undefined ? null : new FileManager(publishFiles, filesAccount(machine));
       filesEnabledRef.current = false;
       publishFiles();
       shellManagerRef.current?.leave();
@@ -1621,10 +1634,12 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
 
   const fileActions = useRef<FileActions>({
     list: () => fileManagerRef.current?.list(),
-    upload: (picked, place) => {
+    choose: (account) => fileManagerRef.current?.choose(account),
+    upload: (picked, { place, account } = {}) => {
       fileManagerRef.current?.upload(
         picked,
         place === undefined ? null : { ...place, display: displayRef.current ?? "" },
+        account,
       );
     },
     download: (file, sink) => fileManagerRef.current?.download(file, sink),

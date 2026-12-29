@@ -55,11 +55,11 @@ describe("formats shared with the native client", () => {
   test("saved scripts open, and only as what they are", async () => {
     const key = await storeKeyOf(fromBase64(saved.privateKey));
     const { name, language, minutes, at } = saved.header;
-    const opened = { name, language, minutes, system: true, script: saved.script, at };
+    const opened = { name, language, minutes, account: "system" as const, script: saved.script, at };
     expect(await openSaved(key, saved.id, saved.sealed)).toEqual(opened);
-    expect(await openSaved(key, "a", await sealSaved(key, "a", { ...opened, system: false }, 5))).toEqual({
+    expect(await openSaved(key, "a", await sealSaved(key, "a", { ...opened, account: "account:web" }, 5))).toEqual({
       ...opened,
-      system: false,
+      account: "account:web",
       at: 5,
     });
     await expect(openSaved(key, "another", saved.sealed)).rejects.toThrow();
@@ -74,7 +74,7 @@ describe("formats shared with the native client", () => {
 
     const storeKey = await storeKeyOf(fromBase64(saved.privateKey));
     const run = await openAbout(storeKey, waiting);
-    expect(run).toMatchObject({ id: "run-2", name: waiting.left.name, system: true, state: "waiting", sent: 1_800_000_000_000 });
+    expect(run).toMatchObject({ id: "run-2", name: waiting.left.name, account: "system", state: "waiting", sent: 1_800_000_000_000 });
     expect(await openAbout(storeKey, { ...waiting, run: "another" })).toBeNull();
   });
 

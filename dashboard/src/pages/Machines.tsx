@@ -19,7 +19,7 @@ import {
   type PowerAction,
   hasFeature,
 } from "../protocol.js";
-import { POWER, type Permission, may, mayOpenTerminals, mayUseFiles, summary } from "../permissions.js";
+import { POWER, type Permission, may, mayAs, mayOpenTerminals, mayUseFiles, summary } from "../permissions.js";
 import { canReadImages, canWriteImages, formatBytes, imageProblem } from "../transfer/clipboardImages.js";
 import { droppedItems } from "../transfer/folders.js";
 import { Alert, CodeBlock, CopyButton, Corners, Dot, Metric, Tag, errorMessage, useNow } from "../ui.js";
@@ -298,9 +298,10 @@ export function MachinesPage({
                     files={dashboard.files}
                     actions={dashboard.fileActions}
                     connected={connected}
-                    see={may(selected, "files.see")}
-                    get={may(selected, "files.get")}
-                    send={may(selected, "files.send")}
+                    see={mayAs(selected, "files.see", dashboard.files.account)}
+                    get={mayAs(selected, "files.get", dashboard.files.account)}
+                    send={mayAs(selected, "files.send", dashboard.files.account)}
+                    any={(["files.see", "files.get", "files.send"] as const).some((name) => mayAs(selected, name, "any"))}
                   />
                 )}
               </ToolTab>
@@ -809,7 +810,7 @@ function Viewer({
   // Ctrl+Alt+Del: elevated, as with input (it's a key press).
   const canSas = secured && viewing.sas === true && can("screen.sas") && elevated;
 
-  const canSendFiles = secured && files.enabled && can("files.send") && elevated;
+  const canSendFiles = secured && files.enabled && can("files.send@user") && elevated;
   // Without control, there may still be something here that takes a fresh code.
   const othersLocked =
     secured &&
@@ -817,14 +818,14 @@ function Viewer({
     !elevated &&
     ((viewing.power === true && POWER_ITEMS.some(({ action }) => can(POWER[action]))) ||
       (viewing.sas === true && can("screen.sas")) ||
-      (files.enabled && can("files.send")) ||
+      (files.enabled && can("files.send@user")) ||
       listsDevices);
   // Dropping files on the screen sends them: to where they're let go, if the
   // machine and this account's access allow it, or else to its drop folder. The Files
-  // tab follows them.
+  // tab follows them. The screen is the signed-in user's, and so are they.
   const placeOf = (event: DragEvent): { x: number; y: number } | undefined => {
     const picture = canvasRef.current?.getBoundingClientRect();
-    if (files.listing?.places !== true || !can("files.drop") || !onScreen || picture === undefined) return undefined;
+    if (!files.places || !can("files.drop") || !onScreen || picture === undefined) return undefined;
     const x = (event.clientX - picture.left) / Math.max(1, picture.width);
     const y = (event.clientY - picture.top) / Math.max(1, picture.height);
     return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : undefined;
@@ -849,7 +850,7 @@ function Viewer({
     const dropped = droppedItems(event.dataTransfer);
     if (dropped.length === 0) return;
     const place = placeOf(event);
-    fileActions.upload(dropped, place);
+    fileActions.upload(dropped, { place, account: "user" });
     const what = dropped.length === 1 ? (dropped[0]?.name ?? "a file") : `${dropped.length} items`;
     setDropNote(place !== undefined ? `Sending ${what} there.` : `Sending ${what} to the drop folder: see the Files tab.`);
   };
@@ -1950,6 +1951,7 @@ function ShellTab({
               actions={shellActions}
               connected={live}
               visible={shown && onThisMachine}
+              anyAccount={mayAs(viewing, "terminal.open", "any")}
             />
           </Suspense>
         </div>

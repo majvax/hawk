@@ -5,6 +5,7 @@
 // connection interrupts picks up where it stopped once the view is back:
 // the machine keeps a partial upload, and a download asks for the rest.
 
+import { type Account, type OfferedAccount, isAccount, parseOffered } from "../accounts.js";
 import { fromBase64, toBase64 } from "../security/crypto.js";
 import type { Folder } from "./folders.js";
 import { Sha256 } from "./sha256.js";
@@ -41,13 +42,15 @@ export interface RemoteFile {
 }
 
 export interface Listing {
+  account: Account; // whose drop folder it is
+  // Those whose files this viewer may do something with.
+  accounts: OfferedAccount[];
+  // Why there's no folder: nobody is signed in, say.
+  problem: string | null;
   dir: string;
   files: RemoteFile[];
-  // Whether files can go where they're let go on the screen. Not said by
-  // machines from before that.
-  places?: boolean;
-  // Whether it takes whole folders. Not said by machines from before that.
-  folders?: boolean;
+  // Whether files can go where they're let go on the screen.
+  places: boolean;
 }
 
 export type TransferState =
@@ -64,6 +67,7 @@ export interface Transfer {
   id: string;
   direction: "up" | "down";
   name: string;
+  account: Account; // whose folder it goes to or comes from
   size: number;
   moved: number; // bytes acknowledged (up) or written (down)
   state: TransferState;
@@ -135,8 +139,18 @@ interface ReplyHeader {
   message?: string;
 }
 
-function isListing(header: unknown): header is Listing {
-  return typeof header === "object" && header !== null && Array.isArray((header as Listing).files);
+function parseListing(raw: unknown): Listing | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { account, accounts, problem, dir, files, places } = raw as Record<string, unknown>;
+  if (!isAccount(account) || !Array.isArray(files)) return null;
+  return {
+    account,
+    accounts: parseOffered(accounts),
+    problem: typeof problem === "string" ? problem : null,
+    dir: typeof dir === "string" ? dir : "",
+    files: files as RemoteFile[],
+    places: places === true,
+  };
 }
 
 export class FileManager {
@@ -146,7 +160,11 @@ export class FileManager {
   private sender: FileSender | null = null;
   private groups: Group[] = [];
 
-  constructor(private readonly onChange: () => void) {}
+  constructor(
+    private readonly onChange: () => void,
+    // Whose folder is shown, and files are sent to.
+    public account: Account = "user",
+  ) {}
 
   // What the view's state is: a sender while it's secured, null once it
   // isn't. Interrupted transfers resume when one comes back.
@@ -172,15 +190,22 @@ export class FileManager {
 
   list(): void {
     this.listingError = null;
-    this.send(FILE_OP.list, {});
+    this.send(FILE_OP.list, { account: this.account });
+  }
+
+  choose(account: Account): void {
+    this.account = account;
+    this.list();
+    this.onChange();
   }
 
   snapshot(): Transfer[] {
     return [...this.transfers.values()].map(
-      ({ id, direction, name, size, moved, state, message, retryable, savedAs, placed }): Transfer => ({
+      ({ id, direction, name, account, size, moved, state, message, retryable, savedAs, placed }): Transfer => ({
         id,
         direction,
         name,
+        account,
         size,
         moved,
         state,
@@ -193,9 +218,9 @@ export class FileManager {
   }
 
   // Files and whole folders. At `place`, they go there once they're all on the machine; to be called
-  // when they're let go. Otherwise they stay in the drop folder.
-  upload(files: (File | Folder)[], place: Place | null = null): void {
-    const uploads = files.map((file) => this.add(file));
+  // when they're let go. Otherwise they stay in the drop folder. The screen is the signed-in user's.
+  upload(files: (File | Folder)[], place: Place | null = null, account = this.account): void {
+    const uploads = files.map((file) => this.add(file, account));
     if (place !== null && this.listing?.places === true && uploads.length > 0) {
       const id = crypto.randomUUID();
       if (this.send(FILE_OP.aim, { id, ...place })) {
@@ -208,13 +233,14 @@ export class FileManager {
     this.onChange();
   }
 
-  private add(picked: File | Folder): string {
+  private add(picked: File | Folder, account: Account): string {
     const [file, folder] = picked instanceof File ? [picked, null] : [null, picked];
     const id = crypto.randomUUID();
     this.transfers.set(id, {
       id,
       direction: "up",
       name: picked.name,
+      account,
       size: file?.size ?? 0,
       moved: 0,
       state: "queued",
@@ -259,6 +285,7 @@ export class FileManager {
       id,
       direction: "down",
       name: file.name,
+      account: this.account,
       size: file.size,
       moved: 0,
       state: "queued",
@@ -318,8 +345,7 @@ export class FileManager {
   // One opened message from the machine.
   handle(op: number, rawHeader: unknown, data: Uint8Array<ArrayBuffer>): void {
     if (op === FILE_OP.listing) {
-      if (isListing(rawHeader)) this.listing = rawHeader;
-      this.schedule(); // a folder may have waited to know whether it can go
+      this.listing = parseListing(rawHeader) ?? this.listing;
       this.onChange();
       return;
     }
@@ -405,18 +431,9 @@ export class FileManager {
         return;
       }
     }
-    const { id, name, size, sha256, folder } = upload;
-    if (folder !== null && this.listing?.folders !== true) {
-      if (this.listing === null) {
-        upload.state = "queued"; // its listing, on its way, will say
-      } else {
-        this.fail(upload, "this machine's Hawk takes no folders yet: update it, or make an archive of this one");
-      }
-      this.onChange();
-      return;
-    }
+    const { id, name, account, size, sha256, folder } = upload;
     upload.state = "waiting";
-    if (!this.send(FILE_OP.offer, { id, name, size, sha256, ...(folder !== null && { folder: true }) })) {
+    if (!this.send(FILE_OP.offer, { id, name, account, size, sha256, ...(folder !== null && { folder: true }) })) {
       upload.state = "interrupted";
     }
     this.onChange();
@@ -454,7 +471,7 @@ export class FileManager {
         const offset = upload.next;
         const data = new Uint8Array(await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer());
         if (upload.state !== "moving" || upload.next !== offset) return;
-        if (!this.send(FILE_OP.chunk, { id: upload.id, offset }, data)) {
+        if (!this.send(FILE_OP.chunk, { id: upload.id, account: upload.account, offset }, data)) {
           upload.state = "interrupted";
           this.onChange();
           return;
@@ -472,7 +489,7 @@ export class FileManager {
   private startDownload(download: Download): void {
     download.state = "waiting";
     download.expected = download.moved;
-    if (!this.send(FILE_OP.fetch, { id: download.id, name: download.name, offset: download.moved })) {
+    if (!this.send(FILE_OP.fetch, { id: download.id, name: download.name, account: download.account, offset: download.moved })) {
       download.state = "interrupted";
     }
   }
@@ -511,7 +528,7 @@ export class FileManager {
         }
         download.hash.update(data);
         download.moved += data.length;
-        this.send(FILE_OP.ack, { id: download.id, received: download.moved });
+        this.send(FILE_OP.ack, { id: download.id, account: download.account, received: download.moved });
       }
       if (download.moved === download.size) await this.finishDownload(download);
       this.onChange();

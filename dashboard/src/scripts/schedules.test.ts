@@ -16,7 +16,7 @@ test("when it runs, in words", () => {
 test("what a machine says of one", () => {
   const raw = { id: "a", name: "Backup", language: "shell", minutes: 5, when: { every: "days", days: [1], hour: 4 }, next: 9 };
   const schedule = parseSchedule({ ...raw, latest: { id: "a-1", state: "done", code: 0, schedule: "a" } });
-  expect(schedule).toMatchObject({ system: false, catchUp: false, paused: false, next: 9, latest: { code: 0, schedule: "a" } });
+  expect(schedule).toMatchObject({ account: "user", catchUp: false, paused: false, next: 9, latest: { code: 0, schedule: "a" } });
   expect(parseSchedule({ ...raw, when: { every: "blue moon" } })).toBeNull();
   expect(parseSchedule("no")).toBeNull();
   // The same but for when it's next, and not once it's paused.

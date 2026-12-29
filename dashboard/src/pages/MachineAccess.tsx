@@ -9,7 +9,7 @@
 import { type FormEvent, type JSX, useCallback, useEffect, useRef, useState } from "react";
 
 import { describeLimits, fleets, lookupUserKey, renameMachine } from "../api.js";
-import { may, setsFor, summary } from "../permissions.js";
+import { firstSet as firstSetFor, may, summary } from "../permissions.js";
 import { fingerprint, fromBase64 } from "../security/crypto.js";
 import { type EnrollmentCheck, checkEnrollment } from "../security/e2e.js";
 import type { Fleet } from "../security/fleet.js";
@@ -84,7 +84,7 @@ async function recipient(email: string): Promise<{ person: string; address: stri
 
 export function SharingPanel({ machine, identity }: { machine: Machine; identity: Identity }): JSX.Element {
   const fits = (feature: Feature): boolean => hasFeature(machine, feature);
-  const firstSet = setsFor(fits)[0]?.permissions ?? [];
+  const firstSet = firstSetFor(fits);
   const [fleet, setFleet] = useState<Fleet | null>(null);
   // Those for one visit that had it.
   const [used, setUsed] = useState<string[]>([]);
