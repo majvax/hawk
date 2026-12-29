@@ -100,7 +100,7 @@ public:
     // follows. Goes by it at once: whoever has nothing left is refused. `each`
     // is Access::take's.
     void take_changes(const std::vector<SignedStatement>& changes, bool more,
-                      const std::function<void(const Access::Above&)>& each = {});
+                      const Access::Each& each = {});
 
     // What this viewer may do now. Empty when they're gone or refused.
     [[nodiscard]] std::optional<Admission> who(std::uint64_t viewer);

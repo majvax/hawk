@@ -79,7 +79,9 @@ struct DisplaysTable {
 };
 
 struct RemoteTable {
-    std::optional<std::string> loosen;
+    std::optional<std::string>   loosen;
+    std::optional<std::string>   access;
+    std::optional<std::uint32_t> wait_hours;
 };
 
 struct LockedTable {
@@ -171,7 +173,7 @@ struct glz::meta<hawk::service::DisplaysTable> {
 template <>
 struct glz::meta<hawk::service::RemoteTable> {
     using T                     = hawk::service::RemoteTable;
-    static constexpr auto value = object("loosen", &T::loosen);
+    static constexpr auto value = object("loosen", &T::loosen, "access", &T::access, "wait_hours", &T::wait_hours);
 };
 
 template <>
@@ -415,17 +417,34 @@ using Checked = std::expected<T, std::string>;
     return config;
 }
 
+// In the order of Takes.
+constexpr std::array<std::string_view, 3> kLoosen{"auto", "wait", "machine"};
+constexpr std::array<std::string_view, 3> kNewAccess{"auto", "wait", "accept"};
+
 [[nodiscard]] Checked<RemoteConfig> remote_config(const std::vector<RemoteTable>& tables) {
     RemoteConfig config;
     if (tables.size() > 1) {
         return std::unexpected(more_than_one("remote"));
     }
-    if (!tables.empty() && tables.front().loosen.has_value()) {
-        const auto& loosen = *tables.front().loosen;
-        if (loosen != "auto" && loosen != "machine") {
-            return std::unexpected(std::format("remote loosen \"{}\" isn't one of auto or machine", loosen));
-        }
-        config.loosen = loosen == "auto";
+    if (tables.empty()) {
+        return config;
+    }
+    const auto& table = tables.front();
+    // In the order of Takes.
+    const auto takes = [](const std::optional<std::string>& said, std::span<const std::string_view> choices, Takes& into) {
+        const auto found = std::ranges::find(choices, said.value_or(std::string(choices[static_cast<std::size_t>(into)])));
+        into = static_cast<Takes>(found - choices.begin());
+        return found != choices.end();
+    };
+    if (!takes(table.loosen, kLoosen, config.loosen)) {
+        return std::unexpected(std::format("remote loosen \"{}\" isn't one of auto, wait or machine", *table.loosen));
+    }
+    if (!takes(table.access, kNewAccess, config.access)) {
+        return std::unexpected(std::format("remote access \"{}\" isn't one of auto, wait or accept", *table.access));
+    }
+    config.wait_hours = table.wait_hours.value_or(config.wait_hours);
+    if (config.wait_hours == 0 || config.wait_hours > max_wait_hours) {
+        return std::unexpected(std::format("remote wait_hours must be between 1 and {}", max_wait_hours));
     }
     return config;
 }
@@ -479,6 +498,7 @@ MachineConfig load_machine_config() {
         config.files.enabled = false;
         config.shell.enabled = false;
         config.relay.url.clear();
+        config.remote.access = Takes::here;
         config.locked = all_keys();
         config.mistaken = true;
         return config;
@@ -501,6 +521,7 @@ MachineConfig load_machine_config() {
         config.files.enabled = false;
         config.shell.enabled = false;
         config.relay.url.clear();
+        config.remote.access = Takes::here;
         config.locked = all_keys();
         config.mistaken = true;
         return config;
@@ -577,8 +598,10 @@ MachineConfig load_machine_config() {
         config.remote = *remote;
     } else {
         config.mistaken = true;
-        spdlog::error("config: {}; nothing can be loosened from afar until {} is fixed", remote.error(),
-                      kConfigPath.string());
+        spdlog::error("config: {}; nothing can be loosened from afar, and new access has to be accepted here, until "
+                      "{} is fixed",
+                      remote.error(), kConfigPath.string());
+        config.remote.access = Takes::here;
     }
     if (auto locked = locked_keys(parsed.locked); locked.has_value()) {
         config.locked = *locked;
@@ -642,7 +665,6 @@ constexpr std::array<std::string_view, 3> kClipboardModes{"off", "pull", "sync"}
 constexpr std::array<std::string_view, 2> kShareableDisplays{"all", "primary"};
 // The other way around than UpdatePolicy: further on is stricter.
 constexpr std::array<std::string_view, 3> kUpdatePolicies{"auto", "notify", "off"};
-constexpr std::array<std::string_view, 2> kLoosen{"auto", "machine"};
 constexpr std::array<std::string_view, 2> kUpdateChannels{"stable", "beta"};
 
 [[nodiscard]] std::string_view to_string(ClipboardMode mode) {
@@ -811,18 +833,42 @@ constexpr std::array kSettings{
     Setting{.key = "remote.loosen",
             .type = SettingType::choice,
             .description = "Whether what lets people do more (terminals, files, every screen) can be turned on from "
-                           "the dashboard and its fleet too: auto, or only at the machine. Only someone at the "
-                           "machine can set it back to auto.",
+                           "afar too: auto, wait (only by its fleet, and after wait_hours) or only at the machine. "
+                           "Only someone at the machine can set it back.",
             .choices = kLoosen,
             .afar = Afar::onwards,
             .value = [](const MachineConfig& c) -> SettingValue {
-                return std::string(kLoosen.at(c.remote.loosen ? 0 : 1));
+                return std::string(kLoosen.at(static_cast<std::size_t>(c.remote.loosen)));
             },
-            .set = [](MachineConfig& c, const SettingValue& v) { c.remote.loosen = place(kLoosen, v) == 0; }},
+            .set = [](MachineConfig& c, const SettingValue& v) { c.remote.loosen = static_cast<Takes>(place(kLoosen, v)); }},
+    Setting{.key = "remote.access",
+            .type = SettingType::choice,
+            .description = "When someone who is given access here, or more of it, has it: auto (at once), wait (after "
+                           "wait_hours) or accept (once someone at the machine accepts it). Only someone at the "
+                           "machine can set it back.",
+            .choices = kNewAccess,
+            .afar = Afar::onwards,
+            .value = [](const MachineConfig& c) -> SettingValue {
+                return std::string(kNewAccess.at(static_cast<std::size_t>(c.remote.access)));
+            },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.remote.access = static_cast<Takes>(place(kNewAccess, v)); }},
+    Setting{.key = "remote.wait_hours",
+            .type = SettingType::integer,
+            .description = "How long that is. Only someone at the machine can make it shorter.",
+            .min = 1,
+            .max = max_wait_hours,
+            .unit = "hours",
+            .afar = Afar::onwards,
+            .value = [](const MachineConfig& c) -> SettingValue { return std::uint64_t{c.remote.wait_hours}; },
+            .set = [](MachineConfig& c, const SettingValue& v) {
+                c.remote.wait_hours = static_cast<std::uint32_t>(std::get<std::uint64_t>(v));
+            }},
 };
 
-[[nodiscard]] bool may_loosen(const MachineConfig& config) {
-    return !config.mistaken && config.remote.loosen;
+// How far on a choice is, or a number.
+[[nodiscard]] std::uint64_t how_far(const Setting& setting, const SettingValue& value) {
+    const auto* number = std::get_if<std::uint64_t>(&value);
+    return number != nullptr ? *number : place(setting.choices, value);
 }
 
 // For Afar::stricter, whose choices have the loosest first and the strictest
@@ -882,24 +928,41 @@ bool is_locked(const MachineConfig& config, std::string_view key) {
            (key == "scripts.enabled" && listed("shell.enabled"));
 }
 
-std::vector<SettingValue> refused_values(const MachineConfig& config, const Setting& setting, bool may) {
-    if (setting.afar == Afar::stricter && !(may && may_loosen(config))) {
-        return {loosest(setting)};
-    }
-    if (setting.afar != Afar::onwards) {
-        return {};
-    }
-    std::vector<SettingValue> refused;
-    for (const auto choice : setting.choices.first(place(setting.choices, setting.value(config)))) {
-        refused.emplace_back(std::string(choice));
-    }
-    return refused;
+Terms terms(const MachineConfig& config) {
+    return {.access = config.remote.access,
+            .looser = config.mistaken ? Takes::here : config.remote.loosen,
+            .wait = std::int64_t{config.remote.wait_hours} * 3600};
 }
 
-MachineConfig within(const MachineConfig& file, const Fleets& fleets) {
+bool refuses(const MachineConfig& config, const Setting& setting, bool may_loosen, const SettingValue& value) {
+    switch (setting.afar) {
+        case Afar::stricter:
+            return value == loosest(setting) && !(may_loosen && terms(config).looser == Takes::now);
+        case Afar::onwards:
+            return how_far(setting, value) < how_far(setting, setting.value(config));
+        case Afar::any:
+        case Afar::none:
+            return false;
+    }
+    return true;
+}
+
+std::vector<SettingValue> refused_values(const MachineConfig& config, const Setting& setting, bool may_loosen) {
+    std::vector<SettingValue> values;
+    if (setting.type == SettingType::boolean) {
+        values = {true, false};
+    }
+    for (const auto choice : setting.choices) {
+        values.emplace_back(std::string(choice));
+    }
+    std::erase_if(values, [&](const SettingValue& value) { return !refuses(config, setting, may_loosen, value); });
+    return values;
+}
+
+MachineConfig within(const MachineConfig& file, const Above& above) {
     MachineConfig                      config = file;
     std::set<std::string, std::less<>> decided;
-    for (const auto& fleet : fleets) {
+    for (const auto& fleet : above.fleets) {
         for (const auto& [key, said] : fleet.settings) {
             const Setting* setting = find_setting(key);
             if (setting == nullptr || setting->set == nullptr || setting->afar == Afar::onwards ||
@@ -917,7 +980,9 @@ MachineConfig within(const MachineConfig& file, const Fleets& fleets) {
             decided.insert(key);
             // Where it isn't taken from afar the file's stands, and what's
             // further up has no say.
-            if (!stricter || *value != loosest(*setting) || may_loosen(file)) {
+            const auto looser = terms(file).looser;
+            if (!stricter || *value != loosest(*setting) || looser == Takes::now ||
+                (looser == Takes::later && !above.fresh.contains(key))) {
                 setting->set(config, *value);
                 config.fleets.insert_or_assign(key, fleet.name);
             }
@@ -926,9 +991,9 @@ MachineConfig within(const MachineConfig& file, const Fleets& fleets) {
     return config;
 }
 
-ConfigChanges onwards(const MachineConfig& file, const Fleets& fleets) {
+ConfigChanges onwards(const MachineConfig& file, const Above& above) {
     ConfigChanges changes;
-    for (const auto& fleet : fleets) {
+    for (const auto& fleet : above.fleets) {
         for (const auto& [key, said] : fleet.settings) {
             const Setting* setting = find_setting(key);
             if (setting == nullptr || setting->afar != Afar::onwards || is_locked(file, key)) {
@@ -937,7 +1002,7 @@ ConfigChanges onwards(const MachineConfig& file, const Fleets& fleets) {
             const auto value = read_value(*setting, said.value);
             const auto known = changes.find(key);
             const auto now = known != changes.end() ? known->second : setting->value(file);
-            if (value.has_value() && place(setting->choices, *value) > place(setting->choices, now)) {
+            if (value.has_value() && how_far(*setting, *value) > how_far(*setting, now)) {
                 changes.insert_or_assign(key, *value);
             }
         }

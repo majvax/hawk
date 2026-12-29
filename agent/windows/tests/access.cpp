@@ -23,6 +23,7 @@ namespace fs = std::filesystem;
 namespace may = hawk::service::may;
 using hawk::service::Access;
 using hawk::service::Permissions;
+using hawk::service::Takes;
 using hawk::test::Account;
 using hawk::test::Home;
 
@@ -176,6 +177,122 @@ void what_is_kept(const fs::path& folder) {
     check(!careful.open("m1", home.machine.name).has_value() && careful.number() == 0, "nor does no list at all");
 }
 
+constexpr auto kAtOnce = hawk::service::Terms{.access = Takes::now, .looser = Takes::here, .wait = 100};
+
+void what_waits() {
+    Home    home;
+    Account guest;
+    home.access.go_by({.access = Takes::later, .looser = Takes::here, .wait = 100});
+    home.share(guest, "screen.watch");
+    check(refuses(home.access.who(guest.name, kNow + 99), "waits a while") && home.access.who(home.owner.name, kNow).has_value(),
+          "what's new waits, but for the owner");
+    const auto waiting = home.access.waiting();
+    check(waiting.size() == 1 && waiting[0].number == 3 && waiting[0].until == kNow + 100 && waiting[0].by == "o@example.com" &&
+              waiting[0].people == std::vector<std::string>{"g@example.com"} && waiting[0].settings.empty(),
+          "and it says so");
+    check(!home.access.settle(kNow + 99) && home.access.settle(kNow + 100) && home.access.waiting().empty(), "until it has");
+    const auto who = home.access.who(guest.name, kNow + 100);
+    check(who.has_value(), "then it counts");
+    if (!who.has_value()) {
+        return;
+    }
+    home.share(guest, "screen.watch,terminal.open@user");
+    const auto some = home.access.again(*who, kNow + 1);
+    check(some.has_value() && some->may(may::watch) && !some->may_as(may::terminal, {}), "more of it waits, with the rest there");
+    const auto all = home.access.who(guest.name, kNow + 100);
+    check(all.has_value() && all->may_as(may::terminal, {}) && home.access.settle(kNow + 100), "for as long");
+    home.share(guest, "power.lock");
+    home.share(guest, "screen.watch");
+    check(refuses(home.access.who(guest.name, kNow), "waits a while") && home.access.waiting().size() == 2,
+          "taken away it's gone, and given back it's new");
+
+    // Out of the fleet, and in again.
+    check(home.access.settle(kNow + 100) && home.access.who(guest.name, kNow).has_value(), "that's over too");
+    home.change("remove-machine", {{"id", "m1"}});
+    home.change("add-machine", {{"id", "m1"}, {"key", home.machine.name}, {"into", "home"}});
+    check(home.access.who(home.owner.name, kNow).has_value() && !home.access.who(guest.name, kNow).has_value(),
+          "so is everything once the machine was gone");
+
+    // A clock that's far behind isn't done waiting once it's right.
+    home.changes.push_back(home.sign("group", {{"id", "g"}, {"name", "Us"}, {"permissions", "screen.watch"}, {"covers", "fleet:home"}}));
+    home.changes.push_back(home.sign("put", {{"group", "g"}, {"person", guest.name}, {"address", "g@example.com"}, {"from", "-"}, {"until", "-"}}));
+    home.access.settle(kNow + 100);
+    home.access.take({home.changes.end() - 2, home.changes.end()}, {}, 5);
+    check(home.access.waiting().size() == 1 && home.access.waiting()[0].until == kNow - 1000 + 100, "by the fleet's own time then");
+}
+
+void a_visit_that_waits() {
+    Home    home;
+    Account guest;
+    home.access.go_by({.access = Takes::later, .looser = Takes::here, .wait = 100});
+    home.share(guest, "screen.watch", {{"once", "1"}});
+    auto who = home.access.who(guest.name, kNow + 100);
+    check(!home.access.who(guest.name, kNow).has_value() && who.has_value() && who->once && home.access.settle(kNow + 100),
+          "a visit waits too");
+    home.share(guest, "screen.watch");
+    who = home.access.again(*who, kNow + 1);
+    check(who.has_value() && who->once, "for good from when that has waited: until then it's the visit");
+    if (!who.has_value()) {
+        return;
+    }
+    home.access.left(*who, kNow + 1);
+    check(refuses(home.access.who(guest.name, kNow + 99), "waits a while") && home.access.who(guest.name, kNow + 100).has_value(),
+          "which is over once they left");
+}
+
+void after_a_restart(const fs::path& folder) {
+    constexpr hawk::service::Terms kWait{.access = Takes::later, .looser = Takes::later, .wait = 100};
+    Home    home(folder);
+    Account guest;
+    home.access.go_by(kWait);
+    home.change("rename-fleet", {{"id", "home"}, {"name", "Ours"}});
+    home.share(guest, "screen.watch");
+    home.change("settings", {{"id", "home"}, {"settings", "+shell.enabled=true,+files.enabled=true"}});
+    {
+        Access again(folder, true);
+        again.go_by(kWait);
+        check(again.open("m1", home.machine.name).has_value() && refuses(again.who(guest.name, kNow + 99), "waits a while") &&
+                  again.who(guest.name, kNow + 100).has_value(),
+              "it still waits after a restart");
+        check(again.above(kNow + 99).fresh.size() == 2 && again.above(kNow + 100).fresh.empty(), "settings too");
+        check(again.waiting().size() == 2 && again.waiting()[1].settings == "+files.enabled=true,+shell.enabled=true", "as they're said");
+    }
+    // Without its last line.
+    const auto    path = folder / "fleet.jsonl";
+    std::ifstream file(path, std::ios::binary);
+    std::string   text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    file.close();
+    text.resize(text.rfind('\n', text.size() - 2) + 1);
+    std::ofstream(path, std::ios::binary) << text;
+    Access again(folder, true);
+    again.go_by(kWait);
+    check(again.open("m1", home.machine.name).has_value() && again.waiting().size() == 1 && again.above(kNow).fleets.size() == 1,
+          "what wasn't kept whole isn't there yet");
+    again.take({home.changes.back()}, {}, kNow + 50);
+    check(again.above(kNow + 149).fresh.size() == 2 && again.above(kNow + 150).fresh.empty(), "and is new once it is");
+}
+
+void someone_accepts(const fs::path& folder) {
+    Home       home(folder);
+    Account    guest;
+    Account    other;
+    const auto accept = [&](std::string_view said) { std::ofstream(folder / "accepted", std::ios::binary) << said; };
+    home.access.go_by({.access = Takes::here, .looser = Takes::here, .wait = 100});
+    home.share(guest, "screen.watch");
+    home.share(other, "screen.watch");
+    check(refuses(home.access.who(guest.name, kNow + 1'000'000), "has to accept") && !home.access.settle(kNow + 1'000'000) &&
+              !home.access.waiting()[0].until.has_value(),
+          "someone here has to accept it");
+    accept("no number");
+    check(!home.access.settle(kNow) && !fs::exists(folder / "accepted"), "in so many words");
+    accept("3");
+    check(home.access.settle(kNow) && home.access.who(guest.name, kNow).has_value() &&
+              refuses(home.access.who(other.name, kNow), "has to accept") && !fs::exists(folder / "accepted"),
+          "up to where they saw it, once");
+    home.access.go_by(kAtOnce);
+    check(home.access.settle(kNow) && home.access.who(other.name, kNow).has_value(), "or not, once it's told not to wait");
+}
+
 }  // namespace
 
 int main() {
@@ -188,6 +305,10 @@ int main() {
     held_back(place / "held");
     one_visit(place / "visit");
     what_is_kept(place / "kept");
+    what_waits();
+    a_visit_that_waits();
+    after_a_restart(place / "waits");
+    someone_accepts(place / "accepts");
     std::error_code ignored;
     fs::remove_all(place, ignored);
     std::printf("%d failed\n", failures);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config.hpp"
 #include "fleet.hpp"
 #include "may.hpp"
 
@@ -23,6 +24,12 @@
 // follow from there, so what's kept never goes back. A relay could still hold
 // some back: the owner says, with each join, how many there are, and nobody is
 // let in until they're all here.
+//
+// This machine may be told to wait with what's new, or to have someone here
+// accept it ([[remote]] in config.hpp). Then a change that gives somebody more
+// here leaves behind what they had before it, for as long as it waits, and
+// what someone may do is what they have by all of those and by the list as it
+// is. So what's taken away is gone at once, and given back it's new.
 namespace hawk::service {
 
 [[nodiscard]] std::int64_t unix_seconds();
@@ -71,16 +78,51 @@ public:
     // Of the newest change that's here; 0 without a list.
     [[nodiscard]] std::int64_t number() const;
 
-    // The fleet this machine is in, and those that's in, for their settings.
-    using Above = std::vector<Fleet::Inner>;
-    [[nodiscard]] Above above() const;
+    // Goes by these from now on. What was waiting may count then.
+    void go_by(const Terms& terms);
+
+    // What this machine's fleets say of its settings.
+    [[nodiscard]] Above above(std::int64_t now = unix_seconds()) const;
 
     // Takes in what the relay passed on, and keeps what's new of it. What
     // doesn't follow is passed over: some of it may have come already, and the
     // rest nobody was allowed to make. `each` has above() after every one
-    // that's taken, as one may close something that the next one opens; it
-    // can't ask anything here.
-    void take(const std::vector<SignedStatement>& changes, const std::function<void(const Above&)>& each = {});
+    // that's taken, as one may close something that the next one opens, and
+    // says what to go by from then on; it can't ask anything here.
+    using Each = std::function<Terms(const Above&)>;
+    void take(const std::vector<SignedStatement>& changes, const Each& each = {}, std::int64_t now = unix_seconds());
+    // All there was is here. What the list said by the time this machine was
+    // first in it is as whoever added it wanted it; only what comes later is
+    // new.
+    void caught_up();
+
+    // A change that lets people do more here than before, and doesn't count yet.
+    struct Waiting {
+        std::int64_t number = 0;
+        // Since when it's here, by this machine's clock (unix seconds).
+        std::int64_t seen = 0;
+        // The address of who made it.
+        std::string by;
+        // What's new for whom, by address, and the settings as the list has
+        // them.
+        std::map<std::string, std::string> people;
+        std::string                        settings;
+    };
+    // The same as the relay is told it.
+    struct Told {
+        std::int64_t                number = 0;
+        std::optional<std::int64_t> until;  // none if that's for someone here to say
+        std::string                 by;
+        std::vector<std::string>    people;  // some of them, if they're many
+        std::string                 settings;
+
+        bool operator==(const Told&) const = default;
+    };
+    [[nodiscard]] std::vector<Told> waiting() const;
+    // Lets go of what has waited for long enough, and of what someone here
+    // accepted: up to the change whose number they left in the file `accepted`
+    // (hawk-setup). Whether there was any.
+    bool settle(std::int64_t now = unix_seconds());
 
     // Whether whoever holds this key may come in, and to do what. `newest` is
     // the last change they know of.
@@ -103,10 +145,30 @@ public:
         std::map<std::string, std::int64_t> visits;
         // The newest change the owner said there is.
         std::int64_t newest = 0;
+        // It has been in its fleet: see caught_up().
+        bool joined = false;
+        // The changes that wait, oldest first.
+        std::vector<Waiting> waiting{};
     };
 
 private:
-    [[nodiscard]] Above   fleets_above() const;
+    // What someone has by one state of the fleet.
+    struct By {
+        Permissions                   permissions;
+        std::vector<Admission::Visit> visits;  // the shares among it that end with this visit
+        std::size_t                   ways = 0;
+    };
+
+    [[nodiscard]] Above fleets_above(std::int64_t now) const;
+    [[nodiscard]] bool  is_new(Takes takes, std::int64_t seen, std::int64_t now) const;
+    [[nodiscard]] bool  waits(const Waiting& waiting, std::int64_t now) const;
+    // What there was before each change that's still too new.
+    [[nodiscard]] std::vector<const Fleet*> still(Takes takes, std::int64_t now) const;
+    // The change up to which someone at this machine accepted what waits, said
+    // once.
+    [[nodiscard]] std::int64_t accepted() const;
+    [[nodiscard]] By           by(const Fleet& fleet, const std::string& person,
+                                  const std::vector<Admission::Visit>& here_by, std::int64_t now) const;
     [[nodiscard]] Verdict standing(const std::string& person, const std::vector<Admission::Visit>& here_by,
                                    std::int64_t now) const;
     void                  save_notes() const;
@@ -120,6 +182,9 @@ private:
     std::string           key_;
     std::optional<Fleet>  fleet_;
     Notes                 notes_;
+    Terms                 terms_;
+    // What the fleet was, to this machine, before each change that waits.
+    std::vector<Fleet>    before_;
 };
 
 }  // namespace hawk::service

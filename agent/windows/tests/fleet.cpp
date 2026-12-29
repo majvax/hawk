@@ -9,7 +9,10 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <optional>
+#include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -29,6 +32,20 @@ struct Holds {
     std::string are;
 };
 
+// What's new on a machine since the first `after` changes.
+struct New {
+    std::string                        machine;
+    std::size_t                        after = 0;
+    std::map<std::string, std::string> people;
+    std::string                        settings;
+};
+
+struct Both {
+    std::string one;
+    std::string two;
+    std::string are;
+};
+
 struct Example {
     std::string                                 name;
     bool                                        fresh = false;
@@ -36,6 +53,8 @@ struct Example {
     std::optional<std::string>                  refused;
     std::vector<May>                            may;
     std::vector<Holds>                          settings;
+    std::vector<New>                            gains;
+    std::vector<Both>                           both;
 };
 
 struct Examples {
@@ -44,6 +63,33 @@ struct Examples {
 };
 
 using hawk::service::Fleet;
+using hawk::service::Permissions;
+
+std::string text(const Fleet::Gains& gains) {
+    std::string all = to_string(gains.settings);
+    for (const auto& [address, permissions] : gains.people) {
+        all += " " + address + ":" + permissions.to_string();
+    }
+    return all;
+}
+
+std::string text(const New& expected) {
+    std::string all = expected.settings;
+    for (const auto& [address, permissions] : expected.people) {
+        all += " " + address + ":" + permissions;
+    }
+    return all;
+}
+
+// The list's names are plain enough to take apart here.
+Permissions permissions(const std::string& list) {
+    std::set<std::string, std::less<>> all;
+    std::istringstream                 stream(list);
+    for (std::string one; std::getline(stream, one, ',');) {
+        all.insert(one);
+    }
+    return Permissions(std::move(all));
+}
 
 const char* why(Fleet::Refused refused) {
     switch (refused) {
@@ -64,7 +110,11 @@ std::string problem(const std::vector<hawk::service::SignedStatement>& base, con
 
     std::optional<Fleet>       fleet;
     std::optional<std::string> refused;
+    std::vector<Fleet>         states;  // as it was after each change
     for (const auto& change : list) {
+        if (fleet.has_value() && !example.gains.empty()) {
+            states.push_back(*fleet);
+        }
         if (!fleet.has_value()) {
             auto started = Fleet::start(change);
             if (!started.has_value()) {
@@ -98,12 +148,21 @@ std::string problem(const std::vector<hawk::service::SignedStatement>& base, con
         }
     }
     for (const auto& [id, are] : example.settings) {
-        std::string held;
-        for (const auto& [key, setting] : fleet->settings(id)) {
-            held += (held.empty() ? "" : ",") + std::string(setting.looser ? "+" : "") + key + "=" + setting.value;
-        }
-        if (held != are) {
+        if (const auto held = to_string(fleet->settings(id)); held != are) {
             return "the settings of " + id + " are " + held;
+        }
+    }
+    for (const auto& expected : example.gains) {
+        const auto before = states.at(expected.after - 1).about(expected.machine);
+        const auto gains = text(fleet->gains(before, expected.machine));
+        if (gains != text(expected) || text(fleet->about(expected.machine).gains(before, expected.machine)) != gains) {
+            return "new on " + expected.machine + " is " + gains;
+        }
+    }
+    for (const auto& [one, two, are] : example.both) {
+        const auto both = permissions(one).both(permissions(two)).to_string();
+        if (both != are || permissions(two).both(permissions(one)).to_string() != are) {
+            return "in both " + one + " and " + two + " is " + both;
         }
     }
     return {};
@@ -116,7 +175,7 @@ struct glz::meta<Example> {
     using T = Example;
     static constexpr auto value =
         object("name", &T::name, "new", &T::fresh, "changes", &T::changes, "refused", &T::refused, "may", &T::may, "settings",
-               &T::settings);
+               &T::settings, "gains", &T::gains, "both", &T::both);
 };
 
 int main() {

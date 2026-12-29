@@ -40,6 +40,11 @@ public:
     [[nodiscard]] bool has_as_any(std::string_view name) const;
     [[nodiscard]] bool includes(const Permissions& other) const;
     void               add(const Permissions& other);
+    [[nodiscard]] bool empty() const { return all_.empty(); }
+    // What both have.
+    [[nodiscard]] Permissions both(const Permissions& other) const;
+    // Those that `other` hasn't.
+    [[nodiscard]] Permissions beyond(const Permissions& other) const;
     // The accounts any of them are as by name.
     [[nodiscard]] std::set<std::string> accounts() const;
     // With commas between them.
@@ -63,6 +68,8 @@ struct FleetSetting {
 using FleetSettings = std::map<std::string, FleetSetting, std::less<>>;
 
 [[nodiscard]] std::optional<FleetSettings> parse_fleet_settings(std::string_view text);
+// As in a change.
+[[nodiscard]] std::string to_string(const FleetSettings& settings);
 
 struct Fleet {
     // Why a change isn't taken: `order` when it doesn't follow the newest,
@@ -135,6 +142,25 @@ struct Fleet {
     // What holds for machines in `fleet`: of each setting, what the nearest
     // says that says something.
     [[nodiscard]] FleetSettings settings(std::string_view fleet) const;
+    // And for this machine.
+    [[nodiscard]] FleetSettings settings_of(std::string_view machine) const;
+
+    // Only what matters to one machine: the fleets it's in, and the groups
+    // that reach it.
+    [[nodiscard]] Fleet about(std::string_view machine) const;
+
+    // What people can do on a machine by one state of its fleet that they
+    // couldn't by another.
+    struct Gains {
+        std::map<std::string, Permissions> people;    // by address
+        FleetSettings                      settings;  // those said to let people do more
+    };
+    // What this allows on a machine that `before` didn't, whenever it starts.
+    // Taking away, or allowing the same in another way, is nothing.
+    [[nodiscard]] Gains gains(const Fleet& before, std::string_view machine) const;
+
+    // The address of someone in it.
+    [[nodiscard]] std::optional<std::string> address(std::string_view person) const;
 
 private:
     [[nodiscard]] std::vector<const std::pair<const std::string, Group>*> holding(

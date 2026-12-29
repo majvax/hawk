@@ -7,6 +7,7 @@
 #include <array>
 #include <format>
 #include <initializer_list>
+#include <iterator>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -116,18 +117,66 @@ bool is_name(std::string_view text) {
     return !text.empty() && std::ranges::all_of(text, [](char letter) { return is_lower(letter) || letter == '_'; });
 }
 
+// Those said to let people do more, that `before` didn't say.
+FleetSettings looser_than(FleetSettings settings, const FleetSettings& before) {
+    std::erase_if(settings, [&](const auto& entry) {
+        const auto old = before.find(entry.first);
+        return !entry.second.looser || (old != before.end() && old->second == entry.second);
+    });
+    return settings;
+}
+
 // Whether they may let people do more than `before` did: something says so, or
 // something that didn't is gone, and may have held them back.
 bool loosens(const FleetSettings& settings, const FleetSettings& before) {
-    return std::ranges::any_of(settings, [&](const auto& entry) {
-        const auto old = before.find(entry.first);
-        return entry.second.looser && (old == before.end() || old->second != entry.second);
-    }) || std::ranges::any_of(before, [&](const auto& entry) {
+    return !looser_than(settings, before).empty() || std::ranges::any_of(before, [&](const auto& entry) {
         return !entry.second.looser && !settings.contains(entry.first);
     });
 }
 
+// Whether `any` is this account too.
+bool is_any(std::string_view account) {
+    return account == "user" || account == "password" || account.starts_with("account:");
+}
+
+// The widest permission that's in both.
+std::optional<std::string> in_both(std::string_view one, std::string_view two) {
+    const auto parts = [](std::string_view permission) {
+        const auto at = permission.find('@');
+        return std::pair(permission.substr(0, at), at == std::string_view::npos
+                                                       ? std::nullopt
+                                                       : std::optional(permission.substr(at + 1)));
+    };
+    const auto [first, as_first] = parts(one);
+    const auto [second, as_second] = parts(two);
+    if ((first != second && first != "*" && second != "*") || as_first.has_value() != as_second.has_value()) {
+        return std::nullopt;
+    }
+    const auto name = first == "*" ? second : first;
+    if (!as_first.has_value()) {
+        return std::string(name);
+    }
+    if (*as_first == *as_second || (*as_first == "any" && is_any(*as_second))) {
+        return std::format("{}@{}", name, *as_second);
+    }
+    return *as_second == "any" && is_any(*as_first) ? std::optional(std::format("{}@{}", name, *as_first))
+                                                    : std::nullopt;
+}
+
+bool lasts_as_long_as(const Fleet::Member& one, const Fleet::Member& other) {
+    return (!one.from.has_value() || (other.from.has_value() && *one.from <= *other.from)) &&
+           (!one.until.has_value() || (other.until.has_value() && *one.until >= *other.until));
+}
+
 }  // namespace
+
+std::string to_string(const FleetSettings& settings) {
+    std::string text;
+    for (const auto& [key, setting] : settings) {
+        text += std::format("{}{}{}={}", text.empty() ? "" : ",", setting.looser ? "+" : "", key, setting.value);
+    }
+    return text;
+}
 
 std::optional<FleetSettings> parse_fleet_settings(std::string_view text) {
     FleetSettings all;
@@ -240,7 +289,7 @@ bool Permissions::has(std::string_view permission) const {
         return true;
     }
     const auto account = permission.substr(at + 1);
-    const bool any = account == "user" || account == "password" || account.starts_with("account:");
+    const bool any = is_any(account);
     return std::ranges::any_of(std::array{permission.substr(0, at), std::string_view("*")}, [&](std::string_view name) {
         return all_.contains(std::format("{}@{}", name, account)) || (any && all_.contains(std::format("{}@any", name)));
     });
@@ -259,6 +308,24 @@ bool Permissions::has_as_any(std::string_view name) const {
 
 void Permissions::add(const Permissions& other) {
     all_.insert(other.all_.begin(), other.all_.end());
+}
+
+Permissions Permissions::both(const Permissions& other) const {
+    std::set<std::string, std::less<>> both;
+    for (const auto& one : all_) {
+        for (const auto& two : other.all_) {
+            if (auto shared = in_both(one, two); shared.has_value()) {
+                both.insert(std::move(*shared));
+            }
+        }
+    }
+    return Permissions(std::move(both));
+}
+
+Permissions Permissions::beyond(const Permissions& other) const {
+    auto left = all_;
+    std::erase_if(left, [&](const std::string& permission) { return other.has(permission); });
+    return Permissions(std::move(left));
 }
 
 std::set<std::string> Permissions::accounts() const {
@@ -410,6 +477,73 @@ FleetSettings Fleet::settings(std::string_view fleet) const {
         all.insert(entry->second.settings.begin(), entry->second.settings.end());
     }
     return all;
+}
+
+FleetSettings Fleet::settings_of(std::string_view machine) const {
+    const auto listed = machines.find(machine);
+    return listed == machines.end() ? FleetSettings{} : settings(listed->second.fleet);
+}
+
+Fleet Fleet::about(std::string_view machine) const {
+    Fleet about;
+    about.id = id;
+    about.owner = owner;
+    about.owner_address = owner_address;
+    about.number = number;
+    about.head = head;
+    about.time = time;
+    if (const auto listed = machines.find(machine); listed != machines.end()) {
+        about.machines.insert(*listed);
+        for (const auto* above : upwards(listed->second.fleet)) {
+            about.fleets.insert(*above);
+        }
+    }
+    std::ranges::copy_if(groups, std::inserter(about.groups, about.groups.end()),
+                         [&, place = at_machine(machine)](const auto& entry) { return reaches(entry.second.covers, place); });
+    return about;
+}
+
+Fleet::Gains Fleet::gains(const Fleet& before, std::string_view machine) const {
+    const auto place = at_machine(machine);
+    Gains      gains;
+    for (const auto& [group_id, group] : groups) {
+        if (!reaches(group.covers, place)) {
+            continue;
+        }
+        for (const auto& [person, member] : group.people) {
+            if (person == owner) {
+                continue;
+            }
+            Permissions had;
+            for (const auto& [old_id, old] : before.groups) {
+                // Another visit is one more.
+                const bool same = !old.once.has_value() || (old_id == group_id && old.once == group.once);
+                const auto then = old.people.find(person);
+                if (same && then != old.people.end() && lasts_as_long_as(then->second, member) &&
+                    before.reaches(old.covers, place)) {
+                    had.add(old.permissions);
+                }
+            }
+            if (const auto fresh = group.permissions.beyond(had); !fresh.empty()) {
+                gains.people[member.address].add(fresh);
+            }
+        }
+    }
+    gains.settings = looser_than(settings_of(machine), before.settings_of(machine));
+    return gains;
+}
+
+std::optional<std::string> Fleet::address(std::string_view person) const {
+    if (person == owner) {
+        return owner_address;
+    }
+    for (const auto& entry : groups) {
+        const auto& group = entry.second;
+        if (const auto member = group.people.find(person); member != group.people.end()) {
+            return member->second.address;
+        }
+    }
+    return std::nullopt;
 }
 
 bool Fleet::exists(std::string_view place) const {

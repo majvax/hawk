@@ -849,7 +849,7 @@ void ViewerHub::join(std::uint64_t viewer, SignedStatement request) {
 }
 
 void ViewerHub::take_changes(const std::vector<SignedStatement>& changes, bool more,
-                             const std::function<void(const Access::Above&)>& each) {
+                             const Access::Each& each) {
     auto& impl = *impl_;
     impl.access.take(changes, each);
     {
@@ -859,6 +859,7 @@ void ViewerHub::take_changes(const std::vector<SignedStatement>& changes, bool m
     if (more) {
         return;
     }
+    impl.access.caught_up();
     impl.known = true;
     for (auto& [viewer, request] : std::exchange(impl.early, {})) {
         join(viewer, std::move(request));
