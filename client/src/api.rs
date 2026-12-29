@@ -160,6 +160,48 @@ pub struct Invite {
     pub grants_admin: bool,
 }
 
+/// Who can have an account on a relay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Who {
+    /// Only with an invite link.
+    Invited,
+    /// Anyone, once somebody who runs the relay approves.
+    Approved,
+    Anyone,
+}
+
+/// What still has to happen before a new account can sign in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Waits {
+    /// Opening the link sent to its address.
+    pub confirm: bool,
+    pub approval: bool,
+}
+
+pub enum SignUp {
+    Done(SignedIn),
+    /// No session yet. The relay says the same of an address that has an
+    /// account already.
+    Waits(Waits),
+}
+
+impl SignUp {
+    pub fn done(self) -> Option<SignedIn> {
+        match self {
+            Self::Done(signed_in) => Some(signed_in),
+            Self::Waits(_) => None,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SignUpAnswer {
+    Waits { waits: Waits },
+    Done(User),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct User {
@@ -430,20 +472,39 @@ impl Api {
         })
     }
 
-    /// Creates the account an invite link is for. `invite` is the link's
-    /// last part ([`invite_token`]).
-    pub async fn sign_up(&self, invite: &str, email: &str, password: &str) -> Result<SignedIn, ApiError> {
+    pub async fn who_can_join(&self) -> Result<Who, ApiError> {
+        #[derive(Deserialize)]
+        struct Joining {
+            who: Who,
+        }
+        Ok(self.get::<Joining>("/api/joining").await?.who)
+    }
+
+    /// Creates an account: the one an invite link is for, `invite` being the
+    /// link's last part ([`invite_token`]), or without one where people can
+    /// join. `note` is for whoever approves it.
+    pub async fn sign_up(
+        &self,
+        invite: Option<&str>,
+        email: &str,
+        password: &str,
+        note: Option<&str>,
+    ) -> Result<SignUp, ApiError> {
         let stretched = stretch_apart(password, email, DEFAULT_ITERATIONS).await?;
         let identity = Identity::generate();
         let body = json!({
             "token": invite,
+            "note": note,
             "email": email,
             "password": stretched.auth_key.as_str(),
             "publicKey": to_base64(identity.public_key()),
             "wrappedKey": to_base64(&identity.wrap(&stretched)),
             "iterations": DEFAULT_ITERATIONS,
         });
-        Ok(SignedIn { user: self.post("/api/signup", &body).await?, identity })
+        Ok(match self.post("/api/signup", &body).await? {
+            SignUpAnswer::Done(user) => SignUp::Done(SignedIn { user, identity }),
+            SignUpAnswer::Waits { waits } => SignUp::Waits(waits),
+        })
     }
 
     /// Proves the second factor again, for what a stolen session shouldn't

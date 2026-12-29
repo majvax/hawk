@@ -282,6 +282,11 @@ its first account. The link has the relay's address in it.
 
 <img src="sign-up.png" width="300" alt="Creating an account: email, password and password again">
 
+*Join without one* asks the relay at the address above whether people can have an account
+without an invite. If somebody has to approve it, the page says so, and what comes next.
+
+<img src="ask-to-join.png" width="300" alt="Asking for an account: email, password twice, and who you are, for whoever approves it">
+
 ## Staying signed in
 
 A session lasts 30 days, as in the dashboard. The app keeps it, with the

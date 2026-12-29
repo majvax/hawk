@@ -91,7 +91,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let (email, password) = (std::env::var("HAWK_EMAIL")?, std::env::var("HAWK_PASSWORD")?);
     let api = Api::new(relay.clone(), pin, None)?;
     let me = if let Some(invite) = invite {
-        api.sign_up(&invite, &email, &password).await?
+        api.sign_up(Some(&invite), &email, &password, None).await?.done().ok_or("the account has to be confirmed first")?
     } else {
         match api.log_in(&email, &password).await? {
             LogIn::Done(me) => me,

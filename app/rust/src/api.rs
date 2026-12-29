@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, anyhow};
 use flutter_rust_bridge::frb;
 use hawk_client::account::Identity;
-use hawk_client::api::{Api, ApiError, LogIn, Method, PendingLogIn, RelayAddress, invite_token};
+use hawk_client::api::{Api, ApiError, LogIn, Method, PendingLogIn, RelayAddress, SignUp, Who, invite_token};
 use hawk_client::client::{Client as Connection, Settings};
 use hawk_client::crypto::{fingerprint, from_base64, to_base64};
 use hawk_client::enrollment::Code;
@@ -666,6 +666,22 @@ fn to_give(machine: String, share: Share) -> Result<fleets::Share, RelayError> {
     Ok(fleets::Share { id, machine, person, address, permissions, from, until, once })
 }
 
+/// Who can have an account on a relay.
+pub enum WhoCanJoin {
+    /// Only with an invite link.
+    Invited,
+    /// Anyone, once somebody who runs the relay approves.
+    Approved,
+    Anyone,
+}
+
+/// What still has to happen before a new account can sign in.
+pub struct Waits {
+    /// Opening the link sent to its address.
+    pub confirm: bool,
+    pub approval: bool,
+}
+
 /// One relay, and the account signed in to it.
 #[frb(opaque)]
 pub struct Client {
@@ -796,11 +812,36 @@ impl Client {
         Ok(self.api.invite(token).await?.grants_admin)
     }
 
-    /// Makes the account the link is for, and signs in to it.
-    pub async fn sign_up(&self, link: String, email: String, password: String) -> Result<()> {
-        let signed_in = self.api.sign_up(invite_token(&link)?, &email, &password).await?;
-        *lock(&self.identity) = Some(signed_in.identity);
-        Ok(())
+    /// Whether people can make an account on this relay without an invite.
+    pub async fn who_can_join(&self) -> Result<WhoCanJoin> {
+        if let Some(reason) = view::incompatible(self.api.compatibility().await?) {
+            return Err(anyhow!(reason));
+        }
+        Ok(match self.api.who_can_join().await? {
+            Who::Invited => WhoCanJoin::Invited,
+            Who::Approved => WhoCanJoin::Approved,
+            Who::Anyone => WhoCanJoin::Anyone,
+        })
+    }
+
+    /// Makes the account the invite link is for, or one without a link where
+    /// people can join. Signs in to it, or says what it waits for. `note` is
+    /// for whoever approves it.
+    pub async fn sign_up(
+        &self,
+        link: Option<String>,
+        email: String,
+        password: String,
+        note: Option<String>,
+    ) -> Result<Option<Waits>> {
+        let invite = link.as_deref().map(invite_token).transpose()?;
+        match self.api.sign_up(invite, &email, &password, note.as_deref()).await? {
+            SignUp::Done(signed_in) => {
+                *lock(&self.identity) = Some(signed_in.identity);
+                Ok(None)
+            }
+            SignUp::Waits(waits) => Ok(Some(Waits { confirm: waits.confirm, approval: waits.approval })),
+        }
     }
 
     pub async fn enter_code(&self, code: String) -> Result<()> {
