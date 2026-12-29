@@ -7,6 +7,7 @@ import { type ActivityFilter, type ActivityPage, activityQuery } from "./activit
 import type { AlertWays, OfflineRule, WayKind } from "./analytics/machineAlerts.js";
 import { type Said, stricter } from "./recommended.js";
 import type { RelayPermission } from "./relayGroups.js";
+import type { RelaySettings } from "./relaySettings.js";
 import { apiUrl, relayPageUrl, sessionToken, setSessionToken } from "./relay.js";
 import type { CreationOptionsJson, RequestOptionsJson } from "./security/webauthn.js";
 
@@ -344,17 +345,13 @@ export const createInvite = () => request<CreatedInvite>("POST", "/api/admin/inv
 export const deleteInvite = (id: number) => request<void>("DELETE", `/api/admin/invites/${id}`);
 export const resetUserMfa = (id: number) => request<void>("POST", `/api/admin/users/${id}/reset-mfa`);
 export const clearUserNetworks = (id: number) => request<void>("DELETE", `/api/admin/users/${id}/networks`);
-export interface Policy {
-  requireMfa: boolean;
-  trustedDeviceDays?: number; // 0: browsers can't be trusted; missing from an older relay
-  // To whoever installs a machine: only what's stricter than Hawk's own.
-  recommended: Said;
-}
 
-export const getPolicy = () => request<Policy>("GET", "/api/admin/policy");
-export const setPolicy = (change: Partial<Policy>) => request<Policy>("PUT", "/api/admin/policy", change);
+export const getRelaySettings = () => request<RelaySettings>("GET", "/api/admin/settings");
+// By their ids; null for what one is until somebody changes it.
+export const changeRelaySettings = (changes: Record<string, string | null>) =>
+  request<RelaySettings>("PUT", "/api/admin/settings", changes);
 
-// The same, for anyone.
+// What it recommends to whoever installs a machine, for anyone.
 export const getRecommended = async (): Promise<Said> =>
   stricter((await request<{ settings: Said }>("GET", "/api/recommended")).settings);
 

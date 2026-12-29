@@ -130,18 +130,6 @@ export function looser(now: Said, relay: Said): Looser[] {
   });
 }
 
-// What a relay can recommend instead of what Hawk does: the values that are
-// stricter, for the settings that have any.
-export const CAN_BE_STRICTER: readonly Choice[] = CHOICES.flatMap((choice) => {
-  const values = choice.values.slice(place(choice, choice.hawk) + 1);
-  return values.length === 0 ? [] : [{ ...choice, values }];
-});
-
-// `relay` with that one changed; Hawk's own takes it out.
-export function recommending(relay: Said, key: string, value: string): Record<string, string> {
-  return stricter({ ...relay, [key]: value });
-}
-
 // "Off": what a value is called.
 export const nameOf = (key: string, value: string): string =>
   CHOICES.find((choice) => choice.key === key)?.values.find(([one]) => one === value)?.[1] ?? value;

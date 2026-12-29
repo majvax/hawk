@@ -22,11 +22,10 @@ export interface ActivityDetails {
   singleView?: boolean;
   permissions?: string; // what a share gives, comma-separated
   settings?: string; // what a fleet says of its machines' settings
-  requireMfa?: boolean;
+  value?: string; // what the setting called `name` is now
   newAddress?: boolean; // a sign-in from a network the account hadn't used
   newBrowser?: boolean;
   trustedDevice?: boolean; // a trusted browser stood in for the second factor
-  trustedDeviceDays?: number; // the admin's limit, as changed; 0 for never
   terminal?: boolean; // done with one of the relay's own commands
 }
 
@@ -86,8 +85,7 @@ const LABELS: Record<string, [Exclude<Category, "all">, string]> = {
   user_enabled: ["account", "Account enabled"],
   invite_created: ["account", "Invite created"],
   invite_revoked: ["account", "Invite revoked"],
-  mfa_policy_changed: ["account", "Two-factor policy changed"],
-  recommendation_changed: ["machines", "Recommendation for new machines changed"],
+  relay_setting_changed: ["account", "Relay setting changed"],
   relay_group_created: ["account", "Relay group made"],
   relay_group_changed: ["account", "Relay group changed"],
   relay_group_removed: ["account", "Relay group removed"],
@@ -226,11 +224,7 @@ export function describeDetails(event: ActivityEvent): string {
   }
   if (details.settings !== undefined) parts.push(settingsText(details.settings));
   if (details.singleView === true) parts.push("one visit");
-  if (details.requireMfa !== undefined) parts.push(details.requireMfa ? "required" : "optional");
-  if (details.trustedDeviceDays !== undefined) {
-    const days = details.trustedDeviceDays;
-    parts.push(days === 0 ? "no trusted browsers" : `browsers trusted for ${days} ${days === 1 ? "day" : "days"}`);
-  }
+  if (details.value !== undefined) parts.push(details.value);
   return parts.join(" · ");
 }
 

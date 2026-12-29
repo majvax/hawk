@@ -64,7 +64,7 @@ describe("activity", () => {
     expect(activityQuery({})).toBe("");
     expect(activityQuery({ machine: "a b", before: 40, limit: 50 })).toBe("?machine=a+b&before=40&limit=50");
     expect(activityQuery({ category: "machines", since: 10.7, user: 3 })).toBe(
-      "?user=3&kind=recommendation_changed%2Cmachine_enrolled%2Cmachine_renamed%2Cmachine_removed%2Cmachine_moved%2Cfleet_created%2Cfleet_renamed%2Cfleet_settings_changed%2Cfleet_removed%2Cgroup_created%2Cgroup_changed%2Cgroup_removed%2Cgroup_joined%2Cgroup_left%2Cchange_proposed%2Cchange_agreed%2Cproposal_dropped%2Csecond_person_changed%2Cshare_granted%2Cshare_revoked&since=10",
+      "?user=3&kind=machine_enrolled%2Cmachine_renamed%2Cmachine_removed%2Cmachine_moved%2Cfleet_created%2Cfleet_renamed%2Cfleet_settings_changed%2Cfleet_removed%2Cgroup_created%2Cgroup_changed%2Cgroup_removed%2Cgroup_joined%2Cgroup_left%2Cchange_proposed%2Cchange_agreed%2Cproposal_dropped%2Csecond_person_changed%2Cshare_granted%2Cshare_revoked&since=10",
     );
   });
 
@@ -98,12 +98,9 @@ describe("activity", () => {
     expect(describeDetails(event({ kind: "sign_in", through: null, details: { trustedDevice: true } }))).toBe(
       "on a trusted browser",
     );
-    const limit = (days: number): string =>
-      describeDetails(event({ kind: "mfa_policy_changed", through: null, details: { trustedDeviceDays: days } }));
-    expect([limit(0), limit(1), limit(7)]).toEqual([
-      "no trusted browsers",
-      "browsers trusted for 1 day",
-      "browsers trusted for 7 days",
-    ]);
+    const setting = { name: "Keeping: Activity", value: "365 days" };
+    expect(describeDetails(event({ kind: "relay_setting_changed", through: null, details: setting }))).toBe(
+      '"Keeping: Activity" · 365 days',
+    );
   });
 });
