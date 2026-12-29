@@ -101,9 +101,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let code = Code::generate();
     let now = i64::try_from(std::time::UNIX_EPOCH.elapsed()?.as_secs())?;
     let mut list = fleets::own(&api, &me.identity, &email, now).await?;
-    let binding = code.fleet_binding(&list.first.statement);
-    let body = json!({ "codeHash": code.hash(), "fleet": list.fleet.id, "fleetBinding": binding });
-    let _: Value = api.post("/api/machines/enroll", &body).await?;
+    let _: Value = fleets::register(&api, &list, &list.fleet.id, &code).await?;
     let mut machine = FakeMachine::enroll(&relay.to_string(), tls::config(pin), &code, "FAKE-PC").await;
     let (id, key, into) = (machine.id.clone(), machine.public_key(), list.fleet.id.clone());
     let fields = [("id", id.as_str()), ("key", &key), ("into", &into)];

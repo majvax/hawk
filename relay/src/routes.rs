@@ -394,7 +394,7 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr) {
                         continue;
                     }
                     Ok(DeviceMessage::Alert { t, over, ways }) => {
-                        machine_alerts::on_alert(&state, &machine_id, machine.owner_id, t / 1000, over, ways).await;
+                        machine_alerts::on_alert(&state, &machine_id, t / 1000, over, ways).await;
                         continue;
                     }
                     // Unanswered it's sent again, later.
@@ -1071,6 +1071,7 @@ mod tests {
                 public_key: None,
                 enroll_code_hash: None,
                 enroll_binding: None,
+                enroll_fleet: None,
                 features: None,
                 tags: Vec::new(),
             };

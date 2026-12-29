@@ -1674,6 +1674,8 @@ pub struct MachineRow {
     /// used and the key binding it answered with, for their device to check.
     pub enroll_code_hash: Option<Vec<u8>>,
     pub enroll_binding: Option<Vec<u8>>,
+    /// The top fleet that code was for.
+    pub enroll_fleet: Option<String>,
     /// What the machine has, as it said when it last connected
     /// ([`crate::protocol::feature`]), space-separated; None for everything.
     pub features: Option<String>,
@@ -1812,13 +1814,16 @@ pub fn enroll_machine(
 
 /// The machines of a fleet that its list now has, or hasn't any more: what
 /// they were checked with isn't needed again, or they're gone. Gives back
-/// those that are, with their names.
+/// those that are, with their names. From here on they're the fleet's owner's
+/// (their key, base64), whoever enrolled them.
 pub fn follow_fleet(
     conn: &Connection,
     fleet: &str,
+    owner: &str,
     listed: impl Fn(&str) -> bool,
 ) -> rusqlite::Result<Vec<(String, String)>> {
     let tx = conn.unchecked_transaction()?;
+    let owner = BASE64.decode(owner).unwrap_or_default();
     let machines: Vec<(String, String, bool)> = tx
         .prepare("SELECT public_id, name, enroll_code_hash IS NULL FROM machines WHERE fleet_id = ?1")?
         .query_map([fleet], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
@@ -1827,8 +1832,10 @@ pub fn follow_fleet(
     for (id, name, was_listed) in machines {
         if listed(&id) && !was_listed {
             tx.execute(
-                "UPDATE machines SET enroll_code_hash = NULL, enroll_binding = NULL WHERE public_id = ?1",
-                [&id],
+                "UPDATE machines SET enroll_code_hash = NULL, enroll_binding = NULL,
+                        owner_id = COALESCE((SELECT id FROM users WHERE public_key = ?2), owner_id)
+                  WHERE public_id = ?1",
+                params![id, owner],
             )?;
         } else if was_listed && !listed(&id) {
             tx.execute("DELETE FROM machines WHERE public_id = ?1", [&id])?;
@@ -1934,6 +1941,7 @@ pub fn accessible_machines(
                 public_key,
                 enroll_code_hash: if is_new { row.get(8)? } else { None },
                 enroll_binding: if is_new { row.get(9)? } else { None },
+                enroll_fleet: is_new.then(|| fleet.id().to_owned()),
                 features: row.get(10)?,
                 tags: row
                     .get::<_, Option<String>>(11)?
@@ -2375,6 +2383,8 @@ pub struct AuditFilter {
     /// Only what this account may see: what it did, what was done to it,
     /// and everything on the machines it owns. None: everything.
     pub visible_to: Option<i64>,
+    /// With that, all that's done on these machines.
+    pub machines: Vec<String>,
     pub machine_id: Option<String>,
     /// Events this account did or had done to it.
     pub user_id: Option<i64>,
@@ -2401,8 +2411,12 @@ pub fn audit_events(conn: &Connection, filter: &AuditFilter) -> rusqlite::Result
     );
     let mut values: Vec<Value> = Vec::new();
     if let Some(viewer) = filter.visible_to {
-        sql.push_str(" AND (a.user_id = ? OR a.subject_id = ? OR a.owner_id = ?)");
-        values.extend([Value::Integer(viewer), Value::Integer(viewer), Value::Integer(viewer)]);
+        sql.push_str(
+            " AND (a.user_id = ? OR a.subject_id = ? OR a.owner_id = ?
+                   OR a.machine_id IN (SELECT value FROM json_each(?)))",
+        );
+        let machines = serde_json::to_string(&filter.machines).unwrap_or_else(|_| "[]".into());
+        values.extend([Value::Integer(viewer), Value::Integer(viewer), Value::Integer(viewer), Value::Text(machines)]);
     }
     if let Some(machine_id) = &filter.machine_id {
         sql.push_str(" AND a.machine_id = ?");

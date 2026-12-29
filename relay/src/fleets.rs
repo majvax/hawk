@@ -3,7 +3,7 @@
 //! machines check them again: the relay keeps the lists, hands them out, and
 //! refuses what nobody would take.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Json;
@@ -12,6 +12,7 @@ use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use hawk_client::fleet::{Fleet, Group, Kind, Permissions, Place, Refused};
+use hawk_client::may;
 use hawk_client::statement::Signed;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -344,17 +345,20 @@ pub struct FleetView {
     number: u64,
     /// The caller owns it.
     mine: bool,
-    /// If it's theirs: the shares for one visit that had it.
+    /// The shares for one visit that had it, on machines they may share.
     used: Vec<String>,
 }
 
 impl FleetView {
     fn new(fleet: &Fleet, person: &str, used: BTreeSet<(String, u64)>) -> Self {
         let mine = fleet.owner == person;
+        let may_share = |place: &Place| fleet.permissions(person, place, auth::now()).has(may::SHARE);
         let is_used = |share: &String, once: u64| {
-            fleet.groups.get(share).is_some_and(|group| matches!(group.kind, Kind::Share { once: Some(now) } if now == once))
+            fleet.groups.get(share).is_some_and(|group| {
+                matches!(group.kind, Kind::Share { once: Some(now) } if now == once) && group.covers.iter().all(may_share)
+            })
         };
-        let used = used.into_iter().filter(|(share, once)| mine && is_used(share, *once)).map(|(share, _)| share).collect();
+        let used = used.into_iter().filter(|(share, once)| is_used(share, *once)).map(|(share, _)| share).collect();
         Self { id: fleet.id.clone(), number: fleet.number, mine, used }
     }
 }
@@ -431,7 +435,7 @@ pub async fn change(
                 Ok(after) => after,
                 Err(problem) => return Ok(Err(problem)),
             };
-            let gone = db::follow_fleet(conn, &id, |machine| after.machines.contains_key(machine))?;
+            let gone = db::follow_fleet(conn, &id, &after.owner, |machine| after.machines.contains_key(machine))?;
             let before = before.unwrap_or_else(|| Arc::clone(&after));
             let users = db::users_with_keys(conn, people(&before).union(&people(&after)).copied())?;
             let events = events(conn, &before, &after, &users)?;
@@ -440,11 +444,12 @@ pub async fn change(
         .await??;
 
     let by = current.user.id;
-    let owner = done.users.get(&done.after.owner).copied().unwrap_or(by);
+    let owner_id = done.users.get(&done.after.owner).copied();
+    let owner = owner_id.unwrap_or(by);
     // The machines first: whoever has something new by it may ask them at
     // once. Those taken out too, which nobody else would tell.
     let taken_out = done.before.machines.keys().filter(|machine| !done.after.machines.contains_key(*machine));
-    state.registry.fleet_changed(done.after.machines.keys().chain(taken_out), &change);
+    state.registry.fleet_changed(done.after.machines.keys().chain(taken_out), &change, owner_id);
     for (machine, name) in &done.gone {
         state.registry.remove_machine(machine);
         let removed = Event::new(Audited::MachineRemoved).by(by).on(machine, Some(name.clone()), owner);
@@ -470,7 +475,7 @@ struct Done {
     events: Vec<Event>,
 }
 
-/// What the log says of the shares that are different.
+/// What the log says is different: shares, and what [`fleet_events`] adds.
 fn events(
     conn: &Connection,
     before: &Fleet,
@@ -514,7 +519,65 @@ fn events(
             say(Audited::ShareRevoked, group, Details::default())?;
         }
     }
+    fleet_events(conn, before, after, users, &mut events)?;
     Ok(events)
+}
+
+/// The same for machines that moved, fleets inside, and groups with their people.
+fn fleet_events(
+    conn: &Connection,
+    before: &Fleet,
+    after: &Fleet,
+    users: &HashMap<String, i64>,
+    events: &mut Vec<Event>,
+) -> rusqlite::Result<()> {
+    let owner = users.get(&after.owner).copied().unwrap_or_default();
+    let named = |kind, name: &str| Event::new(kind).in_fleet_of(owner).details(Details::name(name));
+    for (id, machine) in &after.machines {
+        if before.machines.get(id).is_some_and(|was| was.fleet != machine.fleet) {
+            let into = after.fleets.get(&machine.fleet).map_or("", |fleet| &fleet.name);
+            events.push(named(Audited::MachineMoved, into).on(id, db::machine_name(conn, id)?, owner));
+        }
+    }
+    for (id, fleet) in &after.fleets {
+        match before.fleets.get(id) {
+            None => events.push(named(Audited::FleetCreated, &fleet.name)),
+            Some(was) if was.name != fleet.name => events.push(named(Audited::FleetRenamed, &fleet.name)),
+            Some(_) => {}
+        }
+    }
+    let fleets_gone = before.fleets.iter().filter(|(id, _)| !after.fleets.contains_key(*id));
+    events.extend(fleets_gone.map(|(_, fleet)| named(Audited::FleetRemoved, &fleet.name)));
+
+    let nobody = BTreeMap::new();
+    for (id, group) in &after.groups {
+        let Kind::Group { name } = &group.kind else { continue };
+        let was = before.groups.get(id);
+        let terms = |group: &Group| (group.kind.clone(), group.permissions.clone(), group.covers.clone());
+        if was.map(terms) != Some(terms(group)) {
+            let kind = if was.is_some() { Audited::GroupChanged } else { Audited::GroupCreated };
+            let permissions = Some(group.permissions.to_string());
+            events.push(named(kind, name).details(Details { permissions, ..Details::name(name) }));
+        }
+        let had = was.map_or(&nobody, |group| &group.people);
+        for (person, member) in group.people.iter().filter(|(person, member)| had.get(*person) != Some(member)) {
+            let details = Details { starts_at: member.from, expires_at: member.until, ..Details::name(name) };
+            let mut event = named(Audited::GroupJoined, name).details(details);
+            event.subject_id = users.get(person).copied();
+            events.push(event);
+        }
+        for person in had.keys().filter(|person| !group.people.contains_key(*person)) {
+            let mut event = named(Audited::GroupLeft, name);
+            event.subject_id = users.get(person).copied();
+            events.push(event);
+        }
+    }
+    for (_, group) in before.groups.iter().filter(|(id, _)| !after.groups.contains_key(*id)) {
+        if let Kind::Group { name } = &group.kind {
+            events.push(named(Audited::GroupRemoved, name));
+        }
+    }
+    Ok(())
 }
 
 /// Has the user's open dashboards go by what they may do now.
@@ -611,7 +674,8 @@ pub(crate) mod tests {
             let people = ["kim@example.com", "ana@example.com", "sam@example.com"].map(person);
             for (id, person) in (1..).zip(&people) {
                 conn.execute(
-                    "INSERT INTO users (id, email, password_hash, created_at, public_key) VALUES (?1, ?2, '', 0, ?3)",
+                    "INSERT INTO users (id, email, password_hash, created_at, public_key, wrapped_key)
+                     VALUES (?1, ?2, '', 0, ?3, x'')",
                     params![id, person.sender.email, person.identity.public_key()],
                 )
                 .unwrap();
@@ -648,7 +712,7 @@ pub(crate) mod tests {
             let kim = &self.people[0];
             let change = kim.next(&self.fleets.get(conn, "home").unwrap().unwrap(), 0, kind, fields);
             let fleet = self.fleets.add(conn, &kim.sender, "home", &change, 0).unwrap().unwrap();
-            db::follow_fleet(conn, "home", |machine| fleet.machines.contains_key(machine)).unwrap();
+            db::follow_fleet(conn, "home", &fleet.owner, |machine| fleet.machines.contains_key(machine)).unwrap();
         }
 
         pub(crate) fn share(&self, conn: &Connection, machine: &str, user: usize, may: &str, until: Option<i64>) {
@@ -771,7 +835,7 @@ pub(crate) mod tests {
             home.fleets.add(conn, &sam.sender, "a-trap", &share, NOW).unwrap().unwrap();
             assert!(sees(3).is_empty());
             assert_eq!(sees(2), before);
-            db::follow_fleet(conn, "a-trap", |_| false).unwrap();
+            db::follow_fleet(conn, "a-trap", &sam.sender.key, |_| false).unwrap();
             assert_eq!(sees(1).len(), 1, "nor can it be removed from there");
 
             // Until Kim adds a new one, it's theirs alone to see and does nothing.
@@ -784,6 +848,96 @@ pub(crate) mod tests {
             home.change(conn, "remove-machine", &[("id", "m1")]);
             assert!(sees(1).is_empty() && sees(2).is_empty());
             assert!(db::machine_name(conn, "m1").unwrap().is_none());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_group_reaches_what_it_covers_and_the_log_says_so() {
+        with_db(|conn, _| {
+            let home = Home::new(conn, &["m1", "m2"]);
+            let (ana, sam) = (&home.people[1].sender, &home.people[2].sender);
+            let users = HashMap::from([(home.people[0].sender.key.clone(), 1), (ana.key.clone(), 2), (sam.key.clone(), 3)]);
+            let sees = |user| {
+                let machines = db::accessible_machines(conn, &home.fleets, user, 0).unwrap();
+                machines.into_iter().map(|row| (row.public_id, row.access.unwrap().through)).collect::<Vec<_>>()
+            };
+            // What a change by Kim adds to the log.
+            let log = |kind: &str, fields: &[(&str, &str)]| {
+                let before = home.fleets.get(conn, "home").unwrap().unwrap();
+                home.change(conn, kind, fields);
+                let after = home.fleets.get(conn, "home").unwrap().unwrap();
+                let events = events(conn, &before, &after, &users).unwrap();
+                assert!(events.iter().all(|event| event.owner_id == Some(1)));
+                let told = events.into_iter().map(|event| {
+                    (event.kind.as_str(), event.details.name.unwrap_or_default(), event.subject_id, event.machine_id)
+                });
+                told.collect::<Vec<_>>()
+            };
+            let said = |kind, name: &str, subject, machine: Option<&str>| {
+                vec![(kind, name.to_owned(), subject, machine.map(str::to_owned))]
+            };
+
+            let paris = log("add-fleet", &[("id", "paris"), ("name", "Paris"), ("parent", "home")]);
+            assert_eq!(paris, said("fleet_created", "Paris", None, None));
+            let group = |may, covers| [("id", "it"), ("name", "Paris IT"), ("permissions", may), ("covers", covers)];
+            assert_eq!(log("group", &group("screen.watch", "fleet:paris")), said("group_created", "Paris IT", None, None));
+            let put = [("group", "it"), ("person", &*ana.key), ("address", &*ana.email), ("from", "-"), ("until", "-")];
+            assert_eq!(log("put", &put), said("group_joined", "Paris IT", Some(2), None));
+            assert!(sees(2).is_empty(), "there's nothing in it yet");
+            assert_eq!(log("move-machine", &[("id", "m1"), ("into", "paris")]), said("machine_moved", "Paris", None, Some("m1")));
+            assert_eq!(sees(2), [("m1".to_owned(), "Paris IT".to_owned())]);
+            assert_eq!(log("group", &group("machines.add", "fleet:paris")), said("group_changed", "Paris IT", None, None));
+            assert_eq!(
+                log("rename-fleet", &[("id", "paris"), ("name", "Lyon")]),
+                said("fleet_renamed", "Lyon", None, None)
+            );
+            assert_eq!(log("take", &[("group", "it"), ("person", &ana.key)]), said("group_left", "Paris IT", Some(2), None));
+            assert!(sees(2).is_empty());
+            home.change(conn, "put", &put);
+            assert_eq!(log("remove-group", &[("id", "it")]), said("group_removed", "Paris IT", None, None));
+            assert!(sees(2).is_empty() && ids_for(conn, &ana.key).unwrap().is_empty());
+        })
+        .await;
+    }
+
+    /// Whoever enrolled it may leave, and the company's machine stays.
+    #[tokio::test]
+    async fn a_machine_is_its_fleets_owners_whoever_adds_it() {
+        with_db(|conn, _| {
+            let home = Home::new(conn, &[]);
+            let ana = &home.people[1];
+            home.change(conn, "add-fleet", &[("id", "paris"), ("name", "Paris"), ("parent", "home")]);
+            home.change(conn, "group", &[
+                ("id", "it"),
+                ("name", "Paris IT"),
+                ("permissions", "machines.add,screen.watch"),
+                ("covers", "fleet:paris"),
+            ]);
+            home.change(conn, "put", &[
+                ("group", "it"),
+                ("person", &ana.sender.key),
+                ("address", &ana.sender.email),
+                ("from", "-"),
+                ("until", "-"),
+            ]);
+            let key = home.enroll(conn, "m1");
+            conn.execute("UPDATE machines SET owner_id = 2", []).unwrap();
+            let owners = |user| {
+                let machines = db::accessible_machines(conn, &home.fleets, user, 0).unwrap();
+                machines.into_iter().map(|row| (row.owner_id, row.access.is_some())).collect::<Vec<_>>()
+            };
+            assert_eq!((owners(1), owners(2)), (vec![], vec![(2, false)]));
+
+            let fleet = home.fleets.get(conn, "home").unwrap().unwrap();
+            let add = |into| ana.next(&fleet, 0, "add-machine", &[("id", "m1"), ("key", &key), ("into", into)]);
+            let refused = home.fleets.add(conn, &ana.sender, "home", &add("home"), 0).unwrap().unwrap_err();
+            assert_eq!(refused, Problem::Refused(Refused::NotAllowed), "only into theirs");
+            let after = home.fleets.add(conn, &ana.sender, "home", &add("paris"), 0).unwrap().unwrap();
+            db::follow_fleet(conn, "home", &after.owner, |machine| after.machines.contains_key(machine)).unwrap();
+            assert_eq!((owners(1), owners(2)), (vec![(1, true)], vec![(1, true)]));
+            conn.execute("UPDATE users SET disabled = 1 WHERE id = 2", []).unwrap();
+            assert!(db::machine_key(conn, "m1").unwrap().is_some(), "it still connects");
         })
         .await;
     }

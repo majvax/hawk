@@ -50,8 +50,26 @@ pub const ALERTS_CHANGE: &str = "alerts.change";
 pub const UPDATE: &str = "machine.update";
 pub const RENAME: &str = "machine.rename";
 
+/// Of a fleet, for what's in it: who is connected, and to what.
+pub const VIEWERS_SEE: &str = "viewers.see";
+pub const ACTIVITY_SEE: &str = "activity.see";
+/// The list of changes goes to everyone it's about, who need it to check it:
+/// this is only whether the pages show it.
+pub const ACCESS_SEE: &str = "access.see";
+pub const SHARE: &str = "access.share";
+/// Put people in groups, and take them out.
+pub const PEOPLE: &str = "access.people";
+pub const GROUPS: &str = "access.groups";
+pub const MACHINES_ADD: &str = "machines.add";
+/// On both sides.
+pub const MACHINES_MOVE: &str = "machines.move";
+pub const MACHINES_REMOVE: &str = "machines.remove";
+/// Inside, and rename them.
+pub const FLEETS_CREATE: &str = "fleets.create";
+pub const FLEETS_REMOVE: &str = "fleets.remove";
+
 /// Each with whether it's as an account.
-pub const ALL: [(&str, bool); 32] = [
+pub const ALL: [(&str, bool); 43] = [
     (WATCH, false),
     (SOUND, false),
     (CONTROL, false),
@@ -84,6 +102,17 @@ pub const ALL: [(&str, bool); 32] = [
     (ALERTS_CHANGE, false),
     (UPDATE, false),
     (RENAME, false),
+    (VIEWERS_SEE, false),
+    (ACTIVITY_SEE, false),
+    (ACCESS_SEE, false),
+    (SHARE, false),
+    (PEOPLE, false),
+    (GROUPS, false),
+    (MACHINES_ADD, false),
+    (MACHINES_MOVE, false),
+    (MACHINES_REMOVE, false),
+    (FLEETS_CREATE, false),
+    (FLEETS_REMOVE, false),
 ];
 
 impl Permissions {
