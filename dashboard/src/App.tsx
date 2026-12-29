@@ -159,7 +159,7 @@ function Console({
     fleets: true,
     scripts: tab === "scripts" || dashboard.machines.some(mayRunScripts),
     settings: true,
-    admin: user.isAdmin,
+    admin: user.relay.length > 0,
   };
 
   return (
@@ -266,9 +266,9 @@ function Console({
           />
         </main>
       )}
-      {tab === "admin" && user.isAdmin && (
+      {tab === "admin" && user.relay.length > 0 && (
         <main className="view">
-          <AdminPage me={user} />
+          <AdminPage me={user} onAccountChanged={onAccountChanged} />
         </main>
       )}
 

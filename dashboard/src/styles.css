@@ -4212,3 +4212,37 @@ a.btn {
     flex: 1 0 100%;
   }
 }
+
+/* Who runs the relay, on the Admin page. */
+.relay-group {
+  padding: 12px;
+  border: 1px solid var(--line);
+}
+
+.relay-people {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.relay-people li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+  border-top: 1px solid var(--line);
+}
+
+.relay-part {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.relay-part legend {
+  margin-bottom: 8px;
+  padding: 0;
+}

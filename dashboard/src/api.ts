@@ -6,13 +6,14 @@
 import { type ActivityFilter, type ActivityPage, activityQuery } from "./activity.js";
 import type { AlertWays, OfflineRule, WayKind } from "./analytics/machineAlerts.js";
 import { type Said, stricter } from "./recommended.js";
+import type { RelayPermission } from "./relayGroups.js";
 import { apiUrl, relayPageUrl, sessionToken, setSessionToken } from "./relay.js";
 import type { CreationOptionsJson, RequestOptionsJson } from "./security/webauthn.js";
 
 export interface User {
   id: number;
   email: string;
-  isAdmin: boolean;
+  relay: string[]; // what it may do on the relay itself; "*" for everything
   mfa: boolean; // has a second factor
   emailVerified: boolean; // always true on a relay that doesn't send email
   // The admin requires a second factor and this account has none: setting
@@ -26,7 +27,8 @@ export interface User {
 export interface AdminUserRow {
   id: number;
   email: string;
-  isAdmin: boolean;
+  operator: boolean; // has some say on the relay itself
+  above: boolean; // more than you have: only they can do something to it
   disabled: boolean;
   createdAt: number; // unix seconds
   mfa: boolean;
@@ -308,6 +310,31 @@ export const listActivity = (filter: ActivityFilter) =>
   request<ActivityPage>("GET", `/api/audit${activityQuery(filter)}`);
 export const listAllActivity = (filter: ActivityFilter) =>
   request<ActivityPage>("GET", `/api/admin/audit${activityQuery(filter)}`);
+
+// Who runs the relay (relay/src/relay_groups.rs).
+export interface RelayGroup {
+  id: number;
+  name: string;
+  permissions: string[];
+  people: { id: number; email: string }[];
+}
+
+export interface RelayGroups {
+  permissions: RelayPermission[];
+  groups: RelayGroup[];
+}
+
+const GROUPS = "/api/admin/groups";
+export const listRelayGroups = () => request<RelayGroups>("GET", GROUPS);
+export const createRelayGroup = (name: string, permissions: string[]) =>
+  request<RelayGroups>("POST", GROUPS, { name, permissions });
+export const updateRelayGroup = (id: number, name: string, permissions: string[]) =>
+  request<RelayGroups>("PUT", `${GROUPS}/${id}`, { name, permissions });
+export const removeRelayGroup = (id: number) => request<RelayGroups>("DELETE", `${GROUPS}/${id}`);
+export const addToRelayGroup = (id: number, email: string) =>
+  request<RelayGroups>("POST", `${GROUPS}/${id}/people`, { email });
+export const removeFromRelayGroup = (id: number, person: number) =>
+  request<void>("DELETE", `${GROUPS}/${id}/people/${person}`);
 
 export const listUsers = () => request<AdminUserRow[]>("GET", "/api/admin/users");
 export const setUserDisabled = (id: number, disabled: boolean) =>
