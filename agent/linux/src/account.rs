@@ -1,17 +1,31 @@
 //! Whose shells, scripts and screen these are. As a service the agent is root,
-//! and what it starts for viewers is the user's who is signed in at the
-//! screen, as on Windows; or of the one the config names, while nobody is.
-//! Never root's, but for the owner and where the config allows it.
+//! and what it starts for viewers is one of the computer's accounts': of whoever
+//! is signed in at the screen, as on Windows, or of one by its name. Which,
+//! their permissions say. Never root's that way: that's [`As::System`], where the
+//! config allows it.
 
 use std::collections::BTreeMap;
 use std::ffi::CString;
+use std::fmt;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use rustix::process::{Gid, Uid};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use tokio::process::Command;
 
+use crate::access::Admission;
+
 const PASSWD: &str = "/etc/passwd";
+/// Says from which number on accounts are people's.
+const LOGIN_DEFS: &str = "/etc/login.defs";
+/// Who owns what belongs to nobody here.
+const NOBODYS: u32 = 65534;
+/// Named to a viewer. Others there may still be asked for by name.
+const MAX_OFFERED: usize = 200;
+pub const NOBODY: &str = "nobody is signed in on this computer";
 /// Where logind keeps who is signed in, and elogind too. Its own library reads
 /// the same files.
 const LOGIND: &str = "/run/systemd";
@@ -33,15 +47,63 @@ pub struct Account {
     pub login: PathBuf,
 }
 
+/// As whom something is asked for, in the words of the protocol and of
+/// permissions: `user`, `account:NAME` or `system`.
+#[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum As {
+    /// Whoever is signed in at the screen.
+    #[default]
+    User,
+    Named(String),
+    /// Root.
+    System,
+}
+
+impl As {
+    /// Nothing said is the signed-in user.
+    pub fn parse(asked: Option<&str>) -> Result<Self, &'static str> {
+        match asked {
+            None | Some("user") => Ok(Self::User),
+            Some("system") => Ok(Self::System),
+            Some(other) => match other.strip_prefix("account:") {
+                Some(name) if !name.is_empty() => Ok(Self::Named(name.to_owned())),
+                _ => Err("the machine doesn't know that account"),
+            },
+        }
+    }
+}
+
+impl fmt::Display for As {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::User => f.write_str("user"),
+            Self::Named(name) => write!(f, "account:{name}"),
+            Self::System => f.write_str("system"),
+        }
+    }
+}
+
+impl TryFrom<String> for As {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        Self::parse(Some(&text))
+    }
+}
+
+impl From<As> for String {
+    fn from(account: As) -> Self {
+        account.to_string()
+    }
+}
+
 /// Whom programs can be started as.
 #[derive(Debug, Clone)]
 pub enum Accounts {
     /// The user the agent runs as, and nobody else.
     Own(Account),
-    Service {
-        /// While nobody is signed in.
-        otherwise: Option<String>,
-    },
+    Service,
 }
 
 impl Account {
@@ -81,6 +143,14 @@ impl Account {
     /// Whether it's whoever the agent runs as anyway.
     pub fn is_own(&self) -> bool {
         self.uid == rustix::process::geteuid().as_raw()
+    }
+
+    /// Whether it's somebody's, to sign in to: not root's, nor a service's.
+    fn is_a_persons(&self) -> bool {
+        static FIRST: OnceLock<u32> = OnceLock::new();
+        let first = *FIRST.get_or_init(|| first_persons(&std::fs::read_to_string(LOGIN_DEFS).unwrap_or_default()));
+        let login = self.login.file_name().unwrap_or_default();
+        self.uid >= first.max(1) && self.uid != NOBODYS && login != "nologin" && login != "false"
     }
 
     /// The groups it's in besides its own.
@@ -140,27 +210,83 @@ impl Accounts {
     pub fn at_the_screen(&self) -> Option<u32> {
         match self {
             Self::Own(account) => Some(account.uid),
-            Self::Service { .. } => signed_in(Path::new(LOGIND)),
+            Self::Service => signed_in(Path::new(LOGIND)),
         }
     }
 
-    /// Whom shells and scripts are for now.
+    /// Whoever is signed in now.
     pub fn user(&self) -> Option<Account> {
         match self {
             Self::Own(account) => Some(account.clone()),
-            Self::Service { otherwise } => self
-                .at_the_screen()
-                .and_then(|uid| Account::find(&uid.to_string()))
-                .or_else(|| Account::find(otherwise.as_deref()?).filter(|account| account.uid != 0)),
+            Self::Service => self.at_the_screen().and_then(|uid| Account::find(&uid.to_string())),
         }
     }
 
-    pub fn root(&self) -> Option<Account> {
-        match self {
-            Self::Own(_) => None,
-            Self::Service { .. } => Account::find("0"),
+    /// A person's account, by its name and not its number.
+    fn named(&self, name: &str) -> Option<Account> {
+        let found = match self {
+            Self::Own(account) => Some(account.clone()),
+            Self::Service => Account::find(name),
+        };
+        found.filter(|account| account.name == name && account.is_a_persons())
+    }
+
+    /// Whether they may is another question.
+    pub fn get(&self, account: &As) -> Result<Account, &'static str> {
+        match (account, self) {
+            (As::User, _) => self.user().ok_or(NOBODY),
+            (As::Named(name), _) => self.named(name).ok_or("this machine has no account of that name to use"),
+            (As::System, Self::Own(_)) => Err("this machine's agent doesn't run as root"),
+            (As::System, Self::Service) => Account::find("0").ok_or("this computer has no root"),
         }
     }
+
+    /// The accounts they may do one of these things as. Of the signed-in user,
+    /// only that they may, while there's none.
+    pub fn offered(&self, who: &Admission, permissions: &[&str], root: bool) -> Vec<(As, Option<Account>)> {
+        let may = |account: &As| permissions.iter().any(|permission| who.may_as(permission, account));
+        let mut people: BTreeMap<String, Account> = BTreeMap::new();
+        if matches!(self, Self::Service) {
+            let known = std::fs::read_to_string(PASSWD).unwrap_or_default();
+            let theirs = known.lines().filter_map(Account::parse).filter(Account::is_a_persons);
+            people.extend(theirs.map(|account| (account.name.clone(), account)));
+        }
+        // Of the ones that aren't in the file, those they were given.
+        for name in who.permissions.iter().filter_map(|permission| permission.split_once("@account:")).map(|(_, name)| name) {
+            if !people.contains_key(name) && let Some(account) = self.named(name) {
+                people.insert(name.to_owned(), account);
+            }
+        }
+        let people = people.into_iter().map(|(name, account)| (As::Named(name), Some(account)));
+        let people = people.filter(|(account, _)| may(account)).take(MAX_OFFERED);
+        let system = self.get(&As::System).ok().filter(|_| root && may(&As::System)).map(|root| (As::System, Some(root)));
+        let user = may(&As::User).then(|| (As::User, self.user()));
+        user.into_iter().chain(people).chain(system).collect()
+    }
+
+    /// Whether they may end what runs as this user.
+    pub fn may_as_uid(&self, who: &Admission, permission: &str, uid: u32) -> bool {
+        if who.may_as(permission, &As::User) && self.user().is_some_and(|user| user.uid == uid) {
+            return true;
+        }
+        let account = Account::find(&uid.to_string()).filter(Account::is_a_persons);
+        account.is_some_and(|account| who.may_as(permission, &As::Named(account.name)))
+    }
+}
+
+/// As viewers get them.
+pub fn shown(offered: &[(As, Option<Account>)]) -> Value {
+    let shown = |(id, account): &(As, Option<Account>)| json!({ "id": id, "name": account.as_ref().map(|it| &it.name) });
+    offered.iter().map(shown).collect()
+}
+
+/// What /etc/login.defs has for UID_MIN.
+fn first_persons(defs: &str) -> u32 {
+    let said = defs.lines().rev().find_map(|line| {
+        let mut words = line.split_whitespace();
+        (words.next() == Some("UID_MIN")).then(|| words.next()?.parse().ok()).flatten()
+    });
+    said.unwrap_or(1000)
 }
 
 /// The number of the user whose session is the one shown on this computer's
@@ -181,6 +307,7 @@ fn signed_in(logind: &Path) -> Option<u32> {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::access::tests::admission;
     use crate::state::tests::Scratch;
 
     /// Whoever runs the tests, somewhere nothing can be written, a shell's
@@ -226,14 +353,52 @@ pub mod tests {
     }
 
     #[test]
-    fn while_nobody_is_signed_in_it_is_who_the_config_says_but_never_root() {
-        let named = |name: &str| Accounts::Service { otherwise: Some(name.to_owned()) };
-        if signed_in(Path::new(LOGIND)).is_none() {
-            assert_eq!(named("nobody").user().map(|account| account.name), Some("nobody".into()));
-            assert_eq!(Accounts::Service { otherwise: None }.user(), None);
-            assert_eq!(named("root").user(), None);
+    fn an_account_by_name_is_a_persons() {
+        let first = first_persons("# UID_MIN 5\nUID_MIN\t\t\t 1000\nSYS_UID_MIN 201\n").max(1);
+        assert_eq!((first, first_persons("")), (1000, 1000));
+        let account = |line: &str| Account::parse(line).unwrap().is_a_persons();
+        assert!(account("sam:x:60001:984::/home/sam:/bin/sh"));
+        for not in ["toor:x:0:0::/root:/bin/sh", "http:x:33:33::/srv/http:/bin/sh", "nobody:x:65534:65534::/:/bin/sh",
+            "build:x:30001:30000::/:/usr/bin/nologin", "off:x:60002:984::/home/off:/bin/false"]
+        {
+            assert!(!account(not), "{not}");
         }
-        assert_eq!(named("nobody").root().unwrap().uid, 0);
-        assert_eq!(me().root(), None);
+        let named = |name: &str| Accounts::Service.get(&As::Named(name.into()));
+        assert!(named("root").is_err() && named("0").is_err() && named("nobody").is_err() && named("").is_err());
+        assert_eq!(Accounts::Service.get(&As::System).unwrap().uid, 0);
+        assert!(me().get(&As::System).is_err() && me().get(&As::User).is_ok());
+        assert!(me().get(&As::Named("somebody else".into())).is_err());
+    }
+
+    #[test]
+    fn they_are_offered_the_accounts_they_may_use() {
+        let offered = |permissions: &str, root: bool| {
+            let who = admission("guest", permissions == "owner", permissions);
+            Accounts::Service.offered(&who, &["terminal.open", "scripts.run"], root)
+        };
+        let ids = |offered: &[(As, Option<Account>)]| offered.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&offered("scripts.run@user,terminal.open@account:root", true)), [As::User]);
+        assert!(offered("files.see@user,screen.watch", true).is_empty());
+        assert_eq!(ids(&offered("terminal.open@system", true)), [As::System]);
+        assert!(offered("terminal.open@system", false).is_empty(), "the config doesn't allow it");
+        let all = offered("owner", true);
+        assert_eq!((&all[0].0, &all.last().unwrap().0), (&As::User, &As::System));
+        for (id, account) in &all[1..all.len() - 1] {
+            let account = account.as_ref().unwrap();
+            assert!(*id == As::Named(account.name.clone()) && account.is_a_persons());
+            assert_eq!(ids(&offered(&format!("terminal.open@{id}"), true)), std::slice::from_ref(id));
+        }
+        assert_eq!(shown(&all[all.len() - 1..]), json!([{ "id": "system", "name": "root" }]));
+    }
+
+    #[test]
+    fn as_whom_is_said_as_permissions_say_it() {
+        for text in ["user", "account:CORP\\helper desk", "system"] {
+            assert_eq!(As::parse(Some(text)).unwrap().to_string(), text);
+        }
+        assert_eq!(As::parse(None), Ok(As::User));
+        for bad in ["", "root", "any", "password", "account:", "account"] {
+            assert!(As::parse(Some(bad)).is_err(), "{bad}");
+        }
     }
 }

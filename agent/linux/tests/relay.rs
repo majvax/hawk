@@ -789,26 +789,28 @@ async fn a_service_through_a_real_relay() {
     let Ok(user) = std::env::var("HAWK_TEST_SERVICE") else {
         return eprintln!("skipped: HAWK_TEST_SERVICE names no user for the service's shells");
     };
+    let theirs = format!("account:{user}");
+    let theirs = theirs.as_str();
     let (world, api, me) = signed_up().await;
     let _service = Service;
     let refused = Service::agent(&["install"]);
     assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("isn't enrolled yet"));
     let installed =
-        Service::agent(&["install", "--relay", &world.address, "--code", CODE, "--shell", "on", "--files", "on", "--user", &user]);
+        Service::agent(&["install", "--relay", &world.address, "--code", CODE, "--shell", "on", "--files", "on"]);
     assert!(installed.status.success(), "{}", String::from_utf8_lossy(&installed.stderr));
     add(&api, &me).await;
 
-    // Shells are the user's, and what decides about them is out of reach.
+    // Shells are of the user that's named, and what decides about them is out of reach.
     let mut viewer = Viewer::connect(&api, &me).await;
-    let seen = viewer.typed("a", "user", "echo $(id -un) $HOME $(stat -c %U $(tty)); touch ~/.hawk-test && rm ~/.hawk-test").await;
+    let seen = viewer.typed("a", theirs, "echo $(id -un) $HOME $(stat -c %U $(tty)); touch ~/.hawk-test && rm ~/.hawk-test").await;
     let entry = Process::new("getent").args(["passwd", &user]).output().unwrap().stdout;
     let home = String::from_utf8(entry).unwrap().split(':').nth(5).unwrap().to_owned();
     assert!(seen.contains(&format!("{user} {home} {user}")) && !seen.contains("cannot touch"), "{seen}");
     let files = "cat /var/lib/hawk-agent/machine.json; echo >> /etc/hawk-agent/config.toml; cat /proc/$(pidof -s hawk-agent)/environ";
-    let seen = viewer.typed("b", "user", files).await;
+    let seen = viewer.typed("b", theirs, files).await;
     assert_eq!(seen.to_lowercase().matches("permission denied").count(), 3, "{seen}");
     let groups = Process::new("id").args(["-G", &user]).output().unwrap().stdout;
-    let (seen, ended) = viewer.ran("c", None, "id -un; id -G; pwd; cat \"$0\"").await;
+    let (seen, ended) = viewer.ran("c", Some(theirs), "id -un; id -G; pwd; cat \"$0\"").await;
     let expected = format!("{user}\n{}{home}\nid -un", String::from_utf8(groups).unwrap());
     assert!(seen.starts_with(&expected) && ended["code"] == 0, "{seen} {ended}");
     assert_eq!(std::fs::read_dir("/run/hawk-agent").unwrap().count(), 0, "the script is gone with its run");
@@ -816,21 +818,27 @@ async fn a_service_through_a_real_relay() {
     // So are the files, which land in their downloads, and only where they
     // could put them: root would follow this link into /etc.
     let hash = to_base64(&sha256(b"hello"));
-    let offer = json!({ "id": "f", "name": "a note", "size": 5, "sha256": hash });
+    let offer = json!({ "id": "f", "name": "a note", "size": 5, "sha256": hash, "account": theirs });
     viewer.file(2, offer.clone(), &[]).await;
     assert_eq!(viewer.filed().await.0, 18);
-    viewer.file(3, json!({ "id": "f", "offset": 0 }), b"hello").await;
+    viewer.file(3, json!({ "id": "f", "offset": 0, "account": theirs }), b"hello").await;
     viewer.filed().await;
     assert_eq!(viewer.filed().await.1["name"], "a note");
-    let (seen, _) = viewer.ran("i", None, "cd ~/Downloads/Hawk && stat -c '%U %s' 'a note' && cd .. && mv Hawk was && ln -s /etc Hawk").await;
+    let (seen, _) = viewer.ran("i", Some(theirs), "cd ~/Downloads/Hawk && stat -c '%U %s' 'a note' && cd .. && mv Hawk was && ln -s /etc Hawk").await;
     assert_eq!(seen, format!("{user} 5\n"));
     viewer.file(2, offer, &[]).await;
     let (op, refused, _) = viewer.filed().await;
     assert!(op == 23 && refused["message"].as_str().unwrap().contains("ermission denied"), "{refused}");
     assert!(!std::fs::read_dir("/etc").unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with(".hawk-")));
-    viewer.ran("j", None, "cd ~/Downloads && rm Hawk && mv was Hawk").await;
+    viewer.ran("j", Some(theirs), "cd ~/Downloads && rm Hawk && mv was Hawk").await;
     let helper = Process::new("pgrep").args(["-u", &user, "-f", "exe files"]).output().unwrap();
     assert!(helper.status.success(), "the files' helper isn't root");
+
+    // Nobody is signed in, and root isn't to be had by its name.
+    if std::env::var("HAWK_TEST_SESSION").is_ok() {
+        assert!(viewer.typed("k", "user", "id").await.contains("nobody is signed in"));
+    }
+    assert!(viewer.typed("l", "account:root", "id").await.contains("no account of that name"));
 
     // Root's are the owner's once somebody at the computer says so.
     assert!(viewer.typed("d", "system", "id").await.contains("config doesn't allow"));
@@ -838,7 +846,7 @@ async fn a_service_through_a_real_relay() {
     drop(viewer);
     let file = "/etc/hawk-agent/config.toml";
     let written = std::fs::read_to_string(file).unwrap();
-    std::fs::write(file, written.replacen("enabled = true", "enabled = true\nsystem = true", 1)).unwrap();
+    std::fs::write(file, written.replacen("system = false", "system = true", 1)).unwrap();
     // Installed again, it stays enrolled and keeps what's set.
     let again = Service::agent(&["install"]);
     assert!(again.status.success(), "{}", String::from_utf8_lossy(&again.stderr));
@@ -846,7 +854,7 @@ async fn a_service_through_a_real_relay() {
     assert!(viewer.typed("f", "system", "id -u; echo $HOME").await.contains("/root"));
     let (seen, _) = viewer.ran("g", Some("system"), "id -u; id -G").await;
     assert_eq!(seen, "0\n0\n");
-    assert!(viewer.typed("h", "user", "id -un").await.contains(&user));
+    assert!(viewer.typed("h", theirs, "id -un").await.contains(&user));
 
     // Somebody signs in at the screen: it's theirs to show, and so are the
     // shells.
@@ -881,7 +889,7 @@ async fn a_service_through_a_real_relay() {
         assert!(op == 17 && listing["dir"].as_str().unwrap().ends_with(&theirs) && listing["files"] == json!([]), "{listing}");
         Service::systemctl(&["stop", unit]);
         tokio::time::sleep(Duration::from_secs(3)).await;
-        assert!(viewer.typed("j", "user", "id -un").await.contains(&user));
+        assert!(viewer.typed("j", "user", "id -un").await.contains("nobody is signed in"));
     }
 
     drop(Service);

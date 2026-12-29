@@ -403,9 +403,9 @@ pub struct Target {
     pub started: i64,
 }
 
-/// Asks a process to end; its name, or why it won't. With `only`, one that this
-/// user could end themselves: the service itself could end any.
-pub fn end(target: Target, only: Option<u32>) -> Result<String, String> {
+/// Asks a process to end; its name, or why it won't. Only one that a user they
+/// `may` act as could end themselves: the service itself could end any.
+pub fn end(target: Target, may: impl Fn(u32) -> bool) -> Result<String, String> {
     let gone = || "it has already ended".to_owned();
     if target.pid == std::process::id() {
         return Err("that's Hawk itself: it would end this connection".to_owned());
@@ -423,7 +423,7 @@ pub fn end(target: Target, only: Option<u32>) -> Result<String, String> {
         return Err("it's part of Hawk, which shows this computer's screen".to_owned());
     }
     let others = || "it belongs to another user".to_owned();
-    if only.is_some_and(|user| !whose.contains(&user)) {
+    if !whose.into_iter().any(may) {
         return Err(others());
     }
     match rustix::process::pidfd_send_signal(process, Signal::TERM) {
@@ -488,18 +488,18 @@ mod tests {
     fn only_the_process_that_was_meant_is_ended() {
         let mut child = std::process::Command::new("sleep").arg("60").spawn().unwrap();
         let (_, started) = read::started_at(child.id()).unwrap();
-        assert!(end(Target { pid: child.id(), started: started - 5000 }, None).is_err());
+        assert!(end(Target { pid: child.id(), started: started - 5000 }, |_| true).is_err());
         assert_eq!(child.try_wait().unwrap(), None);
         // Its name is the shell's until it has started.
         std::thread::sleep(Duration::from_millis(50));
         let (target, mine) = (Target { pid: child.id(), started }, rustix::process::getuid().as_raw());
-        assert!(end(target, Some(mine + 1)).unwrap_err().contains("another user"));
+        assert!(end(target, |uid| uid == mine + 1).unwrap_err().contains("another user"));
         assert_eq!(child.try_wait().unwrap(), None);
-        assert_eq!(end(target, Some(mine)).as_deref(), Ok("sleep"));
+        assert_eq!(end(target, |uid| uid == mine).as_deref(), Ok("sleep"));
         assert!(!child.wait().unwrap().success());
-        assert!(end(target, None).is_err());
+        assert!(end(target, |_| true).is_err());
         let me = std::process::id();
-        assert!(end(Target { pid: me, started: read::started_at(me).unwrap().1 }, None).is_err());
-        assert!(end(Target { pid: 1, started: read::started_at(1).unwrap().1 }, None).is_err());
+        assert!(end(Target { pid: me, started: read::started_at(me).unwrap().1 }, |_| true).is_err());
+        assert!(end(Target { pid: 1, started: read::started_at(1).unwrap().1 }, |_| true).is_err());
     }
 }

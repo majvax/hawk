@@ -17,7 +17,7 @@ use tokio::time::Instant;
 use hawk_client::may;
 
 use crate::access::{Access, Admission, as_account};
-use crate::account::{Account, Accounts};
+use crate::account::{Account, Accounts, As, shown};
 use crate::config::Config;
 use crate::history::History;
 use crate::hub::Message;
@@ -50,10 +50,6 @@ const MAX_SIZE: (u16, u16) = (1000, 500);
 /// The user's login shell, or the config's command, as the dashboard asks for
 /// it.
 const LOGIN: &str = "default";
-/// Whom one can be opened as, in the protocol's words.
-const USER: &str = "user";
-pub const SYSTEM: &str = "system";
-pub const NOBODY: &str = "nobody is signed in on this computer, and its config names no user for it";
 /// The ones in /etc/shells worth offering; it also lists things that aren't
 /// for sitting in front of. Not `sh`, unless it's the login shell: where it's
 /// bash, it cuts the user's bash history down to its own limit of 500 lines.
@@ -76,8 +72,7 @@ pub struct Event {
 
 struct Shell {
     serial: u64,
-    /// As root.
-    system: bool,
+    account: As,
     name: String,
     owner: Admission,
     viewer: Option<u64>,
@@ -95,7 +90,7 @@ struct Shell {
 
 pub struct Shells {
     accounts: Accounts,
-    /// Whether the owner may open them as root.
+    /// Whether the config allows them as root.
     system: bool,
     /// What [`LOGIN`] runs, in the user's login shell, if the config says so.
     command: Option<String>,
@@ -175,15 +170,20 @@ impl Shells {
         }
     }
 
-    /// Who they're for now.
-    pub fn user(&self) -> Option<Account> {
-        self.accounts.user()
+    pub fn accounts(&self) -> &Accounts {
+        &self.accounts
     }
 
-    /// Both the config and who asks have to allow it, every time: what a
-    /// dashboard was told doesn't count.
-    fn may_be_root(&self, who: &Admission) -> bool {
-        self.system && who.may_as(may::TERMINAL, true)
+    /// Both the config and their permissions have to allow it, every time: what
+    /// a dashboard was told doesn't count.
+    fn refuses(&self, who: &Admission, account: &As) -> Option<&'static str> {
+        let system = *account == As::System;
+        match who.may_as(may::TERMINAL, account) {
+            _ if system && !self.system => Some("the machine's config doesn't allow shells as root"),
+            true => None,
+            false if system => Some("you may not open a shell as root on this machine"),
+            false => Some("you may not open a shell as that account on this machine"),
+        }
     }
 
     /// For [`Self::on_event`]. Dropping the future loses nothing.
@@ -234,15 +234,13 @@ impl Shells {
             }
             _ => {}
         }
-        let may_be_root = self.may_be_root(who);
         let key = (who.key.clone(), header.id.clone());
+        let refused = self.shells.get(&key).and_then(|shell| self.refuses(who, &shell.account));
         let Some(shell) = self.shells.get_mut(&key) else {
             return if asked.op == op::ATTACH { failed("that shell has ended") } else { Vec::new() };
         };
         match asked.op {
-            op::ATTACH if !(if shell.system { may_be_root } else { who.may_as(may::TERMINAL, false) }) => {
-                return failed("you may not open that shell any more");
-            }
+            op::ATTACH if refused.is_some() => return failed("you may not open that shell any more"),
             op::ATTACH => return shell.attach(viewer, who, &header.id),
             // Another viewer of the same account may have it: closing it is
             // still this one's to ask, and nothing else.
@@ -270,17 +268,17 @@ impl Shells {
             .iter()
             .filter(|((owner, _), _)| *owner == who.key)
             .map(|((_, id), shell)| {
-                json!({ "id": id, "name": shell.name, "account": if shell.system { SYSTEM } else { USER }, "bits": null,
+                json!({ "id": id, "name": shell.name, "account": shell.account, "bits": null,
                         "attached": shell.viewer.is_some_and(|other| other != viewer) })
             })
             .collect();
-        let user = self.accounts.user().filter(|_| who.may_as(may::TERMINAL, false));
-        let root = self.accounts.root().filter(|_| self.may_be_root(who));
+        let accounts = self.accounts.offered(who, &[may::TERMINAL], self.system);
         // By id: its name, and who may have it.
-        let mut shells: BTreeMap<String, (String, Vec<&str>)> = BTreeMap::new();
-        for (account, kind) in [(&user, USER), (&root, SYSTEM)] {
-            for (id, path) in account.iter().flat_map(|account| self.shells_of(account, kind == SYSTEM)) {
-                let name = self.name(&id, &path, kind == SYSTEM);
+        let mut shells: BTreeMap<String, (String, Vec<&As>)> = BTreeMap::new();
+        for (kind, account) in &accounts {
+            let system = *kind == As::System;
+            for (id, path) in account.iter().flat_map(|account| self.shells_of(account, system)) {
+                let name = self.name(&id, &path, system);
                 shells.entry(id).or_insert_with(|| (name, Vec::new())).1.push(kind);
             }
         }
@@ -290,8 +288,8 @@ impl Shells {
             .into_iter()
             .map(|(id, (name, accounts))| json!({ "id": id, "name": name, "accounts": accounts, "bits": [] }))
             .collect();
-        let (user, keep) = (user.map(|user| user.name), self.keep.as_secs() / 60);
-        json!({ "user": user, "system": "root", "shells": shells, "running": running, "keep_minutes": keep })
+        let keep = self.keep.as_secs() / 60;
+        json!({ "accounts": shown(&accounts), "shells": shells, "running": running, "keep_minutes": keep })
             .to_string()
             .into_bytes()
     }
@@ -312,14 +310,11 @@ impl Shells {
     }
 
     /// Whom a shell is asked for as, if they may have that.
-    fn account(&self, who: &Admission, wanted: Option<&str>) -> Result<(Account, bool), &'static str> {
-        match wanted.unwrap_or(USER) {
-            USER if !who.may_as(may::TERMINAL, false) => Err("you may not open a shell on this machine"),
-            USER => Ok((self.accounts.user().ok_or(NOBODY)?, false)),
-            SYSTEM if !self.system => Err("the machine's config doesn't allow shells as root"),
-            SYSTEM if !self.may_be_root(who) => Err("you may not open a shell as root on this machine"),
-            SYSTEM => Ok((self.accounts.root().ok_or("this machine's agent doesn't run as root")?, true)),
-            _ => Err("the machine doesn't know that account"),
+    fn account(&self, who: &Admission, wanted: Option<&str>) -> Result<(Account, As), &'static str> {
+        let wanted = As::parse(wanted)?;
+        match self.refuses(who, &wanted) {
+            Some(why) => Err(why),
+            None => Ok((self.accounts.get(&wanted)?, wanted)),
         }
     }
 
@@ -333,7 +328,8 @@ impl Shells {
         if mine >= MAX_PER_ACCOUNT || self.shells.len() >= MAX_SHELLS {
             return Err("too many shells open; close one first".to_owned());
         }
-        let (account, system) = self.account(who, header.account.as_deref())?;
+        let (account, kind) = self.account(who, header.account.as_deref())?;
+        let system = kind == As::System;
         // One of ours by name, never a path or a command.
         let wanted = header.shell.as_deref().unwrap_or(LOGIN);
         let path = self.shells_of(&account, system).remove(wanted).ok_or("the machine doesn't have that shell")?;
@@ -351,7 +347,7 @@ impl Shells {
         tracing::info!("viewer {viewer} opened a {name} as {user}");
         let shell = Shell {
             serial,
-            system,
+            account: kind,
             name,
             owner: who.clone(),
             viewer: Some(viewer),
@@ -398,7 +394,7 @@ impl Shells {
         self.shells.retain(|_, shell| {
             let told = shell.ended.is_some() && (shell.reported || !shell.keep);
             let forgotten = shell.viewer.is_none() && shell.left_at.elapsed() > keep;
-            let needed = as_account(may::TERMINAL, shell.system);
+            let needed = as_account(may::TERMINAL, &shell.account);
             !told && !forgotten && access.ended(&shell.owner, &needed, now).is_none()
         });
     }
@@ -606,17 +602,19 @@ mod tests {
     fn root_is_for_who_may_where_the_config_says_so() {
         let mut shells = shells(60);
         let guest = admission("guest", false, "terminal.open@user");
-        let refused = |shells: &Shells, who: &Admission| shells.account(who, Some(SYSTEM)).unwrap_err();
+        let refused = |shells: &Shells, who: &Admission| shells.account(who, Some("system")).unwrap_err();
         assert!(refused(&shells, &who("me")).contains("config"));
         shells.system = true;
         assert!(refused(&shells, &guest).contains("as root"));
         assert!(refused(&shells, &who("me")).contains("doesn't run as root"));
-        shells.accounts = Accounts::Service { otherwise: None };
-        assert_eq!(shells.account(&who("me"), Some(SYSTEM)).unwrap().0.uid, 0);
-        assert!(shells.account(&who("me"), Some("root")).is_err());
+        shells.accounts = Accounts::Service;
+        assert_eq!(shells.account(&who("me"), Some("system")).unwrap().0.uid, 0);
+        for not in ["root", "account:root", "account:nobody"] {
+            assert!(shells.account(&who("me"), Some(not)).is_err(), "{not}");
+        }
         let accounts = |who: &Admission| {
             let listed: Value = serde_json::from_slice(&shells.choices(1, who)).unwrap();
-            listed["shells"].as_array().unwrap().iter().any(|shell| shell["accounts"].as_array().unwrap().contains(&json!(SYSTEM)))
+            listed["shells"].as_array().unwrap().iter().any(|shell| shell["accounts"].as_array().unwrap().contains(&json!("system")))
         };
         assert!(accounts(&who("me")) && !accounts(&guest));
     }

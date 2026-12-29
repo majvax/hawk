@@ -449,7 +449,7 @@ mod tests {
     /// Where nobody could be signed in, what's asked for fails at once.
     #[tokio::test]
     async fn without_a_screen_watching_fails() {
-        let mut desk = Desk::start(Accounts::Service { otherwise: None }, false);
+        let mut desk = Desk::start(Accounts::Service, false);
         desk.settle().await;
         assert!(!desk.is_there());
         let mut screen = desk.watch(None, false, Rate { bitrate: 1, fps: 1 });

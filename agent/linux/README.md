@@ -45,8 +45,11 @@ its config lets anyone use them, it says as each viewer joins.
 - **The service is root's**, so that a shell can't read the machine's key or
   change its config: `/var/lib/hawk-agent` and `/etc/hawk-agent`.
 - **Who is signed in** is whoever has the session shown on `seat0`, from logind's
-  files in `/run/systemd`. While nobody has, it's `shell.user`, which Windows has
-  no such thing for: a Linux server has nobody at its screen, ever. Never root.
+  files in `/run/systemd`. On a server that's nobody, ever.
+- **An account by its name** is a person's: from `UID_MIN` in `/etc/login.defs` on,
+  with a shell to sign in to. Never root, whatever it's called, nor a service's.
+  What someone may use, their permissions say (`terminal.open@account:kim`), and
+  it's looked up again each time.
 - **Changing user is the last thing before a program starts** (`Account::enter`),
   with nothing of the service's environment left.
 - **The desktop is only its user's.** So the service starts itself again as them

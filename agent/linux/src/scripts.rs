@@ -63,12 +63,12 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
 use crate::access::{Access, Admission, as_account};
-use crate::account::{Account, Accounts};
+use crate::account::{Account, Accounts, As, shown};
 use crate::config::Config;
 use crate::hub::Message;
 use crate::pty::{CHUNK, exit_code};
 use crate::schedule::{self, When};
-use crate::shells::{NOBODY, Reply, SYSTEM};
+use crate::shells::Reply;
 use crate::state::ScriptFolder;
 use crate::waiting::{Left, Mailbox, Taken, Verdict};
 
@@ -123,7 +123,7 @@ const LENT: &str = "/run/hawk-agent";
 /// Of the listing, in one message: well under [`CHUNK`].
 const LISTED_AT_ONCE: usize = 20;
 const NOT_AS_ROOT: &str = "this machine doesn't let you run scripts as root";
-const NOT_ANY: &str = "you may not run scripts on this machine";
+const NOT_ANY: &str = "you may not run scripts as that account on this machine";
 const NO_SCHEDULE: &str = "this machine doesn't have that schedule any more";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -172,9 +172,7 @@ pub struct Record {
     /// What to seal a copy for the relay with, until it has one.
     #[serde(default)]
     copy: Option<Handed>,
-    /// As root rather than whoever is signed in.
-    #[serde(default)]
-    system: bool,
+    account: As,
 }
 
 /// A script that runs by itself, as it's kept on disk.
@@ -195,8 +193,7 @@ struct Schedule {
     script: String,
     #[serde(default)]
     copy: Option<Handed>,
-    #[serde(default)]
-    system: bool,
+    account: As,
 }
 
 /// The end of what a script printed.
@@ -278,7 +275,7 @@ enum What {
 pub struct Scripts {
     folder: ScriptFolder,
     accounts: Accounts,
-    /// Whether the owner may have them run as root.
+    /// Whether the config allows them as root.
     system: bool,
     /// By number, in the order they came.
     runs: BTreeMap<u64, Run>,
@@ -346,18 +343,13 @@ fn tidy(name: &str) -> String {
     if name.is_empty() { "Script".to_owned() } else { name.to_owned() }
 }
 
-/// As the protocol has it: said only for root.
-fn account(system: bool) -> Option<&'static str> {
-    system.then_some(SYSTEM)
-}
-
 impl Record {
     /// As viewers get it. Never whose it is, but whether it's theirs.
     fn shown(&self, mine: bool) -> Value {
         json!({
             "id": self.id, "name": self.name, "language": self.language, "minutes": self.minutes, "state": self.state,
             "code": self.code, "message": self.message, "sent": self.sent, "started": self.started, "ended": self.ended,
-            "length": self.length, "mine": mine, "schedule": self.schedule, "account": account(self.system),
+            "length": self.length, "mine": mine, "schedule": self.schedule, "account": self.account,
         })
     }
 }
@@ -473,10 +465,10 @@ impl Scripts {
     }
 
     /// Why they can't have one run as that account, if so.
-    fn refuses(&self, who: &Admission, system: bool) -> Option<&'static str> {
-        match system {
-            true if !self.system || !who.may_as(may::SCRIPTS, true) => Some(NOT_AS_ROOT),
-            false if !who.may_as(may::SCRIPTS, false) => Some(NOT_ANY),
+    fn refuses(&self, who: &Admission, account: &As) -> Option<&'static str> {
+        match (account, who.may_as(may::SCRIPTS, account)) {
+            (As::System, may) if !self.system || !may => Some(NOT_AS_ROOT),
+            (_, false) => Some(NOT_ANY),
             _ => None,
         }
     }
@@ -494,10 +486,13 @@ impl Scripts {
         if let Some((serial, _)) = sent_before {
             return self.watch(*serial, viewer, who, 0);
         }
-        let system = header.account.as_deref() == Some(SYSTEM);
+        let account = match As::parse(header.account.as_deref()) {
+            Ok(account) => account,
+            Err(why) => return vec![error(viewer, &header.id, why)],
+        };
         let refused = if who.once {
             Some("a share for one visit can't run scripts")
-        } else if let Some(why) = self.refuses(who, system) {
+        } else if let Some(why) = self.refuses(who, &account) {
             Some(why)
         } else if !LANGUAGES.contains(&header.language.as_str()) {
             Some("this machine doesn't run that kind of script")
@@ -528,7 +523,7 @@ impl Scripts {
             length: 0,
             schedule: None,
             copy: header.copy.clone().filter(|copy| copy.key().is_ok() && copy.sealed.len() <= MAX_HANDED),
-            system,
+            account,
         };
         let key = (viewer, header.id.clone());
         let schedule = scheduled.then(|| (header.when.clone(), header.catch_up, header.paused));
@@ -618,20 +613,21 @@ impl Scripts {
     }
 
     fn has_account(&self, header: &hawk_client::waiting::Header) -> bool {
-        header.account.as_deref() == Some(SYSTEM) || self.accounts.user().is_some()
+        As::parse(header.account.as_deref()) != Ok(As::User) || self.accounts.user().is_some()
     }
 
     fn take(&mut self, Taken { order, who, header, script }: Taken) -> Vec<Reply> {
-        let system = header.account.as_deref() == Some(SYSTEM);
+        let asked = As::parse(header.account.as_deref());
         let refused = if !LANGUAGES.contains(&header.language.as_str()) {
             Some("this machine doesn't run that kind of script")
-        } else if let Some(why) = self.refuses(&who, system) {
+        } else if let Some(why) = asked.as_ref().map_or_else(|why| Some(*why), |account| self.refuses(&who, account)) {
             Some(why)
         } else if script.is_empty() || script.len() > MAX_SCRIPT {
             Some("a script is 64 KB at most, and not empty")
         } else {
             None
         };
+        let account = asked.unwrap_or_default();
         let known = self.runs.values().any(|run| run.record.by == who.key && run.record.id == order.run);
         let record = Record {
             id: order.run.clone(),
@@ -648,7 +644,7 @@ impl Scripts {
             length: 0,
             schedule: None,
             copy: header.copy.filter(|copy| copy.key().is_ok() && copy.sealed.len() <= MAX_HANDED),
-            system,
+            account,
         };
         tracing::info!("the script {:?} was left here", record.name);
         let serial = if known { Err("it ran before".to_owned()) } else { self.put_in_line(record, who, &script) };
@@ -707,7 +703,7 @@ impl Scripts {
         (when, catch_up, paused): (When, bool, bool),
         script: Vec<u8>,
     ) -> Vec<Reply> {
-        let Record { id, by, name, language, minutes, copy, system, .. } = record;
+        let Record { id, by, name, language, minutes, copy, account, .. } = record;
         let known = self.numbered(who, &id);
         if known.is_none() && self.schedules.values().any(|schedule| schedule.id == id) {
             return vec![error(viewer, &id, NO_SCHEDULE)];
@@ -720,7 +716,7 @@ impl Scripts {
         }
         let number = known.unwrap_or_else(|| self.schedules.keys().next_back().map_or(1, |last| last + 1));
         let taken = schedule::wall(now(), &TimeZone::system());
-        let schedule = Schedule { id, by, name, language, minutes, when, catch_up, paused, taken, script, copy, system };
+        let schedule = Schedule { id, by, name, language, minutes, when, catch_up, paused, taken, script, copy, account };
         if let Err(why) = self.folder.save_schedule(number, &schedule) {
             return vec![error(viewer, &schedule.id, &format!("couldn't keep the schedule: {why}"))];
         }
@@ -788,7 +784,7 @@ impl Scripts {
             json!({
                 "id": schedule.id, "name": schedule.name, "language": schedule.language, "minutes": schedule.minutes,
                 "when": schedule.when, "catch_up": schedule.catch_up, "paused": schedule.paused, "next": next,
-                "account": account(schedule.system), "latest": latest.map(|run| run.record.shown(true)),
+                "account": schedule.account, "latest": latest.map(|run| run.record.shown(true)),
             })
         };
         let shown: Vec<Value> = schedules.iter().map(shown).collect();
@@ -811,7 +807,7 @@ impl Scripts {
             }
             let Some((turn, missed)) = schedule::due(&schedule.when, schedule.taken, now, &zone) else { continue };
             // It waits for somebody to sign in.
-            if schedule.catch_up && !schedule.system && self.accounts.user().is_none() {
+            if schedule.catch_up && schedule.account == As::User && self.accounts.user().is_none() {
                 continue;
             }
             schedule.taken = turn;
@@ -841,7 +837,7 @@ impl Scripts {
         if self.runs.values().any(|run| run.record.id == id) {
             return;
         }
-        if let Some(why) = self.refuses(&who, schedule.system) {
+        if let Some(why) = self.refuses(&who, &schedule.account) {
             tracing::warn!("the schedule {:?} doesn't run for its author: {why}", schedule.name);
             return;
         }
@@ -864,7 +860,7 @@ impl Scripts {
             length: 0,
             schedule: Some(schedule.id.clone()),
             copy: schedule.copy.clone(),
-            system: schedule.system,
+            account: schedule.account.clone(),
         };
         tracing::info!("it's time for the script {:?}", schedule.name);
         if let Err(why) = self.put_in_line(record, who, schedule.script.as_bytes()) {
@@ -879,11 +875,9 @@ impl Scripts {
         {
             let Some(run) = self.runs.get_mut(&serial) else { continue };
             let limit = Duration::from_secs(u64::from(run.record.minutes) * 60);
-            let system = run.record.system;
-            let account = match if system { self.accounts.root() } else { self.accounts.user() } {
-                _ if system && !self.system => Err("this machine doesn't let scripts run as root any more"),
-                Some(account) => Ok(account),
-                None => Err(if system { "this machine's agent doesn't run as root" } else { NOBODY }),
+            let account = match &run.record.account {
+                As::System if !self.system => Err("this machine doesn't let scripts run as root any more"),
+                account => self.accounts.get(account),
             };
             let started = account.map_err(str::to_owned).and_then(|account| {
                 start(&self.folder.script(serial), &account, limit, serial, &self.tell, &mut self.tasks)
@@ -965,17 +959,18 @@ impl Scripts {
     }
 
     fn list(&self, viewer: u64, who: &Admission, id: &str) -> Vec<Reply> {
-        let shown: Vec<Value> = self
+        let runs: Vec<Value> = self
             .runs
             .values()
             .rev()
             .filter(|run| who.owner || run.record.by == who.key)
             .map(|run| run.record.shown(run.record.by == who.key))
             .collect();
-        let pages: Vec<&[Value]> = if shown.is_empty() { vec![&[]] } else { shown.chunks(LISTED_AT_ONCE).collect() };
+        let pages: Vec<&[Value]> = if runs.is_empty() { vec![&[]] } else { runs.chunks(LISTED_AT_ONCE).collect() };
         let last = pages.len() - 1;
+        let accounts = shown(&self.accounts.offered(who, &[may::SCRIPTS], self.system));
         let page = |(n, page): (usize, &&[Value])| {
-            let header = json!({ "id": id, "last": n == last });
+            let header = json!({ "id": id, "last": n == last, "accounts": accounts });
             (viewer, message(op::LISTED, &header, json!(page).to_string().as_bytes()))
         };
         pages.iter().enumerate().map(page).collect()
@@ -1054,7 +1049,7 @@ impl Scripts {
             .runs
             .iter()
             .filter_map(|(serial, run)| {
-                let needed = as_account(may::SCRIPTS, run.record.system);
+                let needed = as_account(may::SCRIPTS, &run.record.account);
                 Some((*serial, access.ended(run.terms.as_ref()?, &needed, now)?))
             })
             .collect();
