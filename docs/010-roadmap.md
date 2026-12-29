@@ -14,7 +14,7 @@
 - [ ] Passwordless sign-in with a passkey
 - [x] Email ownership verification and security notices (when the relay has a mailer)
 - [x] Trusted-proxy address resolution (`HAWK_TRUSTED_PROXIES`)
-- [x] Relay-wide IP allow/deny lists (`HAWK_DENY_NETWORKS`, `HAWK_DASHBOARD_ALLOW_NETWORKS`)
+- [x] Relay-wide IP allow/deny lists (settings of the relay)
 - [x] Per-account IP allow/deny lists, in Settings
 - [x] Machine analytics (CPU/RAM/GPU/disk/network, processes) with charts, history kept on the machine, end-to-end encrypted
 - [x] Analytics alerts (CPU, memory, disk, temperature, offline; checked in the browser or the native app), sparklines, temperatures, ending processes
@@ -84,7 +84,7 @@ the top, and keeps the original plan.
 | 014 | [On-machine indicator](roadmap/014-on-machine-indicator.md) | not built |
 | 022 | [Managing many machines](roadmap/022-managing-many-machines.md) | under way: overview, tags, alerts and inventory are built |
 | 023 | [Scripts on many machines](roadmap/023-scripts-on-many-machines.md) | built |
-| 024 | [Fleets, groups and permissions](roadmap/024-fleets-and-permissions.md) | under way: permissions, as whom, fleets, groups, settings for a fleet, waiting or accepting what's new, a second person, what setup recommends, and the relay's own groups are built |
+| 024 | [Fleets, groups and permissions](roadmap/024-fleets-and-permissions.md) | under way: permissions, as whom, fleets, groups, settings for a fleet, waiting or accepting what's new, a second person, what setup recommends, the relay's own groups and its settings are built |
 
 ## Ideas under consideration
 

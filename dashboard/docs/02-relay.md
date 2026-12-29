@@ -183,28 +183,60 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `HAWK_SMTP_URL` | none | Mail server, to send verification links and security notices. See [Email](#email). |
 | `HAWK_MAIL_FROM` | none | Sender address, e.g. `Hawk <hawk@example.com>`. |
 | `HAWK_SMS_URL`, `HAWK_SMS_FROM`, `HAWK_SMS_PER_DAY` | none | A service that sends alerts as text messages. See [Text messages](#text-messages). |
-| `HAWK_ALERTS_PRIVATE` | off | `1` lets [alerts](/docs/analytics#alerts) call addresses in the relay's own network, and over plain `http`: a home automation server, your own ntfy. Every account can then make the relay call them, so leave it off if you don't trust them all. |
-| `HAWK_RESULTS_MB` | `64` | How much room each account has for copies of [scripts' results](/docs/using#when-a-machine-is-off), in megabytes. The oldest make way. `0` keeps none. |
+| `HAWK_ALERTS_PRIVATE` | off | `1` lets [alerts](/docs/analytics#alerts) call addresses in the relay's own network, and over plain `http`: a home automation server, your own ntfy. Every account can then make the relay call them, so leave it off if you don't trust them all. A [setting](#settings). |
+| `HAWK_RESULTS_MB` | `64` | How much room each account has for copies of [scripts' results](/docs/using#when-a-machine-is-off), in megabytes. The oldest make way. `0` keeps none. A [setting](#settings). |
 | `HAWK_FRONTEND` | `dashboard` | The pages to serve: `dashboard`, `website`, both with a comma, or `none`. See [Web pages](#web-pages). |
 | `FRONTEND_DIST` | `../dashboard/dist` | The built dashboard. |
 | `WEBSITE_DIST` | `../dashboard/dist-website` | The built website. |
 | `HAWK_ALLOWED_ORIGINS` | none | Other origins that may sign in to this relay, comma separated: the desktop app (`http://tauri.localhost,tauri://localhost`) and any separately hosted dashboard. They get bearer tokens instead of the cookie. |
 | `HAWK_TRUSTED_PROXIES` | none | Reverse proxies in front of the relay, as addresses or networks (`127.0.0.1, 10.0.0.0/24`), comma separated. See [Behind a reverse proxy](#behind-a-reverse-proxy). |
 | `HAWK_PROXY_HOPS` | `1` | How many of those proxies a request goes through, one after the other. |
-| `HAWK_DENY_NETWORKS` | none | Addresses or networks (IPv4 or IPv6) that can't use the relay at all, comma separated. See [Limit who can connect](#limit-who-can-connect). |
-| `HAWK_DASHBOARD_ALLOW_NETWORKS` | none | When set, only these addresses or networks can reach the dashboard. Machines still connect from anywhere. |
+| `HAWK_DENY_NETWORKS` | none | Addresses or networks (IPv4 or IPv6) that can't use the relay at all, comma separated. See [Limit who can connect](#limit-who-can-connect). A [setting](#settings). |
+| `HAWK_DASHBOARD_ALLOW_NETWORKS` | none | When set, only these addresses or networks can reach the dashboard. Machines still connect from anywhere. A [setting](#settings). |
 | `HAWK_WEBAUTHN_RP_ID` | the host of `PUBLIC_URL` | The domain passkeys are bound to; `off` turns them off. See [Passkeys](#passkeys). |
 | `HAWK_WEBAUTHN_ORIGINS` | `PUBLIC_URL`, and the `HAWK_ALLOWED_ORIGINS` on the RP ID | The pages that may use passkeys, comma separated. |
-| `HAWK_AUDIT_RETENTION_DAYS` | `90` | How many days the activity log keeps events. `0` keeps them forever. Older ones are deleted hourly. |
+| `HAWK_AUDIT_RETENTION_DAYS` | `90` | How many days the activity log keeps events. `0` keeps them forever. Older ones are deleted hourly. A [setting](#settings). |
 | `HAWK_BACKUP_DIR` | none (off) | Where to write scheduled backups of the database. See [Backups](#backups). |
-| `HAWK_BACKUP_INTERVAL` | `24` | Hours between backups. |
-| `HAWK_BACKUP_KEEP` | `7` | How many backups to keep; older ones are deleted. |
+| `HAWK_BACKUP_INTERVAL` | `24` | Hours between backups. A [setting](#settings). |
+| `HAWK_BACKUP_KEEP` | `7` | How many backups to keep; older ones are deleted. A [setting](#settings). |
 | `HAWK_ADMIN_SOCKET` | `admin.sock` beside the database | The file the [terminal commands](#manage-it-from-the-terminal) reach the relay through; `off` for none. |
 | `HAWK_METRICS_TOKEN` | none | Turns on `/metrics` for requests with `Authorization: Bearer <token>`. At least 16 characters. See [Metrics](#metrics). |
 | `HAWK_METRICS_ADDR` | none | Serves `/metrics` on a listener of its own instead, e.g. `127.0.0.1:9100`, plain HTTP. With a token as well, it asks for it there. |
 | `HAWK_SERVER_ROOT` | the repository's `relay` folder | The directory the default paths above are relative to. |
 | `RUST_LOG` | `info` | Log detail, e.g. `debug`. |
 | `HAWK_LOG_FORMAT` | `text` | `json` for one JSON object per line. See [Logs](#logs). |
+
+## Settings
+
+What can change while the relay runs is under **Admin** in the dashboard and the native app,
+and a change counts at once, with no restart:
+
+![The Admin tab's Security section: two-factor for every account, trusted browsers, addresses kept out, and which may open the dashboard](images/relay-settings.png)
+
+| Part | Settings |
+|---|---|
+| **Security** | [Two-factor for every account](/docs/accounts#requiring-it-for-everyone), how long a browser is trusted, and [which addresses may connect](#limit-who-can-connect) |
+| **New machines** | [What setup recommends](#recommend-settings-for-new-machines) |
+| **Limits** | How much room each account has for scripts' results |
+| **Alerts** | Whether they may go to addresses in the relay's own network |
+| **Keeping** | How long activity is kept, how often there's a [backup](#backups), and how many are kept |
+
+- Each part takes a permission of its own: see [Who runs the relay](/docs/accounts#who-runs-the-relay).
+- **The variables above marked as settings say what each one starts as.** Once somebody changes
+  one here, that counts instead, whatever the variable says. **Undo** goes back to it.
+- Keeping less deletes what's over it, so that's asked twice.
+- Every change is in the activity log.
+
+[In the terminal](#manage-it-from-the-terminal), as root on the relay's computer:
+
+```sh
+sudo hawk-relay settings
+sudo hawk-relay set keeping.activity 365
+sudo hawk-relay unset keeping.activity
+```
+
+What the relay needs to start stays in its variables: address, port, certificate, folders,
+proxies and mail server.
 
 ## TLS and the pin
 
@@ -329,7 +361,7 @@ sudo /opt/hawk/hawk-relay status
 In Docker: `docker compose exec relay hawk-relay status`.
 
 **`hawk-relay manage`** puts all of it on one screen that keeps itself up to
-date: an overview, the users, the machines, what happened lately and the groups. The keys are
+date: an overview, the users, the machines, what happened lately, the groups and the settings. The keys are
 at the bottom: invite someone, disable an account, reset someone's
 two-factor, put someone in a group, back up, update. It asks before it changes anything.
 
@@ -340,6 +372,8 @@ two-factor, put someone in a group, back up, update. It asks before it changes a
 | `users` | The accounts: machines online, two-factor, disabled or not. |
 | `groups` | The [groups that run the relay](/docs/accounts#who-runs-the-relay), who is in them and what they may do. |
 | `add-to-group <email> <group>`, `take-out <email> <group>` | Puts someone in one of them, or takes them out. `add-to-group sam@example.com Administrators` lets someone do everything. |
+| `settings` | What the relay is [set to](#settings), with the name of each setting. |
+| `set <setting> <value>`, `unset <setting>` | Changes one, or puts it back to what it was before anybody did. Lists go in quotes: `set security.denied-networks "203.0.113.0/24, 198.51.100.7"`. |
 | `machines` | Every machine, whose it is, whether it's online and its release. |
 | `activity` | The last 100 things that happened. The dashboard's **Admin → Activity** has the rest. |
 | `invite` | Makes an invite link, for one new account. |
@@ -349,7 +383,7 @@ two-factor, put someone in a group, back up, update. It asks before it changes a
 | `backup` | Backs up the database now, into the [backups' folder](#scheduled-backups). It counts as one of those kept. |
 | `update`, `update --check` | Installs the newest release, or only looks for one. For a relay installed by hawk-setup. |
 
-`status`, `users`, `groups`, `machines`, `activity`, `invite` and `backup` take
+`status`, `users`, `groups`, `settings`, `machines`, `activity`, `invite` and `backup` take
 `--json`, for scripts. A command that fails says why and exits with something other
 than 0.
 
@@ -381,8 +415,8 @@ refuses it until you update the pin on it.
 ### Scheduled backups
 
 Set `HAWK_BACKUP_DIR` and the relay backs the database up there itself,
-every `HAWK_BACKUP_INTERVAL` hours (24 by default), keeping the newest
-`HAWK_BACKUP_KEEP` (7). Each is a consistent copy taken while the relay
+every 24 hours, keeping the newest 7. Both numbers are [settings](#settings), under
+**Admin → Keeping**. Each is a consistent copy taken while the relay
 runs (SQLite's `VACUUM INTO`, which doesn't hold up sign-ins or views),
 named for when it was taken, e.g. `hawk-20261025T081500Z.db`. It's
 written under a temporary name, checked, and only then renamed, so a
@@ -590,7 +624,7 @@ Whoever installs Hawk on their computer may not know what a setting opens, so se
 less still, under **Admin → New machines**: only the main screen, no clipboard, or that new
 access waits or has to be accepted.
 
-![The Admin tab's New machines section, recommending only the main screen and that new access waits](images/recommended.png)
+![The Admin tab's New machines section, recommending no clipboard and that new access waits](images/recommended.png)
 
 - **It can only be stricter than Hawk's own.** Setup ignores anything else, so a relay can't
   talk people into opening their computers.
@@ -604,19 +638,17 @@ To decide for machines instead of recommending, use the
 
 ## Limit who can connect
 
-Two settings decide by address who can use the relay. Both take addresses and
-networks, IPv4 and IPv6, comma separated:
+Two [settings](#settings) decide by address who can use the relay, under **Admin →
+Security**. Both take addresses and networks, IPv4 and IPv6, with commas between them:
 
-- **`HAWK_DENY_NETWORKS`**: these can't use the relay at all, neither
+- **Addresses kept out**: these can't use the relay at all, neither
   dashboards nor machines. It wins over the other list.
-- **`HAWK_DASHBOARD_ALLOW_NETWORKS`**: only these can open the dashboard, sign
+- **Only these may open the dashboard**: nobody else can open it, sign
   in and watch. Machines aren't affected: they connect from wherever they are.
 
 For a dashboard that only opens at home and at the office:
-
-```sh
-HAWK_DASHBOARD_ALLOW_NETWORKS="192.168.1.0/24, 203.0.113.9, 2001:db8:12::/48"
-```
+`192.168.1.0/24, 203.0.113.9, 2001:db8:12::/48`. A change also closes the dashboards and
+machines that are connected from an address it no longer lets in.
 
 List IPv6 networks too if your clients have IPv6: an IPv4 address says nothing
 about them. Behind a reverse proxy, set `HAWK_TRUSTED_PROXIES`
@@ -625,4 +657,5 @@ address.
 
 Someone who's refused sees their own address on the page, and the admin finds
 it under **Admin → Activity** as "Address refused" (once an hour per address).
-If you lock yourself out, change the setting and restart the relay.
+You can't save a list that leaves out your own address. If yours changes and you're locked
+out, lift it on the relay's computer: `sudo hawk-relay unset security.dashboard-networks`.

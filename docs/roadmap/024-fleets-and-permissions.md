@@ -1,6 +1,6 @@
 # Fleets, groups and permissions
 
-*Status: started. Fleets inside fleets, groups, settings for a fleet, who decides for a machine, the second person, what setup recommends and the relay's own groups are built. The rest of step 6, and what follows, is still to come. It replaces the fixed modes first planned in [#27](https://github.com/majvax/hawk/issues/27).*
+*Status: started. Fleets inside fleets, groups, settings for a fleet, who decides for a machine, the second person, what setup recommends, the relay's own groups and its settings are built. The rest of step 6, and what follows, is still to come. It replaces the fixed modes first planned in [#27](https://github.com/majvax/hawk/issues/27).*
 
 Today a machine has one owner, and a share has one of three roles. That does for
 someone and their friends. It doesn't for a company where three people look after
@@ -344,6 +344,12 @@ Built so far: the permissions for what an operator can already do, listed in
 
 Every setting can be changed at any time, whatever the relay started as. The first
 value is what the starting point fills in.
+
+Built so far (`relay/src/settings.rs`): two-factor, addresses that may connect, what's
+recommended to whoever installs, room for results, alerts to private addresses, and
+keeping. They're one table on the relay, which the dashboard, the app and the terminal
+draw, so each of the others is a line in it once what it decides is built. A setting nobody
+changed is what the relay's environment says, or else Hawk's own.
 
 | Setting | Private | Public | Managed |
 |---|---|---|---|

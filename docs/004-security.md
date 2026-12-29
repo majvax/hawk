@@ -35,8 +35,9 @@ refuses the rest, an unknown client address is refused): the relay's, from
 its settings, and each account's own.
 
 `relay/src/access.rs` judges every request by its client address before any
-handler runs. `HAWK_DENY_NETWORKS` is for everyone and wins.
-`HAWK_DASHBOARD_ALLOW_NETWORKS`, when set, refuses whatever it doesn't name on
+handler runs. Both lists are settings of the relay, so they change without a restart, and a
+change closes the connections it no longer allows. The deny list is for everyone and wins.
+The dashboard's list, when set, refuses whatever it doesn't name on
 every path but `/v1/ws` (machines prove who they are with a key, and a laptop
 that travels would cut itself off) and `/metrics` (which has its own token).
 `/healthz` and `/readyz` always answer.
