@@ -416,8 +416,8 @@ export const fleetChanges = (id: string, after: number) =>
 export const changeFleet = (id: string, change: SignedStatement, ask: boolean) =>
   request<void>("POST", fleetPath(id), change, ask);
 
-export const registerEnrollmentCode = (codeHash: string, fleet: string, fleetBinding: string) =>
-  request<Omit<EnrollmentCode, "code">>("POST", "/api/machines/enroll", { codeHash, fleet, fleetBinding });
+export const registerEnrollmentCode = (codeHash: string, fleet: string, into: string, fleetBinding: string) =>
+  request<Omit<EnrollmentCode, "code">>("POST", "/api/machines/enroll", { codeHash, fleet, into, fleetBinding });
 export const renameMachine = (id: string, name: string) => request<void>("PATCH", machinePath(id), { name });
 export const tagMachine = (id: string, tags: string[]) => request<void>("PUT", `${machinePath(id)}/tags`, { tags });
 // One that was enrolled and isn't in a fleet yet.

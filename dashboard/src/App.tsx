@@ -4,6 +4,7 @@ import { type User, getSession, resendVerification } from "./api.js";
 import { type Identity, currentIdentity, logOut } from "./security/keys.js";
 import { AdminPage } from "./pages/Admin.js";
 import { LoginPage, RelayPage, SignupPage, UnlockPage, VerifyEmailPage } from "./pages/Auth.js";
+import { FleetsPage } from "./pages/Fleets.js";
 import { MachinesPage, formatBitrate } from "./pages/Machines.js";
 import { ScriptsPage } from "./pages/Scripts.js";
 import { SettingsPage } from "./pages/Settings.js";
@@ -22,7 +23,7 @@ import { type ConnectionStatus, type Dashboard, useDashboard } from "./useDashbo
 // The dashboard's own address: "/" is the website's on a relay that has both.
 const HOME = "/dashboard";
 
-type Tab = "machines" | "scripts" | "settings" | "admin";
+type Tab = "machines" | "fleets" | "scripts" | "settings" | "admin";
 
 function inviteTokenFromPath(): string | null {
   const match = /^\/invite\/([A-Za-z0-9_-]+)$/.exec(window.location.pathname);
@@ -118,6 +119,7 @@ function SignedOutOrIn(): JSX.Element {
 
 const TABS: [Tab, string][] = [
   ["machines", "Machines"],
+  ["fleets", "Fleets"],
   ["scripts", "Scripts"],
   ["settings", "Settings"],
   ["admin", "Admin"],
@@ -154,6 +156,7 @@ function Console({
   const scripts = useScripts(identity, saved.key);
   const shown: Record<Tab, boolean> = {
     machines: true,
+    fleets: true,
     scripts: tab === "scripts" || dashboard.machines.some(mayRunScripts),
     settings: true,
     admin: user.isAdmin,
@@ -245,7 +248,11 @@ function Console({
       <main className="view fixed" hidden={tab !== "machines"}>
         <MachinesPage dashboard={dashboard} identity={identity} visible={tab === "machines"} />
       </main>
-      {/* So does a script that's half written. */}
+      {/* So does a group that's half made. */}
+      <main className="view fixed" hidden={tab !== "fleets"}>
+        <FleetsPage machines={dashboard.machines} identity={identity} visible={tab === "fleets"} />
+      </main>
+      {/* And a script that's half written. */}
       <main className="view" hidden={tab !== "scripts"}>
         <ScriptsPage machines={dashboard.machines} scripts={scripts} saved={saved} visible={tab === "scripts"} />
       </main>

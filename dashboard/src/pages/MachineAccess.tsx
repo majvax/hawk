@@ -1,86 +1,46 @@
-// The owner's tabs on a machine: who it's shared with, and the machine
+// Two tabs of a machine: who it's shared with, and the machine
 // itself (name, key, removal).
 //
-// Every share is a change to the fleet's list that the owner's browser signs,
+// Every share is a change to the fleet's list that whoever gives it signs,
 // and taking one back too: the machine reads that list itself, so the relay
 // can't let anyone in. A recipient's key is pinned the first time it's seen
-// here, and a different key later is refused until the owner has checked it
-// with them.
+// here, and a different key later is refused until it has been checked with
+// them.
 import { type FormEvent, type JSX, useCallback, useEffect, useRef, useState } from "react";
 
-import { describeLimits, fleets, lookupUserKey, renameMachine } from "../api.js";
-import { firstSet as firstSetFor, may, summary } from "../permissions.js";
-import { fingerprint, fromBase64 } from "../security/crypto.js";
+import { describeLimits, fleets, renameMachine } from "../api.js";
+import { pathOf, reaching, treeOf } from "../groups.js";
+import { firstSet as firstSetFor, may, permissionsOf, summary } from "../permissions.js";
+import { fingerprint, fromBase64, toBase64 } from "../security/crypto.js";
 import { type EnrollmentCheck, checkEnrollment } from "../security/e2e.js";
-import type { Fleet } from "../security/fleet.js";
+import { type Fleet, Permissions, type Place } from "../security/fleet.js";
 import type { Identity } from "../security/keys.js";
-import { type PinStatus, checkContact, trustContact } from "../security/keystore.js";
-import { type Share, addMachine, newId, readList, removeMachine, share, sharesOf, unshare } from "../security/lists.js";
+import {
+  type Share,
+  addMachine,
+  newId,
+  readList,
+  removeMachine,
+  share,
+  sharesOf,
+  unixSeconds,
+  unshare,
+} from "../security/lists.js";
 import { type Feature, type Machine, hasFeature } from "../protocol.js";
 import { Alert, ConfirmButton, Tag, errorMessage } from "../ui.js";
+import {
+  FOR_GOOD,
+  HowLong,
+  KeyChanged,
+  KeyChangedError,
+  type Limits,
+  RecipientKey,
+  StartLater,
+  asItIs,
+  limitsOf,
+  recipient,
+} from "./People.js";
 import { PermissionPicker } from "./PermissionPicker.js";
-
-// "same": as it was, for a share that's changed.
-type Duration = "same" | "forever" | "30m" | "1h" | "2h" | "8h" | "1d" | "1w" | "until";
-
-const DURATIONS: [Duration, string][] = [
-  ["forever", "Until revoked"],
-  ["30m", "For 30 minutes"],
-  ["1h", "For 1 hour"],
-  ["2h", "For 2 hours"],
-  ["8h", "For 8 hours"],
-  ["1d", "For 1 day"],
-  ["1w", "For 1 week"],
-  ["until", "Until a set time…"],
-];
-
-const DURATION_SECONDS: Record<Exclude<Duration, "same" | "forever" | "until">, number> = {
-  "30m": 30 * 60,
-  "1h": 60 * 60,
-  "2h": 2 * 60 * 60,
-  "8h": 8 * 60 * 60,
-  "1d": 24 * 60 * 60,
-  "1w": 7 * 24 * 60 * 60,
-};
-
-// A <input type="datetime-local"> value (local time) as unix seconds.
-function fromLocalInput(value: string): number | null {
-  const millis = new Date(value).getTime();
-  return Number.isNaN(millis) ? null : Math.floor(millis / 1000);
-}
-
-// A recipient whose key isn't the one first seen for them.
-interface KeyChange {
-  email: string;
-  publicKey: string;
-  pinned: string; // fingerprints
-  current: string;
-}
-
-class KeyChangedError extends Error {
-  constructor(readonly change: KeyChange) {
-    super(`${change.email}'s key changed since you first shared with them`);
-  }
-}
-
-// The account's address and key, if the key is the one pinned for them.
-async function recipient(email: string): Promise<{ person: string; address: string }> {
-  const target = await lookupUserKey(email);
-  if (target.publicKey === null) {
-    throw new Error("that account hasn't set up its key yet; ask them to log in once, then share again");
-  }
-  const key = fromBase64(target.publicKey);
-  const pin = await checkContact(target.email, key);
-  if (pin.kind === "changed") {
-    throw new KeyChangedError({
-      email: target.email,
-      publicKey: target.publicKey,
-      pinned: await fingerprint(pin.pinned),
-      current: await fingerprint(key),
-    });
-  }
-  return { person: target.publicKey, address: target.email };
-}
 
 export function SharingPanel({ machine, identity }: { machine: Machine; identity: Identity }): JSX.Element {
   const fits = (feature: Feature): boolean => hasFeature(machine, feature);
@@ -91,16 +51,21 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
   const [editing, setEditing] = useState<Share | null>(null);
   const [email, setEmail] = useState("");
   const [permissions, setPermissions] = useState<string[]>(firstSet);
-  const [duration, setDuration] = useState<Duration>("forever");
-  const [until, setUntil] = useState("");
-  const [startLater, setStartLater] = useState(false);
-  const [startAt, setStartAt] = useState("");
+  const [term, setTerm] = useState(FOR_GOOD);
   const [once, setOnce] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [keyChange, setKeyChange] = useState<KeyChange | null>(null);
+  const [keyChange, setKeyChange] = useState<KeyChangedError["change"] | null>(null);
   const [busy, setBusy] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const shares = fleet === null ? null : sharesOf(fleet, machine.id);
+  const place: Place = `machine:${machine.id}`;
+  const me = toBase64(identity.publicKey);
+  const sharing = may(machine, "access.share");
+  // What they may give at most: what they have, if that isn't everything.
+  const most = machine.owner ? undefined : permissionsOf(machine);
+  const groups = fleet === null ? [] : reaching(fleet, place);
+  const mayChange = (share: Share): boolean =>
+    fleet?.gives(me, "access.share", [fleet.groups.get(share.id)], unixSeconds(), unixSeconds()) === true;
 
   const refresh = useCallback(async (): Promise<void> => {
     if (machine.fleet === null) return;
@@ -141,8 +106,7 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
     setEditing(null);
     setEmail("");
     setPermissions(firstSet);
-    setDuration("forever");
-    setStartLater(false);
+    setTerm(FOR_GOOD);
     setOnce(false);
   };
 
@@ -151,41 +115,18 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
     setEditing(share);
     setEmail(share.address);
     setPermissions(share.permissions);
-    setDuration("same");
-    setStartLater(false);
+    setTerm(asItIs(share));
     setOnce(share.once);
     formRef.current?.scrollIntoView({ block: "nearest" });
   };
 
-  const trustNewKey = async (change: KeyChange): Promise<void> => {
-    await trustContact(change.email, fromBase64(change.publicKey), true);
-    setKeyChange(null);
-    setError(null);
-  };
-
   const submitShare = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
-    const startsAt = startLater ? fromLocalInput(startAt) : null;
-    const begins = startsAt ?? Math.floor(Date.now() / 1000);
-    const limits = ((): Pick<Share, "from" | "until"> => {
-      switch (duration) {
-        case "same":
-          return { from: startLater ? startsAt : (editing?.from ?? null), until: editing?.until ?? null };
-        case "forever":
-          return { from: startsAt, until: null };
-        case "until":
-          return { from: startsAt, until: fromLocalInput(until) };
-        default:
-          return { from: startsAt, until: begins + DURATION_SECONDS[duration] };
-      }
-    })();
-    // An unreadable date must not quietly become "now" or "until revoked".
-    if ((startLater && startsAt === null) || (duration === "until" && limits.until === null)) {
-      setError("enter a valid date and time");
-      return;
-    }
-    if (limits.until !== null && limits.until <= Math.max(limits.from ?? 0, Date.now() / 1000)) {
-      setError("it would be over before it starts: choose a later end");
+    let limits: Limits;
+    try {
+      limits = limitsOf(term, unixSeconds());
+    } catch (caught) {
+      setError(errorMessage(caught));
       return;
     }
     if (permissions.length === 0) {
@@ -197,6 +138,10 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
       // One share for each person: another takes its place.
       const before = editing ?? sharesOf(fleet, machine.id).find((share) => share.address === to.address);
       const id = before?.id ?? newId();
+      const given = { permissions: new Permissions(new Set(permissions)), covers: new Set<Place>([place]) };
+      if (!fleet.gives(me, "access.share", [before && fleet.groups.get(before.id), given], unixSeconds(), limits.until)) {
+        throw new Error("that's more than you have here yourself, or for longer");
+      }
       await share(identity, fleet, { id, machine: machine.id, ...to, ...limits, permissions, once });
     });
     if (done) reset();
@@ -214,26 +159,13 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
     <div className="pane-body">
       {error !== null && <Alert>{error}</Alert>}
       {keyChange !== null && (
-        <div className="block">
-          <Alert>
-            {keyChange.email}'s key isn't the one you first shared with. It may be a new device or a reset account,
-            or someone between you and them. Compare fingerprints with them by another channel before trusting it.
-          </Alert>
-          <div className="keys-compare">
-            <span className="label faint">First seen</span>
-            <code className="mono fingerprint">{keyChange.pinned}</code>
-            <span className="label faint">Now</span>
-            <code className="mono fingerprint">{keyChange.current}</code>
-          </div>
-          <div className="form-row tight">
-            <button type="button" className="btn" onClick={() => void trustNewKey(keyChange)}>
-              They confirmed the new one: trust it
-            </button>
-            <button type="button" className="btn btn-ghost" onClick={() => setKeyChange(null)}>
-              Not now
-            </button>
-          </div>
-        </div>
+        <KeyChanged
+          change={keyChange}
+          onDone={(trusted) => {
+            setKeyChange(null);
+            if (trusted) setError(null);
+          }}
+        />
       )}
 
       <div className="block">
@@ -256,7 +188,7 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
               {shares !== null && shares.length === 0 && (
                 <tr>
                   <td colSpan={5} className="muted">
-                    Only you. Share it below.
+                    {machine.owner ? "Only you. Share it below." : "Shared with nobody by itself."}
                   </td>
                 </tr>
               )}
@@ -276,7 +208,7 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
                     </td>
                     <td title={share.permissions.join(", ")}>{summary(share.permissions, fits)}</td>
                     <td className="num muted">{describeLimits(share) || "until revoked"}</td>
-                    <td className="actions">
+                    <td className="actions" hidden={!mayChange(share)}>
                       <button type="button" className="btn btn-sm" disabled={busy} onClick={() => edit(share)}>
                         Change
                       </button>
@@ -302,7 +234,39 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
         </div>
       </div>
 
-      <form ref={formRef} className="block" onSubmit={(e) => void submitShare(e)}>
+      {groups.length > 0 && (
+        <div className="block">
+          <div className="block-head">
+            <span className="label">Groups that reach it</span>
+            <span className="num faint">{groups.length}</span>
+          </div>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Group</th>
+                  <th>People</th>
+                  <th>What they may do</th>
+                  <th>Through</th>
+                </tr>
+              </thead>
+              <tbody>
+                {groups.map(({ id, group, from }) => (
+                  <tr key={id}>
+                    <td>{group.name}</td>
+                    <td className="num">{group.people.size}</td>
+                    <td title={group.permissions.list().join(", ")}>{summary(group.permissions.list(), fits)}</td>
+                    <td className="muted">{from === null ? "This machine" : fleet?.fleets.get(from)?.name}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <span className="field-hint">Change them under Fleets.</span>
+        </div>
+      )}
+
+      <form ref={formRef} className="block" hidden={!sharing} onSubmit={(e) => void submitShare(e)}>
         <span className="label">{editing === null ? "Share with someone" : `Change what ${editing.address} may do`}</span>
         <div className="form-row">
           <label className="field">
@@ -317,51 +281,16 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
               required
             />
           </label>
-          <label className="field" style={{ flex: "none", minWidth: 170 }}>
-            <span className="label faint">For how long</span>
-            <select className="select" value={duration} onChange={(e) => setDuration(e.target.value as Duration)}>
-              {editing !== null && <option value="same">As it is: {describeLimits({ ...editing, once: false }) || "until revoked"}</option>}
-              {DURATIONS.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          {duration === "until" && (
-            <label className="field" style={{ flex: "none", minWidth: 0 }}>
-              <span className="label faint">Ends</span>
-              <input
-                className="input"
-                type="datetime-local"
-                value={until}
-                onChange={(e) => setUntil(e.target.value)}
-                required
-              />
-            </label>
-          )}
+          <HowLong term={term} onChange={setTerm} />
         </div>
         <div className="form-row tight">
-          <label className="check">
-            <input type="checkbox" checked={startLater} onChange={(e) => setStartLater(e.target.checked)} />
-            Start later
-          </label>
-          {startLater && (
-            <input
-              className="input"
-              type="datetime-local"
-              aria-label="Share starts at"
-              value={startAt}
-              onChange={(e) => setStartAt(e.target.value)}
-              required
-            />
-          )}
+          <StartLater term={term} onChange={setTerm} />
           <label className="check">
             <input type="checkbox" checked={once} onChange={(e) => setOnce(e.target.checked)} />
             One visit only
           </label>
         </div>
-        <PermissionPicker value={permissions} onChange={setPermissions} fits={fits} />
+        <PermissionPicker value={permissions} onChange={setPermissions} fits={fits} most={most} />
         <div className="form-row tight">
           <button type="submit" className="btn btn-primary" disabled={busy || fleet === null}>
             {busy ? "Signing…" : editing === null ? "Share" : "Save"}
@@ -375,34 +304,10 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
         <p className="prose" style={{ fontSize: 12 }}>
           They need an account on this relay first. What isn't ticked, the machine refuses, and its config still has
           the last word. Access that runs out ends a live view too; one visit only is over once they leave. Your
-          browser signs each share into your fleet's list of changes, and the machine checks the signature itself.
+          browser signs each share into the fleet's list of changes, and the machine checks the signature itself.
         </p>
       </form>
     </div>
-  );
-}
-
-// A recipient's key, as this browser knows it: its fingerprint, and whether
-// it's the key first seen for them.
-function RecipientKey({ email, publicKey }: { email: string; publicKey: string }): JSX.Element {
-  const [state, setState] = useState<{ print: string; pin: PinStatus } | null>(null);
-
-  useEffect(() => {
-    const key = fromBase64(publicKey);
-    void Promise.all([fingerprint(key), checkContact(email, key)]).then(([print, pin]) => setState({ print, pin }));
-  }, [email, publicKey]);
-
-  if (state === null) return <span className="faint">…</span>;
-  const short = state.print.split(" ").slice(0, 2).join(" ");
-  return (
-    <span className="cell" title={`Fingerprint ${state.print}`}>
-      <code className="mono">{short}</code>
-      {state.pin.kind === "changed" ? (
-        <Tag tone="err">Changed</Tag>
-      ) : state.pin.kind === "known" && state.pin.verified ? (
-        <Tag tone="ok">Verified</Tag>
-      ) : null}
-    </span>
   );
 }
 
@@ -485,7 +390,7 @@ export function MachineSettings({
 
       {machine.fleet !== null && <MachineVerification machine={machine} identity={identity} check={enrollmentCheck} />}
 
-      <div className="block" hidden={!machine.owner && machine.fleet !== null}>
+      <div className="block" hidden={machine.fleet !== null && !may(machine, "machines.remove")}>
         <span className="label">Remove</span>
         <div className="danger-zone" style={{ maxWidth: 720 }}>
           <span className="prose" style={{ fontSize: 12 }}>
@@ -520,6 +425,9 @@ function MachineVerification({
   const [print, setPrint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Where it can go, and what they choose.
+  const [places, setPlaces] = useState<{ id: string; path: string }[]>([]);
+  const [into, setInto] = useState("");
 
   // The list has the last word on it, not the relay.
   const { id, fleet, publicKey } = machine;
@@ -531,13 +439,33 @@ function MachineVerification({
     })().catch((caught: unknown) => setError(errorMessage(caught)));
   }, [identity, id, fleet, publicKey]);
 
+  // The browser that made the code knows where it goes: anywhere else, they
+  // say so.
+  const askWhere = fleet === null && check === "unknown" ? machine.enrollFleet : null;
+  useEffect(() => {
+    if (askWhere === null) return;
+    void readList(identity, askWhere).then(
+      ({ fleet }) => {
+        const allowed = (id: string): boolean =>
+          fleet.permissions(toBase64(identity.publicKey), `fleet:${id}`, unixSeconds()).has("machines.add");
+        const all = treeOf(fleet).filter((node) => allowed(node.id));
+        setPlaces(all.map(({ id }) => ({ id, path: pathOf(fleet, id) })));
+        setInto(all[0]?.id ?? "");
+      },
+      (caught: unknown) => setError(errorMessage(caught)),
+    );
+  }, [identity, askWhere]);
+
   if (publicKey === null) return null;
 
   const confirm = async (): Promise<void> => {
     setBusy(true);
     setError(null);
     try {
-      if (check !== "confirm") await addMachine(identity, machine);
+      if (check !== "confirm") {
+        if (machine.enrollFleet === null || into === "") throw new Error("you may not add machines to that fleet any more");
+        await addMachine(identity, machine, { fleet: machine.enrollFleet, into });
+      }
       else if ((await checkEnrollment(identity, machine, true)) === "mismatch") throw new Error("the key has changed since");
     } catch (caught) {
       setError(errorMessage(caught));
@@ -558,7 +486,7 @@ function MachineVerification({
         <span className="cell">
           <Tag tone="ok">In the fleet</Tag>
           <span className="muted">
-            {machine.owner ? "You signed" : "Its owner signed"} this key into the fleet's list; every view is checked
+            This key was signed into the fleet's list by who added it; every view is checked
             against it.
           </span>
         </span>
@@ -571,16 +499,28 @@ function MachineVerification({
         <>
           {check === "confirm" ? (
             <p className="prose" style={{ fontSize: 12 }}>
-              It's the machine that used your enrollment code. Adding it to your fleet takes a fresh second factor;
+              It's the machine that used your enrollment code. Adding it to the fleet takes a fresh second factor;
               until then nobody has access, you included.
             </p>
           ) : (
             <p className="prose" style={{ fontSize: 12 }}>
-              It isn't in your fleet yet, so nobody has access. The browser or app that made its enrollment code adds
+              It isn't in a fleet yet, so nobody has access. The browser or app that made its enrollment code adds
               it. From here, first compare this fingerprint with the machine's own: on Windows, the line "machine key
               fingerprint" in <code>C:\ProgramData\HawkAgent\hawk-agent.log</code>; on Linux,{" "}
               <code>sudo hawk-agent fingerprint</code>.
             </p>
+          )}
+          {places.length > 1 && (
+            <label className="field" style={{ maxWidth: 320 }}>
+              <span className="label faint">Into</span>
+              <select className="select" value={into} onChange={(e) => setInto(e.target.value)}>
+                {places.map(({ id, path }) => (
+                  <option key={id} value={id}>
+                    {path}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
           <div>
             <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void confirm()}>

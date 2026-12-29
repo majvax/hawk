@@ -66,7 +66,7 @@ export const CATEGORIES: readonly (readonly [Category, string])[] = [
   ["sessions", "Views"],
   ["actions", "Actions"],
   ["account", "Account"],
-  ["machines", "Machines & shares"],
+  ["machines", "Machines & access"],
 ];
 
 const LABELS: Record<string, [Exclude<Category, "all">, string]> = {
@@ -96,6 +96,15 @@ const LABELS: Record<string, [Exclude<Category, "all">, string]> = {
   machine_enrolled: ["machines", "Machine enrolled"],
   machine_renamed: ["machines", "Machine renamed"],
   machine_removed: ["machines", "Machine removed"],
+  machine_moved: ["machines", "Machine moved"],
+  fleet_created: ["machines", "Fleet created"],
+  fleet_renamed: ["machines", "Fleet renamed"],
+  fleet_removed: ["machines", "Fleet removed"],
+  group_created: ["machines", "Group created"],
+  group_changed: ["machines", "Group changed"],
+  group_removed: ["machines", "Group removed"],
+  group_joined: ["machines", "Put in a group"],
+  group_left: ["machines", "Taken out of a group"],
   share_granted: ["machines", "Shared"],
   share_revoked: ["machines", "Share revoked"],
   view_started: ["sessions", "View started"],
@@ -174,6 +183,9 @@ export function eventActor(event: ActivityEvent): string | null {
   return event.userEmail ?? (event.details.terminal === true ? "the relay's terminal" : null);
 }
 
+// Of these, the name is the new one, or where it went.
+const TO = ["machine_renamed", "machine_moved", "fleet_renamed"];
+
 // The particulars of an event in a few words, for its Details column.
 export function describeDetails(event: ActivityEvent): string {
   const { details } = event;
@@ -182,8 +194,7 @@ export function describeDetails(event: ActivityEvent): string {
   if (event.through !== null && event.kind !== "view_ended") parts.push(describeThrough(event.through));
   if (details.reason !== undefined) parts.push(details.reason);
   if (details.factor !== undefined) parts.push(describeFactor(event.kind, details.factor));
-  if (details.name !== undefined && event.kind !== "machine_renamed") parts.push(`"${details.name}"`);
-  if (details.name !== undefined && event.kind === "machine_renamed") parts.push(`to "${details.name}"`);
+  if (details.name !== undefined) parts.push(`${TO.includes(event.kind) ? "to " : ""}"${details.name}"`);
   if (details.seconds !== undefined) parts.push(formatDuration(details.seconds));
   const traffic: [number | undefined, string][] = [
     [details.shellUp, "shell ↑"],

@@ -47,7 +47,7 @@ import {
 import { type Fleet, Permissions } from "./fleet.js";
 import type { Identity } from "./keys.js";
 import { checkContact, forgetPendingEnrollment, pendingEnrollment, savePendingEnrollment } from "./keystore.js";
-import { BadList, addMachine, ownList, readList } from "./lists.js";
+import { BadList, type Into, addMachine, ownList, readList } from "./lists.js";
 import type { InputEvent, Machine, ParsedVideoFrame, PowerAction } from "../protocol.js";
 
 const NO_SALT = new Uint8Array(0);
@@ -88,16 +88,17 @@ export async function binding(code: string, context: string, what: Uint8Array<Ar
 export const fleetBinding = async (code: string, first: SignedStatement): Promise<string> =>
   toBase64(await binding(code, "hawk-enroll-fleet-v1", await sha256(utf8(first.statement))));
 
-// Makes a one-time enrollment code and registers its hash, with this
-// account's fleet bound to it, on the relay.
-export async function createEnrollment(identity: Identity): Promise<EnrollmentCode> {
-  const { fleet, first } = await ownList(identity);
+// Makes a one-time enrollment code and registers its hash, with the top fleet
+// bound to it, on the relay. Without `at` it's for this account's own.
+export async function createEnrollment(identity: Identity, at?: Into): Promise<EnrollmentCode> {
+  const { fleet, first } = at === undefined ? await ownList(identity) : await readList(identity, at.fleet);
+  const into = at?.into ?? fleet.id;
   // 256 is a multiple of 32, so masking keeps every symbol equally likely.
   const symbols = Array.from(randomBytes(CODE_LENGTH), (byte) => ALPHABET[byte & 31]).join("");
   const code = symbols.match(/.{5}/g)?.join("-") ?? symbols;
   const hash = await codeHash(code);
-  await savePendingEnrollment(hash, code);
-  const registered = await api.registerEnrollmentCode(hash, fleet.id, await fleetBinding(code, first));
+  await savePendingEnrollment(hash, code, { fleet: fleet.id, into });
+  const registered = await api.registerEnrollmentCode(hash, fleet.id, into, await fleetBinding(code, first));
   return { code, ...registered };
 }
 
@@ -106,17 +107,18 @@ export async function createEnrollment(identity: Identity): Promise<EnrollmentCo
 // compare fingerprints by hand.
 export type EnrollmentCheck = "added" | "confirm" | "unknown" | "mismatch";
 
-// For a machine of this account that isn't in its fleet yet: if this browser
+// For a machine of this account that isn't in a fleet yet: if this browser
 // made its enrollment code, checks the key the machine answered with against
 // the code, and adds it when it matches.
 export async function checkEnrollment(identity: Identity, machine: Machine, ask: boolean): Promise<EnrollmentCheck> {
   if (machine.enrollCodeHash === null || machine.enrollBinding === null || machine.publicKey === null) return "unknown";
-  const code = await pendingEnrollment(machine.enrollCodeHash);
-  if (code === null) return "unknown";
+  const pending = await pendingEnrollment(machine.enrollCodeHash);
+  if (pending === null) return "unknown";
+  const { code, at } = pending;
   const expected = await binding(code, "hawk-enroll-machine-v1", fromBase64(machine.publicKey));
   if (!equalBytes(expected, fromBase64(machine.enrollBinding))) return "mismatch";
   try {
-    await addMachine(identity, machine, ask);
+    await addMachine(identity, machine, at, ask);
   } catch (error) {
     if (error instanceof api.ApiError && error.stepUp) return "confirm";
     throw error;
