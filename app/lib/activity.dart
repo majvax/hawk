@@ -193,14 +193,16 @@ String activityPath({
 const _ranges = [(1, 'Last 24 hours'), (7, 'Last 7 days'), (30, 'Last 30 days'), (0, 'Any time')];
 
 /// What happened on a machine, to the account without one, or for the admin to
-/// everyone. The relay
-/// decides what may be seen.
+/// everyone. The relay decides what may be seen.
 class ActivityList extends StatefulWidget {
-  const ActivityList({super.key, required this.client, this.machine, this.everyone = false});
+  const ActivityList({super.key, required this.client, this.machine, this.everyone = false, this.reload = 0});
 
   final Client client;
   final String? machine;
   final bool everyone;
+
+  /// Another number asks again.
+  final int reload;
 
   @override
   State<ActivityList> createState() => _ActivityListState();
@@ -213,6 +215,9 @@ class _ActivityListState extends State<ActivityList> {
   int _days = 7;
   List<Happening>? _events;
   int? _next;
+
+  /// Of everyone's, when what's done on machines isn't in it.
+  bool _hidden = false;
   int? _since;
   bool _busy = false;
   String? _error;
@@ -224,6 +229,12 @@ class _ActivityListState extends State<ActivityList> {
   void initState() {
     super.initState();
     unawaited(_load());
+  }
+
+  @override
+  void didUpdateWidget(ActivityList old) {
+    super.didUpdateWidget(old);
+    if (old.reload != widget.reload) unawaited(_load());
   }
 
   Future<void> _load({int? before}) async {
@@ -251,6 +262,7 @@ class _ActivityListState extends State<ActivityList> {
       setState(() {
         _events = [...?_events, for (final event in page['events']! as List) Happening(event as Json)];
         _next = page['next'] as int?;
+        _hidden = (page['sees'] as Json?)?['actions'] == false;
       });
     } catch (error) {
       if (mounted && asked == _asked) setState(() => _error = describe(error));
@@ -293,6 +305,7 @@ class _ActivityListState extends State<ActivityList> {
           ],
         ),
         if (_error case final error?) ErrorNote(error),
+        if (_hidden) const Prose('What\'s done on machines isn\'t here: it isn\'t shown to you on this relay.'),
         if (events != null || _error == null)
           DecoratedBox(
             decoration: BoxDecoration(border: Border.all(color: Hawk.line)),

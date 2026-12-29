@@ -1303,6 +1303,7 @@ void main() {
         'GET $settings': {
           'parts': [
             {'name': 'Security', 'about': 'Who may use this relay, and how they prove it\'s them.'},
+            {'name': 'What operators see', 'about': 'What this relay shows those who run it.'},
             {'name': 'Keeping', 'about': 'What\'s kept, and how long.'},
           ],
           'settings': [
@@ -1316,6 +1317,9 @@ void main() {
             }),
             setting('security.dashboard-networks', 'Security', 'Only these may open the dashboard', '', {
               'type': 'networks',
+            }),
+            setting('operators.machines', 'What operators see', 'Names of machines, and which are online', 'off', {
+              'type': 'switch',
             }),
             setting('keeping.activity', 'Keeping', 'Activity', '365', {
               'type': 'number',
@@ -1332,6 +1336,7 @@ void main() {
             {'id': 1, 'at': seconds, 'kind': 'sign_in_failed', 'userEmail': null, 'ip': '203.0.113.9'},
           ],
           'next': null,
+          'sees': {'actions': false, 'machines': false},
         },
         'POST $invites': {'id': 6, 'createdAt': seconds, 'expiresAt': seconds + 604800, 'token': 'a-token'},
       });
@@ -1363,6 +1368,30 @@ void main() {
 
       await press(tester, 'Two-factor for every account');
       expectSent(client, ('PUT $settings', {'security.two-factor': 'on'}));
+
+      // What's shown of machines follows the settings.
+      expect(find.textContaining('What\'s done on machines isn\'t here'), findsOneWidget);
+      expect(find.text('front-desk'), findsNothing);
+      client.answers['GET /api/admin/machines'] = [
+        {'name': 'front-desk', 'owner': 'friend@example.com', 'online': true, 'version': '1.0.0', 'viewers': 1},
+        {'name': 'spare', 'owner': 'new@example.com', 'online': false, 'lastSeenAt': null, 'viewers': 0},
+      ];
+      client.answers['GET /api/admin/audit'] = {
+        'events': [
+          {'id': 2, 'at': seconds, 'kind': 'view_started', 'userEmail': 'friend@example.com', 'machineName': 'spare'},
+        ],
+        'next': null,
+        'sees': {'actions': true, 'machines': true},
+      };
+      await press(tester, 'Names of machines, and which are online');
+      expectSent(client, ('PUT $settings', {'operators.machines': 'on'}));
+      expect(find.textContaining('What\'s done on machines isn\'t here'), findsNothing);
+      expect(find.text('View started'), findsOneWidget);
+      expect(find.textContaining('friend@example.com  1.0.0  1 watching'), findsOneWidget);
+      expect(find.textContaining('never connected'), findsOneWidget);
+      await tester.ensureVisible(find.text('front-desk'));
+      await tester.pumpAndSettle();
+      await picture(tester, 'admin-machines-$name');
       final select = find.byWidgetPredicate(
         (widget) => widget is Select<String> && widget.label == 'Trust a browser for',
       );

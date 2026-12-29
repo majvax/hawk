@@ -75,9 +75,12 @@ String withAddress(String list, String address) => {
 /// What the relay is set to, a section for each part, as in
 /// dashboard/src/pages/RelaySettings.tsx: change them together.
 class RelaySettingsSections extends StatefulWidget {
-  const RelaySettingsSections({super.key, required this.client});
+  const RelaySettingsSections({super.key, required this.client, required this.onChanged});
 
   final Client client;
+
+  /// One of them can change what else is on the page.
+  final VoidCallback onChanged;
 
   @override
   State<RelaySettingsSections> createState() => _RelaySettingsSectionsState();
@@ -119,6 +122,7 @@ class _RelaySettingsSectionsState extends State<RelaySettingsSections> with Aski
     if (!await sending('PUT', _path, {setting.id: value}) || !mounted) return;
     await _load();
     if (!mounted) return;
+    widget.onChanged();
     for (final now in _settings) {
       if (now.id == setting.id) _typed[now.id]?.text = now.value;
     }
