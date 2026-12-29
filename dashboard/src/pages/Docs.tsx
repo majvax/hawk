@@ -15,6 +15,7 @@ import troubleshooting from "../../docs/09-troubleshooting.md";
 import updates from "../../docs/10-updates.md";
 import analytics from "../../docs/11-analytics.md";
 import certificates from "../../docs/12-certificates.md";
+import fleets from "../../docs/13-fleets.md";
 import { Logo } from "../ui.js";
 
 type Doc = typeof start;
@@ -29,6 +30,7 @@ const PAGES: { slug: string; doc: Doc }[] = [
   { slug: "accounts", doc: accounts },
   { slug: "using", doc: usage },
   { slug: "sharing", doc: sharing },
+  { slug: "fleets", doc: fleets },
   { slug: "analytics", doc: analytics },
   { slug: "security", doc: security },
   { slug: "updates", doc: updates },

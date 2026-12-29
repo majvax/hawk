@@ -21,12 +21,14 @@ installs.
 ## 2. Get an enrollment code
 
 In the dashboard: **Machines → Add machine**. It shows a one-time code,
-valid for an hour, with your relay's address and key pin.
+valid for an hour, with your relay's address and key pin. To put the machine in a fleet
+inside yours, or in somebody else's where you may, open that one on the
+[Fleets](/docs/fleets) page and press **Add a machine** there.
 
 Press **Save the setup file** and put the file in the same folder as
 `hawk-setup.exe` on the PC: it holds all three, so there's nothing to copy.
 Until the code is used or expires, whoever has the file can add a machine to
-your account, so don't leave it anywhere shared. It's useless afterwards.
+your fleet, so don't leave it anywhere shared. It's useless afterwards.
 
 ![Add a machine in the dashboard: the code, Save the setup file, and the same values to copy](images/add-machine.png)
 
@@ -59,13 +61,13 @@ it already allows that), and shows the machine enrolling. The agent:
 - creates the machine's key **inside the TPM**, where it can't be copied
   off the PC. Without a usable TPM, it uses the Windows software key store
   instead. The dashboard shows which.
-- connects to the relay, proves it holds the key, and enrolls under your
-  account. The code file is deleted once used.
-- checks that the fleet it's added to is yours, and from then on lets in only you
-  and the people you share it with.
+- connects to the relay, proves it holds the key, and enrolls. The code
+  file is deleted once used.
+- checks that the fleet it's added to is the one the code was made for, and from then on
+  lets in only its owner and those its [groups and shares](/docs/fleets) let in.
 
 The machine appears in your list within a few seconds, and the browser that made the
-code adds it to your fleet. If you have two-factor on, that can ask for a fresh code.
+code adds it to the fleet. If you have two-factor on, that can ask for a fresh code.
 
 ### From a terminal
 
@@ -99,7 +101,8 @@ or closed the tab), nobody can use it, you included, until you check its key you
 1. Open the machine and note the fingerprint.
 2. On the PC, find the line `machine key fingerprint` in
    `C:\ProgramData\HawkAgent\hawk-agent.log`.
-3. If they match, press **The fingerprints match: add it**.
+3. If they match, press **The fingerprints match: add it**. With several fleets, choose
+   which one it goes in first.
 
 If the dashboard says the key doesn't match the code you made, don't
 trust it: remove the machine and enroll it again with a new code.
@@ -265,7 +268,7 @@ the PC can change what the machine allows.
 
 ## Removing or moving a machine
 
-- **Remove** it from the dashboard (*Machine* tab, owner only): the relay
+- **Remove** it from the dashboard (*Machine* tab, for the owner and those with *Remove machines*): the relay
   forgets its key, disconnects it, and everyone it was shared with loses
   it.
 - **Uninstall** it on the PC: *Settings → Apps → Hawk Agent*,
@@ -275,6 +278,8 @@ the PC can change what the machine allows.
   reinstall. The `Ctrl+Alt+Del` policy goes back to what it was, unless
   it was changed since.
 
+- **Move it to another fleet** under the same top one: on the [Fleets](/docs/fleets) page,
+  with **Move to…**. Nothing changes on the machine itself.
 - **Move it to another account:** remove it in the dashboard, then enroll
   it again with a code made by the new owner. The old key is deleted from
   the TPM.

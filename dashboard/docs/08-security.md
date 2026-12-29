@@ -25,9 +25,9 @@ have to trust with your screen.
   it back until its last day.
 - **Learn your password.** Your browser derives what it sends from it.
   The relay stores a hash of that, and your identity key encrypted.
-- **Give anyone access to your machine.** The machine reads your fleet's list of
-  changes and checks your signature on each itself, so a relay that tried to add
-  a viewer would be refused. The changes follow one another: none can be left out,
+- **Give anyone access to your machine.** The machine reads its fleet's list of
+  changes, and checks the signature on each itself, and that whoever signed it was allowed
+  to. So a relay that tried to add a viewer would be refused. The changes follow one another: none can be left out,
   altered or put elsewhere without it showing.
 - **Pose as your machine.** The machine's key lives in its TPM, where it
   can't be copied off. Your browser checks it when you enroll it and signs it into the
@@ -39,6 +39,9 @@ have to trust with your screen.
   who's connected. It keeps that as the activity log: who signed in,
   watched, used a shell or files, from which address, and how many
   encrypted bytes went through, but never what they said.
+- **Read who may do what.** A fleet's list isn't encrypted: the relay can read the names of
+  your [fleets and groups](/docs/fleets), who is in them and what they may do. So can the
+  fleet's machines and the people in the list. None of them can change it unnoticed.
 - **Refuse service:** drop connections, or not pass messages on. It can
   hold back the end of a share for as long as it cuts the machine off from newer
   changes, but not past the share's end time.
@@ -99,8 +102,8 @@ have to trust with your screen.
   to reach from outside.
 - **It pins the relay's key**, so a rogue certificate authority or an
   intercepting proxy can't pose as your relay.
-- **It only lets in viewers the owner signed a share for**, and only for
-  what that share allows. It also enforces its own config file, whatever
+- **It only lets in viewers a signed share or group is for**, and only for
+  what that allows. It also enforces its own config file, whatever
   the dashboard shows.
 
 ## Protecting your account

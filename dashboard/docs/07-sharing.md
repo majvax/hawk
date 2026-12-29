@@ -1,9 +1,12 @@
 # Sharing
 
-Every machine has exactly one owner. The owner can share it with other
-accounts on the same relay from the machine's **Sharing** tab. The other
-person needs an account (the admin invites them) and must have signed in
-at least once.
+Share a machine with another account on the same relay from the machine's **Sharing** tab.
+The other person needs an account (the admin invites them) and must have signed in at
+least once.
+
+This is for one person on one machine. For a team, or many machines, make a
+[group](/docs/fleets) instead. Groups that reach the machine are listed in its Sharing tab
+too.
 
 ## What they may do
 
@@ -60,7 +63,8 @@ Good to know before you tick:
   allowed by its [config file](/docs/machine-config). What it has turned off stays
   off, whatever is ticked.
 
-A machine's owner has everything. Only they can share it, and remove it.
+The owner of a machine's fleet has everything. Others can share or remove it only with the
+ticks for that, and [nobody can give more than they have](/docs/fleets#letting-others-look-after-it).
 
 ## For how long
 
@@ -80,10 +84,10 @@ someone watching right now.
 
 ## Checking who you share with
 
-Your machines are in your **fleet**. It has a list of changes: each machine you
-add, each share, and each one you take back. Your browser signs every change with
-your identity key, and the machines read the list and check the signatures
-themselves. So the relay alone can't add anyone to your machine.
+Your machines are in your [**fleet**](/docs/fleets). It has a list of changes: each machine
+added, each share and group, and each one taken back. The browser of whoever makes a change
+signs it with their identity key. The machines read the list, and check each signature and
+that its author was allowed to do that. So the relay alone can't add anyone to your machine.
 
 The first time you share with someone, your browser remembers their key
 and shows its **fingerprint**. Compare it with the one in their

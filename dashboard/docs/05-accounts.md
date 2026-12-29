@@ -209,9 +209,9 @@ The relay keeps a log of who did what, and from which address:
 - **Settings → Activity**: your sign-ins (and failed ones, with the
   address they came from), changes to your password and second factors,
   what you did on any machine, and everything anyone did on the machines
-  you own.
-- **A machine's Activity tab**: for its owner, every view of it and what
-  was done in it. Someone it's shared with sees only their own.
+  you own or may see the activity of.
+- **A machine's Activity tab**: for its owner and those with *See activity*, every view of
+  it and what was done in it. Anyone else sees only their own.
 - **Admin → Activity**: everything, for the admin, including failed
   sign-ins for addresses that have no account, and networks the relay's
   [address lists](/docs/relay#limit-who-can-connect) kept out.
@@ -219,7 +219,8 @@ The relay keeps a log of who did what, and from which address:
 What's recorded: sign-ins and failures, wrong second-factor codes and
 passkey answers, step-ups (and whether with a passkey, a code or a recovery
 code), password and two-factor changes (which kind of factor), browsers trusted and forgotten, invites, accounts disabled,
-machines enrolled, renamed and removed, shares granted and revoked; each
+machines enrolled, renamed, moved and removed, shares granted and revoked, fleets and
+groups made, changed and removed, people put in groups and taken out; each
 view's start, end and length, when it took control, and the first time it
 used a shell, files or pasted a picture, with how much shell and file
 traffic went each way; power actions, Ctrl+Alt+Del, processes ended
@@ -229,8 +230,8 @@ Never a password, a code or a key.
 Events are kept 90 days unless the relay's operator sets otherwise. The
 address is the one the relay sees: behind a reverse proxy, the proxy's,
 unless the operator [named it as trusted](/docs/relay#behind-a-reverse-proxy).
-It's shown to whoever it was, the owner of the machine it was on, and the
-admin; not to the account something was done to (a shared user doesn't see
+It's shown to whoever it was, the owner of the machine it was on, those with *See
+activity* there, and the admin; not to the account something was done to (a shared user doesn't see
 the owner's address on the share).
 
 ## Disabling an account

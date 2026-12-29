@@ -1,0 +1,93 @@
+# Fleets and groups
+
+To let one person use one machine, [share it](/docs/sharing). For a team, or more than a
+few machines, use the **Fleets** page:
+
+- A **fleet** holds machines, and other fleets: `Example Ltd` with `Paris` and `Lyon`
+  inside.
+- A **group** holds people. It says what they may do, and where.
+
+![The fleet Paris: its two machines, a group of its own and one from Example Ltd, the people they let in, and what one of them can do](images/fleets.png)
+
+## Fleets
+
+You have a top fleet of your own, made with your first machine, or with **Start a
+fleet**. You're its **owner**: you may do everything in it, and nobody can take that
+away.
+
+- **New fleet inside** makes one in the fleet that's open, as deep as you like.
+- **Add a machine** puts a new machine straight in the fleet that's open. With **Add
+  machine** on the Machines page, it goes in your top fleet.
+- **Move to…** moves a machine to another fleet. Who may use it changes at once, also for
+  somebody connected: those let in by the old fleet are out, and those let in by the new
+  one are in.
+- **Remove** is there once a fleet is empty: no machines, and no fleets inside.
+
+## Groups
+
+**New group** asks for three things:
+
+1. **A name**, such as `Paris technicians`.
+2. **What it covers:** fleets, single machines, or both. A fleet comes with everything
+   inside it, whatever is added later included.
+3. **What they may do:** the same ticks and ready-made sets as for a
+   [share](/docs/sharing#what-they-may-do), and a few more for looking after the fleet.
+
+![The group Paris technicians: putting someone in it for a week, with what that lets them do in a sentence, and what the group is below](images/group.png)
+
+Then put people in it by the email of their account. They need to have signed in once.
+They're in it until you take them out, or [between two dates](/docs/sharing#for-how-long).
+**Change** gives somebody other dates.
+
+Before you sign, a sentence says what it comes to: *This lets kim@example.com open a
+terminal … on 2 machines.* If you have two-factor on, it can ask for a fresh code.
+
+- **Groups add up.** Somebody in two groups may do what either allows. No group takes
+  anything away, so to stop someone, take them out of each group that allows it.
+- **A group reaches down, never up.** One that covers `Example Ltd` reaches Paris too, and
+  is marked *From Example Ltd* there. One that covers `Paris` doesn't reach Lyon.
+- **Changes apply at once**, to everyone in the group.
+
+## What can they do here?
+
+Open a fleet and press **What can they do here?** beside someone. It lists what they may do
+there, and the group each thing comes from. Under **On**, choose one machine instead of
+the whole fleet, to see what was shared with them on that machine as well.
+
+What a machine doesn't have, or its [config file](/docs/machine-config) turns off, nobody
+can do there, whatever is listed.
+
+## Letting others look after it
+
+These ticks, under **The fleet**, let people do what only the owner could:
+
+| Tick | What it allows |
+|---|---|
+| **See who is connected** | Who is on a machine right now |
+| **See activity** | What everyone did on the machines, and from which address |
+| **See who has access** | The people, the groups, and what they may do |
+| **Share one machine** | With one person at a time |
+| **Put people in groups** | And take them out |
+| **Change groups** | Make them, change what they may do and cover, and remove them |
+| **Add machines** | With a code of their own |
+| **Move machines** | It takes this in both fleets |
+| **Remove machines** | |
+| **Create fleets inside** | And rename them |
+| **Remove fleets** | Once empty |
+
+**Nobody can give more than they have.** Somebody with *Change groups* on Paris can only
+make groups for Paris, with what they may do there themselves, and for no longer than they
+have it. Machines check that too, so the relay can't get around it.
+
+The **Administrators** set has all of these.
+
+## Good to know
+
+- **Everyone in a fleet's list can read all of it.** The machines, the people and their
+  browsers work out who may do what from one signed list, and the relay passes it on. It
+  has the names of all the fleets and groups under one top fleet, and the emails of the
+  people in them. The pages only show what someone may see, but whoever is root or an
+  administrator on one of the machines can read the rest.
+  [It will be split later](https://github.com/majvax/hawk/issues/115).
+- **The [activity log](/docs/accounts#activity)** has every change: who made a group, who
+  put whom in it, and which machine was moved where.

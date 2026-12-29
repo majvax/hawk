@@ -28,6 +28,15 @@ Each release's section becomes its release notes (see
   as** and **Whose files**, in the native app too. **`shell.user` and `--user` are gone:**
   take `user` out of `[[shell]]` on Linux machines, or shells stay off. Share again, and
   make the schedules of Linux machines again. See [As whom](/docs/sharing#as-whom).
+- **Fleets and groups.** On the new **Fleets** page, put machines in fleets, and fleets
+  inside fleets: a company with its offices. A group lets a team in, all with the same
+  ticks, on whole fleets, single machines or both, for good or between two dates. **What
+  can they do here?** shows what someone may do on a fleet or a machine, and which group
+  it comes from. Before you sign, a sentence says what it comes to. Sharing, adding,
+  moving and removing machines, and seeing activity and who is connected, can now be
+  given to others, who can never give more than they have. In the native app too.
+  **Update the relay and the app together:** older apps can't add machines to this relay.
+  See [Fleets and groups](/docs/fleets).
 - **A script on many machines.** Write it once on the new **Scripts** page,
   choose the machines, Linux or Windows, and read what they all said in one
   place: what failed first, and those that said the same together. Try it on one
