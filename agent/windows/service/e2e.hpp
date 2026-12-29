@@ -97,8 +97,10 @@ public:
     void join(std::uint64_t viewer, SignedStatement request);
 
     // What the relay passed on of the fleet's list; with `more`, the rest
-    // follows. Goes by it at once: whoever has nothing left is refused.
-    void take_changes(const std::vector<SignedStatement>& changes, bool more);
+    // follows. Goes by it at once: whoever has nothing left is refused. `each`
+    // is Access::take's.
+    void take_changes(const std::vector<SignedStatement>& changes, bool more,
+                      const std::function<void(const Access::Above&)>& each = {});
 
     // What this viewer may do now. Empty when they're gone or refused.
     [[nodiscard]] std::optional<Admission> who(std::uint64_t viewer);

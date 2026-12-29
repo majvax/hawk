@@ -128,12 +128,19 @@ std::filesystem::path setup_path() {
     }
 }
 
-Updater::Updater(UpdateConfig config, Notify notify) : config_(std::move(config)), notify_(std::move(notify)) {
-    if (config_.policy == UpdatePolicy::off) {
-        spdlog::info("update: off (config)");
-        return;
-    }
-    thread_ = std::jthread([this](const std::stop_token& stop_token) { run(stop_token); });
+Updater::Updater(UpdateConfig config, Notify notify)
+    : notify_(std::move(notify)),
+      config_(std::move(config)),
+      thread_([this](const std::stop_token& stop_token) { run(stop_token); }) {}
+
+void Updater::follow(UpdateConfig config) {
+    const std::scoped_lock lock(mutex_);
+    config_ = std::move(config);
+}
+
+UpdateConfig Updater::config() const {
+    const std::scoped_lock lock(mutex_);
+    return config_;
 }
 
 Updater::~Updater() {
@@ -163,9 +170,12 @@ void Updater::install_now() {
 void Updater::run(const std::stop_token& stop_token) {
     auto next = std::chrono::steady_clock::now() + kFirstCheckDelay;
     while (!stop_token.stop_requested()) {
-        if (std::chrono::steady_clock::now() >= next) {
+        const auto now = config();
+        if (now.policy == UpdatePolicy::off) {
+            hold(std::nullopt);
+        } else if (std::chrono::steady_clock::now() >= next) {
             check(stop_token);
-            next = std::chrono::steady_clock::now() + std::chrono::hours(config_.check_hours);
+            next = std::chrono::steady_clock::now() + std::chrono::hours(now.check_hours);
         }
         std::this_thread::sleep_for(std::chrono::seconds(1));
     }
@@ -193,7 +203,7 @@ void Updater::check(const std::stop_token& stop_token) {
         return;
     }
 
-    if (available.has_value() && config_.policy == UpdatePolicy::automatic) {
+    if (available.has_value() && config().policy == UpdatePolicy::automatic) {
         spdlog::info("update: {} is available; installing (policy auto)", *available);
         if (!launch_detached(quoted(setup) + L" update agent --quiet")) {
             spdlog::error("update: couldn't start hawk-setup (error {})", GetLastError());
@@ -201,6 +211,10 @@ void Updater::check(const std::stop_token& stop_token) {
         return;
     }
 
+    hold(std::move(available));
+}
+
+void Updater::hold(std::optional<std::string> available) {
     bool changed = false;
     {
         const std::scoped_lock lock(mutex_);

@@ -124,7 +124,7 @@ jobs:
         shell: msys2 {0}
         run: |
           cmake -S agent/windows -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/out"
-          cmake --build build --target all hawk-folder-test hawk-alerts-test hawk-inventory-test hawk-scripts-test hawk-accounts-test hawk-fleet-test hawk-access-test hawk-hub-test
+          cmake --build build --target all hawk-folder-test hawk-alerts-test hawk-inventory-test hawk-scripts-test hawk-accounts-test hawk-fleet-test hawk-access-test hawk-hub-test hawk-config-test
           ./out/hawk-agent.exe --version
       - name: Folders unpack, and only where they should
         run: |
@@ -151,6 +151,10 @@ jobs:
       - name: And say who may do what here
         run: |
           ./out/hawk-access-test.exe
+          if ($LASTEXITCODE) { throw 'failed' }
+      - name: And go by its file and its fleets
+        run: |
+          ./out/hawk-config-test.exe
           if ($LASTEXITCODE) { throw 'failed' }
       - name: Viewers get what's theirs, and nothing else
         run: |

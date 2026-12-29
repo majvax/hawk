@@ -237,6 +237,19 @@ target_compile_definitions(hawk-hub-test PRIVATE UNICODE _UNICODE NOMINMAX WIN32
 target_link_libraries(hawk-hub-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 bcrypt crypt32 ncrypt powrprof wtsapi32)
 target_set_warning(hawk-hub-test OFF)
 
+# What it goes by, from its file and its fleets: `hawk-config-test`, by CI.
+add_executable(hawk-config-test EXCLUDE_FROM_ALL
+    tests/config.cpp
+    service/config.cpp
+    service/config_sync.cpp
+    service/crypto.cpp
+    service/fleet.cpp
+)
+target_include_directories(hawk-config-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(hawk-config-test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(hawk-config-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 bcrypt crypt32 wtsapi32)
+target_set_warning(hawk-config-test OFF)
+
 # Standalone per-session helper: captures the desktop via DXGI Desktop
 # Duplication and replays the viewer's input with SendInput. Must run as an
 # ordinary process in the interactive user's own session — a Session 0
@@ -304,4 +317,5 @@ if(MINGW)
     target_link_options(hawk-fleet-test PRIVATE -static)
     target_link_options(hawk-access-test PRIVATE -static)
     target_link_options(hawk-hub-test PRIVATE -static)
+    target_link_options(hawk-config-test PRIVATE -static)
 endif()

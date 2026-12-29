@@ -190,7 +190,26 @@ std::int64_t Access::number() const {
     return fleet_.has_value() ? fleet_->number : 0;
 }
 
-void Access::take(const std::vector<SignedStatement>& changes) {
+Access::Above Access::above() const {
+    const std::lock_guard lock(mutex_);
+    return fleets_above();
+}
+
+Access::Above Access::fleets_above() const {
+    Above above;
+    if (!fleet_.has_value()) {
+        return above;
+    }
+    const auto listed = fleet_->machines.find(machine_);
+    if (listed != fleet_->machines.end() && listed->second.key == key_) {
+        for (const auto* fleet : fleet_->upwards(listed->second.fleet)) {
+            above.push_back(fleet->second);
+        }
+    }
+    return above;
+}
+
+void Access::take(const std::vector<SignedStatement>& changes, const std::function<void(const Above&)>& each) {
     const std::lock_guard lock(mutex_);
     if (!fleet_.has_value()) {
         return;
@@ -199,6 +218,9 @@ void Access::take(const std::vector<SignedStatement>& changes) {
     for (const auto& change : changes) {
         if (const auto taken = fleet_->add(change); taken.has_value()) {
             fresh.push_back(change);
+            if (each) {
+                each(fleets_above());
+            }
         } else {
             spdlog::warn("access: passing over a change to this machine's fleet: {}", why(taken.error()));
         }

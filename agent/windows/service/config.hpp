@@ -1,11 +1,13 @@
 #pragma once
 
 #include "common/clipboard_pipe.hpp"
+#include "fleet.hpp"
 #include "quality.hpp"
 
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -14,10 +16,15 @@
 #include <vector>
 
 // The machine's own settings, from C:\ProgramData\HawkAgent\config.toml.
-// Read at startup. The owner can change the unlocked ones from the
-// dashboard too (config_sync.hpp), sealed end to end; anything that widens
-// what the machine allows is locked by default, so only someone at the
-// machine can change it.
+// Read at startup. Those who may can change most of them from the dashboard
+// too (config_sync.hpp), sealed end to end, or for the whole fleet it's in,
+// whose signed list says so (fleet.hpp). What the fleet says counts more than
+// the file.
+//
+// From afar they can always be made stricter. What lets people do more is for
+// the machine to allow: [[remote]] loosen, which only someone here can turn
+// on. [[locked]] keeps a setting to the machine altogether. Every rule here is
+// agent/linux/src/config.rs's too: change them together.
 namespace hawk::service {
 
 // What viewers may do with the machine's clipboard.
@@ -128,6 +135,11 @@ struct DisplaysConfig {
     ShareableDisplays shareable = ShareableDisplays::all;
 };
 
+// [[remote]]: whether what lets people do more can be turned on from afar.
+struct RemoteConfig {
+    bool loosen = false;
+};
+
 struct MachineConfig {
     StreamConfig    stream;
     DisplaysConfig  displays;
@@ -139,9 +151,16 @@ struct MachineConfig {
     RelayConfig     relay;
     UpdateConfig    update;
     MetricsConfig   metrics;
+    RemoteConfig    remote;
     // [[locked]] keys: the settings the dashboard may only read. nullopt
-    // means each setting's own default (Setting::locked).
+    // means those that are the machine's own anyway (Afar::none).
     std::optional<std::vector<std::string>> locked;
+    // Something is wrong with the file, so nothing in it can be loosened. What
+    // its fleet makes stricter still holds.
+    bool mistaken = false;
+    // The settings its fleet decides, each with the name of the one that says
+    // it (within).
+    std::map<std::string, std::string, std::less<>> fleets;
 };
 
 // The config, with defaults for what it leaves out (or for a missing file).
@@ -187,6 +206,10 @@ struct MachineConfig {
 //   manifest_url = ""    # empty: the release feed this build came from
 //   public_key = ""      # empty: the key this build trusts
 //
+//   [[remote]]
+//   loosen = "machine"   # auto | machine: whether what lets people do more can
+//                        # be turned on from the dashboard and the fleet too
+//
 //   [[locked]]
 //   keys = ["shell.enabled", "relay.url"]   # replaces the default list
 //
@@ -216,6 +239,15 @@ enum class SettingApply : std::uint8_t { live, restart };
 // A setting's value, as the dashboard sends and sees it.
 using SettingValue = std::variant<bool, std::uint64_t, std::string>;
 
+// Who can change a setting from afar, and to what.
+enum class Afar : std::uint8_t {
+    any,       // whoever may change the config
+    stricter,  // except to its loosest value, which lets people do more: that
+               // takes [[remote]] loosen, and that they may
+    onwards,   // only to a choice further on, and never back
+    none,      // nobody, unless [[locked]] leaves it out
+};
+
 struct Setting {
     std::string_view                  key{};  // "clipboard.mode": the table, a dot, the key
     SettingType                       type = SettingType::text;
@@ -224,11 +256,11 @@ struct Setting {
     std::uint64_t                     min = 0;  // integer
     std::uint64_t                     max = 0;
     std::string_view                  unit{};     // integer: "bytes", "days", "hours"
-    SettingApply                      apply = SettingApply::restart;
-    // Read-only from the dashboard unless [[locked]] says otherwise: on
-    // for anything that widens what the machine allows.
-    bool                              locked = false;
+    SettingApply                      apply = SettingApply::live;
+    Afar                              afar = Afar::any;
     SettingValue (*value)(const MachineConfig&) = nullptr;
+    // Takes a value that was checked. None for what a fleet can't say.
+    void (*set)(MachineConfig&, const SettingValue&) = nullptr;
 };
 
 [[nodiscard]] std::span<const Setting> settings();
@@ -240,5 +272,24 @@ struct Setting {
 // shell.enabled locks scripts.enabled: a list written before those existed
 // can't have left them out on purpose.
 [[nodiscard]] bool is_locked(const MachineConfig& config, std::string_view key);
+
+// Which values someone from afar can't give it, as `config` is.
+[[nodiscard]] std::vector<SettingValue> refused_values(const MachineConfig& config, const Setting& setting,
+                                                       bool may_loosen);
+
+// --- What the fleet says -----------------------------------------------------
+
+using ConfigChanges = std::map<std::string, SettingValue, std::less<>>;
+using Fleets = std::vector<Fleet::Inner>;
+
+// What the machine goes by, with what its fleets say: the one it's in first,
+// then the one that's in, and so on.
+[[nodiscard]] MachineConfig within(const MachineConfig& file, const Fleets& fleets);
+
+// What they make stricter for good: see Afar::onwards.
+[[nodiscard]] ConfigChanges onwards(const MachineConfig& file, const Fleets& fleets);
+
+// Goes by these from now on, whatever the file says.
+void hold(MachineConfig& file, const ConfigChanges& changes);
 
 }  // namespace hawk::service

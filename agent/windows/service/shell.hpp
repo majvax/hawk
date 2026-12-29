@@ -97,6 +97,9 @@ public:
     // A message the hub opened for this viewer.
     void handle(std::uint64_t viewer, ChannelMessage message);
 
+    // What it goes by from now on. One that isn't let any more ends.
+    void follow(ShellConfig config);
+
     // The viewer stopped watching: its shells go on without it, or are
     // closed with everything they started if they aren't to be kept.
     void drop_viewer(std::uint64_t viewer);

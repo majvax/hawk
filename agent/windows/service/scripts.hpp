@@ -126,6 +126,9 @@ public:
     Scripts(Scripts&&) = delete;
     Scripts& operator=(Scripts&&) = delete;
 
+    // ScriptsOptions::system from now on. One that isn't let any more ends.
+    void follow(bool system);
+
     // The relay connection's viewers. Disconnect before they're gone: it
     // returns once nothing uses them any more. Scripts run on.
     void connect(ScriptViewers viewers);

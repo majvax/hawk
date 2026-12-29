@@ -562,8 +562,9 @@ struct Connection {
     svc::Scripts*                        scripts;  // null with [[scripts]] or [[shell]] off; likewise
     std::unique_ptr<svc::MetricsChannel>& metrics;
     svc::MetricsRecorder*                recorder;  // null with [[metrics]] off
-    // Changed by the owner from the dashboard: what applies live is
-    // updated here (ApplyConfig), the rest waits for the next start.
+    // As the file has it.
+    svc::MachineConfig&                  file;
+    // What it goes by: with what its fleets say (Settle).
     svc::MachineConfig&                  config;
     svc::Updater&                        updater;
     // A viewer asked for the stream (start_capture) and hasn't stopped it:
@@ -592,6 +593,9 @@ struct Connection {
     // Forgotten when the stream stops.
     std::string display_choice;
     bool        display_pending = false;
+    // Something was turned on or off that this connection was made with, or
+    // without: the next one has it right (RelayLoop).
+    bool settled = true;
     // With scripts off, whether the relay was told that none can be left.
     bool mailbox_closed = false;
 };
@@ -774,23 +778,35 @@ void SelectAudioDevice(Connection& connection, const std::string& id) {
 
 // Sends one viewer the machine's config, its schema, and whether they may
 // change it; `error` says why a change it asked for wasn't made.
-void SendConfig(svc::ViewerHub& hub, std::uint64_t viewer, bool saved = false, std::string_view error = {}) {
+void SendConfig(Connection& connection, std::uint64_t viewer, bool saved = false, std::string_view error = {}) {
+    auto&      hub = *connection.hub;
     const auto snapshot = svc::read_config_snapshot();
     if (error.empty() && !snapshot.has_value()) {
         error = snapshot.error();
     }
-    auto header = svc::config_reply(snapshot.has_value() ? &*snapshot : nullptr, hub.may(viewer, svc::may::config_change), saved,
-                                    error);
+    auto header = svc::config_reply(snapshot.has_value() ? &*snapshot : nullptr, connection.access.above(),
+                                    hub.may(viewer, svc::may::config_change), hub.may(viewer, svc::may::config_loosen),
+                                    saved, error);
     if (!hub.send_config(viewer, {.op = 0, .header = std::move(header), .data = {}})) {
         spdlog::info("config: couldn't send viewer {} the config", viewer);
     }
 }
 
+// Whether the service has to have something else running for `after` than for
+// `before`: ApplyConfig can't change these.
+[[nodiscard]] bool RunsOtherwise(const svc::MachineConfig& before, const svc::MachineConfig& after) {
+    const auto parts = [](const svc::MachineConfig& c) {
+        return std::tuple(c.shell.enabled, c.shell.enabled && c.scripts.enabled, c.files.enabled, c.files.drop_dir,
+                          c.files.max_size, c.metrics.enabled, c.metrics.history_days);
+    };
+    return parts(before) != parts(after);
+}
+
 // Takes what a change to the config makes live at once: the clipboard rules,
-// whether sound goes with the stream, and its default quality. The first
-// two are hawk-capture's options, so a stream that's running starts over
-// with them; the quality it takes as it runs, unless a viewer chose one.
-// The rest waits for the service to start again.
+// whether sound goes with the stream, its default quality, which displays are
+// shared. Most of them are hawk-capture's options, so a stream that's running
+// starts over with them; the quality it takes as it runs, unless a viewer
+// chose one.
 void ApplyConfig(Connection& connection, const svc::MachineConfig& saved) {
     auto&      config = connection.config;
     const bool restart_capture = saved.clipboard.mode != config.clipboard.mode ||
@@ -829,34 +845,75 @@ void ChooseQuality(Connection& connection, svc::QualityPreset preset) {
     ApplyQuality(connection);
 }
 
-// Makes the change the owner asked for, if it's still against the file as
-// it is and the file's rules allow it, and answers with the config as it
-// now stands (or why not).
+// Writes down what the machine's fleets closed for good, before anything opens
+// it again.
+void Tighten(svc::MachineConfig& file, const svc::Access::Above& above) {
+    const auto changes = svc::onwards(file, above);
+    if (changes.empty()) {
+        return;
+    }
+    const auto kept = svc::read_config_snapshot()
+                          .and_then([&](const svc::ConfigSnapshot& now) {
+                              return svc::edit_config_text(now.text, changes, nullptr);
+                          })
+                          .and_then([](const std::string& text) { return svc::save_config_text(text); });
+    if (!kept.has_value()) {
+        spdlog::error("config: couldn't keep what this machine's fleet closed for good: {}", kept.error());
+    }
+    svc::hold(file, changes);
+    for (const auto& [key, value] : changes) {
+        spdlog::info("config: {} is {} from now on, as this machine's fleet says; only someone here can set it back",
+                     key, std::get<std::string>(value));
+    }
+}
+
+// Goes by the file and the fleets as they are now. That's a new connection if
+// something else has to run, which viewers have to be told.
+void Settle(Connection& connection) {
+    const auto next = svc::within(connection.file, connection.access.above());
+    connection.updater.follow(next.update);
+    if (RunsOtherwise(connection.config, next)) {
+        connection.settled = false;
+        return;
+    }
+    if (connection.shells != nullptr) {
+        connection.shells->follow(next.shell);
+    }
+    if (connection.scripts != nullptr) {
+        connection.scripts->follow(next.shell.system);
+    }
+    ApplyConfig(connection, next);
+}
+
+// Makes the change a viewer asked for, if it's still against the file as
+// it is and its rules allow it, and answers with the config as it now
+// stands (or why not).
 void ChangeConfig(Connection& connection, std::uint64_t viewer, std::string_view json) {
     auto&      hub = *connection.hub;
     const auto change = svc::parse_config_change(json);
     if (!change.has_value()) {
-        SendConfig(hub, viewer, false, "the change couldn't be read");
+        SendConfig(connection, viewer, false, "the change couldn't be read");
         return;
     }
     const auto snapshot = svc::read_config_snapshot();
     if (!snapshot.has_value()) {
-        SendConfig(hub, viewer);
+        SendConfig(connection, viewer);
         return;
     }
     if (change->version != snapshot->version) {
-        SendConfig(hub, viewer, false, "the config changed on the machine since you loaded it; here it is as it is now");
+        SendConfig(connection, viewer, false, "the config changed on the machine since you loaded it; here it is as it is now");
         return;
     }
-    const auto edited = svc::edit_config_text(snapshot->text, change->changes);
+    const svc::Editor by{.may_loosen = hub.may(viewer, svc::may::config_loosen), .running = connection.config};
+    const auto        edited = svc::edit_config_text(snapshot->text, change->changes, &by);
     if (!edited.has_value()) {
         spdlog::info("config: refused viewer {}'s change: {}", viewer, edited.error());
-        SendConfig(hub, viewer, false, edited.error());
+        SendConfig(connection, viewer, false, edited.error());
         return;
     }
     if (const auto saved = svc::save_config_text(*edited); !saved.has_value()) {
         spdlog::error("config: {}", saved.error());
-        SendConfig(hub, viewer, false, saved.error());
+        SendConfig(connection, viewer, false, saved.error());
         return;
     }
     std::string keys;
@@ -864,10 +921,12 @@ void ChangeConfig(Connection& connection, std::uint64_t viewer, std::string_view
         keys += keys.empty() ? key : ", " + key;
     }
     spdlog::info("config: viewer {} ({}) changed {}", viewer, hub.fingerprint_of(viewer), keys);
+    // First, as this connection may be over because of it.
+    SendConfig(connection, viewer, true);
     if (const auto written = svc::read_config_snapshot(); written.has_value()) {
-        ApplyConfig(connection, written->config);
+        connection.file = written->config;
+        Settle(connection);
     }
-    SendConfig(hub, viewer, true);
 }
 
 // Carries out a power action a viewer asked for, and for a restart or shut
@@ -969,9 +1028,9 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         spdlog::warn("relay: received unparseable message: {}", text);
         return;
     }
-    auto& [client, capture, session, access, hub, files, images, shells, scripts, metrics, recorder, config, updater, capture_wanted,
+    auto& [client, capture, session, access, hub, files, images, shells, scripts, metrics, recorder, file, config, updater, capture_wanted,
            capture_audio, relay_audio, audio_device, quality_choice, auto_bitrate, encoding, encoder_pending,
-           display_choice, display_pending, mailbox_closed] =
+           display_choice, display_pending, settled, mailbox_closed] =
         connection;
 
     if (command.type == "challenge") {
@@ -1097,7 +1156,7 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         }
     } else if (command.type == "config_get") {
         if (hub->config_get(command.viewer, command.sealed)) {
-            SendConfig(*hub, command.viewer);
+            SendConfig(connection, command.viewer);
         }
     } else if (command.type == "config_set") {
         if (const auto json = hub->config_set(command.viewer, command.sealed); json.has_value()) {
@@ -1133,9 +1192,13 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
     } else if (command.type == "ping") {
         SendPong(client, command.viewer, command.nonce);
     } else if (command.type == "fleet_changes") {
-        hub->take_changes(command.changes, command.more);
+        hub->take_changes(command.changes, command.more, [&file](const svc::Access::Above& above) { Tighten(file, above); });
         // The first thing a relay says once it knows this PC.
         if (command.more) {
+            return;
+        }
+        Settle(connection);
+        if (!settled) {
             return;
         }
         if (scripts != nullptr) {
@@ -1272,28 +1335,54 @@ void SendUpdateStatus(net::WebSocketClient& client, const std::optional<std::str
 }
 
 void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClient*>& active_client,
-               const std::atomic<bool>& suspended, svc::MachineConfig& config, svc::Updater& updater) {
+               const std::atomic<bool>& suspended, svc::MachineConfig& file, svc::Updater& updater) {
     net::WebSocketClient client;
     // Declared after `client` so it's destroyed (stopped) first: its reader
     // thread sends through `client`.
     svc::CaptureHost capture;
     // Before what asks it.
     svc::Access access(R"(C:\ProgramData\HawkAgent)");
-    // Samples for as long as the service runs, connected or not, so the
-    // history has no hole where the relay was unreachable.
-    const auto recorder =
-        config.metrics.enabled ? std::make_unique<svc::MetricsRecorder>(config.metrics) : nullptr;
-    // Likewise: a shell goes on while the relay is unreachable, for its
-    // viewer to come back to.
-    const auto shells = config.shell.enabled ? std::make_unique<svc::ShellSessions>(config.shell, access) : nullptr;
-    const auto scripts = config.shell.enabled && config.scripts.enabled
-                             ? std::make_unique<svc::Scripts>(
-                                   svc::ScriptsOptions{.folder = R"(C:\ProgramData\HawkAgent\scripts)",
-                                                       .system = config.shell.system},
-                                   access)
-                             : nullptr;
+    // What it goes by: the file, with what its fleets say.
+    svc::MachineConfig config = file;
+    // These outlive a connection, so the history has no hole where the relay
+    // was unreachable, and a shell goes on for its viewer to come back to.
+    std::unique_ptr<svc::MetricsRecorder> recorder;
+    std::unique_ptr<svc::ShellSessions>   shells;
+    std::unique_ptr<svc::Scripts>         scripts;
+    bool                                  built = false;
+    const auto                            build = [&] {
+        Tighten(file, access.above());
+        auto       next = svc::within(file, access.above());
+        const bool same = built && next.metrics.enabled == config.metrics.enabled &&
+                          next.metrics.history_days == config.metrics.history_days;
+        built = true;
+        config = std::move(next);
+        updater.follow(config.update);
+        if (!same) {
+            recorder.reset();  // it lets go of the history first
+            if (config.metrics.enabled) {
+                recorder = std::make_unique<svc::MetricsRecorder>(config.metrics);
+            }
+        }
+        if (!config.shell.enabled || !config.scripts.enabled) {
+            scripts.reset();
+        } else if (scripts == nullptr) {
+            scripts = std::make_unique<svc::Scripts>(svc::ScriptsOptions{.folder = R"(C:\ProgramData\HawkAgent\scripts)",
+                                                                         .system = config.shell.system},
+                                                     access);
+        } else {
+            scripts->follow(config.shell.system);
+        }
+        if (!config.shell.enabled) {
+            shells.reset();
+        } else if (shells == nullptr) {
+            shells = std::make_unique<svc::ShellSessions>(config.shell, access);
+        } else {
+            shells->follow(config.shell);
+        }
+    };
 
-    const std::string& relay_url = config.relay.url;
+    const std::string relay_url = file.relay.url;
     if (relay_url.empty()) {
         WriteStatus("misconfigured", "no relay address");
         spdlog::error("relay: no relay to connect to; set [[relay]] url in the config, or run hawk-setup again");
@@ -1322,6 +1411,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
                               opened.error());
             }
         }
+        build();
 
         net::WebSocketClient::ConnectOptions options;
         options.pinned_keys = svc::load_relay_pins();
@@ -1378,6 +1468,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
                                                        .scripts = scripts.get(),
                                                        .metrics = metrics,
                                                        .recorder = recorder.get(),
+                                                       .file = file,
                                                        .config = config,
                                                        .updater = updater};
         OpenViewerHub(connection);
@@ -1402,7 +1493,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
             }
             const std::scoped_lock guard(capture_lock);
             close_code = HandleRelayMessage(*message, connection);
-            if (close_code.has_value()) {
+            if (close_code.has_value() || !connection.settled) {
                 break;
             }
         }
@@ -1442,6 +1533,8 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
                          "failed); retrying in {}s",
                          kRejectedRetryDelay.count());
             SleepUnlessStopped(stop_token, kRejectedRetryDelay);
+        } else if (!connection.settled) {
+            spdlog::info("relay: what this machine allows changed; connecting again");
         } else if (!close_code.has_value()) {
             SleepUnlessStopped(stop_token, kReconnectDelay);
         }
@@ -1496,6 +1589,7 @@ void WINAPI ServiceMain([[maybe_unused]] DWORD argc, [[maybe_unused]] LPWSTR* ar
     InitLogging();
     spdlog::info("service: hawk-agent {} starting", internal::version::full_version);
     svc::MachineConfig config = svc::load_machine_config();
+    spdlog::info("config: as the file has it, before what the machine's fleet says:");
     spdlog::info("config: clipboard {}{}", to_string(config.clipboard.mode),
                  config.clipboard.images ? ", pictures too" : ", text only");
     spdlog::info("config: file transfer {}", config.files.enabled ? "on" : "off");
