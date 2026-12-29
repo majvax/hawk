@@ -183,6 +183,11 @@ struct FleetChange {
 
 // --- Permissions --------------------------------------------------------------
 
+Permissions Permissions::everything() {
+    // `*@*` can't be given: accounts of kinds to come are in it.
+    return Permissions({"*", "*@*"});
+}
+
 bool Permissions::has(std::string_view permission) const {
     const auto at = permission.find('@');
     if (at == std::string_view::npos) {
@@ -202,8 +207,23 @@ bool Permissions::includes(const Permissions& other) const {
     return std::ranges::all_of(other.all_, [&](const std::string& permission) { return has(permission); });
 }
 
+bool Permissions::has_as_any(std::string_view name) const {
+    return std::ranges::any_of(all_, [&](std::string_view permission) {
+        const auto at = permission.find('@');
+        return at != std::string_view::npos && (permission.substr(0, at) == name || permission.substr(0, at) == "*");
+    });
+}
+
 void Permissions::add(const Permissions& other) {
     all_.insert(other.all_.begin(), other.all_.end());
+}
+
+std::string Permissions::to_string() const {
+    std::string text;
+    for (const auto& permission : all_) {
+        text += (text.empty() ? "" : ",") + permission;
+    }
+    return text;
 }
 
 // --- The list -----------------------------------------------------------------
@@ -259,22 +279,38 @@ Permissions Fleet::permissions(std::string_view person, std::string_view place, 
 Permissions Fleet::held(std::string_view person, std::string_view place, std::int64_t when,
                         std::optional<std::int64_t> until) const {
     if (person == owner) {
-        // `*@*` can't be given: accounts of kinds to come are in it.
-        return Permissions({"*", "*@*"});
+        return Permissions::everything();
     }
     Permissions held;
-    for (const auto& group : groups | std::views::values) {
-        const auto member = group.people.find(person);
+    for (const auto* entry : holding(person, place, when, until)) {
+        held.add(entry->second.permissions);
+    }
+    return held;
+}
+
+std::vector<const std::pair<const std::string, Fleet::Group>*> Fleet::through(std::string_view person,
+                                                                              std::string_view place,
+                                                                              std::int64_t     when) const {
+    return holding(person, place, when, when);
+}
+
+std::vector<const std::pair<const std::string, Fleet::Group>*> Fleet::holding(std::string_view person,
+                                                                              std::string_view place, std::int64_t when,
+                                                                              std::optional<std::int64_t> until) const {
+    std::vector<const std::pair<const std::string, Group>*> found;
+    for (const auto& entry : groups) {
+        const auto& group = entry.second;
+        const auto  member = group.people.find(person);
         if (member == group.people.end()) {
             continue;
         }
         const auto& [address, from, end] = member->second;
         const bool lasts = !end.has_value() || (when < *end && until.has_value() && *until <= *end);
         if (lasts && (!from.has_value() || *from <= when) && reaches(group.covers, place)) {
-            held.add(group.permissions);
+            found.push_back(&entry);
         }
     }
-    return held;
+    return found;
 }
 
 bool Fleet::reaches(const Places& covers, std::string_view place) const {

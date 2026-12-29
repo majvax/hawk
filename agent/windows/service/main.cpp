@@ -61,7 +61,7 @@ namespace {
 // relay-pins.txt on top of that.
 constexpr std::chrono::seconds kReconnectDelay{5};
 // Must match PROTOCOL_VERSION in relay/src/protocol.rs.
-constexpr std::uint32_t kProtocolVersion = 12;
+constexpr std::uint32_t kProtocolVersion = 13;
 // After the relay refuses this machine (unknown machine, bad code, failed
 // key proof), or while there's nothing to identify with, retry less eagerly.
 constexpr std::chrono::seconds kRejectedRetryDelay{30};
@@ -83,6 +83,7 @@ struct HelloMessage {
     std::string                type = "hello";
     std::string                machine_id;  // the hostname, shown to the owner
     std::optional<std::string> machine;
+    std::int64_t               fleet_number = 0;  // the newest change to its fleet that it knows
     std::optional<std::string> enroll_code_hash;
     std::optional<std::string> public_key;  // base64 uncompressed P-256 point
     std::optional<std::string> key_storage;  // "tpm" or "software"
@@ -183,14 +184,14 @@ struct RelayCommand {
     std::string                                  type;
     std::string                                  nonce;          // challenge, ping
     std::string                                  machine_id;     // enrolled
-    std::string                                  owner_key;      // enrolled: base64 identity key
-    std::string                                  owner_binding;  // enrolled: base64 HMAC under the code
+    svc::SignedStatement                         fleet;          // enrolled: the first change to its fleet
+    std::string                                  binding;        // enrolled: base64 HMAC of that under the code
     std::uint64_t                                viewer = 0;     // viewer_join, viewer_left, input, clipboard*, file, shell, metrics, audio_*, config_*, quality, sas, end_process, ping
     std::string                                  statement;      // viewer_join, waiting_script
     std::string                                  signature;      // viewer_join, waiting_script
-    std::optional<svc::SignedStatement>          grant;          // viewer_join, waiting_script
     std::string                                  sealed;         // input, clipboard*, file, shell, metrics, power, audio_*, config_*, quality, sas, end_process, waiting_script
-    std::vector<svc::SignedStatement>            revocations;    // revocations
+    std::vector<svc::SignedStatement>            changes;        // fleet_changes
+    bool                                         more = false;   // fleet_changes: others follow at once
     bool                                         audio = false;  // start_capture: the relay passes sound on
     std::uint32_t                                bitrate = 0;    // bitrate: Auto's next step, bits per second
     std::string                                  run;            // script_result_kept, waiting_script*
@@ -203,16 +204,10 @@ template <>
 struct glz::meta<HelloMessage> {
     using T                     = HelloMessage;
     static constexpr auto value =
-        object("type", &T::type, "machine_id", &T::machine_id, "machine", &T::machine, "enroll_code_hash",
-               &T::enroll_code_hash, "public_key", &T::public_key, "key_storage", &T::key_storage, "binding",
+        object("type", &T::type, "machine_id", &T::machine_id, "machine", &T::machine, "fleet_number",
+               &T::fleet_number, "enroll_code_hash", &T::enroll_code_hash, "public_key", &T::public_key, "key_storage", &T::key_storage, "binding",
                &T::binding, "version", &T::version, "protocol", &T::protocol, "sleep", &T::sleep,
                "hibernate", &T::hibernate, "scripts", &T::scripts);
-};
-
-template <>
-struct glz::meta<hawk::service::SignedStatement> {
-    using T                     = hawk::service::SignedStatement;
-    static constexpr auto value = object("statement", &T::statement, "signature", &T::signature);
 };
 
 template <>
@@ -269,9 +264,9 @@ template <>
 struct glz::meta<RelayCommand> {
     using T                     = RelayCommand;
     static constexpr auto value =
-        object("type", &T::type, "nonce", &T::nonce, "machine_id", &T::machine_id, "owner_key", &T::owner_key,
-               "owner_binding", &T::owner_binding, "viewer", &T::viewer, "statement", &T::statement, "signature",
-               &T::signature, "grant", &T::grant, "sealed", &T::sealed, "revocations", &T::revocations, "audio",
+        object("type", &T::type, "nonce", &T::nonce, "machine_id", &T::machine_id, "fleet", &T::fleet,
+               "binding", &T::binding, "viewer", &T::viewer, "statement", &T::statement, "signature",
+               &T::signature, "sealed", &T::sealed, "changes", &T::changes, "more", &T::more, "audio",
                &T::audio, "bitrate", &T::bitrate, "run", &T::run, "by", &T::by);
 };
 
@@ -422,7 +417,7 @@ bool DiscardFailedEnrollment(std::expected<Session, SessionProblem>& session) {
     return true;
 }
 
-[[nodiscard]] std::string BuildHelloMessage(const Session& session, bool scripts) {
+[[nodiscard]] std::string BuildHelloMessage(const Session& session, const svc::Access& access, bool scripts) {
     std::array<char, MAX_COMPUTERNAME_LENGTH + 1> name_buffer{};
     auto name_length = static_cast<DWORD>(name_buffer.size());
     GetComputerNameA(name_buffer.data(), &name_length);
@@ -431,6 +426,7 @@ bool DiscardFailedEnrollment(std::expected<Session, SessionProblem>& session) {
     HelloMessage hello{
         .machine_id = std::string(name_buffer.data(), name_length),
         .machine = session.machine_id,
+        .fleet_number = session.machine_id.has_value() ? access.number() : 0,
         .enroll_code_hash = std::nullopt,
         .public_key = std::nullopt,
         .key_storage = std::nullopt,
@@ -499,25 +495,30 @@ void ForwardInput(svc::CaptureHost& capture, const ipc::InputPacket& packet) {
     }
 }
 
-// The relay accepted this connection's enrollment: check the owner key it
-// names against the enrollment code, pin it, then make the new key and
-// machine id this PC's identity and retire what it had before. Returns
-// false if the owner key doesn't check out, leaving everything as it was.
-bool CompleteEnrollment(Session& session, const RelayCommand& command) {
+// This machine's public key as its fleet's list has it; empty if it can't be
+// read.
+[[nodiscard]] std::string PublicKeyText(const svc::MachineKey& key) {
+    const auto public_key = key.public_key();
+    return public_key.has_value() ? crypto::base64_encode(*public_key) : std::string{};
+}
+
+// The relay accepted this connection's enrollment: check the first change to
+// the fleet against the enrollment code, keep it, then make the new key and
+// machine id this PC's identity and retire what it had before. Returns false
+// if the fleet doesn't check out, leaving everything as it was.
+bool CompleteEnrollment(Session& session, svc::Access& access, const RelayCommand& command) {
     const auto& machine_id = command.machine_id;
-    const auto  owner_key = crypto::base64_decode(command.owner_key);
-    const auto  owner_binding = crypto::base64_decode(command.owner_binding);
-    if (!session.enroll_code.has_value() || !owner_key.has_value() || !owner_binding.has_value() ||
-        !crypto::is_public_key(*owner_key) ||
-        !crypto::equal(svc::enroll_binding(*session.enroll_code, "hawk-enroll-owner-v1", *owner_key),
-                       *owner_binding)) {
+    const auto  binding = crypto::base64_decode(command.binding);
+    const auto  first = crypto::sha256(crypto::as_bytes(command.fleet.statement));
+    if (!session.enroll_code.has_value() || !binding.has_value() ||
+        !crypto::equal(svc::enroll_binding(*session.enroll_code, "hawk-enroll-fleet-v1", first), *binding)) {
         // Whoever answered doesn't know the code: not the owner who made it.
-        spdlog::error("relay: the owner key the relay sent doesn't match the enrollment code; refusing to enroll. "
+        spdlog::error("relay: the fleet the relay named doesn't match the enrollment code; refusing to enroll. "
                       "Remove the machine in the dashboard and enroll it again with a new code");
         return false;
     }
-    if (!svc::save_owner_key(*owner_key)) {
-        spdlog::error("relay: couldn't save the owner's key; enroll this machine again");
+    if (const auto kept = access.enroll(machine_id, PublicKeyText(session.key), command.fleet); !kept.has_value()) {
+        spdlog::error("relay: {}; enroll this machine again", kept.error());
         return false;
     }
     const auto previous = svc::load_machine_identity();
@@ -535,8 +536,7 @@ bool CompleteEnrollment(Session& session, const RelayCommand& command) {
     }
     session.machine_id = machine_id;
     session.enroll_code.reset();
-    spdlog::info("relay: enrolled as machine {} ({} key); owner key {}", machine_id, session.key.storage(),
-                 svc::fingerprint(*owner_key));
+    spdlog::info("relay: enrolled as machine {} ({} key)", machine_id, session.key.storage());
     return true;
 }
 
@@ -554,6 +554,7 @@ struct Connection {
     net::WebSocketClient&                client;
     svc::CaptureHost&                    capture;
     Session&                             session;
+    svc::Access&                         access;  // outlives the connection
     std::unique_ptr<svc::ViewerHub>&     hub;
     std::unique_ptr<svc::FileTransfers>& files;
     std::unique_ptr<svc::ClipboardImages>& images;
@@ -679,9 +680,7 @@ void StartCapture(Connection& connection) {
         }
     };
     auto started = capture.start([&client, &hub](const svc::CapturePacket& packet) {
-        // Frames come steadily, so this is where shares that ran out are
-        // noticed and their viewers cut off.
-        hub.check_expiry();
+        hub.check_access();
         const auto frame = hub.seal_frame(packet.data, packet.is_keyframe, packet.timestamp, packet.is_audio);
         if (frame.empty()) {
             return;
@@ -773,14 +772,14 @@ void SelectAudioDevice(Connection& connection, const std::string& id) {
     }
 }
 
-// Sends one viewer the machine's config, its schema, and whether it may
+// Sends one viewer the machine's config, its schema, and whether they may
 // change it; `error` says why a change it asked for wasn't made.
 void SendConfig(svc::ViewerHub& hub, std::uint64_t viewer, bool saved = false, std::string_view error = {}) {
     const auto snapshot = svc::read_config_snapshot();
     if (error.empty() && !snapshot.has_value()) {
         error = snapshot.error();
     }
-    auto header = svc::config_reply(snapshot.has_value() ? &*snapshot : nullptr, hub.may_change_config(viewer), saved,
+    auto header = svc::config_reply(snapshot.has_value() ? &*snapshot : nullptr, hub.may(viewer, svc::may::config_change), saved,
                                     error);
     if (!hub.send_config(viewer, {.op = 0, .header = std::move(header), .data = {}})) {
         spdlog::info("config: couldn't send viewer {} the config", viewer);
@@ -899,11 +898,11 @@ void PressCtrlAltDel(svc::ViewerHub& hub, std::uint64_t viewer) {
     hub.send_sas_result(viewer, done.has_value() ? std::string_view{} : std::string_view(done.error()));
 }
 
-// Ends a process for a viewer, and tells it whether that worked. The owner's
-// request runs as the service; anyone else's as the signed-in user, so a
-// share ends only what that user could (process_control.hpp).
+// Ends a process for a viewer, and tells it whether that worked: as the service
+// for those who may that, and otherwise as the signed-in user, for what that
+// user could end (process_control.hpp).
 void EndProcess(svc::ViewerHub& hub, std::uint64_t viewer, const svc::EndProcessRequest& request) {
-    const auto outcome = svc::end_process(request.target, !request.owner);
+    const auto outcome = svc::end_process(request.target, !request.system);
     hub.send_end_process_result(viewer, request.target, outcome);
 }
 
@@ -928,13 +927,9 @@ void OpenViewerHub(Connection& connection) {
     if (connection.hub != nullptr || !connection.session.machine_id.has_value()) {
         return;
     }
-    auto owner_key = svc::load_owner_key();
-    if (!owner_key.has_value()) {
-        spdlog::warn("relay: no owner key pinned; viewers are refused until this machine is enrolled again");
-    }
     auto& client = connection.client;
     connection.hub = std::make_unique<svc::ViewerHub>(
-        connection.session.key, *connection.session.machine_id, std::move(owner_key), connection.config,
+        connection.session.key, *connection.session.machine_id, connection.access, connection.config,
         [&client](const std::string& text) {
             if (text.empty()) {
                 return;
@@ -955,16 +950,11 @@ void OpenViewerHub(Connection& connection) {
     if (connection.scripts != nullptr) {
         svc::ViewerHub& hub = *connection.hub;
         connection.scripts->connect({
-            .sender = [&hub](std::uint64_t viewer) { return hub.shell_owner(viewer); },
-            .is_owner = [&hub](std::uint64_t viewer) { return hub.may_open_system_shell(viewer); },
-            .may_keep = [&hub](const svc::ViewerHub::ShellOwner& owner) { return hub.may_keep_shell(owner); },
+            .sender = [&hub](std::uint64_t viewer) { return hub.who(viewer); },
             .send = [&hub](std::uint64_t viewer, const svc::ChannelMessage& message) { hub.send_shell(viewer, message); },
             .tell_relay = [&client](const std::string& text) { return client.send_text(text).has_value(); },
             .machine = connection.session.machine_id.value_or(""),
             .sign = [&key = connection.session.key](const std::string& text) { return SignStatement(key, text); },
-            .admit = [&hub](const std::string& viewer_key, const std::optional<svc::SignedStatement>& grant) {
-                return hub.admit_shell(viewer_key, grant);
-            },
         });
     }
     if (connection.recorder != nullptr) {
@@ -980,7 +970,7 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         spdlog::warn("relay: received unparseable message: {}", text);
         return;
     }
-    auto& [client, capture, session, hub, files, images, shells, scripts, metrics, recorder, config, updater, capture_wanted,
+    auto& [client, capture, session, access, hub, files, images, shells, scripts, metrics, recorder, config, updater, capture_wanted,
            capture_audio, relay_audio, audio_device, quality_choice, auto_bitrate, encoding, encoder_pending,
            display_choice, display_pending, mailbox_closed] =
         connection;
@@ -990,21 +980,21 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
             spdlog::warn("relay: failed to send key proof: {}", net::to_string(sent.error()));
         }
     } else if (command.type == "enrolled") {
-        if (CompleteEnrollment(session, command)) {
+        if (CompleteEnrollment(session, access, command)) {
             WriteStatus("enrolled", session.machine_id.value_or(""));
             if (connection.recorder != nullptr) {
                 connection.recorder->forget_alerts();  // whoever had it before
             }
             OpenViewerHub(connection);
         } else {
-            WriteStatus("rejected", "the owner key didn't match the enrollment code");
+            WriteStatus("rejected", "the fleet didn't match the enrollment code");
         }
     } else if (command.type == "install_update") {
-        // Only the owner's dashboard can send this, and hawk-setup checks
-        // the release's signature whoever asked.
+        // The relay says who may, and hawk-setup checks the release's
+        // signature whoever asked.
         updater.install_now();
     } else if (hub == nullptr) {
-        // Not enrolled, or the owner key didn't check out: nothing to serve.
+        // Not enrolled, or the fleet didn't check out: nothing to serve.
         spdlog::debug("relay: ignoring \"{}\" before enrollment", command.type);
     } else if (command.type == "start_capture") {
         // A new stream: Auto starts from its start, whatever came before.
@@ -1026,7 +1016,7 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         encoding = {};
         capture.stop();
     } else if (command.type == "viewer_join") {
-        hub->join(command.viewer, {.statement = command.statement, .signature = command.signature}, command.grant);
+        hub->join(command.viewer, {.statement = command.statement, .signature = command.signature});
     } else if (command.type == "viewer_left") {
         // It may have keys or buttons held down: let go of them.
         for (const auto& release : hub->leave(command.viewer)) {
@@ -1143,9 +1133,12 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         }
     } else if (command.type == "ping") {
         SendPong(client, command.viewer, command.nonce);
-    } else if (command.type == "revocations") {
-        hub->apply_revocations(command.revocations);
+    } else if (command.type == "fleet_changes") {
+        hub->take_changes(command.changes, command.more);
         // The first thing a relay says once it knows this PC.
+        if (command.more) {
+            return;
+        }
         if (scripts != nullptr) {
             scripts->relay_ready();
         } else if (!std::exchange(mailbox_closed, true)) {
@@ -1167,7 +1160,6 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         if (scripts != nullptr) {
             scripts->left({.run = command.run,
                            .order = {.statement = command.statement, .signature = command.signature},
-                           .grant = command.grant,
                            .sealed = command.sealed});
         }
     } else if (command.type == "waiting_script_withdrawn") {
@@ -1205,7 +1197,8 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
 constexpr std::chrono::seconds kCaptureCheckInterval{1};
 constexpr std::chrono::seconds kCaptureRetryMax{30};
 
-// Keeps hawk-capture running for as long as a viewer wants the stream.
+// Keeps hawk-capture running for as long as a viewer wants the stream, and
+// notices shares that run out while there's none.
 // Signing in, signing out or switching user moves the console to another
 // session or ends the one hawk-capture ran in; this relaunches it there, so
 // the view goes from the sign-in screen into the session that opens without
@@ -1220,6 +1213,9 @@ void CaptureSupervisor(const std::stop_token& stop_token, std::mutex& lock, Conn
         std::this_thread::sleep_for(std::chrono::milliseconds(250));
         const auto now = std::chrono::steady_clock::now();
         const std::scoped_lock guard(lock);
+        if (connection.hub != nullptr) {
+            connection.hub->check_access();
+        }
         if (!connection.capture_wanted || connection.hub == nullptr) {
             retry_delay = kCaptureCheckInterval;
             continue;
@@ -1282,16 +1278,20 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
     // Declared after `client` so it's destroyed (stopped) first: its reader
     // thread sends through `client`.
     svc::CaptureHost capture;
+    // Before what asks it.
+    svc::Access access(R"(C:\ProgramData\HawkAgent)");
     // Samples for as long as the service runs, connected or not, so the
     // history has no hole where the relay was unreachable.
     const auto recorder =
         config.metrics.enabled ? std::make_unique<svc::MetricsRecorder>(config.metrics) : nullptr;
     // Likewise: a shell goes on while the relay is unreachable, for its
     // viewer to come back to.
-    const auto shells = config.shell.enabled ? std::make_unique<svc::ShellSessions>(config.shell) : nullptr;
+    const auto shells = config.shell.enabled ? std::make_unique<svc::ShellSessions>(config.shell, access) : nullptr;
     const auto scripts = config.shell.enabled && config.scripts.enabled
-                             ? std::make_unique<svc::Scripts>(svc::ScriptsOptions{
-                                   .folder = R"(C:\ProgramData\HawkAgent\scripts)", .system = config.shell.system})
+                             ? std::make_unique<svc::Scripts>(
+                                   svc::ScriptsOptions{.folder = R"(C:\ProgramData\HawkAgent\scripts)",
+                                                       .system = config.shell.system},
+                                   access)
                              : nullptr;
 
     const std::string& relay_url = config.relay.url;
@@ -1316,6 +1316,13 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
             continue;
         }
         warned_not_enrolled = false;
+        if (session->machine_id.has_value()) {
+            if (const auto opened = access.open(*session->machine_id, PublicKeyText(session->key)); !opened.has_value()) {
+                spdlog::error("relay: nobody is let in, as what's kept of this machine's fleet can't be used ({}); "
+                              "enroll it again",
+                              opened.error());
+            }
+        }
 
         net::WebSocketClient::ConnectOptions options;
         options.pinned_keys = svc::load_relay_pins();
@@ -1353,7 +1360,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
             spdlog::info("relay: machine key fingerprint {}", svc::fingerprint(*public_key));
         }
 
-        if (auto sent = client.send_text(BuildHelloMessage(*session, scripts != nullptr)); !sent.has_value()) {
+        if (auto sent = client.send_text(BuildHelloMessage(*session, access, scripts != nullptr)); !sent.has_value()) {
             spdlog::warn("relay: failed to send hello message: {}", net::to_string(sent.error()));
         }
 
@@ -1364,6 +1371,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
         Connection                          connection{.client = client,
                                                        .capture = capture,
                                                        .session = *session,
+                                                       .access = access,
                                                        .hub = hub,
                                                        .files = files,
                                                        .images = images,
@@ -1489,12 +1497,11 @@ void WINAPI ServiceMain([[maybe_unused]] DWORD argc, [[maybe_unused]] LPWSTR* ar
     InitLogging();
     spdlog::info("service: hawk-agent {} starting", internal::version::full_version);
     svc::MachineConfig config = svc::load_machine_config();
-    spdlog::info("config: clipboard {}{}{}", to_string(config.clipboard.mode),
-                 config.clipboard.view_pull ? ", view shares may read it" : "",
+    spdlog::info("config: clipboard {}{}", to_string(config.clipboard.mode),
                  config.clipboard.images ? ", pictures too" : ", text only");
     spdlog::info("config: file transfer {}", config.files.enabled ? "on" : "off");
     spdlog::info("config: shell {}{}", config.shell.enabled ? std::format("on (\"{}\")", config.shell.command) : "off",
-                 config.shell.enabled && config.shell.system ? ", as SYSTEM too for the owner" : "");
+                 config.shell.enabled && config.shell.system ? ", as SYSTEM too" : "");
     spdlog::info("config: sound {}", config.audio.enabled ? "on" : "off");
     spdlog::info("config: stream quality {}", svc::to_string(config.stream.quality));
     spdlog::info("config: {} shared", config.displays.shareable == svc::ShareableDisplays::all ? "every display"
@@ -1551,7 +1558,7 @@ int RemoveIdentity() {
             result = 1;
         }
     }
-    static constexpr std::array kFiles{L"machine.txt",    L"owner-key.txt",  L"access-state.txt", L"enroll-code.txt",
+    static constexpr std::array kFiles{L"machine.txt",    L"fleet.jsonl",    L"access.json", L"enroll-code.txt",
                                        L"relay-pins.txt", L"credential.bin", L"status.json",
                                        L"alerts.json"};
     const std::filesystem::path data = R"(C:\ProgramData\HawkAgent)";

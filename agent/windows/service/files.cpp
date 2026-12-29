@@ -3,6 +3,7 @@
 #include "drop.hpp"
 #include "file_names.hpp"
 #include "folder.hpp"
+#include "may.hpp"
 #include "win_util.hpp"
 
 #include <windows.h>
@@ -391,12 +392,41 @@ struct FileTransfers::Impl {
 
     // --- requests ---------------------------------------------------------------
 
+    // Empty for what takes none of its own.
+    [[nodiscard]] static std::string_view permission_for(std::uint8_t op) {
+        switch (op) {
+            case file_op::list:
+                return may::files_see;
+            case file_op::offer:
+            case file_op::chunk:
+                return may::files_send;
+            case file_op::fetch:
+            case file_op::ack:
+                return may::files_get;
+            default:
+                return {};
+        }
+    }
+
+    [[nodiscard]] bool may_drop(std::uint64_t viewer) { return hub.may(viewer, may::files_drop); }
+
     void serve(std::uint64_t viewer, const ChannelMessage& message) {
         RequestHeader header;
         if (glz::read<glz::opts{.error_on_unknown_keys = false}>(header, message.header)) {
             return;
         }
         if (message.op != file_op::list && !is_valid_id(header.id)) {
+            return;
+        }
+        if (const auto needed = permission_for(message.op); !needed.empty() && !hub.may(viewer, needed)) {
+            if (message.op == file_op::list) {
+                // What else it says is for sending, too.
+                hub.send_file(viewer, ChannelMessage{.op = file_op::listing,
+                                                     .header = to_json(Listing{.dir = {}, .files = {}, .places = may_drop(viewer)}),
+                                                     .data = {}});
+            } else {
+                fail(viewer, header.id, "you may not do that with this machine's files");
+            }
             return;
         }
         switch (message.op) {
@@ -441,7 +471,7 @@ struct FileTransfers::Impl {
             return;
         }
 
-        Listing          listing{.dir = to_utf8(dir), .files = {}, .places = hub.has_control(viewer)};
+        Listing          listing{.dir = to_utf8(dir), .files = {}, .places = may_drop(viewer)};
         WIN32_FIND_DATAW found{};
         HANDLE search = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &found, FindExSearchNameMatch,
                                          nullptr, FIND_FIRST_EX_LARGE_FETCH);
@@ -760,8 +790,8 @@ struct FileTransfers::Impl {
     void aim(std::uint64_t viewer, const RequestHeader& header) {
         const TransferKey key{viewer, header.id};
         places.erase(key);
-        if (!hub.has_control(viewer)) {
-            fail(viewer, header.id, "dropping files on the screen needs control of this machine");
+        if (!may_drop(viewer)) {
+            fail(viewer, header.id, "you may not drop files on this machine's screen");
             return;
         }
         if (count_for(places, viewer) >= kMaxPlaces) {
@@ -783,7 +813,7 @@ struct FileTransfers::Impl {
 
     void drop(std::uint64_t viewer, const RequestHeader& header) {
         const auto found = places.find(TransferKey{viewer, header.id});
-        if (found != places.end() && (header.names.empty() || !hub.has_control(viewer))) {
+        if (found != places.end() && (header.names.empty() || !may_drop(viewer))) {
             places.erase(found);
             return;
         }

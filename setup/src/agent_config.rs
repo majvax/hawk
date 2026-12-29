@@ -111,14 +111,14 @@ pub const NEW_CONFIG: &str = r#"# Hawk machine settings. Changes take effect whe
 # read it when asked) or sync (pull, plus every copy here is sent to them).
 [[clipboard]]
 mode = "pull"
-view_pull = false
 
 # Sending files to and from one folder. Off unless turned on here.
 [[files]]
 enabled = false
 drop_dir = ""        # empty: %USERPROFILE%\Downloads\Hawk
 
-# A shell for dev and owner shares, as the logged-on user. Off unless turned on.
+# Terminals as the signed-in user, for those who may open them. Off unless
+# turned on.
 [[shell]]
 enabled = false
 command = "powershell.exe -NoLogo"

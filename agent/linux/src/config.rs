@@ -79,8 +79,7 @@ const SETTINGS: &[Setting] = &[
     Setting {
         key: "files.enabled",
         kind: Kind::Flag(false),
-        description: "File transfer into and out of the drop folder, for the owner and for shares that control or have \
-                      a terminal.",
+        description: "File transfer into and out of the drop folder, for those who may.",
         live: false,
         locked: true,
         broken: Some(Value::Flag(false)),
@@ -104,7 +103,7 @@ const SETTINGS: &[Setting] = &[
     Setting {
         key: "shell.enabled",
         kind: Kind::Flag(false),
-        description: "A shell for the owner and terminal-only shares, as whoever is signed in.",
+        description: "Terminals as whoever is signed in, for those who may open them.",
         live: false,
         locked: true,
         broken: Some(Value::Flag(false)),
@@ -129,7 +128,7 @@ const SETTINGS: &[Setting] = &[
     Setting {
         key: "shell.system",
         kind: Kind::Flag(false),
-        description: "Let the owner, and never a share, open shells and run scripts as root.",
+        description: "Terminals and scripts as root too, for those who may.",
         live: false,
         locked: true,
         broken: Some(Value::Flag(false)),
@@ -145,7 +144,7 @@ const SETTINGS: &[Setting] = &[
     Setting {
         key: "scripts.enabled",
         kind: Kind::Flag(true),
-        description: "Scripts sent from the dashboard, for the owner and shares with a shell. Off wherever \
+        description: "Scripts sent from the dashboard, for those who may run them. Off wherever \
                       shell.enabled is.",
         live: false,
         locked: true,

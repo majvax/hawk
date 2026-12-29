@@ -11,7 +11,7 @@
 
 // Clipboard pictures, the machine's side: the PNG hawk-capture reads off
 // the clipboard goes to viewers, and a viewer's goes onto it, under the
-// same rules as text (ClipboardConfig, ViewerHub's role checks) and only
+// same rules as text (ClipboardConfig, ViewerHub's checks) and only
 // while `clipboard.images` is on.
 //
 // A picture is up to 8 MB, far more than text, so it doesn't travel as one
@@ -36,7 +36,7 @@
 // A dashboard says hello once admitted, so pictures only ever go to one
 // that can take them; to any other, a clipboard holding only a picture
 // reads as empty, as it always did. `chunk` is sealed apart from the rest
-// (ViewerHub::clipboard_image_put), so the relay can hold it to control.
+// (ViewerHub::clipboard_image_put), so the relay can tell it from the rest.
 namespace hawk::service {
 
 namespace image_op {

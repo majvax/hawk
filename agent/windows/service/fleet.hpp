@@ -1,6 +1,6 @@
 #pragma once
 
-#include "e2e.hpp"
+#include "statement.hpp"
 
 #include <cstdint>
 #include <expected>
@@ -10,6 +10,8 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 // Who may do what on the machines of a top fleet: its list of changes, each
 // signed by who made it, read from the start. The relay keeps the list but
@@ -29,9 +31,17 @@ public:
     Permissions() = default;
     explicit Permissions(std::set<std::string, std::less<>> all) : all_(std::move(all)) {}
 
+    // The owner's.
+    [[nodiscard]] static Permissions everything();
+
     [[nodiscard]] bool has(std::string_view permission) const;
+    // Whether they may as some account or other: which, is checked once it's
+    // asked.
+    [[nodiscard]] bool has_as_any(std::string_view name) const;
     [[nodiscard]] bool includes(const Permissions& other) const;
     void               add(const Permissions& other);
+    // With commas between them.
+    [[nodiscard]] std::string to_string() const;
 
 private:
     std::set<std::string, std::less<>> all_;
@@ -68,6 +78,9 @@ struct Fleet {
         std::map<std::string, Member, std::less<>> people;  // by public key (base64)
     };
 
+    // A share that ends when they leave: its id, and the change that made it so.
+    using Visit = std::pair<std::string, std::int64_t>;
+
     std::string  id;
     std::string  owner;  // public key (base64)
     std::string  owner_address;
@@ -89,7 +102,17 @@ struct Fleet {
     // What `person` (their key, base64) may do at a place, at `when`.
     [[nodiscard]] Permissions permissions(std::string_view person, std::string_view place, std::int64_t when) const;
 
+    // What gives it to them, for anyone but the owner, by id. Shares for one
+    // visit are among them: nothing in the list says those are used up, so
+    // whether a change is allowed can't depend on it, or not everyone would
+    // read the list alike.
+    [[nodiscard]] std::vector<const std::pair<const std::string, Group>*> through(std::string_view person,
+                                                                                  std::string_view place,
+                                                                                  std::int64_t     when) const;
+
 private:
+    [[nodiscard]] std::vector<const std::pair<const std::string, Group>*> holding(
+        std::string_view person, std::string_view place, std::int64_t when, std::optional<std::int64_t> until) const;
     [[nodiscard]] Permissions held(std::string_view person, std::string_view place, std::int64_t when,
                                    std::optional<std::int64_t> until) const;
     [[nodiscard]] bool        reaches(const Places& covers, std::string_view place) const;

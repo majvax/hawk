@@ -200,7 +200,7 @@ struct Shell {
     bool                  system = false;
 
     // Worker thread only.
-    ViewerHub::ShellOwner owner;
+    Admission owner;
     bool                  keep = false;  // goes on without a viewer
     COORD                 size{};
     std::chrono::steady_clock::time_point detached_at;
@@ -296,7 +296,8 @@ using Event = std::variant<Request, Drop, HubChange>;
 }  // namespace
 
 struct ShellSessions::Impl {
-    ShellConfig config;
+    ShellConfig   config;
+    const Access& access;
 
     // Changed by the worker alone, under the mutex; the shells' readers send
     // through it under the same.
@@ -313,7 +314,7 @@ struct ShellSessions::Impl {
 
     std::jthread worker;
 
-    explicit Impl(ShellConfig shell_config) : config(std::move(shell_config)) {
+    Impl(ShellConfig shell_config, const Access& who_may) : config(std::move(shell_config)), access(who_may) {
         worker = std::jthread([this] { run(); });
     }
 
@@ -437,7 +438,7 @@ struct ShellSessions::Impl {
             return;
         }
         // It may have left since: then it has no shells to act on.
-        const auto owner = hub != nullptr ? hub->shell_owner(viewer) : std::nullopt;
+        const auto owner = hub != nullptr ? hub->who(viewer) : std::nullopt;
         if (!owner.has_value()) {
             return;
         }
@@ -509,14 +510,16 @@ struct ShellSessions::Impl {
         }
     }
 
-    // Both the config and the viewer's role have to allow it. Asked again
-    // for every shell: what the dashboard was told doesn't count.
-    [[nodiscard]] bool may_open_system(std::uint64_t viewer) { return config.system && hub->may_open_system_shell(viewer); }
+    // For SYSTEM's, the config has to allow it too. Asked again for every
+    // shell: what the dashboard was told doesn't count.
+    [[nodiscard]] bool may_open(const Admission& who, bool system) const {
+        return (!system || config.system) && who.may_as(may::terminal, system);
+    }
 
     // Gives a running shell to this viewer, with what it missed.
-    void attach(std::uint64_t viewer, const ViewerHub::ShellOwner& owner, Shell& shell) {
-        if (shell.system && !may_open_system(viewer)) {
-            fail(viewer, shell.id, "the machine doesn't allow shells as SYSTEM");
+    void attach(std::uint64_t viewer, const Admission& owner, Shell& shell) {
+        if (!may_open(owner, shell.system)) {
+            fail(viewer, shell.id, "you may not open that shell any more");
             return;
         }
         const std::lock_guard sending(shell.send_mutex);
@@ -534,7 +537,7 @@ struct ShellSessions::Impl {
             ended = shell.ended;
             shell.reported = ended.has_value();
         }
-        shell.owner = owner;  // a renewed share's dates, too
+        shell.owner = owner;
         shell.window_open.notify_all();
         if (previous.has_value() && previous != viewer) {
             reply(*previous, shell_op::detached, ReplyHeader{.id = shell.id});
@@ -559,8 +562,8 @@ struct ShellSessions::Impl {
         }
     }
 
-    void list(std::uint64_t viewer, const ViewerHub::ShellOwner& owner, const std::string& id) {
-        const auto user = signed_in_user();
+    void list(std::uint64_t viewer, const Admission& owner, const std::string& id) {
+        const auto user = may_open(owner, false) ? signed_in_user() : decltype(signed_in_user()){};
         Choices    choices{.user = {}, .shells = {}, .running = {}, .keep_minutes = config.keep_minutes};
         for (const auto& [key, shell] : shells) {
             if (key.first == owner.key) {
@@ -583,7 +586,7 @@ struct ShellSessions::Impl {
         if (user.token) {
             accounts.emplace_back(kAccountUser);
         }
-        if (may_open_system(viewer) && system_account().token) {
+        if (may_open(owner, true) && system_account().token) {
             accounts.emplace_back(kAccountSystem);
         }
         for (const auto& known : kKnownShells) {
@@ -602,8 +605,8 @@ struct ShellSessions::Impl {
         reply(viewer, shell_op::choices, ReplyHeader{.id = id}, std::as_bytes(std::span(json)));
     }
 
-    // What `open` asked for, if this viewer may have it.
-    [[nodiscard]] std::expected<Launch, std::string> resolve(std::uint64_t viewer, const RequestHeader& header) {
+    // What `open` asked for, if they may have it.
+    [[nodiscard]] std::expected<Launch, std::string> resolve(const Admission& owner, const RequestHeader& header) const {
         Launch     launch;
         const auto account = header.account.value_or(std::string(kAccountUser));
         const auto wanted = header.shell.value_or(std::string(kConfigured));
@@ -643,8 +646,8 @@ struct ShellSessions::Impl {
         }
 
         if (launch.system) {
-            if (!may_open_system(viewer)) {
-                return std::unexpected(config.system ? "only the machine's owner can open a shell as SYSTEM"
+            if (!may_open(owner, true)) {
+                return std::unexpected(config.system ? "you may not open a shell as SYSTEM on this machine"
                                                      : "the machine's config doesn't allow shells as SYSTEM");
             }
             launch.account = system_account();
@@ -652,6 +655,9 @@ struct ShellSessions::Impl {
                 return std::unexpected("the machine's service isn't running as SYSTEM");
             }
         } else {
+            if (!may_open(owner, false)) {
+                return std::unexpected("you may not open a shell on this machine");
+            }
             launch.account = signed_in_user();
             if (!launch.account.token) {
                 return std::unexpected("nobody is logged on to the machine");
@@ -660,7 +666,7 @@ struct ShellSessions::Impl {
         return launch;
     }
 
-    void open(std::uint64_t viewer, const ViewerHub::ShellOwner& owner, const RequestHeader& header) {
+    void open(std::uint64_t viewer, const Admission& owner, const RequestHeader& header) {
         const auto key = std::pair{owner.key, header.id};
         if (shells.contains(key)) {
             return;
@@ -672,7 +678,7 @@ struct ShellSessions::Impl {
             return;
         }
 
-        auto launch = resolve(viewer, header);
+        auto launch = resolve(owner, header);
         if (!launch.has_value()) {
             fail(viewer, header.id, launch.error());
             return;
@@ -690,7 +696,7 @@ struct ShellSessions::Impl {
         (*shell)->bits = launch->bits;
         (*shell)->system = launch->system;
         (*shell)->size = console_size(header.cols, header.rows);
-        (*shell)->keep = header.keep && config.keep_minutes > 0 && !owner.single_view;
+        (*shell)->keep = header.keep && config.keep_minutes > 0 && !owner.once && owner.may(may::terminal_keep);
         spdlog::info("shell: viewer {} ({}) opened \"{}\" as {}", viewer, fingerprint_of(viewer), launch->label,
                      launch->account.name);
         reply(viewer, shell_op::opened, ReplyHeader{.id = header.id});
@@ -885,11 +891,8 @@ struct ShellSessions::Impl {
             std::chrono::steady_clock::now() - shell.detached_at > std::chrono::minutes(config.keep_minutes)) {
             return true;
         }
-        const auto now =
-            std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch());
-        // An expired share ends it with the relay unreachable too.
-        return (shell.owner.not_after.has_value() && now.count() >= *shell.owner.not_after) ||
-               (hub != nullptr && !hub->may_keep_shell(shell.owner));
+        // Also with the relay unreachable, for a share that runs out.
+        return access.ended(shell.owner, may::as_account(may::terminal, shell.system)).has_value();
     }
 
     void reap() {
@@ -904,7 +907,8 @@ struct ShellSessions::Impl {
     }
 };
 
-ShellSessions::ShellSessions(ShellConfig config) : impl_(std::make_unique<Impl>(std::move(config))) {}
+ShellSessions::ShellSessions(ShellConfig config, const Access& access)
+    : impl_(std::make_unique<Impl>(std::move(config), access)) {}
 
 ShellSessions::~ShellSessions() = default;
 

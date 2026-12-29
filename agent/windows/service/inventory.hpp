@@ -21,6 +21,7 @@ struct InventoryBasics {
 
 // As JSON, at most `most` bytes of it: the last programs by name are left
 // out, and counted, when there are too many.
-[[nodiscard]] std::string inventory_json(const InventoryBasics& basics, std::size_t most = 480 * 1024);
+[[nodiscard]] std::string inventory_json(const InventoryBasics& basics, bool hardware, bool software,
+                                         std::size_t most = 480 * 1024);
 
 }  // namespace hawk::service

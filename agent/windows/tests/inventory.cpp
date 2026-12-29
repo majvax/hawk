@@ -52,8 +52,8 @@ int main() {
     put(L"HawkTestOdd", L"DisplayName", L"Hawk odd " + std::wstring(500, L'x'));
     put(L"HawkTestOdd", L"InstallDate", L"20261399");
 
-    const auto json = inventory_json(basics);
-    const auto fewer = inventory_json(basics, json.size() - 1);
+    const auto json = inventory_json(basics, true, true);
+    const auto fewer = inventory_json(basics, true, true, json.size() - 1);
     for (const auto* key : {L"One", L"Same", L"Part", L"Update", L"Odd"}) {
         RegDeleteTreeW(HKEY_CURRENT_USER, (kUninstall + L"HawkTest" + key).c_str());
     }

@@ -26,7 +26,6 @@ const std::filesystem::path kConfigPath = R"(C:\ProgramData\HawkAgent\config.tom
 struct ClipboardTable {
     std::optional<std::string>   mode;
     std::optional<std::uint32_t> max_size;
-    std::optional<bool>          view_pull;
     std::optional<bool>          images;
 };
 
@@ -101,7 +100,7 @@ struct ConfigFile {
 template <>
 struct glz::meta<hawk::service::ClipboardTable> {
     using T                     = hawk::service::ClipboardTable;
-    static constexpr auto value = object("mode", &T::mode, "max_size", &T::max_size, "view_pull", &T::view_pull,
+    static constexpr auto value = object("mode", &T::mode, "max_size", &T::max_size,
                                          "images", &T::images);
 };
 
@@ -214,7 +213,6 @@ using Checked = std::expected<T, std::string>;
         }
         config.max_size = *table.max_size;
     }
-    config.view_pull = table.view_pull.value_or(config.view_pull);
     config.images = table.images.value_or(config.images);
     return config;
 }
@@ -619,11 +617,6 @@ constexpr std::array kSettings{
             .unit = "bytes",
             .apply = SettingApply::live,
             .value = [](const MachineConfig& c) -> SettingValue { return std::uint64_t{c.clipboard.max_size}; }},
-    Setting{.key = "clipboard.view_pull",
-            .type = SettingType::boolean,
-            .description = "Let view-only shares read the clipboard too. Pasting in always needs control.",
-            .apply = SettingApply::live,
-            .value = [](const MachineConfig& c) -> SettingValue { return c.clipboard.view_pull; }},
     Setting{.key = "clipboard.images",
             .type = SettingType::boolean,
             .description = "Pictures too, not only text: copied images go as PNG, up to 8 MB each, the same ways "
@@ -654,7 +647,7 @@ constexpr std::array kSettings{
             }},
     Setting{.key = "files.enabled",
             .type = SettingType::boolean,
-            .description = "File transfer into and out of the drop folder, for control, dev and the owner.",
+            .description = "File transfer into and out of the drop folder, for those who may.",
             .locked = true,
             .value = [](const MachineConfig& c) -> SettingValue { return c.files.enabled; }},
     Setting{.key = "files.drop_dir",
@@ -671,7 +664,7 @@ constexpr std::array kSettings{
             .value = [](const MachineConfig& c) -> SettingValue { return c.files.max_size; }},
     Setting{.key = "shell.enabled",
             .type = SettingType::boolean,
-            .description = "A shell for the owner and terminal-only shares, as the signed-in user.",
+            .description = "Terminals as the signed-in user, for those who may open them.",
             .locked = true,
             .value = [](const MachineConfig& c) -> SettingValue { return c.shell.enabled; }},
     Setting{.key = "shell.command",
@@ -681,7 +674,7 @@ constexpr std::array kSettings{
             .value = [](const MachineConfig& c) -> SettingValue { return c.shell.command; }},
     Setting{.key = "shell.system",
             .type = SettingType::boolean,
-            .description = "Let the owner open shells as SYSTEM: full control of this PC, even with nobody signed in.",
+            .description = "Terminals and scripts as SYSTEM too, for those who may: full control of this PC, even with nobody signed in.",
             .locked = true,
             .value = [](const MachineConfig& c) -> SettingValue { return c.shell.system; }},
     Setting{.key = "shell.keep_minutes",
@@ -693,7 +686,7 @@ constexpr std::array kSettings{
             .value = [](const MachineConfig& c) -> SettingValue { return std::uint64_t{c.shell.keep_minutes}; }},
     Setting{.key = "scripts.enabled",
             .type = SettingType::boolean,
-            .description = "Scripts sent from the dashboard, for the owner and shares with a shell. Off wherever "
+            .description = "Scripts sent from the dashboard, for those who may run them. Off wherever "
                            "shell.enabled is.",
             .locked = true,
             .value = [](const MachineConfig& c) -> SettingValue { return c.scripts.enabled; }},

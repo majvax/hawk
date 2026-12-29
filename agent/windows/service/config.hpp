@@ -32,9 +32,6 @@ struct ClipboardConfig {
     // Most UTF-8 bytes of text taken or sent at once; capped at
     // ipc::max_clipboard_size.
     std::uint32_t max_size = ipc::max_clipboard_size;
-    // Whether view-only shares may read the clipboard too. Pasting into the
-    // machine always needs control.
-    bool view_pull = false;
     // Pictures too, as PNG, the same ways text goes; each at most
     // ipc::max_clipboard_image_size.
     bool images = true;
@@ -63,7 +60,7 @@ struct ShellConfig {
     // What a shell runs, as the logged-on user, when the viewer doesn't
     // choose one of the installed shells.
     std::string command = "powershell.exe -NoLogo";
-    // Whether the owner may open one as SYSTEM instead. Nobody else can.
+    // Whether those who may can open one as SYSTEM, too.
     bool system = false;
     // How long a shell goes on once its viewer is gone, for them to come
     // back to. 0 ends it as they leave.
@@ -101,9 +98,8 @@ struct UpdateConfig {
 };
 
 // [[metrics]]: the machine samples its own health (CPU, memory, disks,
-// network, GPU) and keeps the history here, never on the relay; viewers
-// the owner allowed analytics read it over the end-to-end encrypted
-// channel. On by default: nothing leaves the machine unless asked for.
+// network, GPU) and keeps the history here, never on the relay; viewers who
+// may see it read it over the end-to-end encrypted channel. On by default: nothing leaves the machine unless asked for.
 inline constexpr std::uint32_t default_metrics_history_days = 7;
 inline constexpr std::uint32_t max_metrics_history_days = 90;
 
@@ -165,7 +161,6 @@ struct MachineConfig {
 //   [[clipboard]]
 //   mode = "pull"        # off | pull | sync
 //   max_size = 262144    # bytes, at most 262144
-//   view_pull = false
 //   images = true        # pictures too, as PNG
 //
 //   [[files]]
@@ -176,7 +171,7 @@ struct MachineConfig {
 //   [[shell]]
 //   enabled = false
 //   command = "powershell.exe -NoLogo"
-//   system = false       # the owner may open shells as SYSTEM
+//   system = false       # shells as SYSTEM too, for those who may
 //   keep_minutes = 480   # how long one goes on without its viewer; 0: not
 //
 //   [[scripts]]
