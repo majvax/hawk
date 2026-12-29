@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `change`, `chord`, `files`, `identity`, `input`, `learn`, `list`, `lock`, `metrics_header`, `own_list`, `settings`, `unix_seconds`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -64,6 +64,9 @@ abstract class Client implements RustOpaqueInterface {
   /// Whether the invite link can still be used; its relay is this client's.
   /// True when it's for the account that manages the relay.
   Future<bool> checkInvite({required String link});
+
+  /// Another account's folder from here on.
+  void chooseFiles({required String account});
 
   /// `pin` is the relay's key, for one with a self-signed certificate.
   static Client create({required String relay, String? pin}) =>
@@ -315,9 +318,13 @@ abstract class Client implements RustOpaqueInterface {
   /// Takes a share back.
   Future<void> unshare({required String fleet, required String share});
 
-  /// Transfers last until the view is left.
-  /// Gives back the transfer's id.
-  Future<String> upload({required String name, required LocalFile from});
+  /// Transfers last until the view is left. It goes to the account that's
+  /// chosen, or else to this one. Gives back the transfer's id.
+  Future<String> upload({
+    required String name,
+    required LocalFile from,
+    String? account,
+  });
 
   /// What waits for machines that are off, and which can be left any. None
   /// from a relay that's too old to hold any. `owners` as for
@@ -532,6 +539,12 @@ class Enrollment {
 }
 
 class FilesNow {
+  /// Whose drop folder it's about: `user`, or `account:NAME`.
+  final String account;
+
+  /// Those whose files they may do something with, once it was listed.
+  final List<OfferedAccount> accounts;
+
   /// The drop folder's path there, once it was listed.
   final String? dir;
   final List<RemoteFile> remote;
@@ -544,6 +557,8 @@ class FilesNow {
   final bool places;
 
   const FilesNow({
+    required this.account,
+    required this.accounts,
     this.dir,
     required this.remote,
     this.error,
@@ -556,6 +571,8 @@ class FilesNow {
 
   @override
   int get hashCode =>
+      account.hashCode ^
+      accounts.hashCode ^
       dir.hashCode ^
       remote.hashCode ^
       error.hashCode ^
@@ -567,6 +584,8 @@ class FilesNow {
       identical(this, other) ||
       other is FilesNow &&
           runtimeType == other.runtimeType &&
+          account == other.account &&
+          accounts == other.accounts &&
           dir == other.dir &&
           remote == other.remote &&
           error == other.error &&
@@ -599,14 +618,14 @@ class LeftScript {
   final String name;
   final String language;
   final int minutes;
-  final bool system;
+  final String account;
   final String script;
 
   const LeftScript({
     required this.name,
     required this.language,
     required this.minutes,
-    required this.system,
+    required this.account,
     required this.script,
   });
 
@@ -615,7 +634,7 @@ class LeftScript {
       name.hashCode ^
       language.hashCode ^
       minutes.hashCode ^
-      system.hashCode ^
+      account.hashCode ^
       script.hashCode;
 
   @override
@@ -626,7 +645,7 @@ class LeftScript {
           name == other.name &&
           language == other.language &&
           minutes == other.minutes &&
-          system == other.system &&
+          account == other.account &&
           script == other.script;
 }
 
@@ -853,6 +872,27 @@ class Machine {
 }
 
 enum MouseButton { left, right, middle }
+
+/// One of the machine's accounts.
+class OfferedAccount {
+  final String id;
+
+  /// None while nobody is signed in there.
+  final String? name;
+
+  const OfferedAccount({required this.id, this.name});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OfferedAccount &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name;
+}
 
 /// One of a machine's displays: where it sits on the desktop, in pixels.
 class PcDisplay {
@@ -1210,6 +1250,9 @@ class Transfer {
   /// To the machine, rather than from it.
   final bool up;
   final String name;
+
+  /// Whose folder it goes to or comes from.
+  final String account;
   final PlatformInt64 size;
   final PlatformInt64 moved;
   final TransferState state;
@@ -1230,6 +1273,7 @@ class Transfer {
     required this.id,
     required this.up,
     required this.name,
+    required this.account,
     required this.size,
     required this.moved,
     required this.state,
@@ -1244,6 +1288,7 @@ class Transfer {
       id.hashCode ^
       up.hashCode ^
       name.hashCode ^
+      account.hashCode ^
       size.hashCode ^
       moved.hashCode ^
       state.hashCode ^
@@ -1260,6 +1305,7 @@ class Transfer {
           id == other.id &&
           up == other.up &&
           name == other.name &&
+          account == other.account &&
           size == other.size &&
           moved == other.moved &&
           state == other.state &&

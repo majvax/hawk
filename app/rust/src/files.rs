@@ -17,7 +17,7 @@ use hawk_client::crypto::{Sha256, random, to_base64};
 use hawk_client::session::Message;
 use serde_json::{Value, json};
 
-use crate::api::{FilesNow, LocalFile, Placed, RemoteFile, Transfer, TransferState};
+use crate::api::{FilesNow, LocalFile, OfferedAccount, Placed, RemoteFile, Transfer, TransferState};
 use crate::source::Source;
 
 const LIST: u8 = 1;
@@ -54,6 +54,7 @@ enum Act {
     Attach(bool),
     Message(Message),
     List,
+    Choose(String),
     Add(Box<Active>),
     Cancel(String),
     Retry(String),
@@ -66,11 +67,12 @@ enum Act {
 pub struct Files(Sender<Act>);
 
 impl Files {
-    pub fn start(send: Send, report: impl Fn(FilesNow) + std::marker::Send + 'static) -> Self {
+    /// With this account's folder to begin with.
+    pub fn start(send: Send, account: String, report: impl Fn(FilesNow) + std::marker::Send + 'static) -> Self {
         let (acts, todo) = channel();
         std::thread::Builder::new()
             .name("files".into())
-            .spawn(move || run(&todo, Manager::new(send), report))
+            .spawn(move || run(&todo, Manager::new(send, account), report))
             .expect("the system can start a thread");
         Self(acts)
     }
@@ -93,8 +95,13 @@ impl Files {
         self.act(Act::List);
     }
 
-    /// Gives back the transfer's id.
-    pub fn upload(&self, mut name: String, from: LocalFile) -> Result<String> {
+    pub fn choose(&self, account: String) {
+        self.act(Act::Choose(account));
+    }
+
+    /// To the account that's chosen, or else this one. Gives back the
+    /// transfer's id.
+    pub fn upload(&self, mut name: String, from: LocalFile, account: Option<String>) -> Result<String> {
         let from = match from {
             LocalFile::Path(path) => {
                 // Dart finds none in a folder's path that ends with a slash.
@@ -110,7 +117,7 @@ impl Files {
         };
         let size = from.size();
         let way = Way::Up { from, hash: Some(Sha256::new()), hashed: 0, sha256: String::new(), next: 0 };
-        let transfer = Active::new(name, size, way);
+        let transfer = Active { account, ..Active::new(name, size, way) };
         let id = transfer.id.clone();
         self.act(Act::Add(Box::new(transfer)));
         Ok(id)
@@ -230,6 +237,8 @@ enum Way {
 struct Active {
     id: String,
     name: String,
+    /// The one that's chosen when it's added, if it isn't said.
+    account: Option<String>,
     size: u64,
     /// Acknowledged, or written here.
     moved: u64,
@@ -254,6 +263,7 @@ impl Active {
         Self {
             id: new_id(),
             name,
+            account: None,
             size,
             moved: 0,
             state: TransferState::Queued,
@@ -293,14 +303,14 @@ impl Active {
 struct Manager {
     send: Send,
     attached: bool,
+    account: String,
+    accounts: Vec<OfferedAccount>,
     dir: Option<String>,
     remote: Vec<RemoteFile>,
     error: Option<String>,
     transfers: Vec<Active>,
     /// Whether the machine drops files on its screen for this viewer.
     places: bool,
-    /// Whether it takes whole folders, once it has said.
-    folders: Option<bool>,
     groups: Vec<Group>,
     changed: bool,
 }
@@ -328,16 +338,17 @@ fn run(todo: &Receiver<Act>, mut manager: Manager, report: impl Fn(FilesNow)) {
 }
 
 impl Manager {
-    fn new(send: Send) -> Self {
+    fn new(send: Send, account: String) -> Self {
         Self {
             send,
             attached: false,
+            account,
+            accounts: Vec::new(),
             dir: None,
             remote: Vec::new(),
             error: None,
             transfers: Vec::new(),
             places: false,
-            folders: None,
             groups: Vec::new(),
             changed: false,
         }
@@ -348,6 +359,7 @@ impl Manager {
             id: transfer.id.clone(),
             up: transfer.is_up(),
             name: transfer.name.clone(),
+            account: transfer.account.clone().unwrap_or_default(),
             size: signed(transfer.size),
             moved: signed(transfer.moved),
             state: transfer.state,
@@ -357,6 +369,8 @@ impl Manager {
             placed: transfer.placed.clone(),
         };
         FilesNow {
+            account: self.account.clone(),
+            accounts: self.accounts.clone(),
             dir: self.dir.clone(),
             remote: self.remote.clone(),
             error: self.error.clone(),
@@ -392,7 +406,17 @@ impl Manager {
             }
             Act::Message(message) => self.handle(message),
             Act::List => self.list(),
-            Act::Add(transfer) => self.transfers.push(*transfer),
+            Act::Choose(account) => {
+                if account != self.account {
+                    (self.account, self.dir) = (account, None);
+                    self.remote.clear();
+                }
+                self.list();
+            }
+            Act::Add(mut transfer) => {
+                transfer.account.get_or_insert_with(|| self.account.clone());
+                self.transfers.push(*transfer);
+            }
             Act::Cancel(id) => {
                 let Some(at) = self.find(&id) else { return };
                 let transfer = &mut self.transfers[at];
@@ -467,7 +491,7 @@ impl Manager {
     fn list(&mut self) {
         if self.attached {
             self.error = None;
-            (self.send)(LIST, json!({}), Vec::new());
+            (self.send)(LIST, json!({ "account": self.account }), Vec::new());
         }
     }
 
@@ -486,10 +510,10 @@ impl Manager {
             for transfer in waiting.take(free) {
                 match &transfer.way {
                     Way::Up { hash: Some(_), .. } => transfer.state = Hashing,
-                    Way::Up { .. } => offer(&self.send, transfer, self.folders),
+                    Way::Up { .. } => offer(&self.send, transfer),
                     Way::Down { .. } => {
                         transfer.state = Waiting;
-                        let header = json!({ "id": transfer.id, "name": transfer.name, "offset": transfer.moved });
+                        let header = json!({ "id": transfer.id, "name": transfer.name, "account": transfer.account, "offset": transfer.moved });
                         (self.send)(FETCH, header, Vec::new());
                     }
                 }
@@ -504,7 +528,7 @@ impl Manager {
             match hash_some(transfer) {
                 Ok(false) => {}
                 Ok(true) if self.attached => {
-                    offer(&self.send, transfer, self.folders);
+                    offer(&self.send, transfer);
                     over |= transfer.state == TransferState::Failed;
                 }
                 Ok(true) => transfer.state = TransferState::Interrupted,
@@ -525,10 +549,20 @@ impl Manager {
     fn handle(&mut self, message: Message) {
         let Message { op, header, data } = message;
         if op == LISTING {
-            self.dir = header["dir"].as_str().map(str::to_owned);
+            // One that was asked for before another account was chosen.
+            if header["account"].as_str() != Some(&self.account) {
+                return;
+            }
+            let account = |one: &Value| {
+                let (id, name) = (one["id"].as_str()?.to_owned(), one["name"].as_str().map(str::to_owned));
+                Some(OfferedAccount { id, name })
+            };
+            self.accounts = header["accounts"].as_array().into_iter().flatten().filter_map(account).collect();
+            // Why there's no folder: nobody is signed in, say.
+            self.error = header["problem"].as_str().map(str::to_owned);
+            self.dir = header["dir"].as_str().filter(|dir| !dir.is_empty()).map(str::to_owned);
             self.remote = header["files"].as_array().into_iter().flatten().filter_map(remote).collect();
             self.places = header["places"].as_bool().unwrap_or_default();
-            self.folders = Some(header["folders"].as_bool().unwrap_or_default());
             return;
         }
         let id = header["id"].as_str().unwrap_or_default();
@@ -612,18 +646,11 @@ fn hash_some(transfer: &mut Active) -> Result<bool> {
     Ok(true)
 }
 
-fn offer(send: &Send, transfer: &mut Active, folders: Option<bool>) {
-    if transfer.is_folder() && folders != Some(true) {
-        if folders.is_none() {
-            // Its listing, on its way, will say.
-            transfer.state = TransferState::Queued;
-            return;
-        }
-        let why = "this machine's Hawk takes no folders yet: update it, or make an archive of this one";
-        return transfer.fail(why, true);
-    }
+fn offer(send: &Send, transfer: &mut Active) {
     let Way::Up { sha256, .. } = &transfer.way else { return };
-    let mut header = json!({ "id": transfer.id, "name": transfer.name, "size": transfer.size, "sha256": sha256 });
+    let mut header = json!({
+        "id": transfer.id, "name": transfer.name, "account": transfer.account, "size": transfer.size, "sha256": sha256,
+    });
     if transfer.is_folder() {
         header["folder"] = json!(true);
     }
@@ -637,7 +664,7 @@ fn send_some(send: &Send, transfer: &mut Active) -> Result<()> {
     while *next < transfer.size && *next < transfer.moved + WINDOW {
         let length = CHUNK_SIZE.min(transfer.size - *next);
         let data = from.read_at(*next, usize::try_from(length).unwrap_or_default())?;
-        send(CHUNK, json!({ "id": transfer.id, "offset": *next }), data);
+        send(CHUNK, json!({ "id": transfer.id, "account": transfer.account, "offset": *next }), data);
         *next += length;
     }
     Ok(())
@@ -675,7 +702,7 @@ fn write(send: &Send, transfer: &mut Active, header: &Value, data: &[u8]) {
     }
     hash.update(data);
     transfer.moved += length;
-    send(ACK, json!({ "id": transfer.id, "received": transfer.moved }), Vec::new());
+    send(ACK, json!({ "id": transfer.id, "account": transfer.account, "received": transfer.moved }), Vec::new());
     if transfer.moved == transfer.size {
         finish(transfer);
     }
@@ -738,7 +765,6 @@ mod tests {
         uploads: HashMap<String, (String, u64, String)>,
         /// Whether what's on the screen takes files, and those it got.
         takes: bool,
-        folders: bool,
         aimed: Vec<(f64, f64)>,
         dropped: Vec<Value>,
         now: FilesNow,
@@ -748,10 +774,10 @@ mod tests {
         fn new() -> Self {
             let ((send, asked), (tell, news)) = (mpsc::channel(), mpsc::channel());
             let send = move |op, header, data| drop(send.send((op, header, data)));
-            let files = Files::start(Box::new(send), move |now| drop(tell.send(now)));
+            let files = Files::start(Box::new(send), "user".into(), move |now| drop(tell.send(now)));
             files.attach(true);
             let (folder, partial, uploads, aimed, dropped) = Default::default();
-            Self { files, asked, news, folder, partial, uploads, takes: true, folders: true, aimed, dropped, now: FilesNow::default() }
+            Self { files, asked, news, folder, partial, uploads, takes: true, aimed, dropped, now: FilesNow::default() }
         }
 
         fn say(&self, op: u8, header: Value, data: &[u8]) {
@@ -773,7 +799,10 @@ mod tests {
                         .iter()
                         .map(|(name, data)| json!({ "name": name, "size": data.len(), "modified": 7 }))
                         .collect();
-                    self.say(LISTING, json!({ "dir": "C:\\Drop", "files": files, "places": true, "folders": self.folders }), &[]);
+                    self.say(LISTING, json!({
+                        "account": header["account"], "accounts": [{ "id": "user", "name": "ana" }, { "id": "system" }],
+                        "dir": "C:\\Drop", "files": files, "places": true,
+                    }), &[]);
                 }
                 OFFER => {
                     let hash = header["sha256"].as_str().unwrap().to_owned();
@@ -852,7 +881,7 @@ mod tests {
         let sizes = [("big", 2_500_000), ("chunk", 64 * 1024), ("empty", 0)];
         for (name, size) in sizes {
             std::fs::write(here.0.join(name), some_data(size)).unwrap();
-            machine.files.upload(name.into(), here.path(name)).unwrap();
+            machine.files.upload(name.into(), here.path(name), None).unwrap();
         }
         machine.until(is(TransferState::Done));
         for (name, size) in sizes {
@@ -873,7 +902,7 @@ mod tests {
         let (here, mut machine) = (Folder::new(), Machine::new());
         std::fs::write(here.0.join("up"), some_data(2_000_000)).unwrap();
         machine.folder.insert("down".into(), some_data(3_000_000));
-        machine.files.upload("up".into(), here.path("up")).unwrap();
+        machine.files.upload("up".into(), here.path("up"), None).unwrap();
         while machine.partial.values().next().is_none_or(|had| had.len() < 500_000) {
             machine.answer();
         }
@@ -961,7 +990,7 @@ mod tests {
         for (name, size) in [("a", 700_000), ("b", 10), ("c", 200_000), ("d", 300_000)] {
             std::fs::write(here.0.join(name), some_data(size)).unwrap();
         }
-        let send = |machine: &Machine, name: &str| machine.files.upload(name.into(), here.path(name)).unwrap();
+        let send = |machine: &Machine, name: &str| machine.files.upload(name.into(), here.path(name), None).unwrap();
         // Together, once all are there, and without one cancelled meanwhile.
         let ids: Vec<_> = ["a", "b", "c"].map(|name| send(&machine, name)).into();
         machine.files.place(ids.clone(), 0.25, 0.5);
@@ -994,10 +1023,43 @@ mod tests {
     }
 
     #[test]
+    fn everything_says_whose_folder_it_is() {
+        let (here, machine) = (Folder::new(), Machine::new());
+        std::fs::write(here.0.join("file"), b"data").unwrap();
+        let web = Some("account:web");
+        machine.files.choose("account:web".into());
+        machine.files.upload("file".into(), here.path("file"), None).unwrap();
+        machine.files.upload("other".into(), here.path("file"), Some("user".into())).unwrap();
+        machine.files.download("back".into(), 4, here.path("back")).unwrap();
+        machine.files.choose("user".into());
+        let asked: Vec<_> = std::iter::from_fn(|| machine.ask()).collect();
+        let whose = |name: &str| {
+            let mut all = asked.iter().filter(|(_, header, _)| header["name"] == name);
+            all.next().and_then(|(_, header, _)| header["account"].as_str())
+        };
+        assert_eq!((whose("file"), whose("other"), whose("back")), (web, Some("user"), web));
+        let listed: Vec<_> = asked.iter().filter(|(op, ..)| *op == LIST).map(|(_, header, _)| header["account"].as_str()).collect();
+        assert_eq!(listed, [Some("user"), web, Some("user")]);
+        // Late, and another's.
+        machine.say(LISTING, json!({ "account": "account:web", "dir": "/home/web", "files": [] }), &[]);
+        let problem = "nobody is signed in on this computer";
+        machine.say(LISTING, json!({ "account": "user", "accounts": [{ "id": "user" }], "dir": "", "files": [], "problem": problem }), &[]);
+        let end = Instant::now() + Duration::from_secs(5);
+        let last = loop {
+            let now = machine.news.recv_timeout(Duration::from_secs(5)).unwrap();
+            if now.error.is_some() || Instant::now() > end {
+                break now;
+            }
+        };
+        assert_eq!((last.dir, last.error.as_deref(), last.account.as_str()), (None, Some(problem), "user"));
+        assert_eq!(last.accounts, [OfferedAccount { id: "user".into(), name: None }]);
+    }
+
+    #[test]
     fn refused_then_tried_again() {
         let (here, mut machine) = (Folder::new(), Machine::new());
         std::fs::write(here.0.join("file"), b"data").unwrap();
-        machine.files.upload("file".into(), here.path("file")).unwrap();
+        machine.files.upload("file".into(), here.path("file"), None).unwrap();
         let id = loop {
             if let Some((OFFER, header, _)) = machine.ask() {
                 break header["id"].as_str().unwrap().to_owned();
@@ -1046,7 +1108,7 @@ mod tests {
 
         let mut machine = Machine::new();
         machine.until(|now| now.places);
-        let id = machine.files.upload("Photos".into(), folder.path("Photos")).unwrap();
+        let id = machine.files.upload("Photos".into(), folder.path("Photos"), None).unwrap();
         machine.files.place(vec![id], 0.5, 0.5);
         machine.until(|now| matches!(now.transfers.as_slice(), [one] if one.placed == Some(Placed::There)));
         assert_eq!(machine.dropped, [json!(["Photos"])]);
@@ -1065,26 +1127,10 @@ mod tests {
         let folder = Folder::new();
         std::fs::create_dir(folder.0.join("empty")).unwrap();
         let mut machine = Machine::new();
-        machine.files.upload("empty".into(), folder.path("empty")).unwrap();
+        machine.files.upload("empty".into(), folder.path("empty"), None).unwrap();
         machine.until(|now| matches!(now.transfers.as_slice(), [one] if one.state == TransferState::Done));
         assert!(unpack(&machine.folder["empty"]).is_empty());
-        assert!(machine.files.upload("gone".into(), folder.path("gone")).is_err());
-    }
-
-    #[test]
-    fn a_pc_that_takes_no_folders() {
-        let folder = Folder::new();
-        std::fs::create_dir(folder.0.join("old")).unwrap();
-        let mut machine = Machine::new();
-        machine.folders = false;
-        let id = machine.files.upload("old".into(), folder.path("old")).unwrap();
-        let failed = |now: &FilesNow| matches!(now.transfers.as_slice(), [one] if one.state == TransferState::Failed);
-        machine.until(failed);
-        assert!(machine.now.transfers[0].message.as_ref().unwrap().contains("takes no folders yet"));
-        machine.files.retry(id);
-        machine.files.list();
-        machine.until(|now| now.remote.is_empty() && failed(now));
-        assert!(machine.folder.is_empty());
+        assert!(machine.files.upload("gone".into(), folder.path("gone"), None).is_err());
     }
 
     #[test]
@@ -1110,7 +1156,7 @@ mod tests {
         symlink(&root, root.join("itself")).unwrap();
         symlink("nowhere", root.join("dead")).unwrap();
         let mut machine = Machine::new();
-        machine.files.upload("links".into(), folder.path("links")).unwrap();
+        machine.files.upload("links".into(), folder.path("links"), None).unwrap();
         machine.until(|now| matches!(now.transfers.as_slice(), [one] if one.state == TransferState::Done));
         assert_eq!(machine.now.transfers[0].message.as_deref(), Some("without 2 links in it"));
         let got = unpack(&machine.folder["links"]);

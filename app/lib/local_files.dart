@@ -12,12 +12,13 @@ typedef Chosen = ({String name, LocalFile file});
 
 /// Starts sending every one that can be, then throws why another couldn't.
 /// With [at], they go to that place of the screen (fractions of the picture).
-Future<void> sendFiles(Client client, List<Chosen> files, {Offset? at}) async {
+/// To the account that's chosen, or else to [account].
+Future<void> sendFiles(Client client, List<Chosen> files, {Offset? at, String? account}) async {
   String? failure;
   final sent = <String>[];
   for (final (:name, :file) in files) {
     try {
-      sent.add(await client.upload(name: name, from: file));
+      sent.add(await client.upload(name: name, from: file, account: account));
     } catch (error) {
       failure = '$name: ${describe(error)}';
     }

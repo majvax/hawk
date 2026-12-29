@@ -183,6 +183,7 @@ class Entry extends StatelessWidget {
     this.hint,
     this.keyboard,
     this.onChanged,
+    this.onSubmitted,
     this.enabled = true,
   });
 
@@ -191,6 +192,7 @@ class Entry extends StatelessWidget {
   final String? hint;
   final TextInputType? keyboard;
   final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
   final bool enabled;
 
   @override
@@ -211,6 +213,7 @@ class Entry extends StatelessWidget {
           contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: Hawk.isTouch(context) ? 13 : 8),
         ),
         onChanged: onChanged,
+        onSubmitted: onSubmitted,
       ),
     ),
   );

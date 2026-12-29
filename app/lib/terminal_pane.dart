@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm_plus/xterm_plus.dart';
 
+import 'accounts.dart';
 import 'shells.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -48,13 +49,13 @@ class _TerminalPaneState extends State<TerminalPane> {
 
   Future<void> _open() async {
     final offered = _shells.choices;
-    var choice = offered?.settle(Shells.picked(widget.machine));
+    var choice = offered?.settle(Shells.picked(widget.machine), any: _shells.anyAccount);
     if (offered != null && choice != null) {
       final only = offered.shells.length == 1 && offered.shells.single.accounts.length == 1;
-      if (!only || offered.shells.single.bits.length > 1) {
+      if (!only || _shells.anyAccount || offered.shells.single.bits.length > 1) {
         choice = await showDialog<ShellChoice>(
           context: context,
-          builder: (_) => _ShellDialog(choices: offered, first: choice!),
+          builder: (_) => _ShellDialog(choices: offered, first: choice!, any: _shells.anyAccount),
         );
         if (choice == null) return;
         Shells.pick(widget.machine, choice);
@@ -112,7 +113,11 @@ class _TerminalPaneState extends State<TerminalPane> {
                           '${shell.title}${_suffix(shell.state)}',
                           style: Hawk.mono.copyWith(fontSize: 11.5, color: shell == active ? Hawk.fg : Hawk.fg2),
                         ),
-                        if (shell.system) const Tag('System', tone: Hawk.warn),
+                        if (shell.account != 'user')
+                          Tag(
+                            accountLabel(shell.account, choices?.accounts ?? const []),
+                            tone: shell.account == 'system' ? Hawk.warn : Hawk.fg2,
+                          ),
                       ],
                     ),
                   ),
@@ -156,12 +161,20 @@ class _TerminalPaneState extends State<TerminalPane> {
     if (!_shells.started) return 'Starting a shell…';
     final choices = _shells.choices;
     if (choices == null) return 'No shell is open.';
+    final user = choices.accounts.where((one) => one.id == 'user').firstOrNull;
     if (choices.shells.isEmpty) {
-      return 'Nobody is signed in on this machine, so there\'s no account to open a shell as.';
+      return user != null && user.name == null
+          ? 'Nobody is signed in on this machine, so there\'s no account to open a shell as.'
+          : 'None of the accounts you may use can open a shell on this machine.';
     }
-    return choices.automatic(null) == null
-        ? 'Nobody is signed in on this machine. You can open a shell as ${choices.system}.'
-        : 'No shell is open.';
+    final others = [
+      for (final one in choices.accounts)
+        if (one.id != 'user') one,
+    ];
+    if (user?.name != null || others.isEmpty || choices.automatic(null) != null) return 'No shell is open.';
+    return others.length > 1
+        ? 'Nobody is signed in on this machine. Choose whose account to open a shell as.'
+        : 'Nobody is signed in on this machine. You can open a shell as ${accountLabel(others.single.id, others)}.';
   }
 
   Widget? _status(Shell shell) {
@@ -314,9 +327,12 @@ const _colors = TerminalTheme(
 
 /// Which shell to open, as whom: only what the machine offers.
 class _ShellDialog extends StatefulWidget {
-  const _ShellDialog({required this.choices, required this.first});
+  const _ShellDialog({required this.choices, required this.first, required this.any});
 
   final ShellChoices choices;
+
+  /// They may name an account that isn't in the list.
+  final bool any;
   final ShellChoice first;
 
   @override
@@ -325,9 +341,23 @@ class _ShellDialog extends StatefulWidget {
 
 class _ShellDialogState extends State<_ShellDialog> {
   late ShellChoice _choice = widget.first;
+  final _name = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  void _use() {
+    final name = _name.text.trim();
+    if (name.isEmpty) return;
+    _name.clear();
+    _pick((shell: _choice.shell, account: 'account:$name', bits: _choice.bits));
+  }
 
   /// Another shell may not have the same accounts or bits.
-  void _pick(ShellChoice wanted) => setState(() => _choice = widget.choices.settle(wanted) ?? _choice);
+  void _pick(ShellChoice wanted) => setState(() => _choice = widget.choices.settle(wanted, any: widget.any) ?? _choice);
 
   @override
   Widget build(BuildContext context) {
@@ -345,17 +375,16 @@ class _ShellDialogState extends State<_ShellDialog> {
             children: [
               for (final option in choices.shells)
                 _row(option.name, option.id == shell, (shell: option.id, account: account, bits: bits)),
-              if (option.accounts.length > 1 || account == 'system') ...[
+              if (option.accounts.length > 1 || widget.any || account != 'user') ...[
                 _heading('Run as'),
-                for (final one in option.accounts)
-                  _row(
-                    one == 'system'
-                        ? choices.system
-                        : 'Signed-in user${choices.user == null ? '' : ' (${choices.user})'}',
-                    one == account,
-                    (shell: shell, account: one, bits: bits),
-                  ),
+                for (final one in [...option.accounts, if (!option.accounts.contains(account)) account])
+                  _row(accountLabel(one, choices.accounts), one == account, (shell: shell, account: one, bits: bits)),
               ],
+              if (widget.any)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: AccountEntry(controller: _name, button: 'Use', onDone: _use),
+                ),
               if (option.bits.length > 1) ...[
                 _heading('Architecture'),
                 for (final one in option.bits)
@@ -365,7 +394,7 @@ class _ShellDialogState extends State<_ShellDialog> {
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: Text(
-                    '${choices.system} has full control of this machine.',
+                    '${accountLabel('system', choices.accounts)} has full control of this machine.',
                     style: const TextStyle(color: Hawk.warn),
                   ),
                 ),

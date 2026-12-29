@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'accounts.dart';
 import 'src/rust/api.dart';
 
 // What there is to allow on a machine, as people are shown it, and the
@@ -43,21 +46,12 @@ const sections = [
       Tick('screen.sas', 'Ctrl+Alt+Del', hint: 'On Windows', needs: 'screen.watch'),
       Tick('clipboard.read', 'Read the clipboard', hint: 'Text and pictures', needs: 'screen.watch'),
       Tick('clipboard.paste', 'Paste into it', hint: 'Text and pictures', needs: 'screen.watch'),
-    ],
-  ),
-  Section(
-    'Files',
-    part: 'files',
-    ticks: [
-      Tick('files.see', 'See the drop folder'),
-      Tick('files.get', 'Get files', hint: 'Out of the drop folder', needs: 'files.see'),
-      Tick('files.send', 'Send files', hint: 'Into the drop folder'),
       Tick(
         'files.drop',
         'Drop files on the screen',
         hint: 'Where the pointer is: the desktop, an open folder, a program',
-        needs: 'files.send',
-        part: 'screen',
+        needs: 'files.send@user',
+        part: 'files',
       ),
     ],
   ),
@@ -65,15 +59,7 @@ const sections = [
     'Terminal and scripts',
     part: 'shell',
     ticks: [
-      Tick('terminal.open@user', 'Terminal', hint: 'As the signed-in user, with all their files'),
-      Tick(
-        'terminal.open@system',
-        'Terminal as System',
-        hint: 'Root on Linux. It can\'t be fully taken back: they could leave themselves another way in',
-      ),
       Tick('terminal.keep', 'Leave terminals running', hint: 'And come back to them'),
-      Tick('scripts.run@user', 'Run scripts', hint: 'As the signed-in user: the same as a terminal'),
-      Tick('scripts.run@system', 'Run scripts as System', hint: 'Root on Linux. It can\'t be fully taken back either'),
       Tick('scripts.wait', 'Scripts for when it\'s off', hint: 'They wait, and run later'),
       Tick('scripts.schedule', 'Schedules', hint: 'Have scripts run again and again'),
     ],
@@ -85,13 +71,6 @@ const sections = [
       Tick('health.numbers', 'Numbers', hint: 'Processor, memory, disks and network, live'),
       Tick('health.history', 'History', hint: 'The same over time', needs: 'health.numbers'),
       Tick('health.processes', 'Processes', hint: 'See what\'s running'),
-      Tick('health.end@user', 'End processes', hint: 'Those of the signed-in user', needs: 'health.processes'),
-      Tick(
-        'health.end@system',
-        'End any process',
-        hint: 'Other accounts\' and the computer\'s own too',
-        needs: 'health.processes',
-      ),
       Tick('health.hardware', 'Hardware', hint: 'The model, disks and graphics card'),
       Tick('health.programs', 'Installed programs'),
       Tick('alerts.see', 'See alerts', hint: 'What\'s watched, and what happened'),
@@ -121,8 +100,88 @@ const sections = [
 
 final _ticks = [for (final section in sections) ...section.ticks];
 
+/// What's done as one of the computer's accounts, which is part of the
+/// permission: that goes after the name, with an @.
+const accountTicks = [
+  Tick('terminal.open', 'Terminal', part: 'shell'),
+  Tick('scripts.run', 'Run scripts', hint: 'The same as a terminal', part: 'shell'),
+  Tick('files.see', 'See the drop folder', part: 'files'),
+  Tick('files.get', 'Get files', hint: 'Out of the drop folder', needs: 'files.see', part: 'files'),
+  Tick('files.send', 'Send files', hint: 'Into the drop folder', part: 'files'),
+  Tick('health.end', 'End processes', hint: 'Those of the account', needs: 'health.processes', part: 'metrics'),
+];
+
+/// One of a computer's accounts, or a kind of them, and what may be done as it:
+/// `user`, `account:NAME`, `any` for any person's, or `system`.
+class AccountSection extends Section {
+  const AccountSection(super.name, this.whose, this.hint, {required super.ticks});
+
+  final String whose, hint;
+
+  static AccountSection of(String whose) {
+    final (name, hint) = switch (whose) {
+      'user' => ('As the signed-in user', 'Whoever is at the computer, with all their files'),
+      'any' => (
+        'As any account',
+        'Every person\'s, without their password. On Linux, one with sudo and no password is as good as root',
+      ),
+      'system' => (
+        'As System',
+        'Root on Linux, where the machine allows it. It can\'t be fully taken back: they could leave themselves another way in',
+      ),
+      _ => ('As ${accountName(whose)}', 'Signed in or not. On Linux, one with sudo and no password is as good as root'),
+    };
+    final system = whose == 'system';
+    return AccountSection(
+      name,
+      whose,
+      hint,
+      ticks: [
+        for (final Tick(:id, :label, :hint, :needs, :part) in accountTicks)
+          // Files are never System's.
+          if (!system || part != 'files')
+            Tick(
+              '$id@$whose',
+              system && id == 'health.end' ? 'End any process' : label,
+              hint: system && id == 'health.end' ? 'The computer\'s own too' : hint,
+              needs: needs == null || needs == 'health.processes' ? needs : '$needs@$whose',
+              part: part,
+            ),
+      ],
+    );
+  }
+}
+
+/// The names there's something of among these.
+List<String> accountsIn(Iterable<String> permissions) => {
+  for (final permission in permissions)
+    if (permission.split('@account:') case [_, ...final name] when name.isNotEmpty) name.join('@account:'),
+}.toList()..sort();
+
+/// What there is to tick for each account: [names] are those by name.
+List<AccountSection> accountSections(List<String> names, bool Function(String part) fits) => [
+  for (final whose in ['user', for (final name in names) 'account:$name', 'any', 'system'])
+    if (AccountSection.of(whose) case AccountSection(:final name, :final hint, :final ticks))
+      if ([
+            for (final tick in ticks)
+              if (fits(tick.part!)) tick,
+          ]
+          case final fitted when fitted.isNotEmpty)
+        AccountSection(name, whose, hint, ticks: fitted),
+];
+
+/// Why a name can't be added; null if it can.
+String? nameProblem(String name) {
+  if (const {'root', 'system', r'nt authority\system'}.contains(name.toLowerCase())) {
+    return 'That\'s System, which has ticks of its own.';
+  }
+  // They go in a list with commas, sealed as text of so many bytes.
+  final odd = name.contains(',') || name.runes.any((rune) => rune < 0x20 || (rune >= 0x7f && rune < 0xa0));
+  return odd || utf8.encode(name).length > 200 ? 'No account is called that.' : null;
+}
+
 const _view = ['screen.watch', 'screen.sound', 'clipboard.read'];
-const _files = ['files.see', 'files.get', 'files.send'];
+const _files = ['files.see@user', 'files.get@user', 'files.send@user'];
 const _power = ['power.lock', 'power.sign-out', 'power.restart', 'power.sleep', 'power.shut-down'];
 const _terminal = ['terminal.open@user', 'terminal.keep', 'scripts.run@user', 'scripts.wait'];
 const _health = [
@@ -203,7 +262,7 @@ List<Section> sectionsFor(bool Function(String part) fits) => [
 /// The sets there are for it, without what it doesn't have.
 List<(String, List<String>)> setsFor(bool Function(String part) fits) {
   final there = {
-    for (final section in sectionsFor(fits))
+    for (final section in [...sectionsFor(fits), ...accountSections(const [], fits)])
       for (final tick in section.ticks) tick.id,
   };
   return [
@@ -218,36 +277,77 @@ List<(String, List<String>)> setsFor(bool Function(String part) fits) {
   ];
 }
 
+/// What's ticked before anything is chosen: nothing that opens a terminal.
+List<String> firstSet(bool Function(String part) fits) => [
+  ...?setsFor(fits).where((set) => !hasAsAny(set.$2, 'terminal.open')).firstOrNull?.$2,
+];
+
 bool same(List<String> one, List<String> other) => one.length == other.length && one.every(other.contains);
+
+/// Every one there is, each by itself.
+Set<String> _each(List<String> permissions) => {
+  for (final permission in permissions)
+    if (permission == '*')
+      for (final tick in _ticks) tick.id
+    else if (permission.startsWith('*@'))
+      for (final whose in permission == '*@*' ? const ['any', 'system'] : [permission.substring(2)])
+        for (final tick in AccountSection.of(whose).ticks) tick.id
+    else
+      permission,
+};
+
+String? _needsOf(String id) {
+  final at = id.indexOf('@');
+  final ticks = at < 0 ? _ticks : AccountSection.of(id.substring(at + 1)).ticks;
+  return ticks.where((tick) => tick.id == id).firstOrNull?.needs;
+}
+
+/// Whether it's had only because "any account" is: it goes with that tick.
+bool implied(List<String> permissions, String id) =>
+    id.contains('@') && has(permissions, id) && !_each(permissions).contains(id);
 
 /// With a tick changed, and what goes with it: "Mouse and keyboard" ticks
 /// "Watch the screen", and goes when that does.
 List<String> ticked(List<String> permissions, String id, {required bool on}) {
-  // Every one there is, each by itself.
-  final all = {
-    for (final tick in _ticks)
-      if (has(permissions, tick.id)) tick.id,
-    for (final permission in permissions)
-      if (!permission.startsWith('*')) permission,
-  };
+  final all = _each(permissions);
   if (on == all.contains(id)) return permissions;
   if (on) {
-    for (String? next = id; next != null;) {
-      all.add(next);
-      next = _ticks.where((tick) => tick.id == next).firstOrNull?.needs;
+    for (String? next = id; next != null; next = _needsOf(next)) {
+      if (!has([...all], next)) all.add(next);
     }
   } else {
-    final gone = [id];
-    for (var index = 0; index < gone.length; index++) {
-      all.remove(gone[index]);
-      gone.addAll([
-        for (final tick in _ticks)
-          if (tick.needs == gone[index]) tick.id,
-      ]);
+    bool unmet(String one) => switch (_needsOf(one)) {
+      final need? => !has([...all], need),
+      null => false,
+    };
+    // Those that did without before still do.
+    final kept = [...all.where((one) => !unmet(one))];
+    all.remove(id);
+    for (List<String>? gone; gone == null || gone.isNotEmpty;) {
+      gone = [
+        for (final one in kept)
+          if (all.contains(one) && unmet(one)) one,
+      ];
+      all.removeAll(gone);
     }
   }
   return [...all];
 }
+
+/// All there is as an account, taken away.
+List<String> withoutAccount(List<String> permissions, String name) => [
+  for (final permission in permissions)
+    if (!permission.endsWith('@account:$name')) permission,
+];
+
+const _parts = [
+  ('Screen', ['screen', 'clipboard']),
+  ('Files', ['files']),
+  ('Terminal and scripts', ['terminal', 'scripts']),
+  ('Health', ['health', 'alerts.see']),
+  ('Power', ['power']),
+  ('The machine', ['config', 'machine', 'alerts.change']),
+];
 
 bool _anything(String part) => true;
 
@@ -257,15 +357,17 @@ String summary(List<String> permissions, [bool Function(String part) fits = _any
     if (same(permissions, set)) return name;
   }
   if (has(permissions, '*@*')) return 'Owner';
+  final all = _each(permissions);
   final parts = [
-    for (final Section(:name, :ticks) in sections)
-      if (ticks.any((tick) => has(permissions, tick.id))) name,
+    for (final (part, names) in _parts)
+      if (all.any((id) => names.any(id.startsWith))) part,
   ];
-  return switch (parts.length) {
-    0 => 'None',
-    final some when some == sections.length => 'A bit of everything',
-    _ => parts.join(', '),
-  };
+  if (parts.isEmpty) return 'None';
+  // As the signed-in user goes without saying.
+  bool some(String whose) => all.any((id) => id.endsWith('@$whose'));
+  final others = [...accountsIn(all), if (some('any')) 'any account', if (some('system')) 'System'];
+  final as = others.isEmpty ? '' : ' (${some('user') ? 'also ' : ''}as ${others.join(', ')})';
+  return '${parts.length == _parts.length ? 'A bit of everything' : parts.join(', ')}$as';
 }
 
 extension Access on Machine {

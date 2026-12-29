@@ -4,9 +4,11 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'accounts.dart';
 import 'controls.dart';
 import 'local_files.dart';
 import 'machine_filter.dart';
+import 'permissions.dart' hide summary;
 import 'main.dart';
 import 'saved_scripts.dart';
 import 'schedules.dart';
@@ -54,7 +56,7 @@ Color _toneOf(Bucket bucket) => switch (bucket) {
 class ScriptForm {
   final script = TextEditingController(), name = TextEditingController();
   int minutes = 10;
-  bool system = false;
+  String account = 'user';
   Duration wait = _waits.first.$1;
 
   /// The kind chosen, if any was.
@@ -85,7 +87,7 @@ class ScriptForm {
       name: title.isEmpty ? nameOf(text) : title,
       language: language,
       minutes: minutes,
-      system: system && language != 'shell',
+      account: account,
       script: text,
     );
   }
@@ -95,7 +97,7 @@ class ScriptForm {
     script.text = terms.script;
     name.text = terms.name;
     minutes = terms.minutes;
-    system = terms.system;
+    account = terms.account;
     language = terms.language;
     savedId = id;
   }
@@ -116,7 +118,7 @@ class ScriptForm {
     script.text = text;
     name.text = schedule.name;
     minutes = schedule.minutes;
-    system = schedule.system;
+    account = schedule.account;
     language = schedule.language;
     scheduled = true;
     when = schedule.when;
@@ -130,7 +132,8 @@ class ScriptForm {
     script.clear();
     name.clear();
     minutes = 10;
-    system = scheduled = false;
+    account = 'user';
+    scheduled = false;
     when = const When();
     catchUp = true;
     editing = null;
@@ -384,7 +387,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
     final machines = [
       for (final machine in widget.machines)
         if (failed.contains(machine.id) &&
-            unable(machine, language: sent.language, system: sent.system, takes: _takes(machine)) == null)
+            unable(machine, language: sent.language, account: sent.account, takes: _takes(machine)) == null)
           machine,
     ];
     if (machines.isEmpty) return;
@@ -394,7 +397,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
           name: sent.name,
           language: sent.language,
           minutes: sent.minutes,
-          system: sent.system,
+          account: sent.account,
           script: sent.script!,
           wait: sent.wait ?? _waits.first.$1,
           machines: machines,
@@ -642,7 +645,7 @@ class _ScriptsPageState extends State<ScriptsPage> {
           Text(sent.name, style: Theme.of(context).textTheme.titleLarge),
           Text(
             [
-              '${languageLabel(sent.language)}${sent.system ? ' as ${systemName(sent.language)}' : ''}',
+              '${languageLabel(sent.language)}${asWhom(sent.account, sent.language)}',
               _when(sent.at),
               if (!sent.mine) 'sent by someone it\'s shared with',
               if (sent.schedule != null) 'on a schedule',
@@ -855,7 +858,7 @@ class _SavedListState extends State<_SavedList> {
         style: const TextStyle(fontWeight: FontWeight.w600),
       ),
       Text(
-        '${languageLabel(terms.language)}${terms.system ? ' as ${systemName(terms.language)}' : ''} · saved ${_when(at).substring(0, 10)}',
+        '${languageLabel(terms.language)}${asWhom(terms.account, terms.language)} · saved ${_when(at).substring(0, 10)}',
         style: const TextStyle(fontSize: 12, color: Hawk.fg3),
       ),
       Text(
@@ -911,10 +914,10 @@ class _Composer extends StatelessWidget {
     ];
     final kind =
         offered.where((language) => language.id == form.language).firstOrNull ?? offered.firstOrNull ?? languages.first;
-    final system = form.system;
+    final account = form.account;
     final scheduled = form.scheduled;
     String? why(Machine machine) =>
-        unable(machine, language: kind.id, system: system, scheduled: scheduled, takes: takes(machine));
+        unable(machine, language: kind.id, account: account, scheduled: scheduled, takes: takes(machine));
     final editing = form.editing;
     // One that's offline keeps the schedule as it was.
     final remove = [
@@ -954,7 +957,7 @@ class _Composer extends StatelessWidget {
           name: terms.name,
           language: kind.id,
           minutes: form.minutes,
-          system: system,
+          account: account,
           script: script,
           wait: form.wait,
           machines: targets,
@@ -1048,14 +1051,19 @@ class _Composer extends StatelessWidget {
         ),
         _named(
           'Run it as',
-          Select(
+          AccountPicker(
+            // Another form's, if what was typed there wasn't used.
+            key: ObjectKey(form),
             label: 'Run it as',
-            options: [
-              (false, 'Whoever is signed in'),
-              (true, '${systemName(kind.id)}, on your own machines that allow it'),
+            offered: [
+              (id: 'user', name: null),
+              for (final name in accountsIn(machines.expand((machine) => machine.permissions)))
+                (id: 'account:$name', name: name),
+              (id: 'system', name: '${systemName(kind.id)}, where a machine allows it'),
             ],
-            value: system,
-            onChanged: (system) => _change(() => form.system = system),
+            value: account,
+            any: machines.any((machine) => machine.may('scripts.run@any')),
+            onChanged: (account) => _change(() => form.account = account),
           ),
         ),
         if (editing == null)
@@ -1325,7 +1333,7 @@ class _ScheduleEntry extends StatelessWidget {
                 Text(
                   [
                     schedule.when.described,
-                    '${languageLabel(schedule.language)}${schedule.system ? ' as ${systemName(schedule.language)}' : ''}',
+                    '${languageLabel(schedule.language)}${asWhom(schedule.account, schedule.language)}',
                     if (schedule.catchUp) 'made up for if missed',
                   ].join(' · '),
                   style: Hawk.mono.copyWith(fontSize: 11.5, color: Hawk.fg3),
@@ -1513,7 +1521,7 @@ class _ReviewState extends State<_Review> {
 
   @override
   Widget build(BuildContext context) {
-    final ScriptOrder(:machines, :name, :language, :system, :plan, :wait) = widget.order;
+    final ScriptOrder(:machines, :name, :language, :account, :plan, :wait) = widget.order;
     final off = machines.length - _here.length;
     final on = _plural(machines.length, 'machine');
     final how = plan == null ? '' : '. ${plan.when.described}, by its own clock';
@@ -1529,7 +1537,7 @@ class _ReviewState extends State<_Review> {
         spacing: 12,
         children: [
           Text(
-            '"$name" will run${system ? ' as ${systemName(language)}' : ''} on each of these$how:',
+            '"$name" will run${asWhom(account, language)} on each of these$how:',
             style: const TextStyle(height: 1.5),
           ),
           Container(

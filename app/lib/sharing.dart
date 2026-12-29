@@ -81,8 +81,8 @@ class _SharingPanelState extends State<SharingPanel> {
   String get _relay => _client.relay();
   String get _fleet => widget.machine.fleet!;
 
-  /// The set to start from: without a screen there's nothing to view.
-  List<String> get _usual => setsFor(widget.machine.hasPart).first.$2;
+  /// To start from: without a screen there's nothing to view.
+  List<String> get _usual => firstSet(widget.machine.hasPart);
 
   @override
   void initState() {

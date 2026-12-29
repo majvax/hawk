@@ -1638,7 +1638,7 @@ void main() {
         'email': '$name@example.com',
         'publicKey': 'key of $name',
       };
-      await tester.enterText(find.byType(TextField).last, '$name@example.com');
+      await tester.enterText(find.byType(TextField).first, '$name@example.com');
       await tester.pumpAndSettle();
       await press(tester, 'SHARE');
     }
@@ -1699,6 +1699,29 @@ void main() {
     await press(tester, '+1 H');
     expect(client.shared['Living room PC']!.first.until, 4000003600);
 
+    // As an account of the computer's, by its name.
+    await press(tester, 'CHANGE');
+    final name = find.byWidgetPredicate(
+      (one) => one is TextField && one.decoration?.hintText == r'Another: kim, or CORP\kim',
+    );
+    for (final (typed, problem) in [('root', findsOneWidget), ('web', findsNothing)]) {
+      await tester.ensureVisible(name);
+      await tester.enterText(name, typed);
+      await press(tester, 'ADD');
+      expect(find.textContaining('That\'s System'), problem);
+    }
+    Finder underWeb(String label) => find.descendant(
+      of: find.ancestor(of: find.text('REMOVE WEB'), matching: find.byType(Column)).first,
+      matching: find.text(label),
+    );
+    await tester.ensureVisible(underWeb('Terminal'));
+    await tester.tap(underWeb('Terminal'));
+    await tester.pumpAndSettle();
+    await picture(tester, 'sharing-accounts-desktop');
+    await press(tester, 'SAVE');
+    expect(client.shared['Living room PC']!.first.permissions, contains('terminal.open@account:web'));
+    expect(find.textContaining('(as web)'), findsOneWidget);
+
     await press(tester, 'REVOKE');
     expect(client.changes.last, 'share Living room PC by share of friend');
     await press(tester, 'CONFIRM');
@@ -1716,7 +1739,7 @@ void main() {
     client.answers['POST /api/users/lookup'] = {'userId': 9, 'email': 'friend@example.com', 'publicKey': 'a new key'};
     await press(tester, 'Living room PC');
     await press(tester, 'SHARING');
-    await tester.enterText(find.byType(TextField), 'friend@example.com');
+    await tester.enterText(find.byType(TextField).first, 'friend@example.com');
     await tester.pumpAndSettle();
     await press(tester, 'SHARE');
     expect(find.textContaining('F00D BEEF of the key before'), findsOneWidget);
@@ -2646,6 +2669,7 @@ void main() {
       id: 'id of $name',
       up: up,
       name: name,
+      account: up ? 'user' : 'account:web',
       size: 3 * 1024 * 1024,
       moved: moved,
       state: state,
@@ -2660,7 +2684,17 @@ void main() {
     Future<void> show(List<Transfer> transfers, {List<RemoteFile> there = remote}) async {
       client.events.add(
         AppEvent.files(
-          files: FilesNow(dir: r'C:\Users\you\Downloads\Hawk', remote: there, transfers: transfers, places: false),
+          files: FilesNow(
+            account: 'user',
+            accounts: const [
+              OfferedAccount(id: 'user', name: r'PC\you'),
+              OfferedAccount(id: 'account:web', name: 'web'),
+            ],
+            dir: r'C:\Users\you\Downloads\Hawk',
+            remote: there,
+            transfers: transfers,
+            places: false,
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -2669,6 +2703,11 @@ void main() {
     await show(const []);
     expect(find.textContaining('700.0 MB'), findsOneWidget);
     await press('Refresh');
+    await tester.tap(find.text(r'Signed-in user (PC\you)').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('web').last);
+    await tester.pumpAndSettle();
+    expect(client.calls.removeLast(), 'files of account:web');
     dialogs.chosen = ['photo.jpg', 'broken', 'report.pdf'];
     await press('Send files');
     expect(client.calls, ['list files', 'upload photo.jpg', 'upload report.pdf']);
@@ -2796,7 +2835,11 @@ void main() {
     await tester.pumpAndSettle(const Duration(seconds: 5));
     await drop(['one', 'broken', 'two']);
     expect(find.textContaining('broken: it can\'t be read'), findsOneWidget);
-    expect(client.calls.where((call) => call.startsWith('upload')), ['upload a photo.jpg', 'upload one', 'upload two']);
+    expect(client.calls.where((call) => call.startsWith('upload')), [
+      'upload a photo.jpg to user',
+      'upload one to user',
+      'upload two to user',
+    ]);
     await tester.pumpAndSettle(const Duration(seconds: 5));
 
     // A machine that can takes them where they're let go: its pointer goes along,
@@ -2806,6 +2849,7 @@ void main() {
         id: 'id of two',
         up: true,
         name: 'two',
+        account: 'user',
         size: 1,
         moved: 1,
         state: TransferState.done,
@@ -2814,7 +2858,7 @@ void main() {
       );
       client.events.add(
         AppEvent.files(
-          files: FilesNow(remote: const [], transfers: [transfer], places: true),
+          files: FilesNow(account: 'user', accounts: const [], remote: const [], transfers: [transfer], places: true),
         ),
       );
       await tester.pumpAndSettle();
@@ -2831,7 +2875,7 @@ void main() {
       [640.0, 417.0],
     ]);
     expect(client.pointer, (0.5, 0.5));
-    expect(client.calls, ['upload one', 'upload two', 'place id of one, id of two at 0.50 0.50']);
+    expect(client.calls, ['upload one to user', 'upload two to user', 'place id of one, id of two at 0.50 0.50']);
     expect(find.text('Sending 2 items there.'), findsOneWidget);
     await tester.pumpAndSettle(const Duration(seconds: 5));
 
@@ -2850,7 +2894,7 @@ void main() {
       'file:///home/you/one',
       [640.0, 10.0],
     ]);
-    expect(client.calls, ['upload one']);
+    expect(client.calls, ['upload one to user']);
   }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 
   void say(FakeClient client, int op, Map<String, Object?> header, [String data = '']) =>
@@ -2887,8 +2931,11 @@ void main() {
     // Not pumpAndSettle: a cursor blinks from here on.
     await tester.pump();
     const offer = {
-      'user': 'you',
-      'system': 'root',
+      'accounts': [
+        {'id': 'user', 'name': 'you'},
+        {'id': 'account:web', 'name': 'web'},
+        {'id': 'system', 'name': 'root'},
+      ],
       'shells': [
         {
           'id': 'bash',
@@ -2899,7 +2946,7 @@ void main() {
         {
           'id': 'fish',
           'name': 'fish',
-          'accounts': ['user', 'system'],
+          'accounts': ['user', 'account:web', 'system'],
           'bits': <int>[],
         },
       ],

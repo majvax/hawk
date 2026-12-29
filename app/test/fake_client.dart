@@ -111,9 +111,12 @@ class FakeClient implements Client {
   void listFiles() => calls.add('list files');
 
   @override
-  Future<String> upload({required String name, required LocalFile from}) async {
+  void chooseFiles({required String account}) => calls.add('files of $account');
+
+  @override
+  Future<String> upload({required String name, required LocalFile from, String? account}) async {
     if (name == 'broken') throw 'it can\'t be read';
-    calls.add('upload $name');
+    calls.add('upload $name${account == null ? '' : ' to $account'}');
     return 'id of $name';
   }
 
@@ -382,7 +385,7 @@ class FakeClient implements Client {
       'name': script.name,
       'language': script.language,
       'minutes': script.minutes,
-      if (script.system) 'account': 'system',
+      'account': script.account,
       'state': 'waiting',
       'sent': 5,
     };
@@ -461,7 +464,7 @@ Machine machine(
   hasShell: true,
   hasFiles: hasScreen,
   canShell: hasAsAny(_allowed(permissions, added), 'terminal.open'),
-  canUseFiles: hasScreen && has(_allowed(permissions, added), 'files.send'),
+  canUseFiles: hasScreen && has(_allowed(permissions, added), 'files.send@user'),
   canPower: hasScreen && has(_allowed(permissions, added), 'power.lock'),
   canSleep: true,
   canHibernate: false,

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
+import 'accounts.dart';
 import 'schedules.dart';
 import 'script_results.dart';
 import 'permissions.dart';
@@ -35,9 +36,6 @@ const List<Language> languages = [
   (id: 'cmd', label: 'Command Prompt', hint: 'For Windows, as a batch file'),
 ];
 
-/// The account with full control where such a script runs.
-String systemName(String language) => language == 'shell' ? 'root' : 'SYSTEM';
-
 String languageLabel(String id) => languages.where((language) => language.id == id).firstOrNull?.label ?? id;
 
 /// What to run, and where.
@@ -46,7 +44,7 @@ class ScriptOrder {
     required this.name,
     required this.language,
     required this.minutes,
-    required this.system,
+    required this.account,
     required this.script,
     required this.machines,
     this.wait,
@@ -55,7 +53,9 @@ class ScriptOrder {
 
   final String name, language, script;
   final int minutes;
-  final bool system;
+
+  /// As whom it runs.
+  final String account;
   final List<Machine> machines;
 
   /// How long it waits for those that are off now. Without it, they get it if
@@ -85,7 +85,7 @@ class SchedulePlan {
 String? unable(
   Machine machine, {
   required String language,
-  required bool system,
+  required String account,
   bool scheduled = false,
   List<String> takes = const [],
 }) {
@@ -95,8 +95,8 @@ String? unable(
   if (runs.isEmpty) return 'scripts are off, or its Hawk is too old';
   if (!runs.contains(language)) return 'no ${languageLabel(language)}';
   if (scheduled && !machine.may('scripts.schedule')) return 'you may not schedule on it';
-  if (system) return machine.may('scripts.run@system') ? null : 'you may not use ${systemName(language)}';
-  return machine.may('scripts.run@user') ? null : 'you may only use ${systemName(language)}';
+  if (machine.may('scripts.run@$account')) return null;
+  return account == 'user' ? 'you may only use other accounts' : 'you may not run them${asWhom(account, language)}';
 }
 
 /// One script on one machine.
@@ -288,7 +288,7 @@ class ScriptRunner extends ChangeNotifier {
       name: order.name,
       language: order.language,
       minutes: order.minutes,
-      system: order.system,
+      account: order.account,
       at: DateTime.now(),
       mine: true,
       script: order.script,
@@ -452,7 +452,7 @@ class ScriptRunner extends ChangeNotifier {
       name: sent.name,
       language: sent.language,
       minutes: sent.minutes,
-      system: sent.system,
+      account: sent.account,
       script: sent.script!,
     );
     Future<void> leave() => _client.leaveScript(
@@ -651,7 +651,7 @@ class ScriptRunner extends ChangeNotifier {
       'when': plan.when.toJson(),
       'catch_up': plan.catchUp,
       'paused': plan.paused,
-      if (order.system) 'account': 'system',
+      'account': order.account,
     };
     _askedForSchedules = true;
     _plans[id] = Schedule(
@@ -659,7 +659,7 @@ class ScriptRunner extends ChangeNotifier {
       name: order.name,
       language: order.language,
       minutes: order.minutes,
-      system: order.system,
+      account: order.account,
       when: plan.when,
       catchUp: plan.catchUp,
       paused: plan.paused,
@@ -1006,7 +1006,7 @@ class ScriptRunner extends ChangeNotifier {
         'language': sent.language,
         'minutes': sent.minutes,
         'length': bytes.length,
-        if (sent.system) 'account': 'system',
+        'account': sent.account,
       };
       _sayScript(machine, ScriptOp.run, header, bytes);
     } else {
@@ -1190,7 +1190,7 @@ class ScriptRunner extends ChangeNotifier {
       name: name is String ? name : 'Script',
       language: language is String ? language : '',
       minutes: minutes is int ? minutes : 0,
-      system: run['account'] == 'system',
+      account: accountOf(run['account']),
       at: DateTime.fromMillisecondsSinceEpoch(at is int ? at : 0),
       mine: run['mine'] != false,
       schedule: schedule is String ? schedule : null,
