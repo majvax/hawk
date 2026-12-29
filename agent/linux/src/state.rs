@@ -182,21 +182,33 @@ impl Folder {
         Ok(ScriptFolder { path })
     }
 
-    /// The changes to its fleet that are known here. One that was cut off as
-    /// it was written was never gone by, and the relay has it. Anything else
-    /// that can't be read isn't passed over: it could be hiding that someone's
-    /// access was taken away.
+    /// The changes to its fleet that are known here, up to the first that can't
+    /// be read: one cut off as it was written, say. The relay has the rest.
+    /// With none at all there's no telling whose this machine is.
     pub fn changes(&self) -> Result<Vec<Signed>, String> {
         let path = self.path.join(FLEET);
-        let failed = |error: std::io::Error| format!("{}: {error}", path.display());
-        let text = fs::read_to_string(&path).map_err(failed)?;
-        let whole = text.rfind('\n').map_or(0, |end| end + 1);
-        if whole < text.len() {
-            let file = OpenOptions::new().write(true).open(&path).map_err(failed)?;
-            file.set_len(whole as u64).map_err(failed)?;
-        }
-        let damaged = |_| format!("{} is damaged; enroll again", path.display());
-        text[..whole].lines().map(|line| serde_json::from_str(line).map_err(damaged)).collect()
+        let text = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let whole = text.split_inclusive(|&byte| byte == b'\n').filter(|line| line.ends_with(b"\n"));
+        let changes: Vec<Signed> = whole.map_while(|line| serde_json::from_slice(line).ok()).collect();
+        if changes.is_empty() { Err(format!("{} is damaged; enroll again", path.display())) } else { Ok(changes) }
+    }
+
+    /// Drops what comes after the first `count` changes, so that what's added
+    /// follows them.
+    pub fn keep_changes(&self, count: usize) -> Result<(), String> {
+        let path = self.path.join(FLEET);
+        let cut = || {
+            let text = fs::read(&path)?;
+            let kept: usize = text.split_inclusive(|&byte| byte == b'\n').take(count).map(<[u8]>::len).sum();
+            if kept < text.len() {
+                tracing::warn!("some of this machine's fleet's changes weren't kept whole; the relay has them");
+                let file = OpenOptions::new().write(true).open(&path)?;
+                file.set_len(kept as u64)?;
+                file.sync_all()?;
+            }
+            Ok(())
+        };
+        cut().map_err(|error: std::io::Error| format!("{}: {error}", path.display()))
     }
 
     /// Returns once they're on the disk.
@@ -383,8 +395,16 @@ pub mod tests {
         let mut file = OpenOptions::new().append(true).open(&list).unwrap();
         file.write_all(b"{\"statement\":").unwrap();
         assert_eq!(folder.changes().unwrap().len(), 3);
+        folder.keep_changes(3).unwrap();
         folder.add_changes(&[change("fourth")]).unwrap();
         assert_eq!(folder.changes().unwrap().last(), Some(&change("fourth")));
+        // Or something else happened to one, and it goes on from before that.
+        file.write_all(b"\xff\xfe\n").unwrap();
+        folder.add_changes(&[change("sixth")]).unwrap();
+        assert_eq!(folder.changes().unwrap().len(), 4);
+        folder.keep_changes(3).unwrap();
+        folder.add_changes(&[change("another fourth")]).unwrap();
+        assert_eq!(folder.changes().unwrap()[2..], [change("third"), change("another fourth")]);
         let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
         assert_eq!([&scratch.0, &scratch.0.join(MACHINE), &list].map(|path| mode(path)), [0o700, 0o600, 0o600]);
 

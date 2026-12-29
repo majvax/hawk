@@ -123,7 +123,7 @@ pub fn refusal(who: &Admission, asked: &Message) -> Option<Message> {
             return Some(Message { op: op::LISTING, header: nothing.to_string().into_bytes(), data: Vec::new() });
         }
         op::OFFER | op::CHUNK => may::FILES_SEND,
-        op::FETCH => may::FILES_GET,
+        op::FETCH | op::ACK => may::FILES_GET,
         _ => return None,
     };
     (!who.may(needed)).then(|| error(asked, "you may not do that with this machine's files"))

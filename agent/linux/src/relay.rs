@@ -326,9 +326,9 @@ impl Views {
         screen.act(input, &display);
     }
 
-    /// Lets go of what only this viewer, who is gone, held down.
+    /// Lets go of what only this viewer held down, who is gone or may no
+    /// longer control the machine.
     fn let_go(&mut self, viewer: u64) {
-        self.counting.remove(&viewer);
         for what in self.held.remove(&viewer).unwrap_or_default() {
             if let Some(screen) = &self.screen
                 && !self.held.values().any(|held| held.contains(&what))
@@ -344,6 +344,7 @@ impl Agent {
         let (key, changes) = (to_base64(machine.key.public_key()), folder.changes()?);
         let access = Access::new(machine.id.clone(), key, &changes, folder.notes()?)
             .map_err(|why| format!("what's kept of its fleet doesn't hold up ({why}); enroll again"))?;
+        folder.keep_changes(usize::try_from(access.number()).unwrap_or(usize::MAX))?;
         let relay = config.relay().ok_or("its config doesn't say where its relay is: url, in [[relay]]")?;
         let Has { shells, scripts, files, desk, metrics } = has;
         Ok(Self { folder, machine, relay, config, access, shells, scripts, files, desk, metrics })
@@ -468,6 +469,8 @@ impl Agent {
                 reply = next_file(&mut filed) => send(&mut link, &mut views.hub, Channel::File, [reply]).await?,
                 Some(list) = listed.recv() => send(&mut link, &mut views.hub, Channel::Metrics, [list]).await?,
                 sample = next_sample(&mut samples), if !views.counting.is_empty() => {
+                    let hub = &views.hub;
+                    views.counting.retain(|viewer| hub.admission(*viewer).is_some_and(|who| who.may(may::NUMBERS)));
                     let to_all: Vec<Reply> = views.counting.iter().map(|viewer| (*viewer, sample.clone())).collect();
                     send(&mut link, &mut views.hub, Channel::Metrics, to_all).await?;
                 }
@@ -756,6 +759,12 @@ impl Agent {
             self.drop_viewer(*viewer);
             views.let_go(*viewer);
             link.say(rejection).await?;
+        }
+        let holding: Vec<u64> = views.held.keys().copied().collect();
+        for viewer in holding {
+            if views.hub.admission(viewer).is_none_or(|who| !who.may(may::CONTROL)) {
+                views.let_go(viewer);
+            }
         }
         if fewer {
             rekey(views, link).await?;
