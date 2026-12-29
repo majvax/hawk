@@ -312,6 +312,19 @@ export const listActivity = (filter: ActivityFilter) =>
 export const listAllActivity = (filter: ActivityFilter) =>
   request<ActivityPage>("GET", `/api/admin/audit${activityQuery(filter)}`);
 
+// Everyone's machines, for those who run the relay; null when its settings
+// don't show them (relay/src/sight.rs).
+export interface ListedMachine {
+  name: string;
+  owner: string;
+  online: boolean;
+  lastSeenAt: number | null; // null if it's online, or never was
+  version: string | null; // while it's online
+  viewers: number | null; // null when what's done on machines isn't shown
+}
+
+export const listEveryMachine = () => request<ListedMachine[] | null>("GET", "/api/admin/machines");
+
 // Who runs the relay (relay/src/relay_groups.rs).
 export interface RelayGroup {
   id: number;

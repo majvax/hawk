@@ -48,6 +48,7 @@ export interface ActivityEvent {
 export interface ActivityPage {
   events: ActivityEvent[]; // newest first
   next: number | null; // pass as `before` for the next page
+  sees?: { actions: boolean; machines: boolean }; // of everyone's: what's in it (relay/src/sight.rs)
 }
 
 export interface ActivityFilter {
