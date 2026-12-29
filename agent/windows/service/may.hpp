@@ -87,6 +87,8 @@ inline constexpr std::string_view shut_down = "power.shut-down";
 
 inline constexpr std::string_view config_see = "config.see";
 inline constexpr std::string_view config_change = "config.change";
+// To let people do more: turn terminals on, or files.
+inline constexpr std::string_view config_loosen = "config.loosen";
 inline constexpr std::string_view alerts_change = "alerts.change";
 
 // A permission that's as one of the computer's accounts.

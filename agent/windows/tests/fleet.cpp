@@ -23,12 +23,19 @@ struct May {
     std::vector<std::string> lacks;
 };
 
+// What a fleet's machines go by.
+struct Holds {
+    std::string fleet;
+    std::string are;
+};
+
 struct Example {
     std::string                                 name;
     bool                                        fresh = false;
     std::vector<hawk::service::SignedStatement> changes;
     std::optional<std::string>                  refused;
     std::vector<May>                            may;
+    std::vector<Holds>                          settings;
 };
 
 struct Examples {
@@ -90,6 +97,15 @@ std::string problem(const std::vector<hawk::service::SignedStatement>& base, con
             }
         }
     }
+    for (const auto& [id, are] : example.settings) {
+        std::string held;
+        for (const auto& [key, setting] : fleet->settings(id)) {
+            held += (held.empty() ? "" : ",") + std::string(setting.looser ? "+" : "") + key + "=" + setting.value;
+        }
+        if (held != are) {
+            return "the settings of " + id + " are " + held;
+        }
+    }
     return {};
 }
 
@@ -99,7 +115,8 @@ template <>
 struct glz::meta<Example> {
     using T = Example;
     static constexpr auto value =
-        object("name", &T::name, "new", &T::fresh, "changes", &T::changes, "refused", &T::refused, "may", &T::may);
+        object("name", &T::name, "new", &T::fresh, "changes", &T::changes, "refused", &T::refused, "may", &T::may, "settings",
+               &T::settings);
 };
 
 int main() {

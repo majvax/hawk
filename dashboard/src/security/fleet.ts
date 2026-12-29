@@ -68,10 +68,55 @@ export class Permissions {
   }
 }
 
+export interface Setting {
+  value: string;
+  // Whoever signed it says that it lets people do more than the other values
+  // would. A machine that finds one unsaid takes the strictest value instead.
+  looser: boolean;
+}
+
+// What a fleet says of its machines' settings, by name: `shell.enabled`. In a
+// change they're `shell.enabled=false`, with a `+` before those that let
+// people do more (see fleet.rs).
+export type Settings = ReadonlyMap<string, Setting>;
+
+export function readSettings(text: string): Settings | null {
+  const all = new Map<string, Setting>();
+  for (const item of text === "" ? [] : text.split(",")) {
+    const [, plus, key, value] = /^(\+?)([a-z_]+\.[a-z_]+)=([a-z0-9-]{1,40})$/.exec(item) ?? [];
+    // Twice would be two answers.
+    if (key === undefined || value === undefined || all.has(key)) return null;
+    all.set(key, { value, looser: plus === "+" });
+  }
+  return all;
+}
+
+// In the order every reader writes them.
+export const writeSettings = (settings: Settings): string =>
+  [...settings]
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([key, { value, looser }]) => `${looser ? "+" : ""}${key}=${value}`)
+    .join(",");
+
+// Whether they may let people do more than `before` did: something says so, or
+// something that didn't is gone, and may have held them back.
+export function loosens(settings: Settings, before: Settings): boolean {
+  const same = (key: string, { value }: Setting): boolean => {
+    const old = before.get(key);
+    return old !== undefined && old.looser && old.value === value;
+  };
+  return (
+    [...settings].some(([key, setting]) => setting.looser && !same(key, setting)) ||
+    [...before].some(([key, { looser }]) => !looser && !settings.has(key))
+  );
+}
+
 export interface Inner {
   name: string;
   // null for the top one.
   parent: string | null;
+  // For the machines in it, and in the fleets inside that don't say otherwise.
+  settings: Settings;
 }
 
 export interface FleetMachine {
@@ -125,7 +170,7 @@ export class Fleet {
     change.hasOnly("name", "address");
     const [name, address] = [change.text("name"), change.text("address")];
     const fleet = new Fleet(change.fleet, change.by, address, 1, change.hash, change.time);
-    fleet.fleets.set(change.fleet, { name, parent: null });
+    fleet.fleets.set(change.fleet, { name, parent: null, settings: new Map() });
     return fleet;
   }
 
@@ -206,6 +251,24 @@ export class Fleet {
     return false;
   }
 
+  // `fleet` and those it's in, up to the top one.
+  upwards(fleet: string): { id: string; inner: Inner }[] {
+    const all: { id: string; inner: Inner }[] = [];
+    for (let id: string | null = fleet; id !== null; ) {
+      const inner: Inner | undefined = this.fleets.get(id);
+      if (inner === undefined) break;
+      all.push({ id, inner });
+      id = inner.parent;
+    }
+    return all;
+  }
+
+  // What holds for machines in `fleet`: of each setting, what the nearest says
+  // that says something.
+  settings(fleet: string): Settings {
+    return new Map(this.upwards(fleet).reverse().flatMap(({ inner }) => [...inner.settings]));
+  }
+
   has(place: Place): boolean {
     const id = place.slice(place.indexOf(":") + 1);
     return place.startsWith("machine:") ? this.machines.has(id) : this.fleets.has(id);
@@ -258,7 +321,7 @@ export class Fleet {
         const [id, name, parent] = [change.id("id"), change.text("name"), change.id("parent")];
         unfit(this.fleets.has(id) || !this.fleets.has(parent));
         this.needs(change, "fleets.create", `fleet:${parent}`);
-        this.fleets.set(id, { name, parent });
+        this.fleets.set(id, { name, parent, settings: new Map() });
         return;
       }
       case "rename-fleet": {
@@ -280,6 +343,17 @@ export class Fleet {
         this.needs(change, "fleets.remove", `fleet:${id}`);
         this.forget(`fleet:${id}`);
         this.fleets.delete(id);
+        return;
+      }
+      case "settings": {
+        change.hasOnly("id", "settings");
+        const [id, settings] = [change.id("id"), readSettings(change.get("settings"))];
+        const fleet = this.fleets.get(id);
+        if (settings === null) throw new Refused("malformed");
+        if (fleet === undefined) throw new Refused("unfit");
+        this.needs(change, "config.change", `fleet:${id}`);
+        if (loosens(settings, fleet.settings)) this.needs(change, "config.loosen", `fleet:${id}`);
+        this.fleets.set(id, { ...fleet, settings });
         return;
       }
       case "add-machine": {
@@ -305,6 +379,7 @@ export class Fleet {
           const isNew = this.reaches(covers, there) && !this.reaches(covers, here);
           if (isNew && !held.includes(permissions)) throw new Refused("not allowed");
         }
+        if (loosens(this.settings(fleet), this.settings(machine.fleet))) this.needs(change, "config.loosen", here);
         this.machines.set(id, { ...machine, fleet });
         return;
       }

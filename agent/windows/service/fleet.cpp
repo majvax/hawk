@@ -111,7 +111,50 @@ std::string at_machine(std::string_view id) {
     return std::format("machine:{}", id);
 }
 
+// Of a table in a machine's config, or a setting in it.
+bool is_name(std::string_view text) {
+    return !text.empty() && std::ranges::all_of(text, [](char letter) { return is_lower(letter) || letter == '_'; });
+}
+
+// Whether they may let people do more than `before` did: something says so, or
+// something that didn't is gone, and may have held them back.
+bool loosens(const FleetSettings& settings, const FleetSettings& before) {
+    return std::ranges::any_of(settings, [&](const auto& entry) {
+        const auto old = before.find(entry.first);
+        return entry.second.looser && (old == before.end() || old->second != entry.second);
+    }) || std::ranges::any_of(before, [&](const auto& entry) {
+        return !entry.second.looser && !settings.contains(entry.first);
+    });
+}
+
 }  // namespace
+
+std::optional<FleetSettings> parse_fleet_settings(std::string_view text) {
+    FleetSettings all;
+    while (!text.empty()) {
+        const auto comma = text.find(',');
+        auto       item = text.substr(0, comma);
+        const bool looser = item.starts_with('+');
+        item.remove_prefix(looser ? 1 : 0);
+        const auto equals = item.find('=');
+        const auto key = item.substr(0, equals);
+        const auto dot = key.find('.');
+        if (comma == text.size() - 1 || equals == std::string_view::npos || dot == std::string_view::npos ||
+            !is_name(key.substr(0, dot)) || !is_name(key.substr(dot + 1))) {
+            return std::nullopt;
+        }
+        const auto value = item.substr(equals + 1);
+        const bool good = !value.empty() && value.size() <= 40 && std::ranges::all_of(value, [](char letter) {
+            return is_lower(letter) || is_digit(letter) || letter == '-';
+        });
+        // Twice would be two answers.
+        if (!good || !all.emplace(key, FleetSetting{.value = std::string(value), .looser = looser}).second) {
+            return std::nullopt;
+        }
+        text.remove_prefix(comma == std::string_view::npos ? text.size() : comma + 1);
+    }
+    return all;
+}
 
 // One whose author did sign it. Whether they may is another matter.
 struct FleetChange {
@@ -351,6 +394,24 @@ bool Fleet::reaches(const Places& covers, std::string_view place) const {
     return false;
 }
 
+std::vector<const std::pair<const std::string, Fleet::Inner>*> Fleet::upwards(std::string_view fleet) const {
+    std::vector<const std::pair<const std::string, Inner>*> all;
+    for (auto found = fleets.find(fleet); found != fleets.end();) {
+        all.push_back(&*found);
+        const auto& parent = found->second.parent;
+        found = parent.has_value() ? fleets.find(*parent) : fleets.end();
+    }
+    return all;
+}
+
+FleetSettings Fleet::settings(std::string_view fleet) const {
+    FleetSettings all;
+    for (const auto* entry : upwards(fleet)) {
+        all.insert(entry->second.settings.begin(), entry->second.settings.end());
+    }
+    return all;
+}
+
 bool Fleet::exists(std::string_view place) const {
     return place.starts_with("machine:") ? machines.contains(place.substr(8)) : fleets.contains(place.substr(6));
 }
@@ -435,6 +496,23 @@ Fleet::Taken Fleet::apply(const FleetChange& change) {
         fleets.erase(inner);
         return {};
     }
+    if (kind == "settings") {
+        auto settings = parse_fleet_settings(field(change.fields, "settings"));
+        if (!change.has_only({"id", "settings"}) || !change.ids({"id"}) || !settings.has_value()) {
+            return malformed;
+        }
+        const auto fleet = fleets.find(change.get("id"));
+        if (fleet == fleets.end()) {
+            return unfit;
+        }
+        const auto place = at_fleet(fleet->first);
+        if (!may(change, "config.change", place) ||
+            (loosens(*settings, fleet->second.settings) && !may(change, "config.loosen", place))) {
+            return not_allowed;
+        }
+        fleet->second.settings = std::move(*settings);
+        return {};
+    }
     if (kind == "add-machine") {
         if (!change.has_only({"id", "key", "into"}) || !change.ids({"id", "into"}) || !change.key("key")) {
             return malformed;
@@ -468,6 +546,9 @@ Fleet::Taken Fleet::apply(const FleetChange& change) {
                 const bool is_new = reaches(group.covers, there) && !reaches(group.covers, here);
                 return !is_new || has.includes(group.permissions);
             })) {
+            return not_allowed;
+        }
+        if (loosens(settings(into), settings(machine->second.fleet)) && !may(change, "config.loosen", here)) {
             return not_allowed;
         }
         machine->second.fleet = into;

@@ -46,6 +46,8 @@ pub const SHUT_DOWN: &str = "power.shut-down";
 
 pub const CONFIG_SEE: &str = "config.see";
 pub const CONFIG_CHANGE: &str = "config.change";
+/// To let people do more: turn terminals on, or files.
+pub const CONFIG_LOOSEN: &str = "config.loosen";
 pub const ALERTS_CHANGE: &str = "alerts.change";
 pub const UPDATE: &str = "machine.update";
 pub const RENAME: &str = "machine.rename";
@@ -69,7 +71,7 @@ pub const FLEETS_CREATE: &str = "fleets.create";
 pub const FLEETS_REMOVE: &str = "fleets.remove";
 
 /// Each with whether it's as an account.
-pub const ALL: [(&str, bool); 43] = [
+pub const ALL: [(&str, bool); 44] = [
     (WATCH, false),
     (SOUND, false),
     (CONTROL, false),
@@ -99,6 +101,7 @@ pub const ALL: [(&str, bool); 43] = [
     (SHUT_DOWN, false),
     (CONFIG_SEE, false),
     (CONFIG_CHANGE, false),
+    (CONFIG_LOOSEN, false),
     (ALERTS_CHANGE, false),
     (UPDATE, false),
     (RENAME, false),

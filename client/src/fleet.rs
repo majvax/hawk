@@ -137,11 +137,74 @@ impl<'a> FromIterator<&'a Permissions> for Permissions {
     }
 }
 
+/// What a fleet says of its machines' settings, by name: `shell.enabled`. In a
+/// change they're `shell.enabled=false`, with a `+` before those that let
+/// people do more than the other values would.
+///
+/// Which those are depends on the setting, and new ones come: a list has to be
+/// read alike by who doesn't know them. So whoever signs one says it, and a
+/// machine that finds one unsaid takes the strictest value instead.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Settings(BTreeMap<String, Setting>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setting {
+    pub value: String,
+    /// It was said to let people do more.
+    pub looser: bool,
+}
+
+impl Settings {
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut all = BTreeMap::new();
+        for item in text.split(',').filter(|_| !text.is_empty()) {
+            let (looser, item) = item.strip_prefix('+').map_or((false, item), |item| (true, item));
+            let (key, value) = item.split_once('=')?;
+            let good = key.split_once('.').is_some_and(|(table, name)| is_name(table) && is_name(name))
+                && (1..=40).contains(&value.len())
+                && value.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+            // Twice would be two answers.
+            if !good || all.insert(key.to_owned(), Setting { value: value.to_owned(), looser }).is_some() {
+                return None;
+            }
+        }
+        Some(Self(all))
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Setting> {
+        self.0.get(key)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &Setting)> {
+        self.0.iter().map(|(key, setting)| (key.as_str(), setting))
+    }
+
+    /// Whether these may let people do more than `before` did: something says
+    /// so, or something that didn't is gone, and may have held them back.
+    fn loosens(&self, before: &Self) -> bool {
+        self.iter().any(|(key, setting)| setting.looser && before.get(key) != Some(setting))
+            || before.iter().any(|(key, setting)| !setting.looser && self.get(key).is_none())
+    }
+}
+
+/// As [`Settings::parse`] takes them.
+impl fmt::Display for Settings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, (key, Setting { value, looser })) in self.iter().enumerate() {
+            write!(f, "{}{}{key}={value}", if index > 0 { "," } else { "" }, if *looser { "+" } else { "" })?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inner {
     pub name: String,
     /// None for the top one.
     pub parent: Option<String>,
+    /// For the machines in it, and in the fleets inside that don't say
+    /// otherwise.
+    pub settings: Settings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -216,7 +279,7 @@ impl Fleet {
             number: 1,
             head: change.hash(),
             time: change.time,
-            fleets: [(change.fleet.to_owned(), Inner { name, parent: None })].into(),
+            fleets: [(change.fleet.to_owned(), Inner { name, parent: None, settings: Settings::default() })].into(),
             machines: BTreeMap::new(),
             groups: BTreeMap::new(),
         })
@@ -321,6 +384,22 @@ impl Fleet {
         false
     }
 
+    /// `fleet` and those it's in, up to the top one, each with its id.
+    pub fn upwards(&self, fleet: &str) -> impl Iterator<Item = (&str, &Inner)> {
+        let find = |id: &str| self.fleets.get_key_value(id).map(|(id, inner)| (id.as_str(), inner));
+        std::iter::successors(find(fleet), move |(_, inner)| find(inner.parent.as_deref()?))
+    }
+
+    /// What holds for machines in `fleet`: of each setting, what the nearest
+    /// says that says something.
+    pub fn settings(&self, fleet: &str) -> Settings {
+        let mut all = Settings::default();
+        for (key, setting) in self.upwards(fleet).flat_map(|(_, inner)| inner.settings.iter()) {
+            all.0.entry(key.to_owned()).or_insert_with(|| setting.clone());
+        }
+        all
+    }
+
     /// Whether it's there.
     pub fn has(&self, place: &Place) -> bool {
         match place {
@@ -367,7 +446,7 @@ impl Fleet {
                     return Err(Refused::Unfit);
                 }
                 self.needs(change, "fleets.create", &Place::Fleet(parent.clone()))?;
-                self.fleets.insert(id, Inner { name, parent: Some(parent) });
+                self.fleets.insert(id, Inner { name, parent: Some(parent), settings: Settings::default() });
             }
             "rename-fleet" => {
                 change.has_only(&["id", "name"])?;
@@ -388,6 +467,18 @@ impl Fleet {
                 self.needs(change, "fleets.remove", &place)?;
                 self.forget(&place);
                 self.fleets.remove(&id);
+            }
+            "settings" => {
+                change.has_only(&["id", "settings"])?;
+                let id = change.id("id")?;
+                let settings = Settings::parse(change.get("settings")).ok_or(Refused::Malformed)?;
+                let before = &self.fleets.get(&id).ok_or(Refused::Unfit)?.settings;
+                let place = Place::Fleet(id.clone());
+                self.needs(change, "config.change", &place)?;
+                if settings.loosens(before) {
+                    self.needs(change, "config.loosen", &place)?;
+                }
+                self.fleets.entry(id).and_modify(|fleet| fleet.settings = settings);
             }
             "add-machine" => {
                 change.has_only(&["id", "key", "into"])?;
@@ -414,6 +505,9 @@ impl Fleet {
                 let new = |group: &&Group| self.reaches(&group.covers, &there) && !self.reaches(&group.covers, &here);
                 if !self.groups.values().filter(new).all(|group| held.includes(&group.permissions)) {
                     return Err(Refused::NotAllowed);
+                }
+                if self.settings(&fleet).loosens(&self.settings(from)) {
+                    self.needs(change, "config.loosen", &here)?;
                 }
                 self.machines.entry(id).and_modify(|machine| machine.fleet = fleet);
             }
@@ -624,6 +718,11 @@ fn is_word(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-')
 }
 
+/// Of a table in a machine's config, or a setting in it.
+fn is_name(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+}
+
 fn is_permission(text: &str) -> bool {
     let (name, account) = text.split_once('@').map_or((text, None), |(name, account)| (name, Some(account)));
     let known = account.is_none_or(|account| match account.split_once(':') {
@@ -659,6 +758,14 @@ mod tests {
         /// Why the last one is.
         refused: Option<String>,
         may: Vec<May>,
+        settings: Vec<Holds>,
+    }
+
+    /// What a fleet's machines go by.
+    #[derive(Deserialize)]
+    struct Holds {
+        fleet: String,
+        are: String,
     }
 
     #[derive(Deserialize)]
@@ -673,7 +780,7 @@ mod tests {
     #[test]
     fn everyone_reads_a_list_the_same_way() {
         let Examples { base, cases } = serde_json::from_str(include_str!("../tests/fleet.json")).unwrap();
-        for Case { name, new, changes, refused, may } in cases {
+        for Case { name, new, changes, refused, may, settings } in cases {
             let list = if new { changes } else { [base.clone(), changes].concat() };
             let (fleet, why) = Fleet::read(&list);
             assert_eq!(why.map(|why| why.to_string()), refused, "{name}");
@@ -684,6 +791,9 @@ mod tests {
                 let held = fleet.as_ref().unwrap().permissions(&who, &place, time);
                 assert_eq!(has.iter().find(|permission| !held.has(permission)), None, "{name}: missing");
                 assert_eq!(lacks.iter().find(|permission| held.has(permission)), None, "{name}: too many");
+            }
+            for Holds { fleet: id, are } in settings {
+                assert_eq!(fleet.as_ref().unwrap().settings(&id).to_string(), are, "{name}: {id}");
             }
         }
     }
