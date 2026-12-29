@@ -87,7 +87,7 @@ const SETTINGS: &[Setting] = &[
     Setting {
         key: "files.drop_dir",
         kind: Kind::Text { check: folder },
-        description: "Where files land and are fetched from. Empty: Hawk, in the signed-in user's downloads.",
+        description: "Where files land and are fetched from. Empty: Hawk, in the downloads of the account it's done as.",
         live: false,
         locked: true,
         broken: None,
@@ -111,7 +111,7 @@ const SETTINGS: &[Setting] = &[
     Setting {
         key: "shell.command",
         kind: Kind::Text { check: any },
-        description: "What a shell runs when none of the installed ones is chosen. Empty: the user's login shell.",
+        description: "What a shell runs when none of the installed ones is chosen. Empty: the account's login shell.",
         live: false,
         locked: true,
         broken: None,
@@ -480,13 +480,13 @@ const NEW: &str = r#"# Hawk machine settings. Changes take effect when the agent
 # they're given. Off unless turned on here.
 [[shell]]
 enabled = false
-command = ""         # empty: the user's login shell
+command = ""         # empty: the account's login shell
 system = false       # as root too, for those who may
 
 # Files, in and out of one folder, as the accounts they're given. Off unless turned on here.
 [[files]]
 enabled = false
-drop_dir = ""        # empty: Hawk, in the user's downloads
+drop_dir = ""        # empty: Hawk, in the account's downloads
 "#;
 
 /// What was said while setting it up; the rest stays as it is.
@@ -654,7 +654,7 @@ mod tests {
         assert!(again.shells() && again.relay() == Some(other));
         assert!(file.load().shells() && !file.load().root_shells());
         let text = fs::read_to_string(&file.0).unwrap();
-        assert!(text.contains("# empty: the user's login shell") && text.matches("[[relay]]").count() == 1, "{text}");
+        assert!(text.contains("# empty: the account's login shell") && text.matches("[[relay]]").count() == 1, "{text}");
         assert_eq!(fs::metadata(&file.0).unwrap().mode() & 0o777, 0o600);
     }
 

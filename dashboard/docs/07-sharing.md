@@ -24,6 +24,32 @@ Each thing has its own tick, so someone can restart a machine without seeing
 its screen, or get files without sending any. Some bring another along: *Mouse and
 keyboard* ticks *Watch the screen*.
 
+### As whom
+
+A terminal, a script and a drop folder are always those of one of the machine's own
+accounts. So those ticks are there once for each account they may use, and so is ending
+processes:
+
+| As | What it is |
+|---|---|
+| **The signed-in user** | Whoever is at the computer. With nobody there, nothing opens |
+| **An account by its name** | Only that one, signed in or not. Type it, `web` or `CORP\kim`, and press **Add** |
+| **Any account** | Every person's account on that machine |
+| **System** | SYSTEM on Windows, root on Linux, where the [config file](/docs/machine-config#shell) allows it. Not for files |
+
+![Ticks for each account: Terminal and Get files as web, and nothing as the signed-in user, any account or System](images/sharing-accounts.png)
+
+- **No password is asked for.** Give somebody an account by its name, and they have all
+  that account can reach.
+- **For a server**, name an account: nobody is signed in there.
+- **For one job only**, make an account on the machine that can do just that, and share as
+  only that one. Without *Mouse and keyboard*, they reach nobody else's files.
+- **System is never reached by a name.** *Any account* doesn't include it either, nor the
+  accounts of services.
+- **On Linux, an account that has `sudo` without a password is as good as root.** On
+  Windows, an administrator's terminal opens without administrator rights.
+- **The machine's log says which account** was used, and by whom.
+
 Good to know before you tick:
 
 - **Mouse and keyboard is nearly everything** the signed-in user can do, their

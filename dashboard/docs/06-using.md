@@ -287,7 +287,8 @@ it. On [Linux](/docs/machine#files) they go to the drop folder.
 
 **Send files** in the *Files* tab, or dropping them on it, puts them in the
 machine's drop folder (`Hawk` in the signed-in user's downloads, unless the config
-says otherwise). The tab also lists what's in that folder, to download.
+says otherwise). The tab also lists what's in that folder, to download. If you may use
+other accounts, **Whose files** chooses whose folder it is.
 
 ![The Files tab: two files dropped where they were let go, the same two kept in the drop folder because what was there takes no files, and the folder's files to download](images/files.png)
 
@@ -315,9 +316,14 @@ File transfer is off unless the machine's
 A shell on the machine, running as the signed-in user, with no video at
 all: it works over a slow connection. **New shell** opens one; each is a
 tab. The arrow beside it chooses which shell (on Windows, in 64 or 32 bits), and
-this browser remembers it for each machine. While nobody is signed in there are
-none, unless a Linux machine [names a user](/docs/machine#whose-shells-they-are)
-for then.
+this browser remembers it for each machine.
+
+It also chooses **as whom**: the signed-in user, or another of the machine's accounts, if
+you own the machine or its owner [ticked that for you](/docs/sharing#as-whom). No password
+is asked for. Another account's shell opens with nobody signed in too, so that's the one
+for a server. Its tab says whose it is.
+
+![The menu of New shell on a server: which shell, and as whom it runs](images/shell-accounts.png)
 
 Shells keep running when you leave or the connection drops, 8 hours unless
 the machine's config says otherwise, so a long job or a program like Claude
@@ -378,8 +384,8 @@ once the machine is back. The others don't wait for it.
 - **Take it back** while it hasn't been picked up. It's gone from the relay, and
   doesn't run.
 - **Five can wait** for each machine from each account.
-- **It also waits for somebody to sign in**, unless it's to run as SYSTEM or root,
-  or a Linux machine names a user for then.
+- **It also waits for somebody to sign in**, unless you chose an account under **Run it
+  as**.
 - One that wasn't back in time says so, and stays listed for a week.
 - **Needs** a relay and machine that are up to date, and that the machine has
   connected once since. A schedule isn't left on the relay: machines have to be on
@@ -411,9 +417,10 @@ Good to know:
 - **It's stopped after 10 minutes**, with everything it started, unless you
   choose another limit, up to 24 hours. **Stop** does the same.
 - **One at a time** runs on each machine; five more can wait.
-- **It runs as whoever is signed in**, and fails if nobody is. A Linux machine can
-  [name a user](/docs/machine#whose-shells-they-are) for then. Those who may can
-  choose **SYSTEM**, or **root** on Linux, instead, where the machine's
+- **It runs as whoever is signed in**, and fails if nobody is. **Run it as** chooses
+  [another account](/docs/sharing#as-whom) by its name, which needs nobody signed in. A
+  machine that doesn't have it says so. Those who may can
+  choose **SYSTEM**, or **root** on Linux, where the machine's
   [config file](/docs/machine-config#shell) allows shells as that.
 - **With two-factor on**, you're asked for a fresh code once, as for a shell.
 
@@ -462,8 +469,8 @@ it already printed.
   then** to skip those instead.
 - **It doesn't overlap itself.** A turn that comes while the last is still
   running is passed over.
-- **A missed one waits until someone signs in**, unless it runs as **SYSTEM** or
-  **root**, or a Linux machine names a user for then.
+- **A missed one waits until someone signs in**, unless it runs as an account you chose
+  under **Run it as**.
 - **You get no message when one fails.** The Schedules tab shows it.
 - A machine holds up to 20 schedules, and keeps the last 30 runs of each.
 
