@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -70,10 +71,16 @@ public:
     // Of the newest change that's here; 0 without a list.
     [[nodiscard]] std::int64_t number() const;
 
+    // The fleet this machine is in, and those that's in, for their settings.
+    using Above = std::vector<Fleet::Inner>;
+    [[nodiscard]] Above above() const;
+
     // Takes in what the relay passed on, and keeps what's new of it. What
     // doesn't follow is passed over: some of it may have come already, and the
-    // rest nobody was allowed to make.
-    void take(const std::vector<SignedStatement>& changes);
+    // rest nobody was allowed to make. `each` has above() after every one
+    // that's taken, as one may close something that the next one opens; it
+    // can't ask anything here.
+    void take(const std::vector<SignedStatement>& changes, const std::function<void(const Above&)>& each = {});
 
     // Whether whoever holds this key may come in, and to do what. `newest` is
     // the last change they know of.
@@ -99,6 +106,7 @@ public:
     };
 
 private:
+    [[nodiscard]] Above   fleets_above() const;
     [[nodiscard]] Verdict standing(const std::string& person, const std::vector<Admission::Visit>& here_by,
                                    std::int64_t now) const;
     void                  save_notes() const;

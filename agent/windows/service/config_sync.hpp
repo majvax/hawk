@@ -33,13 +33,20 @@ struct ConfigSnapshot {
 // The version a text has.
 [[nodiscard]] std::string config_version(std::string_view text);
 
-using ConfigChanges = std::map<std::string, SettingValue, std::less<>>;
+// Who makes a change, from afar.
+struct Editor {
+    // They have config.loosen too.
+    bool                 may_loosen = false;
+    // What the machine goes by now, its fleets counted.
+    const MachineConfig& running;
+};
 
-// What `text` becomes with `changes`: each one a setting that isn't locked,
-// of its type and within its range, and the whole result one the service
-// would start with as written. Otherwise why not, in a sentence.
+// What `text` becomes with `changes`: each one a setting that isn't locked
+// and that `by` may give that value, of its type and within its range, and the
+// whole result one the service would start with as written. Otherwise why not,
+// in a sentence. With nobody, it's this machine's own change.
 [[nodiscard]] std::expected<std::string, std::string> edit_config_text(std::string_view text,
-                                                                       const ConfigChanges& changes);
+                                                                       const ConfigChanges& changes, const Editor* by);
 
 // Replaces the file with `text` (a temporary file renamed over it).
 [[nodiscard]] std::expected<void, std::string> save_config_text(std::string_view text);
@@ -53,10 +60,11 @@ struct ConfigChange {
 [[nodiscard]] std::optional<ConfigChange> parse_config_change(std::string_view json);
 
 // The header of the config channel's one message: the schema with each
-// setting's value and default, whether this viewer may change them, and
+// setting's value and default, the fleet that decides it, the values it can't
+// be given from afar, whether this viewer may change them, and
 // `error` (why the file can't be shown, or why a change was refused).
 // `saved` answers a change that was written.
-[[nodiscard]] std::string config_reply(const ConfigSnapshot* snapshot, bool writable, bool saved,
-                                       std::string_view error);
+[[nodiscard]] std::string config_reply(const ConfigSnapshot* snapshot, const Fleets& fleets, bool writable,
+                                       bool may_loosen, bool saved, std::string_view error);
 
 }  // namespace hawk::service

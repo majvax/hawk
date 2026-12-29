@@ -288,7 +288,7 @@ struct HubChange {
     std::promise<void>* done = nullptr;
 };
 
-using Event = std::variant<Request, Drop, HubChange>;
+using Event = std::variant<Request, Drop, HubChange, ShellConfig>;
 
 }  // namespace
 
@@ -355,6 +355,8 @@ struct ShellSessions::Impl {
                     serve(request->viewer, request->message);
                 } else if (auto* drop = std::get_if<Drop>(&event)) {
                     release([viewer = drop->viewer](const Shell& shell) { return shell.viewer == viewer; });
+                } else if (auto* next = std::get_if<ShellConfig>(&event)) {
+                    config = std::move(*next);
                 } else {
                     change_hub(std::get<HubChange>(event));
                 }
@@ -886,6 +888,9 @@ struct ShellSessions::Impl {
             std::chrono::steady_clock::now() - shell.detached_at > std::chrono::minutes(config.keep_minutes)) {
             return true;
         }
+        if (shell.as.is_system() && !config.system) {
+            return true;
+        }
         // Also with the relay unreachable, for a share that runs out.
         return access.ended(shell.owner, may::as_account(may::terminal, shell.as)).has_value();
     }
@@ -917,6 +922,10 @@ void ShellSessions::disconnect() {
 
 void ShellSessions::handle(std::uint64_t viewer, ChannelMessage message) {
     impl_->push(Request{.viewer = viewer, .message = std::move(message)});
+}
+
+void ShellSessions::follow(ShellConfig config) {
+    impl_->push(std::move(config));
 }
 
 void ShellSessions::drop_viewer(std::uint64_t viewer) {

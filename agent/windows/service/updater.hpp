@@ -31,6 +31,9 @@ public:
     Updater(Updater&&)                 = delete;
     Updater& operator=(Updater&&)      = delete;
 
+    // What it goes by from now on.
+    void follow(UpdateConfig config);
+
     // The owner asked for the update the machine is holding. Starts
     // hawk-setup on its own, which stops this service shortly after.
     void install_now();
@@ -40,10 +43,12 @@ public:
 private:
     void run(const std::stop_token& stop_token);
     void check(const std::stop_token& stop_token);
+    void hold(std::optional<std::string> available);
+    [[nodiscard]] UpdateConfig config() const;
 
-    UpdateConfig               config_;
     Notify                     notify_;
     mutable std::mutex         mutex_;
+    UpdateConfig               config_;
     std::optional<std::string> available_;
     std::jthread               thread_;
 };

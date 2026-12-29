@@ -848,9 +848,10 @@ void ViewerHub::join(std::uint64_t viewer, SignedStatement request) {
     impl.look(true);
 }
 
-void ViewerHub::take_changes(const std::vector<SignedStatement>& changes, bool more) {
+void ViewerHub::take_changes(const std::vector<SignedStatement>& changes, bool more,
+                             const std::function<void(const Access::Above&)>& each) {
     auto& impl = *impl_;
-    impl.access.take(changes);
+    impl.access.take(changes, each);
     {
         const std::lock_guard lock(impl.mutex);
         impl.look(true);

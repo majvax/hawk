@@ -690,7 +690,12 @@ struct Withdrawn {
     std::string by;
 };
 
-using Event = std::variant<Request, Drop, Connect, Printed, Ended, Ready, Copied, LeftScript, Withdrawn>;
+// Whether SYSTEM is let, from now on.
+struct Follow {
+    bool system = false;
+};
+
+using Event = std::variant<Follow, Request, Drop, Connect, Printed, Ended, Ready, Copied, LeftScript, Withdrawn>;
 
 struct Watcher {
     std::uint64_t sent = 0;
@@ -1039,6 +1044,7 @@ struct Scripts::Impl {
     }
 
     void on(const Ready&) { ready = true; }
+    void on(const Follow& change) { options.system = change.system; }
 
     void on(const Copied& copied) {
         if (!copying.has_value()) {
@@ -1363,7 +1369,12 @@ struct Scripts::Impl {
             if (!run.terms.has_value()) {
                 continue;
             }
-            const auto needed = may::as_account(may::scripts, as_of(run.record.account));
+            const auto as = as_of(run.record.account);
+            if (as.is_system() && !options.system) {
+                ended.emplace_back(serial, "this machine doesn't let you run scripts as SYSTEM");
+                continue;
+            }
+            const auto needed = may::as_account(may::scripts, as);
             if (auto why = access.ended(*run.terms, needed, clock() / 1000); why.has_value()) {
                 ended.emplace_back(serial, std::move(*why));
             }
@@ -1989,6 +2000,10 @@ Scripts::Scripts(ScriptsOptions options, const Access& access)
     : impl_(std::make_unique<Impl>(std::move(options), access)) {}
 
 Scripts::~Scripts() = default;
+
+void Scripts::follow(bool system) {
+    impl_->push(Follow{.system = system});
+}
 
 void Scripts::connect(ScriptViewers viewers) {
     impl_->set_viewers(std::move(viewers));

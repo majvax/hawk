@@ -8,10 +8,13 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -75,6 +78,10 @@ struct DisplaysTable {
     std::optional<std::string> shareable;
 };
 
+struct RemoteTable {
+    std::optional<std::string> loosen;
+};
+
 struct LockedTable {
     std::optional<std::vector<std::string>> keys;
 };
@@ -90,6 +97,7 @@ struct ConfigFile {
     std::vector<AudioTable>     audio;
     std::vector<StreamTable>    stream;
     std::vector<DisplaysTable>  displays;
+    std::vector<RemoteTable>    remote;
     std::vector<LockedTable>    locked;
 };
 
@@ -161,6 +169,12 @@ struct glz::meta<hawk::service::DisplaysTable> {
 };
 
 template <>
+struct glz::meta<hawk::service::RemoteTable> {
+    using T                     = hawk::service::RemoteTable;
+    static constexpr auto value = object("loosen", &T::loosen);
+};
+
+template <>
 struct glz::meta<hawk::service::LockedTable> {
     using T                     = hawk::service::LockedTable;
     static constexpr auto value = object("keys", &T::keys);
@@ -171,7 +185,7 @@ struct glz::meta<hawk::service::ConfigFile> {
     using T                     = hawk::service::ConfigFile;
     static constexpr auto value = object("clipboard", &T::clipboard, "files", &T::files, "shell", &T::shell, "scripts", &T::scripts, "relay",
                                          &T::relay, "update", &T::update, "metrics", &T::metrics, "audio", &T::audio,
-                                         "stream", &T::stream, "displays", &T::displays, "locked", &T::locked);
+                                         "stream", &T::stream, "displays", &T::displays, "remote", &T::remote, "locked", &T::locked);
 };
 
 namespace hawk::service {
@@ -401,6 +415,21 @@ using Checked = std::expected<T, std::string>;
     return config;
 }
 
+[[nodiscard]] Checked<RemoteConfig> remote_config(const std::vector<RemoteTable>& tables) {
+    RemoteConfig config;
+    if (tables.size() > 1) {
+        return std::unexpected(more_than_one("remote"));
+    }
+    if (!tables.empty() && tables.front().loosen.has_value()) {
+        const auto& loosen = *tables.front().loosen;
+        if (loosen != "auto" && loosen != "machine") {
+            return std::unexpected(std::format("remote loosen \"{}\" isn't one of auto or machine", loosen));
+        }
+        config.loosen = loosen == "auto";
+    }
+    return config;
+}
+
 // Only names of settings: a typo would otherwise unlock what it meant to
 // lock, unnoticed.
 [[nodiscard]] Checked<std::optional<std::vector<std::string>>> locked_keys(const std::vector<LockedTable>& tables) {
@@ -451,6 +480,7 @@ MachineConfig load_machine_config() {
         config.shell.enabled = false;
         config.relay.url.clear();
         config.locked = all_keys();
+        config.mistaken = true;
         return config;
     }
     if (!read->has_value()) {
@@ -472,69 +502,88 @@ MachineConfig load_machine_config() {
         config.shell.enabled = false;
         config.relay.url.clear();
         config.locked = all_keys();
+        config.mistaken = true;
         return config;
     }
     if (auto clipboard = clipboard_config(parsed.clipboard); clipboard.has_value()) {
         config.clipboard = *clipboard;
     } else {
+        config.mistaken = true;
         spdlog::error("config: {}; the clipboard is off until {} is fixed", clipboard.error(), kConfigPath.string());
         config.clipboard.mode = ClipboardMode::off;
     }
     if (auto files = files_config(parsed.files); files.has_value()) {
         config.files = *files;
     } else {
+        config.mistaken = true;
         spdlog::error("config: {}; file transfer is off until {} is fixed", files.error(), kConfigPath.string());
         config.files.enabled = false;
     }
     if (auto shell = shell_config(parsed.shell); shell.has_value()) {
         config.shell = *shell;
     } else {
+        config.mistaken = true;
         spdlog::error("config: {}; the shell is off until {} is fixed", shell.error(), kConfigPath.string());
         config.shell.enabled = false;
     }
     if (auto scripts = scripts_config(parsed.scripts); scripts.has_value()) {
         config.scripts = *scripts;
     } else {
+        config.mistaken = true;
         spdlog::error("config: {}; scripts are off until {} is fixed", scripts.error(), kConfigPath.string());
         config.scripts.enabled = false;
     }
     if (auto relay = relay_config(parsed.relay); relay.has_value()) {
         config.relay = *relay;
     } else {
+        config.mistaken = true;
         spdlog::error("config: {}; not connecting to any relay until {} is fixed", relay.error(), kConfigPath.string());
         config.relay.url.clear();
     }
     if (auto update = update_config(parsed.update); update.has_value()) {
         config.update = *update;
     } else {
+        config.mistaken = true;
         spdlog::error("config: {}; updates only notify until {} is fixed", update.error(), kConfigPath.string());
     }
     if (auto metrics = metrics_config(parsed.metrics); metrics.has_value()) {
         config.metrics = *metrics;
     } else {
+        config.mistaken = true;
         spdlog::error("config: {}; analytics use the defaults until {} is fixed", metrics.error(), kConfigPath.string());
     }
     if (auto audio = audio_config(parsed.audio); audio.has_value()) {
         config.audio = *audio;
     } else {
+        config.mistaken = true;
         spdlog::error("config: {}; sound is off until {} is fixed", audio.error(), kConfigPath.string());
         config.audio.enabled = false;
     }
     if (auto stream = stream_config(parsed.stream); stream.has_value()) {
         config.stream = *stream;
     } else {
+        config.mistaken = true;
         spdlog::error("config: {}; the stream is on auto until {} is fixed", stream.error(), kConfigPath.string());
     }
     if (auto displays = displays_config(parsed.displays); displays.has_value()) {
         config.displays = *displays;
     } else {
+        config.mistaken = true;
         spdlog::error("config: {}; only the primary display is shared until {} is fixed", displays.error(),
                       kConfigPath.string());
         config.displays.shareable = ShareableDisplays::primary;
     }
+    if (auto remote = remote_config(parsed.remote); remote.has_value()) {
+        config.remote = *remote;
+    } else {
+        config.mistaken = true;
+        spdlog::error("config: {}; nothing can be loosened from afar until {} is fixed", remote.error(),
+                      kConfigPath.string());
+    }
     if (auto locked = locked_keys(parsed.locked); locked.has_value()) {
         config.locked = *locked;
     } else {
+        config.mistaken = true;
         spdlog::error("config: {}; every setting is locked until {} is fixed", locked.error(), kConfigPath.string());
         config.locked = all_keys();
     }
@@ -561,12 +610,13 @@ std::expected<MachineConfig, std::string> parse_machine_config(std::string_view 
     auto audio = audio_config(parsed.audio);
     auto stream = stream_config(parsed.stream);
     auto displays = displays_config(parsed.displays);
+    auto remote = remote_config(parsed.remote);
     auto locked = locked_keys(parsed.locked);
     for (const std::string* error :
          {clipboard ? nullptr : &clipboard.error(), files ? nullptr : &files.error(), shell ? nullptr : &shell.error(),
           scripts ? nullptr : &scripts.error(), relay ? nullptr : &relay.error(), update ? nullptr : &update.error(), metrics ? nullptr : &metrics.error(),
           audio ? nullptr : &audio.error(), stream ? nullptr : &stream.error(),
-          displays ? nullptr : &displays.error(), locked ? nullptr : &locked.error()}) {
+          displays ? nullptr : &displays.error(), remote ? nullptr : &remote.error(), locked ? nullptr : &locked.error()}) {
         if (error != nullptr) {
             return std::unexpected(*error);
         }
@@ -581,6 +631,7 @@ std::expected<MachineConfig, std::string> parse_machine_config(std::string_view 
     config.audio = *audio;
     config.stream = *stream;
     config.displays = *displays;
+    config.remote = *remote;
     config.locked = *locked;
     return config;
 }
@@ -589,7 +640,9 @@ namespace {
 
 constexpr std::array<std::string_view, 3> kClipboardModes{"off", "pull", "sync"};
 constexpr std::array<std::string_view, 2> kShareableDisplays{"all", "primary"};
-constexpr std::array<std::string_view, 3> kUpdatePolicies{"off", "notify", "auto"};
+// The other way around than UpdatePolicy: further on is stricter.
+constexpr std::array<std::string_view, 3> kUpdatePolicies{"auto", "notify", "off"};
+constexpr std::array<std::string_view, 2> kLoosen{"auto", "machine"};
 constexpr std::array<std::string_view, 2> kUpdateChannels{"stable", "beta"};
 
 [[nodiscard]] std::string_view to_string(ClipboardMode mode) {
@@ -597,7 +650,14 @@ constexpr std::array<std::string_view, 2> kUpdateChannels{"stable", "beta"};
 }
 
 [[nodiscard]] std::string_view to_string(UpdatePolicy policy) {
-    return kUpdatePolicies.at(static_cast<std::size_t>(policy));
+    return kUpdatePolicies.at(kUpdatePolicies.size() - 1 - static_cast<std::size_t>(policy));
+}
+
+// Which of its choices a checked value is.
+[[nodiscard]] std::size_t place(std::span<const std::string_view> choices, const SettingValue& value) {
+    const auto* text = std::get_if<std::string>(&value);
+    return text == nullptr ? choices.size()
+                           : static_cast<std::size_t>(std::ranges::find(choices, *text) - choices.begin());
 }
 
 // In the order the dashboard shows them, a table at a time.
@@ -607,53 +667,54 @@ constexpr std::array kSettings{
             .description = "What viewers may do with this PC's clipboard: off, pull (paste in, and read it when "
                            "asked) or sync (pull, plus every copy here is sent to them).",
             .choices = kClipboardModes,
-            .apply = SettingApply::live,
-            .value = [](const MachineConfig& c) -> SettingValue { return std::string(to_string(c.clipboard.mode)); }},
+            .value = [](const MachineConfig& c) -> SettingValue { return std::string(to_string(c.clipboard.mode)); },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.clipboard.mode = static_cast<ClipboardMode>(place(kClipboardModes, v)); }},
     Setting{.key = "clipboard.max_size",
             .type = SettingType::integer,
             .description = "The most text taken or sent at once.",
             .min = 1,
             .max = ipc::max_clipboard_size,
             .unit = "bytes",
-            .apply = SettingApply::live,
-            .value = [](const MachineConfig& c) -> SettingValue { return std::uint64_t{c.clipboard.max_size}; }},
+            .value = [](const MachineConfig& c) -> SettingValue { return std::uint64_t{c.clipboard.max_size}; },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.clipboard.max_size = static_cast<std::uint32_t>(std::get<std::uint64_t>(v)); }},
     Setting{.key = "clipboard.images",
             .type = SettingType::boolean,
             .description = "Pictures too, not only text: copied images go as PNG, up to 8 MB each, the same ways "
                            "text does.",
-            .apply = SettingApply::live,
-            .value = [](const MachineConfig& c) -> SettingValue { return c.clipboard.images; }},
+            .value = [](const MachineConfig& c) -> SettingValue { return c.clipboard.images; },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.clipboard.images = std::get<bool>(v); }},
     Setting{.key = "audio.enabled",
             .type = SettingType::boolean,
             .description = "Send what this PC plays to everyone watching, with the picture.",
-            .apply = SettingApply::live,
-            .value = [](const MachineConfig& c) -> SettingValue { return c.audio.enabled; }},
+            .value = [](const MachineConfig& c) -> SettingValue { return c.audio.enabled; },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.audio.enabled = std::get<bool>(v); }},
     Setting{.key = "stream.quality",
             .type = SettingType::choice,
             .description = "How the picture is encoded until a viewer with control picks otherwise: auto (follows "
                            "the connection), low (1 Mbps, 30 fps), balanced (4 Mbps), high (8 Mbps) or max (16 Mbps).",
             .choices = kQualityNames,
-            .apply = SettingApply::live,
-            .value = [](const MachineConfig& c) -> SettingValue { return std::string(to_string(c.stream.quality)); }},
+            .value = [](const MachineConfig& c) -> SettingValue { return std::string(to_string(c.stream.quality)); },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.stream.quality = static_cast<QualityPreset>(place(kQualityNames, v)); }},
     Setting{.key = "displays.shareable",
             .type = SettingType::choice,
             .description = "Which screens viewers can see and choose from: all, or only the primary one. The others "
                            "aren't even listed.",
             .choices = kShareableDisplays,
-            .apply = SettingApply::live,
-            .locked = true,
+            .afar = Afar::stricter,
             .value = [](const MachineConfig& c) -> SettingValue {
                 return std::string(kShareableDisplays.at(static_cast<std::size_t>(c.displays.shareable)));
-            }},
+            },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.displays.shareable = static_cast<ShareableDisplays>(place(kShareableDisplays, v)); }},
     Setting{.key = "files.enabled",
             .type = SettingType::boolean,
             .description = "File transfer into and out of the drop folder, for those who may.",
-            .locked = true,
-            .value = [](const MachineConfig& c) -> SettingValue { return c.files.enabled; }},
+            .afar = Afar::stricter,
+            .value = [](const MachineConfig& c) -> SettingValue { return c.files.enabled; },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.files.enabled = std::get<bool>(v); }},
     Setting{.key = "files.drop_dir",
             .type = SettingType::text,
             .description = "Where files land and are fetched from. Empty: Downloads\\Hawk of the account it's done as.",
-            .locked = true,
+            .afar = Afar::none,
             .value = [](const MachineConfig& c) -> SettingValue { return c.files.drop_dir; }},
     Setting{.key = "files.max_size",
             .type = SettingType::integer,
@@ -661,58 +722,71 @@ constexpr std::array kSettings{
             .min = 1,
             .max = max_file_size_limit,
             .unit = "bytes",
-            .value = [](const MachineConfig& c) -> SettingValue { return c.files.max_size; }},
+            .value = [](const MachineConfig& c) -> SettingValue { return c.files.max_size; },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.files.max_size = std::get<std::uint64_t>(v); }},
     Setting{.key = "shell.enabled",
             .type = SettingType::boolean,
             .description = "Terminals as the signed-in user, for those who may open them.",
-            .locked = true,
-            .value = [](const MachineConfig& c) -> SettingValue { return c.shell.enabled; }},
+            .afar = Afar::stricter,
+            .value = [](const MachineConfig& c) -> SettingValue { return c.shell.enabled; },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.shell.enabled = std::get<bool>(v); }},
     Setting{.key = "shell.command",
             .type = SettingType::text,
             .description = "What a shell runs when none of the installed ones is chosen.",
-            .locked = true,
+            .afar = Afar::none,
             .value = [](const MachineConfig& c) -> SettingValue { return c.shell.command; }},
     Setting{.key = "shell.system",
             .type = SettingType::boolean,
             .description = "Terminals and scripts as SYSTEM too, for those who may: full control of this PC, even with nobody signed in.",
-            .locked = true,
-            .value = [](const MachineConfig& c) -> SettingValue { return c.shell.system; }},
+            .afar = Afar::stricter,
+            .value = [](const MachineConfig& c) -> SettingValue { return c.shell.system; },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.shell.system = std::get<bool>(v); }},
     Setting{.key = "shell.keep_minutes",
             .type = SettingType::integer,
             .description = "How long a shell keeps running after its viewer leaves, to come back to. 0 ends it at once.",
             .min = 0,
             .max = max_shell_keep_minutes,
             .unit = "minutes",
-            .value = [](const MachineConfig& c) -> SettingValue { return std::uint64_t{c.shell.keep_minutes}; }},
+            .value = [](const MachineConfig& c) -> SettingValue { return std::uint64_t{c.shell.keep_minutes}; },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.shell.keep_minutes = static_cast<std::uint32_t>(std::get<std::uint64_t>(v)); }},
     Setting{.key = "scripts.enabled",
             .type = SettingType::boolean,
             .description = "Scripts sent from the dashboard, for those who may run them. Off wherever "
                            "shell.enabled is.",
-            .locked = true,
-            .value = [](const MachineConfig& c) -> SettingValue { return c.scripts.enabled; }},
+            .afar = Afar::stricter,
+            .value = [](const MachineConfig& c) -> SettingValue { return c.scripts.enabled; },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.scripts.enabled = std::get<bool>(v); }},
     Setting{.key = "metrics.enabled",
             .type = SettingType::boolean,
             .description = "Sample this PC's health and keep its history here, for the Analytics tab.",
-            .value = [](const MachineConfig& c) -> SettingValue { return c.metrics.enabled; }},
+            .value = [](const MachineConfig& c) -> SettingValue { return c.metrics.enabled; },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.metrics.enabled = std::get<bool>(v); }},
     Setting{.key = "metrics.history_days",
             .type = SettingType::integer,
             .description = "How long the history is kept.",
             .min = 1,
             .max = max_metrics_history_days,
             .unit = "days",
-            .value = [](const MachineConfig& c) -> SettingValue { return std::uint64_t{c.metrics.history_days}; }},
+            .value = [](const MachineConfig& c) -> SettingValue { return std::uint64_t{c.metrics.history_days}; },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.metrics.history_days = static_cast<std::uint32_t>(std::get<std::uint64_t>(v)); }},
     Setting{.key = "update.policy",
             .type = SettingType::choice,
-            .description = "Updates: off, notify (the owner installs from the dashboard) or auto.",
+            .description = "New versions of Hawk: auto (installed as they come), notify (whoever may installs them from "
+                           "the dashboard) or off. Only someone at this PC can set it back.",
             .choices = kUpdatePolicies,
-            .value = [](const MachineConfig& c) -> SettingValue { return std::string(to_string(c.update.policy)); }},
+            .afar = Afar::onwards,
+            .value = [](const MachineConfig& c) -> SettingValue { return std::string(to_string(c.update.policy)); },
+            .set = [](MachineConfig& c, const SettingValue& v) { 
+                c.update.policy = static_cast<UpdatePolicy>(kUpdatePolicies.size() - 1 - place(kUpdatePolicies, v));
+            }},
     Setting{.key = "update.check_hours",
             .type = SettingType::integer,
             .description = "How often to look for one.",
             .min = 1,
             .max = 24 * 30,
             .unit = "hours",
-            .value = [](const MachineConfig& c) -> SettingValue { return std::uint64_t{c.update.check_hours}; }},
+            .value = [](const MachineConfig& c) -> SettingValue { return std::uint64_t{c.update.check_hours}; },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.update.check_hours = static_cast<std::uint32_t>(std::get<std::uint64_t>(v)); }},
     Setting{.key = "update.channel",
             .type = SettingType::choice,
             .description = "Stable or beta releases. Unset: the channel this build came from.",
@@ -721,19 +795,66 @@ constexpr std::array kSettings{
     Setting{.key = "update.manifest_url",
             .type = SettingType::text,
             .description = "Where releases are announced. Empty: the feed this build came from.",
-            .locked = true,
+            .afar = Afar::none,
             .value = [](const MachineConfig& c) -> SettingValue { return c.update.manifest_url; }},
     Setting{.key = "update.public_key",
             .type = SettingType::text,
             .description = "The key releases are signed with. Empty: the one this build trusts.",
-            .locked = true,
+            .afar = Afar::none,
             .value = [](const MachineConfig& c) -> SettingValue { return c.update.public_key; }},
     Setting{.key = "relay.url",
             .type = SettingType::text,
             .description = "The relay this PC connects to.",
-            .locked = true,
+            .apply = SettingApply::restart,
+            .afar = Afar::none,
             .value = [](const MachineConfig& c) -> SettingValue { return c.relay.url; }},
+    Setting{.key = "remote.loosen",
+            .type = SettingType::choice,
+            .description = "Whether what lets people do more (terminals, files, every screen) can be turned on from "
+                           "the dashboard and its fleet too: auto, or only at the machine. Only someone at the "
+                           "machine can set it back to auto.",
+            .choices = kLoosen,
+            .afar = Afar::onwards,
+            .value = [](const MachineConfig& c) -> SettingValue {
+                return std::string(kLoosen.at(c.remote.loosen ? 0 : 1));
+            },
+            .set = [](MachineConfig& c, const SettingValue& v) { c.remote.loosen = place(kLoosen, v) == 0; }},
 };
+
+[[nodiscard]] bool may_loosen(const MachineConfig& config) {
+    return !config.mistaken && config.remote.loosen;
+}
+
+// For Afar::stricter, whose choices have the loosest first and the strictest
+// last.
+[[nodiscard]] SettingValue loosest(const Setting& setting) {
+    return setting.type == SettingType::choice ? SettingValue(std::string(setting.choices.front())) : SettingValue(true);
+}
+
+[[nodiscard]] SettingValue strictest(const Setting& setting) {
+    return setting.type == SettingType::choice ? SettingValue(std::string(setting.choices.back())) : SettingValue(false);
+}
+
+// As a fleet's list has it; none if that makes no sense.
+[[nodiscard]] std::optional<SettingValue> read_value(const Setting& setting, const std::string& said) {
+    switch (setting.type) {
+        case SettingType::boolean:
+            return said == "true" || said == "false" ? std::optional<SettingValue>(said == "true") : std::nullopt;
+        case SettingType::integer: {
+            std::uint64_t number = 0;
+            const auto [end, error] = std::from_chars(said.data(), said.data() + said.size(), number);
+            return error == std::errc{} && end == said.data() + said.size() && number >= setting.min &&
+                           number <= setting.max
+                       ? std::optional<SettingValue>(number)
+                       : std::nullopt;
+        }
+        case SettingType::choice:
+            return std::ranges::contains(setting.choices, said) ? std::optional<SettingValue>(said) : std::nullopt;
+        case SettingType::text:
+            return std::nullopt;
+    }
+    return std::nullopt;
+}
 
 }  // namespace
 
@@ -752,13 +873,84 @@ bool is_locked(const MachineConfig& config, std::string_view key) {
         return true;
     }
     if (!config.locked.has_value()) {
-        return setting->locked;
+        return setting->afar == Afar::none;
     }
     const auto listed = [&](std::string_view name) {
         return std::ranges::find(*config.locked, name) != config.locked->end();
     };
     return listed(key) || (key == "shell.system" && (listed("shell.enabled") || listed("shell.command"))) ||
            (key == "scripts.enabled" && listed("shell.enabled"));
+}
+
+std::vector<SettingValue> refused_values(const MachineConfig& config, const Setting& setting, bool may) {
+    if (setting.afar == Afar::stricter && !(may && may_loosen(config))) {
+        return {loosest(setting)};
+    }
+    if (setting.afar != Afar::onwards) {
+        return {};
+    }
+    std::vector<SettingValue> refused;
+    for (const auto choice : setting.choices.first(place(setting.choices, setting.value(config)))) {
+        refused.emplace_back(std::string(choice));
+    }
+    return refused;
+}
+
+MachineConfig within(const MachineConfig& file, const Fleets& fleets) {
+    MachineConfig                      config = file;
+    std::set<std::string, std::less<>> decided;
+    for (const auto& fleet : fleets) {
+        for (const auto& [key, said] : fleet.settings) {
+            const Setting* setting = find_setting(key);
+            if (setting == nullptr || setting->set == nullptr || setting->afar == Afar::onwards ||
+                (!file.mistaken && is_locked(file, key)) || decided.contains(key)) {
+                continue;
+            }
+            const bool stricter = setting->afar == Afar::stricter;
+            auto       value = read_value(*setting, said.value);
+            if (stricter && (!value.has_value() || (*value == loosest(*setting) && !said.looser))) {
+                value = strictest(*setting);
+            }
+            if (!value.has_value()) {
+                continue;
+            }
+            decided.insert(key);
+            // Where it isn't taken from afar the file's stands, and what's
+            // further up has no say.
+            if (!stricter || *value != loosest(*setting) || may_loosen(file)) {
+                setting->set(config, *value);
+                config.fleets.insert_or_assign(key, fleet.name);
+            }
+        }
+    }
+    return config;
+}
+
+ConfigChanges onwards(const MachineConfig& file, const Fleets& fleets) {
+    ConfigChanges changes;
+    for (const auto& fleet : fleets) {
+        for (const auto& [key, said] : fleet.settings) {
+            const Setting* setting = find_setting(key);
+            if (setting == nullptr || setting->afar != Afar::onwards || is_locked(file, key)) {
+                continue;
+            }
+            const auto value = read_value(*setting, said.value);
+            const auto known = changes.find(key);
+            const auto now = known != changes.end() ? known->second : setting->value(file);
+            if (value.has_value() && place(setting->choices, *value) > place(setting->choices, now)) {
+                changes.insert_or_assign(key, *value);
+            }
+        }
+    }
+    return changes;
+}
+
+void hold(MachineConfig& file, const ConfigChanges& changes) {
+    for (const auto& [key, value] : changes) {
+        if (const Setting* setting = find_setting(key); setting != nullptr && setting->set != nullptr) {
+            setting->set(file, value);
+        }
+    }
 }
 
 }  // namespace hawk::service

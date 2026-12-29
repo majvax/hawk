@@ -29,6 +29,9 @@ struct SettingView {
     std::string              unit;
     std::string              apply;
     bool                     locked = false;
+    // The name of the one that decides it.
+    std::optional<std::string> fleet;
+    std::vector<SettingValue>  refused;
     SettingValue             value;
     SettingValue             default_value;
 };
@@ -254,7 +257,7 @@ constexpr std::size_t kMaxText = 1024;
     return std::unexpected(std::format("{} can't be set", setting.key));
 }
 
-[[nodiscard]] SettingView view_of(const Setting& setting, const MachineConfig& config) {
+[[nodiscard]] SettingView view_of(const Setting& setting, const MachineConfig& config, bool may_loosen) {
     SettingView view{.key = std::string(setting.key),
                      .type = std::string(type_name(setting.type)),
                      .description = std::string(setting.description),
@@ -264,8 +267,13 @@ constexpr std::size_t kMaxText = 1024;
                      .unit = std::string(setting.unit),
                      .apply = setting.apply == SettingApply::live ? "live" : "restart",
                      .locked = is_locked(config, setting.key),
+                     .fleet = std::nullopt,
+                     .refused = refused_values(config, setting, may_loosen),
                      .value = setting.value(config),
                      .default_value = setting.value(MachineConfig{})};
+    if (const auto from = config.fleets.find(setting.key); from != config.fleets.end()) {
+        view.fleet = from->second;
+    }
     for (const auto choice : setting.choices) {
         view.choices.emplace_back(choice);
     }
@@ -281,7 +289,7 @@ struct glz::meta<hawk::service::SettingView> {
     using T                     = hawk::service::SettingView;
     static constexpr auto value = object("key", &T::key, "type", &T::type, "description", &T::description, "choices",
                                          &T::choices, "min", &T::min, "max", &T::max, "unit", &T::unit, "apply",
-                                         &T::apply, "locked", &T::locked, "value", &T::value, "default",
+                                         &T::apply, "locked", &T::locked, "fleet", &T::fleet, "refused", &T::refused, "value", &T::value, "default",
                                          &T::default_value);
 };
 
@@ -318,7 +326,8 @@ std::expected<ConfigSnapshot, std::string> read_config_snapshot() {
     return ConfigSnapshot{.version = config_version(text), .text = std::move(text), .config = std::move(*config)};
 }
 
-std::expected<std::string, std::string> edit_config_text(std::string_view text, const ConfigChanges& changes) {
+std::expected<std::string, std::string> edit_config_text(std::string_view text, const ConfigChanges& changes,
+                                                         const Editor* by) {
     const auto current = parse_machine_config(text);
     if (!current.has_value()) {
         return std::unexpected(std::format("{}; fix it on the machine", current.error()));
@@ -338,6 +347,18 @@ std::expected<std::string, std::string> edit_config_text(std::string_view text, 
         const auto literal = literal_for(*setting, value);
         if (!literal.has_value()) {
             return std::unexpected(literal.error());
+        }
+        if (by != nullptr) {
+            if (const auto from = by->running.fleets.find(key); from != by->running.fleets.end()) {
+                return std::unexpected(std::format("{} is set by the fleet {}: change it there", key, from->second));
+            }
+            if (value != setting->value(*current) &&
+                std::ranges::contains(refused_values(*current, *setting, by->may_loosen), value)) {
+                return std::unexpected(
+                    setting->afar == Afar::stricter && current->remote.loosen
+                        ? std::format("you may not let people do more on this machine, as {} would", key)
+                        : std::format("{} can only be changed to that at the machine", key));
+            }
         }
         const auto dot = key.find('.');
         auto       next = set_value(edited, std::string_view(key).substr(0, dot), std::string_view(key).substr(dot + 1),
@@ -414,12 +435,14 @@ std::optional<ConfigChange> parse_config_change(std::string_view json) {
     return change;
 }
 
-std::string config_reply(const ConfigSnapshot* snapshot, bool writable, bool saved, std::string_view error) {
+std::string config_reply(const ConfigSnapshot* snapshot, const Fleets& fleets, bool writable, bool may_loosen,
+                         bool saved, std::string_view error) {
     ConfigReply reply{.version = {}, .settings = {}, .writable = writable, .saved = saved, .error = std::string(error)};
     if (snapshot != nullptr) {
         reply.version = snapshot->version;
+        const auto config = within(snapshot->config, fleets);
         for (const auto& setting : settings()) {
-            reply.settings.push_back(view_of(setting, snapshot->config));
+            reply.settings.push_back(view_of(setting, config, may_loosen));
         }
     } else {
         reply.writable = false;
