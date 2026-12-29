@@ -130,6 +130,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Machine> dco_decode_list_machine(dynamic raw);
 
   @protected
+  List<OfferedAccount> dco_decode_list_offered_account(dynamic raw);
+
+  @protected
   List<PcDisplay> dco_decode_list_pc_display(dynamic raw);
 
   @protected
@@ -178,6 +181,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MouseButton dco_decode_mouse_button(dynamic raw);
+
+  @protected
+  OfferedAccount dco_decode_offered_account(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -384,6 +390,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Machine> sse_decode_list_machine(SseDeserializer deserializer);
 
   @protected
+  List<OfferedAccount> sse_decode_list_offered_account(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<PcDisplay> sse_decode_list_pc_display(SseDeserializer deserializer);
 
   @protected
@@ -438,6 +449,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   MouseButton sse_decode_mouse_button(SseDeserializer deserializer);
+
+  @protected
+  OfferedAccount sse_decode_offered_account(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -683,6 +697,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_machine(List<Machine> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_offered_account(
+    List<OfferedAccount> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_pc_display(
     List<PcDisplay> self,
     SseSerializer serializer,
@@ -759,6 +779,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_mouse_button(MouseButton self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_offered_account(
+    OfferedAccount self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);

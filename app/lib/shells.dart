@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:xterm_plus/xterm_plus.dart';
 
+import 'accounts.dart';
 import 'kept.dart';
 import 'src/rust/api.dart';
 
@@ -41,15 +42,13 @@ const _choicesWait = Duration(milliseconds: 1500);
 
 // --- What the machine offers -------------------------------------------------
 
-const _accounts = {'user', 'system'};
-
 class ShellOption {
   const ShellOption({required this.id, required this.name, required this.accounts, required this.bits});
 
   final String id;
   final String name;
 
-  /// `user`, `system`.
+  /// As [Offered].
   final List<String> accounts;
 
   /// Empty for the machine's own command, whatever that is.
@@ -64,7 +63,7 @@ class ShellOption {
     }) {
       // An account this app doesn't know is left out, and so is a shell that
       // has no other.
-      final known = accounts.whereType<String>().where(_accounts.contains).toList();
+      final known = accounts.whereType<String>().where(isAccount).toList();
       if (known.isEmpty) return null;
       return ShellOption(id: id, name: name, accounts: known, bits: bits.whereType<int>().toList());
     }
@@ -73,38 +72,23 @@ class ShellOption {
 }
 
 /// One of this account's shells that's still there.
-typedef RunningShell = ({String id, String name, bool system, int? bits, bool attached});
+typedef RunningShell = ({String id, String name, String account, int? bits, bool attached});
 
 RunningShell? _running(Object? value) {
   if (value case {'id': final String id, 'name': final String name, 'account': final String account}
-      when _accounts.contains(account)) {
+      when isAccount(account)) {
     final bits = value['bits'];
-    return (
-      id: id,
-      name: name,
-      system: account == 'system',
-      bits: bits is int ? bits : null,
-      attached: value['attached'] == true,
-    );
+    return (id: id, name: name, account: account, bits: bits is int ? bits : null, attached: value['attached'] == true);
   }
   return null;
 }
 
 /// What this viewer could open right now.
 class ShellChoices {
-  const ShellChoices({
-    required this.user,
-    this.system = 'SYSTEM',
-    required this.shells,
-    required this.running,
-    required this.keepMinutes,
-  });
+  const ShellChoices({required this.accounts, required this.shells, required this.running, required this.keepMinutes});
 
-  /// Who is signed in on the machine.
-  final String? user;
-
-  /// What the account with full control is called there.
-  final String system;
+  /// Those this viewer may use, though a machine lists only so many.
+  final List<Offered> accounts;
   final List<ShellOption> shells;
   final List<RunningShell> running;
 
@@ -113,13 +97,10 @@ class ShellChoices {
 
   static ShellChoices? parse(Object? value) {
     if (value case {'shells': final List<Object?> shells}) {
-      final user = value['user'];
-      final system = value['system'];
       final running = value['running'];
       final keep = value['keep_minutes'];
       return ShellChoices(
-        user: user is String ? user : null,
-        system: system is String ? system : 'SYSTEM',
+        accounts: parseOffered(value['accounts']),
         shells: shells.map(ShellOption.parse).nonNulls.toList(),
         running: running is List<Object?> ? running.map(_running).nonNulls.toList() : const [],
         keepMinutes: keep is int ? keep : 0,
@@ -129,23 +110,34 @@ class ShellChoices {
   }
 
   /// The nearest thing to [wanted] there is; null when there's nothing.
-  /// SYSTEM only when it was asked for, or is all there is.
-  ShellChoice? settle(ShellChoice? wanted) => _settle(wanted, shells);
-
-  /// What opens by itself: the last pick, but never SYSTEM, which takes a tap.
-  ShellChoice? automatic(ShellChoice? wanted) => _settle(
-    wanted == null ? null : (shell: wanted.shell, account: 'user', bits: wanted.bits),
-    shells.where((shell) => shell.accounts.contains('user')).toList(),
-  );
-
-  static ShellChoice? _settle(ShellChoice? wanted, List<ShellOption> shells) {
+  /// SYSTEM only when it was asked for, or is all there is. Those who may use
+  /// [any] account can name one that isn't in the list: the machine says if
+  /// there's none.
+  ShellChoice? settle(ShellChoice? wanted, {bool any = false}) {
     final option = shells.where((shell) => shell.id == wanted?.shell).firstOrNull ?? shells.firstOrNull;
     if (option == null) return null;
-    final account = wanted != null && option.accounts.contains(wanted.account)
+    final offered = option.accounts;
+    final account = wanted != null && (offered.contains(wanted.account) || (any && accountName(wanted.account) != null))
         ? wanted.account
-        : (option.accounts.contains('user') ? 'user' : 'system');
+        : offered.contains('user')
+        ? 'user'
+        : offered.where((one) => one != 'system').firstOrNull ?? 'system';
     final bits = option.bits.contains(wanted?.bits) ? wanted!.bits : option.bits.firstOrNull;
     return (shell: option.id, account: account, bits: bits);
+  }
+
+  /// What opens by itself: the last pick, the signed-in user or the only
+  /// account there is, but never SYSTEM, which takes a tap.
+  ShellChoice? automatic(ShellChoice? wanted, {bool any = false}) {
+    final last = wanted?.account == 'system' ? null : wanted;
+    final settled = settle(
+      last ?? (wanted == null ? null : (shell: wanted.shell, account: 'user', bits: wanted.bits)),
+      any: any,
+    );
+    if (settled == null || settled.account == 'system') return null;
+    final people = {for (final shell in shells) ...shell.accounts}..remove('system');
+    final sure = settled.account == 'user' || settled.account == last?.account || people.length == 1;
+    return sure ? settled : null;
   }
 
   String nameOf(ShellChoice choice) =>
@@ -173,13 +165,13 @@ enum ShellState {
 }
 
 class Shell {
-  Shell._(this.id, this.title, this.state, {required this.system});
+  Shell._(this.id, this.title, this.state, {required this.account});
 
   final String id;
   final String title;
 
-  /// Runs as SYSTEM, not the signed-in user.
-  final bool system;
+  /// As whom it runs.
+  final String account;
   ShellState state;
 
   /// The exit code, once it exited.
@@ -228,6 +220,9 @@ class Shells extends ChangeNotifier {
 
   /// Null until the machine answers.
   ShellChoices? choices;
+
+  /// They may name an account that isn't in the list.
+  bool anyAccount = false;
 
   /// The first one opened by itself, or there was nothing to open.
   bool get started => _started;
@@ -290,7 +285,7 @@ class Shells extends ChangeNotifier {
     _started = true;
     if (_shells.isEmpty) {
       final offered = choices;
-      final first = offered?.automatic(picked(_machine));
+      final first = offered?.automatic(picked(_machine), any: anyAccount);
       if (offered == null || first != null) open(first);
     }
     notifyListeners();
@@ -300,7 +295,7 @@ class Shells extends ChangeNotifier {
   Shell? open(ShellChoice? choice) {
     if (!_connected) return null;
     final name = choice == null ? 'Shell' : choices?.nameOf(choice) ?? 'Shell';
-    final shell = _add(_newId(), name, ShellState.opening, system: choice?.account == 'system');
+    final shell = _add(_newId(), name, ShellState.opening, account: choice?.account ?? 'user');
     _send(ShellOp.open, {
       'id': shell.id,
       // Until the terminal has measured itself; it sends its real size then.
@@ -313,8 +308,8 @@ class Shells extends ChangeNotifier {
     return shell;
   }
 
-  Shell _add(String id, String name, ShellState state, {required bool system}) {
-    final shell = Shell._(id, '$name ${++_count}', state, system: system);
+  Shell _add(String id, String name, ShellState state, {required String account}) {
+    final shell = Shell._(id, '$name ${++_count}', state, account: account);
     _empty(shell);
     return _shells[id] = shell;
   }
@@ -489,7 +484,7 @@ class Shells extends ChangeNotifier {
       var shell = _shells[running.id];
       if (shell == null) {
         final state = running.attached ? ShellState.elsewhere : ShellState.away;
-        shell = _add(running.id, _shellName(running.name, running.bits), state, system: running.system)
+        shell = _add(running.id, _shellName(running.name, running.bits), state, account: running.account)
           .._lost = !running.attached;
       }
       if (shell._lost) {

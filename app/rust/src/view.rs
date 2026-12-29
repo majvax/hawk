@@ -160,7 +160,7 @@ pub async fn run(
     second.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let (mut pinged, mut round_trip) = (None::<Instant>, None);
     let (tell, mut from_files) = tokio::sync::mpsc::unbounded_channel();
-    let start_files = || {
+    let start_files = |account: String| {
         let (connection, tell) = (connection.clone(), tell.clone());
         let send = move |op, mut header: Value, data: Vec<u8>| {
             act(&connection, move |view| {
@@ -170,7 +170,7 @@ pub async fn run(
                 view.message(Request::File, op, &header, &data)
             });
         };
-        Files::start(Box::new(send), move |files| drop(tell.send(AppEvent::Files { files })))
+        Files::start(Box::new(send), account, move |files| drop(tell.send(AppEvent::Files { files })))
     };
     let start_pictures = || {
         let connection = connection.clone();
@@ -264,7 +264,7 @@ fn metrics(message: Message) -> Option<String> {
 fn on_news(
     news: News,
     screen: &Mutex<Screen>,
-    start_files: impl FnOnce() -> Files,
+    start_files: impl FnOnce(String) -> Files,
     start_pictures: impl FnOnce() -> Pictures,
 ) -> Option<AppEvent> {
     let mut screen = lock(screen);
@@ -286,7 +286,7 @@ fn on_news(
             let files = permissions.has_files() && answer.files;
             screen.allows_files = files;
             if files && screen.files.is_none() {
-                screen.files = Some(start_files());
+                screen.files = Some(start_files(permissions.files_account().to_owned()));
             }
             screen.attach_files();
             let clipboard = answer.clipboard != ClipboardAccess::Off;

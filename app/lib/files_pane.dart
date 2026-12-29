@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'accounts.dart';
 import 'local_files.dart';
 import 'main.dart';
 import 'src/rust/api.dart';
@@ -33,6 +34,7 @@ class FilesPane extends StatelessWidget {
     required this.see,
     required this.get,
     required this.send,
+    required this.any,
   });
 
   final Client client;
@@ -42,8 +44,11 @@ class FilesPane extends StatelessWidget {
   final Downloads downloads;
   final bool connected;
 
-  /// What of it they may.
+  /// What of it they may, as the account that's chosen.
   final bool see, get, send;
+
+  /// They may do something with any person's.
+  final bool any;
 
   Future<void> _try(BuildContext context, Future<void> Function() act) async {
     try {
@@ -59,6 +64,9 @@ class FilesPane extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final files = this.files;
+    final accounts = [
+      for (final OfferedAccount(:id, :name) in files?.accounts ?? const <OfferedAccount>[]) (id: id, name: name),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -82,6 +90,17 @@ class FilesPane extends StatelessWidget {
             ],
           ),
         ),
+        if (files != null && (accounts.length > 1 || any))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
+            child: AccountPicker(
+              label: 'Whose files',
+              value: files.account,
+              offered: accounts,
+              any: any,
+              onChanged: connected ? (account) => client.chooseFiles(account: account) : null,
+            ),
+          ),
         Expanded(
           child: ListView(
             children: [
@@ -147,7 +166,7 @@ class FilesPane extends StatelessWidget {
       icon: transfer.up ? Icons.arrow_upward : Icons.arrow_downward,
       iconLabel: transfer.up ? 'To the machine' : 'From the machine',
       name: transfer.name,
-      about: '${formatBytes(transfer.size)}   $status$but',
+      about: [formatBytes(transfer.size), ?accountName(transfer.account), '$status$but'].join('   '),
       tone: failed ? Hawk.err : null,
       progress: transfer.state == TransferState.moving ? percent / 100 : null,
       actions: [

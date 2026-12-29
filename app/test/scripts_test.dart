@@ -72,12 +72,12 @@ class Setting {
     return heard;
   }
 
-  SentScript run({String script = 'echo hi', Machine? first, bool system = false, Duration? wait}) {
+  SentScript run({String script = 'echo hi', Machine? first, String account = 'user', Duration? wait}) {
     final order = ScriptOrder(
       name: 'Try',
       language: 'shell',
       minutes: 10,
-      system: system,
+      account: account,
       script: script,
       machines: machines,
       wait: wait,
@@ -136,7 +136,7 @@ void main() {
       name: 'Try',
       language: 'shell',
       minutes: 1,
-      system: false,
+      account: 'user',
       at: DateTime(2026),
       mine: true,
     )..results.addAll([result('a', 'fine\n'), result('b', '', phase: Phase.timedOut), result('c', 'x', cut: true)]);
@@ -165,7 +165,14 @@ void main() {
       setting.letIn('a');
       final said = setting.heard();
       expect([for (final (to, op, _, data) in said) (to, op, data.length)], [('a', 32, 16384), ('a', 33, 3616)]);
-      expect(said.first.$3, {'id': sent.id, 'name': 'Try', 'language': 'shell', 'minutes': 10, 'length': 20000});
+      expect(said.first.$3, {
+        'id': sent.id,
+        'name': 'Try',
+        'language': 'shell',
+        'minutes': 10,
+        'length': 20000,
+        'account': 'user',
+      });
       expect(said.last.$3, {'id': sent.id, 'offset': 16384});
 
       setting.say('a', 48, {'id': sent.id, 'state': 'running', 'length': 0, 'from': 0});
@@ -242,7 +249,7 @@ void main() {
   test('one first, then the others, and all are stopped', () {
     fakeAsync((clock) {
       final setting = Setting(clock, ['a', 'b']);
-      final sent = setting.run(first: setting.machines.first, system: true);
+      final sent = setting.run(first: setting.machines.first, account: 'system');
       setting.tell(ScriptEvent.machines(machines: setting.machines));
       expect(
         [setting.client.reached, sent.rest],
@@ -580,7 +587,7 @@ void main() {
           name: 'Backup',
           language: 'shell',
           minutes: 10,
-          system: false,
+          account: 'user',
           script: 'x' * 16389,
           machines: machines,
           plan: SchedulePlan(when: const When(), catchUp: true, id: id, remove: remove),
@@ -605,6 +612,7 @@ void main() {
         'language': 'shell',
         'minutes': 10,
         'length': 16389,
+        'account': 'user',
         'when': const When().toJson(),
         'catch_up': true,
         'paused': false,

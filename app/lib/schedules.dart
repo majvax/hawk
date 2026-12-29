@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'accounts.dart';
 import 'script_results.dart';
 
 /// When a script runs by itself: those of the fields that [every] needs; the
@@ -100,7 +101,7 @@ class Schedule {
     required this.name,
     required this.language,
     required this.minutes,
-    required this.system,
+    required this.account,
     required this.when,
     required this.catchUp,
     required this.paused,
@@ -111,7 +112,7 @@ class Schedule {
 
   final String id, name, language;
   final int minutes;
-  final bool system;
+  final String account;
   final When when;
 
   /// One missed while the machine was off runs once it's back.
@@ -145,7 +146,7 @@ class Schedule {
       name: name is String ? name : 'Script',
       language: language is String ? language : '',
       minutes: minutes is int ? minutes : 10,
-      system: raw['account'] == 'system',
+      account: accountOf(raw['account']),
       when: when,
       catchUp: raw['catch_up'] == true,
       paused: raw['paused'] == true,
@@ -157,7 +158,7 @@ class Schedule {
 
   /// Everything but when it's next and how it went: whether two machines have
   /// the same.
-  String get terms => jsonEncode([name, language, minutes, system, when.described, catchUp, paused]);
+  String get terms => jsonEncode([name, language, minutes, account, when.described, catchUp, paused]);
 }
 
 /// What one machine has of a schedule, or was asked to have.

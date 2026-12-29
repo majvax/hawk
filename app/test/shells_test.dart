@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hawk/accounts.dart';
 import 'package:hawk/shells.dart';
 import 'package:xterm_plus/xterm_plus.dart';
 
@@ -25,7 +26,10 @@ void main() {
     {'id': 'list'},
     utf8.encode(
       jsonEncode({
-        'user': 'you',
+        'accounts': [
+          for (final id in {'user', ...accounts})
+            {'id': id, 'name': id == 'user' && !accounts.contains(id) ? null : 'you'},
+        ],
         'shells': [
           {'id': 'bash', 'name': 'bash', 'accounts': accounts, 'bits': <int>[]},
           {
@@ -102,6 +106,50 @@ void main() {
     offer(accounts: ['system']);
     expect(sent(), isEmpty);
     expect(shells.choices!.settle(null)!.account, 'system');
+  });
+
+  test('nor somebody\'s, unless it was picked before or is the only one', () {
+    ShellChoices people(List<String> names) => ShellChoices.parse({
+      'accounts': [
+        {'id': 'user', 'name': null},
+        for (final name in names) {'id': 'account:$name', 'name': name},
+      ],
+      'shells': [
+        {
+          'id': 'login',
+          'name': 'bash',
+          'accounts': [for (final name in names) 'account:$name'],
+          'bits': <int>[],
+        },
+      ],
+    })!;
+    ShellChoice as(String name) => (shell: 'login', account: 'account:$name', bits: null);
+    final two = people(['kim', 'web']);
+    expect(two.automatic(null), null);
+    expect(two.automatic(as('web')), as('web'));
+    expect(people(['web']).automatic(null), as('web'));
+    expect(two.automatic(as('gone')), null);
+    // Not in the list, but they may name any.
+    expect(two.automatic(as('gone'), any: true), as('gone'));
+  });
+
+  test('accounts are called what the machine calls them', () {
+    final offered = parseOffered([
+      {'id': 'user', 'name': 'ana'},
+      {'id': 'account:web', 'name': 'web'},
+      {'id': 'system', 'name': 'root'},
+      {'id': 'guest', 'name': 'x'},
+      {'id': 'account:'},
+    ]);
+    expect([for (final one in offered) accountLabel(one.id, offered)], ['Signed-in user (ana)', 'web', 'root']);
+    expect(
+      (accountLabel('user', const []), accountLabel(r'account:CORP\kim', const [])),
+      ('Signed-in user', r'CORP\kim'),
+    );
+    expect(
+      (asWhom('user', 'cmd'), asWhom('system', 'shell'), asWhom('account:web', 'shell')),
+      ('', ' as root', ' as web'),
+    );
   });
 
   testWidgets('a machine too old to answer opens its own command', (tester) async {

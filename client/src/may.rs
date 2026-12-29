@@ -105,6 +105,15 @@ impl Permissions {
         [FILES_SEE, FILES_GET, FILES_SEND].iter().any(|name| self.has_as_any(name)) || self.has(FILES_DROP)
     }
 
+    /// Whose files are shown first: the signed-in user's, if they may do
+    /// anything with those, or else one that was named.
+    pub fn files_account(&self) -> &str {
+        let theirs = |account: &str| [FILES_SEE, FILES_GET, FILES_SEND].iter().any(|name| self.has(&format!("{name}@{account}")));
+        let mut named = self.iter().filter_map(|permission| permission.split_once('@')).map(|(_, account)| account);
+        let named = named.find(|account| account.starts_with("account:") && theirs(account));
+        if theirs("user") { "user" } else { named.unwrap_or("user") }
+    }
+
     pub fn has_health(&self) -> bool {
         [NUMBERS, HISTORY, PROCESSES, HARDWARE, PROGRAMS, ALERTS_SEE].iter().any(|name| self.has(name))
     }
@@ -131,6 +140,15 @@ mod tests {
         let all = Permissions::parse(&text).expect("each is well-formed");
         assert_eq!(all.iter().count(), ALL.len());
         assert!(all.has_shells() && all.has_files() && all.has_health() && all.has_power());
+    }
+
+    #[test]
+    fn the_signed_in_users_files_come_first() {
+        let first = |text: &str| Permissions::read(text).unwrap().files_account().to_owned();
+        assert_eq!(first("files.see@account:web,terminal.open@account:kim"), "account:web");
+        for text in ["files.see@any", "files.get@user,files.see@account:web", "terminal.open@account:kim", "*,*@*"] {
+            assert_eq!(first(text), "user", "{text}");
+        }
     }
 
     #[test]

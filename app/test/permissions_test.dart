@@ -7,7 +7,7 @@ import 'fake_client.dart';
 
 void main() {
   final all = [
-    for (final section in sections)
+    for (final section in [...sections, ...accountSections(const [], (_) => true)])
       for (final tick in section.ticks) tick.id,
   ];
 
@@ -32,6 +32,17 @@ void main() {
       for (final section in sections)
         for (final tick in section.ticks) [tick.id, tick.label, tick.hint, tick.needs, tick.part],
     ], theirs);
+    // And what's done as an account, with how that's put.
+    String quoted(String? text) => text == null ? '' : '"$text"';
+    for (final Tick(:id, :label, :hint, :needs, :part) in accountTicks) {
+      final start = dashboard.indexOf('{ name: "$id", label: "$label"');
+      final theirs = start < 0 ? '' : dashboard.substring(start, dashboard.indexOf('}', start));
+      expect(theirs, allOf(contains(quoted(hint)), contains(quoted(needs)), contains('feature: "$part"')), reason: id);
+      expect(theirs.contains('hint:'), hint != null, reason: id);
+    }
+    for (final section in accountSections(const ['web'], (_) => true)) {
+      expect(dashboard, contains(': "${section.hint}"'), reason: section.whose);
+    }
     for (final (name, set) in sets.where((set) => set.$2 != everything)) {
       expect(set.where((permission) => !all.contains(permission)), isEmpty, reason: name);
       expect(dashboard, contains('name: "$name"'));
@@ -43,10 +54,46 @@ void main() {
     expect(ticked([], 'screen.control', on: true), ['screen.control', 'screen.watch']);
     expect(ticked(['screen.watch', 'screen.control', 'power.lock'], 'screen.watch', on: false), ['power.lock']);
     // One less than everything is all the others, each by itself.
-    expect(ticked(everything, 'machine.rename', on: false).toSet(), {...all}..remove('machine.rename'));
+    expect(ticked(everything, 'machine.rename', on: false).toSet(), {
+      ...all.where((id) => id != 'machine.rename' && !id.endsWith('@user')),
+    });
     expect(ticked(everything, 'machine.rename', on: true), everything);
     // What there's no tick for stays.
     expect(ticked(['terminal.open@account:web'], 'power.lock', on: true), contains('terminal.open@account:web'));
+  });
+
+  test('accounts are ticked each by itself', () {
+    bool everywhere(String part) => true;
+    const web = '@account:web';
+    expect(ticked([], 'files.drop', on: true), ['files.drop', 'files.send@user']);
+    final some = ticked(['terminal.open@user'], 'files.get$web', on: true);
+    expect(some, ['terminal.open@user', 'files.get$web', 'files.see$web']);
+    expect(
+      [for (final section in accountSections(accountsIn(some), everywhere)) section.name],
+      ['As the signed-in user', 'As web', 'As any account', 'As System'],
+    );
+    expect(withoutAccount(some, 'web'), ['terminal.open@user']);
+    // In "any account" already, and gone with it, like what needed it.
+    final any = ticked([], 'files.see@any', on: true);
+    expect((implied(any, 'files.see$web'), implied(any, 'files.see@any')), (true, false));
+    final both = ticked(any, 'files.get$web', on: true);
+    expect(both, ['files.see@any', 'files.get$web']);
+    expect(ticked(both, 'files.see@any', on: false), isEmpty);
+    // Files are never System's.
+    expect(all.where((id) => id.endsWith('@system')), [
+      'terminal.open@system',
+      'scripts.run@system',
+      'health.end@system',
+    ]);
+    expect(['kim', r'CORP\helper desk'].map(nameProblem), [null, null]);
+    for (final name in ['root', 'System', r'NT AUTHORITY\SYSTEM', 'a,b', 'a\nb', 'x' * 201]) {
+      expect(nameProblem(name), isNotNull, reason: name);
+    }
+    // Nothing that opens a terminal is ticked by itself.
+    expect(
+      (summary(firstSet(everywhere)), summary(firstSet((part) => part != 'screen'))),
+      ('View only', 'Health only'),
+    );
   });
 
   test('in a word or two', () {
@@ -61,12 +108,17 @@ void main() {
       expect(summary(permissions, noScreen), name);
     }
     final ticks = [
-      for (final section in sectionsFor(noScreen))
+      for (final section in [...sectionsFor(noScreen), ...accountSections(const [], noScreen)])
         for (final tick in section.ticks) tick.id,
     ];
-    expect((ticks.contains('files.send'), ticks.contains('files.drop')), (true, false));
+    expect((ticks.contains('files.send@user'), ticks.contains('files.drop')), (true, false));
     expect(summary(['screen.watch', 'power.lock']), 'Screen, Power');
     expect((summary(['*', '*@*']), summary([])), ('Owner', 'None'));
+    expect(summary(['terminal.open@account:web', 'files.see@account:web']), 'Files, Terminal and scripts (as web)');
+    expect(
+      summary(['terminal.open@user', 'scripts.run@any', 'terminal.open@system']),
+      'Terminal and scripts (also as any account, System)',
+    );
   });
 
   test('what a machine lets this account do', () {

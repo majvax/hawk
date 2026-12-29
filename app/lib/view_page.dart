@@ -120,6 +120,9 @@ class _ViewPageState extends State<ViewPage> {
   final _told = <String>{};
   bool _watching = false;
   bool _shellOn = false;
+
+  /// Whose files are shown.
+  String get _account => _files?.account ?? 'user';
   bool get _canShell => _shellOn && hasAsAny(_permissions, 'terminal.open');
 
   List<PcDisplay> _displays = const [];
@@ -132,7 +135,7 @@ class _ViewPageState extends State<ViewPage> {
   bool get _waits =>
       widget.machine.canPower ||
       widget.machine.canPressSas ||
-      (_filesOn && _can('files.send')) ||
+      (_filesOn && _can('files.send@user')) ||
       (widget.machine.listsOutputs && _can('screen.sound'));
 
   bool get _canControl => _can('screen.control');
@@ -257,6 +260,7 @@ class _ViewPageState extends State<ViewPage> {
         if (widget.sampling && metrics) widget.client.askMetrics(op: MetricsOp.subscribe);
         setState(() {
           _permissions = permissions;
+          _shells.anyAccount = _can('terminal.open@any');
           _shellOn = shell;
           _clipboard = clipboard;
           _pictures = pictures;
@@ -696,10 +700,14 @@ class _ViewPageState extends State<ViewPage> {
 
   /// Dropping files on the view sends them: to where they're let go on the
   /// screen if they can, or else to the drop folder.
+  /// Whose folder they go to: with the files in front, null, for the account
+  /// that's chosen there. The screen is the signed-in user's.
+  String? get _dropsTo => _pane == Pane.files ? null : 'user';
+
   Future<void> _onDrop(List<DropItem> dropped, Offset position) async {
     if (dropped.isEmpty) return;
     final place = _placeOf(position);
-    if (!widget.machine.canUseFiles || (_watching && !_can('files.send'))) {
+    if (!widget.machine.canUseFiles || (_watching && !_can('files.send@${_dropsTo ?? _account}'))) {
       return _say('Files can\'t be sent to this machine from here.');
     }
     if (!_watching) return _say('The machine isn\'t connected right now.');
@@ -709,9 +717,12 @@ class _ViewPageState extends State<ViewPage> {
       return _say('Confirm it\'s you, then drop them again.');
     }
     try {
-      await sendFiles(widget.client, [
-        for (final item in dropped) (name: item.name, file: LocalFile.path(item.path)),
-      ], at: place);
+      await sendFiles(
+        widget.client,
+        [for (final item in dropped) (name: item.name, file: LocalFile.path(item.path))],
+        at: place,
+        account: _dropsTo,
+      );
       if (!mounted || _pane == Pane.files) return;
       final what = dropped.length == 1 ? dropped.single.name : '${dropped.length} items';
       _say(place != null ? 'Sending $what there.' : 'Sending $what to the drop folder: see Files.');
@@ -738,7 +749,7 @@ class _ViewPageState extends State<ViewPage> {
         child: Stack(
           children: [
             _content(controlling: controlling, notice: notice),
-            if (_dropping && widget.machine.hasFiles && widget.machine.may('files.send'))
+            if (_dropping && widget.machine.hasFiles && widget.machine.may('files.send@${_dropsTo ?? _account}'))
               Positioned.fill(child: _dropHint()),
           ],
         ),
@@ -1036,9 +1047,10 @@ class _ViewPageState extends State<ViewPage> {
       files: _files,
       downloads: _downloads,
       connected: _watching && _filesOn && _elevated,
-      see: _can('files.see'),
-      get: _can('files.get'),
-      send: _can('files.send'),
+      see: _can('files.see@$_account'),
+      get: _can('files.get@$_account'),
+      send: _can('files.send@$_account'),
+      any: ['see', 'get', 'send'].any((what) => _can('files.$what@any')),
     ),
   );
 

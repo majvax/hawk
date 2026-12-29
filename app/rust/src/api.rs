@@ -242,6 +242,10 @@ pub struct PcDisplay {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FilesNow {
+    /// Whose drop folder it's about: `user`, or `account:NAME`.
+    pub account: String,
+    /// Those whose files they may do something with, once it was listed.
+    pub accounts: Vec<OfferedAccount>,
     /// The drop folder's path there, once it was listed.
     pub dir: Option<String>,
     pub remote: Vec<RemoteFile>,
@@ -250,6 +254,14 @@ pub struct FilesNow {
     pub transfers: Vec<Transfer>,
     /// Whether files can go where they're let go on the screen.
     pub places: bool,
+}
+
+/// One of the machine's accounts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfferedAccount {
+    pub id: String,
+    /// None while nobody is signed in there.
+    pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -266,6 +278,8 @@ pub struct Transfer {
     /// To the machine, rather than from it.
     pub up: bool,
     pub name: String,
+    /// Whose folder it goes to or comes from.
+    pub account: String,
     pub size: i64,
     pub moved: i64,
     pub state: TransferState,
@@ -399,7 +413,7 @@ pub struct LeftScript {
     pub name: String,
     pub language: String,
     pub minutes: u32,
-    pub system: bool,
+    pub account: String,
     pub script: String,
 }
 
@@ -822,8 +836,8 @@ impl Client {
         let wrong = |message: &str| RelayError { message: message.to_owned(), step_up: false };
         let mailbox = lock(&self.mailboxes).get(&machine).cloned();
         let mailbox = mailbox.ok_or_else(|| wrong("It's off, and hasn't said where to leave scripts for it."))?;
-        let LeftScript { name, language, minutes, system, script } = script;
-        let header = Header { name, language, minutes, account: system.then(|| "system".to_owned()), copy: None };
+        let LeftScript { name, language, minutes, account, script } = script;
+        let header = Header { name, language, minutes, account: Some(account), copy: None };
         let left = waiting::leave(&self.identity()?, &mailbox, &run, &header, script.as_bytes(), unix_seconds() * 1000, until)
             .map_err(|_| wrong("It couldn't be sealed for that machine."))?;
         self.api.text(Method::PUT, &format!("/api/machines/{machine}/waiting/{run}"), Some(&left)).await?;
@@ -1212,10 +1226,16 @@ impl Client {
         self.files(|files| files.list());
     }
 
-    /// Transfers last until the view is left.
-    /// Gives back the transfer's id.
-    pub fn upload(&self, name: String, from: LocalFile) -> Result<String> {
-        lock(&self.screen).files.as_ref().context("the machine isn't connected")?.upload(name, from)
+    /// Another account's folder from here on.
+    #[frb(sync)]
+    pub fn choose_files(&self, account: String) {
+        self.files(|files| files.choose(account));
+    }
+
+    /// Transfers last until the view is left. It goes to the account that's
+    /// chosen, or else to this one. Gives back the transfer's id.
+    pub fn upload(&self, name: String, from: LocalFile, account: Option<String>) -> Result<String> {
+        lock(&self.screen).files.as_ref().context("the machine isn't connected")?.upload(name, from, account)
     }
 
     /// Of a file in the drop folder. Gives back the transfer's id.

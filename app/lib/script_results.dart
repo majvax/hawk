@@ -108,7 +108,7 @@ class SentScript {
     required this.name,
     required this.language,
     required this.minutes,
-    required this.system,
+    required this.account,
     required this.at,
     required this.mine,
     this.script,
@@ -121,7 +121,8 @@ class SentScript {
   final int minutes;
 
   /// As SYSTEM, or root on Linux, rather than whoever is signed in.
-  final bool system;
+  /// As whom it ran.
+  final String account;
   final DateTime at;
   final bool mine;
 

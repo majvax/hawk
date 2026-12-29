@@ -3,11 +3,12 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'accounts.dart';
 import 'main.dart';
 import 'src/rust/api.dart';
 
 /// What the form for a script is filled in with.
-typedef Terms = ({String name, String language, int minutes, bool system, String script});
+typedef Terms = ({String name, String language, int minutes, String account, String script});
 
 /// One the account keeps.
 class Kept {
@@ -40,7 +41,7 @@ class Kept {
         name: name is String ? name : 'Script',
         language: language is String ? language : 'shell',
         minutes: minutes is int ? minutes : 10,
-        system: parsed['account'] == 'system',
+        account: accountOf(parsed['account']),
         script: script,
       ),
     );
@@ -108,7 +109,7 @@ class SavedScripts extends ChangeNotifier {
         'name': terms.name,
         'language': terms.language,
         'minutes': terms.minutes,
-        if (terms.system) 'account': 'system',
+        'account': terms.account,
         'at': DateTime.now().millisecondsSinceEpoch,
       }),
       script: terms.script,
