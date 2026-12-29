@@ -321,7 +321,8 @@ impl Fleet {
         false
     }
 
-    fn exists(&self, place: &Place) -> bool {
+    /// Whether it's there.
+    pub fn has(&self, place: &Place) -> bool {
         match place {
             Place::Fleet(id) => self.fleets.contains_key(id),
             Place::Machine(id) => self.machines.contains_key(id),
@@ -420,7 +421,7 @@ impl Fleet {
                 change.has_only(&["id"])?;
                 let id = change.id("id")?;
                 let place = Place::Machine(id.clone());
-                if !self.exists(&place) {
+                if !self.has(&place) {
                     return Err(Refused::Unfit);
                 }
                 self.needs(change, "machines.remove", &place)?;
@@ -434,7 +435,7 @@ impl Fleet {
                 let covers = list(change.get("covers"), Place::parse).ok_or(Refused::Malformed)?;
                 let before = self.groups.get(&id);
                 if covers.is_empty()
-                    || !covers.iter().all(|place| self.exists(place))
+                    || !covers.iter().all(|place| self.has(place))
                     || before.is_some_and(|group| !matches!(group.kind, Kind::Group { .. }))
                 {
                     return Err(Refused::Unfit);

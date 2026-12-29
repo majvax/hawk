@@ -292,7 +292,7 @@ impl Inner {
             key_storage: row.key_storage.clone(),
             access_expires_at: row.access.as_ref().and_then(|access| access.until),
             single_view: row.is_once(),
-            viewers: row.is_owner().then(|| {
+            viewers: row.has_permission(may::VIEWERS_SEE).then(|| {
                 let mut emails: Vec<String> = device
                     .map(|device| {
                         let watching = device.viewers.values().filter(|viewer| !viewer.numbers);
@@ -306,6 +306,7 @@ impl Inner {
             public_key: row.public_key.as_ref().map(|key| BASE64.encode(key)),
             enroll_code_hash: row.enroll_code_hash.as_ref().map(|hash| BASE64.encode(hash)),
             enroll_binding: row.enroll_binding.as_ref().map(|binding| BASE64.encode(binding)),
+            enroll_fleet: row.enroll_fleet.clone(),
             version: device.filter(|_| row.has_permission(may::UPDATE)).and_then(|device| device.version.clone()),
             update_available: device
                 .filter(|_| row.has_permission(may::UPDATE))
@@ -1328,10 +1329,18 @@ impl Registry {
     }
 
     /// Passes a fleet's newest change on to those of its machines that are
-    /// online.
-    pub fn fleet_changed<'a>(&self, machines: impl Iterator<Item = &'a String>, change: &Signed) {
-        let inner = self.lock();
-        for device in machines.filter_map(|machine| inner.devices.get(machine)) {
+    /// online. They're its owner's, if that's an account here: one that was just
+    /// put in was whoever's enrolled it.
+    pub fn fleet_changed<'a>(
+        &self,
+        machines: impl Iterator<Item = &'a String>,
+        change: &Signed,
+        owner_id: Option<i64>,
+    ) {
+        let mut inner = self.lock();
+        for machine in machines {
+            let Some(device) = inner.devices.get_mut(machine) else { continue };
+            device.owner_id = owner_id.unwrap_or(device.owner_id);
             device.send(DeviceCommand::FleetChanges { changes: vec![change.clone()], more: false });
         }
     }
@@ -1463,6 +1472,7 @@ mod tests {
             public_key: None,
             enroll_code_hash: None,
             enroll_binding: None,
+            enroll_fleet: None,
             features: None,
             tags: Vec::new(),
         }
@@ -1612,7 +1622,7 @@ mod tests {
         assert_eq!((told(), told(), told()), (Some((CHANGES_AT_ONCE, true)), Some((1, false)), None));
         registry.send_changes(MACHINE, connection + 1, &[]);
         assert_eq!(told(), None, "that connection is gone");
-        registry.fleet_changed(["offline".to_owned(), MACHINE.to_owned()].iter(), &change);
+        registry.fleet_changed(["offline".to_owned(), MACHINE.to_owned()].iter(), &change, None);
         assert_eq!((told(), told()), (Some((1, false)), None));
     }
 

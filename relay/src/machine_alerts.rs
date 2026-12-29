@@ -427,13 +427,13 @@ fn tidy(text: &str) -> String {
 
 /// A machine has something to say. Only its owner's own ways are used,
 /// whatever it asks for.
-pub async fn on_alert(state: &AppState, machine_id: &str, owner_id: i64, at: i64, over: bool, asked: Vec<Asked>) {
+pub async fn on_alert(state: &AppState, machine_id: &str, at: i64, over: bool, asked: Vec<Asked>) {
     let what = if over { What::Over } else { What::Alert };
     // What waited for a connection keeps its time, unless the clock is off.
     let now = auth::now();
     let at = if (now - 7 * 86_400..=now).contains(&at) { at } else { now };
     let asked = asked.into_iter().take(MOST_WAYS).map(|way| (way.id, way.text.as_deref().map(tidy))).collect();
-    if let Err(error) = tell_owner(state, machine_id, owner_id, what, at, asked).await {
+    if let Err(error) = tell_owner(state, machine_id, what, at, asked).await {
         error!(%error, "passing on an alert failed");
     }
 }
@@ -441,16 +441,17 @@ pub async fn on_alert(state: &AppState, machine_id: &str, owner_id: i64, at: i64
 async fn tell_owner(
     state: &AppState,
     machine_id: &str,
-    owner_id: i64,
     what: What,
     at: i64,
     asked: Vec<(String, Option<String>)>,
 ) -> rusqlite::Result<()> {
     let id = machine_id.to_owned();
-    let (machine, ways) = state
-        .db
-        .call(move |conn| Ok((crate::db::machine_name(conn, &id)?.unwrap_or_default(), ways_of(conn, owner_id)?)))
-        .await?;
+    let found = state.db.call(move |conn| {
+        let mut find = conn.prepare_cached("SELECT name, owner_id FROM machines WHERE public_id = ?1")?;
+        let found: Option<(String, i64)> = find.query_row([id], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+        found.map(|(name, owner_id)| Ok((name, owner_id, ways_of(conn, owner_id)?))).transpose()
+    });
+    let Some((machine, owner_id, ways)) = found.await? else { return Ok(()) };
     for (way, text) in ways.into_iter().filter_map(|way| {
         let (_, text) = asked.iter().find(|(id, _)| *id == way.id)?;
         Some((way, text.clone()))
@@ -518,7 +519,7 @@ async fn look_for_offline(state: &AppState, now: i64) -> rusqlite::Result<()> {
         }
         let text = if told { format!("offline for {}", describe_seconds(gone)) } else { "back online".to_owned() };
         let asked = watched.rule.tell.into_iter().map(|way| (way, Some(text.clone()))).collect();
-        tell_owner(state, &watched.machine_id, watched.owner_id, what, now, asked).await?;
+        tell_owner(state, &watched.machine_id, what, now, asked).await?;
     }
     Ok(())
 }
@@ -556,7 +557,6 @@ fn note(conn: &Connection, id: &str, failed: Option<&str>) -> rusqlite::Result<(
 
 struct Watched {
     machine_id: String,
-    owner_id: i64,
     last_seen_at: i64,
     rule: OfflineRule,
     told: bool,
@@ -564,18 +564,17 @@ struct Watched {
 
 fn watched_machines(conn: &Connection) -> rusqlite::Result<Vec<Watched>> {
     let mut statement = conn.prepare(
-        "SELECT m.public_id, m.owner_id, m.last_seen_at, m.offline_rule, m.offline_told
+        "SELECT m.public_id, m.last_seen_at, m.offline_rule, m.offline_told
            FROM machines m JOIN users u ON u.id = m.owner_id
           WHERE m.offline_rule IS NOT NULL AND m.last_seen_at IS NOT NULL AND u.disabled = 0",
     )?;
     let machines = statement.query_map([], |row| {
-        let rule = serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default();
+        let rule = serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or_default();
         Ok(Watched {
             machine_id: row.get(0)?,
-            owner_id: row.get(1)?,
-            last_seen_at: row.get(2)?,
+            last_seen_at: row.get(1)?,
             rule,
-            told: row.get(4)?,
+            told: row.get(3)?,
         })
     })?;
     machines.filter(|machine| machine.as_ref().map_or(true, |machine| machine.rule.enabled)).collect()
@@ -1010,7 +1009,7 @@ mod tests {
         let (address, mut heard) = stand_in("200 OK").await;
         let state = setting(&address).await;
         let ways = vec![asked("theirs", "hello"), asked("mine", "CPU over 90%\r\nX: y"), asked("nobody", "hello")];
-        on_alert(&state, "m1", 1, auth::now(), false, ways).await;
+        on_alert(&state, "m1", auth::now(), false, ways).await;
         let request = heard.recv().await.unwrap();
         assert!(request.starts_with("POST /hook?key=1 HTTP/1.1\r\n"), "{request}");
         assert!(request.ends_with("\r\n\r\nDesk: CPU over 90%X: y"), "{request}");
@@ -1089,7 +1088,7 @@ mod tests {
         let code = code_in(&request);
 
         // Not before: it may be anyone's.
-        on_alert(&state, "m1", 1, auth::now(), false, vec![asked(&id, "CPU over 90%")]).await;
+        on_alert(&state, "m1", auth::now(), false, vec![asked(&id, "CPU over 90%")]).await;
         assert!(test(State(state.clone()), signed_in(1), Path(id.clone())).await.is_err());
         assert!(tokio::time::timeout(Duration::from_millis(200), heard.recv()).await.is_err());
 
@@ -1101,7 +1100,7 @@ mod tests {
         assert!(view.sms && way.confirmed);
         assert_eq!(way.host.as_deref(), Some("…678"));
 
-        on_alert(&state, "m1", 1, auth::now(), false, vec![asked(&id, "CPU over 90%")]).await;
+        on_alert(&state, "m1", auth::now(), false, vec![asked(&id, "CPU over 90%")]).await;
         assert!(heard.recv().await.unwrap().ends_with("&Body=Desk%3A+CPU+over+90%25"));
     }
 

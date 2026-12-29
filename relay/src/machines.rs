@@ -9,6 +9,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use hawk_client::fleet::Place;
 use hawk_client::may;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -34,9 +35,11 @@ pub struct EnrollmentRequest {
     /// on the owner's device and never sent here: it keys the bindings
     /// that let the machine and the owner trust each other's keys.
     code_hash: String,
-    /// The fleet it goes in, and the base64 HMAC of that fleet's first change
-    /// under the code.
+    /// The top fleet it goes in, and which fleet inside: that one itself, or
+    /// one below. Where it ends up is in the change that adds it.
     fleet: String,
+    into: String,
+    /// The base64 HMAC of the top fleet's first change under the code.
     fleet_binding: String,
 }
 
@@ -65,19 +68,21 @@ pub async fn create_enrollment_code(
         return Err(ApiError::Conflict("confirm your email address first: check your inbox".into()));
     }
     let owner_id = current.user.id;
-    let (fleets, fleet) = (state.fleets.clone(), body.fleet);
-    let id = fleet.clone();
+    let (fleets, fleet, now) = (state.fleets.clone(), body.fleet, auth::now());
+    let (id, into) = (fleet.clone(), Place::Fleet(body.into));
     let is_theirs = state
         .db
         .call(move |conn| {
             let (key, fleet) = (db::user_key(conn, owner_id)?, fleets.get(conn, &id)?);
-            Ok(key.zip(fleet).is_some_and(|(key, fleet)| BASE64.encode(key.public_key) == fleet.owner))
+            Ok(key.zip(fleet).is_some_and(|(key, fleet)| {
+                let key = BASE64.encode(key.public_key);
+                fleet.has(&into) && fleet.permissions(&key, &into, now).has(may::MACHINES_ADD)
+            }))
         })
         .await?;
     if !is_theirs {
         return Err(ApiError::NotFound);
     }
-    let now = auth::now();
     let expires_at = now + auth::ENROLLMENT_TTL.whole_seconds();
     state.db.call(move |conn| db::create_enrollment_code(conn, &hash, owner_id, (&fleet, &binding), now, expires_at)).await?;
     Ok(Json(EnrollmentCode { expires_at, relay_pin: state.relay_pin.clone() }))
@@ -255,6 +260,37 @@ pub fn spawn_single_view_watch(state: AppState, mut ended: mpsc::UnboundedReceiv
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audit::tests::{current, test_state};
+    use crate::fleets::tests::Home;
+
+    /// A code is for a fleet where whoever makes it may add machines.
+    #[tokio::test]
+    async fn codes_are_for_those_who_may_add_machines_there() {
+        let (mut state, _events) = test_state();
+        let home = state.db.call(|conn| {
+            let home = Home::new(conn, &[]);
+            for id in ["paris", "lyon"] {
+                home.change(conn, "add-fleet", &[("id", id), ("name", id), ("parent", "home")]);
+            }
+            let terms = [("id", "it"), ("name", "IT"), ("permissions", "machines.add"), ("covers", "fleet:paris")];
+            home.change(conn, "group", &terms);
+            let ana = BASE64.encode(home.key(2));
+            let put = [("group", "it"), ("person", &*ana), ("address", "ana@example.com"), ("from", "-"), ("until", "-")];
+            home.change(conn, "put", &put);
+            Ok(home)
+        });
+        state.fleets = home.await.unwrap().fleets;
+        let code = async |user: i64, into: &str| {
+            let hash = BASE64.encode([u8::try_from(user).unwrap(); 32]);
+            let (fleet, into) = ("home".to_owned(), into.to_owned());
+            let body = EnrollmentRequest { code_hash: hash.clone(), fleet, into, fleet_binding: hash };
+            create_enrollment_code(State(state.clone()), SteppedUp(current(user, false)), Json(body)).await.is_ok()
+        };
+        // Kim, whose fleet it is; Ana, in the group; and Sam, who isn't.
+        assert_eq!((code(1, "home").await, code(1, "gone").await), (true, false));
+        assert_eq!((code(2, "paris").await, code(2, "lyon").await, code(2, "home").await), (true, false, false));
+        assert!(!code(3, "paris").await);
+    }
 
     #[test]
     fn tags_are_tidied() {

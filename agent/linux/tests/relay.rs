@@ -277,9 +277,7 @@ async fn signed_up() -> (World, Api, Identity) {
 
     // The owner's half of enrolling, as the dashboard does it.
     let (code, list) = (Code::parse(CODE), fleets::own(&api, &me, EMAIL, now()).await.unwrap());
-    let binding = code.fleet_binding(&list.first.statement);
-    let body = json!({ "codeHash": code.hash(), "fleet": list.fleet.id, "fleetBinding": binding });
-    let _: Value = api.post("/api/machines/enroll", &body).await.unwrap();
+    let _: Value = fleets::register(&api, &list, &list.fleet.id, &code).await.unwrap();
     (world, api, me)
 }
 
@@ -292,7 +290,8 @@ async fn add(api: &Api, me: &Identity) {
     })
     .await;
     let mut list = fleets::own(api, me, EMAIL, now()).await.unwrap();
-    fleets::add_machine(api, me, &mut list, now(), &machine, &Code::parse(CODE)).await.unwrap();
+    let into = list.fleet.id.clone();
+    fleets::add_machine(api, me, &mut list, now(), &machine, &Code::parse(CODE), &into).await.unwrap();
 }
 
 /// A relay with an account that has this computer, which is running.

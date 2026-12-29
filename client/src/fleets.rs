@@ -2,6 +2,8 @@
 //! read from the relay, and added to.
 
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::json;
 
 use crate::account::Identity;
 use crate::api::{Api, ApiError};
@@ -138,7 +140,15 @@ pub async fn change(
     }
 }
 
-/// Puts a machine in it that was just enrolled with `code`.
+/// Lets a machine enroll with `code`, for the fleet `into`: the list's top one
+/// or one inside. Gives back the relay's answer.
+pub async fn register<T: DeserializeOwned>(api: &Api, list: &List, into: &str, code: &Code) -> Result<T, ApiError> {
+    let binding = code.fleet_binding(&list.first.statement);
+    let body = json!({ "codeHash": code.hash(), "fleet": list.fleet.id, "into": into, "fleetBinding": binding });
+    api.post("/api/machines/enroll", &body).await
+}
+
+/// Puts a machine in the fleet `into` that was just enrolled with `code`.
 pub async fn add_machine(
     api: &Api,
     identity: &Identity,
@@ -146,11 +156,11 @@ pub async fn add_machine(
     now: i64,
     machine: &Machine,
     code: &Code,
+    into: &str,
 ) -> Result<(), FleetError> {
     let proof = machine.public_key.as_ref().zip(machine.enroll_binding.as_ref());
     let (key, _) = proof.filter(|(key, binding)| code.was_used_by(key, binding)).ok_or(FleetError::NotEnrolled)?;
-    let into = list.fleet.id.clone();
-    change(api, identity, list, now, "add-machine", &[("id", &machine.id), ("key", key), ("into", &into)]).await
+    change(api, identity, list, now, "add-machine", &[("id", &machine.id), ("key", key), ("into", into)]).await
 }
 
 /// One person's access to one machine.

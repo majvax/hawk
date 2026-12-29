@@ -579,7 +579,7 @@ pub struct MachineView {
     pub access_expires_at: Option<i64>,
     /// This user's access is over once they leave.
     pub single_view: bool,
-    /// Who is watching right now. Only sent to the owner.
+    /// Who is watching right now, for those who may see that.
     pub viewers: Option<Vec<String>>,
     /// Base64. The fleet's list has it too, and that's the one to trust.
     pub public_key: Option<String>,
@@ -588,6 +588,8 @@ pub struct MachineView {
     /// made the code to check.
     pub enroll_code_hash: Option<String>,
     pub enroll_binding: Option<String>,
+    /// And the top fleet the code was for.
+    pub enroll_fleet: Option<String>,
     /// Owner only, while online: the service's release, and a newer one
     /// its updater found and is holding until the owner says so.
     pub version: Option<String>,

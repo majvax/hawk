@@ -14,9 +14,11 @@
 //! queued (see [`AuditWriter::flush`]).
 //!
 //! Who reads what: everyone sees what they did and what was done to their
-//! account; a machine's owner also sees everything done on it, by anyone;
+//! account; a machine's owner also sees everything done on it, by anyone, and
+//! so does whoever the fleet gave that to; its owner sees who changed what in it;
 //! the admin sees everything.
 
+use std::collections::HashSet;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -26,6 +28,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::{ConnectInfo, FromRequestParts, Query, State};
 use axum::http::request::Parts;
+use hawk_client::may;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 use tokio::sync::mpsc::error::TrySendError;
@@ -88,8 +91,20 @@ pub enum Kind {
     MachineEnrolled,
     MachineRenamed,
     MachineRemoved,
+    /// To another fleet of the same top one.
+    MachineMoved,
     ShareGranted,
     ShareRevoked,
+    // Fleets inside others, and groups.
+    FleetCreated,
+    FleetRenamed,
+    FleetRemoved,
+    GroupCreated,
+    /// Its name, what it may do or what it covers.
+    GroupChanged,
+    GroupRemoved,
+    GroupJoined,
+    GroupLeft,
     // Views, and what was done in them.
     ViewStarted,
     ViewEnded,
@@ -108,7 +123,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 41] = [
+    pub const ALL: [Self; 50] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -135,8 +150,17 @@ impl Kind {
         Self::MachineEnrolled,
         Self::MachineRenamed,
         Self::MachineRemoved,
+        Self::MachineMoved,
         Self::ShareGranted,
         Self::ShareRevoked,
+        Self::FleetCreated,
+        Self::FleetRenamed,
+        Self::FleetRemoved,
+        Self::GroupCreated,
+        Self::GroupChanged,
+        Self::GroupRemoved,
+        Self::GroupJoined,
+        Self::GroupLeft,
         Self::ViewStarted,
         Self::ViewEnded,
         Self::ViewRejected,
@@ -182,6 +206,15 @@ impl Kind {
             Self::MachineRemoved => "machine_removed",
             Self::ShareGranted => "share_granted",
             Self::ShareRevoked => "share_revoked",
+            Self::MachineMoved => "machine_moved",
+            Self::FleetCreated => "fleet_created",
+            Self::FleetRenamed => "fleet_renamed",
+            Self::FleetRemoved => "fleet_removed",
+            Self::GroupCreated => "group_created",
+            Self::GroupChanged => "group_changed",
+            Self::GroupRemoved => "group_removed",
+            Self::GroupJoined => "group_joined",
+            Self::GroupLeft => "group_left",
             Self::ViewStarted => "view_started",
             Self::ViewEnded => "view_ended",
             Self::ViewRejected => "view_rejected",
@@ -260,7 +293,8 @@ pub struct Details {
     /// The kind of second factor added, removed, or proved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub factor: Option<FactorKind>,
-    /// A machine's new name, an authenticator's label.
+    /// A machine's new name, an authenticator's label, a group's name, or the
+    /// fleet's a machine went to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// A share's terms.
@@ -362,6 +396,12 @@ impl Event {
     pub fn on(mut self, machine_id: &str, name: Option<String>, owner_id: i64) -> Self {
         self.machine_id = Some(machine_id.to_owned());
         self.machine_name = name;
+        self.owner_id = Some(owner_id);
+        self
+    }
+
+    /// In a fleet of theirs, and about no machine in particular.
+    pub fn in_fleet_of(mut self, owner_id: i64) -> Self {
         self.owner_id = Some(owner_id);
         self
     }
@@ -709,7 +749,9 @@ pub struct AuditQuery {
 }
 
 impl AuditQuery {
-    fn filter(self, visible_to: Option<i64>) -> Result<AuditFilter, ApiError> {
+    /// Without `visible_to`, all there is; with it, on `machines` all that's
+    /// done by anyone.
+    fn filter(self, visible_to: Option<i64>, machines: Vec<String>) -> Result<AuditFilter, ApiError> {
         let mut kinds = Vec::new();
         for name in self.kind.iter().flat_map(|kinds| kinds.split(',')).map(str::trim).filter(|name| !name.is_empty()) {
             let kind = Kind::parse(name).ok_or_else(|| ApiError::bad_request(format!("unknown event kind \"{name}\"")))?;
@@ -720,6 +762,7 @@ impl AuditQuery {
         }
         Ok(AuditFilter {
             visible_to,
+            machines,
             machine_id: self.machine.filter(|machine| !machine.is_empty()),
             user_id: self.user,
             kinds,
@@ -761,6 +804,7 @@ pub struct EventPage {
 async fn page(state: &AppState, mut filter: AuditFilter) -> Result<Json<EventPage>, ApiError> {
     let limit = filter.limit;
     let viewer = filter.visible_to;
+    let machines: HashSet<String> = filter.machines.iter().cloned().collect();
     // One more than asked, to know whether there's another page.
     filter.limit = limit + 1;
     let mut rows = state.db.call(move |conn| db::audit_events(conn, &filter)).await?;
@@ -774,7 +818,8 @@ async fn page(state: &AppState, mut filter: AuditFilter) -> Result<Json<EventPag
             // machine it was on; not the account it was done to (a shared
             // user doesn't learn the owner's address from a share, nor a user
             // the admin's from being disabled).
-            if viewer.is_some_and(|me| row.user_id != Some(me) && row.owner_id != Some(me)) {
+            let on_theirs = row.machine_id.as_ref().is_some_and(|machine| machines.contains(machine));
+            if viewer.is_some_and(|me| row.user_id != Some(me) && row.owner_id != Some(me)) && !on_theirs {
                 row.ip = None;
                 row.user_agent = None;
             }
@@ -800,14 +845,17 @@ async fn page(state: &AppState, mut filter: AuditFilter) -> Result<Json<EventPag
 }
 
 /// The caller's view of the log: what they did, what was done to their
-/// account, and everything on the machines they own. A machine shared with
-/// them shows only their own doings there.
+/// account, and everything on the machines they own or may see the activity
+/// of. Any other shows only their own doings there.
 pub async fn list(
     State(state): State<AppState>,
     current: CurrentUser,
     Query(query): Query<AuditQuery>,
 ) -> Result<Json<EventPage>, ApiError> {
-    page(&state, query.filter(Some(current.user.id))?).await
+    let (fleets, user_id) = (state.fleets.clone(), current.user.id);
+    let machines = state.db.call(move |conn| db::accessible_machines(conn, &fleets, user_id, auth::now())).await?;
+    let seen = machines.into_iter().filter(|machine| !machine.is_owner() && machine.has_permission(may::ACTIVITY_SEE));
+    page(&state, query.filter(Some(user_id), seen.map(|machine| machine.public_id).collect())?).await
 }
 
 /// Everything, for the admin.
@@ -816,7 +864,7 @@ pub async fn admin_list(
     _admin: AdminUser,
     Query(query): Query<AuditQuery>,
 ) -> Result<Json<EventPage>, ApiError> {
-    page(&state, query.filter(None)?).await
+    page(&state, query.filter(None, Vec::new())?).await
 }
 
 #[cfg(test)]
@@ -830,7 +878,7 @@ pub(crate) mod tests {
     use crate::access::Address;
     use crate::auth::{AccountLimiter, AllowedOrigins, LoginLimiter};
     use crate::db::AccountFlags;
-    use crate::fleets::tests::{CONTROL, OWNER, access};
+    use crate::fleets::tests::{CONTROL, Home, OWNER, access};
     use crate::mfa::LoginTickets;
     use crate::registry::Registry;
     use crate::totp::SecretKey;
@@ -896,6 +944,7 @@ pub(crate) mod tests {
             public_key: None,
             enroll_code_hash: None,
             enroll_binding: None,
+            enroll_fleet: None,
             features: None,
             tags: Vec::new(),
         }
@@ -905,7 +954,7 @@ pub(crate) mod tests {
         db.call(move |conn| db::insert_audit_events(conn, &events)).await.unwrap();
     }
 
-    fn current(user_id: i64, is_admin: bool) -> CurrentUser {
+    pub(crate) fn current(user_id: i64, is_admin: bool) -> CurrentUser {
         CurrentUser {
             user: db::User { id: user_id, email: format!("user{user_id}@example.com"), is_admin },
             session_id: user_id,
@@ -985,6 +1034,31 @@ pub(crate) mod tests {
             assert_eq!(admin.is_ok(), allowed, "user {user_id}");
             assert!(allowed || matches!(admin, Err(ApiError::Forbidden)));
         }
+    }
+
+    /// Whoever may see a machine's activity sees all of it, with where from;
+    /// not that of another machine, though it's shared with them too.
+    #[tokio::test]
+    async fn activity_can_be_shown_to_others() {
+        let (mut state, _events) = test_state();
+        let home = state.db.call(|conn| {
+            let home = Home::new(conn, &["m1", "m2"]);
+            home.share(conn, "m1", 2, "activity.see", None);
+            home.share(conn, "m2", 2, "screen.watch", None);
+            Ok(home)
+        });
+        state.fleets = home.await.unwrap().fleets;
+        let from = |machine: &str| {
+            let mut event = Event::new(Kind::ViewStarted).by(1).on(machine, None, 1);
+            event.client.ip = Some("192.0.2.1".into());
+            event
+        };
+        write(&state.db, vec![from("m1"), from("m2"), Event::new(Kind::SignIn).by(1)]).await;
+
+        let query = AuditQuery { kind: Some("view_started,sign_in".into()), ..AuditQuery::default() };
+        let Json(page) = list(State(state.clone()), current(2, false), Query(query)).await.unwrap();
+        let seen: Vec<_> = page.events.iter().map(|event| (event.machine_id.as_deref(), event.ip.as_deref())).collect();
+        assert_eq!(seen, [(Some("m1"), Some("192.0.2.1"))]);
     }
 
     /// Pages walk the log newest first without repeating or skipping, and

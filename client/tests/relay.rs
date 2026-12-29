@@ -172,9 +172,7 @@ fn now() -> i64 {
 async fn enroll(relay: &Relay, api: &Api, owner: &Identity) -> (FakeMachine, Code) {
     let code = Code::generate();
     let list = fleets::own(api, owner, EMAIL, now()).await.unwrap();
-    let binding = code.fleet_binding(&list.first.statement);
-    let body = json!({ "codeHash": code.hash(), "fleet": list.fleet.id, "fleetBinding": binding });
-    let registered: Value = api.post("/api/machines/enroll", &body).await.unwrap();
+    let registered: Value = fleets::register(api, &list, &list.fleet.id, &code).await.unwrap();
     assert_eq!(registered["relayPin"], relay.pin.to_string());
     (FakeMachine::enroll(&relay.address, relay.tls(), &code, "TEST-PC").await, code)
 }
@@ -183,9 +181,10 @@ async fn enroll(relay: &Relay, api: &Api, owner: &Identity) -> (FakeMachine, Cod
 async fn add(api: &Api, owner: &Identity, machine: &Machine, code: &Code) -> List {
     assert_eq!((machine.enroll_code_hash.as_ref(), &machine.fleet), (Some(&code.hash()), &None));
     let mut list = fleets::own(api, owner, EMAIL, now()).await.unwrap();
-    let wrong = fleets::add_machine(api, owner, &mut list, now(), machine, &Code::generate()).await;
+    let into = list.fleet.id.clone();
+    let wrong = fleets::add_machine(api, owner, &mut list, now(), machine, &Code::generate(), &into).await;
     assert!(matches!(wrong, Err(FleetError::NotEnrolled)));
-    fleets::add_machine(api, owner, &mut list, now(), machine, code).await.unwrap();
+    fleets::add_machine(api, owner, &mut list, now(), machine, code, &into).await.unwrap();
     list
 }
 
