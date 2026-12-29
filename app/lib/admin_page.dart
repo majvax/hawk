@@ -36,6 +36,13 @@ class _AdminPageState extends State<AdminPage> with Asking {
   List<Json>? _userList;
   List<Json>? _inviteList;
 
+  /// Everyone's; null when this relay's settings don't show them
+  /// (relay/src/sight.rs).
+  List<Json>? _machines;
+
+  /// Goes up with every change, for the activity to ask again.
+  int _changes = 0;
+
   /// Shown once: the relay keeps only its hash.
   Json? _created;
 
@@ -53,26 +60,36 @@ class _AdminPageState extends State<AdminPage> with Asking {
   Future<void> _load() async {
     try {
       Future<Object?> read(String permission, String path) async => _may(permission) ? await client.get(path) : null;
-      final all = await Future.wait([read('accounts.see', _users), read('accounts.invite', _invites)]);
+      final all = await Future.wait([
+        read('accounts.see', _users),
+        read('accounts.invite', _invites),
+        read('activity.machines', '/api/admin/machines'),
+      ]);
       if (!mounted) return;
       setState(() {
         _userList = (all[0] as List?)?.cast();
         _inviteList = (all[1] as List?)?.cast();
+        _machines = (all[2] as List?)?.cast();
       });
     } catch (failure) {
       if (mounted) setState(() => error = describe(failure));
     }
   }
 
+  Future<void> _changed() async {
+    await _load();
+    if (mounted) setState(() => _changes++);
+  }
+
   Future<void> _do(String method, String path, [Json? body]) async {
     await sending(method, path, body);
-    await _load();
+    await _changed();
   }
 
   Future<void> _invite() async {
     final created = await doing(() => client.send('POST', _invites));
     if (created is Json && mounted) setState(() => _created = created);
-    await _load();
+    await _changed();
   }
 
   @override
@@ -87,7 +104,7 @@ class _AdminPageState extends State<AdminPage> with Asking {
         MetricStrip(_figures()),
         if (error case final error?) Padding(padding: const EdgeInsets.all(14), child: ErrorNote(error)),
         if (_may('accounts.invite')) _inviteSection(),
-        if (_may('settings.see')) RelaySettingsSections(client: client),
+        if (_may('settings.see')) RelaySettingsSections(client: client, onChanged: () => unawaited(_changed())),
         if (_may('accounts.see'))
           Section(
             'Users',
@@ -102,14 +119,28 @@ class _AdminPageState extends State<AdminPage> with Asking {
                 const Prose('Loading…'),
             ],
           ),
+        if (_machines case final machines?)
+          Section(
+            'Machines',
+            about:
+                'Everyone\'s on this relay, because its settings show them. Seeing one here doesn\'t open it: that\'s '
+                'up to its fleet.',
+            children: [
+              if (machines.isEmpty)
+                const Prose('No machines yet.')
+              else
+                Rows([for (final machine in machines) _machine(machine)]),
+            ],
+          ),
         if (_may('groups.see')) RelayGroupsSection(client: client, me: widget.me, onChanged: widget.onAccountChanged),
         if (_may('activity.see'))
           Section(
             'Activity',
             about:
-                'Every account\'s sign-ins, views and actions on this relay, including failed sign-ins for addresses '
-                'with no account. Content is never recorded: the relay can\'t read it.',
-            children: [ActivityList(client: client, everyone: true)],
+                'Every account\'s sign-ins, failed ones for addresses with no account included, and what\'s done on '
+                'this relay. Views and actions on machines too, if its settings show them, but never what was in '
+                'them: the relay can\'t read it.',
+            children: [ActivityList(client: client, everyone: true, reload: _changes)],
           ),
       ],
     ),
@@ -219,6 +250,22 @@ class _AdminPageState extends State<AdminPage> with Asking {
                   sure('Disable', 'Confirm', () => _do('POST', '$_users/$id/disabled', {'disabled': true})),
               ],
             ),
+    );
+  }
+
+  Item _machine(Json machine) {
+    final seen = machine['lastSeenAt'] as int?;
+    final watching = machine['viewers'] as int? ?? 0;
+    return (
+      title: machine['name']! as String,
+      tag: machine['online'] == true ? const Tag('Online', tone: Hawk.ok) : null,
+      details: [
+        machine['owner']! as String,
+        if (machine['online'] != true) seen == null ? 'never connected' : 'seen ${formatAgo(seen)}',
+        ?machine['version'] as String?,
+        if (watching > 0) '$watching watching',
+      ].join('  '),
+      action: null,
     );
   }
 }
