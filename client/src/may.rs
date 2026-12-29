@@ -14,6 +14,7 @@ pub const SAS: &str = "screen.sas";
 pub const CLIPBOARD_READ: &str = "clipboard.read";
 pub const CLIPBOARD_PASTE: &str = "clipboard.paste";
 
+/// As an account, as are the next two: in its drop folder.
 pub const FILES_SEE: &str = "files.see";
 pub const FILES_GET: &str = "files.get";
 pub const FILES_SEND: &str = "files.send";
@@ -57,9 +58,9 @@ pub const ALL: [(&str, bool); 32] = [
     (SAS, false),
     (CLIPBOARD_READ, false),
     (CLIPBOARD_PASTE, false),
-    (FILES_SEE, false),
-    (FILES_GET, false),
-    (FILES_SEND, false),
+    (FILES_SEE, true),
+    (FILES_GET, true),
+    (FILES_SEND, true),
     (FILES_DROP, false),
     (TERMINAL, true),
     (TERMINAL_KEEP, false),
@@ -101,7 +102,7 @@ impl Permissions {
     }
 
     pub fn has_files(&self) -> bool {
-        [FILES_SEE, FILES_GET, FILES_SEND, FILES_DROP].iter().any(|name| self.has(name))
+        [FILES_SEE, FILES_GET, FILES_SEND].iter().any(|name| self.has_as_any(name)) || self.has(FILES_DROP)
     }
 
     pub fn has_health(&self) -> bool {

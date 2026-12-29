@@ -1,28 +1,31 @@
-//! Files for viewers, as whoever is signed in. As a service the agent is root,
-//! and root doesn't write into a user's folder, where they could put a link to
+//! Files for viewers, as one of the computer's accounts. As a service the agent
+//! is root, and root doesn't write into a user's folder, where they could put a link to
 //! anywhere: a helper (helper.rs) running as them has the folder (files.rs),
 //! and the agent only passes the messages on.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use hawk_client::may;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
 use crate::access::Admission;
-use crate::account::{Account, Accounts};
+use crate::account::{Account, Accounts, As, shown};
 use crate::config::Config;
 use crate::files::{Local, QUEUE, Settings, op};
 use crate::helper::{self, json, read_frame, write_frame};
 use crate::hub::Message;
-use crate::shells::{NOBODY, Reply};
+use crate::shells::Reply;
 
 const JSON: u8 = 0;
 const MESSAGE: u8 = 1;
+/// Folders there are helpers with at once.
+const MAX_HELPERS: usize = 8;
 /// Between looks at whether the user is still who it was started for.
 const LOOK: Duration = Duration::from_secs(5);
 /// A helper nobody has asked anything for this long ends. Unpacking a large
@@ -79,11 +82,12 @@ impl Passed {
 
 enum Ask {
     Connected(mpsc::Sender<Reply>),
-    Message { viewer: u64, who: String, message: Message },
+    Message { viewer: u64, who: String, account: As, message: Message },
     Gone(u64),
 }
 
 pub struct Files {
+    accounts: Accounts,
     asks: mpsc::UnboundedSender<Ask>,
 }
 
@@ -91,8 +95,8 @@ impl Files {
     pub fn start(accounts: Accounts, config: &Config) -> Self {
         let (asks, asked) = mpsc::unbounded_channel();
         let settings = Settings { folder: config.drop_folder().to_owned(), max_size: config.max_file_size() };
-        tokio::spawn(attend(accounts, settings, asked));
-        Self { asks }
+        tokio::spawn(attend(accounts.clone(), settings, asked));
+        Self { accounts, asks }
     }
 
     /// Where the answers to this connection's viewers come from.
@@ -102,9 +106,34 @@ impl Files {
         told
     }
 
-    /// `who` is for the log.
-    pub fn handle(&self, viewer: u64, who: String, message: Message) {
-        let _ = self.asks.send(Ask::Message { viewer, who, message });
+    /// What to answer them, if that's not left to a helper. `person` is for the
+    /// log.
+    pub fn handle(&self, viewer: u64, who: &Admission, person: String, mut message: Message) -> Option<Message> {
+        let wanted = About::of(&message).account;
+        let account = match As::parse(wanted.as_deref()) {
+            Ok(As::System) => return Some(error(&message, "files are one of this machine's users', and never root's")),
+            Ok(account) => account,
+            Err(why) => return Some(error(&message, why)),
+        };
+        let needed = match message.op {
+            op::LIST => may::FILES_SEE,
+            op::OFFER | op::CHUNK => may::FILES_SEND,
+            _ => may::FILES_GET,
+        };
+        let may = who.may_as(needed, &account);
+        if message.op == op::LIST {
+            // Which there are to choose from; the helper only passes it on.
+            let theirs = [may::FILES_SEE, may::FILES_GET, may::FILES_SEND];
+            let about = json!({ "account": account, "accounts": shown(&self.accounts.offered(who, &theirs, false)) });
+            if !may {
+                return Some(nothing(about, None));
+            }
+            message.header = about.to_string().into_bytes();
+        } else if !may {
+            return Some(error(&message, "you may not do that with this machine's files"));
+        }
+        let _ = self.asks.send(Ask::Message { viewer, who: person, account, message });
+        None
     }
 
     /// Their transfers stop. What arrived of a file is kept, so offering it
@@ -114,19 +143,13 @@ impl Files {
     }
 }
 
-/// What to answer instead, when that's not theirs to ask.
-pub fn refusal(who: &Admission, asked: &Message) -> Option<Message> {
-    let needed = match asked.op {
-        op::LIST if !who.may(may::FILES_SEE) => {
-            // What else it says is for sending, too.
-            let nothing = json!({ "dir": "", "files": [], "places": false, "folders": true });
-            return Some(Message { op: op::LISTING, header: nothing.to_string().into_bytes(), data: Vec::new() });
-        }
-        op::OFFER | op::CHUNK => may::FILES_SEND,
-        op::FETCH | op::ACK => may::FILES_GET,
-        _ => return None,
-    };
-    (!who.may(needed)).then(|| error(asked, "you may not do that with this machine's files"))
+/// A listing without one: what else it says is for sending, too.
+fn nothing(mut about: Value, problem: Option<&str>) -> Message {
+    let rest = json!({ "dir": "", "files": [], "places": false, "folders": true, "problem": problem });
+    if let (Value::Object(about), Value::Object(rest)) = (&mut about, rest) {
+        about.extend(rest);
+    }
+    Message { op: op::LISTING, header: about.to_string().into_bytes(), data: Vec::new() }
 }
 
 /// The connection there is now, and where its viewers' answers go.
@@ -138,7 +161,8 @@ fn answers_to(now: &Now) -> Option<(u64, mpsc::Sender<Reply>)> {
 
 /// One user's.
 struct Helper {
-    uid: u32,
+    /// Someone asked for it by name, rather than as whoever is signed in.
+    named: bool,
     orders: mpsc::UnboundedSender<(u8, Vec<u8>)>,
     asked: Instant,
     /// Closed once it has ended.
@@ -172,7 +196,7 @@ impl Helper {
             helper::finish(child).await;
             drop(alive);
         });
-        let started = Self { uid: account.uid, orders, asked: Instant::now(), ended };
+        let started = Self { named: false, orders, asked: Instant::now(), ended };
         started.order(&Order::Start(settings.clone()));
         if let Some((connection, _)) = answers_to(now) {
             started.order(&Order::Connected(connection));
@@ -189,21 +213,23 @@ impl Helper {
     }
 }
 
-/// Has a helper with whoever is signed in, once a viewer asks for something.
+/// Has a helper with each account that viewers ask for something as.
 async fn attend(accounts: Accounts, settings: Settings, mut asked: mpsc::UnboundedReceiver<Ask>) {
     let now = Now::default();
     let mut connections = 0;
-    let mut helper: Option<Helper> = None;
+    // By the user's number.
+    let mut helpers: HashMap<u32, Helper> = HashMap::new();
     let mut look = tokio::time::interval(LOOK);
     loop {
         let ask = tokio::select! {
             ask = asked.recv() => ask,
             _ = look.tick() => {
-                // Someone else's by now, or nobody's: it lets go of their home.
-                if let Some(there) = &helper
-                    && (there.asked.elapsed() > IDLE || accounts.user().is_none_or(|user| user.uid != there.uid))
-                {
-                    helper = None;
+                if !helpers.is_empty() {
+                    // Once they're signed out it lets go of their home.
+                    let user = accounts.user().map(|user| user.uid);
+                    helpers.retain(|uid, helper| {
+                        !helper.is_over() && helper.asked.elapsed() <= IDLE && (helper.named || user == Some(*uid))
+                    });
                 }
                 continue;
             }
@@ -213,37 +239,44 @@ async fn attend(accounts: Accounts, settings: Settings, mut asked: mpsc::Unbound
             Some(Ask::Connected(tell)) => {
                 connections += 1;
                 *now.lock().unwrap_or_else(PoisonError::into_inner) = Some((connections, tell));
-                if let Some(helper) = &helper {
+                for helper in helpers.values() {
                     helper.order(&Order::Connected(connections));
                 }
             }
             Some(Ask::Gone(viewer)) => {
-                if let Some(helper) = &helper {
+                for helper in helpers.values() {
                     helper.order(&Order::Gone(viewer));
                 }
             }
-            Some(Ask::Message { viewer, who, message }) => {
+            Some(Ask::Message { viewer, who, account, message }) => {
                 let begins = matches!(message.op, op::LIST | op::OFFER | op::FETCH);
-                if begins {
-                    let user = accounts.user();
-                    let same = |there: &Helper| user.as_ref().is_some_and(|user| user.uid == there.uid) && !there.is_over();
-                    if !helper.as_ref().is_some_and(same) {
-                        // The last one's transfers end first.
-                        helper = None;
-                        let started = user.ok_or_else(|| NOBODY.to_owned()).and_then(|user| {
-                            Helper::start(&user, &settings, &now).map_err(|why| {
-                                tracing::warn!("couldn't reach {}'s files: {why}", user.name);
-                                "the machine's drop folder isn't available".to_owned()
-                            })
-                        });
-                        match started {
-                            Ok(new) => helper = Some(new),
-                            Err(why) => refuse(&now, viewer, &message, &why),
+                let user = match accounts.get(&account) {
+                    Ok(user) => user,
+                    Err(why) => {
+                        if begins {
+                            refuse(&now, viewer, &message, why);
+                        }
+                        continue;
+                    }
+                };
+                if begins && helpers.get(&user.uid).is_none_or(Helper::is_over) {
+                    helpers.remove(&user.uid);
+                    if helpers.len() >= MAX_HELPERS
+                        && let Some(oldest) = helpers.iter().min_by_key(|(_, helper)| helper.asked).map(|(uid, _)| *uid)
+                    {
+                        helpers.remove(&oldest);
+                    }
+                    match Helper::start(&user, &settings, &now) {
+                        Ok(new) => drop(helpers.insert(user.uid, new)),
+                        Err(why) => {
+                            tracing::warn!("couldn't reach {}'s files: {why}", user.name);
+                            refuse(&now, viewer, &message, "the machine's drop folder isn't available");
                         }
                     }
                 }
-                if let (Some(helper), Some((connection, _))) = (&mut helper, answers_to(&now)) {
+                if let (Some(helper), Some((connection, _))) = (helpers.get_mut(&user.uid), answers_to(&now)) {
                     helper.asked = Instant::now();
+                    helper.named |= account != As::User;
                     let _ = helper.orders.send((MESSAGE, Passed { connection, viewer, who, message }.pack()));
                 }
             }
@@ -253,21 +286,32 @@ async fn attend(accounts: Accounts, settings: Settings, mut asked: mpsc::Unbound
 
 /// Without a helper to say it.
 fn refuse(now: &Now, viewer: u64, asked: &Message, why: &str) {
-    let error = error(asked, why);
+    let answer = match (asked.op, serde_json::from_slice(&asked.header)) {
+        (op::LIST, Ok(about)) => nothing(about, Some(why)),
+        _ => error(asked, why),
+    };
     if let Some((_, tell)) = answers_to(now) {
         // Not waiting for room: what else is asked shouldn't.
-        tokio::spawn(async move { tell.send((viewer, error)).await });
+        tokio::spawn(async move { tell.send((viewer, answer)).await });
+    }
+}
+
+/// What the agent itself reads of a message.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct About {
+    id: String,
+    account: Option<String>,
+}
+
+impl About {
+    fn of(message: &Message) -> Self {
+        serde_json::from_slice(&message.header).unwrap_or_default()
     }
 }
 
 fn error(asked: &Message, why: &str) -> Message {
-    #[derive(Default, Deserialize)]
-    #[serde(default)]
-    struct About {
-        id: String,
-    }
-    let About { id } = serde_json::from_slice(&asked.header).unwrap_or_default();
-    let header = json!({ "id": id, "message": why }).to_string().into_bytes();
+    let header = json!({ "id": About::of(asked).id, "message": why }).to_string().into_bytes();
     Message { op: op::ERROR, header, data: Vec::new() }
 }
 
@@ -323,6 +367,8 @@ async fn talk(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::access::tests::admission;
+    use crate::account::NOBODY;
     use crate::state::tests::Scratch;
 
     #[test]
@@ -362,19 +408,32 @@ mod tests {
         assert!(scratch.0.join("drop").is_dir());
     }
 
+    /// Messages an admission sends, and what the agent says to them itself.
     #[tokio::test]
-    async fn with_nobody_signed_in_it_says_so() {
-        let config = Config::default();
-        // Nobody by that name.
-        let files = Files::start(Accounts::Service { otherwise: Some("nobody-is-called-this".into()) }, &config);
+    async fn whose_files_they_are_is_theirs_to_choose_as_far_as_they_may() {
+        let files = Files::start(Accounts::Service, &Config::default());
         let mut told = files.connect();
-        if (Accounts::Service { otherwise: None }).user().is_some() {
-            return; // Somebody is, at this computer.
+        let who = admission("guest", false, "files.see@account:nobody-is-called-this,files.get@user,files.send@any");
+        let ask = |op: u8, account: &str| {
+            let header = json!({ "id": "a", "name": "x", "account": account }).to_string().into_bytes();
+            files.handle(4, &who, "AB12".into(), Message { op, header, data: Vec::new() })
+        };
+        let header = |message: &Message| serde_json::from_slice::<Value>(&message.header).unwrap();
+        for (op, account) in [(op::FETCH, "account:sam"), (op::OFFER, "system"), (op::OFFER, "root"), (op::FETCH, "any")] {
+            assert_eq!(ask(op, account).expect("it's refused").op, op::ERROR, "{account}");
         }
-        let header = b"{\"id\":\"a\",\"name\":\"x\"}".to_vec();
-        files.handle(4, "AB12".into(), Message { op: op::FETCH, header, data: Vec::new() });
+        // They may send, so they're told where to.
+        let refused = ask(op::LIST, "user").unwrap();
+        assert_eq!((refused.op, &header(&refused)["accounts"][0]["id"]), (op::LISTING, &json!("user")));
+        assert!(ask(op::LIST, "account:nobody-is-called-this").is_none());
+        let (_, listing) = told.recv().await.unwrap();
+        assert!(listing.op == op::LISTING && header(&listing)["problem"].as_str().unwrap().contains("no account"));
+        if Accounts::Service.user().is_some() {
+            return; // Somebody is signed in at this computer.
+        }
+        assert!(ask(op::FETCH, "user").is_none());
         let (viewer, message) = told.recv().await.unwrap();
-        let header: serde_json::Value = serde_json::from_slice(&message.header).unwrap();
+        let header = header(&message);
         assert_eq!((viewer, message.op, &header["id"], &header["message"]), (4, op::ERROR, &json!("a"), &json!(NOBODY)));
     }
 }

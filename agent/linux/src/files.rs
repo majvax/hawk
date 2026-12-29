@@ -183,6 +183,10 @@ struct Header {
     folder: bool,
     offset: u64,
     received: u64,
+    /// Whose files they are and whose they could be, for the listing to say:
+    /// the agent's words, not the viewer's.
+    account: Value,
+    accounts: Value,
 }
 
 struct Worker {
@@ -261,7 +265,7 @@ impl Worker {
         }
         let key = (viewer, header.id.clone());
         let done = match message.op {
-            op::LIST => self.list(viewer),
+            op::LIST => self.list(viewer, &header),
             op::OFFER => self.offer(&key, who, &header),
             op::CHUNK => self.chunk(&key, &header, &message.data),
             op::FETCH => self.fetch(&key, &who, &header),
@@ -300,7 +304,7 @@ impl Worker {
         }
     }
 
-    fn list(&self, viewer: u64) -> Result<(), String> {
+    fn list(&self, viewer: u64, header: &Header) -> Result<(), String> {
         let folder = self.folder()?;
         let mut files = Vec::new();
         let now = unix_seconds();
@@ -322,6 +326,8 @@ impl Worker {
         files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
         files.truncate(MAX_LISTED);
         let mut listing = json!({ "dir": folder.to_string_lossy(), "places": false, "folders": true });
+        listing["account"] = header.account.clone();
+        listing["accounts"] = header.accounts.clone();
         loop {
             let shown = files.iter().map(|(modified, name, size)| json!({ "name": name, "size": size, "modified": modified }));
             listing["files"] = shown.collect();

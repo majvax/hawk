@@ -79,10 +79,6 @@ struct Setup {
     /// have a terminal. Off on a new machine; left as it is otherwise
     #[arg(long)]
     files: Option<Switch>,
-    /// Whose shells and scripts they are while nobody is signed in at the
-    /// screen [default: who runs this with sudo]
-    #[arg(long, value_name = "NAME")]
-    user: Option<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -113,12 +109,6 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|error| error.to_string())
 }
 
-/// Whoever ran sudo or doas, unless that was root.
-fn installer() -> Option<String> {
-    let name = ["SUDO_USER", "DOAS_USER"].iter().find_map(|name| std::env::var(name).ok())?;
-    Account::find(&name).filter(|account| account.uid != 0).map(|account| account.name)
-}
-
 /// Enrolls it if there's a code, and changes what was said in its config.
 fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
     let folder = Folder::open(paths)?;
@@ -127,9 +117,6 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
                     --relay and --code"
             .to_owned());
     }
-    if let Some(name) = &setup.user {
-        Account::find(name).ok_or_else(|| format!("there's no user {name}"))?;
-    }
     let relay = setup.relay.as_deref().map(RelayAddress::parse).transpose().map_err(|error| error.to_string())?;
     let pin = setup.pin.as_deref().map(|pin| Pin::parse(pin).ok_or("that isn't a relay's key pin")).transpose()?;
     let is_on = |switch| matches!(switch, Switch::On);
@@ -137,8 +124,6 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
         relay: relay.clone(),
         shells: setup.shell.map(is_on),
         files: setup.files.map(is_on),
-        user: setup.user.clone(),
-        installer: installer(),
     };
     // Before the code is used up on it.
     let file = folder.config();
@@ -151,10 +136,7 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
     }
     file.save(&text)?;
     let config = file.load();
-    let who = config.shell_user().map_or("only while someone is signed in at its screen".to_owned(), |name| {
-        format!("as whoever is signed in at its screen, or else as {name}")
-    });
-    let shells = if config.shells() { format!("on, {who}") } else { "off".to_owned() };
+    let shells = if config.shells() { "on" } else { "off" };
     let files = if config.files() { "on" } else { "off" };
     println!("Shells and scripts are {shells}.\nFiles are {files}. That, and the rest it allows: {}", file.0.display());
     Ok(())
@@ -210,13 +192,13 @@ fn run(paths: &Paths, no_screen: bool, as_self: bool) -> Result<(), String> {
     let accounts = if as_self || !rustix::process::geteuid().is_root() {
         Accounts::Own(Account::own()?)
     } else {
-        Accounts::Service { otherwise: config.shell_user().map(str::to_owned) }
+        Accounts::Service
     };
     let state = |on| if on { "on" } else { "off" };
     let (shells, files) = (state(config.shells()), state(config.files()));
     let who = match &accounts {
         Accounts::Own(account) => format!("as {}", account.name),
-        Accounts::Service { .. } => "as a service".to_owned(),
+        Accounts::Service => "as a service".to_owned(),
     };
     tracing::info!("running {who}, with shells {shells} and files {files}; key fingerprint {}", fingerprint(machine.key.public_key()));
     runtime()?.block_on(async {

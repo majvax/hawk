@@ -24,6 +24,7 @@ use tokio_tungstenite::tungstenite::{Message as Frame, protocol::frame::coding::
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
 
 use crate::access::{Access, Admission, unix_seconds};
+use crate::account::As;
 use crate::config::Config;
 use crate::desk::{Desk, Screen};
 use crate::hub::{self, Allows, Channel, Command, Hub, Message};
@@ -31,9 +32,9 @@ use crate::metrics::{self, Lists, Metrics};
 use crate::screen::input::{self, Held, Input};
 use crate::screen::{Event, Rate};
 use crate::scripts::{self, Scripts};
-use crate::shells::{NOBODY, Reply, Shells};
+use crate::shells::{Reply, Shells};
 use crate::state::{Folder, Machine};
-use crate::transfers::{self, Files};
+use crate::transfers::Files;
 use crate::waiting::{self, Left};
 
 /// Up to going by its fleet's list. What Windows machines alone have of it, the
@@ -584,11 +585,10 @@ impl Agent {
             Command::File { viewer, sealed } => {
                 let Some(message) = hub.open(viewer, Channel::File, &sealed) else { return Ok(()) };
                 if let (Some(files), Some(who)) = (&self.files, self.now(hub, viewer)) {
-                    if let Some(refusal) = transfers::refusal(&who, &message) {
-                        return send(link, hub, Channel::File, [(viewer, refusal)]).await;
-                    }
                     let person = fingerprint(&from_base64(&who.key).unwrap_or_default());
-                    files.handle(viewer, person, message);
+                    if let Some(answer) = files.handle(viewer, &who, person, message) {
+                        return send(link, hub, Channel::File, [(viewer, answer)]).await;
+                    }
                 }
                 Ok(())
             }
@@ -617,11 +617,10 @@ impl Agent {
             Command::EndProcess { viewer, sealed } => {
                 let Some(target) = hub.open_end_process(viewer, &sealed) else { return Ok(()) };
                 let Some(who) = self.now(hub, viewer) else { return Ok(()) };
-                let ended = if who.may_as(may::END_PROCESSES, true) {
-                    metrics::end(target, None)
-                } else if who.may_as(may::END_PROCESSES, false) {
-                    let user = self.shells.user().ok_or_else(|| NOBODY.to_owned());
-                    user.and_then(|user| metrics::end(target, Some(user.uid)))
+                let ended = if who.may_as(may::END_PROCESSES, &As::System) {
+                    metrics::end(target, |_| true)
+                } else if who.permissions.has_as_any(may::END_PROCESSES) {
+                    metrics::end(target, |uid| self.shells.accounts().may_as_uid(&who, may::END_PROCESSES, uid))
                 } else {
                     Err("you may not end this computer's processes".to_owned())
                 };

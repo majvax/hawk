@@ -14,6 +14,8 @@ use hawk_client::fleet::{Fleet, Kind, Permissions, Place, Refused};
 use hawk_client::statement::Signed;
 use serde::{Deserialize, Serialize};
 
+use crate::account::As;
+
 /// How long a share for one visit still works after its viewer left, for a
 /// dashboard that lost its connection.
 const VISIT_GRACE: i64 = 60;
@@ -59,10 +61,9 @@ pub struct Admission {
     pub once: bool,
 }
 
-/// A permission that's as one of the computer's accounts, for the user or for
-/// root.
-pub fn as_account(permission: &str, system: bool) -> String {
-    format!("{permission}@{}", if system { "system" } else { "user" })
+/// A permission that's as one of the computer's accounts.
+pub fn as_account(permission: &str, account: &As) -> String {
+    format!("{permission}@{account}")
 }
 
 impl Admission {
@@ -70,8 +71,8 @@ impl Admission {
         self.permissions.has(permission)
     }
 
-    pub fn may_as(&self, permission: &str, system: bool) -> bool {
-        self.may(&as_account(permission, system))
+    pub fn may_as(&self, permission: &str, account: &As) -> bool {
+        self.may(&as_account(permission, account))
     }
 }
 
@@ -280,12 +281,12 @@ pub mod tests {
     fn what_the_list_says_is_what_they_may() {
         let mut home = Home::new();
         let guest = Identity::generate();
-        assert!(home.owner().owner && home.owner().may_as("terminal.open", true));
+        assert!(home.owner().owner && home.owner().may_as("terminal.open", &As::System));
         assert_eq!(home.admit(&guest), Err(NO_ACCESS));
         home.share(&guest, "screen.watch,terminal.open@user", &[]);
         let who = home.admit(&guest).unwrap();
         assert!(!who.owner && !who.once && who.may("screen.watch") && !who.may("screen.control"));
-        assert!(who.may_as("terminal.open", false) && !who.may_as("terminal.open", true));
+        assert!(who.may_as("terminal.open", &As::User) && !who.may_as("terminal.open", &As::System));
 
         // Something is taken away, then all of it.
         home.share(&guest, "screen.watch", &[]);

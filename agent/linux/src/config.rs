@@ -117,15 +117,6 @@ const SETTINGS: &[Setting] = &[
         broken: None,
     },
     Setting {
-        key: "shell.user",
-        kind: Kind::Text { check: user },
-        description: "The user shells, scripts and files are for while nobody is signed in at the machine's screen, as \
-                      on a server. Empty: nobody, so there are none then.",
-        live: false,
-        locked: true,
-        broken: None,
-    },
-    Setting {
         key: "shell.system",
         kind: Kind::Flag(false),
         description: "Terminals and scripts as root too, for those who may.",
@@ -184,11 +175,6 @@ fn any(_: &str) -> Result<(), &'static str> {
 fn folder(path: &str) -> Result<(), &'static str> {
     let good = path.is_empty() || path.starts_with('/') || path.starts_with("~/");
     if good { Ok(()) } else { Err("has to start with / or ~/") }
-}
-
-fn user(name: &str) -> Result<(), &'static str> {
-    let good = name.len() <= 256 && !name.starts_with('-') && !name.contains([':', '/', ' ', '\t']);
-    if good && !matches!(name, "root" | "0") { Ok(()) } else { Err("has to be a user's name, and not root") }
 }
 
 fn relay(url: &str) -> Result<(), &'static str> {
@@ -296,11 +282,6 @@ impl Config {
         Some(self.text("shell.command").trim()).filter(|command| !command.is_empty())
     }
 
-    /// Who they're for while nobody is signed in.
-    pub fn shell_user(&self) -> Option<&str> {
-        Some(self.text("shell.user")).filter(|name| !name.is_empty())
-    }
-
     pub fn root_shells(&self) -> bool {
         self.shells() && self.flag("shell.system")
     }
@@ -330,14 +311,14 @@ impl Config {
     }
 
     /// Whether the dashboard may only read it. A list that locks shells locks
-    /// scripts too, and one that locks what a shell is, whose it is.
+    /// scripts too, and one that locks what a shell is, root's.
     fn is_locked(&self, setting: &Setting) -> bool {
         let Some(locked) = &self.locked else { return setting.locked };
         let listed = |key: &str| locked.iter().any(|name| name == key);
         listed(setting.key)
             || match setting.key {
                 "scripts.enabled" => listed("shell.enabled"),
-                "shell.system" | "shell.user" => listed("shell.enabled") || listed("shell.command"),
+                "shell.system" => listed("shell.enabled") || listed("shell.command"),
                 _ => false,
             }
     }
@@ -495,14 +476,14 @@ const NEW: &str = r#"# Hawk machine settings. Changes take effect when the agent
 # Only root can change this file, and nothing on the relay can widen what
 # it allows.
 
-# A shell, and scripts, for the owner and "terminal only" shares, as whoever is
-# signed in at the screen. Off unless turned on here.
+# Shells, and scripts, for whoever is given them, as the accounts of this computer
+# they're given. Off unless turned on here.
 [[shell]]
 enabled = false
 command = ""         # empty: the user's login shell
-user = ""            # whose they are while nobody is signed in, as on a server
+system = false       # as root too, for those who may
 
-# Files, in and out of one folder, as the same user. Off unless turned on here.
+# Files, in and out of one folder, as the accounts they're given. Off unless turned on here.
 [[files]]
 enabled = false
 drop_dir = ""        # empty: Hawk, in the user's downloads
@@ -514,9 +495,6 @@ pub struct Wanted {
     pub relay: Option<RelayAddress>,
     pub shells: Option<bool>,
     pub files: Option<bool>,
-    pub user: Option<String>,
-    /// Who is setting it up, for a file that names no user.
-    pub installer: Option<String>,
 }
 
 /// Where it is.
@@ -561,11 +539,9 @@ impl ConfigFile {
         let failed = |why: String| format!("{}: {why}", self.0.display());
         let text = self.text().map_err(failed)?.unwrap_or_else(|| NEW.to_owned());
         let mut document = document(&text).map_err(failed)?;
-        let unnamed = Config::read(&document).0.shell_user().is_none();
         let changes = [
             ("shell.enabled", wanted.shells.map(Value::Flag)),
             ("files.enabled", wanted.files.map(Value::Flag)),
-            ("shell.user", wanted.user.clone().or_else(|| wanted.installer.clone().filter(|_| unnamed)).map(Value::Text)),
             ("relay.url", wanted.relay.as_ref().map(|relay| Value::Text(relay.machine_socket()))),
         ];
         for (key, value) in changes.into_iter().filter_map(|(key, value)| Some((key, value?))) {
@@ -676,14 +652,6 @@ mod tests {
         let other = RelayAddress::parse("ws://localhost:8080").unwrap();
         let again = set_up(&other, None);
         assert!(again.shells() && again.relay() == Some(other));
-        // Who installs it, unless it says someone or is told.
-        for (user, installer, named) in [(None, "sam", "sam"), (None, "kim", "sam"), (Some("kim"), "sam", "kim")] {
-            let wanted =
-                Wanted { user: user.map(str::to_owned), installer: Some(installer.to_owned()), ..Wanted::default() };
-            file.save(&file.set_up(&wanted).unwrap()).unwrap();
-            assert_eq!(file.load().shell_user(), Some(named));
-        }
-        assert!(file.set_up(&Wanted { user: Some("root".into()), ..Wanted::default() }).is_err());
         assert!(file.load().shells() && !file.load().root_shells());
         let text = fs::read_to_string(&file.0).unwrap();
         assert!(text.contains("# empty: the user's login shell") && text.matches("[[relay]]").count() == 1, "{text}");
@@ -749,7 +717,7 @@ mod tests {
         // The machine's own list replaces that one.
         assert!(edit("[[locked]]\nkeys = []\n", &changes(json!({ "shell.enabled": true }))).unwrap().1.shells());
         assert!(refused("[[locked]]\nkeys = [\"stream.quality\"]\n", json!({ "stream.quality": "low" })).contains("locked"));
-        for change in [json!({ "scripts.enabled": true }), json!({ "shell.system": true }), json!({ "shell.user": "kim" })] {
+        for change in [json!({ "scripts.enabled": true }), json!({ "shell.system": true })] {
             assert!(refused("[[locked]]\nkeys = [\"shell.enabled\"]\n", change).contains("locked"));
         }
 

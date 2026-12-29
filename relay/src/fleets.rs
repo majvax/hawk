@@ -541,10 +541,10 @@ pub(crate) mod tests {
     pub(crate) const OWNER: &str = "owner";
     pub(crate) const VIEW: &str = "screen.watch,screen.sound,clipboard.read";
     pub(crate) const CONTROL: &str = "screen.watch,screen.sound,screen.control,screen.sas,clipboard.read,\
-        clipboard.paste,files.see,files.get,files.send,files.drop,power.lock,power.sleep,power.restart,config.see,\
-        health.end@user";
-    pub(crate) const DEV: &str = "terminal.open@user,scripts.run@user,scripts.wait,files.see,files.get,files.send,\
-        health.end@user";
+        clipboard.paste,files.see@user,files.get@user,files.send@user,files.drop,power.lock,power.sleep,\
+        power.restart,config.see,health.end@user";
+    pub(crate) const DEV: &str = "terminal.open@user,scripts.run@user,scripts.wait,files.see@user,files.get@user,\
+        files.send@user,health.end@user";
 
     /// These permissions through a share, or everything for [`OWNER`].
     pub(crate) fn access(permissions: &str) -> Access {
@@ -722,14 +722,14 @@ pub(crate) mod tests {
             };
             let other = &fleets.of(conn, &kim.sender.key).unwrap()[0];
             assert_eq!(other.access("m1", &ana.sender.key, NOW), None, "another machine under its id");
-            assert!(reaches(&kim, NOW).is_some_and(|access| access.owner && access.permissions.has("files.get")));
+            assert!(reaches(&kim, NOW).is_some_and(|access| access.owner && access.permissions.has("files.get@user")));
             assert_eq!(reaches(&ana, NOW), None);
 
             let until = (NOW + 60).to_string();
             let share = kim.share_until(&fleet, &ana, "screen.watch", &until, "0");
             let fleet = fleets.add(conn, &kim.sender, "home", &share, NOW).unwrap().unwrap();
             let access = reaches(&ana, NOW).unwrap();
-            assert!(access.permissions.has("screen.watch") && !access.permissions.has("files.get"));
+            assert!(access.permissions.has("screen.watch") && !access.permissions.has("files.get@user"));
             assert_eq!((access.owner, access.until, access.once), (false, Some(NOW + 60), false));
             assert_eq!(reaches(&ana, NOW + 60), None);
             assert!(!fleets.left(conn, &ana.sender.key, "m1", NOW).unwrap(), "it isn't for one visit");
