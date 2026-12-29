@@ -25,6 +25,7 @@ use crate::db::{self, EnrollmentOwner, MachineAuth};
 use crate::e2e;
 use crate::machine_alerts;
 use crate::error::ApiError;
+use crate::fleet_notices;
 use crate::fleets;
 use crate::script_results;
 use crate::waiting_scripts;
@@ -395,6 +396,10 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr) {
                     }
                     Ok(DeviceMessage::Alert { t, over, ways }) => {
                         machine_alerts::on_alert(&state, &machine_id, t / 1000, over, ways).await;
+                        continue;
+                    }
+                    Ok(DeviceMessage::Waiting { changes }) => {
+                        fleet_notices::on_waiting(&state, &machine_id, connection, changes).await;
                         continue;
                     }
                     // Unanswered it's sent again, later.

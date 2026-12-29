@@ -1,0 +1,201 @@
+//! Telling the people who could stop it that somebody was given more on a
+//! fleet's machines. When a setting lets people do more, at once. When it's
+//! people who are given something, once a machine says that it waits with it:
+//! that's what the wait is for.
+//!
+//! They're told by the ways their alerts go, or else by email. Whoever made
+//! the change is told too: it may not have been them.
+
+use std::collections::BTreeSet;
+
+use hawk_client::fleet::{Fleet, Place, Settings};
+use hawk_client::may;
+use rusqlite::{Connection, params};
+use time::OffsetDateTime;
+use time::macros::format_description;
+use tracing::error;
+
+use crate::AppState;
+use crate::auth;
+use crate::db;
+use crate::machine_alerts::{self, tidy};
+use crate::protocol::WaitingChange;
+
+/// What a machine may say it waits with at once.
+const MOST_WAITING: usize = 100;
+
+/// Something to tell, and whom: accounts, by id.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Notice {
+    machine: String,
+    /// The machine's name, or the fleet's.
+    name: String,
+    text: String,
+    to: BTreeSet<i64>,
+}
+
+/// Settings of a fleet, as people know them.
+fn names(settings: &Settings) -> String {
+    let name = |key: &str| match key {
+        "shell.enabled" => "terminals".to_owned(),
+        "shell.system" => "System".to_owned(),
+        "scripts.enabled" => "scripts".to_owned(),
+        "files.enabled" => "files".to_owned(),
+        "displays.shareable" => "every display".to_owned(),
+        key => key.to_owned(),
+    };
+    settings.iter().map(|(key, _)| name(key)).collect::<Vec<_>>().join(", ")
+}
+
+/// The accounts of those who may do any of this there, now.
+fn who_may(conn: &Connection, fleet: &Fleet, place: &Place, any: &[&str]) -> rusqlite::Result<BTreeSet<i64>> {
+    let now = auth::now();
+    let may = |person: &&str| {
+        let held = fleet.permissions(person, place, now);
+        any.iter().any(|permission| held.has(permission))
+    };
+    let people: Vec<&str> = crate::fleets::people(fleet).into_iter().filter(may).collect();
+    Ok(db::users_with_keys(conn, people)?.into_values().collect())
+}
+
+/// Marks a change as told; whether it wasn't yet.
+fn tell_once(conn: &Connection, fleet: &str, number: u64) -> rusqlite::Result<bool> {
+    let number = i64::try_from(number).unwrap_or(i64::MAX);
+    let update = "UPDATE fleet_changes SET told = 1 WHERE fleet_id = ?1 AND number = ?2 AND told = 0";
+    Ok(conn.execute(update, params![fleet, number])? > 0)
+}
+
+/// What to tell of the change that made `before` into `after`, by `by`: that a
+/// fleet's settings let people do more.
+pub fn loosened(conn: &Connection, before: &Fleet, after: &Fleet, by: &str) -> rusqlite::Result<Vec<Notice>> {
+    let mut notices = Vec::new();
+    for (id, fleet) in &after.fleets {
+        let Some(was) = before.fleets.get(id) else { continue };
+        let looser = fleet.settings.looser_than(&was.settings);
+        if looser.is_empty() {
+            continue;
+        }
+        tell_once(conn, &after.id, after.number)?;
+        let within = |fleet: &str| after.upwards(fleet).any(|(above, _)| above == id);
+        let machines = after.machines.values().filter(|machine| within(&machine.fleet)).count();
+        let machines = if machines == 1 { "1 machine".to_owned() } else { format!("{machines} machines") };
+        notices.push(Notice {
+            machine: String::new(),
+            name: fleet.name.clone(),
+            text: format!("{by} turned on {} for {machines}. If that's wrong, turn it off in the fleet's settings.", names(&looser)),
+            to: who_may(conn, after, &Place::Fleet(id.clone()), &[may::CONFIG_LOOSEN])?,
+        });
+    }
+    Ok(notices)
+}
+
+/// A machine says what it waits with, all of it each time.
+pub async fn on_waiting(state: &AppState, machine_id: &str, connection: u64, waiting: Vec<WaitingChange>) {
+    let tidied = waiting.into_iter().take(MOST_WAITING).map(|change| WaitingChange {
+        by: tidy(&change.by),
+        people: change.people.iter().take(MOST_WAITING).map(|person| tidy(person)).collect(),
+        settings: tidy(&change.settings),
+        ..change
+    });
+    let waiting: Vec<_> = tidied.collect();
+    state.registry.set_waiting(machine_id, connection, waiting.clone());
+    let (fleets, machine) = (state.fleets.clone(), machine_id.to_owned());
+    let notices = state.db.call(move |conn| {
+        let Some((id, name)) = db::machine_fleet(conn, &machine)? else { return Ok(Vec::new()) };
+        let Some(fleet) = fleets.get(conn, &id)? else { return Ok(Vec::new()) };
+        let mut notices = Vec::new();
+        for change in &waiting {
+            if tell_once(conn, &id, change.number)? {
+                let place = Place::Machine(machine.clone());
+                notices.push(Notice {
+                    machine: machine.clone(),
+                    name: name.clone(),
+                    text: waits(change),
+                    to: who_may(conn, &fleet, &place, &[may::PEOPLE, may::GROUPS, may::SHARE])?,
+                });
+            }
+        }
+        Ok(notices)
+    });
+    match notices.await {
+        Ok(notices) => tell(state, notices).await,
+        Err(error) => error!(%error, "relay: reading what a machine waits with failed"),
+    }
+}
+
+fn waits(change: &WaitingChange) -> String {
+    let WaitingChange { until, by, people, settings, .. } = change;
+    let what = match people.as_slice() {
+        [] => format!("turned on {}", Settings::parse(settings).map(|settings| names(&settings)).unwrap_or_default()),
+        [one] => format!("gave {one} access, or more of it"),
+        [first, more @ ..] => format!("gave {first} and {} others access, or more of it", more.len()),
+    };
+    let format = format_description!("[day padding:none] [month repr:long], [hour]:[minute] UTC");
+    let when = match until.map(OffsetDateTime::from_unix_timestamp) {
+        Some(Ok(until)) => format!("from {}", until.format(format).unwrap_or_default()),
+        _ => "once someone at the machine accepts it".to_owned(),
+    };
+    format!("{by} {what}. It counts {when}. If that's wrong, take it back before.")
+}
+
+/// In the background: whoever made the change needn't wait for it.
+pub async fn tell(state: &AppState, notices: Vec<Notice>) {
+    for Notice { machine, name, text, to } in notices {
+        for user in to {
+            if let Err(error) = machine_alerts::tell_account(state, user, (&machine, &name), &text).await {
+                error!(%error, "relay: telling about a fleet's change failed");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fleets::tests::Home;
+
+    fn waiting(people: &[&str], until: Option<i64>) -> WaitingChange {
+        let people = people.iter().map(|person| (*person).to_owned()).collect();
+        WaitingChange { number: 3, until, by: "kim@example.com".into(), people, settings: "+shell.enabled=true".into() }
+    }
+
+    #[tokio::test]
+    async fn those_who_could_stop_it_are_told_once() {
+        let test = |conn: &Connection| {
+            let home = Home::new(conn, &["m1", "m2"]);
+            let fleet = || home.fleets.get(conn, "home").unwrap().unwrap();
+            home.change(conn, "add-fleet", &[("id", "paris"), ("name", "Paris"), ("parent", "home")]);
+            home.change(conn, "move-machine", &[("id", "m1"), ("into", "paris")]);
+            home.share(conn, "m1", 2, "access.see,access.share", None);
+            let before = fleet();
+            home.change(conn, "settings", &[("id", "home"), ("settings", "+shell.enabled=true,files.enabled=false")]);
+            let [ref notice] = loosened(conn, &before, &fleet(), "kim@example.com").unwrap()[..] else { panic!("one") };
+            assert!(notice.text.starts_with("kim@example.com turned on terminals for 2 machines."), "{}", notice.text);
+            assert_eq!((notice.name.as_str(), &notice.to), ("Home", &BTreeSet::from([1])), "Ana has no say in it");
+            assert!(!tell_once(conn, "home", fleet().number).unwrap(), "a machine that waits with it says no more");
+            // Stricter, or something else, is nobody's business.
+            let before = fleet();
+            home.change(conn, "settings", &[("id", "home"), ("settings", "+shell.enabled=true,stream.quality=low")]);
+            assert_eq!(loosened(conn, &before, &fleet(), "kim@example.com").unwrap(), []);
+
+            home.share(conn, "m1", 3, "screen.watch", None);
+            let stops = who_may(conn, &fleet(), &Place::Machine("m1".into()), &[may::PEOPLE, may::SHARE]).unwrap();
+            assert_eq!(stops, BTreeSet::from([1, 2]));
+            assert!(tell_once(conn, "home", fleet().number).unwrap() && !tell_once(conn, "home", fleet().number).unwrap());
+            assert!(!tell_once(conn, "home", 99).unwrap(), "there's no such change");
+        };
+        db::Db::open_in_memory().call(move |conn| Ok(test(conn))).await.unwrap();
+    }
+
+    #[test]
+    fn it_says_who_and_when() {
+        assert_eq!(
+            waits(&waiting(&["ana@example.com"], Some(1_800_000_000))),
+            "kim@example.com gave ana@example.com access, or more of it. It counts from 15 January, 08:00 UTC. If that's \
+             wrong, take it back before."
+        );
+        let some = waits(&waiting(&["ana@example.com", "sam@example.com", "tom@example.com"], None));
+        assert!(some.contains("ana@example.com and 2 others access") && some.contains("once someone at the machine accepts it"));
+        assert!(waits(&waiting(&[], None)).starts_with("kim@example.com turned on terminals."));
+    }
+}

@@ -105,7 +105,7 @@ impl Permissions {
         if self.0.contains(OWNERS) {
             return true;
         }
-        let any = matches!(account, "user" | "password") || account.starts_with("account:");
+        let any = is_any(account);
         [name, "*"].iter().any(|name| {
             self.0.contains(&format!("{name}@{account}")) || any && self.0.contains(&format!("{name}@any"))
         })
@@ -118,6 +118,35 @@ impl Permissions {
     pub fn iter(&self) -> impl Iterator<Item = &str> {
         self.0.iter().map(String::as_str)
     }
+
+    /// What both have.
+    #[must_use]
+    pub fn and(&self, other: &Self) -> Self {
+        let pairs = self.iter().flat_map(|one| other.iter().map(move |two| (one, two)));
+        Self(pairs.filter_map(|(one, two)| in_both(one, two)).collect())
+    }
+}
+
+/// The widest permission that's in both.
+fn in_both(one: &str, two: &str) -> Option<String> {
+    let parts = |permission| str::split_once(permission, '@').map_or((permission, None), |(name, account)| (name, Some(account)));
+    let ((one, first), (two, second)) = (parts(one), parts(two));
+    let name = match (one, two) {
+        _ if one == two => one,
+        ("*", name) | (name, "*") => name,
+        _ => return None,
+    };
+    match (first, second) {
+        (None, None) => Some(name.to_owned()),
+        (Some(first), Some(second)) if first == second => Some(format!("{name}@{first}")),
+        (Some("any"), Some(account)) | (Some(account), Some("any")) if is_any(account) => Some(format!("{name}@{account}")),
+        _ => None,
+    }
+}
+
+/// Whether `any` is this account too.
+fn is_any(account: &str) -> bool {
+    matches!(account, "user" | "password") || account.starts_with("account:")
 }
 
 /// As [`Permissions::read`] takes them.
@@ -179,10 +208,21 @@ impl Settings {
         self.0.iter().map(|(key, setting)| (key.as_str(), setting))
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Those said to let people do more, that `before` didn't say.
+    #[must_use]
+    pub fn looser_than(&self, before: &Self) -> Self {
+        let new = self.iter().filter(|(key, setting)| setting.looser && before.get(key) != Some(setting));
+        Self(new.map(|(key, setting)| (key.to_owned(), setting.clone())).collect())
+    }
+
     /// Whether these may let people do more than `before` did: something says
     /// so, or something that didn't is gone, and may have held them back.
     fn loosens(&self, before: &Self) -> bool {
-        self.iter().any(|(key, setting)| setting.looser && before.get(key) != Some(setting))
+        !self.looser_than(before).is_empty()
             || before.iter().any(|(key, setting)| !setting.looser && self.get(key).is_none())
     }
 }
@@ -223,6 +263,13 @@ pub struct Member {
     pub until: Option<i64>,
 }
 
+impl Member {
+    fn lasts_as_long_as(&self, other: &Self) -> bool {
+        self.from.is_none_or(|from| other.from.is_some_and(|other| from <= other))
+            && self.until.is_none_or(|until| other.until.is_some_and(|other| until >= other))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
     Group { name: String },
@@ -241,6 +288,22 @@ pub struct Group {
     pub covers: BTreeSet<Place>,
     /// By public key (base64).
     pub people: BTreeMap<String, Member>,
+}
+
+/// What people can do on a machine by one state of its fleet that they
+/// couldn't by another.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Gains {
+    /// By address.
+    pub people: BTreeMap<String, Permissions>,
+    /// Those said to let people do more.
+    pub settings: Settings,
+}
+
+impl Gains {
+    pub fn is_empty(&self) -> bool {
+        self.people.is_empty() && self.settings.is_empty()
+    }
 }
 
 /// A top fleet, as of its newest change.
@@ -398,6 +461,65 @@ impl Fleet {
             all.0.entry(key.to_owned()).or_insert_with(|| setting.clone());
         }
         all
+    }
+
+    /// Only what matters to one machine: the fleets it's in, and the groups that
+    /// reach it.
+    #[must_use]
+    pub fn about(&self, machine: &str) -> Self {
+        let place = Place::Machine(machine.to_owned());
+        let listed = self.machines.get_key_value(machine);
+        let above = listed.into_iter().flat_map(|(_, machine)| self.upwards(&machine.fleet));
+        let groups = self.groups.iter().filter(|(_, group)| self.reaches(&group.covers, &place));
+        Self {
+            id: self.id.clone(),
+            owner: self.owner.clone(),
+            owner_address: self.owner_address.clone(),
+            number: self.number,
+            head: self.head.clone(),
+            time: self.time,
+            fleets: above.map(|(id, inner)| (id.to_owned(), inner.clone())).collect(),
+            machines: listed.map(|(id, machine)| (id.clone(), machine.clone())).into_iter().collect(),
+            groups: groups.map(|(id, group)| (id.clone(), group.clone())).collect(),
+        }
+    }
+
+    /// What this allows on a machine that `before` didn't, whenever it starts.
+    /// Taking away, or allowing the same in another way, is nothing.
+    pub fn gains(&self, before: &Self, machine: &str) -> Gains {
+        let place = Place::Machine(machine.to_owned());
+        let mut gains = Gains::default();
+        for (id, group) in self.groups.iter().filter(|(_, group)| self.reaches(&group.covers, &place)) {
+            for (person, member) in group.people.iter().filter(|(person, _)| **person != self.owner) {
+                let had: Permissions = before
+                    .groups
+                    .iter()
+                    .filter(|(old_id, old)| match old.kind {
+                        // Another visit is one more.
+                        Kind::Share { once: Some(_) } => (*old_id, &old.kind) == (id, &group.kind),
+                        _ => true,
+                    })
+                    .filter(|(_, old)| old.people.get(person).is_some_and(|had| had.lasts_as_long_as(member)))
+                    .filter(|(_, old)| before.reaches(&old.covers, &place))
+                    .map(|(_, old)| &old.permissions)
+                    .collect();
+                let new: BTreeSet<_> = group.permissions.iter().filter(|new| !had.has(new)).map(str::to_owned).collect();
+                if !new.is_empty() {
+                    gains.people.entry(member.address.clone()).or_default().0.extend(new);
+                }
+            }
+        }
+        let held = |fleet: &Self| fleet.machines.get(machine).map(|machine| fleet.settings(&machine.fleet)).unwrap_or_default();
+        gains.settings = held(self).looser_than(&held(before));
+        gains
+    }
+
+    /// The address of someone in it.
+    pub fn address(&self, person: &str) -> Option<&str> {
+        if person == self.owner {
+            return Some(&self.owner_address);
+        }
+        self.groups.values().find_map(|group| group.people.get(person)).map(|member| member.address.as_str())
     }
 
     /// Whether it's there.
@@ -759,6 +881,24 @@ mod tests {
         refused: Option<String>,
         may: Vec<May>,
         settings: Vec<Holds>,
+        gains: Vec<New>,
+        both: Vec<Both>,
+    }
+
+    /// What's new on a machine since `after`.
+    #[derive(Deserialize)]
+    struct New {
+        machine: String,
+        after: usize,
+        people: BTreeMap<String, String>,
+        settings: String,
+    }
+
+    #[derive(Deserialize)]
+    struct Both {
+        one: String,
+        two: String,
+        are: String,
     }
 
     /// What a fleet's machines go by.
@@ -780,7 +920,7 @@ mod tests {
     #[test]
     fn everyone_reads_a_list_the_same_way() {
         let Examples { base, cases } = serde_json::from_str(include_str!("../tests/fleet.json")).unwrap();
-        for Case { name, new, changes, refused, may, settings } in cases {
+        for Case { name, new, changes, refused, may, settings, gains, both } in cases {
             let list = if new { changes } else { [base.clone(), changes].concat() };
             let (fleet, why) = Fleet::read(&list);
             assert_eq!(why.map(|why| why.to_string()), refused, "{name}");
@@ -794,6 +934,17 @@ mod tests {
             }
             for Holds { fleet: id, are } in settings {
                 assert_eq!(fleet.as_ref().unwrap().settings(&id).to_string(), are, "{name}: {id}");
+            }
+            for New { machine, after, people, settings } in gains {
+                let before = Fleet::read(&list[..after]).0.unwrap().about(&machine);
+                let new = fleet.as_ref().unwrap().gains(&before, &machine);
+                let said: BTreeMap<_, _> = new.people.iter().map(|(who, new)| (who.clone(), new.to_string())).collect();
+                assert_eq!((said, new.settings.to_string()), (people, settings), "{name}: {machine}");
+                assert_eq!(fleet.as_ref().unwrap().about(&machine).gains(&before, &machine), new, "{name}: {machine}");
+            }
+            for Both { one, two, are } in both {
+                let [one, two] = [one, two].map(|text| Permissions::parse(&text).unwrap());
+                assert_eq!((one.and(&two).to_string(), two.and(&one).to_string()), (are.clone(), are), "{name}: {one} and {two}");
             }
         }
     }

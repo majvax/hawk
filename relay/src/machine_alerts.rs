@@ -179,7 +179,7 @@ impl Said {
                     What::Over => "over",
                     What::Test => "test",
                 };
-                let machine = (self.what != What::Test).then(|| json!({ "id": self.machine_id, "name": self.machine }));
+                let machine = (!self.machine_id.is_empty()).then(|| json!({ "id": self.machine_id, "name": self.machine }));
                 json!({
                     "event": event, "machine": machine, "message": sentence, "details": self.text, "at": self.time(),
                 })
@@ -421,7 +421,7 @@ pub struct Asked {
 }
 
 /// As one line of plain text, whatever a machine sends.
-fn tidy(text: &str) -> String {
+pub fn tidy(text: &str) -> String {
     text.chars().filter(|char| !char.is_control()).take(LONGEST_TEXT).collect()
 }
 
@@ -462,6 +462,31 @@ async fn tell_owner(
         }
         let said = Said { what, machine_id: machine_id.to_owned(), machine: tidy(&machine), text, at };
         tell_soon(state, way, said);
+    }
+    Ok(())
+}
+
+/// Tells an account something about one of its machines (its id and name), or
+/// about a fleet (without an id): by all of its ways, or by email if it has
+/// none.
+pub async fn tell_account(state: &AppState, user_id: i64, (id, name): (&str, &str), text: &str) -> rusqlite::Result<()> {
+    if !state.alerts.may_say(user_id) {
+        warn!(user_id, "too many alerts in an hour: some aren't told");
+        return Ok(());
+    }
+    let (ways, email) = state.db.call(move |conn| Ok((ways_of(conn, user_id)?, email_of(conn, user_id)?))).await?;
+    let said = Said {
+        what: What::Alert,
+        machine_id: id.to_owned(),
+        machine: tidy(name),
+        text: Some(text.to_owned()),
+        at: auth::now(),
+    };
+    if let (true, Some(mailer), Some(email)) = (ways.is_empty(), &state.mailer, email) {
+        mailer.send_notice(&email, &said.sentence());
+    }
+    for way in ways {
+        tell_soon(state, way, said.clone());
     }
     Ok(())
 }
@@ -546,6 +571,12 @@ fn ways_of(conn: &Connection, user_id: i64) -> rusqlite::Result<Vec<Way>> {
         Ok(Way { id: row.get(0)?, user_id, kind, name: row.get(2)?, to: row.get(3)? })
     })?;
     ways.collect()
+}
+
+/// Only one that's known to be theirs.
+fn email_of(conn: &Connection, user_id: i64) -> rusqlite::Result<Option<String>> {
+    let find = "SELECT email FROM users WHERE id = ?1 AND disabled = 0 AND email_verified_at IS NOT NULL";
+    conn.query_row(find, [user_id], |row| row.get(0)).optional()
 }
 
 /// How the last one went.
