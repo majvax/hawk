@@ -2,19 +2,23 @@ import { type JSX, useCallback, useEffect, useState } from "react";
 
 import {
   type AdminUserRow,
+  type AskingRow,
   type CreatedInvite,
   type ListedMachine,
   type PendingInvite,
   type User,
+  approveAsking,
   clearUserNetworks,
   createInvite,
   deleteInvite,
   formatAgo,
   formatTime,
   inviteUrl,
+  listAsking,
   listEveryMachine,
   listInvites,
   listUsers,
+  refuseAsking,
   resetUserMfa,
   setUserDisabled,
 } from "../api.js";
@@ -30,6 +34,8 @@ export function AdminPage({ me, onAccountChanged }: { me: User; onAccountChanged
   const [seesUsers, invitesPeople, seesSettings] = [may("accounts.see"), may("accounts.invite"), may("settings.see")];
   const [users, setUsers] = useState<AdminUserRow[] | null>(null);
   const [invites, setInvites] = useState<PendingInvite[] | null>(null);
+  const approves = may("accounts.approve");
+  const [asking, setAsking] = useState<{ open: boolean; asking: AskingRow[] } | null>(null);
   const seesMachines = may("activity.machines");
   const [machines, setMachines] = useState<ListedMachine[] | null>(null);
   // Goes up with every change, for the activity to ask again.
@@ -39,18 +45,20 @@ export function AdminPage({ me, onAccountChanged }: { me: User; onAccountChanged
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
-      const [nextUsers, nextInvites, nextMachines] = await Promise.all([
+      const [nextUsers, nextInvites, nextMachines, nextAsking] = await Promise.all([
         seesUsers ? listUsers() : null,
         invitesPeople ? listInvites() : null,
         seesMachines ? listEveryMachine() : null,
+        approves ? listAsking() : null,
       ]);
       setUsers(nextUsers);
       setInvites(nextInvites);
       setMachines(nextMachines);
+      setAsking(nextAsking);
     } catch (caught) {
       setError(errorMessage(caught, "failed to load"));
     }
-  }, [seesUsers, invitesPeople, seesMachines]);
+  }, [seesUsers, invitesPeople, seesMachines, approves]);
 
   useEffect(() => {
     void refresh();
@@ -89,6 +97,11 @@ export function AdminPage({ me, onAccountChanged }: { me: User; onAccountChanged
         <Metric label="Pending invites" dim={invites === null || invites.length === 0}>
           {invites?.length ?? "—"}
         </Metric>
+        {asking !== null && (asking.open || asking.asking.length > 0) && (
+          <Metric label="Asking to join" dim={asking.asking.length === 0}>
+            {asking.asking.length}
+          </Metric>
+        )}
       </div>
       {error !== null && (
         <div style={{ paddingTop: 16 }}>
@@ -96,11 +109,66 @@ export function AdminPage({ me, onAccountChanged }: { me: User; onAccountChanged
         </div>
       )}
 
+      {asking !== null && (asking.open || asking.asking.length > 0) && (
+        <section className="section" style={{ marginTop: 16 }} aria-label="Asking to join">
+          <div className="section-aside">
+            <h2>Asking to join</h2>
+            <p>
+              They can't do anything until you let them in. Anyone can type any name: check that it's who you think.
+              Refusing deletes what they entered.
+            </p>
+          </div>
+          <div className="section-main">
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Email</th>
+                    <th>Who they say they are</th>
+                    <th>Asked</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {asking.asking.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="muted">
+                        Nobody waits for an answer.
+                      </td>
+                    </tr>
+                  )}
+                  {asking.asking.map((one) => (
+                    <tr key={one.id}>
+                      <td>
+                        <span className="cell">
+                          <span className="truncate">{one.email}</span>
+                          {!one.confirmed && <Tag tone="warn">Not confirmed</Tag>}
+                        </span>
+                      </td>
+                      <td className="muted">{one.note ?? "—"}</td>
+                      <td className="num muted">{formatAgo(one.askedAt)}</td>
+                      <td className="actions">
+                        <button type="button" className="btn btn-sm" onClick={run(() => approveAsking(one.id))}>
+                          Approve
+                        </button>
+                        <ConfirmButton small confirmLabel="Refuse them" onConfirm={() => void run(() => refuseAsking(one.id))()}>
+                          Refuse
+                        </ConfirmButton>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      )}
+
       {invitesPeople && (
         <section className="section" style={{ marginTop: 16 }}>
           <div className="section-aside">
             <h2>Invites</h2>
-            <p>Accounts are by invitation only. Each link creates one account, once.</p>
+            <p>Each link makes one account, once, and nobody has to approve it.</p>
           </div>
           <div className="section-main">
             <div>

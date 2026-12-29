@@ -3,6 +3,7 @@
 // touches it; a standalone dashboard keeps a bearer token instead (relay.ts).
 // Nothing here sees a password either: keys.ts derives what's sent from it.
 
+import type { Joining, Waits } from "./joining.js";
 import { type ActivityFilter, type ActivityPage, activityQuery } from "./activity.js";
 import type { AlertWays, OfflineRule, WayKind } from "./analytics/machineAlerts.js";
 import { type Said, stricter } from "./recommended.js";
@@ -157,8 +158,11 @@ export const loginPasskeyChallenge = (ticket: string) =>
   send<RequestOptionsJson>("POST", "/api/login/mfa/passkey", { ticket });
 export const logout = () => request<void>("POST", "/api/logout").finally(() => setSessionToken(null));
 export const getInvite = (token: string) => request<InviteInfo>("GET", `/api/invites/${encodeURIComponent(token)}`);
-export const signup = (token: string, email: string, password: string, key: KeyUpload) =>
-  request<User>("POST", "/api/signup", { token, email, password, ...key });
+export const getJoining = () => request<Joining>("GET", "/api/joining");
+// `token` is an invite's; null where people can join without one, with a note
+// for whoever approves it.
+export const signup = (token: string | null, email: string, password: string, key: KeyUpload, note: string) =>
+  request<User | { waits: Waits }>("POST", "/api/signup", { token, email, password, note, ...key });
 export const getAccountKey = () => request<{ publicKey: string; wrappedKey: string }>("GET", "/api/account/key");
 export const upgradeAccount = (currentPassword: string, password: string, key: KeyUpload) =>
   request<void>("POST", "/api/account/upgrade", { currentPassword, password, ...key });
@@ -183,7 +187,7 @@ export const listSessions = () => request<Session[]>("GET", "/api/sessions");
 // Proves a second factor for this session for the next few minutes.
 export const stepUp = (answer: FactorAnswer) => send<{ until: number }>("POST", "/api/account/step-up", answer);
 export const stepUpPasskeyChallenge = () => send<RequestOptionsJson>("POST", "/api/account/step-up/passkey");
-export const verifyEmail = (token: string) => request<void>("POST", "/api/account/verify-email", { token });
+export const verifyEmail = (token: string) => request<{ approval: boolean }>("POST", "/api/account/verify-email", { token });
 export const resendVerification = () => request<void>("POST", "/api/account/verify-email/resend");
 
 export interface Factor {
@@ -353,6 +357,18 @@ export const removeFromRelayGroup = (id: number, person: number) =>
 export const listUsers = () => request<AdminUserRow[]>("GET", "/api/admin/users");
 export const setUserDisabled = (id: number, disabled: boolean) =>
   request<void>("POST", `/api/admin/users/${id}/disabled`, { disabled });
+// Those who asked for an account and wait for an answer.
+export interface AskingRow {
+  id: number;
+  email: string;
+  note: string | null; // what they say about themselves
+  askedAt: number;
+  confirmed: boolean; // their address is, or doesn't have to be
+}
+
+export const listAsking = () => request<{ open: boolean; asking: AskingRow[] }>("GET", "/api/admin/asking");
+export const approveAsking = (id: number) => request<void>("POST", `/api/admin/asking/${id}`);
+export const refuseAsking = (id: number) => request<void>("DELETE", `/api/admin/asking/${id}`);
 export const listInvites = () => request<PendingInvite[]>("GET", "/api/admin/invites");
 export const createInvite = () => request<CreatedInvite>("POST", "/api/admin/invites");
 export const deleteInvite = (id: number) => request<void>("DELETE", `/api/admin/invites/${id}`);
