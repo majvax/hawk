@@ -33,8 +33,8 @@ several groups may do what any of them allows.
 | Part | What you can tick |
 |---|---|
 | **Accounts** | See them, invite people, disable and enable them, reset their two-factor, lift their [limits on addresses](#limit-where-your-account-works) |
-| **Activity** | See everyone's |
-| **Settings** | See them, change each part of them: security, what new machines are recommended, limits, alerts, how long things are kept |
+| **Activity** | See sign-ins and what's done on the relay itself, see what's done on machines, see names of machines and which are online. The last two only as far as the relay's settings [show them](/docs/relay#what-operators-see) |
+| **Settings** | See them, change each part of them: security, what new machines are recommended, what operators see, limits, alerts, how long things are kept |
 | **Groups** | See them and who is in them, put people in them and take them out, make, change and remove them |
 
 *Everything* also covers whatever a later Hawk adds. **Administrators** has it, and is there
@@ -240,9 +240,11 @@ The relay keeps a log of who did what, and from which address:
   you own or may see the activity of.
 - **A machine's Activity tab**: for its owner and those with *See activity*, every view of
   it and what was done in it. Anyone else sees only their own.
-- **Admin → Activity**: everything, for those who [may see it](#who-runs-the-relay), including failed
-  sign-ins for addresses that have no account, and networks the relay's
-  [address lists](/docs/relay#limit-who-can-connect) kept out.
+- **Admin → Activity**: for those who [may see it](#who-runs-the-relay), every account's
+  sign-ins and what's done on the relay itself. That includes failed sign-ins for addresses
+  that have no account, and networks the relay's
+  [address lists](/docs/relay#limit-who-can-connect) kept out. What's done on machines is
+  only there if the relay's settings [show it](/docs/relay#what-operators-see).
 
 What's recorded: sign-ins and failures, wrong second-factor codes and
 passkey answers, step-ups (and whether with a passkey, a code or a recovery
@@ -260,7 +262,7 @@ Events are kept 90 days unless the relay's operator sets otherwise. The
 address is the one the relay sees: behind a reverse proxy, the proxy's,
 unless the operator [named it as trusted](/docs/relay#behind-a-reverse-proxy).
 It's shown to whoever it was, the owner of the machine it was on, those with *See
-activity* there, and those who may see everyone's; not to the account something was done to (a shared user doesn't see
+activity* there, and those who may see everyone's, as above; not to the account something was done to (a shared user doesn't see
 the owner's address on the share).
 
 ## Disabling an account

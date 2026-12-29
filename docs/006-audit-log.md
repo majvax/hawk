@@ -19,4 +19,9 @@ dropped, counted and logged at warn. `GET /api/audit` (cursor-paginated,
 newest first: `machine`, `user`, `kind` comma separated, `since`, `until`,
 `before`, `limit` up to 200) shows a user what they did, what was done to
 their account, and everything on the machines they own;
-`GET /api/admin/audit` shows everything to those with `activity.see`.
+`GET /api/admin/audit` shows every account's to those with `activity.see`:
+events about accounts and the relay. Machine, fleet and view events are only in
+it with the setting `operators.actions` on and the permission `activity.actions`,
+and say which machine only with `operators.machines` and `activity.machines`
+(`relay/src/sight.rs`). `sees` in the answer says which. The terminal follows
+the same settings.
