@@ -14,6 +14,7 @@ import 'package:hawk/machines_page.dart';
 import 'package:hawk/sign_in_page.dart';
 import 'package:hawk/local_files.dart';
 import 'package:hawk/main.dart';
+import 'package:hawk/relay_settings.dart';
 import 'package:hawk/relay.dart';
 import 'package:hawk/shells.dart';
 import 'package:hawk/src/rust/api.dart';
@@ -1260,7 +1261,19 @@ void main() {
     (phone, 'phone', TargetPlatform.android),
   ]) {
     testWidgets('the admin: invites, the policy and the users', (tester) async {
-      const users = '/api/admin/users', invites = '/api/admin/invites', policy = '/api/admin/policy';
+      const users = '/api/admin/users', invites = '/api/admin/invites', settings = '/api/admin/settings';
+      Json setting(String id, String part, String label, String value, Json kind, {String? start}) => {
+        'id': id,
+        'part': part,
+        'label': label,
+        'hint': '',
+        'kind': kind,
+        'value': value,
+        'shown': value,
+        'start': start ?? value,
+        'changed': start != null,
+        'may': true,
+      };
       Json person(int id, String name, [Json more = const {}]) => {
         'id': id,
         'email': '$name@example.com',
@@ -1287,10 +1300,32 @@ void main() {
         'GET $invites': [
           {'id': 5, 'createdAt': seconds, 'expiresAt': seconds + 604800},
         ],
-        'GET $policy': {
-          'requireMfa': false,
-          'trustedDeviceDays': 7,
-          'recommended': {'clipboard.mode': 'off'},
+        'GET $settings': {
+          'parts': [
+            {'name': 'Security', 'about': 'Who may use this relay, and how they prove it\'s them.'},
+            {'name': 'Keeping', 'about': 'What\'s kept, and how long.'},
+          ],
+          'settings': [
+            setting('security.two-factor', 'Security', 'Two-factor for every account', 'off', {'type': 'switch'}),
+            setting('security.trusted-browsers', 'Security', 'Trust a browser for', '30', {
+              'type': 'choice',
+              'options': [
+                ['0', 'Never'],
+                ['30', '30 days'],
+              ],
+            }),
+            setting('security.dashboard-networks', 'Security', 'Only these may open the dashboard', '', {
+              'type': 'networks',
+            }),
+            setting('keeping.activity', 'Keeping', 'Activity', '365', {
+              'type': 'number',
+              'least': 0,
+              'most': 36500,
+              'unit': 'days',
+              'zero': 'For ever',
+            }, start: '90 days'),
+          ],
+          'address': '203.0.113.9',
         },
         'GET /api/admin/audit': {
           'events': [
@@ -1326,31 +1361,33 @@ void main() {
       await press(tester, 'CONFIRM');
       expectSent(client, ('DELETE $invites/5', null));
 
-      await press(tester, 'Require two-factor for every account');
-      expectSent(client, ('PUT $policy', {'requireMfa': true}));
-      await press(tester, 'Never');
-      expectSent(client, ('PUT $policy', {'trustedDeviceDays': 0}));
-
-      // What it recommends keeps the rest of it, and Hawk's own is nothing to say.
-      Future<void> pick(String setting, String choice) async {
-        final select = find.byWidgetPredicate((widget) => widget is Select<String> && widget.label == setting);
-        await tester.ensureVisible(select);
-        await tester.pumpAndSettle();
-        await tester.tap(select);
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(choice).last);
-        await tester.pumpAndSettle();
-      }
-
-      await pick('New access counts', 'After a wait');
-      expectSent(client, (
-        'PUT $policy',
-        {
-          'recommended': {'clipboard.mode': 'off', 'remote.access': 'wait'},
-        },
-      ));
-      await pick('Clipboard', 'As Hawk does: read when asked');
-      expectSent(client, ('PUT $policy', {'recommended': <String, String>{}}));
+      await press(tester, 'Two-factor for every account');
+      expectSent(client, ('PUT $settings', {'security.two-factor': 'on'}));
+      final select = find.byWidgetPredicate(
+        (widget) => widget is Select<String> && widget.label == 'Trust a browser for',
+      );
+      await tester.ensureVisible(select);
+      await tester.pumpAndSettle();
+      await tester.tap(select);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Never').last);
+      await tester.pumpAndSettle();
+      expectSent(client, ('PUT $settings', {'security.trusted-browsers': '0'}));
+      await press(tester, 'ADD YOURS, 203.0.113.9');
+      await picture(tester, 'admin-settings-$name');
+      await press(tester, 'SAVE');
+      expectSent(client, ('PUT $settings', {'security.dashboard-networks': '203.0.113.9'}));
+      // Less deletes some, so it's asked twice.
+      final activity = find.byWidgetPredicate((widget) => widget is Entry && widget.label == 'Activity');
+      await tester.enterText(activity, '30');
+      await tester.pumpAndSettle();
+      await press(tester, 'SAVE');
+      expect(client.sent.where((sent) => sent.$2.toString().contains('keeping')), isEmpty);
+      await press(tester, 'DELETE WHAT\'S OVER IT');
+      expectSent(client, ('PUT $settings', {'keeping.activity': '30'}));
+      await press(tester, 'UNDO');
+      await press(tester, 'SET IT BACK');
+      expectSent(client, ('PUT $settings', {'keeping.activity': null}));
 
       // Nothing to do to oneself.
       expect(find.text('DISABLE'), findsNWidgets(2));
@@ -1430,7 +1467,7 @@ void main() {
       await press(tester, 'ADMIN');
       // Only what they may see, and nothing to do to those who may do more.
       expect(find.text('Invites'), findsNothing);
-      expect(find.text('Two-factor policy'), findsNothing);
+      expect(find.byType(RelaySettingsSections), findsNothing);
       expect(find.text('Everything, with whatever a later Hawk adds'), findsOneWidget);
       expect(find.text('Accounts: see them, reset their two-factor'), findsOneWidget);
       expect(find.text('CHANGE'), findsOneWidget);

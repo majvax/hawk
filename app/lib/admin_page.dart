@@ -7,16 +7,13 @@ import 'activity.dart';
 import 'controls.dart';
 import 'format.dart';
 import 'main.dart';
-import 'recommended.dart';
 import 'relay.dart';
 import 'relay_groups.dart';
+import 'relay_settings.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'two_factor.dart';
 import 'widgets.dart';
-
-/// In days; 0 turns it off. The relay takes any number up to 30.
-const _trustChoices = [(0, 'Never'), (1, '1 day'), (7, '7 days'), (30, '30 days')];
 
 /// Running the relay, each part for those who may, as in dashboard/src/pages/Admin.tsx:
 /// change them together.
@@ -34,11 +31,10 @@ class AdminPage extends StatefulWidget {
 }
 
 class _AdminPageState extends State<AdminPage> with Asking {
-  static const _users = '/api/admin/users', _invites = '/api/admin/invites', _policy = '/api/admin/policy';
+  static const _users = '/api/admin/users', _invites = '/api/admin/invites';
 
   List<Json>? _userList;
   List<Json>? _inviteList;
-  Json? _policyNow;
 
   /// Shown once: the relay keeps only its hash.
   Json? _created;
@@ -57,16 +53,11 @@ class _AdminPageState extends State<AdminPage> with Asking {
   Future<void> _load() async {
     try {
       Future<Object?> read(String permission, String path) async => _may(permission) ? await client.get(path) : null;
-      final all = await Future.wait([
-        read('accounts.see', _users),
-        read('accounts.invite', _invites),
-        read('settings.see', _policy),
-      ]);
+      final all = await Future.wait([read('accounts.see', _users), read('accounts.invite', _invites)]);
       if (!mounted) return;
       setState(() {
         _userList = (all[0] as List?)?.cast();
         _inviteList = (all[1] as List?)?.cast();
-        _policyNow = all[2] as Json?;
       });
     } catch (failure) {
       if (mounted) setState(() => error = describe(failure));
@@ -96,7 +87,7 @@ class _AdminPageState extends State<AdminPage> with Asking {
         MetricStrip(_figures()),
         if (error case final error?) Padding(padding: const EdgeInsets.all(14), child: ErrorNote(error)),
         if (_may('accounts.invite')) _inviteSection(),
-        if (_may('settings.see')) ...[_policySection(), _recommendedSection()],
+        if (_may('settings.see')) RelaySettingsSections(client: client),
         if (_may('accounts.see'))
           Section(
             'Users',
@@ -180,69 +171,6 @@ class _AdminPageState extends State<AdminPage> with Asking {
                 ),
               ),
           ]),
-      ],
-    );
-  }
-
-  Widget _policySection() => Section(
-    'Two-factor policy',
-    about:
-        'Required, an account without a second factor can only set one up after signing in. Turn it on once your own '
-        'account has one. A trusted browser signs in without it; shortening that applies to those already trusted.',
-    children: [
-      Align(
-        alignment: Alignment.centerLeft,
-        child: Check(
-          'Require two-factor for every account',
-          value: _policyNow?['requireMfa'] == true,
-          onChanged: busy || _policyNow == null || !_may('settings.security')
-              ? null
-              : (required) => _do('PUT', _policy, {'requireMfa': required}),
-        ),
-      ),
-      // Missing from an older relay.
-      if (_policyNow?['trustedDeviceDays'] case final int days) ...[
-        const Label('Browsers can be trusted for'),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Segmented(
-            options: _trustChoices,
-            value: days,
-            onChanged: busy || !_may('settings.security')
-                ? null
-                : (days) => _do('PUT', _policy, {'trustedDeviceDays': days}),
-          ),
-        ),
-      ],
-    ],
-  );
-
-  Widget _recommendedSection() {
-    final now = readRecommended(_policyNow?['recommended']);
-    void set(String key, String value) => _do('PUT', _policy, {
-      'recommended': stricter({...now, key: value}),
-    });
-    return Section(
-      'New machines',
-      about:
-          'What setup recommends to whoever adds a machine to this relay. It can only be stricter than Hawk\'s own, '
-          'they can still choose otherwise, and machines already here keep what they have.',
-      children: [
-        for (final (:key, :label, :values, :hawk) in canBeStricter) ...[
-          Label(label),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Select<String>(
-              label: label,
-              options: [
-                (hawk, 'As Hawk does: ${recommendedName(key, hawk).toLowerCase()}'),
-                for (final (value, name, _) in values) (value, name),
-              ],
-              value: now[key] ?? hawk,
-              onChanged: busy || _policyNow == null || !_may('settings.machines') ? null : (value) => set(key, value),
-            ),
-          ),
-        ],
       ],
     );
   }

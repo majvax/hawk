@@ -135,15 +135,7 @@ List<Looser> looserThan(Map<String, String> now, Map<String, String> relay) => [
         ),
 ];
 
-/// What a relay can recommend instead of what Hawk does: the values that are
-/// stricter, for the settings that have any.
-List<Recommendation> get canBeStricter => [
-  for (final (:key, :label, :values, :hawk) in recommendations)
-    if (values.skipWhile((one) => one.$1 != hawk).skip(1).toList() case final more when more.isNotEmpty)
-      (key: key, label: label, values: more, hawk: hawk),
-];
-
-/// As a relay answers, in `settings` or a policy.
+/// As a relay answers, in `settings`.
 Map<String, String> readRecommended(Object? said) => stricter({
   if (said is Map)
     for (final MapEntry(:key, :value) in said.entries)
