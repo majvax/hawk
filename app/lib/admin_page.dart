@@ -9,6 +9,7 @@ import 'format.dart';
 import 'main.dart';
 import 'recommended.dart';
 import 'relay.dart';
+import 'relay_groups.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'two_factor.dart';
@@ -17,13 +18,16 @@ import 'widgets.dart';
 /// In days; 0 turns it off. The relay takes any number up to 30.
 const _trustChoices = [(0, 'Never'), (1, '1 day'), (7, '7 days'), (30, '30 days')];
 
-/// The relay's accounts, for its admin, as in dashboard/src/pages/Admin.tsx:
+/// Running the relay, each part for those who may, as in dashboard/src/pages/Admin.tsx:
 /// change them together.
 class AdminPage extends StatefulWidget {
-  const AdminPage({super.key, required this.client, required this.me});
+  const AdminPage({super.key, required this.client, required this.me, required this.onAccountChanged});
 
   final Client client;
   final Account me;
+
+  /// What it may do can have changed.
+  final VoidCallback onAccountChanged;
 
   @override
   State<AdminPage> createState() => _AdminPageState();
@@ -48,13 +52,20 @@ class _AdminPageState extends State<AdminPage> with Asking {
     unawaited(_load());
   }
 
+  bool _may(String permission) => widget.me.mayOnRelay(permission);
+
   Future<void> _load() async {
     try {
-      final all = await Future.wait([client.get(_users), client.get(_invites), client.get(_policy)]);
+      Future<Object?> read(String permission, String path) async => _may(permission) ? await client.get(path) : null;
+      final all = await Future.wait([
+        read('accounts.see', _users),
+        read('accounts.invite', _invites),
+        read('settings.see', _policy),
+      ]);
       if (!mounted) return;
       setState(() {
-        _userList = (all[0] as List? ?? const []).cast();
-        _inviteList = (all[1] as List? ?? const []).cast();
+        _userList = (all[0] as List?)?.cast();
+        _inviteList = (all[1] as List?)?.cast();
         _policyNow = all[2] as Json?;
       });
     } catch (failure) {
@@ -84,26 +95,31 @@ class _AdminPageState extends State<AdminPage> with Asking {
         ),
         MetricStrip(_figures()),
         if (error case final error?) Padding(padding: const EdgeInsets.all(14), child: ErrorNote(error)),
-        _inviteSection(),
-        _policySection(),
-        _recommendedSection(),
-        Section(
-          'Users',
-          about:
-              'Disabling an account signs it out everywhere, closes its open dashboards and cuts off any live view. '
-              'Resetting two-factor is for someone who lost every authenticator and recovery code: it removes them '
-              'all and signs the account out, so its owner can sign in with the password and set up again.',
-          children: [
-            if (_userList case final users?) Rows([for (final user in users) _user(user)]) else const Prose('Loading…'),
-          ],
-        ),
-        Section(
-          'Activity',
-          about:
-              'Every account\'s sign-ins, views and actions on this relay, including failed sign-ins for addresses '
-              'with no account. Content is never recorded: the relay can\'t read it.',
-          children: [ActivityList(client: client, everyone: true)],
-        ),
+        if (_may('accounts.invite')) _inviteSection(),
+        if (_may('settings.see')) ...[_policySection(), _recommendedSection()],
+        if (_may('accounts.see'))
+          Section(
+            'Users',
+            about:
+                'Disabling an account signs it out everywhere, closes its open dashboards and cuts off any live view. '
+                'Resetting two-factor is for someone who lost every authenticator and recovery code: it removes them '
+                'all and signs the account out, so its owner can sign in with the password and set up again.',
+            children: [
+              if (_userList case final users?)
+                Rows([for (final user in users) _user(user)])
+              else
+                const Prose('Loading…'),
+            ],
+          ),
+        if (_may('groups.see')) RelayGroupsSection(client: client, me: widget.me, onChanged: widget.onAccountChanged),
+        if (_may('activity.see'))
+          Section(
+            'Activity',
+            about:
+                'Every account\'s sign-ins, views and actions on this relay, including failed sign-ins for addresses '
+                'with no account. Content is never recorded: the relay can\'t read it.',
+            children: [ActivityList(client: client, everyone: true)],
+          ),
       ],
     ),
   );
@@ -116,7 +132,7 @@ class _AdminPageState extends State<AdminPage> with Asking {
       figure('Users', count((_) => true)),
       figure('Active', count((user) => user['disabled'] != true)),
       figure('Disabled', count((user) => user['disabled'] == true)),
-      figure('Admins', count((user) => user['isAdmin'] == true)),
+      figure('Run the relay', count((user) => user['operator'] == true)),
       figure('Two-factor', users == null ? '—' : '${count((user) => user['mfa'] == true)}/${users.length}'),
       figure('Pending invites', '${_inviteList?.length ?? '—'}'),
     ];
@@ -179,7 +195,9 @@ class _AdminPageState extends State<AdminPage> with Asking {
         child: Check(
           'Require two-factor for every account',
           value: _policyNow?['requireMfa'] == true,
-          onChanged: busy || _policyNow == null ? null : (required) => _do('PUT', _policy, {'requireMfa': required}),
+          onChanged: busy || _policyNow == null || !_may('settings.security')
+              ? null
+              : (required) => _do('PUT', _policy, {'requireMfa': required}),
         ),
       ),
       // Missing from an older relay.
@@ -190,7 +208,9 @@ class _AdminPageState extends State<AdminPage> with Asking {
           child: Segmented(
             options: _trustChoices,
             value: days,
-            onChanged: busy ? null : (days) => _do('PUT', _policy, {'trustedDeviceDays': days}),
+            onChanged: busy || !_may('settings.security')
+                ? null
+                : (days) => _do('PUT', _policy, {'trustedDeviceDays': days}),
           ),
         ),
       ],
@@ -219,7 +239,7 @@ class _AdminPageState extends State<AdminPage> with Asking {
                 for (final (value, name, _) in values) (value, name),
               ],
               value: now[key] ?? hawk,
-              onChanged: busy || _policyNow == null ? null : (value) => set(key, value),
+              onChanged: busy || _policyNow == null || !_may('settings.machines') ? null : (value) => set(key, value),
             ),
           ),
         ],
@@ -240,7 +260,7 @@ class _AdminPageState extends State<AdminPage> with Asking {
         runSpacing: 4,
         children: [
           if (mine) const Tag('You'),
-          if (on('isAdmin')) const Tag('Admin'),
+          if (on('operator')) const Tag('Runs the relay'),
           if (on('disabled'))
             const Tag('Disabled', tone: Hawk.err)
           else if (!on('emailVerified'))
@@ -248,16 +268,20 @@ class _AdminPageState extends State<AdminPage> with Asking {
         ],
       ),
       details: 'joined ${formatTime(user['createdAt']! as int)}  two-factor ${on('mfa') ? 'on' : 'off'}',
-      action: mine
+      // Someone who may do more is out of reach.
+      action: mine || on('above')
           ? null
           : Wrap(
               spacing: 8,
               runSpacing: 4,
               children: [
-                if (on('mfa')) sure('Reset two-factor', 'Reset it', () => _do('POST', '$_users/$id/reset-mfa')),
-                if (on('networks'))
+                if (on('mfa') && _may('accounts.two-factor'))
+                  sure('Reset two-factor', 'Reset it', () => _do('POST', '$_users/$id/reset-mfa')),
+                if (on('networks') && _may('accounts.networks'))
                   sure('Clear networks', 'Allow everywhere', () => _do('DELETE', '$_users/$id/networks')),
-                if (on('disabled'))
+                if (!_may('accounts.disable'))
+                  const SizedBox.shrink()
+                else if (on('disabled'))
                   HawkButton(
                     'Enable',
                     small: true,

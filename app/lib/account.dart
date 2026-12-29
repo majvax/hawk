@@ -17,7 +17,12 @@ class Account {
 
   int get id => _json['id']! as int;
   String get email => _json['email']! as String;
-  bool get isAdmin => _json['isAdmin'] == true;
+
+  /// What it may do on the relay itself (relay/src/relay_groups.rs); `*` for
+  /// everything. The relay decides: this is for what to show.
+  List<String> get _relay => (_json['relay'] as List? ?? const []).cast();
+  bool get runsRelay => _relay.isNotEmpty;
+  bool mayOnRelay(String permission) => _relay.contains('*') || _relay.contains(permission);
 
   /// Always so on a relay that doesn't send email.
   bool get emailVerified => _json['emailVerified'] != false;
@@ -180,7 +185,8 @@ class Rows extends StatelessWidget {
                           ?item.tag,
                         ],
                       ),
-                      Text(item.details, style: Hawk.mono.copyWith(fontSize: 11, color: Hawk.fg3, height: 1.5)),
+                      if (item.details.isNotEmpty)
+                        Text(item.details, style: Hawk.mono.copyWith(fontSize: 11, color: Hawk.fg3, height: 1.5)),
                       if (narrow && item.action is Wrap) item.action!,
                     ],
                   ),
