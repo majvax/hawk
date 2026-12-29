@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'controls.dart';
 import 'fleet_settings.dart';
 import 'groups.dart';
+import 'proposals.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -12,18 +13,20 @@ import 'widgets.dart';
 class FleetSettingsBlock extends StatefulWidget {
   const FleetSettingsBlock({
     super.key,
+    required this.client,
     required this.fleet,
     required this.id,
     required this.busy,
     required this.onSave,
   });
 
+  final Client client;
   final Fleet fleet;
   final String id;
   final bool busy;
 
-  /// Whether it went through.
-  final Future<bool> Function(FleetSaid said) onSave;
+  /// Null if it didn't go through.
+  final Future<Made?> Function(FleetSaid said) onSave;
 
   @override
   State<FleetSettingsBlock> createState() => _FleetSettingsBlockState();
@@ -33,7 +36,7 @@ class _FleetSettingsBlockState extends State<FleetSettingsBlock> {
   FleetSaid? _draft;
 
   Future<void> _save(FleetSaid said) async {
-    if (await widget.onSave(said) && mounted) setState(() => _draft = null);
+    if (await widget.onSave(said) != null && mounted) setState(() => _draft = null);
   }
 
   @override
@@ -87,6 +90,12 @@ class _FleetSettingsBlockState extends State<FleetSettingsBlock> {
               ],
             ),
           ),
+        TakesAnother.change(
+          widget.client,
+          fleet,
+          'settings',
+          changes.isEmpty || refused ? null : [('id', id), ('settings', writeSettings(said))],
+        ),
         if (refused)
           const Text(
             'Letting people do more takes “Loosen settings”, which you don\'t have here.',

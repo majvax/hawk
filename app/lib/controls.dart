@@ -221,12 +221,22 @@ class Entry extends StatelessWidget {
 
 /// Asks for a second press, for a while.
 class ConfirmButton extends StatefulWidget {
-  const ConfirmButton(this.text, {super.key, required this.confirm, required this.onConfirm, this.small = false});
+  const ConfirmButton(
+    this.text, {
+    super.key,
+    required this.confirm,
+    required this.onConfirm,
+    this.small = false,
+    this.plain = false,
+  });
 
   final String text;
   final String confirm;
   final VoidCallback? onConfirm;
   final bool small;
+
+  /// Not red: it takes nothing away.
+  final bool plain;
 
   @override
   State<ConfirmButton> createState() => _ConfirmButtonState();
@@ -253,7 +263,11 @@ class _ConfirmButtonState extends State<ConfirmButton> {
   @override
   Widget build(BuildContext context) => HawkButton(
     _armed == null ? widget.text : widget.confirm,
-    look: Look.danger,
+    look: !widget.plain
+        ? Look.danger
+        : _armed == null
+        ? Look.plain
+        : Look.primary,
     small: widget.small,
     onPressed: widget.onConfirm == null ? null : _press,
   );

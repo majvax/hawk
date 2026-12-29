@@ -219,12 +219,28 @@ class FakeClient implements Client {
   Future<List<Share>> shares({required String fleet, required String machine}) async => [...?shared[machine]];
 
   @override
-  Future<void> share({required String fleet, required String machine, required Share share}) async {
+  Future<Made> share({required String fleet, required String machine, required Share share}) async {
     await _change('share $machine by ${share.id}');
+    if (large('share')) return Made.proposed;
     final shares = shared[machine] ??= [];
     final before = shares.indexWhere((other) => other.id == share.id);
     before < 0 ? shares.add(share) : shares[before] = share;
+    return Made.now;
   }
+
+  /// Whether a change takes a second person, and is only proposed.
+  bool Function(String kind) large = (_) => false;
+
+  @override
+  Future<bool> shareTakesAnother({required String fleet, required String machine, required Share share}) async =>
+      large('share');
+
+  @override
+  Future<bool> takesAnother({
+    required String fleet,
+    required String kind,
+    required List<(String, String)> fields,
+  }) async => large(kind);
 
   @override
   Future<void> unshare({required String fleet, required String share}) async {
@@ -257,8 +273,14 @@ class FakeClient implements Client {
   Future<void> startFleet({required String email}) => _change('start a fleet for $email');
 
   @override
-  Future<void> changeFleet({required String fleet, required String kind, required List<(String, String)> fields}) =>
-      _change('$kind ${[for (final (name, value) in fields) '$name=$value'].join(' ')}');
+  Future<Made> changeFleet({
+    required String fleet,
+    required String kind,
+    required List<(String, String)> fields,
+  }) async {
+    await _change('$kind ${[for (final (name, value) in fields) '$name=$value'].join(' ')}');
+    return large(kind) ? Made.proposed : Made.now;
+  }
 
   @override
   Future<void> removeMachine({required String fleet, required String machine}) => _change('remove $machine');

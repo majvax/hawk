@@ -10,6 +10,7 @@ import 'main.dart';
 import 'people.dart';
 import 'permission_picker.dart';
 import 'permissions.dart';
+import 'proposals.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
@@ -33,9 +34,6 @@ typedef Open = ({String top, OpenKind kind, String id});
 const _uses = ['access.see', 'machines.add', 'machines.move', 'fleets.create', 'fleets.remove', 'config.change'];
 
 bool _everything(String part) => true;
-
-/// Makes a change; whether it went through.
-typedef _Change = Future<bool> Function(String kind, List<(String, String)> fields);
 
 class FleetsPage extends StatefulWidget {
   const FleetsPage({
@@ -73,6 +71,10 @@ class _FleetsPageState extends State<FleetsPage> {
   String? _error;
   bool _busy = false;
 
+  /// What was just signed is only proposed.
+  bool _proposed = false;
+  final _scroll = ScrollController();
+
   @override
   void initState() {
     super.initState();
@@ -91,6 +93,7 @@ class _FleetsPageState extends State<FleetsPage> {
   @override
   void dispose() {
     _refresh.cancel();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -107,21 +110,25 @@ class _FleetsPageState extends State<FleetsPage> {
     }
   }
 
-  Future<bool> _run(Future<void> Function() act) async {
+  /// Null if it didn't go through.
+  Future<Made?> _run(Future<Made> Function() act) async {
     setState(() {
       _busy = true;
       _error = null;
+      _proposed = false;
     });
     try {
-      final done = await confirmed(context, widget.client, () async {
-        await act();
-        return true;
-      });
-      if (done ?? false) await _load();
-      return done ?? false;
+      final made = await confirmed(context, widget.client, act);
+      if (made != null) await _load();
+      if (mounted) setState(() => _proposed = made == Made.proposed);
+      // That's said at the top, with what was proposed.
+      if (_proposed && _scroll.hasClients) {
+        unawaited(_scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut));
+      }
+      return made;
     } catch (error) {
       if (mounted) setState(() => _error = describe(error));
-      return false;
+      return null;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -139,7 +146,10 @@ class _FleetsPageState extends State<FleetsPage> {
   ]..sort((a, b) => (a.fleet.mine ? 0 : 1) - (b.fleet.mine ? 0 : 1));
 
   void _open(Fleet fleet, OpenKind kind, String id) {
-    setState(() => _error = null);
+    setState(() {
+      _error = null;
+      if (id != widget.open?.id) _proposed = false;
+    });
     widget.onOpen((top: fleet.id, kind: kind, id: id));
   }
 
@@ -187,6 +197,7 @@ class _FleetsPageState extends State<FleetsPage> {
   /// What went wrong, and what to do when there's none.
   List<Widget> _notes(List<({Fleet fleet, List<Node> nodes})> shown) => [
     if (_error case final error?) Padding(padding: const EdgeInsets.all(14), child: ErrorNote(error)),
+    if (_proposed) const Padding(padding: EdgeInsets.all(14), child: Said('$proposedText here.')),
     if (_fleets == null && _error == null)
       const Padding(
         padding: EdgeInsets.all(14),
@@ -208,7 +219,12 @@ class _FleetsPageState extends State<FleetsPage> {
             HawkButton(
               'Start a fleet',
               look: Look.primary,
-              onPressed: _busy ? null : () => _run(() => widget.client.startFleet(email: widget.account)),
+              onPressed: _busy
+                  ? null
+                  : () => _run(() async {
+                      await widget.client.startFleet(email: widget.account);
+                      return Made.now;
+                    }),
             ),
           ],
         ),
@@ -218,11 +234,12 @@ class _FleetsPageState extends State<FleetsPage> {
   Widget _page((Fleet, OpenKind, String)? current, List<({Fleet fleet, List<Node> nodes})> shown) {
     if (current == null) return ListView(padding: EdgeInsets.zero, children: _notes(shown));
     final (fleet, kind, id) = current;
-    Future<bool> change(String kind, List<(String, String)> fields) =>
+    Future<Made?> change(String kind, List<(String, String)> fields) =>
         _run(() => widget.client.changeFleet(fleet: fleet.id, kind: kind, fields: fields));
     void open(OpenKind kind, String id) => _open(fleet, kind, id);
     return ListView(
       key: ValueKey((kind, id)),
+      controller: _scroll,
       padding: EdgeInsets.zero,
       children: [
         ..._notes(shown),
@@ -434,7 +451,7 @@ class _FleetPane extends StatefulWidget {
   final String id;
   final List<Machine> machines;
   final bool busy;
-  final _Change onChange;
+  final MakeChange onChange;
   final void Function(OpenKind kind, String id) onOpen;
   final VoidCallback? onBack;
   final VoidCallback onAdd;
@@ -481,11 +498,13 @@ class _FleetPaneState extends State<_FleetPane> {
     final done = _inside!
         ? await widget.onChange('add-fleet', [('id', widget.client.newId()), ('name', name), ('parent', widget.id)])
         : await widget.onChange('rename-fleet', [('id', widget.id), ('name', name)]);
-    if (done && mounted) setState(() => _inside = null);
+    if (done != null && mounted) setState(() => _inside = null);
   }
 
   Future<void> _remove(String parent) async {
-    if (await widget.onChange('remove-fleet', [('id', widget.id)])) widget.onOpen(OpenKind.fleet, parent);
+    if (await widget.onChange('remove-fleet', [('id', widget.id)]) != null) {
+      widget.onOpen(OpenKind.fleet, parent);
+    }
   }
 
   @override
@@ -523,6 +542,12 @@ class _FleetPaneState extends State<_FleetPane> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               if (_inside case final isNew?) _naming(isNew ? 'A new fleet in $name' : 'Rename $name', isNew),
+              ProposalsBlock(
+                fleet,
+                busy: busy,
+                nameOfMachine: (id) => _machineName(widget.machines, id),
+                onChange: widget.onChange,
+              ),
               WaitingBlock([
                 for (final id in fleet.machinesIn([_here])) ?machines[id],
               ]),
@@ -540,11 +565,14 @@ class _FleetPaneState extends State<_FleetPane> {
                 if (_asking case final person?) _whatCan(person),
               ],
               FleetSettingsBlock(
+                client: widget.client,
                 fleet: fleet,
                 id: id,
                 busy: busy,
                 onSave: (settings) => widget.onChange('settings', [('id', id), ('settings', writeSettings(settings))]),
               ),
+              if (parent == null)
+                SecondPersonBlock(fleet, client: widget.client, busy: busy, onChange: widget.onChange),
             ],
           ),
         ),
@@ -742,7 +770,7 @@ class _GroupPane extends StatefulWidget {
   final String inside;
   final List<Machine> machines;
   final bool busy;
-  final _Change onChange;
+  final MakeChange onChange;
   final void Function(OpenKind kind, String id) onOpen;
   final VoidCallback? onBack;
 
@@ -779,15 +807,26 @@ class _GroupPaneState extends State<_GroupPane> {
   }
 
   Future<void> _submit(List<String> covers) async {
-    final id = widget.group?.id ?? widget.client.newId();
-    final done = await widget.onChange('group', [
-      ('id', id),
-      ('name', _name.text.trim()),
-      ('permissions', _permissions.join(',')),
-      ('covers', covers.join(',')),
-    ]);
-    if (done) widget.onOpen(OpenKind.group, id);
+    final group = widget.group;
+    final id = group?.id ?? widget.client.newId();
+    final made = await widget.onChange('group', _fields(id, covers));
+    if (made == Made.now) widget.onOpen(OpenKind.group, id);
+    // It is still what it was.
+    if (made == Made.proposed && group != null && mounted) {
+      setState(() {
+        _name.text = group.name ?? '';
+        _permissions = group.permissions;
+        _covers = {...group.covers};
+      });
+    }
   }
+
+  List<(String, String)> _fields(String id, List<String> covers) => [
+    ('id', id),
+    ('name', _name.text.trim()),
+    ('permissions', _permissions.join(',')),
+    ('covers', covers.join(',')),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -826,6 +865,14 @@ class _GroupPaneState extends State<_GroupPane> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (group != null)
+                ProposalsBlock(
+                  _fleet,
+                  busy: widget.busy,
+                  nameOfMachine: (id) => _machineName(widget.machines, id),
+                  onChange: widget.onChange,
+                  only: (proposal) => proposal.fields['group'] == group.id || proposal.fields['id'] == group.id,
+                ),
               if (group != null)
                 _GroupPeople(
                   client: widget.client,
@@ -869,6 +916,12 @@ class _GroupPaneState extends State<_GroupPane> {
                     ),
                     if (_permissions.isNotEmpty && covers.isNotEmpty && changed)
                       Said(said(who, _permissions, _fleet.machinesIn(covers).length)),
+                    TakesAnother.change(
+                      widget.client,
+                      _fleet,
+                      'group',
+                      group == null || !changed || !allowed || !complete ? null : _fields(group.id, covers),
+                    ),
                     if (!allowed && covers.isNotEmpty)
                       const Text(
                         'You can\'t give more than you have yourself, or anywhere you may not change groups.',
@@ -981,7 +1034,7 @@ class _GroupPeople extends StatefulWidget {
   final Fleet fleet;
   final Group group;
   final bool busy;
-  final _Change onChange;
+  final MakeChange onChange;
 
   @override
   State<_GroupPeople> createState() => _GroupPeopleState();
@@ -1028,20 +1081,33 @@ class _GroupPeopleState extends State<_GroupPeople> {
           ? await personBy(widget.client, email)
           : (address: editing.address, key: editing.person);
       if (key == widget.fleet.owner) throw 'That\'s the fleet\'s owner, who may do everything already.';
-      final done = await widget.onChange('put', [
-        ('group', group.id),
-        ('person', key),
-        ('address', address),
-        ('from', '${from ?? '-'}'),
-        ('until', '${until ?? '-'}'),
-      ]);
-      if (done && mounted) _reset();
+      final done = await widget.onChange('put', _fields(key, address, (from: from, until: until)));
+      if (done != null && mounted) _reset();
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _problem = describe(error);
         if (error is KeyChanged) _changed = error;
       });
+    }
+  }
+
+  List<(String, String)> _fields(String person, String address, Limits limits) => [
+    ('group', widget.group.id),
+    ('person', person),
+    ('address', address),
+    ('from', '${limits.from ?? '-'}'),
+    ('until', '${limits.until ?? '-'}'),
+  ];
+
+  /// Beside the form; dates that don't fit are said on saving.
+  List<(String, String)>? get _asked {
+    if (_email.text.trim().isEmpty) return null;
+    try {
+      // Whose key it is doesn't matter yet: the owner is in no group.
+      return _fields(_editing?.person ?? widget.fleet.owner, _email.text.trim(), _term.limits);
+    } catch (_) {
+      return null;
     }
   }
 
@@ -1126,6 +1192,7 @@ class _GroupPeopleState extends State<_GroupPeople> {
                 ),
               TermFields(_term, onChanged: (term) => setState(() => _term = term)),
               if (email.isNotEmpty) Said(said(email, group.permissions, widget.fleet.machinesIn(group.covers).length)),
+              TakesAnother.change(widget.client, widget.fleet, 'put', _asked),
               Wrap(
                 spacing: 8,
                 children: [

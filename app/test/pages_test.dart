@@ -27,11 +27,13 @@ import 'fake_client.dart';
 
 /// Example Ltd with Paris and Lyon: Paris IT is in Paris, with Kim, and
 /// National IT everywhere, with Ana.
-Fleet company({String me = 'my key'}) => Fleet(
+Fleet company({String me = 'my key', SecondPerson? rule, List<Proposal> proposals = const []}) => Fleet(
   id: 'home',
   owner: 'my key',
   ownerAddress: me == 'my key' ? 'you@example.com' : 'owner@example.com',
   me: me,
+  secondPerson: rule,
+  proposals: proposals,
   fleets: const [
     InnerFleet(id: 'home', name: 'Example Ltd'),
     InnerFleet(id: 'paris', name: 'Paris', parent: 'home'),
@@ -1804,6 +1806,77 @@ void main() {
     await press(tester, 'Studio');
     expect(find.text('WAITING'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  for (final (name, size, platform) in [
+    ('desktop', desktop, TargetPlatform.linux),
+    ('phone', phone, TargetPlatform.android),
+  ]) {
+    testWidgets('large changes are proposed, agreed to and dropped, on a $name', (tester) async {
+      kept = Kept(FakeVault()..locked = true);
+      final client = await open(tester, size, few);
+      client.lists = [company()];
+      await press(tester, 'FLEETS');
+      await press(tester, 'Example Ltd');
+      await press(tester, 'No');
+      await tester.tap(find.text('From 10 machines').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('access to 10 machines or more, and'), findsOneWidget);
+      await picture(tester, 'second-person-$name');
+      await press(tester, 'SAVE THE RULE');
+      expect(client.changes.removeLast(), 'second-person machines=10 hours=24');
+
+      // Now that it's there: one of Ana's, and one of this account's.
+      Proposal proposal(int number, String by, {int? aloneFrom, required bool mayAgree}) => Proposal(
+        number: number,
+        by: by,
+        time: 1700000000,
+        kind: 'settings',
+        fields: const {'id': 'paris', 'settings': '+shell.enabled=true'},
+        mayAgree: mayAgree,
+        mayDrop: true,
+        aloneFrom: aloneFrom,
+      );
+      client
+        ..large = ((kind) => kind == 'put' || kind == 'share')
+        ..lists = [
+          company(
+            rule: const SecondPerson(machines: 10, hours: 24),
+            proposals: [
+              proposal(7, 'key of ana', mayAgree: true),
+              proposal(8, 'my key', aloneFrom: 4000000000, mayAgree: false),
+            ],
+          ),
+        ];
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pumpAndSettle();
+      expect(find.text('Paris: Terminals on, for 2 machines.'), findsNWidgets(2));
+      expect(find.textContaining('From ana@example.com, '), findsOneWidget);
+      expect(find.textContaining('or you alone from 2096-'), findsOneWidget);
+      await tester.ensureVisible(find.text('PROPOSED'));
+      await tester.pumpAndSettle();
+      await picture(tester, 'proposed-$name');
+      await press(tester, 'AGREE');
+      await press(tester, 'CONFIRM');
+      expect(client.changes.removeLast(), 'agree proposal=7');
+      await press(tester, 'TAKE BACK');
+      expect(client.changes.removeLast(), 'drop proposal=8');
+
+      // Said before it's signed, and after.
+      if (size == phone) {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+      await press(tester, 'Paris IT');
+      client.answers['POST /api/users/lookup'] = {'email': 'lee@example.com', 'publicKey': 'key of lee'};
+      expect(find.textContaining('This takes a second person'), findsNothing);
+      await tester.enterText(field('name@example.com'), 'lee@example.com');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('or once you go ahead alone, in 1 day.'), findsOneWidget);
+      await press(tester, 'PUT IN THE GROUP');
+      expect(client.changes.removeLast(), startsWith('put group=it person=key of lee'));
+      expect(find.textContaining('Proposed. It counts once somebody else'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(platform));
+  }
 
   testWidgets('somebody else\'s fleet shows what they may do there', (tester) async {
     final client = await open(tester, desktop, few);

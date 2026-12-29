@@ -26,7 +26,7 @@ import { toBase64 } from "../security/crypto.js";
 import { createEnrollment } from "../security/e2e.js";
 import { type Fleet, type Group, type Member, Permissions, type Place } from "../security/fleet.js";
 import type { Identity } from "../security/keys.js";
-import { change, newId, ownList, readList, unixSeconds } from "../security/lists.js";
+import { type Made, change, newId, ownList, readList, unixSeconds } from "../security/lists.js";
 import { Alert, ConfirmButton, Dot, Tag, errorMessage } from "../ui.js";
 import { Enrollment, statusText, statusTone } from "./Machines.js";
 import {
@@ -42,6 +42,7 @@ import {
 } from "./People.js";
 import { FleetSettings } from "./FleetSettings.js";
 import { PermissionPicker } from "./PermissionPicker.js";
+import { Proposals, ProposedNote, SecondPersonRule, TakesAnother } from "./Proposals.js";
 import { Waiting } from "./Waiting.js";
 
 const ALL_FIT = (): boolean => true;
@@ -52,8 +53,8 @@ type Open = { top: string; kind: "fleet" | "group" | "new"; id: string };
 // What it takes for a fleet to be of any use to someone here.
 const USES = ["access.see", "machines.add", "machines.move", "fleets.create", "fleets.remove", "config.change"];
 
-// Makes a change; whether it went through.
-type Change = (kind: string, fields: [string, string][]) => Promise<boolean>;
+// Makes a change, or proposes it; null if it didn't go through.
+type Change = (kind: string, fields: [string, string][]) => Promise<Made | null>;
 
 interface Shown {
   fleet: Fleet;
@@ -66,6 +67,10 @@ interface Shown {
 
 const holds = ({ fleet, me }: Pick<Shown, "fleet" | "me">, place: Place, permission: string): boolean =>
   fleet.permissions(me, place, unixSeconds()).has(permission);
+
+// Whether one person isn't enough for this change.
+const takesAnother = ({ fleet, me }: Pick<Shown, "fleet" | "me">, kind: string, fields: [string, string][]): boolean =>
+  fleet.allows(me, kind, fields, unixSeconds()) === "with another";
 
 const machineName = (machines: Shown["machines"], id: string): string => machines.get(id)?.name ?? `Machine ${id.slice(0, 8)}`;
 
@@ -83,6 +88,7 @@ export function FleetsPage({
   const [open, setOpen] = useState<Open | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [proposed, setProposed] = useState(false);
   const [enrollment, setEnrollment] = useState<{ code: EnrollmentCode; into: string } | null>(null);
   const machines = useMemo(() => new Map(all.map((machine) => [machine.id, machine])), [all]);
 
@@ -111,6 +117,7 @@ export function FleetsPage({
 
   const run = async (action: () => Promise<unknown>): Promise<boolean> => {
     setError(null);
+    setProposed(false);
     setBusy(true);
     try {
       await action();
@@ -145,6 +152,7 @@ export function FleetsPage({
 
   const select = (next: Open): void => {
     setError(null);
+    if (next.id !== current?.id) setProposed(false);
     setOpen(next);
   };
 
@@ -156,7 +164,14 @@ export function FleetsPage({
       me,
       machines,
       busy,
-      onChange: (kind, fields) => run(() => change(identity, fleet.id, kind, fields)),
+      onChange: async (kind, fields) => {
+        let made: Made | null = null;
+        await run(async () => {
+          made = await change(identity, fleet.id, kind, fields);
+          setProposed(made === "proposed");
+        });
+        return made;
+      },
       onOpen: (kind, id) => select({ top: fleet.id, kind, id }),
     };
     if (kind === "fleet") {
@@ -198,6 +213,11 @@ export function FleetsPage({
         {error !== null && (
           <div style={{ padding: "14px 14px 0" }}>
             <Alert>{error}</Alert>
+          </div>
+        )}
+        {proposed && (
+          <div style={{ padding: "14px 14px 0" }}>
+            <ProposedNote where="here" />
           </div>
         )}
         {enrollment !== null && (
@@ -383,6 +403,7 @@ function FleetPane({ id, onEnroll, ...shown }: Shown & { id: string; onEnroll: (
           </form>
         )}
 
+        <Proposals fleet={fleet} me={me} busy={busy} machineName={(id) => machineName(machines, id)} onChange={onChange} />
         <Waiting machines={machinesIn(fleet, new Set([place])).flatMap((id) => machines.get(id) ?? [])} />
 
         <div className="block">
@@ -510,9 +531,11 @@ function FleetPane({ id, onEnroll, ...shown }: Shown & { id: string; onEnroll: (
           id={id}
           mayChange={may("config.change")}
           mayLoosen={may("config.loosen")}
+          me={me}
           busy={busy}
           onSave={(settings) => onChange("settings", [["id", id], ["settings", settings]])}
         />
+        {parent === null && <SecondPersonRule fleet={fleet} me={me} mayChange={may("*")} busy={busy} onChange={onChange} />}
       </div>
     </>
   );
@@ -620,16 +643,24 @@ function GroupPane({ id, covers: first, ...shown }: Shown & { id: string | null;
   const count = group?.people.size ?? 0;
   const who = count === 0 ? "whoever is put in it" : counted(count, "person", "people");
 
+  const fields = (to: string): [string, string][] => [
+    ["id", to],
+    ["name", name.trim()],
+    ["permissions", permissions.join(",")],
+    ["covers", [...chosen].join(",")],
+  ];
+
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     const to = id ?? newId();
-    const done = await onChange("group", [
-      ["id", to],
-      ["name", name.trim()],
-      ["permissions", permissions.join(",")],
-      ["covers", [...chosen].join(",")],
-    ]);
-    if (done) onOpen("group", to);
+    const made = await onChange("group", fields(to));
+    if (made === "made") onOpen("group", to);
+    else if (made === "proposed" && group !== undefined) {
+      // It is still what it was.
+      setName(group.name ?? "");
+      setPermissions(group.permissions.list());
+      setCovers([...group.covers]);
+    }
   };
 
   return (
@@ -693,6 +724,7 @@ function GroupPane({ id, covers: first, ...shown }: Shown & { id: string | null;
             {permissions.length > 0 && chosen.size > 0 && changed && (
               <p className="prose signs">{said(who, given.permissions, reached)}</p>
             )}
+            <TakesAnother fleet={fleet} me={me} when={id !== null && changed && takesAnother(shown, "group", fields(id))} />
             {mayChange && !allowed && chosen.size > 0 && (
               <span className="warn">You can't give more than you have yourself, or anywhere you may not change groups.</span>
             )}
@@ -777,7 +809,7 @@ function Covers({
   );
 }
 
-function GroupPeople({ fleet, me, busy, onChange, id, group }: Shown & { id: string; group: Group }): JSX.Element {
+function GroupPeople({ fleet, me, machines, busy, onChange, id, group }: Shown & { id: string; group: Group }): JSX.Element {
   const [email, setEmail] = useState("");
   const [editing, setEditing] = useState<{ key: string; member: Member } | null>(null);
   const [term, setTerm] = useState(FOR_GOOD);
@@ -794,6 +826,23 @@ function GroupPeople({ fleet, me, busy, onChange, id, group }: Shown & { id: str
     setTerm(FOR_GOOD);
   };
 
+  const time = (at: number | null): string => (at === null ? "-" : String(at));
+  // Whose key it is doesn't matter yet: the owner is in no group.
+  const another = ((): boolean => {
+    try {
+      const { from, until } = limitsOf(term, now);
+      return takesAnother({ fleet, me }, "put", [
+        ["group", id],
+        ["person", editing?.key ?? fleet.owner],
+        ["address", email.trim() || "-"],
+        ["from", time(from)],
+        ["until", time(until)],
+      ]);
+    } catch {
+      return false;
+    }
+  })();
+
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     setProblem(null);
@@ -805,7 +854,6 @@ function GroupPeople({ fleet, me, busy, onChange, id, group }: Shown & { id: str
       const { person, address } =
         editing === null ? await recipient(email) : { person: editing.key, address: editing.member.address };
       if (person === fleet.owner) throw new Error("that's the fleet's owner, who may do everything already");
-      const time = (at: number | null): string => (at === null ? "-" : String(at));
       const done = await onChange("put", [
         ["group", id],
         ["person", person],
@@ -822,6 +870,14 @@ function GroupPeople({ fleet, me, busy, onChange, id, group }: Shown & { id: str
 
   return (
     <div className="block">
+      <Proposals
+        fleet={fleet}
+        me={me}
+        busy={busy}
+        machineName={(id) => machineName(machines, id)}
+        only={({ fields }) => fields.get("group") === id || fields.get("id") === id}
+        onChange={onChange}
+      />
       <div className="block-head">
         <span className="label">People</span>
         <span className="num faint">{people.length}</span>
@@ -911,6 +967,7 @@ function GroupPeople({ fleet, me, busy, onChange, id, group }: Shown & { id: str
             <StartLater term={term} onChange={setTerm} />
           </div>
           {email.trim() !== "" && <p className="prose signs">{said(email.trim(), group.permissions, reached)}</p>}
+          <TakesAnother fleet={fleet} me={me} when={email.trim() !== "" && another} />
           <div className="form-row tight">
             <button type="submit" className="btn btn-primary" disabled={busy}>
               {busy ? "Signing…" : editing === null ? "Put in the group" : "Save"}

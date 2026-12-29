@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `change`, `chord`, `files`, `fleet_shown`, `identity`, `input`, `learn`, `list`, `lock`, `metrics_header`, `own_list`, `settings`, `unix_seconds`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `change`, `chord`, `files`, `fleet_shown`, `identity`, `input`, `learn`, `list`, `lock`, `metrics_header`, `own_list`, `settings`, `to_give`, `unix_seconds`, `with`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -57,8 +57,9 @@ abstract class Client implements RustOpaqueInterface {
   void changeConfig({required String change});
 
   /// Signs a change to a fleet, by the names client/src/fleet.rs has for
-  /// them: what the list wouldn't take isn't sent.
-  Future<void> changeFleet({
+  /// them: what the list wouldn't take isn't sent, and what takes a second
+  /// person is proposed.
+  Future<Made> changeFleet({
     required String fleet,
     required String kind,
     required List<(String, String)> fields,
@@ -301,7 +302,14 @@ abstract class Client implements RustOpaqueInterface {
 
   /// Gives someone access to a machine, in place of the share with the same
   /// id if there is one.
-  Future<void> share({
+  Future<Made> share({
+    required String fleet,
+    required String machine,
+    required Share share,
+  });
+
+  /// As [`Client::takes_another`], for [`Client::share`].
+  Future<bool> shareTakesAnother({
     required String fleet,
     required String machine,
     required Share share,
@@ -327,6 +335,14 @@ abstract class Client implements RustOpaqueInterface {
 
   /// Machines go on with what they have.
   void stopScripts();
+
+  /// Whether [`Client::change_fleet`] would only propose this, by the list
+  /// as it was last read here.
+  Future<bool> takesAnother({
+    required String fleet,
+    required String kind,
+    required List<(String, String)> fields,
+  });
 
   /// Goes by this key for that person from now on: see [`Client::run`].
   void trust({required String email, required String key});
@@ -640,6 +656,12 @@ class Fleet {
   final List<ListedMachine> machines;
   final List<Group> groups;
 
+  /// What takes a second person; None for nothing.
+  final SecondPerson? secondPerson;
+
+  /// Those that aren't over, the oldest first.
+  final List<Proposal> proposals;
+
   const Fleet({
     required this.id,
     required this.owner,
@@ -648,6 +670,8 @@ class Fleet {
     required this.fleets,
     required this.machines,
     required this.groups,
+    this.secondPerson,
+    this.proposals = const [],
   });
 
   @override
@@ -658,7 +682,9 @@ class Fleet {
       me.hashCode ^
       fleets.hashCode ^
       machines.hashCode ^
-      groups.hashCode;
+      groups.hashCode ^
+      secondPerson.hashCode ^
+      proposals.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -671,7 +697,9 @@ class Fleet {
           me == other.me &&
           fleets == other.fleets &&
           machines == other.machines &&
-          groups == other.groups;
+          groups == other.groups &&
+          secondPerson == other.secondPerson &&
+          proposals == other.proposals;
 }
 
 class FleetSetting {
@@ -1099,6 +1127,9 @@ class Machine {
           tags == other.tags;
 }
 
+/// Whether a change to a fleet counts now, or once somebody else agrees to it.
+enum Made { now, proposed }
+
 class Member {
   final String person;
   final String address;
@@ -1206,6 +1237,62 @@ sealed class Placed with _$Placed {
 }
 
 enum PowerAction { lock, signOut, sleep, hibernate, restart, shutDown }
+
+/// A large change that waits for a second person.
+class Proposal {
+  final PlatformInt64 number;
+
+  /// Whose it is: their key.
+  final String by;
+  final PlatformInt64 time;
+
+  /// As for [`Client::change_fleet`].
+  final String kind;
+  final Map<String, String> fields;
+
+  /// Whether this account may, now.
+  final bool mayAgree;
+  final bool mayDrop;
+
+  /// When whoever made it may go ahead by themselves; None if they can't.
+  final PlatformInt64? aloneFrom;
+
+  const Proposal({
+    required this.number,
+    required this.by,
+    required this.time,
+    required this.kind,
+    required this.fields,
+    required this.mayAgree,
+    required this.mayDrop,
+    this.aloneFrom,
+  });
+
+  @override
+  int get hashCode =>
+      number.hashCode ^
+      by.hashCode ^
+      time.hashCode ^
+      kind.hashCode ^
+      fields.hashCode ^
+      mayAgree.hashCode ^
+      mayDrop.hashCode ^
+      aloneFrom.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Proposal &&
+          runtimeType == other.runtimeType &&
+          number == other.number &&
+          by == other.by &&
+          time == other.time &&
+          kind == other.kind &&
+          fields == other.fields &&
+          mayAgree == other.mayAgree &&
+          mayDrop == other.mayDrop &&
+          aloneFrom == other.aloneFrom;
+}
 
 /// Why the relay didn't do what [`Client::ask`] asked.
 class RelayError implements FrbException {
@@ -1370,6 +1457,27 @@ sealed class ScriptEvent with _$ScriptEvent {
     required String fleet,
     required PlatformInt64 number,
   }) = ScriptEvent_ListSeen;
+}
+
+class SecondPerson {
+  /// Giving access to so many.
+  final PlatformInt64 machines;
+
+  /// After how many the owner may go ahead alone.
+  final PlatformInt64 hours;
+
+  const SecondPerson({required this.machines, required this.hours});
+
+  @override
+  int get hashCode => machines.hashCode ^ hours.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SecondPerson &&
+          runtimeType == other.runtimeType &&
+          machines == other.machines &&
+          hours == other.hours;
 }
 
 /// One person's access to one machine. Times are Unix seconds.
