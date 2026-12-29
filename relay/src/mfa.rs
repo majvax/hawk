@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::StatusCode;
+use hawk_client::recommended::Said;
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
@@ -26,6 +27,7 @@ use crate::auth::{self, AdminUser, SessionUser, SteppedUp, SteppedUpAdmin};
 use crate::db::{self, FactorKind, NewTotp};
 use crate::error::ApiError;
 use crate::passkeys::{self, Assertion, Ceremony};
+use crate::recommended;
 use crate::totp;
 use crate::trusted_devices;
 
@@ -477,6 +479,8 @@ pub struct Policy {
     /// How long a browser can be trusted to skip the second factor; 0 for
     /// never (see crate::trusted_devices).
     trusted_device_days: i64,
+    /// To whoever installs a machine for this relay (see crate::recommended).
+    recommended: Said,
 }
 
 /// What to change; what's left out stays.
@@ -487,14 +491,17 @@ pub struct PolicyChange {
     pub require_mfa: Option<bool>,
     #[serde(default)]
     pub trusted_device_days: Option<i64>,
+    #[serde(default)]
+    pub recommended: Option<Said>,
 }
 
 pub async fn get_policy(
     State(state): State<AppState>,
     AdminUser(admin): AdminUser,
 ) -> Result<Json<Policy>, ApiError> {
-    let trusted_device_days = state.db.call(db::trusted_device_days).await?;
-    Ok(Json(Policy { require_mfa: admin.account.mfa_required, trusted_device_days }))
+    let (trusted_device_days, recommended) =
+        state.db.call(|conn| Ok((db::trusted_device_days(conn)?, recommended::read(conn)?))).await?;
+    Ok(Json(Policy { require_mfa: admin.account.mfa_required, trusted_device_days, recommended }))
 }
 
 /// Requiring a second factor confines every account without one to setting
@@ -509,13 +516,25 @@ pub async fn set_policy(
     if body.require_mfa == Some(true) && !admin.account.mfa {
         return Err(ApiError::Conflict("set up a second factor on your own account first".into()));
     }
-    let PolicyChange { require_mfa, trusted_device_days } = body;
+    let PolicyChange { require_mfa, trusted_device_days, recommended: recommend } = body;
     if trusted_device_days.is_some_and(|days| !(0..=trusted_devices::MAX_DAYS).contains(&days)) {
         let most = trusted_devices::MAX_DAYS;
         return Err(ApiError::bad_request(format!("browsers can be trusted for 0 to {most} days")));
     }
+    if let Some(said) = &recommend {
+        recommended::check(said)?;
+    }
+    let mut events = Vec::new();
+    if require_mfa.is_some() || trusted_device_days.is_some() {
+        let details = Details { require_mfa, trusted_device_days, ..Details::default() };
+        events.push(Event::new(Kind::MfaPolicyChanged).details(details));
+    }
+    if let Some(said) = &recommend {
+        let details = Details { settings: Some(recommended::text(said)), ..Details::default() };
+        events.push(Event::new(Kind::RecommendationChanged).details(details));
+    }
     let now = auth::now();
-    let trusted_for = state
+    let (trusted_for, recommended) = state
         .db
         .call(move |conn| {
             if let Some(required) = require_mfa {
@@ -524,14 +543,19 @@ pub async fn set_policy(
             if let Some(days) = trusted_device_days {
                 db::set_trusted_device_days(conn, days, now)?;
             }
-            db::trusted_device_days(conn)
+            if let Some(said) = recommend {
+                recommended::write(conn, &said)?;
+            }
+            Ok((db::trusted_device_days(conn)?, recommended::read(conn)?))
         })
         .await?;
-    let details = Details { require_mfa, trusted_device_days, ..Details::default() };
-    state.audit.record(Event::new(Kind::MfaPolicyChanged).by(admin.user.id).client(&client).details(details));
+    for event in events {
+        state.audit.record(event.by(admin.user.id).client(&client));
+    }
     Ok(Json(Policy {
         require_mfa: require_mfa.unwrap_or(admin.account.mfa_required),
         trusted_device_days: trusted_for,
+        recommended,
     }))
 }
 

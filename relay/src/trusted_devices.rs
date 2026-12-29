@@ -263,7 +263,10 @@ mod tests {
     }
 
     async fn set_days(state: &AppState, by: &Browser, days: i64) -> Result<(), ApiError> {
-        let change = PolicyChange { trusted_device_days: Some(days), ..PolicyChange::default() };
+        change(state, by, PolicyChange { trusted_device_days: Some(days), ..PolicyChange::default() }).await
+    }
+
+    async fn change(state: &AppState, by: &Browser, change: PolicyChange) -> Result<(), ApiError> {
         let mut current = by.current(state).await;
         current.step_up_at = Some(auth::now());
         mfa::set_policy(State(state.clone()), Client::default(), SteppedUpAdmin(current), Json(change)).await.map(|_| ())
@@ -368,8 +371,13 @@ mod tests {
 
         // Changing one part of the policy leaves the other.
         let admin = AdminUser(browser.current(&state).await);
+        for (value, taken) in [("wait", true), ("auto", false)] {
+            let recommended = Some([("remote.access".to_owned(), value.to_owned())].into());
+            assert_eq!(change(&state, &browser, PolicyChange { recommended, ..PolicyChange::default() }).await.is_ok(), taken);
+        }
         let policy = serde_json::to_value(mfa::get_policy(State(state.clone()), admin).await.unwrap().0).unwrap();
-        assert_eq!(policy, json!({ "requireMfa": false, "trustedDeviceDays": 1 }));
+        let recommended = json!({ "remote.access": "wait" });
+        assert_eq!(policy, json!({ "requireMfa": false, "trustedDeviceDays": 1, "recommended": recommended }));
     }
 
     #[tokio::test]
