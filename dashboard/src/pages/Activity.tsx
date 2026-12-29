@@ -20,10 +20,12 @@ export function ActivityTable({
   machine,
   all = false,
   showMachine = true,
+  reload = 0,
 }: {
   machine?: string;
   all?: boolean;
   showMachine?: boolean;
+  reload?: number; // another number asks again
 }): JSX.Element {
   const [category, setCategory] = useState<Category>("all");
   const [range, setRange] = useState("week");
@@ -31,6 +33,7 @@ export function ActivityTable({
   const [next, setNext] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sees, setSees] = useState<ActivityPage["sees"]>(undefined);
   const now = useNow(30_000);
 
   // The window's start, fixed when the first page loads so "Load more"
@@ -63,6 +66,7 @@ export function ActivityTable({
         if (current !== generation.current) return;
         setEvents((shown) => (before === undefined ? page.events : [...(shown ?? []), ...page.events]));
         setNext(page.next);
+        setSees(page.sees);
       } catch (caught) {
         if (current === generation.current) setError(errorMessage(caught, "failed to load"));
       } finally {
@@ -77,7 +81,16 @@ export function ActivityTable({
     void load();
   }, [load]);
 
-  const columns = showMachine ? 6 : 5;
+  // What's shown stays until the answer is there.
+  const asked = useRef(reload);
+  useEffect(() => {
+    if (asked.current === reload) return;
+    asked.current = reload;
+    void load();
+  }, [load, reload]);
+
+  const machines = showMachine && sees?.machines !== false;
+  const columns = machines ? 6 : 5;
 
   return (
     <div className="block">
@@ -106,13 +119,16 @@ export function ActivityTable({
         </button>
       </div>
       {error !== null && <Alert>{error}</Alert>}
+      {sees?.actions === false && (
+        <p className="field-hint">What's done on machines isn't here: it isn't shown to you on this relay.</p>
+      )}
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
               <th>When</th>
               <th>Who</th>
-              {showMachine && <th>Machine</th>}
+              {machines && <th>Machine</th>}
               <th>Event</th>
               <th>Details</th>
               <th>IP address</th>
@@ -141,7 +157,7 @@ export function ActivityTable({
                 <td>
                   <span className="truncate">{eventActor(event) ?? <span className="faint">unknown account</span>}</span>
                 </td>
-                {showMachine && (
+                {machines && (
                   <td className={event.machineName === null ? "faint" : undefined}>
                     <span className="truncate">{event.machineName ?? "—"}</span>
                   </td>

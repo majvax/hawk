@@ -3,13 +3,16 @@ import { type JSX, useCallback, useEffect, useState } from "react";
 import {
   type AdminUserRow,
   type CreatedInvite,
+  type ListedMachine,
   type PendingInvite,
   type User,
   clearUserNetworks,
   createInvite,
   deleteInvite,
+  formatAgo,
   formatTime,
   inviteUrl,
+  listEveryMachine,
   listInvites,
   listUsers,
   resetUserMfa,
@@ -27,21 +30,27 @@ export function AdminPage({ me, onAccountChanged }: { me: User; onAccountChanged
   const [seesUsers, invitesPeople, seesSettings] = [may("accounts.see"), may("accounts.invite"), may("settings.see")];
   const [users, setUsers] = useState<AdminUserRow[] | null>(null);
   const [invites, setInvites] = useState<PendingInvite[] | null>(null);
+  const seesMachines = may("activity.machines");
+  const [machines, setMachines] = useState<ListedMachine[] | null>(null);
+  // Goes up with every change, for the activity to ask again.
+  const [changes, setChanges] = useState(0);
   const [created, setCreated] = useState<CreatedInvite | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
-      const [nextUsers, nextInvites] = await Promise.all([
+      const [nextUsers, nextInvites, nextMachines] = await Promise.all([
         seesUsers ? listUsers() : null,
         invitesPeople ? listInvites() : null,
+        seesMachines ? listEveryMachine() : null,
       ]);
       setUsers(nextUsers);
       setInvites(nextInvites);
+      setMachines(nextMachines);
     } catch (caught) {
       setError(errorMessage(caught, "failed to load"));
     }
-  }, [seesUsers, invitesPeople]);
+  }, [seesUsers, invitesPeople, seesMachines]);
 
   useEffect(() => {
     void refresh();
@@ -55,6 +64,7 @@ export function AdminPage({ me, onAccountChanged }: { me: User; onAccountChanged
       setError(errorMessage(caught));
     }
     await refresh();
+    setChanges((count) => count + 1);
   };
 
   const active = users?.filter((user) => !user.disabled).length ?? 0;
@@ -235,6 +245,64 @@ export function AdminPage({ me, onAccountChanged }: { me: User; onAccountChanged
         </section>
       )}
 
+      {machines !== null && (
+        <section className="section" aria-label="Machines">
+          <div className="section-aside">
+            <h2>Machines</h2>
+            <p>
+              Everyone's on this relay, because its settings show them. Seeing one here doesn't open it: that's up to
+              its fleet.
+            </p>
+          </div>
+          <div className="section-main">
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Machine</th>
+                    <th>Whose</th>
+                    <th>Seen</th>
+                    <th>Version</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {machines.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="muted">
+                        No machines yet.
+                      </td>
+                    </tr>
+                  )}
+                  {machines.map((machine, index) => (
+                    <tr key={index}>
+                      <td>
+                        <span className="truncate">{machine.name}</span>
+                      </td>
+                      <td className="muted">
+                        <span className="truncate">{machine.owner}</span>
+                      </td>
+                      <td>
+                        <span className="cell">
+                          <Dot tone={machine.online ? "ok" : "idle"} />
+                          {machine.online
+                            ? "Online"
+                            : machine.lastSeenAt === null
+                              ? "Never connected"
+                              : formatAgo(machine.lastSeenAt, Date.now())}
+                        </span>
+                      </td>
+                      <td className="num muted">{machine.version ?? "—"}</td>
+                      <td className="muted">{machine.viewers !== null && machine.viewers > 0 && `${machine.viewers} watching`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      )}
+
       {may("groups.see") && (
         <RelayGroupsSection
           me={me}
@@ -248,12 +316,13 @@ export function AdminPage({ me, onAccountChanged }: { me: User; onAccountChanged
           <div className="section-aside">
             <h2>Activity</h2>
             <p>
-              Every account's sign-ins, views and actions on this relay, including failed sign-ins for addresses with
-              no account. Content is never recorded: the relay can't read it.
+              Every account's sign-ins, failed ones for addresses with no account included, and what's done on this
+              relay. Views and actions on machines too, if its settings show them, but never what was in them: the
+              relay can't read it.
             </p>
           </div>
           <div className="section-main">
-            <ActivityTable all />
+            <ActivityTable all reload={changes} />
           </div>
         </section>
       )}
