@@ -72,6 +72,16 @@ pub fn enabled(document: &DocumentMut, feature: &str) -> bool {
     first_table(document, feature).and_then(|table| table.get("enabled")).and_then(|item| item.as_bool()).unwrap_or(false)
 }
 
+/// Whether what lets people do more can be turned on from the dashboard and
+/// the machine's fleet.
+pub fn set_loosen(document: &mut DocumentMut, on: bool) {
+    single_table(document, "remote")["loosen"] = value(if on { "auto" } else { "machine" });
+}
+
+pub fn loosen(document: &DocumentMut) -> bool {
+    first_table(document, "remote").and_then(|table| table.get("loosen")).and_then(Item::as_str) == Some("auto")
+}
+
 /// Sets what was chosen; leaves what wasn't as it is.
 pub fn set_update(document: &mut DocumentMut, settings: &UpdateSettings) {
     let table = single_table(document, "update");
@@ -104,8 +114,9 @@ pub fn update_settings(document: &DocumentMut) -> UpdateSettings {
 /// they're easy to find.
 pub const NEW_CONFIG: &str = r#"# Hawk machine settings. Changes take effect when the service restarts
 # (`Restart-Service HawkAgent` in an elevated PowerShell).
-# Only administrators of this PC can change this file: nothing on the relay
-# can widen what it allows.
+# Only administrators of this PC can change this file. Those who may can change
+# most of it from the dashboard, and what this PC's fleet says counts more than
+# what's here.
 
 # What viewers may do with this PC's clipboard: off, pull (paste in, and
 # read it when asked) or sync (pull, plus every copy here is sent to them).
@@ -122,6 +133,12 @@ drop_dir = ""        # empty: %USERPROFILE%\Downloads\Hawk
 [[shell]]
 enabled = false
 command = "powershell.exe -NoLogo"
+
+# Whether shells, files and the rest that lets people do more can be turned on
+# from the dashboard and this PC's fleet too: "auto", or "machine" for only
+# here. Turning them off can always be done from there.
+[[remote]]
+loosen = "machine"
 "#;
 
 #[cfg(test)]
@@ -152,7 +169,7 @@ mod tests {
     fn new_config_parses() {
         let document = parse(NEW_CONFIG).unwrap();
         assert!(document.get("clipboard").is_some_and(Item::is_array_of_tables));
-        assert!(!enabled(&document, "files") && !enabled(&document, "shell"));
+        assert!(!enabled(&document, "files") && !enabled(&document, "shell") && !loosen(&document));
     }
 
     #[test]
@@ -160,6 +177,8 @@ mod tests {
         let mut document = parse(NEW_CONFIG).unwrap();
         set_enabled(&mut document, "shell", true);
         set_enabled(&mut document, "files", false);
+        set_loosen(&mut document, true);
+        assert!(loosen(&document));
         let text = document.to_string();
         assert_eq!(text.matches("[[shell]]").count(), 1);
         assert!(text.contains("command = \"powershell.exe -NoLogo\""), "the rest of the table kept");

@@ -123,6 +123,11 @@ enum InstallPart {
         /// new machine; a repair keeps what's set.
         #[arg(long, value_enum)]
         shell: Option<Switch>,
+        /// Whether shells, files and the rest that lets people do more can be turned on
+        /// later from the dashboard and this PC's fleet too. Off on a new machine, and
+        /// once off only turned on here; left as it is otherwise
+        #[arg(long, value_enum)]
+        loosen_from_afar: Option<Switch>,
         /// Seconds to watch the service connect and enroll.
         #[arg(long, default_value_t = 60)]
         wait: u64,
@@ -319,7 +324,7 @@ fn unsupported(what: &str) -> String {
 fn install(part: InstallPart, report: &Report) -> Result<(), String> {
     match part {
         #[cfg(windows)]
-        InstallPart::Agent { relay, pins, code, setup_file, updates, files, shell, wait, unsigned_from, source } => {
+        InstallPart::Agent { relay, pins, code, setup_file, updates, files, shell, loosen_from_afar, wait, unsigned_from, source } => {
             let (relay, pins, code) = match setup_file {
                 None => (relay, pins, code),
                 Some(path) => {
@@ -341,6 +346,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     policy: updates.map(|policy| policy.as_str().to_owned()),
                     files: files.map(Switch::is_on),
                     shell: shell.map(Switch::is_on),
+                    loosen: loosen_from_afar.map(Switch::is_on),
                     overrides: source.overrides(),
                     unsigned_from,
                     wait: std::time::Duration::from_secs(wait),
@@ -497,6 +503,7 @@ fn status(json: bool) -> Result<(), String> {
                 println!("  updates   {}", agent.update_policy.as_deref().unwrap_or("notify"));
                 println!("  files     {}", if agent.files { "on" } else { "off" });
                 println!("  shell     {}", if agent.shell { "on" } else { "off" });
+                println!("  loosened  {}", if agent.loosen { "here or from afar" } else { "only here" });
             } else {
                 println!("  settings  run this as an administrator to see them");
             }

@@ -72,6 +72,7 @@ struct AgentForm {
     policy: String,
     files: bool,
     shell: bool,
+    loosen: bool,
 }
 
 #[tauri::command(async)]
@@ -86,6 +87,7 @@ fn install_agent(app: AppHandle, form: AgentForm) -> Result<(), String> {
             policy: Some(form.policy),
             files: Some(form.files),
             shell: Some(form.shell),
+            loosen: Some(form.loosen),
             overrides: Overrides::default(),
             unsigned_from: None,
             wait: std::time::Duration::from_secs(90),

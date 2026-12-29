@@ -27,6 +27,7 @@ interface Status {
     update_policy: string | null;
     files: boolean;
     shell: boolean;
+    loosen: boolean;
   };
   status_text: string | null;
   app: string | null;
@@ -360,6 +361,7 @@ interface Form {
   policy: Policy;
   files: boolean;
   shell: boolean;
+  loosen: boolean;
 }
 
 function MachineForm({
@@ -381,6 +383,7 @@ function MachineForm({
     // What the config says now: off on a new machine.
     files: status.agent.files,
     shell: status.agent.shell,
+    loosen: status.agent.loosen,
   });
   const [checks, setChecks] = useState<Check[] | null>(null);
   const [checking, setChecking] = useState(false);
@@ -462,9 +465,15 @@ function MachineForm({
           <input type="checkbox" checked={form.shell} onChange={(e) => set({ shell: e.target.checked })} />
           Shell
         </label>
-        <span className="field-hint">A PowerShell for dev and owner shares, as the signed-in user.</span>
+        <span className="field-hint">Terminals and scripts, for those you let have them.</span>
+        <label className="check">
+          <input type="checkbox" checked={form.loosen} onChange={(e) => set({ loosen: e.target.checked })} />
+          Let these be turned on from afar
+        </label>
         <span className="field-hint">
-          Only from this PC, never from the dashboard: change them later by opening this setup again.
+          {form.loosen
+            ? "From the dashboard and this PC's fleet, by those who may. Anyone who gets into such an account can too."
+            : "Only from this PC: open this setup again to change them. Turning them off always works from the dashboard."}
         </span>
       </div>
       {checks !== null && (
