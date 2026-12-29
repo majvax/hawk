@@ -517,7 +517,9 @@ function WhatCan({
   const [place, setPlace] = useState<Place>(`fleet:${fleetId}`);
   // It opens below everyone, which can be off the screen.
   const block = useRef<HTMLDivElement>(null);
-  useEffect(() => block.current?.scrollIntoView({ block: "nearest" }), []);
+  useEffect(() => {
+    block.current?.scrollIntoView({ block: "nearest" });
+  }, []);
   const now = unixSeconds();
   const at = fleet.has(place) ? place : (`fleet:${fleetId}` as const);
   const address =
