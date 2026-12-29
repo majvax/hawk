@@ -4,7 +4,7 @@
 // All of it is read from a top fleet's list of changes (security/fleet.ts) and
 // changed by adding to that, signed here: what the list wouldn't take isn't
 // offered, or is refused before it's sent.
-import { type FormEvent, type JSX, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, type JSX, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { type EnrollmentCode, describeLimits, fleets as listFleets } from "../api.js";
 import {
@@ -515,6 +515,9 @@ function WhatCan({
   onClose,
 }: Shown & { person: string; fleetId: string; onClose: () => void }): JSX.Element {
   const [place, setPlace] = useState<Place>(`fleet:${fleetId}`);
+  // It opens below everyone, which can be off the screen.
+  const block = useRef<HTMLDivElement>(null);
+  useEffect(() => block.current?.scrollIntoView({ block: "nearest" }), []);
   const now = unixSeconds();
   const at = fleet.has(place) ? place : (`fleet:${fleetId}` as const);
   const address =
@@ -526,7 +529,7 @@ function WhatCan({
     .map((id) => ({ id, name: machineName(machines, id) }))
     .sort((a, b) => a.name.localeCompare(b.name));
   return (
-    <div className="block" role="region" aria-label={`What ${address} can do`}>
+    <div className="block" role="region" aria-label={`What ${address} can do`} ref={block}>
       <div className="block-head">
         <span className="label">What can {person === me ? "you" : address} do here?</span>
         <button type="button" className="btn btn-sm btn-ghost" style={{ marginLeft: "auto" }} onClick={onClose}>

@@ -449,6 +449,7 @@ class _FleetPaneState extends State<_FleetPane> {
 
   /// Whose permissions are shown, and where.
   String? _asking;
+  final _answer = GlobalKey();
   late String _place = _here;
 
   Fleet get _fleet => widget.fleet;
@@ -627,10 +628,7 @@ class _FleetPaneState extends State<_FleetPane> {
             HawkButton(
               key == _fleet.me ? 'What can you do here?' : 'What can they do here?',
               small: true,
-              onPressed: () => setState(() {
-                _asking = _asking == key ? null : key;
-                _place = _here;
-              }),
+              onPressed: () => _ask(_asking == key ? null : key),
             ),
           ],
           children: [
@@ -641,6 +639,17 @@ class _FleetPaneState extends State<_FleetPane> {
         ),
     ],
   );
+
+  void _ask(String? person) {
+    setState(() {
+      _asking = person;
+      _place = _here;
+    });
+    // It opens below everyone, which can be off the screen.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_answer.currentContext case final context?) unawaited(Scrollable.ensureVisible(context));
+    });
+  }
 
   /// On the fleet, or on one machine in it.
   Widget _whatCan(String person) {
@@ -657,6 +666,7 @@ class _FleetPaneState extends State<_FleetPane> {
     ]..sort((a, b) => a.name.compareTo(b.name));
     final all = _fleet.reasons(person, place, unixSeconds());
     return Block(
+      key: _answer,
       person == _fleet.me ? 'What can you do here?' : 'What can $address do here?',
       children: [
         Select(
@@ -690,6 +700,7 @@ class _FleetPaneState extends State<_FleetPane> {
             ),
           ),
         const Prose('What a machine doesn\'t have, or its config leaves out, nobody can do there.'),
+        HawkButton('Close', small: true, onPressed: () => _ask(null)),
       ],
     );
   }
