@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -607140378;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -598602872;
 
 // Section: executor
 
@@ -73,7 +73,8 @@ fn wire__crate__api__Client_add_machine_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>,
             >>::sse_decode(&mut deserializer);
-            let api_email = <String>::sse_decode(&mut deserializer);
+            let api_fleet = <String>::sse_decode(&mut deserializer);
+            let api_into = <String>::sse_decode(&mut deserializer);
             let api_machine = <String>::sse_decode(&mut deserializer);
             let api_key = <String>::sse_decode(&mut deserializer);
             deserializer.end();
@@ -99,7 +100,8 @@ fn wire__crate__api__Client_add_machine_impl(
                         let api_that_guard = api_that_guard.unwrap();
                         let output_ok = crate::api::Client::add_machine(
                             &*api_that_guard,
-                            api_email,
+                            api_fleet,
+                            api_into,
                             api_machine,
                             api_key,
                         )
@@ -484,6 +486,70 @@ fn wire__crate__api__Client_change_config_impl(
                 })?;
                 std::result::Result::Ok(output_ok)
             })())
+        },
+    )
+}
+fn wire__crate__api__Client_change_fleet_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Client_change_fleet",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>,
+            >>::sse_decode(&mut deserializer);
+            let api_fleet = <String>::sse_decode(&mut deserializer);
+            let api_kind = <String>::sse_decode(&mut deserializer);
+            let api_fields = <Vec<(String, String)>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::RelayError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::Client::change_fleet(
+                            &*api_that_guard,
+                            api_fleet,
+                            api_kind,
+                            api_fields,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
         },
     )
 }
@@ -1057,6 +1123,61 @@ fn wire__crate__api__Client_fingerprint_impl(
         },
     )
 }
+fn wire__crate__api__Client_fleets_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Client_fleets",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::RelayError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::Client::fleets(&*api_that_guard).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__Client_hand_key_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -1614,6 +1735,8 @@ fn wire__crate__api__Client_new_enrollment_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>,
             >>::sse_decode(&mut deserializer);
             let api_email = <String>::sse_decode(&mut deserializer);
+            let api_fleet = <Option<String>>::sse_decode(&mut deserializer);
+            let api_into = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, crate::api::RelayError>(
@@ -1635,8 +1758,13 @@ fn wire__crate__api__Client_new_enrollment_impl(
                             }
                         }
                         let api_that_guard = api_that_guard.unwrap();
-                        let output_ok =
-                            crate::api::Client::new_enrollment(&*api_that_guard, api_email).await?;
+                        let output_ok = crate::api::Client::new_enrollment(
+                            &*api_that_guard,
+                            api_email,
+                            api_fleet,
+                            api_into,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -1645,14 +1773,14 @@ fn wire__crate__api__Client_new_enrollment_impl(
         },
     )
 }
-fn wire__crate__api__Client_new_share_id_impl(
+fn wire__crate__api__Client_new_id_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
     data_len_: i32,
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "Client_new_share_id",
+            debug_name: "Client_new_id",
             port: None,
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
         },
@@ -1685,7 +1813,7 @@ fn wire__crate__api__Client_new_share_id_impl(
                     }
                 }
                 let api_that_guard = api_that_guard.unwrap();
-                let output_ok = Ok::<_, ()>(crate::api::Client::new_share_id(&*api_that_guard))?;
+                let output_ok = Ok::<_, ()>(crate::api::Client::new_id(&*api_that_guard))?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -3438,6 +3566,63 @@ fn wire__crate__api__Client_sign_up_impl(
         },
     )
 }
+fn wire__crate__api__Client_start_fleet_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "Client_start_fleet",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>,
+            >>::sse_decode(&mut deserializer);
+            let api_email = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, crate::api::RelayError>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok =
+                            crate::api::Client::start_fleet(&*api_that_guard, api_email).await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__Client_step_up_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -4566,11 +4751,13 @@ impl SseDecode for crate::api::Enrollment {
         let mut var_code = <String>::sse_decode(deserializer);
         let mut var_hash = <String>::sse_decode(deserializer);
         let mut var_fleet = <String>::sse_decode(deserializer);
+        let mut var_into = <String>::sse_decode(deserializer);
         let mut var_fleetBinding = <String>::sse_decode(deserializer);
         return crate::api::Enrollment {
             code: var_code,
             hash: var_hash,
             fleet: var_fleet,
+            into: var_into,
             fleet_binding: var_fleetBinding,
         };
     }
@@ -4605,6 +4792,58 @@ impl SseDecode for crate::api::FilesNow {
     }
 }
 
+impl SseDecode for crate::api::Fleet {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_owner = <String>::sse_decode(deserializer);
+        let mut var_ownerAddress = <String>::sse_decode(deserializer);
+        let mut var_me = <String>::sse_decode(deserializer);
+        let mut var_fleets = <Vec<crate::api::InnerFleet>>::sse_decode(deserializer);
+        let mut var_machines = <Vec<crate::api::ListedMachine>>::sse_decode(deserializer);
+        let mut var_groups = <Vec<crate::api::Group>>::sse_decode(deserializer);
+        return crate::api::Fleet {
+            id: var_id,
+            owner: var_owner,
+            owner_address: var_ownerAddress,
+            me: var_me,
+            fleets: var_fleets,
+            machines: var_machines,
+            groups: var_groups,
+        };
+    }
+}
+
+impl SseDecode for crate::api::Fleets {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_all = <Vec<crate::api::Fleet>>::sse_decode(deserializer);
+        let mut var_problem = <Option<String>>::sse_decode(deserializer);
+        return crate::api::Fleets {
+            all: var_all,
+            problem: var_problem,
+        };
+    }
+}
+
+impl SseDecode for crate::api::Group {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_name = <Option<String>>::sse_decode(deserializer);
+        let mut var_permissions = <Vec<String>>::sse_decode(deserializer);
+        let mut var_covers = <Vec<String>>::sse_decode(deserializer);
+        let mut var_people = <Vec<crate::api::Member>>::sse_decode(deserializer);
+        return crate::api::Group {
+            id: var_id,
+            name: var_name,
+            permissions: var_permissions,
+            covers: var_covers,
+            people: var_people,
+        };
+    }
+}
+
 impl SseDecode for crate::api::HandedKey {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4628,6 +4867,20 @@ impl SseDecode for i64 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         deserializer.cursor.read_i64::<NativeEndian>().unwrap()
+    }
+}
+
+impl SseDecode for crate::api::InnerFleet {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        let mut var_parent = <Option<String>>::sse_decode(deserializer);
+        return crate::api::InnerFleet {
+            id: var_id,
+            name: var_name,
+            parent: var_parent,
+        };
     }
 }
 
@@ -4661,6 +4914,54 @@ impl SseDecode for Vec<String> {
     }
 }
 
+impl SseDecode for Vec<crate::api::Fleet> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::Fleet>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::Group> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::Group>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::InnerFleet> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::InnerFleet>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::ListedMachine> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::ListedMachine>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::Machine> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4668,6 +4969,18 @@ impl SseDecode for Vec<crate::api::Machine> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::api::Machine>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::Member> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::Member>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -4829,6 +5142,18 @@ impl SseDecode for Vec<crate::api::WaitingScript> {
     }
 }
 
+impl SseDecode for crate::api::ListedMachine {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <String>::sse_decode(deserializer);
+        let mut var_fleet = <String>::sse_decode(deserializer);
+        return crate::api::ListedMachine {
+            id: var_id,
+            fleet: var_fleet,
+        };
+    }
+}
+
 impl SseDecode for crate::api::LocalFile {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4882,6 +5207,7 @@ impl SseDecode for crate::api::Machine {
         let mut var_keyStorage = <Option<String>>::sse_decode(deserializer);
         let mut var_enrollCode = <Option<String>>::sse_decode(deserializer);
         let mut var_enrollProof = <Option<String>>::sse_decode(deserializer);
+        let mut var_enrollFleet = <Option<String>>::sse_decode(deserializer);
         let mut var_connectedAt = <Option<String>>::sse_decode(deserializer);
         let mut var_lastSeen = <Option<i64>>::sse_decode(deserializer);
         let mut var_accessEnds = <Option<i64>>::sse_decode(deserializer);
@@ -4919,12 +5245,29 @@ impl SseDecode for crate::api::Machine {
             key_storage: var_keyStorage,
             enroll_code: var_enrollCode,
             enroll_proof: var_enrollProof,
+            enroll_fleet: var_enrollFleet,
             connected_at: var_connectedAt,
             last_seen: var_lastSeen,
             access_ends: var_accessEnds,
             single_view: var_singleView,
             watching: var_watching,
             tags: var_tags,
+        };
+    }
+}
+
+impl SseDecode for crate::api::Member {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_person = <String>::sse_decode(deserializer);
+        let mut var_address = <String>::sse_decode(deserializer);
+        let mut var_from = <Option<i64>>::sse_decode(deserializer);
+        let mut var_until = <Option<i64>>::sse_decode(deserializer);
+        return crate::api::Member {
+            person: var_person,
+            address: var_address,
+            from: var_from,
+            until: var_until,
         };
     }
 }
@@ -5440,36 +5783,39 @@ fn pde_ffi_dispatcher_primary_impl(
         1 => wire__crate__api__Client_add_machine_impl(port, ptr, rust_vec_len, data_len),
         2 => wire__crate__api__Client_ask_impl(port, ptr, rust_vec_len, data_len),
         6 => wire__crate__api__Client_auth_key_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__api__Client_change_password_impl(port, ptr, rust_vec_len, data_len),
-        10 => wire__crate__api__Client_check_invite_impl(port, ptr, rust_vec_len, data_len),
-        14 => wire__crate__api__Client_download_impl(port, ptr, rust_vec_len, data_len),
-        18 => wire__crate__api__Client_enter_code_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__api__Client_leave_script_impl(port, ptr, rust_vec_len, data_len),
-        25 => wire__crate__api__Client_log_in_impl(port, ptr, rust_vec_len, data_len),
-        26 => wire__crate__api__Client_log_out_impl(port, ptr, rust_vec_len, data_len),
-        27 => wire__crate__api__Client_machine_key_impl(port, ptr, rust_vec_len, data_len),
-        30 => wire__crate__api__Client_new_enrollment_impl(port, ptr, rust_vec_len, data_len),
-        34 => wire__crate__api__Client_paste_picture_impl(port, ptr, rust_vec_len, data_len),
-        45 => wire__crate__api__Client_remove_machine_impl(port, ptr, rust_vec_len, data_len),
-        49 => wire__crate__api__Client_run_impl(port, ptr, rust_vec_len, data_len),
-        50 => wire__crate__api__Client_run_scripts_impl(port, ptr, rust_vec_len, data_len),
-        51 => wire__crate__api__Client_save_script_impl(port, ptr, rust_vec_len, data_len),
-        52 => wire__crate__api__Client_saved_scripts_impl(port, ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__Client_script_result_impl(port, ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__Client_script_results_impl(port, ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__Client_share_impl(port, ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__Client_shares_impl(port, ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__Client_sign_up_impl(port, ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__Client_step_up_impl(port, ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__Client_unshare_impl(port, ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__Client_upload_impl(port, ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__Client_waiting_scripts_impl(port, ptr, rust_vec_len, data_len),
-        76 => wire__crate__api__Client_write_file_impl(port, ptr, rust_vec_len, data_len),
-        77 => wire__crate__api__files_now_default_impl(port, ptr, rust_vec_len, data_len),
-        78 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        79 => wire__crate__api__keep_impl(port, ptr, rust_vec_len, data_len),
-        80 => wire__crate__api__load_kept_impl(port, ptr, rust_vec_len, data_len),
-        81 => wire__crate__api__stats_default_impl(port, ptr, rust_vec_len, data_len),
+        9 => wire__crate__api__Client_change_fleet_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__api__Client_change_password_impl(port, ptr, rust_vec_len, data_len),
+        11 => wire__crate__api__Client_check_invite_impl(port, ptr, rust_vec_len, data_len),
+        15 => wire__crate__api__Client_download_impl(port, ptr, rust_vec_len, data_len),
+        19 => wire__crate__api__Client_enter_code_impl(port, ptr, rust_vec_len, data_len),
+        21 => wire__crate__api__Client_fleets_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__api__Client_leave_script_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__api__Client_log_in_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__api__Client_log_out_impl(port, ptr, rust_vec_len, data_len),
+        29 => wire__crate__api__Client_machine_key_impl(port, ptr, rust_vec_len, data_len),
+        32 => wire__crate__api__Client_new_enrollment_impl(port, ptr, rust_vec_len, data_len),
+        36 => wire__crate__api__Client_paste_picture_impl(port, ptr, rust_vec_len, data_len),
+        47 => wire__crate__api__Client_remove_machine_impl(port, ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__Client_run_impl(port, ptr, rust_vec_len, data_len),
+        52 => wire__crate__api__Client_run_scripts_impl(port, ptr, rust_vec_len, data_len),
+        53 => wire__crate__api__Client_save_script_impl(port, ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__Client_saved_scripts_impl(port, ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__Client_script_result_impl(port, ptr, rust_vec_len, data_len),
+        56 => wire__crate__api__Client_script_results_impl(port, ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__Client_share_impl(port, ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__Client_shares_impl(port, ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__Client_sign_up_impl(port, ptr, rust_vec_len, data_len),
+        67 => wire__crate__api__Client_start_fleet_impl(port, ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__Client_step_up_impl(port, ptr, rust_vec_len, data_len),
+        74 => wire__crate__api__Client_unshare_impl(port, ptr, rust_vec_len, data_len),
+        75 => wire__crate__api__Client_upload_impl(port, ptr, rust_vec_len, data_len),
+        76 => wire__crate__api__Client_waiting_scripts_impl(port, ptr, rust_vec_len, data_len),
+        79 => wire__crate__api__Client_write_file_impl(port, ptr, rust_vec_len, data_len),
+        80 => wire__crate__api__files_now_default_impl(port, ptr, rust_vec_len, data_len),
+        81 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        82 => wire__crate__api__keep_impl(port, ptr, rust_vec_len, data_len),
+        83 => wire__crate__api__load_kept_impl(port, ptr, rust_vec_len, data_len),
+        84 => wire__crate__api__stats_default_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5487,49 +5833,49 @@ fn pde_ffi_dispatcher_sync_impl(
         5 => wire__crate__api__Client_ask_outputs_impl(ptr, rust_vec_len, data_len),
         7 => wire__crate__api__Client_cancel_transfer_impl(ptr, rust_vec_len, data_len),
         8 => wire__crate__api__Client_change_config_impl(ptr, rust_vec_len, data_len),
-        11 => wire__crate__api__Client_choose_files_impl(ptr, rust_vec_len, data_len),
-        12 => wire__crate__api__Client_create_impl(ptr, rust_vec_len, data_len),
-        13 => wire__crate__api__Client_dismiss_transfer_impl(ptr, rust_vec_len, data_len),
-        15 => wire__crate__api__Client_elevate_scripts_impl(ptr, rust_vec_len, data_len),
-        16 => wire__crate__api__Client_end_process_impl(ptr, rust_vec_len, data_len),
-        17 => wire__crate__api__Client_enrolled_with_impl(ptr, rust_vec_len, data_len),
-        19 => wire__crate__api__Client_fingerprint_impl(ptr, rust_vec_len, data_len),
-        20 => wire__crate__api__Client_hand_key_impl(ptr, rust_vec_len, data_len),
-        21 => wire__crate__api__Client_install_update_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__api__Client_is_encrypted_impl(ptr, rust_vec_len, data_len),
-        24 => wire__crate__api__Client_list_files_impl(ptr, rust_vec_len, data_len),
-        28 => wire__crate__api__Client_move_mouse_impl(ptr, rust_vec_len, data_len),
-        29 => wire__crate__api__Client_mute_impl(ptr, rust_vec_len, data_len),
-        31 => wire__crate__api__Client_new_share_id_impl(ptr, rust_vec_len, data_len),
-        32 => wire__crate__api__Client_own_fingerprint_impl(ptr, rust_vec_len, data_len),
-        33 => wire__crate__api__Client_paste_impl(ptr, rust_vec_len, data_len),
-        35 => wire__crate__api__Client_place_transfers_impl(ptr, rust_vec_len, data_len),
-        36 => wire__crate__api__Client_power_impl(ptr, rust_vec_len, data_len),
-        37 => wire__crate__api__Client_press_button_impl(ptr, rust_vec_len, data_len),
-        38 => wire__crate__api__Client_press_key_impl(ptr, rust_vec_len, data_len),
-        39 => wire__crate__api__Client_press_sas_impl(ptr, rust_vec_len, data_len),
-        40 => wire__crate__api__Client_press_shortcut_impl(ptr, rust_vec_len, data_len),
-        41 => wire__crate__api__Client_reach_scripts_impl(ptr, rust_vec_len, data_len),
-        42 => wire__crate__api__Client_read_clipboard_impl(ptr, rust_vec_len, data_len),
-        43 => wire__crate__api__Client_read_config_impl(ptr, rust_vec_len, data_len),
-        44 => wire__crate__api__Client_relay_impl(ptr, rust_vec_len, data_len),
-        46 => wire__crate__api__Client_resume_impl(ptr, rust_vec_len, data_len),
-        47 => wire__crate__api__Client_retry_now_impl(ptr, rust_vec_len, data_len),
-        48 => wire__crate__api__Client_retry_transfer_impl(ptr, rust_vec_len, data_len),
-        55 => wire__crate__api__Client_select_display_impl(ptr, rust_vec_len, data_len),
-        56 => wire__crate__api__Client_select_output_impl(ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__Client_select_quality_impl(ptr, rust_vec_len, data_len),
-        58 => wire__crate__api__Client_send_script_impl(ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__Client_send_shell_impl(ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__Client_session_impl(ptr, rust_vec_len, data_len),
-        61 => wire__crate__api__Client_set_alerts_impl(ptr, rust_vec_len, data_len),
-        66 => wire__crate__api__Client_stop_impl(ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__Client_stop_scripts_impl(ptr, rust_vec_len, data_len),
-        68 => wire__crate__api__Client_trust_impl(ptr, rust_vec_len, data_len),
-        69 => wire__crate__api__Client_turn_wheel_impl(ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__Client_type_text_impl(ptr, rust_vec_len, data_len),
-        74 => wire__crate__api__Client_watch_impl(ptr, rust_vec_len, data_len),
-        75 => wire__crate__api__Client_watch_numbers_impl(ptr, rust_vec_len, data_len),
+        12 => wire__crate__api__Client_choose_files_impl(ptr, rust_vec_len, data_len),
+        13 => wire__crate__api__Client_create_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__api__Client_dismiss_transfer_impl(ptr, rust_vec_len, data_len),
+        16 => wire__crate__api__Client_elevate_scripts_impl(ptr, rust_vec_len, data_len),
+        17 => wire__crate__api__Client_end_process_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__api__Client_enrolled_with_impl(ptr, rust_vec_len, data_len),
+        20 => wire__crate__api__Client_fingerprint_impl(ptr, rust_vec_len, data_len),
+        22 => wire__crate__api__Client_hand_key_impl(ptr, rust_vec_len, data_len),
+        23 => wire__crate__api__Client_install_update_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__api__Client_is_encrypted_impl(ptr, rust_vec_len, data_len),
+        26 => wire__crate__api__Client_list_files_impl(ptr, rust_vec_len, data_len),
+        30 => wire__crate__api__Client_move_mouse_impl(ptr, rust_vec_len, data_len),
+        31 => wire__crate__api__Client_mute_impl(ptr, rust_vec_len, data_len),
+        33 => wire__crate__api__Client_new_id_impl(ptr, rust_vec_len, data_len),
+        34 => wire__crate__api__Client_own_fingerprint_impl(ptr, rust_vec_len, data_len),
+        35 => wire__crate__api__Client_paste_impl(ptr, rust_vec_len, data_len),
+        37 => wire__crate__api__Client_place_transfers_impl(ptr, rust_vec_len, data_len),
+        38 => wire__crate__api__Client_power_impl(ptr, rust_vec_len, data_len),
+        39 => wire__crate__api__Client_press_button_impl(ptr, rust_vec_len, data_len),
+        40 => wire__crate__api__Client_press_key_impl(ptr, rust_vec_len, data_len),
+        41 => wire__crate__api__Client_press_sas_impl(ptr, rust_vec_len, data_len),
+        42 => wire__crate__api__Client_press_shortcut_impl(ptr, rust_vec_len, data_len),
+        43 => wire__crate__api__Client_reach_scripts_impl(ptr, rust_vec_len, data_len),
+        44 => wire__crate__api__Client_read_clipboard_impl(ptr, rust_vec_len, data_len),
+        45 => wire__crate__api__Client_read_config_impl(ptr, rust_vec_len, data_len),
+        46 => wire__crate__api__Client_relay_impl(ptr, rust_vec_len, data_len),
+        48 => wire__crate__api__Client_resume_impl(ptr, rust_vec_len, data_len),
+        49 => wire__crate__api__Client_retry_now_impl(ptr, rust_vec_len, data_len),
+        50 => wire__crate__api__Client_retry_transfer_impl(ptr, rust_vec_len, data_len),
+        57 => wire__crate__api__Client_select_display_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__Client_select_output_impl(ptr, rust_vec_len, data_len),
+        59 => wire__crate__api__Client_select_quality_impl(ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__Client_send_script_impl(ptr, rust_vec_len, data_len),
+        61 => wire__crate__api__Client_send_shell_impl(ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__Client_session_impl(ptr, rust_vec_len, data_len),
+        63 => wire__crate__api__Client_set_alerts_impl(ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__Client_stop_impl(ptr, rust_vec_len, data_len),
+        70 => wire__crate__api__Client_stop_scripts_impl(ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__Client_trust_impl(ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__Client_turn_wheel_impl(ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__Client_type_text_impl(ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__Client_watch_impl(ptr, rust_vec_len, data_len),
+        78 => wire__crate__api__Client_watch_numbers_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5732,6 +6078,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Enrollment {
             self.code.into_into_dart().into_dart(),
             self.hash.into_into_dart().into_dart(),
             self.fleet.into_into_dart().into_dart(),
+            self.into.into_into_dart().into_dart(),
             self.fleet_binding.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -5765,6 +6112,62 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::FilesNow> for crate::api::Fil
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::Fleet {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.owner.into_into_dart().into_dart(),
+            self.owner_address.into_into_dart().into_dart(),
+            self.me.into_into_dart().into_dart(),
+            self.fleets.into_into_dart().into_dart(),
+            self.machines.into_into_dart().into_dart(),
+            self.groups.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Fleet {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::Fleet> for crate::api::Fleet {
+    fn into_into_dart(self) -> crate::api::Fleet {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::Fleets {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.all.into_into_dart().into_dart(),
+            self.problem.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Fleets {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::Fleets> for crate::api::Fleets {
+    fn into_into_dart(self) -> crate::api::Fleets {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::Group {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.permissions.into_into_dart().into_dart(),
+            self.covers.into_into_dart().into_dart(),
+            self.people.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Group {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::Group> for crate::api::Group {
+    fn into_into_dart(self) -> crate::api::Group {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::HandedKey {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -5777,6 +6180,23 @@ impl flutter_rust_bridge::IntoDart for crate::api::HandedKey {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::HandedKey {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::HandedKey> for crate::api::HandedKey {
     fn into_into_dart(self) -> crate::api::HandedKey {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::InnerFleet {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+            self.parent.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::InnerFleet {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::InnerFleet> for crate::api::InnerFleet {
+    fn into_into_dart(self) -> crate::api::InnerFleet {
         self
     }
 }
@@ -5796,6 +6216,22 @@ impl flutter_rust_bridge::IntoDart for crate::api::LeftScript {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::LeftScript {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::LeftScript> for crate::api::LeftScript {
     fn into_into_dart(self) -> crate::api::LeftScript {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::ListedMachine {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.fleet.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::ListedMachine {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::ListedMachine> for crate::api::ListedMachine {
+    fn into_into_dart(self) -> crate::api::ListedMachine {
         self
     }
 }
@@ -5855,6 +6291,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Machine {
             self.key_storage.into_into_dart().into_dart(),
             self.enroll_code.into_into_dart().into_dart(),
             self.enroll_proof.into_into_dart().into_dart(),
+            self.enroll_fleet.into_into_dart().into_dart(),
             self.connected_at.into_into_dart().into_dart(),
             self.last_seen.into_into_dart().into_dart(),
             self.access_ends.into_into_dart().into_dart(),
@@ -5868,6 +6305,24 @@ impl flutter_rust_bridge::IntoDart for crate::api::Machine {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Machine {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::Machine> for crate::api::Machine {
     fn into_into_dart(self) -> crate::api::Machine {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::Member {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.person.into_into_dart().into_dart(),
+            self.address.into_into_dart().into_dart(),
+            self.from.into_into_dart().into_dart(),
+            self.until.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Member {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::Member> for crate::api::Member {
+    fn into_into_dart(self) -> crate::api::Member {
         self
     }
 }
@@ -6493,6 +6948,7 @@ impl SseEncode for crate::api::Enrollment {
         <String>::sse_encode(self.code, serializer);
         <String>::sse_encode(self.hash, serializer);
         <String>::sse_encode(self.fleet, serializer);
+        <String>::sse_encode(self.into, serializer);
         <String>::sse_encode(self.fleet_binding, serializer);
     }
 }
@@ -6514,6 +6970,38 @@ impl SseEncode for crate::api::FilesNow {
         <Option<String>>::sse_encode(self.error, serializer);
         <Vec<crate::api::Transfer>>::sse_encode(self.transfers, serializer);
         <bool>::sse_encode(self.places, serializer);
+    }
+}
+
+impl SseEncode for crate::api::Fleet {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.owner, serializer);
+        <String>::sse_encode(self.owner_address, serializer);
+        <String>::sse_encode(self.me, serializer);
+        <Vec<crate::api::InnerFleet>>::sse_encode(self.fleets, serializer);
+        <Vec<crate::api::ListedMachine>>::sse_encode(self.machines, serializer);
+        <Vec<crate::api::Group>>::sse_encode(self.groups, serializer);
+    }
+}
+
+impl SseEncode for crate::api::Fleets {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <Vec<crate::api::Fleet>>::sse_encode(self.all, serializer);
+        <Option<String>>::sse_encode(self.problem, serializer);
+    }
+}
+
+impl SseEncode for crate::api::Group {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <Option<String>>::sse_encode(self.name, serializer);
+        <Vec<String>>::sse_encode(self.permissions, serializer);
+        <Vec<String>>::sse_encode(self.covers, serializer);
+        <Vec<crate::api::Member>>::sse_encode(self.people, serializer);
     }
 }
 
@@ -6539,6 +7027,15 @@ impl SseEncode for i64 {
     }
 }
 
+impl SseEncode for crate::api::InnerFleet {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.name, serializer);
+        <Option<String>>::sse_encode(self.parent, serializer);
+    }
+}
+
 impl SseEncode for crate::api::LeftScript {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6560,12 +7057,62 @@ impl SseEncode for Vec<String> {
     }
 }
 
+impl SseEncode for Vec<crate::api::Fleet> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::Fleet>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::Group> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::Group>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::InnerFleet> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::InnerFleet>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::ListedMachine> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::ListedMachine>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::Machine> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::Machine>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::Member> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::Member>::sse_encode(item, serializer);
         }
     }
 }
@@ -6700,6 +7247,14 @@ impl SseEncode for Vec<crate::api::WaitingScript> {
     }
 }
 
+impl SseEncode for crate::api::ListedMachine {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.fleet, serializer);
+    }
+}
+
 impl SseEncode for crate::api::LocalFile {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6752,12 +7307,23 @@ impl SseEncode for crate::api::Machine {
         <Option<String>>::sse_encode(self.key_storage, serializer);
         <Option<String>>::sse_encode(self.enroll_code, serializer);
         <Option<String>>::sse_encode(self.enroll_proof, serializer);
+        <Option<String>>::sse_encode(self.enroll_fleet, serializer);
         <Option<String>>::sse_encode(self.connected_at, serializer);
         <Option<i64>>::sse_encode(self.last_seen, serializer);
         <Option<i64>>::sse_encode(self.access_ends, serializer);
         <bool>::sse_encode(self.single_view, serializer);
         <Option<Vec<String>>>::sse_encode(self.watching, serializer);
         <Option<Vec<String>>>::sse_encode(self.tags, serializer);
+    }
+}
+
+impl SseEncode for crate::api::Member {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.person, serializer);
+        <String>::sse_encode(self.address, serializer);
+        <Option<i64>>::sse_encode(self.from, serializer);
+        <Option<i64>>::sse_encode(self.until, serializer);
     }
 }
 

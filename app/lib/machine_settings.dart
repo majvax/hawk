@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'add_machine.dart';
 import 'controls.dart';
 import 'enrollment.dart';
+import 'groups.dart';
+import 'kept.dart';
 import 'main.dart';
 import 'relay.dart';
 import 'permissions.dart';
@@ -36,6 +38,11 @@ class _MachineSettingsState extends State<MachineSettings> {
   /// The key it has in its fleet's list, which has the last word on it.
   String? _listed;
 
+  /// Where it can go when its code was made elsewhere, by path, and what's
+  /// chosen.
+  List<({String id, String path})> _places = const [];
+  String? _into;
+
   @override
   void initState() {
     super.initState();
@@ -50,10 +57,28 @@ class _MachineSettingsState extends State<MachineSettings> {
 
   Future<void> _look() async {
     final fleet = _machine.fleet;
-    if (fleet == null) return;
+    if (fleet == null) return _lookForPlaces();
     try {
       final key = await widget.client.machineKey(fleet: fleet, machine: _machine.id);
       if (mounted) setState(() => _listed = key ?? '');
+    } catch (error) {
+      if (mounted) setState(() => _error = describe(error));
+    }
+  }
+
+  Future<void> _lookForPlaces() async {
+    if (widget.check != null || _machine.enrollFleet == null) return;
+    try {
+      final all = (await widget.client.fleets()).all;
+      final fleet = all.where((fleet) => fleet.id == _machine.enrollFleet).firstOrNull;
+      if (!mounted || fleet == null) return;
+      setState(() {
+        _places = [
+          for (final node in fleet.tree)
+            if (fleet.may('fleet:${node.id}', 'machines.add')) (id: node.id, path: fleet.pathOf(node.id)),
+        ];
+        _into = _places.firstOrNull?.id;
+      });
     } catch (error) {
       if (mounted) setState(() => _error = describe(error));
     }
@@ -85,8 +110,18 @@ class _MachineSettingsState extends State<MachineSettings> {
 
   void _rename() => unawaited(_run(() => widget.client.send('PATCH', _path, {'name': _name.text.trim()})));
 
-  void _add(String key) =>
-      unawaited(_run(() => widget.client.addMachine(email: widget.account, machine: _machine.id, key: key)));
+  /// Where its code was for, if it was made here, or what's chosen.
+  void _add(String key) {
+    final made = switch (_machine.enrollCode) {
+      final hash? => kept.code(hash),
+      null => null,
+    };
+    final (fleet, into) = made == null ? (_machine.enrollFleet, _into) : (made.fleet, made.into);
+    if (fleet == null || into == null) {
+      return setState(() => _error = 'You may not add machines to the fleet its code was for.');
+    }
+    unawaited(_run(() => widget.client.addMachine(fleet: fleet, into: into, machine: _machine.id, key: key)));
+  }
 
   void _remove() => unawaited(
     _run(() async {
@@ -127,7 +162,7 @@ class _MachineSettingsState extends State<MachineSettings> {
           ),
         Block('Identity', children: [_fact('Key storage', keyStorageName(_machine)), _fact('Machine ID', _machine.id)]),
         if (_machine.fleet != null) ?_encryption(),
-        if (_machine.mine || _machine.fleet == null)
+        if (_machine.fleet == null || _machine.may('machines.remove'))
           Block(
             'Remove',
             children: [
@@ -183,8 +218,7 @@ class _MachineSettingsState extends State<MachineSettings> {
             children: [
               const Tag('In the fleet', tone: Hawk.ok),
               Text(
-                '${_machine.mine ? 'You signed' : 'Its owner signed'} this key into the fleet\'s list; every view is '
-                'checked against it.',
+                'This key was signed into the fleet\'s list by who added it; every view is checked against it.',
                 style: const TextStyle(color: Hawk.fg2),
               ),
             ],
@@ -193,17 +227,24 @@ class _MachineSettingsState extends State<MachineSettings> {
           const ErrorNote(mismatchWarning)
         else if (widget.check == KeyCheck.matches) ...[
           const Prose(
-            'It\'s the machine that used your enrollment code. Adding it to your fleet takes a fresh code from your '
+            'It\'s the machine that used your enrollment code. Adding it to the fleet takes a fresh code from your '
             'authenticator; until then nobody has access, you included.',
           ),
           HawkButton('Add it', look: Look.primary, onPressed: _busy ? null : () => _add(key)),
         ] else ...[
           const Prose(
-            'It isn\'t in your fleet yet, so nobody has access. The app or browser that made its enrollment code adds '
+            'It isn\'t in a fleet yet, so nobody has access. The app or browser that made its enrollment code adds '
             'it. From here, first compare this fingerprint with the one on the machine: the line "machine key '
             'fingerprint" in C:\\ProgramData\\HawkAgent\\hawk-agent.log on Windows, or sudo hawk-agent fingerprint on '
             'Linux.',
           ),
+          if (_places.length > 1)
+            Select(
+              label: 'Into',
+              options: [for (final (:id, :path) in _places) (id, path)],
+              value: _into!,
+              onChanged: (into) => setState(() => _into = into),
+            ),
           HawkButton('The fingerprints match: add it', onPressed: _busy ? null : () => _add(key)),
         ],
       ],

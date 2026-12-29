@@ -13,6 +13,7 @@ import 'controls.dart';
 import 'enrollment.dart';
 import 'fleet.dart';
 import 'fleet_view.dart';
+import 'fleets_page.dart';
 import 'format.dart';
 import 'live_tabs.dart';
 import 'kept.dart';
@@ -55,6 +56,7 @@ enum _Tab {
 
 enum _Page {
   machines('Machines'),
+  fleets('Fleets'),
   scripts('Scripts'),
   settings('Settings'),
   admin('Admin');
@@ -90,7 +92,10 @@ class _MachinesPageState extends State<MachinesPage> {
   bool _viewing = false;
 
   /// The overview's numbers, and the stretch of time it shows.
-  late final _fleet = Fleet(widget.client);
+  late final _fleet = Numbers(widget.client);
+
+  /// On the Fleets page.
+  Open? _openFleet;
   HistoryRange _range = HistoryRange.last1h;
 
   /// From any page: a script goes on, and its results come in.
@@ -117,6 +122,9 @@ class _MachinesPageState extends State<MachinesPage> {
 
   /// The code on show, and the machine that used it.
   NewCode? _code;
+
+  /// The fleet it's for, by name, if it was chosen.
+  String? _into;
   String? _added;
   String? _addError;
   bool _adding = false;
@@ -289,22 +297,31 @@ class _MachinesPageState extends State<MachinesPage> {
     _leave(null);
   }
 
-  Future<void> _add() async {
+  /// For the fleet [into], in the top one [fleet]; without those, for this
+  /// account's own.
+  Future<void> _add({String? fleet, String? into, String? name}) async {
     setState(() {
       _adding = true;
       _addError = null;
     });
     final client = widget.client;
     try {
-      final made = await confirmed(context, client, () => client.newEnrollment(email: widget.account));
+      final made = await confirmed(
+        context,
+        client,
+        () => client.newEnrollment(email: widget.account, fleet: fleet, into: into),
+      );
       if (made == null || !mounted) return;
       // First: a machine that uses it is checked against it, whenever that is.
-      tryKeeping(kept.codeMade(made.hash, made.code));
-      final body = {'codeHash': made.hash, 'fleet': made.fleet, 'fleetBinding': made.fleetBinding};
+      tryKeeping(kept.codeMade(made.hash, made.code, fleet: made.fleet, into: made.into));
+      final body = {'codeHash': made.hash, 'fleet': made.fleet, 'into': made.into, 'fleetBinding': made.fleetBinding};
       final answer = await confirmed(context, client, () => client.send('POST', '/api/machines/enroll', body));
       if (answer case {'expiresAt': final int expiresAt, 'relayPin': final String? pin} when mounted) {
         setState(() {
           _code = (code: made.code, hash: made.hash, expiresAt: expiresAt, pin: pin);
+          _into = name;
+          _selected = null;
+          _page = _Page.machines;
           _added = null;
         });
       }
@@ -316,32 +333,32 @@ class _MachinesPageState extends State<MachinesPage> {
   }
 
   /// A new machine that used a code made here proves its key with it. Then
-  /// it's put in this account's fleet with that key, and can be used.
+  /// it's put in the fleet the code was for with that key, and can be used.
   void _checkKey(Machine machine) {
     if (machine.fleet != null || _checks.containsKey(machine.id)) return;
     final (hash, key, proof) = (machine.enrollCode, machine.publicKey, machine.enrollProof);
     if (hash == null || key == null || proof == null) return;
     final code = kept.code(hash);
     if (code == null) return;
-    final matches = widget.client.enrolledWith(code: code, key: key, proof: proof);
+    final matches = widget.client.enrolledWith(code: code.code, key: key, proof: proof);
     setState(() {
       _checks[machine.id] = matches ? KeyCheck.matches : KeyCheck.mismatch;
       if (hash == _code?.hash) _added = machine.id;
     });
-    if (matches) unawaited(_put(machine, key, hash));
+    if (matches) unawaited(_put(machine, key, hash, code.fleet, code.into));
   }
 
-  Future<void> _put(Machine machine, String key, String hash) async {
+  Future<void> _put(Machine machine, String key, String hash, String fleet, String into) async {
     try {
       final done = await confirmed(
         context,
         widget.client,
         () async {
-          await widget.client.addMachine(email: widget.account, machine: machine.id, key: key);
+          await widget.client.addMachine(fleet: fleet, into: into, machine: machine.id, key: key);
           return true;
         },
         why:
-            '${machine.name} connected with your code, and its key matches. Add it to your fleet, so that it can be used.',
+            '${machine.name} connected with your code, and its key matches. Add it to the fleet, so that it can be used.',
       );
       if (done == true) tryKeeping(kept.codeDone(hash));
     } catch (error) {
@@ -385,9 +402,9 @@ class _MachinesPageState extends State<MachinesPage> {
       if (machine.canSeeConfig) _Tab.config,
       if (machine.mine || (machine.hasMetrics && machine.may('alerts.see'))) _Tab.alerts,
       _Tab.activity,
-      if (machine.mine) _Tab.sharing,
+      if (machine.may('access.see') || machine.may('access.share')) _Tab.sharing,
     ],
-    if (machine.mine || machine.fleet == null || machine.may('machine.rename')) _Tab.machine,
+    if (machine.fleet == null || machine.may('machine.rename') || machine.may('machines.remove')) _Tab.machine,
   ];
 
   // --- Layout ----------------------------------------------------------------
@@ -405,6 +422,15 @@ class _MachinesPageState extends State<MachinesPage> {
     final Widget body = switch (selected) {
       _ when setup => RequiredTwoFactor(client: widget.client, email: widget.account, onDone: _nowHasTwoFactor),
       _ when _page == _Page.admin && admin => AdminPage(client: widget.client, me: _account!),
+      _ when _page == _Page.fleets => FleetsPage(
+        client: widget.client,
+        account: widget.account,
+        machines: _machines,
+        wide: wide,
+        open: _openFleet,
+        onOpen: (open) => setState(() => _openFleet = open),
+        onAdd: ({required fleet, required into, required name}) => _add(fleet: fleet, into: into, name: name),
+      ),
       _ when _page == _Page.scripts => ScriptsPage(
         client: widget.client,
         runner: _scripts,
@@ -442,7 +468,9 @@ class _MachinesPageState extends State<MachinesPage> {
       onPopInvokedWithResult: (popped, _) {
         if (popped) return;
         setState(() {
-          if (_page != _Page.machines) {
+          if (_page == _Page.fleets && !wide && _openFleet != null) {
+            _openFleet = null;
+          } else if (_page != _Page.machines) {
             _page = _Page.machines;
           } else if (selected != null) {
             _selected = null;
@@ -479,6 +507,7 @@ class _MachinesPageState extends State<MachinesPage> {
     key: ValueKey(_code!.hash),
     client: widget.client,
     code: _code!,
+    into: _into,
     added: _machine(_added),
     check: _checks[_added],
     onOpen: () => setState(() {
@@ -489,7 +518,7 @@ class _MachinesPageState extends State<MachinesPage> {
   );
 
   Widget _addButton({Look look = Look.plain, bool small = false}) =>
-      HawkButton('Add machine', look: look, small: small, onPressed: _adding ? null : _add);
+      HawkButton('Add machine', look: look, small: small, onPressed: _adding ? null : () => _add());
 
   static bool _runsScripts(Machine machine) => hasAsAny(machine.permissions, 'scripts.run');
 
@@ -895,7 +924,7 @@ class _MachinesPageState extends State<MachinesPage> {
   }
 
   String? _hint(Machine machine) => switch (machine) {
-    Machine(fleet: null) => 'It isn\'t in your fleet yet, so nobody has access to it, you included.',
+    Machine(fleet: null) => 'It isn\'t in a fleet yet, so nobody has access to it, you included.',
     Machine(online: false) => 'It connects by itself once it\'s on and has a network.',
     Machine(hasScreen: false) => 'This machine has no screen.',
     Machine(canView: false) => 'Your access is to other things than its screen.',

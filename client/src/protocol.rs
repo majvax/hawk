@@ -48,6 +48,8 @@ pub struct Machine {
     /// [`crate::enrollment::Code::was_used_by`].
     pub enroll_code_hash: Option<String>,
     pub enroll_binding: Option<String>,
+    /// And the top fleet the code was for.
+    pub enroll_fleet: Option<String>,
     /// Since when it's online, as RFC 3339.
     pub connected_at: Option<String>,
     pub version: Option<String>,

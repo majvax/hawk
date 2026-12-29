@@ -16,6 +16,7 @@ class AddMachine extends StatefulWidget {
     super.key,
     required this.client,
     required this.code,
+    required this.into,
     required this.added,
     required this.check,
     required this.onOpen,
@@ -24,6 +25,9 @@ class AddMachine extends StatefulWidget {
 
   final Client client;
   final NewCode code;
+
+  /// The fleet it goes in, by name, if it was chosen.
+  final String? into;
 
   /// The machine that used the code, if one did.
   final Machine? added;
@@ -66,7 +70,12 @@ class _AddMachineState extends State<AddMachine> {
         children: [
           Row(
             children: [
-              Expanded(child: Text('Add a machine', style: Theme.of(context).textTheme.titleLarge)),
+              Expanded(
+                child: Text(
+                  'Add a machine${widget.into == null ? '' : ' to ${widget.into}'}',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+              ),
               HawkButton('Done', small: true, onPressed: widget.onDone),
             ],
           ),
@@ -84,7 +93,7 @@ class _AddMachineState extends State<AddMachine> {
               const Prose(
                 'On the PC, put this file in the same folder as hawk-setup.exe from the release, and run it: the values '
                 'below are filled in. Until the code is used or expires, whoever has the file can add a machine to your '
-                'account.',
+                'fleet.',
               ),
               Row(
                 spacing: 10,
@@ -115,7 +124,7 @@ class _AddMachineState extends State<AddMachine> {
             ]),
             _step(3, const [
               Prose(
-                'The machine shows up here once it connects, and this app adds it to your fleet, once its key matches the code. That can take a fresh code from your authenticator.',
+                'The machine shows up here once it connects, and this app adds it to the fleet, once its key matches the code. That can take a fresh code from your authenticator.',
               ),
               Row(
                 mainAxisSize: MainAxisSize.min,

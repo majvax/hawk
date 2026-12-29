@@ -9,13 +9,26 @@ import 'widgets.dart';
 /// What someone may do on a machine: a ready-made set to start from, and a
 /// tick for each thing. As in dashboard/src/pages/PermissionPicker.tsx.
 class PermissionPicker extends StatefulWidget {
-  const PermissionPicker({super.key, required this.value, required this.fits, required this.onChanged});
+  const PermissionPicker({
+    super.key,
+    required this.value,
+    required this.fits,
+    required this.onChanged,
+    this.most,
+    this.wide = false,
+  });
 
   final List<String> value;
 
   /// Whether the machine has a part: what's about the others isn't shown.
   final bool Function(String part) fits;
   final ValueChanged<List<String>> onChanged;
+
+  /// What whoever gives it has: nobody gives more. Everything, if left out.
+  final List<String>? most;
+
+  /// For a fleet, and not one machine.
+  final bool wide;
 
   @override
   State<PermissionPicker> createState() => _PermissionPickerState();
@@ -30,6 +43,8 @@ class _PermissionPickerState extends State<PermissionPicker> {
 
   List<String> get value => widget.value;
   ValueChanged<List<String>> get onChanged => widget.onChanged;
+
+  bool _canGive(String permission) => widget.most == null || has(widget.most!, permission);
 
   @override
   void dispose() {
@@ -66,19 +81,21 @@ class _PermissionPickerState extends State<PermissionPicker> {
           runSpacing: 6,
           children: [
             for (final (name, set) in setsFor(fits))
-              Semantics(
-                selected: same(value, set),
-                child: HawkButton(
-                  name,
-                  small: true,
-                  look: same(value, set) ? Look.primary : Look.plain,
-                  onPressed: () => onChanged(set),
+              if (set.every(_canGive))
+                Semantics(
+                  selected: same(value, set),
+                  child: HawkButton(
+                    name,
+                    small: true,
+                    look: same(value, set) ? Look.primary : Look.plain,
+                    onPressed: () => onChanged(set),
+                  ),
                 ),
-              ),
           ],
         ),
         _columns([
-          for (final section in sectionsFor(fits)) [Label(section.name), for (final tick in section.ticks) _tick(tick)],
+          for (final section in sectionsFor(fits, wide: widget.wide))
+            [Label(section.name), for (final tick in section.ticks) _tick(tick)],
         ]),
         if (accounts.isNotEmpty) ...[
           const Column(
@@ -137,6 +154,8 @@ class _PermissionPickerState extends State<PermissionPicker> {
     hint: tick.hint,
     value: has(value, tick.id),
     // It's in "any account" then, and goes with that.
-    onChanged: implied(value, tick.id) ? null : (on) => onChanged(ticked(value, tick.id, on: on)),
+    onChanged: implied(value, tick.id) || (!has(value, tick.id) && !_canGive(tick.id))
+        ? null
+        : (on) => onChanged(ticked(value, tick.id, on: on)),
   );
 }

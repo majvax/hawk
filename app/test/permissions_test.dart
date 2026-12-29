@@ -23,14 +23,14 @@ void main() {
     final from = dashboard.indexOf('export const SECTIONS');
     final theirs =
         RegExp(
-              r'\{\s*id: "([^"]+)",\s*label: "([^"]+)"(?:,\s*hint:\s*"([^"]+)")?(?:,\s*needs: "([^"]+)")?(?:,\s*feature: "([^"]+)")?',
+              r'\{\s*id: "([^"]+)",\s*label: "([^"]+)"(?:,\s*hint:\s*"([^"]+)")?(?:,\s*needs: "([^"]+)")?(?:,\s*feature: "([^"]+)")?(,\s*wide: true)?',
             )
             .allMatches(dashboard.substring(from, dashboard.indexOf('const TICKS')))
-            .map((match) => [match[1], match[2], match[3], match[4], match[5]])
+            .map((match) => [match[1], match[2], match[3], match[4], match[5], match[6] != null])
             .toList();
     expect([
       for (final section in sections)
-        for (final tick in section.ticks) [tick.id, tick.label, tick.hint, tick.needs, tick.part],
+        for (final tick in section.ticks) [tick.id, tick.label, tick.hint, tick.needs, tick.part, tick.wide],
     ], theirs);
     // And what's done as an account, with how that's put.
     String quoted(String? text) => text == null ? '' : '"$text"';
