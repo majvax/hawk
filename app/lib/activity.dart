@@ -49,8 +49,7 @@ const _labels = {
   'user_enabled': (Category.account, 'Account enabled'),
   'invite_created': (Category.account, 'Invite created'),
   'invite_revoked': (Category.account, 'Invite revoked'),
-  'mfa_policy_changed': (Category.account, 'Two-factor policy changed'),
-  'recommendation_changed': (Category.machines, 'Recommendation for new machines changed'),
+  'relay_setting_changed': (Category.account, 'Relay setting changed'),
   'relay_group_created': (Category.account, 'Relay group made'),
   'relay_group_changed': (Category.account, 'Relay group changed'),
   'relay_group_removed': (Category.account, 'Relay group removed'),
@@ -166,10 +165,7 @@ class Happening {
     }
     if (details['settings'] case final String settings) parts.add(settingsText(settings));
     if (on('singleView')) parts.add('one visit');
-    if (details['requireMfa'] case final bool required) parts.add(required ? 'required' : 'optional');
-    if (details['trustedDeviceDays'] case final int days) {
-      parts.add(days == 0 ? 'no trusted browsers' : 'browsers trusted for $days ${days == 1 ? 'day' : 'days'}');
-    }
+    if (details['value'] case final String value) parts.add(value);
     return parts.join(' · ');
   }
 }

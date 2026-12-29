@@ -38,7 +38,7 @@ void main() {
     expect(activityPath(machine: 'a b', before: 40, limit: 50), '/api/audit?machine=a+b&before=40&limit=50');
     expect(
       activityPath(category: Category.machines, since: 10),
-      '/api/audit?kind=recommendation_changed%2Cmachine_enrolled%2Cmachine_renamed%2Cmachine_removed%2Cmachine_moved%2Cfleet_created%2Cfleet_renamed%2Cfleet_settings_changed%2Cfleet_removed%2C'
+      '/api/audit?kind=machine_enrolled%2Cmachine_renamed%2Cmachine_removed%2Cmachine_moved%2Cfleet_created%2Cfleet_renamed%2Cfleet_settings_changed%2Cfleet_removed%2C'
       'group_created%2Cgroup_changed%2Cgroup_removed%2Cgroup_joined%2Cgroup_left%2Cchange_proposed%2Cchange_agreed%2Cproposal_dropped%2Csecond_person_changed%2Cshare_granted%2Cshare_revoked&since=10',
     );
   });
@@ -67,9 +67,8 @@ void main() {
       event('machine_renamed', {'name': 'Study'}): 'to "Study"',
       event('mfa_added', {'factor': 'passkey', 'name': 'YubiKey'}): 'passkey · "YubiKey"',
       event('step_up', {'factor': 'passkey'}): 'with a passkey',
-      event('mfa_policy_changed', {'trustedDeviceDays': 0}): 'no trusted browsers',
-      event('mfa_policy_changed', {'trustedDeviceDays': 1}): 'browsers trusted for 1 day',
-      event('mfa_policy_changed', {'trustedDeviceDays': 7}): 'browsers trusted for 7 days',
+      event('relay_setting_changed', {'name': 'Keeping: Activity', 'value': '365 days'}):
+          '"Keeping: Activity" · 365 days',
     };
     for (final MapEntry(key: happening, value: words) in cases.entries) {
       expect(happening.details, words);

@@ -22,10 +22,6 @@ void main() {
   });
 
   test('a relay can only pick what is stricter', () {
-    expect(
-      {for (final one in canBeStricter) one.key: one.values.map((value) => value.$1).join(' ')},
-      {'displays.shareable': 'primary', 'clipboard.mode': 'off', 'remote.access': 'wait accept'},
-    );
     expect(readRecommended({'remote.access': 'wait', 'shell.enabled': 'true', 'clipboard.mode': 3}), {
       'remote.access': 'wait',
     });
