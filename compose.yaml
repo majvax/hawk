@@ -28,8 +28,7 @@ services:
       # and its docs), "dashboard,website", or "none" for the apps only.
       # HAWK_FRONTEND: dashboard,website
       HAWK_BACKUP_DIR: /var/lib/hawk-backups
-      HAWK_BACKUP_INTERVAL: "24"   # hours
-      HAWK_BACKUP_KEEP: "7"
+      # How often, and how many are kept: Admin > Keeping in the dashboard.
       # Metrics on a port of their own, with a token. Inside the container
       # it has to listen on every interface for the port mapping to reach it.
       # HAWK_METRICS_ADDR: 0.0.0.0:9100

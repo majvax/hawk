@@ -1845,9 +1845,9 @@ mod tests {
             audit,
             passkeys: Arc::new(Passkeys::new(Some(&config()))),
             account_refusals: Arc::default(),
-            alerts: Arc::new(crate::machine_alerts::Teller::new(false, None).unwrap()),
+            alerts: Arc::new(crate::machine_alerts::Teller::new(None).unwrap()),
             fleets: crate::fleets::Fleets::default(),
-            results_bytes: 0,
+            settings: Arc::new(crate::settings::Settings::of(&[("limits.results", "0")])),
         };
         (state, events)
     }
@@ -1914,7 +1914,7 @@ mod tests {
     #[tokio::test]
     async fn register_step_up_and_sign_in() {
         let (state, mut events) = test_state();
-        state.db.call(|conn| db::set_setting(conn, "require_mfa", "1")).await.unwrap();
+        state.db.call(|conn| db::set_setting(conn, crate::settings::TWO_FACTOR, crate::settings::ON)).await.unwrap();
         let current = user(&state, 1).await;
         assert!(current.must_set_up_mfa());
         let mut authenticator = SoftKey::new();

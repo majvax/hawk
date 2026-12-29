@@ -22,6 +22,7 @@ use serde::de::DeserializeOwned;
 
 use super::{ActivityLine, GroupLine, MachineLine, Request, Status, UserLine};
 use crate::auth;
+use crate::settings::{Kind, SettingView};
 
 /// How often it asks again.
 const REFRESH: Duration = Duration::from_secs(2);
@@ -35,10 +36,12 @@ enum Tab {
     Machines,
     Activity,
     Groups,
+    Settings,
 }
 
 impl Tab {
-    const ALL: [Self; 5] = [Self::Overview, Self::Users, Self::Machines, Self::Activity, Self::Groups];
+    const ALL: [Self; 6] =
+        [Self::Overview, Self::Users, Self::Machines, Self::Activity, Self::Groups, Self::Settings];
 
     fn index(self) -> usize {
         Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
@@ -58,6 +61,10 @@ enum Popup {
     /// The groups by number, and whether the account is in each: a number
     /// asks to change that.
     Groups { email: String, groups: Vec<(String, bool)> },
+    /// A setting's values by number.
+    Choose { id: String, label: String, options: Vec<(String, String)>, value: String },
+    /// A setting's value, typed.
+    Type { id: String, label: String, hint: String, text: String },
     /// Gone at any key.
     Message { title: &'static str, text: String },
 }
@@ -84,6 +91,7 @@ struct Screen {
     machines: Vec<MachineLine>,
     activity: Vec<ActivityLine>,
     groups: Vec<GroupLine>,
+    settings: Vec<SettingView>,
     /// The chosen row of each tab's table.
     chosen: [TableState; Tab::ALL.len()],
     popup: Option<Popup>,
@@ -106,6 +114,7 @@ impl Screen {
             machines: Vec::new(),
             activity: Vec::new(),
             groups: Vec::new(),
+            settings: Vec::new(),
             chosen: std::array::from_fn(|_| TableState::new()),
             popup: None,
             busy: None,
@@ -122,6 +131,7 @@ impl Screen {
             Tab::Overview => {}
             Tab::Users => questions.extend([Request::Users, Request::Groups]),
             Tab::Groups => questions.push(Request::Groups),
+            Tab::Settings => questions.push(Request::Settings),
             Tab::Machines => questions.push(Request::Machines),
             Tab::Activity => questions.push(Request::Activity),
         }
@@ -137,6 +147,7 @@ impl Screen {
                     Request::Machines => self.machines = read(value)?,
                     Request::Activity => self.activity = read(value)?,
                     Request::Groups => self.groups = read(value)?,
+                    Request::Settings => self.settings = read(value)?,
                     _ => {}
                 }
             }
@@ -188,11 +199,20 @@ impl Screen {
             Tab::Machines => self.machines.len(),
             Tab::Activity => self.activity.len(),
             Tab::Groups => self.groups.len(),
+            Tab::Settings => self.settings.len(),
         }
     }
 
     fn chosen_user(&self) -> Option<&UserLine> {
         self.users.get(self.chosen[Tab::Users.index()].selected()?)
+    }
+
+    fn chosen_setting(&self) -> Option<&SettingView> {
+        self.settings.get(self.chosen[Tab::Settings.index()].selected()?)
+    }
+
+    fn set(&mut self, setting: String, value: Option<String>) -> Effect {
+        self.act(Action::Ask(Request::Set { setting, value }))
     }
 
     fn go(&mut self, tab: Tab) -> Effect {
@@ -229,6 +249,22 @@ impl Screen {
             return if key.code == KeyCode::Char('c') { Effect::Quit } else { Effect::None };
         }
         match self.popup.take() {
+            Some(Popup::Type { id, label, hint, mut text }) => {
+                match key.code {
+                    KeyCode::Enter => return self.set(id, Some(text)),
+                    KeyCode::Esc => return Effect::None,
+                    KeyCode::Backspace => _ = text.pop(),
+                    KeyCode::Char(character) if text.len() < LONGEST_VALUE => text.push(character),
+                    _ => {}
+                }
+                self.popup = Some(Popup::Type { id, label, hint, text });
+                return Effect::None;
+            }
+            Some(Popup::Choose { id, options, .. }) => {
+                let KeyCode::Char(digit @ '1'..='9') = key.code else { return Effect::None };
+                let chosen = options.into_iter().nth(digit as usize - '1' as usize);
+                return chosen.map_or(Effect::None, |(value, _)| self.set(id, Some(value)));
+            }
             Some(Popup::Confirm { action, .. }) if key.code == KeyCode::Char('y') => return self.act(action),
             Some(Popup::Groups { email, groups }) => {
                 let KeyCode::Char(digit @ '1'..='9') = key.code else { return Effect::None };
@@ -249,7 +285,7 @@ impl Screen {
             KeyCode::Char('q') | KeyCode::Esc => return Effect::Quit,
             KeyCode::Tab | KeyCode::Right => return self.go(self.tab.along(1)),
             KeyCode::BackTab | KeyCode::Left => return self.go(self.tab.along(Tab::ALL.len() - 1)),
-            KeyCode::Char(digit @ '1'..='5') => return self.go(Tab::ALL[digit as usize - '1' as usize]),
+            KeyCode::Char(digit @ '1'..='6') => return self.go(Tab::ALL[digit as usize - '1' as usize]),
             KeyCode::Down | KeyCode::Char('j') => return self.step(1),
             KeyCode::Up | KeyCode::Char('k') => return self.step(-1),
             KeyCode::PageDown => return self.step(10),
@@ -271,6 +307,28 @@ impl Screen {
                 "Look for a newer release and install it? Everyone is disconnected while the relay restarts.".into(),
                 Action::Update,
             ),
+            KeyCode::Enter if self.tab == Tab::Settings => {
+                let Some(setting) = self.chosen_setting().cloned() else { return Effect::None };
+                let SettingView { id, label, hint, value, kind, .. } = setting;
+                self.popup = Some(match kind {
+                    Kind::Switch => {
+                        let options = [("on", "On"), ("off", "Off")].map(|(value, name)| (value.to_owned(), name.to_owned()));
+                        Popup::Choose { id, label, options: options.into(), value }
+                    }
+                    Kind::Choice { options } => Popup::Choose { id, label, options, value },
+                    Kind::Number { least, most, unit, .. } => {
+                        Popup::Type { id, label, hint: format!("{least} to {most} {unit}. {hint}"), text: value }
+                    }
+                    Kind::Networks => Popup::Type { id, label, hint: format!("{hint} With commas between them."), text: value },
+                });
+                Effect::None
+            }
+            KeyCode::Char('r') if self.tab == Tab::Settings => {
+                let Some(setting) = self.chosen_setting().filter(|setting| setting.changed) else { return Effect::None };
+                let question = format!("Set “{}” back to {}?", setting.label, setting.start);
+                let request = Request::Set { setting: setting.id.clone(), value: None };
+                self.confirm(question, Action::Ask(request))
+            }
             KeyCode::Char('g') if self.tab == Tab::Users => {
                 let Some(email) = self.chosen_user().map(|user| user.email.clone()) else { return Effect::None };
                 let groups = self.groups.iter().map(|group| (group.name.clone(), group.people.contains(&email)));
@@ -317,6 +375,7 @@ impl Screen {
             format!("3 machines {online}/{pcs}"),
             "4 Activity".to_owned(),
             "5 Groups".to_owned(),
+            "6 Settings".to_owned(),
         ];
         let tabs = Tabs::new(titles)
             .select(self.tab.index())
@@ -334,6 +393,7 @@ impl Screen {
             Tab::Machines => self.draw_machines(frame, body, now),
             Tab::Activity => self.draw_activity(frame, body),
             Tab::Groups => self.draw_groups(frame, body),
+            Tab::Settings => self.draw_settings(frame, body),
         }
         self.draw_bottom(frame, bottom);
         self.draw_popup(frame);
@@ -425,6 +485,16 @@ impl Screen {
         frame.render_stateful_widget(table, area, &mut self.chosen[Tab::Groups.index()]);
     }
 
+    fn draw_settings(&mut self, frame: &mut Frame, area: Rect) {
+        let rows = self.settings.iter().map(|setting| {
+            let start = if setting.changed { format!("was {}", setting.start) } else { String::new() };
+            Row::new([setting.part.clone(), setting.label.clone(), setting.shown.clone(), start])
+        });
+        let widths = [Constraint::Length(12), Constraint::Fill(3), Constraint::Fill(2), Constraint::Fill(2)];
+        let table = table(["Part", "Setting", "Now", ""], widths, rows.collect());
+        frame.render_stateful_widget(table, area, &mut self.chosen[Tab::Settings.index()]);
+    }
+
     fn draw_bottom(&self, frame: &mut Frame, area: Rect) {
         let [state, keys] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
         // Before the first answer, the reason takes the body.
@@ -438,6 +508,12 @@ impl Screen {
         if self.tab == Tab::Users {
             let disabled = self.chosen_user().is_some_and(|user| user.disabled);
             hints.extend([("d", if disabled { "enable" } else { "disable" }), ("t", "reset two-factor"), ("g", "groups")]);
+        }
+        if self.tab == Tab::Settings {
+            hints.push(("Enter", "change"));
+            if self.chosen_setting().is_some_and(|setting| setting.changed) {
+                hints.push(("r", "set back"));
+            }
         }
         hints.push(("q", "quit"));
         let hints = hints.into_iter().flat_map(|(key, does)| {
@@ -458,6 +534,17 @@ impl Screen {
                 listed = format!("{email}\n\n{}", groups.iter().take(9).enumerate().map(line).collect::<String>());
                 ("Groups", &listed, "a number to put in or take out   any other key to close")
             }
+            Some(Popup::Choose { label, options, value, .. }) => {
+                let line = |(at, (one, name)): (usize, &(String, String))| {
+                    format!("{} {} {name}\n", at + 1, if one == value { "(*)" } else { "( )" })
+                };
+                listed = format!("{label}\n\n{}", options.iter().enumerate().map(line).collect::<String>());
+                ("Change it", &listed, "a number to choose   any other key to close")
+            }
+            Some(Popup::Type { label, hint, text, .. }) => {
+                listed = format!("{label}\n{hint}\n\n> {text}_");
+                ("Change it", &listed, "Enter to set   Esc to close")
+            }
             Some(Popup::Confirm { question, .. }) => ("Sure?", question, "y yes   any other key no"),
             Some(Popup::Message { title, text }) => (*title, text, "any key to close"),
         };
@@ -475,6 +562,8 @@ impl Screen {
     }
 }
 
+/// As long as a full list of networks, with room left in a request.
+const LONGEST_VALUE: usize = 16 * 1024;
 const DIM: Style = Style::new().fg(Color::DarkGray);
 
 /// The most lines `text` takes at `width`, words kept whole.
@@ -660,7 +749,7 @@ mod tests {
         assert_eq!(screen.questions(), [Request::Status, Request::Users, Request::Groups]);
         press(&mut screen, KeyCode::Left);
         press(&mut screen, KeyCode::Left);
-        assert_eq!(screen.tab, Tab::Groups);
+        assert_eq!(screen.tab, Tab::Settings);
         assert_eq!(press(&mut screen, KeyCode::Char('q')), Effect::Quit);
         assert_eq!(screen.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Effect::Quit);
     }
@@ -703,6 +792,42 @@ mod tests {
         press(&mut screen, KeyCode::Char('5'));
         let shown = drawn(&mut screen, 90, 20);
         assert!(shown.contains("everything") && shown.contains("sam@example.com"), "{shown}");
+    }
+
+    #[test]
+    fn settings_are_chosen_typed_and_set_back() {
+        let mut screen = with_users(json!([]));
+        press(&mut screen, KeyCode::Char('6'));
+        assert_eq!(screen.questions(), [Request::Status, Request::Settings]);
+        let one = |id: &str, kind: serde_json::Value, value: &str, changed: bool| {
+            json!({ "id": id, "part": "Keeping", "label": id, "hint": "", "kind": kind, "value": value,
+                    "shown": value, "start": "90", "changed": changed, "may": true })
+        };
+        let number = json!({ "type": "number", "least": 0, "most": 100, "unit": "days", "zero": null });
+        let settings = json!([one("a.switch", json!({ "type": "switch" }), "off", false), one("a.number", number, "30", true)]);
+        screen.refreshed(Ok(vec![(Request::Settings, settings)]));
+        let set = |setting: &str, value: Option<&str>| {
+            Effect::Do(Action::Ask(Request::Set { setting: setting.into(), value: value.map(str::to_owned) }))
+        };
+        press(&mut screen, KeyCode::Enter);
+        let shown = drawn(&mut screen, 90, 20);
+        assert!(shown.contains("1 ( ) On") && shown.contains("2 (*) Off"), "{shown}");
+        assert_eq!(press(&mut screen, KeyCode::Char('1')), set("a.switch", Some("on")));
+        screen.busy = None;
+
+        press(&mut screen, KeyCode::Down);
+        press(&mut screen, KeyCode::Enter);
+        // Every key is text here, `q` and the tabs' numbers too.
+        for code in [KeyCode::Backspace, KeyCode::Char('q'), KeyCode::Backspace, KeyCode::Char('6')] {
+            assert_eq!(press(&mut screen, code), Effect::None);
+        }
+        assert!(drawn(&mut screen, 90, 20).contains("> 36_"));
+        assert_eq!(press(&mut screen, KeyCode::Enter), set("a.number", Some("36")));
+        screen.busy = None;
+        press(&mut screen, KeyCode::Enter);
+        assert_eq!(press(&mut screen, KeyCode::Esc), Effect::None);
+        press(&mut screen, KeyCode::Char('r'));
+        assert_eq!(press(&mut screen, KeyCode::Char('y')), set("a.number", None));
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! Scheduled backups of the database: `HAWK_BACKUP_DIR`, every
-//! `HAWK_BACKUP_INTERVAL` hours, the newest `HAWK_BACKUP_KEEP` kept.
+//! Scheduled backups of the database, into `HAWK_BACKUP_DIR`. How often, and
+//! how many are kept, are two of the relay's settings ([`crate::settings`]).
 //!
 //! Each one is `VACUUM INTO` from a connection of its own, on the blocking
 //! pool: a consistent snapshot (a read transaction, which in WAL mode
@@ -13,17 +13,17 @@
 //! to be kept as well, apart.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time};
+use tokio::sync::watch;
 use tracing::{error, info, warn};
 
 use crate::metrics::{METRICS, Metrics};
+use crate::settings::{BACKUP_HOURS, BACKUPS, Now};
 
-pub const DEFAULT_INTERVAL_HOURS: u64 = 24;
-pub const DEFAULT_KEEP: usize = 7;
 /// After a failure, the next try comes sooner than a whole interval.
 const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 
@@ -36,34 +36,19 @@ const STAMP_LEN: usize = 16;
 const TEMP_PREFIX: &str = ".hawk-";
 const TEMP_SUFFIX: &str = ".db.tmp";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BackupConfig {
-    pub dir: PathBuf,
-    pub interval: Duration,
-    pub keep: usize,
+/// `HAWK_BACKUP_DIR`. None when there's none: backups are off.
+pub fn folder(setting: Option<&str>) -> Option<PathBuf> {
+    setting.map(str::trim).filter(|dir| !dir.is_empty()).map(PathBuf::from)
 }
 
-impl BackupConfig {
-    /// None when there's no directory: backups are off.
-    pub fn parse(dir: Option<&str>, interval: Option<&str>, keep: Option<&str>) -> Result<Option<Self>, String> {
-        let Some(dir) = dir.map(str::trim).filter(|dir| !dir.is_empty()) else { return Ok(None) };
-        let given = |setting: Option<&str>| setting.map(str::trim).filter(|setting| !setting.is_empty()).map(str::to_owned);
-        let hours = match given(interval) {
-            None => DEFAULT_INTERVAL_HOURS,
-            Some(hours) => match hours.parse::<u64>() {
-                Ok(hours) if (1..=24 * 365).contains(&hours) => hours,
-                _ => return Err(format!("HAWK_BACKUP_INTERVAL: \"{hours}\" isn't a number of hours (1 or more)")),
-            },
-        };
-        let keep = match given(keep) {
-            None => DEFAULT_KEEP,
-            Some(keep) => match keep.parse::<usize>() {
-                Ok(keep) if keep >= 1 => keep,
-                _ => return Err(format!("HAWK_BACKUP_KEEP: \"{keep}\" isn't a number of backups (1 or more)")),
-            },
-        };
-        Ok(Some(Self { dir: PathBuf::from(dir), interval: Duration::from_secs(hours * 60 * 60), keep }))
-    }
+/// How long there is between two, by the settings.
+pub fn interval(now: &Now) -> Duration {
+    Duration::from_secs(u64::from(now.number(BACKUP_HOURS)) * 60 * 60)
+}
+
+/// How many are kept, by the settings: never none.
+pub fn kept(now: &Now) -> usize {
+    now.number(BACKUPS).max(1) as usize
 }
 
 /// `hawk-20261025T081500Z.db`.
@@ -246,8 +231,8 @@ fn due_in(dir: &Path, interval: Duration, now: OffsetDateTime) -> Duration {
 }
 
 /// Takes a backup now, and says so in the metrics and the log.
-pub async fn take(config: &BackupConfig, source: &Path) -> Result<PathBuf, String> {
-    let (source, dir, keep) = (source.to_owned(), config.dir.clone(), config.keep);
+pub async fn take(dir: &Path, keep: usize, source: &Path) -> Result<PathBuf, String> {
+    let (source, dir) = (source.to_owned(), dir.to_owned());
     let now = OffsetDateTime::now_utc();
     let taken = tokio::task::spawn_blocking(move || run_once(&source, &dir, keep, now))
         .await
@@ -266,16 +251,22 @@ pub async fn take(config: &BackupConfig, source: &Path) -> Result<PathBuf, Strin
 }
 
 /// Takes a backup whenever one is due, for as long as the relay runs.
-pub fn spawn(config: BackupConfig, source: PathBuf) {
-    start_metrics(&METRICS, &config.dir);
+pub fn spawn(dir: PathBuf, source: PathBuf, mut settings: watch::Receiver<Arc<Now>>) {
+    start_metrics(&METRICS, &dir);
     tokio::spawn(async move {
-        let mut wait = due_in(&config.dir, config.interval, OffsetDateTime::now_utc());
+        let mut failed = false;
         loop {
-            tokio::time::sleep(wait).await;
-            wait = match take(&config, &source).await {
-                Ok(_) => config.interval,
-                Err(_) => RETRY_AFTER.min(config.interval),
-            };
+            let every = interval(&settings.borrow_and_update());
+            let wait =
+                if failed { RETRY_AFTER.min(every) } else { due_in(&dir, every, OffsetDateTime::now_utc()) };
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {
+                    let keep = kept(&settings.borrow());
+                    failed = take(&dir, keep, &source).await.is_err();
+                }
+                // Another interval, perhaps: count again.
+                Ok(()) = settings.changed() => {}
+            }
         }
     });
 }
@@ -284,6 +275,7 @@ pub fn spawn(config: BackupConfig, source: PathBuf) {
 mod tests {
     use super::*;
     use crate::db::Db;
+    use crate::settings::Settings;
 
     /// A folder of its own under the system's temp, gone afterwards.
     struct Scratch(PathBuf);
@@ -307,17 +299,16 @@ mod tests {
     }
 
     #[test]
-    fn reads_its_settings() {
-        assert_eq!(BackupConfig::parse(None, Some("3"), Some("2")), Ok(None));
-        assert_eq!(BackupConfig::parse(Some(" "), None, None), Ok(None));
-        let config = BackupConfig::parse(Some("/var/lib/hawk/backups"), None, None).unwrap().unwrap();
-        assert_eq!(config.interval, Duration::from_secs(24 * 60 * 60));
-        assert_eq!(config.keep, DEFAULT_KEEP);
-        let config = BackupConfig::parse(Some("b"), Some(" 6 "), Some("30")).unwrap().unwrap();
-        assert_eq!((config.interval, config.keep), (Duration::from_secs(6 * 60 * 60), 30));
-        for (interval, keep) in [(Some("0"), None), (Some("1.5"), None), (Some("daily"), None), (None, Some("0"))] {
-            assert!(BackupConfig::parse(Some("b"), interval, keep).is_err(), "{interval:?} {keep:?}");
-        }
+    fn follows_the_settings() {
+        assert_eq!(folder(None), None);
+        assert_eq!(folder(Some(" ")), None);
+        assert_eq!(folder(Some("/var/lib/hawk/backups")), Some("/var/lib/hawk/backups".into()));
+        let of = |changed: &[(&str, &str)]| {
+            let now = Settings::of(changed).now();
+            (interval(&now).as_secs() / 3600, kept(&now))
+        };
+        assert_eq!(of(&[]), (24, 7));
+        assert_eq!(of(&[(BACKUP_HOURS, "6"), (BACKUPS, "30")]), (6, 30));
     }
 
     #[test]

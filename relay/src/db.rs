@@ -17,6 +17,7 @@ use crate::fleets::{Access, Fleets};
 use crate::relay_groups::{self, POWERS_SQL, Powers, powers_from};
 use crate::saved_scripts::{self, Saved};
 use crate::script_results;
+use crate::settings;
 use crate::waiting_scripts;
 use crate::sign_in_alerts::{self, AlertView, News, Place};
 use crate::trusted_devices::{self, DeviceView};
@@ -451,6 +452,15 @@ const MIGRATIONS: &[&str] = &["
     INSERT INTO relay_groups (id, name, permissions) VALUES (1, 'Administrators', '*');
     INSERT INTO relay_group_members (group_id, user_id) SELECT 1, id FROM users WHERE is_admin;
     ALTER TABLE users DROP COLUMN is_admin;
+",
+    "
+    -- Every setting goes by its id (settings.rs).
+    INSERT INTO settings (key, value)
+        SELECT 'recommended.' || said.key, said.value FROM settings s, json_each(s.value) said WHERE s.key = 'recommended';
+    DELETE FROM settings WHERE key = 'recommended';
+    UPDATE settings SET key = 'security.two-factor', value = iif(value = '1', 'on', 'off') WHERE key = 'require_mfa';
+    UPDATE settings SET key = 'security.trusted-browsers' WHERE key = 'trusted_device_days';
+    UPDATE audit_events SET kind = 'relay_setting_changed' WHERE kind IN ('mfa_policy_changed', 'recommendation_changed');
 "];
 
 #[derive(Clone)]
@@ -909,7 +919,7 @@ pub struct AccountFlags {
 const ACCOUNT_FLAGS_SQL: &str = "
     EXISTS (SELECT 1 FROM mfa_factors f WHERE f.user_id = u.id),
     u.email_verified_at IS NOT NULL,
-    EXISTS (SELECT 1 FROM settings WHERE key = 'require_mfa' AND value = '1'),
+    EXISTS (SELECT 1 FROM settings WHERE key = 'security.two-factor' AND value = 'on'),
     EXISTS (SELECT 1 FROM mfa_factors f WHERE f.user_id = u.id AND f.kind = 'passkey')";
 
 fn account_flags_from(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<AccountFlags> {
@@ -1520,12 +1530,10 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Resul
 
 // ---- trusted devices ------------------------------------------------------
 
-const TRUSTED_DEVICE_DAYS: &str = "trusted_device_days";
-
 /// How long a browser stays trusted, in days; 0 when the admin turned it off.
 pub fn trusted_device_days(conn: &Connection) -> rusqlite::Result<i64> {
     let value: Option<String> = conn
-        .query_row("SELECT value FROM settings WHERE key = ?1", [TRUSTED_DEVICE_DAYS], |row| row.get(0))
+        .query_row("SELECT value FROM settings WHERE key = ?1", [settings::TRUSTED_BROWSERS], |row| row.get(0))
         .optional()?;
     // One that doesn't parse trusts nothing.
     Ok(value.map_or(trusted_devices::MAX_DAYS, |days| days.parse().unwrap_or(0)).clamp(0, trusted_devices::MAX_DAYS))
@@ -1533,12 +1541,10 @@ pub fn trusted_device_days(conn: &Connection) -> rusqlite::Result<i64> {
 
 /// Shortens browsers already trusted to match; a longer time is only for
 /// new ones.
-pub fn set_trusted_device_days(conn: &Connection, days: i64, now: i64) -> rusqlite::Result<()> {
-    let tx = conn.unchecked_transaction()?;
-    set_setting(&tx, TRUSTED_DEVICE_DAYS, &days.to_string())?;
+pub fn shorten_trusted_devices(tx: &Connection, days: i64, now: i64) -> rusqlite::Result<()> {
     tx.execute("UPDATE trusted_devices SET expires_at = MIN(expires_at, created_at + ?1)", [days * 24 * 3600])?;
     tx.execute("DELETE FROM trusted_devices WHERE expires_at <= ?1", [now])?;
-    tx.commit()
+    Ok(())
 }
 
 /// Trusts a browser from now on, in place of what it held before
@@ -2710,6 +2716,41 @@ mod tests {
         assert!(relay_groups::somebody_has_everything(&conn).unwrap());
     }
 
+    /// What an admin chose is still so, under its new name.
+    #[test]
+    fn settings_migration_keeps_what_was_chosen() {
+        let conn = Connection::open_in_memory().unwrap();
+        let before = MIGRATIONS.iter().position(|migration| migration.contains("'security.two-factor'")).unwrap();
+        for migration in &MIGRATIONS[..before] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.pragma_update(None, "user_version", i64::try_from(before).unwrap()).unwrap();
+        conn.execute_batch(
+            r#"INSERT INTO settings VALUES ('require_mfa', '1'), ('trusted_device_days', '7'),
+                 ('recommended', '{"clipboard.mode":"off","remote.access":"wait"}');
+               INSERT INTO audit_events (at, kind) VALUES (1, 'mfa_policy_changed');"#,
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let kept: Vec<(String, String)> = conn
+            .prepare("SELECT key, value FROM settings ORDER BY key")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let expected = [
+            ("recommended.clipboard.mode", "off"),
+            ("recommended.remote.access", "wait"),
+            (settings::TRUSTED_BROWSERS, "7"),
+            (settings::TWO_FACTOR, settings::ON),
+        ];
+        assert_eq!(kept, expected.map(|(key, value)| (key.to_owned(), value.to_owned())));
+        assert_eq!(trusted_device_days(&conn).unwrap(), 7);
+        let kind: String = conn.query_row("SELECT kind FROM audit_events", [], |row| row.get(0)).unwrap();
+        assert_eq!(kind, "relay_setting_changed");
+    }
+
     /// Everyone has their own tags on a machine, and only on one they can get
     /// to.
     #[test]
@@ -2797,7 +2838,7 @@ mod tests {
         assert!(use_recovery_code(&conn, 1, b"hash", 102).unwrap());
         assert!(!use_recovery_code(&conn, 1, b"hash", 103).unwrap());
 
-        set_setting(&conn, "require_mfa", "1").unwrap();
+        set_setting(&conn, settings::TWO_FACTOR, settings::ON).unwrap();
         assert!(account_flags(&conn, 1).unwrap().mfa_required);
         assert!(delete_factor(&conn, 1, id, 0).unwrap());
         assert_eq!(unused_recovery_codes(&conn, 1).unwrap(), 0);

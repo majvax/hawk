@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 use tracing::{Instrument, Span, debug, error, info, warn};
 
 use crate::AppState;
+use crate::access::Address;
 use crate::api;
 use crate::audit::{self, Client, Kind};
 use crate::auth::{self, CurrentUser};
@@ -60,9 +61,10 @@ pub async fn device_socket(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    address: Address,
 ) -> Response {
     let request = Span::current();
-    ws.on_upgrade(move |socket| handle_device(socket, state, peer).instrument(request))
+    ws.on_upgrade(move |socket| handle_device(socket, state, peer, address).instrument(request))
 }
 
 /// Signing happens in the machine's TPM, which can take a moment.
@@ -225,7 +227,7 @@ async fn authenticate_device(
     let hostname: String = hostname.chars().take(255).collect();
     let version = version.map(|version| version.chars().take(32).collect::<String>());
     let scripts = names(&scripts).map(str::to_owned).collect();
-    let info = DeviceInfo { version, protocol: protocol.unwrap_or(0), sleep, hibernate, scripts, fleet_number };
+    let info = DeviceInfo { version, protocol: protocol.unwrap_or(0), sleep, hibernate, scripts, fleet_number, address: Address(None) };
     let features = features.map(|features| features_text(&features));
     let claim =
         resolve_claim(state, HelloClaim { machine, enroll_code_hash, public_key, key_storage, binding }).await?;
@@ -276,7 +278,7 @@ async fn authenticate_device(
     }
 }
 
-async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr) {
+async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr, address: Address) {
     let (mut sink, mut stream) = socket.split();
 
     let (machine, enrolled, info) = match authenticate_device(&state, &mut sink, &mut stream).await {
@@ -336,7 +338,7 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr) {
 
     let (outbound, mut outbound_rx) = mpsc::unbounded_channel();
     let known = info.fleet_number;
-    let connection = state.registry.add_device(&machine_id, machine.owner_id, info, outbound);
+    let connection = state.registry.add_device(&machine_id, machine.owner_id, DeviceInfo { address, ..info }, outbound);
     info!(%machine_id, "relay: machine connected");
 
     // It lets nobody in before it has these.
