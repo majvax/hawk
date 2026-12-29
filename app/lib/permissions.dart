@@ -5,13 +5,16 @@ import 'src/rust/api.dart';
 // The names are client/src/may.rs's, which the machines go by.
 
 class Tick {
-  const Tick(this.id, this.label, {this.hint, this.needs});
+  const Tick(this.id, this.label, {this.hint, this.needs, this.part});
 
   final String id, label;
   final String? hint;
 
   /// What it's no use without.
   final String? needs;
+
+  /// The part of a machine it's about, if that's another than its section's.
+  final String? part;
 }
 
 class Section {
@@ -54,6 +57,7 @@ const sections = [
         'Drop files on the screen',
         hint: 'Where the pointer is: the desktop, an open folder, a program',
         needs: 'files.send',
+        part: 'screen',
       ),
     ],
   ),
@@ -164,6 +168,9 @@ const sets = [
   ('Administrators', everything),
 ];
 
+/// Those that are nothing without one.
+const _ofTheScreen = ['View only', 'Can control'];
+
 /// Whether these include that one, as client/src/fleet.rs has it.
 bool has(List<String> all, String permission) {
   final [name, ...account] = permission.split('@');
@@ -179,16 +186,35 @@ bool has(List<String> all, String permission) {
 bool hasAsAny(List<String> all, String name) =>
     all.any((permission) => permission.startsWith('$name@') || permission.startsWith('*@'));
 
-/// The set as it is on a machine that hasn't all of it.
-List<String> fitting(List<String> permissions, bool Function(String part) fits) {
-  final without = {
-    for (final Section(:part, :ticks) in sections)
-      if (part != null && !fits(part))
-        for (final tick in ticks) tick.id,
+/// What there is to tick on a machine, by what it has.
+List<Section> sectionsFor(bool Function(String part) fits) => [
+  for (final Section(:name, :part, :ticks) in sections)
+    if (part == null || fits(part))
+      Section(
+        name,
+        part: part,
+        ticks: [
+          for (final tick in ticks)
+            if (tick.part == null || fits(tick.part!)) tick,
+        ],
+      ),
+];
+
+/// The sets there are for it, without what it doesn't have.
+List<(String, List<String>)> setsFor(bool Function(String part) fits) {
+  final there = {
+    for (final section in sectionsFor(fits))
+      for (final tick in section.ticks) tick.id,
   };
   return [
-    for (final permission in permissions)
-      if (!without.contains(permission)) permission,
+    for (final (name, set) in sets)
+      if (fits('screen') || !_ofTheScreen.contains(name))
+        if ([
+              for (final id in set)
+                if (id.startsWith('*') || there.contains(id)) id,
+            ]
+            case final fitted when fitted.isNotEmpty)
+          (name, fitted),
   ];
 }
 
@@ -227,8 +253,8 @@ bool _anything(String part) => true;
 
 /// In a word or two: the set it is, or the parts there's something of.
 String summary(List<String> permissions, [bool Function(String part) fits = _anything]) {
-  for (final (name, set) in sets) {
-    if (same(permissions, set) || same(permissions, fitting(set, fits))) return name;
+  for (final (name, set) in [...sets, ...setsFor(fits)]) {
+    if (same(permissions, set)) return name;
   }
   if (has(permissions, '*@*')) return 'Owner';
   final parts = [

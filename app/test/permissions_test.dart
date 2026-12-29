@@ -21,13 +21,16 @@ void main() {
 
     final dashboard = File('../dashboard/src/permissions.ts').readAsStringSync();
     final from = dashboard.indexOf('export const SECTIONS');
-    final theirs = RegExp(r'\{\s*id: "([^"]+)",\s*label: "([^"]+)"(?:,\s*hint:\s*"([^"]+)")?(?:,\s*needs: "([^"]+)")?')
-        .allMatches(dashboard.substring(from, dashboard.indexOf('const TICKS')))
-        .map((match) => [match[1], match[2], match[3], match[4]])
-        .toList();
+    final theirs =
+        RegExp(
+              r'\{\s*id: "([^"]+)",\s*label: "([^"]+)"(?:,\s*hint:\s*"([^"]+)")?(?:,\s*needs: "([^"]+)")?(?:,\s*feature: "([^"]+)")?',
+            )
+            .allMatches(dashboard.substring(from, dashboard.indexOf('const TICKS')))
+            .map((match) => [match[1], match[2], match[3], match[4], match[5]])
+            .toList();
     expect([
       for (final section in sections)
-        for (final tick in section.ticks) [tick.id, tick.label, tick.hint, tick.needs],
+        for (final tick in section.ticks) [tick.id, tick.label, tick.hint, tick.needs, tick.part],
     ], theirs);
     for (final (name, set) in sets.where((set) => set.$2 != everything)) {
       expect(set.where((permission) => !all.contains(permission)), isEmpty, reason: name);
@@ -51,7 +54,17 @@ void main() {
       expect(summary(permissions), name);
     }
     bool noScreen(String part) => part != 'screen';
-    expect(summary(fitting(named('Can control'), noScreen), noScreen), 'Can control');
+    // Without a screen there's nothing to view or control, nor to drop files on.
+    final offered = setsFor(noScreen);
+    expect([for (final (name, _) in offered) name], ['Terminal only', 'Health only', 'Technician', 'Administrators']);
+    for (final (name, permissions) in offered) {
+      expect(summary(permissions, noScreen), name);
+    }
+    final ticks = [
+      for (final section in sectionsFor(noScreen))
+        for (final tick in section.ticks) tick.id,
+    ];
+    expect((ticks.contains('files.send'), ticks.contains('files.drop')), (true, false));
     expect(summary(['screen.watch', 'power.lock']), 'Screen, Power');
     expect((summary(['*', '*@*']), summary([])), ('Owner', 'None'));
   });

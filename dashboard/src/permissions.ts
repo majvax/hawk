@@ -46,6 +46,8 @@ export interface Tick {
   hint?: string;
   // What it's no use without.
   needs?: Permission;
+  // The part of a machine it's about, if that's another than its section's.
+  feature?: Feature;
 }
 
 export interface Section {
@@ -85,6 +87,7 @@ export const SECTIONS: Section[] = [
         label: "Drop files on the screen",
         hint: "Where the pointer is: the desktop, an open folder, a program",
         needs: "files.send",
+        feature: "screen",
       },
     ],
   },
@@ -174,9 +177,16 @@ const CONTROL = [...VIEW, "screen.control", "screen.sas", "clipboard.paste", ...
 // What a later Hawk adds is in this too.
 export const EVERYTHING = ["*", "*@any", "*@system"];
 
-export const SETS: { name: string; permissions: string[] }[] = [
-  { name: "View only", permissions: VIEW },
-  { name: "Can control", permissions: CONTROL },
+interface Preset {
+  name: string;
+  // What it's nothing without.
+  feature?: Feature;
+  permissions: string[];
+}
+
+export const SETS: Preset[] = [
+  { name: "View only", feature: "screen", permissions: VIEW },
+  { name: "Can control", feature: "screen", permissions: CONTROL },
   { name: "Terminal only", permissions: [...TERMINAL, ...FILES] },
   { name: "Health only", permissions: HEALTH },
   {
@@ -195,11 +205,22 @@ export const SETS: { name: string; permissions: string[] }[] = [
   { name: "Administrators", permissions: EVERYTHING },
 ];
 
-// The set as it is on a machine that hasn't all of it.
-export function fitting(permissions: readonly string[], fits: (feature: Feature) => boolean): string[] {
-  const missing = SECTIONS.filter(({ feature }) => feature !== undefined && !fits(feature));
-  const without = new Set<string>(missing.flatMap(({ ticks }) => ticks.map(({ id }) => id)));
-  return permissions.filter((permission) => !without.has(permission));
+type Fits = (feature: Feature) => boolean;
+
+// What there is to tick on a machine, by what it has.
+export function sectionsFor(fits: Fits): Section[] {
+  return SECTIONS.filter(({ feature }) => feature === undefined || fits(feature)).map((section) => ({
+    ...section,
+    ticks: section.ticks.filter(({ feature }) => feature === undefined || fits(feature)),
+  }));
+}
+
+// The sets there are for it, without what it doesn't have.
+export function setsFor(fits: Fits): Preset[] {
+  const there = new Set<string>(sectionsFor(fits).flatMap(({ ticks }) => ticks.map(({ id }) => id)));
+  return SETS.filter(({ feature }) => feature === undefined || fits(feature))
+    .map((set) => ({ ...set, permissions: set.permissions.filter((id) => id.startsWith("*") || there.has(id)) }))
+    .filter(({ permissions }) => permissions.length > 0);
 }
 
 const same = (one: readonly string[], other: readonly string[]): boolean =>
@@ -233,8 +254,8 @@ export function ticked(permissions: readonly string[], id: Permission, on: boole
 }
 
 // In a word or two: the set it is, or the parts there's something of.
-export function summary(permissions: readonly string[], fits: (feature: Feature) => boolean = () => true): string {
-  const set = SETS.find((set) => same(permissions, set.permissions) || same(permissions, fitting(set.permissions, fits)));
+export function summary(permissions: readonly string[], fits: Fits = () => true): string {
+  const set = [...SETS, ...setsFor(fits)].find((set) => same(permissions, set.permissions));
   if (set !== undefined) return set.name;
   const has = new Permissions(new Set(permissions));
   if (has.has("*@*")) return "Owner";

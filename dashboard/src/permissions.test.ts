@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
-import { EVERYTHING, SECTIONS, SETS, fitting, may, mayRunScripts, summary, ticked } from "./permissions.js";
+import { EVERYTHING, SECTIONS, SETS, may, mayRunScripts, sectionsFor, setsFor, summary, ticked } from "./permissions.js";
 import { Permissions } from "./security/fleet.js";
 
 const ALL = SECTIONS.flatMap(({ ticks }) => ticks.map(({ id }) => id as string));
@@ -32,7 +32,13 @@ test("a tick brings what it needs, and takes along what needs it", () => {
 test("in a word or two", () => {
   for (const { name, permissions } of SETS) expect(summary(permissions)).toBe(name);
   const noScreen = (feature: string): boolean => feature !== "screen";
-  expect(summary(fitting(set("Can control"), noScreen), noScreen)).toBe("Can control");
+  // Without a screen there's nothing to view or control, nor to drop files on.
+  const offered = setsFor(noScreen);
+  expect(offered.map(({ name }) => name)).toEqual(["Terminal only", "Health only", "Technician", "Administrators"]);
+  for (const { name, permissions } of offered) expect(summary(permissions, noScreen)).toBe(name);
+  const ticks = sectionsFor(noScreen).flatMap(({ ticks }) => ticks.map(({ id }) => id));
+  expect(ticks).toContain("files.send");
+  expect(ticks).not.toContain("files.drop");
   expect(summary(["screen.watch", "power.lock"])).toBe("Screen, Power");
   expect(summary(["*", "*@*"])).toBe("Owner");
   expect(summary([])).toBe("None");
