@@ -2416,6 +2416,8 @@ pub struct AuditFilter {
     pub user_id: Option<i64>,
     /// Any of these kinds; empty: every kind.
     pub kinds: Vec<&'static str>,
+    /// Nothing but these, whatever is asked for.
+    pub only: Option<Vec<&'static str>>,
     pub since: Option<i64>,
     pub until: Option<i64>,
     /// The cursor: only events older than this one.
@@ -2452,9 +2454,9 @@ pub fn audit_events(conn: &Connection, filter: &AuditFilter) -> rusqlite::Result
         sql.push_str(" AND (a.user_id = ? OR a.subject_id = ?)");
         values.extend([Value::Integer(user_id), Value::Integer(user_id)]);
     }
-    if !filter.kinds.is_empty() {
-        sql.push_str(&format!(" AND a.kind IN ({})", vec!["?"; filter.kinds.len()].join(", ")));
-        values.extend(filter.kinds.iter().map(|kind| Value::Text((*kind).to_owned())));
+    for kinds in [Some(&filter.kinds).filter(|kinds| !kinds.is_empty()), filter.only.as_ref()].into_iter().flatten() {
+        sql.push_str(&format!(" AND a.kind IN ({})", vec!["?"; kinds.len()].join(", ")));
+        values.extend(kinds.iter().map(|kind| Value::Text((*kind).to_owned())));
     }
     for (clause, bound) in [(" AND a.at >= ?", filter.since), (" AND a.at <= ?", filter.until), (" AND a.id < ?", filter.before)] {
         if let Some(bound) = bound {

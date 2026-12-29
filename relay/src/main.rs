@@ -34,6 +34,7 @@ mod routes;
 mod saved_scripts;
 mod script_results;
 mod settings;
+mod sight;
 mod sign_in_alerts;
 mod sms;
 #[cfg(unix)]
@@ -637,6 +638,7 @@ async fn main() -> Result<(), String> {
         .route("/api/sessions/{id}", delete(api::revoke_session))
         .route("/api/audit", get(audit::list))
         .route("/api/admin/audit", get(audit::admin_list))
+        .route("/api/admin/machines", get(sight::list_machines))
         .route("/api/admin/users", get(api::list_users))
         .route("/api/admin/users/{id}/disabled", post(api::set_user_disabled))
         .route("/api/admin/users/{id}/reset-mfa", post(mfa::admin_reset))

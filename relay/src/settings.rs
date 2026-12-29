@@ -35,6 +35,9 @@ pub const TWO_FACTOR: &str = "security.two-factor";
 pub const TRUSTED_BROWSERS: &str = "security.trusted-browsers";
 const DENIED: &str = "security.denied-networks";
 const DASHBOARD: &str = "security.dashboard-networks";
+/// What those who run the relay see (crate::sight).
+pub const SEE_MACHINES: &str = "operators.machines";
+pub const SEE_ACTIONS: &str = "operators.actions";
 const RESULTS: &str = "limits.results";
 pub const PRIVATE_ALERTS: &str = "alerts.private";
 pub const ACTIVITY: &str = "keeping.activity";
@@ -132,18 +135,21 @@ struct Setting {
 enum Part {
     Security,
     Machines,
+    Operators,
     Limits,
     Alerts,
     Keeping,
 }
 
 impl Part {
-    const ALL: [Self; 5] = [Self::Security, Self::Machines, Self::Limits, Self::Alerts, Self::Keeping];
+    const ALL: [Self; 6] =
+        [Self::Security, Self::Machines, Self::Operators, Self::Limits, Self::Alerts, Self::Keeping];
 
     fn name(self) -> &'static str {
         match self {
             Self::Security => "Security",
             Self::Machines => "New machines",
+            Self::Operators => "What operators see",
             Self::Limits => "Limits",
             Self::Alerts => "Alerts",
             Self::Keeping => "Keeping",
@@ -157,6 +163,11 @@ impl Part {
                 "What setup recommends to whoever adds a machine to this relay. It can only be stricter than Hawk's \
                  own, they can still choose otherwise, and machines already here keep what they have."
             }
+            Self::Operators => {
+                "What this relay shows those who run it, of everyone's machines. It's a courtesy: whoever has the \
+                 server can find out who connects to what, and when. Screens, files and what's typed can't be read \
+                 there either way."
+            }
             Self::Limits => "What each account can take up.",
             Self::Alerts => "Where this relay may send them.",
             Self::Keeping => "What's kept, and how long.",
@@ -168,6 +179,7 @@ impl Part {
         match self {
             Self::Security => Permission::SettingsSecurity,
             Self::Machines => Permission::SettingsMachines,
+            Self::Operators => Permission::SettingsOperators,
             Self::Limits => Permission::SettingsLimits,
             Self::Alerts => Permission::SettingsAlerts,
             Self::Keeping => Permission::SettingsKeeping,
@@ -235,6 +247,24 @@ static ALL: LazyLock<Vec<Setting>> = LazyLock::new(|| {
         }
     }
     all.extend([
+        one(
+            SEE_MACHINES,
+            Part::Operators,
+            "Names of machines, and which are online",
+            "With whose they are, and the version they run.",
+            Kind::Switch,
+            OFF,
+            None,
+        ),
+        one(
+            SEE_ACTIONS,
+            Part::Operators,
+            "What's done on machines",
+            "In the activity: views, terminals, files, shares, and by whom. Never what was in them.",
+            Kind::Switch,
+            OFF,
+            None,
+        ),
         one(
             RESULTS,
             Part::Limits,

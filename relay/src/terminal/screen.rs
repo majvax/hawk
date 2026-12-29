@@ -20,7 +20,7 @@ use ratatui::widgets::{Block, Borders, Cell, Clear, Paragraph, Row, Table, Table
 use ratatui::{DefaultTerminal, Frame};
 use serde::de::DeserializeOwned;
 
-use super::{ActivityLine, GroupLine, MachineLine, Request, Status, UserLine};
+use super::{ACTIONS_HIDDEN, Activity, GroupLine, MACHINES_HIDDEN, MachineLine, Request, Status, UserLine};
 use crate::auth;
 use crate::settings::{Kind, SettingView};
 
@@ -88,8 +88,9 @@ struct Screen {
     tab: Tab,
     status: Option<Status>,
     users: Vec<UserLine>,
-    machines: Vec<MachineLine>,
-    activity: Vec<ActivityLine>,
+    /// None when the settings don't show them.
+    machines: Option<Vec<MachineLine>>,
+    activity: Activity,
     groups: Vec<GroupLine>,
     settings: Vec<SettingView>,
     /// The chosen row of each tab's table.
@@ -111,8 +112,8 @@ impl Screen {
             tab: Tab::Overview,
             status: None,
             users: Vec::new(),
-            machines: Vec::new(),
-            activity: Vec::new(),
+            machines: Some(Vec::new()),
+            activity: Activity { events: Vec::new(), machines: true },
             groups: Vec::new(),
             settings: Vec::new(),
             chosen: std::array::from_fn(|_| TableState::new()),
@@ -196,8 +197,8 @@ impl Screen {
         match tab {
             Tab::Overview => 0,
             Tab::Users => self.users.len(),
-            Tab::Machines => self.machines.len(),
-            Tab::Activity => self.activity.len(),
+            Tab::Machines => self.machines.as_ref().map_or(0, Vec::len),
+            Tab::Activity => self.activity.events.len(),
             Tab::Groups => self.groups.len(),
             Tab::Settings => self.settings.len(),
         }
@@ -365,14 +366,14 @@ impl Screen {
     fn draw(&mut self, frame: &mut Frame, now: i64) {
         let [top, body, bottom] =
             Layout::vertical([Constraint::Length(2), Constraint::Min(3), Constraint::Length(2)]).areas(frame.area());
-        let (online, pcs, users) = self
+        let (online, machines, users) = self
             .status
             .as_ref()
             .map_or((0, 0, 0), |status| (status.machines_online, status.machines, status.users));
         let titles = [
             "1 Overview".to_owned(),
             format!("2 Users {users}"),
-            format!("3 machines {online}/{pcs}"),
+            format!("3 Machines {online}/{machines}"),
             "4 Activity".to_owned(),
             "5 Groups".to_owned(),
             "6 Settings".to_owned(),
@@ -419,31 +420,34 @@ impl Screen {
             let style = if user.disabled { DIM } else { Style::new() };
             let cells = [
                 user.email.clone(),
-                format!("{} of {}", user.machines_online, user.machines),
+                user.machines(),
                 super::day(user.created_at),
                 user.notes(),
             ];
             Row::new(cells).style(style)
         });
         let widths = [Constraint::Fill(3), Constraint::Length(10), Constraint::Length(10), Constraint::Fill(3)];
-        let table = table(["Email", "machines online", "Since", ""], widths, rows.collect());
+        let table = table(["Email", "Machines", "Since", ""], widths, rows.collect());
         frame.render_stateful_widget(table, area, &mut self.chosen[Tab::Users.index()]);
     }
 
     fn draw_machines(&mut self, frame: &mut Frame, area: Rect, now: i64) {
-        if self.machines.is_empty() {
-            frame.render_widget(Paragraph::new("No machines yet."), area);
-            return;
-        }
-        let rows = self.machines.iter().map(|machine| {
+        let machines = match &self.machines {
+            Some(machines) if !machines.is_empty() => machines,
+            none => {
+                let text = if none.is_some() { "No machines yet." } else { MACHINES_HIDDEN };
+                frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), area);
+                return;
+            }
+        };
+        let rows = machines.iter().map(|machine| {
             let seen = if machine.online { Style::new().fg(Color::Green) } else { DIM };
-            let watching = if machine.viewers == 0 { String::new() } else { format!("{} watching", machine.viewers) };
             Row::new([
                 Cell::new(machine.name.clone()),
                 Cell::new(machine.owner.clone()),
                 Cell::new(machine.seen(now)).style(seen),
                 Cell::new(machine.version.clone().unwrap_or_default()),
-                Cell::new(watching),
+                Cell::new(machine.watching()),
             ])
         });
         let widths = [
@@ -453,12 +457,17 @@ impl Screen {
             Constraint::Length(14),
             Constraint::Length(12),
         ];
-        let table = table(["PC", "Owner", "Seen", "Release", ""], widths, rows.collect());
+        let table = table(["Machine", "Owner", "Seen", "Release", ""], widths, rows.collect());
         frame.render_stateful_widget(table, area, &mut self.chosen[Tab::Machines.index()]);
     }
 
     fn draw_activity(&mut self, frame: &mut Frame, area: Rect) {
-        let rows = self.activity.iter().map(|line| {
+        let hidden = if self.activity.machines { 0 } else { 3 };
+        let [area, note] = Layout::vertical([Constraint::Min(1), Constraint::Length(hidden)]).areas(area);
+        if hidden > 0 {
+            frame.render_widget(Paragraph::new(format!("\n{ACTIONS_HIDDEN}")).style(DIM), note);
+        }
+        let rows = self.activity.events.iter().map(|line| {
             Row::new([
                 super::minute(line.at),
                 line.who().to_owned(),
@@ -859,7 +868,7 @@ mod tests {
     fn shows_each_tab() {
         let mut screen = with_users(json!([user("bob@example.com", true)]));
         let users = drawn(&mut screen, 90, 14);
-        for shown in ["2 Users 2", "3 machines 1/3", "bob@example.com", "disabled", "d enable", "t reset two-factor"] {
+        for shown in ["2 Users 2", "3 Machines 1/3", "bob@example.com", "disabled", "d enable", "t reset two-factor"] {
             assert!(users.contains(shown), "{shown:?} in\n{users}");
         }
 
@@ -870,6 +879,19 @@ mod tests {
         let machines = drawn(&mut screen, 90, 14);
         for shown in ["desk", "online", "1.2.0", "1 watching"] {
             assert!(machines.contains(shown), "{shown:?} in\n{machines}");
+        }
+
+        // Or why they aren't there.
+        screen.refreshed(Ok(vec![(Request::Machines, json!(null))]));
+        assert!(drawn(&mut screen, 90, 14).contains("set operators.machines on"));
+        press(&mut screen, KeyCode::Char('4'));
+        let signed_in = json!({ "at": NOW, "kind": "sign_in", "who": "bob@example.com", "fromTerminal": false,
+                                "about": null, "machine": null, "ip": null, "reason": null, "name": null, "value": null });
+        for machines in [false, true] {
+            let activity = json!({ "events": [signed_in], "machines": machines });
+            screen.refreshed(Ok(vec![(Request::Activity, activity)]));
+            let text = drawn(&mut screen, 90, 14);
+            assert!(text.contains("sign in") && text.contains("set operators.actions on") != machines, "{text}");
         }
 
         press(&mut screen, KeyCode::Char('1'));
