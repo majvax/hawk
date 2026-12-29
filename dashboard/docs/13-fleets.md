@@ -80,6 +80,40 @@ Everyone else who has *Loosen settings* there is told.
 more, when new access counts, and how long the wait is. A fleet can make them stricter, and
 each machine then keeps that for good. Going back takes someone at each of them.
 
+## A second person
+
+Large changes can take two people, so that one stolen account can't open every computer you
+have. On your top fleet's page, under **Large changes**, choose from how many machines:
+any, 2, 10, 50, 100 or 500. It's off until you do, and it takes everything (the
+**Administrators** set) to change it.
+
+From then on, these take a second person:
+
+- **Settings that let people do more**, on any fleet, and moving a machine to a fleet
+  with such settings.
+- **Giving access** to that many machines or more: putting someone in a group, sharing, or
+  letting a group do more or reach farther.
+- **Giving a say in who has access:** *Share one machine*, *Put people in groups*,
+  *Change groups* and *Loosen settings*, on however few machines.
+- **Turning this off**, or making it weaker.
+
+Taking anything away never takes two.
+
+![Two large changes under Proposed: terminals on in Paris, and someone put in a group, each with Agree and Turn down](images/proposed.png)
+
+- **You sign as always, and it's only proposed.** The page says so before you save. Nothing
+  is different yet, and it's listed under **Proposed**.
+- **Whoever could make the change themselves can agree to it**, or turn it down. They're
+  told, by the ways their alerts go.
+- **The owner can go ahead alone after a wait:** a day, 3 days or a week, as you choose. So a
+  fleet never gets stuck when nobody else is there. If a proposal of yours shows up that you
+  didn't make, take it back and change your password.
+- A proposal is over after 30 days, or once what it's about is changed otherwise.
+
+The machines check all this too, so the relay can't get around it. **Smaller changes still
+take one person**, also many of them one after another: with *From 10 machines*, someone can
+be let in on nine, one by one. The activity log has each of them.
+
 ## What can they do here?
 
 Open a fleet and press **What can they do here?** beside someone. It lists what they may do

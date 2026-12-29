@@ -52,6 +52,13 @@ Each release's section becomes its release notes (see
   window. A fleet can ask it of all its machines. Accept at the machine in the setup window,
   or with `hawk-setup waiting --accept` or `sudo hawk-agent waiting --accept`. Taking access away
   never waits. In the native app too. See [New access](/docs/machine-config#new-access).
+- **A second person for large changes.** If your fleet asks for it, a setting that lets
+  people do more, access to many machines, or a say in who has access is only proposed until
+  somebody else who could do it agrees. They're told, and find it under **Proposed**. The owner
+  can go ahead alone after a wait of a day or more, so a fleet never gets stuck. It's off until
+  you choose from how many machines, under **Large changes** on your top fleet's page. In the
+  native app too. Update the relay, the machines and the app together. See
+  [A second person](/docs/fleets#a-second-person).
 - **A script on many machines.** Write it once on the new **Scripts** page,
   choose the machines, Linux or Windows, and read what they all said in one
   place: what failed first, and those that said the same together. Try it on one
