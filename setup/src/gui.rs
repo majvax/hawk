@@ -12,6 +12,7 @@ use crate::agent;
 use crate::release::Overrides;
 use crate::report::{Kind, Report, Sink};
 use crate::setup_file;
+use crate::waiting::Waiting;
 use crate::windows;
 
 struct Events(AppHandle);
@@ -35,6 +36,8 @@ struct Status {
     status_text: Option<String>,
     app: Option<String>,
     feed_configured: bool,
+    /// What's new here and doesn't count yet.
+    waiting: Vec<Waiting>,
     /// Files from the dashboard, in the folder this was started from.
     setup_files: setup_file::Found,
 }
@@ -49,6 +52,7 @@ fn status() -> Status {
         status_text,
         app: crate::app::installed_version(),
         feed_configured: hawk_update::DEFAULT_FEED_URL.is_some() && hawk_update::DEFAULT_PUBLIC_KEY.is_some(),
+        waiting: agent::waiting().unwrap_or_default(),
         setup_files: std::env::current_exe()
             .ok()
             .and_then(|exe| exe.parent().map(|folder| setup_file::find(folder, setup_file::now())))
@@ -72,7 +76,8 @@ struct AgentForm {
     policy: String,
     files: bool,
     shell: bool,
-    loosen: bool,
+    loosen: String,
+    access: String,
 }
 
 #[tauri::command(async)]
@@ -88,12 +93,18 @@ fn install_agent(app: AppHandle, form: AgentForm) -> Result<(), String> {
             files: Some(form.files),
             shell: Some(form.shell),
             loosen: Some(form.loosen),
+            access: Some(form.access),
             overrides: Overrides::default(),
             unsigned_from: None,
             wait: std::time::Duration::from_secs(90),
         },
         &report,
     )
+}
+
+#[tauri::command(async)]
+fn accept(number: u64) -> Result<(), String> {
+    agent::accept(number)
 }
 
 #[tauri::command(async)]
@@ -146,6 +157,7 @@ pub fn run() -> ExitCode {
             status,
             preflight,
             install_agent,
+            accept,
             install_app,
             check_update,
             update_agent,

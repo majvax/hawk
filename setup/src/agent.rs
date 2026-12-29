@@ -21,6 +21,7 @@ use crate::agent_config::{self, UpdateSettings};
 use crate::probe::{self, RelayAddress};
 use crate::release::{Overrides, Release, Staging};
 use crate::report::Report;
+use crate::waiting::{self, Waiting};
 use crate::windows;
 
 pub const SERVICE_NAME: &str = "HawkAgent";
@@ -682,8 +683,9 @@ pub struct InstallOptions {
     pub files: Option<bool>,
     pub shell: Option<bool>,
     /// Whether these, and the rest that lets people do more, can be turned on
-    /// from afar.
-    pub loosen: Option<bool>,
+    /// from afar, and when new access counts, as the config says them.
+    pub loosen: Option<String>,
+    pub access: Option<String>,
     pub overrides: Overrides,
     /// Development builds only: install these binaries, unchecked.
     pub unsigned_from: Option<PathBuf>,
@@ -717,6 +719,13 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         && !matches!(policy.as_str(), "off" | "notify" | "auto")
     {
         return Err(format!("update policy \"{policy}\" isn't off, notify or auto"));
+    }
+    for (choice, all) in [(&options.loosen, ["auto", "wait", "machine"]), (&options.access, ["auto", "wait", "accept"])] {
+        if let Some(choice) = choice
+            && !all.contains(&choice.as_str())
+        {
+            return Err(format!("\"{choice}\" isn't one of {}", all.join(", ")));
+        }
     }
 
     report.step("Checking this PC");
@@ -763,8 +772,10 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         update.public_key = Some(options.overrides.public_key.clone());
     }
     agent_config::set_update(&mut config, &update);
-    if let Some(on) = options.loosen {
-        agent_config::set_loosen(&mut config, on);
+    for (key, choice) in [("loosen", &options.loosen), ("access", &options.access)] {
+        if let Some(choice) = choice {
+            agent_config::set_remote(&mut config, key, choice);
+        }
     }
     for (feature, on) in [("files", options.files), ("shell", options.shell)] {
         if let Some(on) = on {
@@ -1035,7 +1046,8 @@ pub struct Summary {
     pub update_policy: Option<String>,
     pub files: bool,
     pub shell: bool,
-    pub loosen: bool,
+    pub loosen: String,
+    pub access: String,
 }
 
 pub fn summary() -> Summary {
@@ -1050,8 +1062,25 @@ pub fn summary() -> Summary {
         update_policy: config.as_ref().map(|config| agent_config::update_settings(config).policy.unwrap_or("notify".into())),
         files: config.as_ref().is_some_and(|config| agent_config::enabled(config, "files")),
         shell: config.as_ref().is_some_and(|config| agent_config::enabled(config, "shell")),
-        loosen: config.as_ref().is_some_and(agent_config::loosen),
+        loosen: config.as_ref().map(|config| agent_config::remote(config, "loosen")).unwrap_or_default(),
+        access: config.as_ref().map(|config| agent_config::remote(config, "access")).unwrap_or_default(),
     }
+}
+
+// ---- what waits here -----------------------------------------------------------------
+
+/// What's new in this PC's fleet and doesn't count yet.
+pub fn waiting() -> Result<Vec<Waiting>, String> {
+    let Some(notes) = read_checked(&data_dir().join("access.json"))? else { return Ok(Vec::new()) };
+    let config = read_config()?;
+    let accept = agent_config::remote(&config, "access") == "accept";
+    waiting::read(&notes, accept, agent_config::wait_hours(&config), crate::setup_file::now())
+}
+
+/// Lets it count from now on, up to this change: the last one that was shown.
+/// The agent sees it within a second, or once it runs.
+pub fn accept(number: u64) -> Result<(), String> {
+    write_atomically(&data_dir().join("accepted"), &number.to_string())
 }
 
 #[cfg(test)]

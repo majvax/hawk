@@ -137,3 +137,26 @@
 .auth-foot .link:hover {
   text-decoration: underline;
 }
+
+.setup-waits {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--warn);
+}
+
+.setup-waits ul {
+  display: grid;
+  gap: 8px;
+  max-height: 180px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.setup-waits li {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}

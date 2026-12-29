@@ -72,14 +72,22 @@ pub fn enabled(document: &DocumentMut, feature: &str) -> bool {
     first_table(document, feature).and_then(|table| table.get("enabled")).and_then(|item| item.as_bool()).unwrap_or(false)
 }
 
-/// Whether what lets people do more can be turned on from the dashboard and
-/// the machine's fleet.
-pub fn set_loosen(document: &mut DocumentMut, on: bool) {
-    single_table(document, "remote")["loosen"] = value(if on { "auto" } else { "machine" });
+/// What can be done here from afar: `loosen` says whether what lets people do
+/// more can be turned on from there, and `access` when people who are given
+/// something new here have it.
+pub fn set_remote(document: &mut DocumentMut, key: &str, choice: &str) {
+    single_table(document, "remote")[key] = value(choice);
 }
 
-pub fn loosen(document: &DocumentMut) -> bool {
-    first_table(document, "remote").and_then(|table| table.get("loosen")).and_then(Item::as_str) == Some("auto")
+/// The same, as the agent reads it when it isn't there.
+pub fn remote(document: &DocumentMut, key: &str) -> String {
+    let said = first_table(document, "remote").and_then(|table| table.get(key)).and_then(Item::as_str);
+    said.unwrap_or(if key == "loosen" { "machine" } else { "auto" }).to_owned()
+}
+
+/// How long what's new waits, where it does.
+pub fn wait_hours(document: &DocumentMut) -> i64 {
+    first_table(document, "remote").and_then(|table| table.get("wait_hours")).and_then(Item::as_integer).unwrap_or(24)
 }
 
 /// Sets what was chosen; leaves what wasn't as it is.
@@ -134,11 +142,18 @@ drop_dir = ""        # empty: %USERPROFILE%\Downloads\Hawk
 enabled = false
 command = "powershell.exe -NoLogo"
 
-# Whether shells, files and the rest that lets people do more can be turned on
-# from the dashboard and this PC's fleet too: "auto", or "machine" for only
-# here. Turning them off can always be done from there.
+# What can be done here from afar. Turning something off, or taking it away,
+# always can.
+#   loosen: turning on shells, files and the rest that lets people do more:
+#     "auto", "wait" (this PC's fleet can, after wait_hours) or "machine" (only
+#     here).
+#   access: when people who are given something new here have it: "auto" (at
+#     once), "wait" (after wait_hours) or "accept" (once it's accepted here, in
+#     hawk-setup).
 [[remote]]
 loosen = "machine"
+access = "auto"
+wait_hours = 24
 "#;
 
 #[cfg(test)]
@@ -169,7 +184,8 @@ mod tests {
     fn new_config_parses() {
         let document = parse(NEW_CONFIG).unwrap();
         assert!(document.get("clipboard").is_some_and(Item::is_array_of_tables));
-        assert!(!enabled(&document, "files") && !enabled(&document, "shell") && !loosen(&document));
+        assert!(!enabled(&document, "files") && !enabled(&document, "shell") && remote(&document, "loosen") == "machine");
+        assert_eq!((remote(&document, "access").as_str(), wait_hours(&document)), ("auto", 24));
     }
 
     #[test]
@@ -177,8 +193,8 @@ mod tests {
         let mut document = parse(NEW_CONFIG).unwrap();
         set_enabled(&mut document, "shell", true);
         set_enabled(&mut document, "files", false);
-        set_loosen(&mut document, true);
-        assert!(loosen(&document));
+        set_remote(&mut document, "loosen", "wait");
+        assert_eq!(remote(&document, "loosen"), "wait");
         let text = document.to_string();
         assert_eq!(text.matches("[[shell]]").count(), 1);
         assert!(text.contains("command = \"powershell.exe -NoLogo\""), "the rest of the table kept");

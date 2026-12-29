@@ -27,12 +27,23 @@ interface Status {
     update_policy: string | null;
     files: boolean;
     shell: boolean;
-    loosen: boolean;
+    loosen: string;
+    access: string;
   };
   status_text: string | null;
   app: string | null;
   feed_configured: boolean;
+  waiting: Waiting[];
   setup_files: { usable: SetupFile[]; expired: boolean };
+}
+
+// What's new in the PC's fleet and doesn't count yet (setup/src/waiting.rs).
+interface Waiting {
+  number: number;
+  by: string;
+  lines: string[];
+  // Seconds until it counts; null if that's for someone here to accept.
+  left: number | null;
 }
 
 interface Check {
@@ -76,6 +87,37 @@ const POLICY_HINT: Record<Policy, string> = {
   auto: "New releases install by themselves, checked against the release signature first.",
   off: "This PC never looks for updates. Run hawk-setup again to update it.",
 };
+
+// As the config has them (agent_config.rs).
+type Loosen = "machine" | "wait" | "auto";
+type NewAccess = "auto" | "wait" | "accept";
+
+const LOOSEN: [Loosen, string][] = [
+  ["machine", "Never"],
+  ["wait", "After a wait"],
+  ["auto", "At once"],
+];
+
+const LOOSEN_HINT: Record<Loosen, string> = {
+  machine: "Only from this PC: open this setup again to change them. Turning them off always works from the dashboard.",
+  wait: "By this PC's fleet, and a day later: those who could stop it are told at once.",
+  auto: "From the dashboard and this PC's fleet, by those who may. Anyone who gets into such an account can too.",
+};
+
+const ACCESS: [NewAccess, string][] = [
+  ["auto", "At once"],
+  ["wait", "After a wait"],
+  ["accept", "Once accepted"],
+];
+
+const ACCESS_HINT: Record<NewAccess, string> = {
+  auto: "Whoever is given access to this PC later, or more of it, has it right away.",
+  wait: "Whoever is given access to this PC later, or more of it, has it a day later: those who could stop it are told at once.",
+  accept: "Whoever is given access to this PC later, or more of it, has it once you accept it in this setup.",
+};
+
+const inHowLong = (seconds: number): string =>
+  seconds < 3600 ? "within the hour" : seconds < 5400 ? "in an hour" : `in ${Math.round(seconds / 3600)} hours`;
 
 // The relay address from a socket URL, as people type it.
 function relayFromUrl(url: string | null): string {
@@ -165,7 +207,7 @@ export function Setup(): JSX.Element {
       </Panel>
     );
   } else {
-    body = <Home status={status} onSetUp={(from) => setScreen({ kind: "agent", from })} work={work} />;
+    body = <Home status={status} onChange={refresh} onSetUp={(from) => setScreen({ kind: "agent", from })} work={work} />;
   }
 
   return (
@@ -195,9 +237,11 @@ function Panel({ title, wide = false, children }: { title: string; wide?: boolea
 function Home({
   status,
   onSetUp,
+  onChange,
   work,
 }: {
   status: Status;
+  onChange: () => void;
   onSetUp: (from: SetupFile | null) => void;
   work: (title: string, command: Promise<unknown>, success: string) => Promise<void>;
 }): JSX.Element {
@@ -244,6 +288,7 @@ function Home({
             <dt>Updates</dt>
             <dd>{POLICIES.find(([id]) => id === agent.update_policy)?.[1] ?? "Ask me"}</dd>
           </dl>
+          {status.waiting.length > 0 && <Waits waiting={status.waiting} onAccepted={onChange} />}
           {available === undefined ? (
             <button type="button" className="btn btn-block" disabled={checking} onClick={check}>
               {checking ? "Checking…" : "Check for updates"}
@@ -354,6 +399,51 @@ function Home({
   );
 }
 
+// People given access here, and what else lets people do more, that doesn't
+// count yet.
+function Waits({ waiting, onAccepted }: { waiting: Waiting[]; onAccepted: () => void }): JSX.Element {
+  const [accepted, setAccepted] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const left = waiting.filter(({ number }) => number > accepted);
+  const last = left.at(-1);
+
+  const accept = (number: number): void => {
+    setError(null);
+    invoke("accept", { number }).then(
+      () => {
+        setAccepted(number);
+        // The agent takes it in within a second.
+        window.setTimeout(onAccepted, 2000);
+      },
+      (caught: unknown) => setError(errorMessage(caught)),
+    );
+  };
+
+  if (last === undefined) return <Alert ok>Accepted.</Alert>;
+  return (
+    <div className="setup-waits" role="region" aria-label="Waiting">
+      <span className="label">New here, and waiting</span>
+      <ul>
+        {left.map(({ number, by, lines, left: seconds }) => (
+          <li key={number}>
+            {lines.map((line) => (
+              <span key={line}>{line}</span>
+            ))}
+            <span className="field-hint">
+              From {by}. {seconds === null ? "It waits until you accept it." : `It counts ${inHowLong(seconds)}.`}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {error !== null && <Alert>{error}</Alert>}
+      <button type="button" className="btn btn-block" onClick={() => accept(last.number)}>
+        {left.length === 1 ? "Accept it" : "Accept all of it"}
+      </button>
+      <span className="field-hint">If you didn't expect it, take it back in your dashboard.</span>
+    </div>
+  );
+}
+
 interface Form {
   relay: string;
   pin: string;
@@ -361,7 +451,8 @@ interface Form {
   policy: Policy;
   files: boolean;
   shell: boolean;
-  loosen: boolean;
+  loosen: Loosen;
+  access: NewAccess;
 }
 
 function MachineForm({
@@ -383,7 +474,8 @@ function MachineForm({
     // What the config says now: off on a new machine.
     files: status.agent.files,
     shell: status.agent.shell,
-    loosen: status.agent.loosen,
+    loosen: (status.agent.loosen || "machine") as Loosen,
+    access: (status.agent.access || "auto") as NewAccess,
   });
   const [checks, setChecks] = useState<Check[] | null>(null);
   const [checking, setChecking] = useState(false);
@@ -466,15 +558,16 @@ function MachineForm({
           Shell
         </label>
         <span className="field-hint">Terminals and scripts, for those you let have them.</span>
-        <label className="check">
-          <input type="checkbox" checked={form.loosen} onChange={(e) => set({ loosen: e.target.checked })} />
-          Let these be turned on from afar
-        </label>
-        <span className="field-hint">
-          {form.loosen
-            ? "From the dashboard and this PC's fleet, by those who may. Anyone who gets into such an account can too."
-            : "Only from this PC: open this setup again to change them. Turning them off always works from the dashboard."}
-        </span>
+      </div>
+      <div className="field">
+        <span className="label">Turning these on from afar</span>
+        <Segmented label="Turning these on from afar" options={LOOSEN} value={form.loosen} onChange={(loosen) => set({ loosen })} />
+        <span className="field-hint">{LOOSEN_HINT[form.loosen]}</span>
+      </div>
+      <div className="field">
+        <span className="label">New access counts</span>
+        <Segmented label="New access counts" options={ACCESS} value={form.access} onChange={(access) => set({ access })} />
+        <span className="field-hint">{ACCESS_HINT[form.access]}</span>
       </div>
       {checks !== null && (
         <ul className="setup-checks">

@@ -17,6 +17,8 @@ mod release;
 mod report;
 #[cfg_attr(not(all(windows, feature = "gui")), allow(dead_code))]
 mod setup_file;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod waiting;
 
 #[cfg(windows)]
 mod app;
@@ -90,6 +92,13 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Show who was given access to this PC, and what else lets people do more,
+    /// that doesn't count yet.
+    Waiting {
+        /// Accept all of it: it counts from now on.
+        #[arg(long)]
+        accept: bool,
+    },
     /// certbot's deploy hook for a relay's certificate.
     #[command(hide = true)]
     RelayCertDeploy,
@@ -124,10 +133,16 @@ enum InstallPart {
         #[arg(long, value_enum)]
         shell: Option<Switch>,
         /// Whether shells, files and the rest that lets people do more can be turned on
-        /// later from the dashboard and this PC's fleet too. Off on a new machine, and
-        /// once off only turned on here; left as it is otherwise
+        /// later from the dashboard and this PC's fleet too: "wait" for only by its
+        /// fleet, and a day later. Off on a new machine, and once stricter only set back
+        /// here; left as it is otherwise
         #[arg(long, value_enum)]
-        loosen_from_afar: Option<Switch>,
+        loosen_from_afar: Option<Loosen>,
+        /// When people who are given access here later, or more of it, have it: at once,
+        /// after a day, or once it's accepted with "hawk-setup waiting --accept". "auto"
+        /// on a new machine, and once stricter only set back here; left as it is otherwise
+        #[arg(long, value_enum)]
+        new_access: Option<NewAccess>,
         /// Seconds to watch the service connect and enroll.
         #[arg(long, default_value_t = 60)]
         wait: u64,
@@ -230,6 +245,20 @@ impl Switch {
     }
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum Loosen {
+    On,
+    Wait,
+    Off,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum NewAccess {
+    Auto,
+    Wait,
+    Accept,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
 enum TlsChoice {
     SelfSigned,
@@ -311,6 +340,7 @@ fn run(command: Command, report: &Report) -> Result<u8, String> {
         Command::Update { part, check, scheduled, source } => update(part, check, scheduled, &source.overrides(), report),
         Command::Uninstall { part, keep_data, delete_data } => uninstall(part, keep_data, delete_data, report).map(|()| 0),
         Command::Status { json } => status(json).map(|()| 0),
+        Command::Waiting { accept } => waiting(accept).map(|()| 0),
         Command::RelayCertDeploy => relay_cert_deploy().map(|()| 0),
     }
 }
@@ -324,7 +354,7 @@ fn unsupported(what: &str) -> String {
 fn install(part: InstallPart, report: &Report) -> Result<(), String> {
     match part {
         #[cfg(windows)]
-        InstallPart::Agent { relay, pins, code, setup_file, updates, files, shell, loosen_from_afar, wait, unsigned_from, source } => {
+        InstallPart::Agent { relay, pins, code, setup_file, updates, files, shell, loosen_from_afar, new_access, wait, unsigned_from, source } => {
             let (relay, pins, code) = match setup_file {
                 None => (relay, pins, code),
                 Some(path) => {
@@ -346,7 +376,16 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     policy: updates.map(|policy| policy.as_str().to_owned()),
                     files: files.map(Switch::is_on),
                     shell: shell.map(Switch::is_on),
-                    loosen: loosen_from_afar.map(Switch::is_on),
+                    loosen: loosen_from_afar.map(|loosen| match loosen {
+                        Loosen::On => "auto".to_owned(),
+                        Loosen::Wait => "wait".to_owned(),
+                        Loosen::Off => "machine".to_owned(),
+                    }),
+                    access: new_access.map(|access| match access {
+                        NewAccess::Auto => "auto".to_owned(),
+                        NewAccess::Wait => "wait".to_owned(),
+                        NewAccess::Accept => "accept".to_owned(),
+                    }),
                     overrides: source.overrides(),
                     unsigned_from,
                     wait: std::time::Duration::from_secs(wait),
@@ -503,7 +542,16 @@ fn status(json: bool) -> Result<(), String> {
                 println!("  updates   {}", agent.update_policy.as_deref().unwrap_or("notify"));
                 println!("  files     {}", if agent.files { "on" } else { "off" });
                 println!("  shell     {}", if agent.shell { "on" } else { "off" });
-                println!("  loosened  {}", if agent.loosen { "here or from afar" } else { "only here" });
+                println!("  loosened  {}", match agent.loosen.as_str() {
+                    "auto" => "here or from afar",
+                    "wait" => "here, or later by its fleet",
+                    _ => "only here",
+                });
+                println!("  access    new: {}", match agent.access.as_str() {
+                    "auto" => "at once",
+                    "wait" => "later",
+                    _ => "once it's accepted here: hawk-setup waiting",
+                });
             } else {
                 println!("  settings  run this as an administrator to see them");
             }
@@ -541,6 +589,37 @@ fn status(json: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[allow(unused_variables)]
+fn waiting(accept: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        if !windows::is_admin() {
+            return Err("run hawk-setup as an administrator".into());
+        }
+        let all = agent::waiting()?;
+        let Some(last) = all.last() else {
+            println!("Nothing is waiting here.");
+            return Ok(());
+        };
+        for waiting in &all {
+            println!("From {}:", waiting.by);
+            waiting.lines.iter().for_each(|line| println!("  {line}"));
+            if !accept {
+                println!("  {}", waiting.when());
+            }
+        }
+        if accept {
+            agent::accept(last.number)?;
+            println!("Accepted.");
+        } else {
+            println!("To accept all of it now: hawk-setup waiting --accept\nTo stop any of it, take it back in the dashboard.");
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    Err("on a Linux machine that's: sudo hawk-agent waiting".into())
 }
 
 fn relay_cert_deploy() -> Result<(), String> {
