@@ -416,12 +416,12 @@ class _MachinesPageState extends State<MachinesPage> {
     if (!_viewing) _alerts.watched = selected?.id;
     // On a phone the machine takes the list's place, and Back brings it back.
     final setup = _account?.mfaSetupRequired ?? false;
-    final admin = _account?.isAdmin ?? false;
+    final admin = _account?.runsRelay ?? false;
     final overview = _page == _Page.machines && selected == null && !setup && (wide || _code == null);
     _fleet.watch(overview && _shown && !_viewing && _machines.isNotEmpty ? _range : null);
     final Widget body = switch (selected) {
       _ when setup => RequiredTwoFactor(client: widget.client, email: widget.account, onDone: _nowHasTwoFactor),
-      _ when _page == _Page.admin && admin => AdminPage(client: widget.client, me: _account!),
+      _ when _page == _Page.admin && admin => AdminPage(client: widget.client, me: _account!, onAccountChanged: _meet),
       _ when _page == _Page.fleets => FleetsPage(
         client: widget.client,
         account: widget.account,
@@ -524,7 +524,7 @@ class _MachinesPageState extends State<MachinesPage> {
 
   bool _has(_Page page) => switch (page) {
     _Page.scripts => _page == page || _machines.any(_runsScripts),
-    _Page.admin => _account?.isAdmin ?? false,
+    _Page.admin => _account?.runsRelay ?? false,
     _ => true,
   };
 

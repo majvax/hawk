@@ -1120,7 +1120,7 @@ void main() {
   Json user({bool verified = true, bool setup = false, bool admin = false}) => {
     'id': 1,
     'email': 'you@example.com',
-    'isAdmin': admin,
+    'relay': [if (admin) '*'],
     'mfa': !setup,
     'emailVerified': verified,
     'mfaSetupRequired': setup,
@@ -1264,7 +1264,8 @@ void main() {
       Json person(int id, String name, [Json more = const {}]) => {
         'id': id,
         'email': '$name@example.com',
-        'isAdmin': false,
+        'operator': false,
+        'above': false,
         'disabled': false,
         'createdAt': seconds,
         'mfa': false,
@@ -1278,7 +1279,7 @@ void main() {
       client.answers.addAll({
         'GET /api/session': user(admin: true),
         'GET $users': [
-          person(1, 'you', {'isAdmin': true, 'mfa': true}),
+          person(1, 'you', {'operator': true, 'mfa': true}),
           person(2, 'friend', {'mfa': true, 'networks': true}),
           person(3, 'new', {'emailVerified': false}),
           person(4, 'former', {'disabled': true}),
@@ -1368,6 +1369,93 @@ void main() {
       expectSent(client, ('POST $users/2/disabled', {'disabled': true}));
       expect(find.text('not now'), findsOneWidget);
       await tester.pump(const Duration(seconds: 5));
+    }, variant: TargetPlatformVariant.only(platform));
+  }
+
+  for (final (size, name, platform) in [
+    (desktop, 'desktop', TargetPlatform.linux),
+    (phone, 'phone', TargetPlatform.android),
+  ]) {
+    testWidgets('who runs the relay, on a $name', (tester) async {
+      const groups = '/api/admin/groups';
+      Json permission(String id, String part, String label, [String? needs]) => {
+        'id': id,
+        'part': part,
+        'label': label,
+        'needs': needs,
+      };
+      sized(tester, size);
+      final client = FakeClient();
+      settle(client);
+      client.answers.addAll({
+        // Looks after people, and no more.
+        'GET /api/session': {
+          ...user(),
+          'relay': ['accounts.see', 'accounts.two-factor', 'groups.see', 'groups.people', 'groups.change'],
+        },
+        'GET /api/admin/users': <Json>[],
+        'GET $groups': {
+          'permissions': [
+            permission('accounts.see', 'Accounts', 'See them'),
+            permission('accounts.two-factor', 'Accounts', 'Reset their two-factor', 'accounts.see'),
+            permission('settings.see', 'Settings', 'See them'),
+          ],
+          'groups': [
+            {
+              'id': 1,
+              'name': 'Administrators',
+              'permissions': ['*'],
+              'people': [
+                {'id': 7, 'email': 'kim@example.com'},
+              ],
+            },
+            {
+              'id': 2,
+              'name': 'Help desk',
+              'permissions': ['accounts.see', 'accounts.two-factor'],
+              'people': [
+                {'id': 1, 'email': 'you@example.com'},
+              ],
+            },
+          ],
+        },
+      });
+      await tester.pumpWidget(
+        HawkApp(
+          home: MachinesPage(client: client, account: 'you@example.com'),
+        ),
+      );
+      client.show(few);
+      await tester.pumpAndSettle();
+      await press(tester, 'ADMIN');
+      // Only what they may see, and nothing to do to those who may do more.
+      expect(find.text('Invites'), findsNothing);
+      expect(find.text('Two-factor policy'), findsNothing);
+      expect(find.text('Everything, with whatever a later Hawk adds'), findsOneWidget);
+      expect(find.text('Accounts: see them, reset their two-factor'), findsOneWidget);
+      expect(find.text('CHANGE'), findsOneWidget);
+      expect(find.text('TAKE OUT'), findsOneWidget);
+      await picture(tester, 'relay-groups-$name');
+
+      await tester.enterText(find.byType(TextField), 'sam@example.com');
+      await tester.pumpAndSettle();
+      await press(tester, 'PUT IN THE GROUP');
+      expectSent(client, ('POST $groups/2/people', {'email': 'sam@example.com'}));
+
+      await press(tester, 'NEW GROUP');
+      await tester.enterText(find.byType(TextField).first, 'Night shift');
+      await tester.pumpAndSettle();
+      await press(tester, 'Reset their two-factor');
+      // Not theirs to give.
+      expect(find.text('You can only give what you have yourself.'), findsOneWidget);
+      await press(tester, 'MAKE THE GROUP');
+      expectSent(client, (
+        'POST $groups',
+        {
+          'name': 'Night shift',
+          'permissions': ['accounts.two-factor', 'accounts.see'],
+        },
+      ));
     }, variant: TargetPlatformVariant.only(platform));
   }
 

@@ -51,6 +51,11 @@ const _labels = {
   'invite_revoked': (Category.account, 'Invite revoked'),
   'mfa_policy_changed': (Category.account, 'Two-factor policy changed'),
   'recommendation_changed': (Category.machines, 'Recommendation for new machines changed'),
+  'relay_group_created': (Category.account, 'Relay group made'),
+  'relay_group_changed': (Category.account, 'Relay group changed'),
+  'relay_group_removed': (Category.account, 'Relay group removed'),
+  'relay_group_joined': (Category.account, 'Put in a relay group'),
+  'relay_group_left': (Category.account, 'Taken out of a relay group'),
   'backup_taken': (Category.account, 'Backup taken'),
   'alert_way_added': (Category.account, 'Way to be alerted added'),
   'alert_way_removed': (Category.account, 'Way to be alerted removed'),
@@ -155,7 +160,10 @@ class Happening {
         parts.add('from a new browser');
       case (false, false):
     }
-    if (details['permissions'] case final String permissions) parts.add(summary(permissions.split(',')));
+    if (details['permissions'] case final String said) {
+      final permissions = said.split(',');
+      parts.add(kind.startsWith('relay_') ? _onRelay(permissions) : summary(permissions));
+    }
     if (details['settings'] case final String settings) parts.add(settingsText(settings));
     if (on('singleView')) parts.add('one visit');
     if (details['requireMfa'] case final bool required) parts.add(required ? 'required' : 'optional');
@@ -361,3 +369,8 @@ class _ActivityListState extends State<ActivityList> {
     );
   }
 }
+
+/// What a relay group may do; its own page has them by name.
+String _onRelay(List<String> permissions) => permissions.contains('*')
+    ? 'everything'
+    : '${permissions.length} ${permissions.length == 1 ? 'permission' : 'permissions'}';
