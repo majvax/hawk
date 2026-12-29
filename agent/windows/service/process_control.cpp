@@ -1,5 +1,7 @@
 #include "process_control.hpp"
 
+#include "accounts.hpp"
+#include "may.hpp"
 #include "win_util.hpp"
 
 #include <windows.h>
@@ -129,43 +131,49 @@ template <typename T>
     return ticks > 0 ? (ticks - kFiletimeUnixEpoch) / 10000 : 0;
 }
 
-// Opens it for ending and asking about, as the service or as the signed-in
-// user; empty, with `error` set, when that isn't allowed.
-[[nodiscard]] win::UniqueHandle open_process(std::uint32_t pid, bool as_user, std::string& error) {
-    constexpr DWORD access = PROCESS_TERMINATE | PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION;
-    win::UniqueHandle process;
-    DWORD             failure = ERROR_SUCCESS;
-    if (as_user) {
-        const auto token = win::user_token();
-        if (!token) {
-            error = "nobody is signed in to the machine, and a shared account ends processes as the signed-in user";
-            return {};
-        }
-        const win::Impersonation user(token.get());
-        if (!user.ok()) {
-            error = std::format("couldn't act as the signed-in user (error {})", GetLastError());
-            return {};
-        }
-        process.reset(OpenProcess(access, FALSE, pid));
-        failure = GetLastError();
-    } else {
-        process.reset(OpenProcess(access, FALSE, pid));
-        failure = GetLastError();
+constexpr DWORD kEnding = PROCESS_TERMINATE | PROCESS_QUERY_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION;
+
+// As the signed-in user would, if they could.
+[[nodiscard]] win::UniqueHandle open_as_user(std::uint32_t pid) {
+    const auto token = win::user_token();
+    if (!token) {
+        return {};
     }
-    if (process) {
+    const win::Impersonation user(token.get());
+    return user.ok() ? win::UniqueHandle(OpenProcess(kEnding, FALSE, pid)) : win::UniqueHandle{};
+}
+
+// Opens it for ending and asking about, if it's of an account they may do that
+// as; empty, with `error` set, when not.
+[[nodiscard]] win::UniqueHandle open_process(std::uint32_t pid, const Permissions& permissions, std::string& error) {
+    const auto may = [&](const As& as) { return permissions.has(may::as_account(may::end_processes, as)); };
+    if (!may(As::system()) && may(As{})) {
+        if (auto process = open_as_user(pid); process) {
+            return process;
+        }
+    }
+    win::UniqueHandle process(OpenProcess(kEnding, FALSE, pid));
+    const DWORD       failure = GetLastError();
+    if (!process) {
+        switch (failure) {
+            case ERROR_INVALID_PARAMETER:
+                error = "it isn't running any more";
+                break;
+            case ERROR_ACCESS_DENIED:
+                error = "Windows doesn't let it be ended";
+                break;
+            default:
+                error = std::format("couldn't open it (error {})", failure);
+        }
+        return {};
+    }
+    if (may(As::system())) {
         return process;
     }
-    switch (failure) {
-        case ERROR_INVALID_PARAMETER:
-            error = "it isn't running any more";
-            break;
-        case ERROR_ACCESS_DENIED:
-            error = as_user ? "the signed-in user may not end it (it runs as another account, or elevated)"
-                            : "Windows doesn't let it be ended";
-            break;
-        default:
-            error = std::format("couldn't open it (error {})", failure);
+    if (const auto owner = win::plain_owner(process.get()); owner.has_value() && may(As::named(*owner))) {
+        return process;
     }
+    error = "it runs as an account you may not end processes of, or elevated";
     return {};
 }
 
@@ -176,7 +184,7 @@ bool is_essential_process(std::string_view name) noexcept {
     return std::ranges::find(kEssential, std::string_view(lower)) != kEssential.end();
 }
 
-EndProcessOutcome end_process(const ProcessTarget& target, bool as_user) {
+EndProcessOutcome end_process(const ProcessTarget& target, const Permissions& permissions) {
     EndProcessOutcome outcome;
     const auto refuse = [&](std::string why) {
         outcome.error = std::move(why);
@@ -194,7 +202,7 @@ EndProcessOutcome end_process(const ProcessTarget& target, bool as_user) {
     }
 
     std::string error;
-    const auto  process = open_process(target.pid, as_user, error);
+    const auto  process = open_process(target.pid, permissions, error);
     if (!process) {
         return refuse(std::move(error));
     }
@@ -253,7 +261,7 @@ EndProcessOutcome end_process(const ProcessTarget& target, bool as_user) {
         return refuse(std::format("Windows didn't end it (error {})", GetLastError()));
     }
     outcome.ended = true;
-    spdlog::info("processes: ended {} (PID {}){}", outcome.name, target.pid, as_user ? " as the signed-in user" : "");
+    spdlog::info("processes: ended {} (PID {})", outcome.name, target.pid);
     return outcome;
 }
 

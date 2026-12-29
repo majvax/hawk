@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fleet.hpp"
+
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -30,11 +32,11 @@ struct EndProcessOutcome {
 // Hawk: PID 0 and 4, Windows' own (csrss, wininit, smss, lsass, services,
 // winlogon, System, Idle and the like), anything Windows marks critical
 // (ProcessBreakOnTermination) or protects (protected processes), and Hawk's
-// service and capture helper. With `as_user`, the process is opened as the
-// signed-in user, so a shared account ends only what that user could end
-// in Task Manager; without, as the service (the owner's request).
+// service and capture helper. Whose they may end, `permissions` say
+// (may::end_processes): any, as SYSTEM; what the signed-in user could end in
+// Task Manager; or an account's that aren't elevated.
 // Returns as soon as Windows has been told: it doesn't wait for the exit.
-[[nodiscard]] EndProcessOutcome end_process(const ProcessTarget& target, bool as_user);
+[[nodiscard]] EndProcessOutcome end_process(const ProcessTarget& target, const Permissions& permissions);
 
 // Whether an image name ("lsass.exe", "System") is one never ended, wherever
 // it runs from. Case-insensitive.

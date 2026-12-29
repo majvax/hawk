@@ -898,11 +898,10 @@ void PressCtrlAltDel(svc::ViewerHub& hub, std::uint64_t viewer) {
     hub.send_sas_result(viewer, done.has_value() ? std::string_view{} : std::string_view(done.error()));
 }
 
-// Ends a process for a viewer, and tells it whether that worked: as the service
-// for those who may that, and otherwise as the signed-in user, for what that
-// user could end (process_control.hpp).
+// Ends a process for a viewer, if it's of an account they may do that as
+// (process_control.hpp), and tells it whether that worked.
 void EndProcess(svc::ViewerHub& hub, std::uint64_t viewer, const svc::EndProcessRequest& request) {
-    const auto outcome = svc::end_process(request.target, !request.system);
+    const auto outcome = svc::end_process(request.target, request.permissions);
     hub.send_end_process_result(viewer, request.target, outcome);
 }
 

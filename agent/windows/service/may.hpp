@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -14,6 +15,41 @@
 //
 // Those done as one of the computer's accounts end with it when they're given
 // (Permissions); here is only what comes before.
+namespace hawk::service {
+
+// As whom something is asked for, in the words of the protocol and of
+// permissions: `user`, `account:NAME` or `system`.
+struct As {
+    enum class Kind : unsigned char { user, named, system };
+
+    Kind        kind = Kind::user;  // whoever is signed in at the screen
+    std::string name;               // `named` only
+
+    [[nodiscard]] static As named(std::string_view name) { return {.kind = Kind::named, .name = std::string(name)}; }
+    [[nodiscard]] static As system() { return {.kind = Kind::system, .name = {}}; }
+
+    // Nothing said is the signed-in user. None for what isn't one of these.
+    [[nodiscard]] static std::optional<As> parse(const std::optional<std::string>& asked) {
+        constexpr std::string_view account = "account:";
+        if (!asked.has_value() || *asked == "user") {
+            return As{};
+        }
+        if (*asked == "system") {
+            return system();
+        }
+        return asked->starts_with(account) && asked->size() > account.size()
+                   ? std::optional(named(std::string_view(*asked).substr(account.size())))
+                   : std::nullopt;
+    }
+    [[nodiscard]] std::string text() const {
+        return kind == Kind::user ? "user" : kind == Kind::system ? "system" : "account:" + name;
+    }
+    [[nodiscard]] bool is_user() const { return kind == Kind::user; }
+    [[nodiscard]] bool is_system() const { return kind == Kind::system; }
+};
+
+}  // namespace hawk::service
+
 namespace hawk::service::may {
 
 inline constexpr std::string_view watch = "screen.watch";
@@ -23,6 +59,7 @@ inline constexpr std::string_view sas = "screen.sas";  // Ctrl+Alt+Del
 inline constexpr std::string_view clipboard_read = "clipboard.read";
 inline constexpr std::string_view clipboard_paste = "clipboard.paste";
 
+// As an account, the first three: in its drop folder.
 inline constexpr std::string_view files_see = "files.see";
 inline constexpr std::string_view files_get = "files.get";
 inline constexpr std::string_view files_send = "files.send";
@@ -52,10 +89,9 @@ inline constexpr std::string_view config_see = "config.see";
 inline constexpr std::string_view config_change = "config.change";
 inline constexpr std::string_view alerts_change = "alerts.change";
 
-// A permission that's as one of the computer's accounts, for whoever is
-// signed in or for SYSTEM.
-[[nodiscard]] inline std::string as_account(std::string_view permission, bool system) {
-    return std::format("{}@{}", permission, system ? "system" : "user");
+// A permission that's as one of the computer's accounts.
+[[nodiscard]] inline std::string as_account(std::string_view permission, const As& account) {
+    return std::format("{}@{}", permission, account.text());
 }
 
 template <typename... Names>
@@ -69,7 +105,8 @@ template <typename... Names>
 }
 
 [[nodiscard]] inline bool has_files(const Permissions& permissions) {
-    return has_any(permissions, files_see, files_get, files_send, files_drop);
+    return permissions.has_as_any(files_see) || permissions.has_as_any(files_get) ||
+           permissions.has_as_any(files_send) || permissions.has(files_drop);
 }
 
 [[nodiscard]] inline bool has_health(const Permissions& permissions) {

@@ -59,6 +59,7 @@ enable_language(RC)
 add_executable(hawk-agent
     service/main.cpp
     service/access.cpp
+    service/accounts.cpp
     service/alerts.cpp
     service/audio_devices.cpp
     service/capture_host.cpp
@@ -103,6 +104,9 @@ target_link_libraries(hawk-agent PRIVATE
     winhttp
     advapi32
     wtsapi32
+    # signing accounts in, and listing them
+    netapi32
+    secur32
     powrprof
     userenv
     shell32
@@ -157,6 +161,7 @@ target_set_warning(hawk-inventory-test OFF)
 add_executable(hawk-scripts-test EXCLUDE_FROM_ALL
     tests/scripts.cpp
     service/access.cpp
+    service/accounts.cpp
     service/crypto.cpp
     service/fleet.cpp
     service/scripts.cpp
@@ -166,8 +171,30 @@ target_include_directories(hawk-scripts-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR
 target_compile_definitions(hawk-scripts-test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 # What the dashboard seals has to open here (client/tests/make-vectors.ts).
 target_compile_definitions(hawk-scripts-test PRIVATE HAWK_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/../../client/tests/vectors.json")
-target_link_libraries(hawk-scripts-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 bcrypt crypt32 wtsapi32 userenv shell32 ole32)
+target_link_libraries(hawk-scripts-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 bcrypt crypt32 netapi32 secur32 wtsapi32 userenv shell32 ole32)
 target_set_warning(hawk-scripts-test OFF)
+
+# Shells, scripts and files as other accounts: `hawk-accounts-test`, by CI
+# (scripts/test-accounts.ps1).
+add_executable(hawk-accounts-test EXCLUDE_FROM_ALL
+    tests/accounts.cpp
+    service/access.cpp
+    service/accounts.cpp
+    service/crypto.cpp
+    service/drop.cpp
+    service/file_names.cpp
+    service/files.cpp
+    service/fleet.cpp
+    service/folder.cpp
+    service/process_control.cpp
+    service/scripts.cpp
+    service/shell.cpp
+    service/waiting.cpp
+)
+target_include_directories(hawk-accounts-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(hawk-accounts-test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(hawk-accounts-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 bcrypt crypt32 netapi32 secur32 wtsapi32 userenv shell32 ole32)
+target_set_warning(hawk-accounts-test OFF)
 
 # Who may do what, from a fleet's list of changes: `hawk-fleet-test`, by CI.
 add_executable(hawk-fleet-test EXCLUDE_FROM_ALL
@@ -273,6 +300,7 @@ if(MINGW)
     target_link_options(hawk-alerts-test PRIVATE -static)
     target_link_options(hawk-inventory-test PRIVATE -static)
     target_link_options(hawk-scripts-test PRIVATE -static)
+    target_link_options(hawk-accounts-test PRIVATE -static)
     target_link_options(hawk-fleet-test PRIVATE -static)
     target_link_options(hawk-access-test PRIVATE -static)
     target_link_options(hawk-hub-test PRIVATE -static)

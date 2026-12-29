@@ -1,5 +1,6 @@
 #include "files.hpp"
 
+#include "accounts.hpp"
 #include "drop.hpp"
 #include "file_names.hpp"
 #include "folder.hpp"
@@ -25,6 +26,7 @@
 #include <deque>
 #include <format>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -44,6 +46,7 @@ using win::UniqueHandle;
 using win::to_utf8;
 using win::to_wide;
 using win::user_token;
+using Owner = std::shared_ptr<const win::Account>;
 
 // What one chunk carries, and how many may be unacknowledged at once:
 // half a megabyte in flight per transfer, whatever the link.
@@ -59,6 +62,8 @@ constexpr std::size_t kMaxPlaced = 200;
 // whose viewer stopped sending is closed (its partial file stays).
 constexpr auto kDownloadTimeout = std::chrono::seconds(20);
 constexpr auto kUploadTimeout = std::chrono::minutes(2);
+// After that it's looked again whether there still is such an account.
+constexpr auto kOwnerKept = std::chrono::minutes(1);
 // Partial files nobody came back for are cleaned up when the directory is
 // next listed.
 constexpr auto kStalePartial = std::chrono::hours(24 * 7);
@@ -130,6 +135,8 @@ struct RequestHeader {
     double                   y = 0;
     std::string              display;
     std::vector<std::string> names;
+    // Whose drop folder it's about; the signed-in user's for those two.
+    std::optional<std::string> account;
 };
 
 struct ReplyHeader {
@@ -155,6 +162,11 @@ struct Listing {
     bool places = false;
     // Whether it takes whole folders: since this version, always.
     bool folders = true;
+    // Whose they are, and whose this viewer could ask for.
+    std::string               account = {};
+    std::vector<win::Offered> accounts = {};
+    // Why there's no folder to list, if so.
+    std::optional<std::string> problem = {};
 };
 
 }  // namespace
@@ -166,7 +178,7 @@ struct glz::meta<hawk::service::RequestHeader> {
     using T                     = hawk::service::RequestHeader;
     static constexpr auto value = object("id", &T::id, "name", &T::name, "size", &T::size, "sha256", &T::sha256,
                                          "folder", &T::folder, "offset", &T::offset, "received", &T::received, "x", &T::x, "y", &T::y, "display",
-                                         &T::display, "names", &T::names);
+                                         &T::display, "names", &T::names, "account", &T::account);
 };
 
 template <>
@@ -186,7 +198,8 @@ template <>
 struct glz::meta<hawk::service::Listing> {
     using T                     = hawk::service::Listing;
     static constexpr auto value = object("dir", &T::dir, "files", &T::files, "places", &T::places,
-                                         "folders", &T::folders);
+                                         "folders", &T::folders, "account", &T::account, "accounts", &T::accounts,
+                                         "problem", &T::problem);
 };
 
 namespace hawk::service {
@@ -203,6 +216,7 @@ template <typename Header>
 using TransferKey = std::pair<std::uint64_t, std::string>;
 
 struct Upload {
+    Owner                owner;
     std::wstring         dir;
     std::wstring         partial;
     std::wstring         name;
@@ -221,6 +235,20 @@ struct Download {
     std::uint64_t     sent = 0;
     std::uint64_t     acked = 0;
     Clock::time_point last_ack = Clock::now();
+};
+
+struct Unpacking {
+    Owner        owner;
+    FolderUnpack folder;
+
+    Unpacking(const Owner& whose, win::UniqueHandle token, const Upload& packed)
+        : owner(whose), folder(std::move(token), packed.dir, packed.partial, packed.name) {}
+};
+
+// An account that's signed in for a while, as that takes a moment.
+struct Kept {
+    Owner             owner;
+    Clock::time_point since = Clock::now();
 };
 
 // Files on their way to a place on the screen.
@@ -255,7 +283,9 @@ struct FileTransfers::Impl {
     std::map<TransferKey, Download> downloads;
     std::map<TransferKey, Placing>  places;
     // Folders that have arrived. They go on without their viewer.
-    std::map<TransferKey, FolderUnpack> unpacks;
+    std::map<TransferKey, Unpacking> unpacks;
+    // Those asked for by name.
+    std::map<std::string, Kept> owners;
 
     std::jthread worker;
 
@@ -374,20 +404,37 @@ struct FileTransfers::Impl {
         return dir;
     }
 
-    // Token and directory for one request, or a reply saying why not.
-    [[nodiscard]] std::optional<std::pair<UniqueHandle, std::wstring>> user_and_dir(std::uint64_t viewer,
-                                                                                     const std::string& id) {
-        auto token = user_token();
-        if (!token) {
-            fail(viewer, id, "nobody is logged on to the machine");
-            return std::nullopt;
+    // The account and its directory for one request, or why not.
+    [[nodiscard]] std::expected<std::pair<Owner, std::wstring>, std::string> owner_and_dir(const As& as) {
+        Owner owner;
+        if (const auto kept = owners.find(as.name); !as.is_user() && kept != owners.end()) {
+            owner = kept->second.owner;
+        } else {
+            auto account = win::account_of(as);
+            if (!account.has_value()) {
+                return std::unexpected(std::move(account.error()));
+            }
+            owner = std::make_shared<const win::Account>(std::move(*account));
+            if (!as.is_user()) {
+                owners.insert_or_assign(as.name, Kept{.owner = owner});
+            }
         }
-        auto dir = drop_dir(token.get());
+        auto dir = drop_dir(owner->token.get());
         if (!dir.has_value()) {
-            fail(viewer, id, "the machine's drop folder isn't available");
+            return std::unexpected(std::string("the machine's drop folder isn't available"));
+        }
+        return std::pair{std::move(owner), std::move(*dir)};
+    }
+
+    // The same, or a reply saying why not.
+    [[nodiscard]] std::optional<std::pair<Owner, std::wstring>> user_and_dir(std::uint64_t viewer, const std::string& id,
+                                                                             const As& as) {
+        auto context = owner_and_dir(as);
+        if (!context.has_value()) {
+            fail(viewer, id, std::move(context.error()));
             return std::nullopt;
         }
-        return std::pair{std::move(token), std::move(*dir)};
+        return std::move(*context);
     }
 
     // --- requests ---------------------------------------------------------------
@@ -418,11 +465,20 @@ struct FileTransfers::Impl {
         if (message.op != file_op::list && !is_valid_id(header.id)) {
             return;
         }
-        if (const auto needed = permission_for(message.op); !needed.empty() && !hub.may(viewer, needed)) {
+        const auto as = As::parse(header.account);
+        if (!as.has_value() || as->is_system()) {
+            fail(viewer, header.id, "files are one of this machine's users', and never SYSTEM's");
+            return;
+        }
+        const auto who = hub.who(viewer);
+        if (!who.has_value()) {
+            return;
+        }
+        if (const auto needed = permission_for(message.op); !needed.empty() && !who->may_as(needed, *as)) {
             if (message.op == file_op::list) {
                 // What else it says is for sending, too.
                 hub.send_file(viewer, ChannelMessage{.op = file_op::listing,
-                                                     .header = to_json(Listing{.dir = {}, .files = {}, .places = may_drop(viewer)}),
+                                                     .header = to_json(empty_listing(*who, *as)),
                                                      .data = {}});
             } else {
                 fail(viewer, header.id, "you may not do that with this machine's files");
@@ -431,16 +487,16 @@ struct FileTransfers::Impl {
         }
         switch (message.op) {
             case file_op::list:
-                list(viewer);
+                list(viewer, *who, *as);
                 break;
             case file_op::offer:
-                offer(viewer, header);
+                offer(viewer, header, *as);
                 break;
             case file_op::chunk:
                 chunk(viewer, header, message.data);
                 break;
             case file_op::fetch:
-                fetch(viewer, header);
+                fetch(viewer, header, *as);
                 break;
             case file_op::ack:
                 ack(viewer, header);
@@ -459,19 +515,36 @@ struct FileTransfers::Impl {
         }
     }
 
-    void list(std::uint64_t viewer) {
-        auto context = user_and_dir(viewer, {});
+    [[nodiscard]] static Listing empty_listing(const Admission& who, const As& as) {
+        return Listing{.dir = {},
+                       .files = {},
+                       .places = who.may(may::files_drop),
+                       .folders = true,
+                       .account = as.text(),
+                       .accounts = win::offered(who.permissions, {may::files_see, may::files_get, may::files_send}, false),
+                       .problem = {}};
+    }
+
+    void list(std::uint64_t viewer, const Admission& who, const As& as) {
+        auto       listing = empty_listing(who, as);
+        const auto say = [&](std::string problem) {
+            listing.problem = std::move(problem);
+            hub.send_file(viewer, ChannelMessage{.op = file_op::listing, .header = to_json(listing), .data = {}});
+        };
+        auto context = owner_and_dir(as);
         if (!context.has_value()) {
+            say(std::move(context.error()));
             return;
         }
-        auto& [token, dir] = *context;
-        const Impersonation as_user(token.get());
+        const auto&         owner = context->first;
+        const auto&         dir = context->second;
+        const Impersonation as_user(owner->token.get());
         if (!as_user.ok()) {
-            fail(viewer, {}, "couldn't act as the logged-on user");
+            say("couldn't act as that account");
             return;
         }
 
-        Listing          listing{.dir = to_utf8(dir), .files = {}, .places = may_drop(viewer)};
+        listing.dir = to_utf8(dir);
         WIN32_FIND_DATAW found{};
         HANDLE search = FindFirstFileExW((dir + L"\\*").c_str(), FindExInfoBasic, &found, FindExSearchNameMatch,
                                          nullptr, FIND_FIRST_EX_LARGE_FETCH);
@@ -525,7 +598,7 @@ struct FileTransfers::Impl {
 
     [[nodiscard]] std::size_t total() const { return uploads.size() + downloads.size() + unpacks.size(); }
 
-    void offer(std::uint64_t viewer, const RequestHeader& header) {
+    void offer(std::uint64_t viewer, const RequestHeader& header, const As& as) {
         const TransferKey key{viewer, header.id};
         uploads.erase(key);  // offered again: start over from the partial file
         unpacks.erase(key);
@@ -543,11 +616,11 @@ struct FileTransfers::Impl {
             fail(viewer, header.id, "too many transfers at once; wait for one to finish");
             return;
         }
-        auto context = user_and_dir(viewer, header.id);
+        auto context = user_and_dir(viewer, header.id, as);
         if (!context.has_value()) {
             return;
         }
-        auto& [token, dir] = *context;
+        auto& [owner, dir] = *context;
 
         // Named by what's in it, so the same file offered again (after a
         // dropped connection, from another tab) finds what already arrived.
@@ -560,16 +633,16 @@ struct FileTransfers::Impl {
         std::wstring partial = dir + L"\\" + std::wstring(kPartialPrefix) + std::wstring(tag.begin(), tag.end()) +
                                std::wstring(kPartialSuffix);
         if (std::ranges::any_of(uploads, [&](const auto& entry) { return entry.second.partial == partial; }) ||
-            std::ranges::any_of(unpacks, [&](const auto& entry) { return entry.second.packed() == partial; })) {
+            std::ranges::any_of(unpacks, [&](const auto& entry) { return entry.second.folder.packed() == partial; })) {
             fail(viewer, header.id, "this file is already being sent");
             return;
         }
 
         UniqueHandle file;
         {
-            const Impersonation as_user(token.get());
+            const Impersonation as_user(owner->token.get());
             if (!as_user.ok()) {
-                fail(viewer, header.id, "couldn't act as the logged-on user");
+                fail(viewer, header.id, "couldn't act as that account");
                 return;
             }
             file.reset(CreateFileW(partial.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr,
@@ -592,7 +665,8 @@ struct FileTransfers::Impl {
             return;
         }
 
-        Upload upload{.dir = dir,
+        Upload upload{.owner = owner,
+                      .dir = dir,
                       .partial = std::move(partial),
                       .name = std::move(*name),
                       .folder = header.folder,
@@ -648,14 +722,10 @@ struct FileTransfers::Impl {
         const auto  digest = hash_file(upload.file.get(), upload.size);
         upload.file.reset();
 
-        auto token = user_token();
-        if (!token) {
-            fail(viewer, id, "nobody is logged on to the machine");
-            return;
-        }
-        const Impersonation as_user(token.get());
+        const Owner owner = upload.owner;
+        const Impersonation as_user(owner->token.get());
         if (!as_user.ok()) {
-            fail(viewer, id, "couldn't act as the logged-on user");
+            fail(viewer, id, "couldn't act as that account");
             return;
         }
         if (!digest.has_value() || !crypto::equal(*digest, upload.sha256)) {
@@ -664,7 +734,13 @@ struct FileTransfers::Impl {
             return;
         }
         if (upload.folder) {
-            unpacks.try_emplace(key, std::move(token), upload.dir, upload.partial, upload.name);
+            HANDLE token = nullptr;
+            if (DuplicateTokenEx(owner->token.get(), TOKEN_ALL_ACCESS, nullptr, SecurityImpersonation, TokenPrimary,
+                                 &token) == FALSE) {
+                fail(viewer, id, "couldn't act as that account");
+                return;
+            }
+            unpacks.try_emplace(key, owner, UniqueHandle(token), upload);
             spdlog::info("files: viewer {} ({}) sent the folder \"{}\" ({} bytes, sha256 {})", viewer,
                          hub.fingerprint_of(viewer), to_utf8(upload.name), upload.size, hex(upload.sha256));
             return;
@@ -681,7 +757,7 @@ struct FileTransfers::Impl {
         reply(viewer, file_op::done, ReplyHeader{.id = id, .name = to_utf8(*name)});
     }
 
-    void fetch(std::uint64_t viewer, const RequestHeader& header) {
+    void fetch(std::uint64_t viewer, const RequestHeader& header, const As& as) {
         const TransferKey key{viewer, header.id};
         downloads.erase(key);  // asked again: start over from its offset
         // Only a name exactly as the listing gave it: nothing that could
@@ -695,16 +771,16 @@ struct FileTransfers::Impl {
             fail(viewer, header.id, "too many transfers at once; wait for one to finish");
             return;
         }
-        auto context = user_and_dir(viewer, header.id);
+        auto context = user_and_dir(viewer, header.id, as);
         if (!context.has_value()) {
             return;
         }
-        auto& [token, dir] = *context;
+        auto& [owner, dir] = *context;
         UniqueHandle file;
         {
-            const Impersonation as_user(token.get());
+            const Impersonation as_user(owner->token.get());
             if (!as_user.ok()) {
-                fail(viewer, header.id, "couldn't act as the logged-on user");
+                fail(viewer, header.id, "couldn't act as that account");
                 return;
             }
             file.reset(CreateFileW((dir + L"\\" + *name).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
@@ -770,17 +846,16 @@ struct FileTransfers::Impl {
         const TransferKey key{viewer, id};
         if (auto node = uploads.extract(key); !node.empty()) {
             node.mapped().file.reset();
-            if (auto token = user_token(); token) {
-                const Impersonation as_user(token.get());
+            if (const Impersonation as_user(node.mapped().owner->token.get()); as_user.ok()) {
                 DeleteFileW(node.mapped().partial.c_str());
             }
             spdlog::info("files: viewer {} cancelled sending \"{}\"", viewer, to_utf8(node.mapped().name));
         }
         if (const auto found = unpacks.find(key); found != unpacks.end()) {
-            const auto packed = found->second.packed();
+            const auto packed = found->second.folder.packed();
+            const auto owner = found->second.owner;
             unpacks.erase(found);
-            if (auto token = user_token(); token) {
-                const Impersonation as_user(token.get());
+            if (const Impersonation as_user(owner->token.get()); as_user.ok()) {
                 DeleteFileW(packed.c_str());
             }
         }
@@ -800,7 +875,7 @@ struct FileTransfers::Impl {
         }
         const auto token = user_token();
         if (!token) {
-            fail(viewer, header.id, "nobody is logged on to the machine");
+            fail(viewer, header.id, std::string(win::kNobody));
             return;
         }
         auto aimed = PlacedDrop::aim(token.get(), header.x, header.y, header.display, primary_only);
@@ -829,7 +904,7 @@ struct FileTransfers::Impl {
             fail(viewer, header.id, "too many files to drop at once");
             return;
         }
-        auto context = user_and_dir(viewer, header.id);
+        auto context = user_and_dir(viewer, header.id, As{});
         if (!context.has_value()) {
             places.erase(found);
             return;
@@ -882,7 +957,7 @@ struct FileTransfers::Impl {
     void name_folders() {
         for (auto it = unpacks.begin(); it != unpacks.end();) {
             const auto& [viewer, id] = it->first;
-            const auto result = it->second.result();
+            const auto result = it->second.folder.result();
             if (!result.has_value()) {
                 ++it;
                 continue;
@@ -940,6 +1015,7 @@ struct FileTransfers::Impl {
                 ++it;
             }
         }
+        std::erase_if(owners, [now](const auto& entry) { return now - entry.second.since > kOwnerKept; });
         std::erase_if(uploads, [now](const auto& entry) { return now - entry.second.last_activity > kUploadTimeout; });
     }
 };

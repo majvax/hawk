@@ -38,8 +38,8 @@ struct Admission {
     bool               once = false;   // nothing is left when they do
 
     [[nodiscard]] bool may(std::string_view permission) const { return permissions.has(permission); }
-    [[nodiscard]] bool may_as(std::string_view permission, bool system) const {
-        return may(may::as_account(permission, system));
+    [[nodiscard]] bool may_as(std::string_view permission, const As& account) const {
+        return may(may::as_account(permission, account));
     }
 };
 

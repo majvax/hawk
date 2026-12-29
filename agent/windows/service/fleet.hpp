@@ -40,6 +40,8 @@ public:
     [[nodiscard]] bool has_as_any(std::string_view name) const;
     [[nodiscard]] bool includes(const Permissions& other) const;
     void               add(const Permissions& other);
+    // The accounts any of them are as by name.
+    [[nodiscard]] std::set<std::string> accounts() const;
     // With commas between them.
     [[nodiscard]] std::string to_string() const;
 
