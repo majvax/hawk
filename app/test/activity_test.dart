@@ -56,9 +56,13 @@ void main() {
       event('sign_in', {'recoveryCode': true}): 'with a recovery code',
       event('sign_in', {'trustedDevice': true}): 'on a trusted browser',
       event('sign_in_failed', {'reason': 'wrong password'}): 'wrong password',
-      event('view_ended', {'seconds': 192, 'filesDown': 2048}, {'role': 'control'}): '3m 12s · files ↓ 2.0 KB',
-      event('share_granted', {'singleView': true}, {'subjectId': 3, 'subjectEmail': 'al@example.com', 'role': 'view'}):
-          'al@example.com · as view · one viewing',
+      event('view_ended', {'seconds': 192, 'filesDown': 2048}, {'through': 'share'}): '3m 12s · files ↓ 2.0 KB',
+      event(
+        'share_granted',
+        {'singleView': true, 'permissions': 'screen.watch,screen.sound,clipboard.read'},
+        {'subjectId': 3, 'subjectEmail': 'al@example.com'},
+      ): 'al@example.com · View only · one visit',
+      event('power', {}, {'through': 'owner'}): 'as the owner',
       event('machine_renamed', {'name': 'Study'}): 'to "Study"',
       event('mfa_added', {'factor': 'passkey', 'name': 'YubiKey'}): 'passkey · "YubiKey"',
       event('step_up', {'factor': 'passkey'}): 'with a passkey',

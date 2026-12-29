@@ -7,16 +7,20 @@ import 'controls.dart';
 import 'enrollment.dart';
 import 'main.dart';
 import 'relay.dart';
+import 'permissions.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// The machine itself, for its owner: its name, its key and its removal, as in
+/// The machine itself: its name, its key and its removal, as in
 /// dashboard/src/pages/MachineAccess.tsx.
 class MachineSettings extends StatefulWidget {
-  const MachineSettings({super.key, required this.client, required this.machine, this.check});
+  const MachineSettings({super.key, required this.client, required this.account, required this.machine, this.check});
 
   final Client client;
+
+  /// This one's address.
+  final String account;
   final Machine machine;
   final KeyCheck? check;
 
@@ -29,6 +33,32 @@ class _MachineSettingsState extends State<MachineSettings> {
   String? _error;
   bool _busy = false;
 
+  /// The key it has in its fleet's list, which has the last word on it.
+  String? _listed;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_look());
+  }
+
+  @override
+  void didUpdateWidget(MachineSettings old) {
+    super.didUpdateWidget(old);
+    if (old.machine.fleet != _machine.fleet) unawaited(_look());
+  }
+
+  Future<void> _look() async {
+    final fleet = _machine.fleet;
+    if (fleet == null) return;
+    try {
+      final key = await widget.client.machineKey(fleet: fleet, machine: _machine.id);
+      if (mounted) setState(() => _listed = key ?? '');
+    } catch (error) {
+      if (mounted) setState(() => _error = describe(error));
+    }
+  }
+
   Machine get _machine => widget.machine;
   String get _path => '/api/machines/${Uri.encodeComponent(_machine.id)}';
 
@@ -39,13 +69,13 @@ class _MachineSettingsState extends State<MachineSettings> {
   }
 
   /// What comes of it is in the machine list that follows.
-  Future<void> _run(String method, String path, [Json? body]) async {
+  Future<void> _run(Future<void> Function() act) async {
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await confirmed(context, widget.client, () => widget.client.send(method, path, body));
+      await confirmed(context, widget.client, act);
     } catch (error) {
       if (mounted) setState(() => _error = describe(error));
     } finally {
@@ -53,12 +83,19 @@ class _MachineSettingsState extends State<MachineSettings> {
     }
   }
 
-  void _rename() => unawaited(_run('PATCH', _path, {'name': _name.text.trim()}));
+  void _rename() => unawaited(_run(() => widget.client.send('PATCH', _path, {'name': _name.text.trim()})));
 
-  void _verify(String key) {
-    final signed = widget.client.signMachine(machine: _machine.id, key: key);
-    unawaited(_run('POST', '$_path/endorsement', {'signature': signed.signature}));
-  }
+  void _add(String key) =>
+      unawaited(_run(() => widget.client.addMachine(email: widget.account, machine: _machine.id, key: key)));
+
+  void _remove() => unawaited(
+    _run(() async {
+      final fleet = _machine.fleet;
+      fleet == null
+          ? await widget.client.send('DELETE', _path)
+          : await widget.client.removeMachine(fleet: fleet, machine: _machine.id);
+    }),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -67,48 +104,51 @@ class _MachineSettingsState extends State<MachineSettings> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (_error case final error?) Padding(padding: const EdgeInsets.only(bottom: 16), child: ErrorNote(error)),
-        Block(
-          'Name',
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 480),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                spacing: 8,
-                children: [
-                  Expanded(
-                    child: Field(label: 'Display name', controller: _name, last: true, onSubmitted: _rename),
-                  ),
-                  HawkButton('Rename', onPressed: _busy || name.isEmpty || name == _machine.name ? null : _rename),
-                ],
+        if (_machine.fleet == null) ?_encryption(),
+        if (_machine.may('machine.rename'))
+          Block(
+            'Name',
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  spacing: 8,
+                  children: [
+                    Expanded(
+                      child: Field(label: 'Display name', controller: _name, last: true, onSubmitted: _rename),
+                    ),
+                    HawkButton('Rename', onPressed: _busy || name.isEmpty || name == _machine.name ? null : _rename),
+                  ],
+                ),
               ),
-            ),
-            Prose('Only changes how it\'s listed here; the host name stays ${_machine.hostname}.'),
-          ],
-        ),
+              Prose('Only changes how it\'s listed here; the host name stays ${_machine.hostname}.'),
+            ],
+          ),
         Block('Identity', children: [_fact('Key storage', keyStorageName(_machine)), _fact('Machine ID', _machine.id)]),
-        if (_machine.publicKey case final key?) _verification(key),
-        Block(
-          'Remove',
-          children: [
-            Container(
-              constraints: const BoxConstraints(maxWidth: 640),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(border: Border.all(color: Hawk.tint(Hawk.err, 0.45))),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: 12,
-                children: [
-                  Prose(
-                    'Disconnects ${_machine.name}, revokes everyone it\'s shared with, and it needs a new enrollment '
-                    'code to come back.',
-                  ),
-                  ConfirmButton('Remove machine', confirm: 'Confirm removal', onConfirm: () => _run('DELETE', _path)),
-                ],
+        if (_machine.fleet != null) ?_encryption(),
+        if (_machine.mine || _machine.fleet == null)
+          Block(
+            'Remove',
+            children: [
+              Container(
+                constraints: const BoxConstraints(maxWidth: 640),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(border: Border.all(color: Hawk.tint(Hawk.err, 0.45))),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 12,
+                  children: [
+                    Prose(
+                      'Disconnects ${_machine.name}, revokes everyone it\'s shared with, and it needs a new enrollment '
+                      'code to come back.',
+                    ),
+                    ConfirmButton('Remove machine', confirm: 'Confirm removal', onConfirm: _remove),
+                  ],
+                ),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
       ],
     );
   }
@@ -121,40 +161,54 @@ class _MachineSettingsState extends State<MachineSettings> {
     ],
   );
 
-  /// Viewers trust the machine only through its owner's word, so until then
-  /// nobody can watch it.
-  Widget _verification(String key) => Block(
-    'End-to-end encryption',
-    children: [
-      _fact('Machine key', widget.client.fingerprint(key: key)),
-      if (_machine.verified)
-        const Wrap(
-          spacing: 10,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Tag('Verified', tone: Hawk.ok),
-            Text('You vouched for this key; viewers check every stream against it.', style: TextStyle(color: Hawk.fg2)),
-          ],
-        )
-      else if (widget.check == KeyCheck.mismatch)
-        const ErrorNote(mismatchWarning)
-      else if (widget.check == KeyCheck.matches) ...[
-        const Prose(
-          'Not verified yet, so nobody can watch it. Its key matches the enrollment code made here, so it\'s your '
-          'machine.',
-        ),
-        HawkButton('Verify', onPressed: _busy ? null : () => _verify(key)),
-      ] else ...[
-        const Prose(
-          'Not verified yet, so nobody can watch it. The app or browser that made its enrollment code verifies it by itself. '
-          'From here, compare this fingerprint with the one on the machine: the line "machine key fingerprint" in '
-          'C:\\ProgramData\\HawkAgent\\hawk-agent.log on Windows, or sudo hawk-agent fingerprint on Linux.',
-        ),
-        HawkButton('The fingerprints match', onPressed: _busy ? null : () => _verify(key)),
+  /// Everyone trusts what the machine signs only through its fleet's list, and
+  /// it lets nobody in before it's there.
+  Widget? _encryption() {
+    final key = _machine.publicKey;
+    if (key == null) return null;
+    final shown = _machine.fleet == null ? key : _listed;
+    return Block(
+      'End-to-end encryption',
+      children: [
+        _fact('Machine key', switch (shown) {
+          null => '…',
+          '' => 'not in the list',
+          final key => widget.client.fingerprint(key: key),
+        }),
+        if (_machine.fleet != null)
+          Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Tag('In the fleet', tone: Hawk.ok),
+              Text(
+                '${_machine.mine ? 'You signed' : 'Its owner signed'} this key into the fleet\'s list; every view is '
+                'checked against it.',
+                style: const TextStyle(color: Hawk.fg2),
+              ),
+            ],
+          )
+        else if (widget.check == KeyCheck.mismatch)
+          const ErrorNote(mismatchWarning)
+        else if (widget.check == KeyCheck.matches) ...[
+          const Prose(
+            'It\'s the machine that used your enrollment code. Adding it to your fleet takes a fresh code from your '
+            'authenticator; until then nobody has access, you included.',
+          ),
+          HawkButton('Add it', look: Look.primary, onPressed: _busy ? null : () => _add(key)),
+        ] else ...[
+          const Prose(
+            'It isn\'t in your fleet yet, so nobody has access. The app or browser that made its enrollment code adds '
+            'it. From here, first compare this fingerprint with the one on the machine: the line "machine key '
+            'fingerprint" in C:\\ProgramData\\HawkAgent\\hawk-agent.log on Windows, or sudo hawk-agent fingerprint on '
+            'Linux.',
+          ),
+          HawkButton('The fingerprints match: add it', onPressed: _busy ? null : () => _add(key)),
+        ],
       ],
-    ],
-  );
+    );
+  }
 }
 
 /// Where it keeps its key.

@@ -21,6 +21,7 @@ import 'power.dart';
 import 'quality.dart';
 import 'relay.dart';
 import 'shells.dart';
+import 'permissions.dart';
 import 'src/rust/api.dart';
 import 'terminal_pane.dart';
 import 'theme.dart';
@@ -89,7 +90,14 @@ class _ViewPageState extends State<ViewPage> {
   late Pane _pane = widget.pane == Pane.screen && !widget.machine.canView ? Pane.terminal : widget.pane;
   late final _downloads = Downloads(widget.client);
   FilesNow? _files;
-  bool _canSendFiles = false;
+
+  /// What the machine lets this view do. It checks each time: this only
+  /// decides what makes sense to show.
+  List<String> _permissions = const [];
+  bool _can(String permission) => has(_permissions, permission);
+
+  /// The machine's folder and what goes there and back.
+  bool _filesOn = false;
   bool _dropping = false;
 
   /// The files held over it would go right there.
@@ -111,18 +119,29 @@ class _ViewPageState extends State<ViewPage> {
   /// The transfers whose drop is known to have failed.
   final _told = <String>{};
   bool _watching = false;
-  bool _canShell = false;
+  bool _shellOn = false;
+  bool get _canShell => _shellOn && hasAsAny(_permissions, 'terminal.open');
 
   List<PcDisplay> _displays = const [];
   String _display = '';
 
   /// Until pictures show again: decoding is tried again by itself.
   String? _videoFailure;
-  bool _canControl = false;
+
+  /// There's something here that takes a fresh code, other than control.
+  bool get _waits =>
+      widget.machine.canPower ||
+      widget.machine.canPressSas ||
+      (_filesOn && _can('files.send')) ||
+      (widget.machine.listsOutputs && _can('screen.sound'));
+
+  bool get _canControl => _can('screen.control');
   bool _elevated = false;
 
-  /// The machine's clipboard can be read, and with control written.
+  /// The machine's clipboard is shared at all.
   bool _clipboard = false;
+  bool get _canRead => _clipboard && _can('clipboard.read');
+  bool get _canPaste => _clipboard && _can('clipboard.paste');
 
   /// So can pictures on it.
   bool _pictures = false;
@@ -184,7 +203,7 @@ class _ViewPageState extends State<ViewPage> {
 
   Future<void> _start() async {
     if (widget.machine.canView) await _prepareScreen();
-    if (!mounted || (_texture == null && !widget.machine.canShell && !widget.machine.canSendFiles)) return;
+    if (!mounted || (_texture == null && !widget.machine.canShell && !widget.machine.canUseFiles)) return;
     widget.client.watch(machine: widget.machine.id, screen: _texture != null);
   }
 
@@ -222,14 +241,14 @@ class _ViewPageState extends State<ViewPage> {
     _typingFocus.unfocus();
     setState(() => _pane = pane);
     // What it had when the view began may be old by now.
-    if (pane == Pane.files && _watching && _canSendFiles && _elevated) widget.client.listFiles();
+    if (pane == Pane.files && _watching && _filesOn && _elevated) widget.client.listFiles();
   }
 
   void _onEvent(AppEvent event) {
     switch (event) {
       case AppEvent_Watching(
-        :final canControl,
-        :final canShell,
+        :final permissions,
+        :final shell,
         :final clipboard,
         :final pictures,
         :final files,
@@ -237,11 +256,11 @@ class _ViewPageState extends State<ViewPage> {
       ):
         if (widget.sampling && metrics) widget.client.askMetrics(op: MetricsOp.subscribe);
         setState(() {
-          _canControl = canControl;
-          _canShell = canShell;
+          _permissions = permissions;
+          _shellOn = shell;
           _clipboard = clipboard;
           _pictures = pictures;
-          _canSendFiles = files;
+          _filesOn = files;
           _notice = null;
           _watching = true;
           _connectShells();
@@ -315,7 +334,7 @@ class _ViewPageState extends State<ViewPage> {
       case AppEvent_Metrics() || AppEvent_Config() || AppEvent_ProcessEnded():
       // For the overview.
       case AppEvent_NumbersReady() || AppEvent_Numbers() || AppEvent_NoNumbers():
-      case AppEvent_Connected() || AppEvent_SignedOut() || AppEvent_OwnerSeen():
+      case AppEvent_Connected() || AppEvent_SignedOut() || AppEvent_OwnerSeen() || AppEvent_ListSeen():
         break;
     }
   }
@@ -364,7 +383,9 @@ class _ViewPageState extends State<ViewPage> {
         if (!await _sendPicture(picture)) return;
         await Future<void>.delayed(_beforePasting);
       }
-      if (!mounted || !_elevated) return;
+      if (!mounted) return;
+      // Only control presses the keys: for the others it's there to paste.
+      if (!_elevated || !_canControl) return _say('It\'s on the machine\'s clipboard now.');
       // Ctrl may have been let go of since.
       final held = _keys.containsValue('ControlLeft') || _keys.containsValue('ControlRight');
       if (!held) widget.client.pressKey(code: 'ControlLeft', down: true);
@@ -480,7 +501,7 @@ class _ViewPageState extends State<ViewPage> {
     if (code == null) return KeyEventResult.ignored;
     final held = HardwareKeyboard.instance;
     final other = held.isAltPressed || held.isShiftPressed || held.isMetaPressed;
-    if (_clipboard && code == 'KeyV' && held.isControlPressed && !other) {
+    if (_canPaste && code == 'KeyV' && held.isControlPressed && !other) {
       if (event is KeyDownEvent) unawaited(_paste(own: true));
       return KeyEventResult.handled;
     }
@@ -615,14 +636,8 @@ class _ViewPageState extends State<ViewPage> {
     widget.client.askOutputs();
     final id = await showDialog<String>(
       context: context,
-      builder: (_) => OutputsDialog(
-        answer: _outputs,
-        hint: !_canControl
-            ? 'Choosing another needs control.'
-            : _elevated
-            ? null
-            : 'Take control first to choose another.',
-      ),
+      builder: (_) =>
+          OutputsDialog(answer: _outputs, hint: _elevated ? null : 'Confirm it\'s you first to choose another.'),
     );
     if (id != null && mounted && id != _outputs.value?.selected) widget.client.selectOutput(id: id);
   }
@@ -652,7 +667,7 @@ class _ViewPageState extends State<ViewPage> {
   /// drop folder.
   Offset? _placeOf(Offset position) {
     final picture = _pictureKey.currentContext?.findRenderObject() as RenderBox?;
-    if (!(_files?.places ?? false) || !_canControl || !_elevated || picture == null) return null;
+    if (!(_files?.places ?? false) || !_can('files.drop') || !_elevated || picture == null) return null;
     final at = picture.globalToLocal(position);
     if (!(Offset.zero & picture.size).contains(at)) return null;
     return Offset(at.dx / picture.size.width, at.dy / picture.size.height);
@@ -684,9 +699,11 @@ class _ViewPageState extends State<ViewPage> {
   Future<void> _onDrop(List<DropItem> dropped, Offset position) async {
     if (dropped.isEmpty) return;
     final place = _placeOf(position);
-    if (!widget.machine.canSendFiles) return _say('Files can\'t be sent to this machine from here.');
+    if (!widget.machine.canUseFiles || (_watching && !_can('files.send'))) {
+      return _say('Files can\'t be sent to this machine from here.');
+    }
     if (!_watching) return _say('The machine isn\'t connected right now.');
-    if (!_canSendFiles) return _show(Pane.files); // It says why.
+    if (!_filesOn) return _show(Pane.files); // It says why.
     if (!_elevated) {
       _show(Pane.files);
       return _say('Confirm it\'s you, then drop them again.');
@@ -721,7 +738,8 @@ class _ViewPageState extends State<ViewPage> {
         child: Stack(
           children: [
             _content(controlling: controlling, notice: notice),
-            if (_dropping && widget.machine.canSendFiles) Positioned.fill(child: _dropHint()),
+            if (_dropping && widget.machine.hasFiles && widget.machine.may('files.send'))
+              Positioned.fill(child: _dropHint()),
           ],
         ),
       ),
@@ -888,7 +906,7 @@ class _ViewPageState extends State<ViewPage> {
         switch (_pane) {
           Pane.screen => _stats != null,
           Pane.terminal => _shells.connected,
-          Pane.files => _watching && _canSendFiles && _elevated,
+          Pane.files => _watching && _filesOn && _elevated,
         };
     final driving = controlling && onScreen;
     return Bar(
@@ -935,12 +953,14 @@ class _ViewPageState extends State<ViewPage> {
           ),
         ),
         if (_canControl && !_elevated && onScreen)
-          button('Take control', 'Confirm it\'s you, then use its mouse and keyboard', _unlock),
+          button('Take control', 'Confirm it\'s you, then use its mouse and keyboard', _unlock)
+        else if (_waits && !_elevated && onScreen)
+          button('Confirm it\'s you', 'For what else you may do here', _unlock),
         if (driving && !_byTouch) ...[
           button('Esc', 'Escape', () => _press('Escape')),
           button('', 'Windows key', () => _press('MetaLeft'), icon: Icons.window),
         ],
-        if (_texture != null && onScreen && wide)
+        if (_texture != null && onScreen && wide && widget.machine.may('screen.sound'))
           kept.muted
               ? button('', 'Sound off', _toggleSound, icon: Icons.volume_off_outlined)
               : button('', 'Sound on', _toggleSound, icon: Icons.volume_up_outlined),
@@ -948,7 +968,7 @@ class _ViewPageState extends State<ViewPage> {
           button('', 'Screen', () => _show(Pane.screen), icon: Icons.desktop_windows_outlined),
         if (widget.machine.canShell && _pane != Pane.terminal)
           button('', 'Terminal', () => _show(Pane.terminal), icon: Icons.terminal),
-        if (widget.machine.canSendFiles && _pane != Pane.files && (wide || !onScreen))
+        if (widget.machine.canUseFiles && _pane != Pane.files && (wide || !onScreen))
           button('', 'Files', () => _show(Pane.files), icon: Icons.folder_outlined),
         if (wide)
           ValueListenableBuilder(
@@ -957,34 +977,35 @@ class _ViewPageState extends State<ViewPage> {
                 ? button('', 'Exit full screen', _toggleFullScreen, icon: Icons.fullscreen_exit)
                 : button('', 'Full screen', _toggleFullScreen, icon: Icons.fullscreen),
           ),
-        if (onScreen) ?_more(wide: wide, driving: driving),
+        if (onScreen) ?_more(wide: wide),
       ],
     );
   }
 
   /// What there's no room for in the bar.
-  Widget? _more({required bool wide, required bool driving}) {
+  Widget? _more({required bool wide}) {
     PopupMenuItem<void> item(IconData icon, String text, VoidCallback onTap) => PopupMenuItem(
       onTap: onTap,
       height: Hawk.isTouch(context) ? 48 : 34,
       child: Row(spacing: 12, children: [Icon(icon, size: 18), Text(text)]),
     );
     final items = [
-      if (widget.machine.canSendFiles && !wide) item(Icons.folder_outlined, 'Files', () => _show(Pane.files)),
+      if (widget.machine.canUseFiles && !wide) item(Icons.folder_outlined, 'Files', () => _show(Pane.files)),
       if (_displays.length > 1 && _canControl) item(Icons.monitor, 'Choose the display', _chooseDisplay),
       if (_quality != null && _canControl) item(Icons.tune, 'Quality', _chooseQuality),
-      if (_clipboard && driving) item(Icons.content_paste, 'Paste my clipboard', _paste),
-      if (_clipboard) item(Icons.content_copy, 'Copy the machine\'s clipboard to mine', _askForClipboard),
-      if (_texture != null && !wide)
+      if (_canPaste) item(Icons.content_paste, 'Paste my clipboard', _paste),
+      if (_canRead) item(Icons.content_copy, 'Copy the machine\'s clipboard to mine', _askForClipboard),
+      if (_texture != null && !wide && widget.machine.may('screen.sound'))
         kept.muted
             ? item(Icons.volume_up_outlined, 'Turn the sound on', _toggleSound)
             : item(Icons.volume_off_outlined, 'Turn the sound off', _toggleSound),
-      if (_watching && widget.machine.listsOutputs) item(Icons.speaker_outlined, 'Sound output', _chooseOutput),
+      if (_watching && widget.machine.listsOutputs && _can('screen.sound'))
+        item(Icons.speaker_outlined, 'Sound output', _chooseOutput),
       if (!wide)
         fullScreen.value
             ? item(Icons.fullscreen_exit, 'Exit full screen', _toggleFullScreen)
             : item(Icons.fullscreen, 'Full screen', _toggleFullScreen),
-      if (driving && (widget.machine.canPower || widget.machine.canPressSas))
+      if (_watching && _elevated && (widget.machine.canPower || widget.machine.canPressSas))
         item(Icons.power_settings_new, 'Power', _choosePower),
     ];
     if (items.isEmpty) return null;
@@ -1007,14 +1028,17 @@ class _ViewPageState extends State<ViewPage> {
   );
 
   Widget _filesPane() => _guarded(
-    allowed: _canSendFiles,
+    allowed: _filesOn,
     off: 'This machine doesn\'t allow file transfer. Its owner can turn it on in its config.',
     locked: 'Transferring files needs a fresh code from your authenticator.',
     child: FilesPane(
       client: widget.client,
       files: _files,
       downloads: _downloads,
-      connected: _watching && _canSendFiles && _elevated,
+      connected: _watching && _filesOn && _elevated,
+      see: _can('files.see'),
+      get: _can('files.get'),
+      send: _can('files.send'),
     ),
   );
 

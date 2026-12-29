@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import 'schedules.dart';
 import 'script_results.dart';
+import 'permissions.dart';
 import 'src/rust/api.dart';
 
 /// The numbers of agent/linux/src/scripts.rs, which has the table of messages.
@@ -88,13 +89,14 @@ String? unable(
   bool scheduled = false,
   List<String> takes = const [],
 }) {
-  if (machine.singleView) return 'a share for one viewing';
-  if (!machine.online && (scheduled || takes.isEmpty)) return 'offline';
+  if (machine.singleView) return 'a share for one visit';
+  if (!machine.online && (scheduled || takes.isEmpty || !machine.may('scripts.wait'))) return 'offline';
   final runs = machine.online ? machine.scripts : takes;
   if (runs.isEmpty) return 'scripts are off, or its Hawk is too old';
   if (!runs.contains(language)) return 'no ${languageLabel(language)}';
-  if (scheduled && machine.role != 'owner') return 'only its owner can schedule';
-  return system && machine.role != 'owner' ? 'only its owner can use ${systemName(language)}' : null;
+  if (scheduled && !machine.may('scripts.schedule')) return 'you may not schedule on it';
+  if (system) return machine.may('scripts.run@system') ? null : 'you may not use ${systemName(language)}';
+  return machine.may('scripts.run@user') ? null : 'you may only use ${systemName(language)}';
 }
 
 /// One script on one machine.
@@ -197,13 +199,24 @@ String _messageOf(Object error) => error is RelayError ? error.message : '$error
 /// Every machine is asked again after anything drops, for as long as it owes
 /// an answer. That's safe: a machine runs an id once, however often it's sent.
 class ScriptRunner extends ChangeNotifier {
-  ScriptRunner(this._client, {required this.owners, required this.onOwnerSeen, required this.stepUp});
+  ScriptRunner(
+    this._client, {
+    required this.owners,
+    required this.onOwnerSeen,
+    required this.lists,
+    required this.onListSeen,
+    required this.stepUp,
+  });
 
   final Client _client;
 
   /// The keys seen for owners before, by email, and a new one.
   final Map<String, String> Function() owners;
   final void Function(String email, String key) onOwnerSeen;
+
+  /// The newest changes seen in fleets' lists, by id, and a newer one.
+  final Map<String, int> Function() lists;
+  final void Function(String fleet, int number) onListSeen;
 
   /// Asks for a fresh second factor; false if they'd rather not.
   final Future<bool> Function() stepUp;
@@ -611,11 +624,11 @@ class ScriptRunner extends ChangeNotifier {
 
   // --- Schedules -------------------------------------------------------------
 
-  /// Has this account's own machines say what runs on them by itself.
+  /// Has the machines this account may schedule on say what runs by itself.
   void findSchedules(List<Machine> machines) {
     _askedForSchedules = true;
     for (final machine in machines) {
-      if (!machine.online || machine.scripts.isEmpty || machine.role != 'owner') continue;
+      if (!machine.online || machine.scripts.isEmpty || !machine.may('scripts.schedule')) continue;
       void say() => _say(machine.id, ScriptOp.schedules, const {'id': _Task.list});
       _do(_Task(machine.id, _Task.list, say: say, done: (_) {}));
     }
@@ -845,7 +858,7 @@ class ScriptRunner extends ChangeNotifier {
     _idle?.cancel();
     _idle = null;
     if (_connection == null) {
-      _connection = _client.runScripts(owners: owners()).listen(_onEvent, onDone: _hangUp);
+      _connection = _client.runScripts(owners: owners(), lists: lists()).listen(_onEvent, onDone: _hangUp);
       return;
     }
     final machines = _machines;
@@ -911,6 +924,8 @@ class ScriptRunner extends ChangeNotifier {
         if (_wanted.contains(machine)) _refuse(machine, reason ?? 'This relay is too old for scripts: update it.');
       case ScriptEvent_OwnerSeen(:final email, :final key):
         onOwnerSeen(email, key);
+      case ScriptEvent_ListSeen(:final fleet, :final number):
+        onListSeen(fleet, number);
     }
   }
 

@@ -125,6 +125,7 @@ enum Ask {
     InstallUpdate(String),
     RetryNow,
     Trust(String, Vec<u8>),
+    Learn(Box<List>),
     /// The views beside the open one, and something asked of one of them.
     Beside(Purpose),
     ActBeside(String, Act),
@@ -225,6 +226,12 @@ impl Client {
     /// [`Settings::owners`]. A view refused for the key before is tried again.
     pub fn trust(&self, email: &str, key: Vec<u8>) {
         self.ask(Ask::Trust(email.to_owned(), key));
+    }
+
+    /// A fleet's list as it was just read or changed, so that views go by it
+    /// too. An older one than is known changes nothing.
+    pub fn learn(&self, list: List) {
+        self.ask(Ask::Learn(Box::new(list)));
     }
 
     /// Skips the rest of the wait, say because the network is back.
@@ -413,6 +420,7 @@ impl Connection {
                         self.refused = None;
                         self.fleet.forgive();
                     }
+                    Ask::Learn(list) => self.learn(*list).await?,
                     Ask::Beside(purpose) => self.fleet.switch(purpose),
                     Ask::ActBeside(..) => {}
                 },
@@ -512,6 +520,10 @@ impl Connection {
                 self.refused = None;
                 self.fleet.forgive();
                 Ok(self.resume().await?.into_iter().collect())
+            }
+            Ask::Learn(list) => {
+                self.learn(*list).await?;
+                Ok(Vec::new())
             }
             Ask::Beside(purpose) => {
                 self.fleet.switch(purpose);
@@ -649,6 +661,16 @@ impl Connection {
             self.tell(News::OwnerSeen { email: email.clone(), key }).await?;
         }
         Ok(Some(Ok(trusted)))
+    }
+
+    async fn learn(&mut self, list: List) -> Result<(), End> {
+        let (id, number) = (list.fleet.id.clone(), list.fleet.number);
+        if self.settings.lists.get(&id).is_none_or(|seen| *seen < number) {
+            self.lists.known.insert(id.clone(), list);
+            self.settings.lists.insert(id.clone(), number);
+            self.tell(News::ListSeen { fleet: id, number }).await?;
+        }
+        Ok(())
     }
 
     /// A list is there: what waited for it goes on.

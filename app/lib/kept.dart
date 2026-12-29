@@ -61,8 +61,15 @@ class Kept {
       // The key from before is the one to go by.
       owners[relay] = {...?owners[relay], ..._map(_map(before, 'owners'), relay)};
     }
+    final lists = {for (final relay in _map(_all, 'lists').keys) relay: _map(_map(_all, 'lists'), relay)};
+    for (final relay in _map(before, 'lists').keys) {
+      for (final MapEntry(key: fleet, :value) in _map(_map(before, 'lists'), relay).entries) {
+        final now = lists.putIfAbsent(relay, () => {})[fleet];
+        if (value is int && (now is! int || now < value)) lists[relay]![fleet] = value;
+      }
+    }
     final codes = {..._map(before, 'codes'), ..._map(_all, 'codes')};
-    _all = {...before, ..._all, 'owners': owners, 'codes': codes};
+    _all = {...before, ..._all, 'owners': owners, 'lists': lists, 'codes': codes};
     _loaded = true;
   }
 
@@ -119,6 +126,23 @@ class Kept {
     return _store();
   }
 
+  /// The newest change seen in each fleet's list, by its id. They stay, too:
+  /// a relay that shows an older one is hiding something.
+  Map<String, int> lists(String relay) => {
+    for (final MapEntry(key: fleet, :value) in _map(_map(_all, 'lists'), relay).entries)
+      if (value is int) fleet: value,
+  };
+
+  Future<void> listSeen(String relay, String fleet, int number) async {
+    final lists = this.lists(relay);
+    if ((lists[fleet] ?? 0) >= number) return;
+    _all['lists'] = {
+      ..._map(_all, 'lists'),
+      relay: {...lists, fleet: number},
+    };
+    return _store();
+  }
+
   /// Whether they confirmed themselves that this key is theirs.
   bool isVerified(String relay, String email, String key) => _map(_map(_all, 'verified'), relay)[email] == key;
 
@@ -136,7 +160,7 @@ class Kept {
   static const _codesFor = Duration(days: 7);
 
   /// The enrollment codes made here, by what the relay knows them by, until the
-  /// machine that used one is verified.
+  /// machine that used one is in the fleet.
   Map<String, Object?> get _codes => {
     for (final MapEntry(key: hash, :value) in _map(_all, 'codes').entries)
       if (value case {'made': final int made} when _now - made < _codesFor.inMilliseconds) hash: value,

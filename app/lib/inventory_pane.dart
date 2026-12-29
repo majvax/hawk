@@ -9,9 +9,19 @@ import 'widgets.dart';
 /// What a machine is made of and what's installed on it, as in the
 /// dashboard's Inventory tab.
 class InventoryPane extends StatefulWidget {
-  const InventoryPane({super.key, required this.inventory, required this.onSave, this.note});
+  const InventoryPane({
+    super.key,
+    required this.inventory,
+    required this.hardware,
+    required this.programs,
+    required this.onSave,
+    this.note,
+  });
 
   final Inventory inventory;
+
+  /// Which of it they may see.
+  final bool hardware, programs;
 
   /// Saves the programs on show as a spreadsheet.
   final ValueChanged<String> onSave;
@@ -61,57 +71,68 @@ class _InventoryPaneState extends State<InventoryPane> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        _hardware(),
-        Wrap(
-          spacing: 14,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            SizedBox(
-              width: 280,
-              child: Entry(controller: _filter, label: 'Filter programs', hint: 'Filter programs'),
-            ),
-            if (others > 0)
-              Check(
-                'With the $others that others need',
-                value: _needed,
-                onChanged: (needed) => setState(() => _needed = needed),
-              ),
-            Text(
-              '${found.length == total ? '$total' : '${found.length} of $total'} programs',
-              style: Hawk.mono.copyWith(color: Hawk.fg2),
-            ),
-            HawkButton('Save as CSV', onPressed: found.isEmpty ? null : () => widget.onSave(programsCsv(found))),
-          ],
-        ),
-        if (widget.note case final note?) Text(note),
-        if (more > 0)
-          Text('$more more are installed than fit in the machine\'s answer.', style: const TextStyle(color: Hawk.fg2)),
-        LayoutBuilder(
-          builder: (context, box) {
-            final wide = box.maxWidth >= 640;
-            return DecoratedBox(
-              decoration: BoxDecoration(border: Border.all(color: Hawk.line)),
-              child: Column(
-                children: [
-                  _header(wide: wide),
-                  for (final program in shown) _row(program, wide: wide),
-                ],
-              ),
-            );
-          },
-        ),
-        if (found.length > shown.length)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: HawkButton(
-              'Show the other ${found.length - shown.length}',
-              onPressed: () => setState(() => _all = true),
-            ),
-          ),
+        if (widget.hardware) _hardware(),
+        if (widget.programs) ..._programs(programs, found, shown, others: others, total: total, more: more),
       ],
     );
   }
+
+  List<Widget> _programs(
+    List<Program> programs,
+    List<Program> found,
+    List<Program> shown, {
+    required int others,
+    required int total,
+    required int more,
+  }) => [
+    Wrap(
+      spacing: 14,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        SizedBox(
+          width: 280,
+          child: Entry(controller: _filter, label: 'Filter programs', hint: 'Filter programs'),
+        ),
+        if (others > 0)
+          Check(
+            'With the $others that others need',
+            value: _needed,
+            onChanged: (needed) => setState(() => _needed = needed),
+          ),
+        Text(
+          '${found.length == total ? '$total' : '${found.length} of $total'} programs',
+          style: Hawk.mono.copyWith(color: Hawk.fg2),
+        ),
+        HawkButton('Save as CSV', onPressed: found.isEmpty ? null : () => widget.onSave(programsCsv(found))),
+      ],
+    ),
+    if (widget.note case final note?) Text(note),
+    if (more > 0)
+      Text('$more more are installed than fit in the machine\'s answer.', style: const TextStyle(color: Hawk.fg2)),
+    LayoutBuilder(
+      builder: (context, box) {
+        final wide = box.maxWidth >= 640;
+        return DecoratedBox(
+          decoration: BoxDecoration(border: Border.all(color: Hawk.line)),
+          child: Column(
+            children: [
+              _header(wide: wide),
+              for (final program in shown) _row(program, wide: wide),
+            ],
+          ),
+        );
+      },
+    ),
+    if (found.length > shown.length)
+      Align(
+        alignment: Alignment.centerLeft,
+        child: HawkButton(
+          'Show the other ${found.length - shown.length}',
+          onPressed: () => setState(() => _all = true),
+        ),
+      ),
+  ];
 
   Widget _hardware() => LayoutBuilder(
     builder: (context, box) {

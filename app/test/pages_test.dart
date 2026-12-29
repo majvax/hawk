@@ -79,7 +79,7 @@ void main() {
   final few = [
     machine('Living room PC', watching: ['friend@example.com']),
     machine('linux-box', hasScreen: false),
-    machine('Studio', role: 'control'),
+    machine('Studio', permissions: named('Can control')),
     machine('Old laptop', online: false),
   ];
   final both = TargetPlatformVariant({TargetPlatform.android, TargetPlatform.linux});
@@ -285,7 +285,7 @@ void main() {
     await tester.tap(find.text('linux-box').first);
     await tester.pumpAndSettle();
     expect(find.text('CONNECT'), findsNothing);
-    expect(find.textContaining('a terminal and no screen'), findsOneWidget);
+    expect(find.textContaining('has no screen'), findsOneWidget);
   }, variant: both);
 
   testWidgets('an offline machine can\'t be connected to', (tester) async {
@@ -321,8 +321,8 @@ void main() {
     client.events
       ..add(
         const AppEvent.watching(
-          canControl: true,
-          canShell: true,
+          permissions: owners,
+          shell: true,
           clipboard: true,
           pictures: true,
           files: true,
@@ -364,8 +364,8 @@ void main() {
     await tester.pumpAndSettle();
     client.events.add(
       const AppEvent.watching(
-        canControl: true,
-        canShell: false,
+        permissions: owners,
+        shell: false,
         clipboard: false,
         pictures: false,
         files: false,
@@ -553,8 +553,8 @@ void main() {
     client.events
       ..add(
         const AppEvent.watching(
-          canControl: true,
-          canShell: true,
+          permissions: owners,
+          shell: true,
           clipboard: true,
           pictures: false,
           files: true,
@@ -624,8 +624,8 @@ void main() {
     client.events
       ..add(
         const AppEvent.watching(
-          canControl: false,
-          canShell: false,
+          permissions: ['screen.watch', 'screen.sound', 'clipboard.read'],
+          shell: false,
           clipboard: false,
           pictures: false,
           files: false,
@@ -658,8 +658,8 @@ void main() {
       client.events
         ..add(
           AppEvent.watching(
-            canControl: canControl,
-            canShell: false,
+            permissions: canControl ? owners : const ['screen.watch'],
+            shell: false,
             clipboard: true,
             pictures: true,
             files: false,
@@ -716,15 +716,15 @@ void main() {
     tester.binding.defaultBinaryMessenger.setMockMessageHandler('hawk/video', (_) async => null);
     final client = await open(tester, desktop, [
       ...few,
-      machine('Reception', role: 'view', singleView: true),
-      machine('Server', role: 'dev', hasScreen: false),
-      machine('New PC', verified: false),
+      machine('Reception', permissions: named('View only'), singleView: true),
+      machine('Server', permissions: named('Terminal only'), hasScreen: false),
+      machine('New PC', added: false),
     ]);
     expect(find.textContaining('up 2d 1h'), findsNWidgets(6));
     expect(find.textContaining('seen '), findsOneWidget);
-    expect(find.textContaining('View only · one viewing · friend@example.com'), findsOneWidget);
+    expect(find.textContaining('View only · one visit · friend@example.com'), findsOneWidget);
     expect(find.textContaining('watched by friend@example.com'), findsOneWidget);
-    expect(find.text('UNVERIFIED'), findsNWidgets(2));
+    expect(find.text('NOT ADDED'), findsNWidgets(2));
     // One with no screen has its terminal.
     expect(find.text('TERMINAL'), findsNWidgets(2));
     await picture(tester, 'overview-desktop');
@@ -762,8 +762,8 @@ void main() {
     client.events
       ..add(
         const AppEvent.watching(
-          canControl: true,
-          canShell: false,
+          permissions: owners,
+          shell: false,
           clipboard: true,
           pictures: true,
           files: false,
@@ -821,6 +821,33 @@ void main() {
     await tester.pumpAndSettle(const Duration(seconds: 6));
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('what else takes a fresh code can be confirmed without control', (tester) async {
+    Future<void> watch(FakeClient client, List<String> permissions) async {
+      await press(tester, 'Studio');
+      await press(tester, 'CONNECT');
+      client.events.add(
+        AppEvent.watching(
+          permissions: permissions,
+          shell: false,
+          clipboard: false,
+          pictures: false,
+          files: false,
+          metrics: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final permissions = [...named('View only'), 'power.lock'];
+    final client = await open(tester, desktop, [machine('Studio', permissions: permissions)]);
+    await watch(client, permissions);
+    expect(find.text('TAKE CONTROL'), findsNothing);
+    expect(find.text('CONFIRM IT\'S YOU'), findsOneWidget);
+    client.events.add(const AppEvent.elevated(elevated: true));
+    await tester.pumpAndSettle();
+    expect(find.text('CONFIRM IT\'S YOU'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('choosing what the sound is taken from', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('hawk/video'),
@@ -846,8 +873,8 @@ void main() {
 
     client.events.add(
       const AppEvent.watching(
-        canControl: true,
-        canShell: false,
+        permissions: owners,
+        shell: false,
         clipboard: true,
         pictures: true,
         files: false,
@@ -860,8 +887,8 @@ void main() {
     expect(find.text('Asking the machine…'), findsOneWidget);
     client.events.add(answer(''));
     await tester.pumpAndSettle();
-    // They're told to anyone, but picking one takes control.
-    expect(find.text('Take control first to choose another.'), findsOneWidget);
+    // They're told to anyone, but picking one takes a fresh code.
+    expect(find.text('Confirm it\'s you first to choose another.'), findsOneWidget);
     await press(tester, 'HEADSET (EXAMPLE USB)');
     expect(client.calls.last, 'outputs');
     await press(tester, 'CANCEL');
@@ -950,8 +977,8 @@ void main() {
     client.events
       ..add(
         const AppEvent.watching(
-          canControl: true,
-          canShell: false,
+          permissions: owners,
+          shell: false,
           clipboard: true,
           pictures: true,
           files: false,
@@ -1035,18 +1062,15 @@ void main() {
     expect(find.text('The machine didn\'t answer Ctrl+Alt+Del.'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  const shares = '/api/machines/Living%20room%20PC/shares';
-  Map<String, Object?> share(String name, {String? key, int? expiresAt, String role = 'view'}) => {
-    'userId': name.length,
-    'email': '$name@example.com',
-    'role': role,
-    'startsAt': null,
-    'expiresAt': expiresAt,
-    'singleView': false,
-    'analytics': false,
-    'publicKey': key ?? 'key of $name',
-    'grant': {'statement': 'grant for $name', 'signature': 'signed'},
-  };
+  Share share(String name, {int? until, List<String>? permissions}) => Share(
+    id: 'share of $name',
+    person: 'key of $name',
+    address: '$name@example.com',
+    permissions: permissions ?? named('View only'),
+    until: until,
+    once: false,
+    used: false,
+  );
 
   /// Records compare maps by identity.
   void expectSent(FakeClient client, (String, Object?) wanted) {
@@ -1288,7 +1312,7 @@ void main() {
     machine('Desktop', tags: ['Home']),
     machine('Laptop', tags: ['linux', 'Travel']),
     machine('Media box', tags: ['Home', 'Servers']),
-    machine('Office machine', role: 'control'),
+    machine('Office machine', permissions: named('Can control')),
     machine('Old laptop', online: false),
   ];
 
@@ -1476,11 +1500,9 @@ void main() {
 
   const enrolled = {'expiresAt': 1766605000, 'relayPin': 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdE='};
   const enroll = 'POST /api/machines/enroll';
-  const endorse = 'POST /api/machines/NEW-PC/endorsement';
-  Machine added({bool verified = false}) =>
-      machine('NEW-PC', verified: verified, enrollCode: verified ? null : 'the hash');
+  Machine added({bool there = false}) => machine('NEW-PC', added: there, enrollCode: there ? null : 'the hash');
 
-  testWidgets('adding a machine: a code, a setup file, and its key verified', (tester) async {
+  testWidgets('adding a machine: a code, a setup file, and its key checked', (tester) async {
     final vault = FakeVault();
     kept = Kept(vault);
     final files = localFiles = FakeLocalFiles();
@@ -1493,8 +1515,8 @@ void main() {
     final client = await open(tester, desktop, few);
     client.answers[enroll] = enrolled;
     await press(tester, 'ADD MACHINE');
-    // The relay hears neither the code nor whose key it's bound to.
-    expectSent(client, (enroll, {'codeHash': 'the hash', 'ownerBinding': 'the binding'}));
+    // The relay doesn't hear the code.
+    expectSent(client, (enroll, {'codeHash': 'the hash', 'fleet': 'home', 'fleetBinding': 'the binding'}));
     expect(kept.code('the hash'), '01234-56789-ABCDE-FGHJK-MNPQR');
     expect(find.text('Waiting for it'), findsOneWidget);
     // The commands, as hawk-setup and the Linux agent take them.
@@ -1518,12 +1540,11 @@ void main() {
 
     client.events.add(AppEvent.machines(machines: [...few, added()]));
     await tester.pumpAndSettle();
-    expectSent(client, (endorse, {'signature': 'signed key of NEW-PC'}));
+    expect(client.changes, ['add NEW-PC with key of NEW-PC']);
     expect(kept.code('the hash'), isNull);
-    final asked = client.sent.length;
-    client.events.add(AppEvent.machines(machines: [...few, added(verified: true)]));
+    client.events.add(AppEvent.machines(machines: [...few, added(there: true)]));
     await tester.pumpAndSettle();
-    expect(client.sent.length, asked);
+    expect(client.changes, hasLength(1));
     await press(tester, 'OPEN NEW-PC');
     expect(find.text('Add a machine'), findsNothing);
     expect(find.text('CONNECT'), findsOneWidget);
@@ -1547,59 +1568,51 @@ void main() {
     await picture(tester, 'add-phone');
 
     // It connected minutes later: the code from the authenticator is due again.
-    client.answers[endorse] = const RelayError(message: 'confirm it', stepUp: true);
+    client.changeError = const RelayError(message: 'confirm it', stepUp: true);
     client.events.add(AppEvent.machines(machines: [added()]));
     await tester.pumpAndSettle();
     expect(find.textContaining('NEW-PC connected with your code'), findsOneWidget);
-    await picture(tester, 'add-vouch-phone');
+    await picture(tester, 'add-confirm-phone');
     // Not now. It isn't asked again by itself, and can be done later.
     await press(tester, 'CANCEL');
     client.events.add(AppEvent.machines(machines: [added()]));
     await tester.pumpAndSettle();
     expect(find.textContaining('NEW-PC connected'), findsNothing);
-    expect(find.text('NOT VERIFIED YET'), findsOneWidget);
+    expect(find.text('NOT ADDED YET'), findsOneWidget);
     await picture(tester, 'add-arrived-phone');
     await press(tester, 'OPEN NEW-PC');
-    // The last tabs are out of sight.
-    await press(tester, 'ALERTS');
-    await press(tester, 'SHARING');
-    await press(tester, 'MACHINE');
-    client.answers.remove(endorse);
-    client.sent.clear();
-    await press(tester, 'VERIFY');
-    expectSent(client, (endorse, {'signature': 'signed key of NEW-PC'}));
+    // There's nothing else to do with it before.
+    expect(find.text('SHARING'), findsNothing);
+    client.changeError = null;
+    await press(tester, 'ADD IT');
+    expect(client.changes, ['add NEW-PC with key of NEW-PC']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  testWidgets('a machine whose key isn\'t bound to the code gets no word for it', (tester) async {
+  testWidgets('a machine whose key isn\'t bound to the code isn\'t added', (tester) async {
     final client = await open(tester, phone, []);
     client.answers[enroll] = enrolled;
     client.honest = false;
     await press(tester, 'ADD MACHINE');
-    client.sent.clear();
     client.events.add(AppEvent.machines(machines: [added()]));
     await tester.pumpAndSettle();
-    expect(client.sent, isEmpty);
+    expect(client.changes, isEmpty);
     expect(find.textContaining('may not be your machine'), findsOneWidget);
     expect(find.text('OPEN NEW-PC'), findsNothing);
     // Back to the list, as the system's own button does.
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('UNVERIFIED'), findsOneWidget);
+    expect(find.text('NOT ADDED'), findsOneWidget);
     await press(tester, 'NEW-PC');
-    // The last tabs are out of sight.
-    await press(tester, 'ALERTS');
-    await press(tester, 'SHARING');
-    await press(tester, 'MACHINE');
     expect(find.textContaining('may not be your machine'), findsOneWidget);
-    expect(find.text('THE FINGERPRINTS MATCH'), findsNothing);
+    expect(find.textContaining('THE FINGERPRINTS MATCH'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('a machine added elsewhere is left to its owner', (tester) async {
     final client = await open(tester, desktop, [added()]);
-    expect(client.sent, isEmpty);
+    expect(client.changes, isEmpty);
     await press(tester, 'NEW-PC');
-    await press(tester, 'MACHINE');
-    expect(find.text('THE FINGERPRINTS MATCH'), findsOneWidget);
+    await press(tester, 'THE FINGERPRINTS MATCH: ADD IT');
+    expect(client.changes, ['add NEW-PC with key of NEW-PC']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('sharing: signed here, for the key first seen', (tester) async {
@@ -1607,7 +1620,10 @@ void main() {
     // seen holds until the app is closed.
     kept = Kept(FakeVault()..locked = true);
     final client = await open(tester, desktop, few);
-    client.answers['GET $shares'] = [share('friend', expiresAt: 4000000000), share('someone', role: 'control')];
+    client.shared['Living room PC'] = [
+      share('friend', until: 4000000000),
+      share('someone', permissions: named('Can control')),
+    ];
     await tryKeeping(kept.ownerSeen(client.relay(), 'friend@example.com', 'key of friend'));
     await press(tester, 'Living room PC');
     await press(tester, 'SHARING');
@@ -1623,42 +1639,37 @@ void main() {
         'publicKey': 'key of $name',
       };
       await tester.enterText(find.byType(TextField).last, '$name@example.com');
+      await tester.pumpAndSettle();
       await press(tester, 'SHARE');
     }
 
-    client.answers['PUT $shares'] = const RelayError(message: 'confirm first', stepUp: true);
+    client.changeError = const RelayError(message: 'confirm first', stepUp: true);
     await shareWith('new');
     expect(find.text('Confirm it\'s you'), findsOneWidget);
-    client.answers.remove('PUT $shares');
+    client.changeError = null;
     await tester.enterText(find.byType(TextField).last, '123456');
     await tester.tap(find.text('CONFIRM'));
     await tester.pumpAndSettle();
     expect(client.calls, containsAllInOrder(['trust new@example.com key of new', 'code 123456']));
     expect(kept.owners(client.relay())['new@example.com'], 'key of new');
-    final (what, body) = client.sent.last;
-    expect(what, 'PUT $shares');
-    expect(body, {
-      'email': 'new@example.com',
-      'role': 'view',
-      'startsAt': null,
-      'expiresAt': null,
-      'singleView': false,
-      'analytics': false,
-      'grant': {'statement': 'share Living room PC with key of new as view after null', 'signature': 'signed'},
-    });
+    final given = client.shared['Living room PC']!.last;
+    expect(given.id, startsWith('new share'));
+    expect((given.person, given.address), ('key of new', 'new@example.com'));
+    expect(given.permissions, named('View only'));
+    expect((given.from, given.until, given.once), (null, null, false));
 
     // Another key than the one first seen signs nothing, until it's checked.
-    client.sent.clear();
+    client.changes.clear();
     client.calls.clear();
     await tryKeeping(kept.ownerSeen(client.relay(), 'changed@example.com', 'the key before'));
     await shareWith('changed');
-    expect(client.sent.map((sent) => sent.$1), ['POST /api/users/lookup']);
+    expect(client.changes, isEmpty);
     expect(client.calls, isEmpty);
     expect(find.textContaining('F00D BEEF of the key before'), findsOneWidget);
     await press(tester, 'THEY CONFIRMED THE NEW ONE');
     expect(client.calls, ['trust changed@example.com key of changed']);
     await shareWith('changed');
-    expect(client.sent.last.$1, 'PUT $shares');
+    expect(client.shared['Living room PC']!.last.address, 'changed@example.com');
 
     // Starting later: not without saying when.
     await press(tester, 'Start later');
@@ -1670,22 +1681,29 @@ void main() {
     await picture(tester, 'time-desktop');
     await press(tester, 'OK');
     await press(tester, 'SHARE');
-    final starts = (client.sent.last.$2! as Map)['startsAt'] as int;
+    // For the same person, it takes the place of the one before.
+    expect(client.shared['Living room PC'], hasLength(4));
+    final starts = client.shared['Living room PC']![2].from!;
     expect(DateTime.now().millisecondsSinceEpoch ~/ 1000 - starts, inInclusiveRange(0, 120));
 
-    // Taking it back is signed too, after what was signed before.
+    // A share is changed in the form, and keeps what isn't touched.
+    await press(tester, 'CHANGE');
+    expect(find.textContaining('CHANGE WHAT FRIEND@EXAMPLE.COM MAY DO'), findsOneWidget);
+    client.answers['POST /api/users/lookup'] = {'email': 'friend@example.com', 'publicKey': 'key of friend'};
+    await press(tester, 'Mouse and keyboard');
+    await picture(tester, 'sharing-change-desktop');
+    await press(tester, 'SAVE');
+    final changed = client.shared['Living room PC']!.first;
+    expect((changed.id, changed.until), ('share of friend', 4000000000));
+    expect(changed.permissions, unorderedEquals([...named('View only'), 'screen.control']));
+    await press(tester, '+1 H');
+    expect(client.shared['Living room PC']!.first.until, 4000003600);
+
     await press(tester, 'REVOKE');
-    expect(client.sent.last.$1, 'PUT $shares');
+    expect(client.changes.last, 'share Living room PC by share of friend');
     await press(tester, 'CONFIRM');
-    expectSent(client, (
-      'DELETE $shares/6',
-      {
-        'revocation': {
-          'statement': 'revoke Living room PC from key of friend after grant for friend',
-          'signature': 'signed',
-        },
-      },
-    ));
+    expect(client.changes.last, 'unshare share of friend');
+    expect(find.text('friend@example.com'), findsNothing);
     await tester.pump(const Duration(seconds: 5));
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
@@ -1695,21 +1713,21 @@ void main() {
       client.relay(): {'friend@example.com': 'the key before'},
     };
     kept = Kept(FakeVault(jsonEncode({'owners': owners})));
-    client.answers['GET $shares'] = <Object?>[];
     client.answers['POST /api/users/lookup'] = {'userId': 9, 'email': 'friend@example.com', 'publicKey': 'a new key'};
     await press(tester, 'Living room PC');
     await press(tester, 'SHARING');
     await tester.enterText(find.byType(TextField), 'friend@example.com');
+    await tester.pumpAndSettle();
     await press(tester, 'SHARE');
     expect(find.textContaining('F00D BEEF of the key before'), findsOneWidget);
     expect(client.calls, isNot(contains(startsWith('trust'))));
-    expect(client.sent.last.$1, 'POST /api/users/lookup');
+    expect(client.changes, isEmpty);
     await press(tester, 'NOT NOW');
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   const watching = AppEvent.watching(
-    canControl: true,
-    canShell: true,
+    permissions: owners,
+    shell: true,
     clipboard: false,
     pictures: false,
     files: false,
@@ -1790,13 +1808,15 @@ void main() {
       final machines = [
         machine('Living room PC', watching: ['friend@example.com']),
         machine('Workstation'),
-        machine('Studio', role: 'control'),
+        machine('Studio', permissions: named('Can control')),
+        machine('Workshop', permissions: named('Technician')),
         machine('Home server'),
         machine('Old laptop', online: false),
       ];
       final client = await open(tester, size, machines);
       expect(client.numbersWanted, isTrue);
       expect(find.text('Waiting for its numbers…'), findsNWidgets(4));
+      expect(find.text('Its owner hasn\'t shared its numbers with you'), findsOneWidget);
       final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
       final busy = {'Living room PC': 1.0, 'Workstation': 1.9, 'Home server': .3};
       for (final (index, MapEntry(key: id, value: by)) in busy.entries.indexed) {
@@ -1819,7 +1839,7 @@ void main() {
             ],
         });
       }
-      client.events.add(const AppEvent.noNumbers(machine: 'Studio', reason: 'its settings keep analytics off'));
+      client.events.add(const AppEvent.noNumbers(machine: 'Workshop', reason: 'its settings keep analytics off'));
       await tester.pumpAndSettle(const Duration(milliseconds: 400));
       expect(client.numbersAsked, containsAllInOrder(['Living room PC 1', 'Living room PC 3 1h', 'Workstation 1']));
       if (size == desktop) expect(find.textContaining('Busiest: Workstation'), findsOneWidget);
@@ -2160,8 +2180,8 @@ void main() {
 
       client.events.add(
         const AppEvent.watching(
-          canControl: true,
-          canShell: true,
+          permissions: owners,
+          shell: true,
           clipboard: true,
           pictures: true,
           files: true,
@@ -2299,8 +2319,8 @@ void main() {
 
     testWidgets('a warning: set, fired, and cleared', (tester) async {
       const watching = AppEvent.watching(
-        canControl: true,
-        canShell: true,
+        permissions: owners,
+        shell: true,
         clipboard: true,
         pictures: true,
         files: true,
@@ -2373,7 +2393,7 @@ void main() {
     client.events.add(const AppEvent.reconnecting(reason: 'gone'));
     await tester.pump(const Duration(minutes: 2));
     expect(find.text('Offline for 30 s'), findsNothing);
-    client.show([machine('Studio', role: 'control', online: false)]);
+    client.show([machine('Studio', permissions: named('Can control'), online: false)]);
     await tester.pump(const Duration(seconds: 20));
     expect(find.text('Offline for 30 s'), findsNothing);
     await tester.pump(const Duration(seconds: 15));
@@ -2517,8 +2537,10 @@ void main() {
     expect(find.text('INSTALLING…'), findsNothing);
   });
 
-  testWidgets('a share for one viewing isn\'t used up by looking at the tab', (tester) async {
-    final client = await open(tester, desktop, [machine('Studio', role: 'control', singleView: true)]);
+  testWidgets('a share for one visit isn\'t used up by looking at the tab', (tester) async {
+    final client = await open(tester, desktop, [
+      machine('Studio', permissions: [...named('Can control'), ...named('Health only')], singleView: true),
+    ]);
     await press(tester, 'Studio');
     await press(tester, 'ANALYTICS');
     expect(client.calls.where((call) => call.startsWith('watch')), isEmpty);
@@ -2527,8 +2549,8 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('the tabs of a machine fit a phone', (tester) async {
-    final client = await open(tester, phone, [machine('Living room PC', verified: false)]);
-    client.answers['GET $shares'] = [share('friend', expiresAt: 4000000000)];
+    final client = await open(tester, phone, [machine('Living room PC')]);
+    client.shared['Living room PC'] = [share('friend', until: 4000000000)];
     client.answers['GET /api/audit'] = {
       'events': [
         {
@@ -2560,18 +2582,20 @@ void main() {
     await press(tester, 'MACHINE');
     await picture(tester, 'settings-phone');
     const path = '/api/machines/Living%20room%20PC';
-    await press(tester, 'THE FINGERPRINTS MATCH');
-    expectSent(client, ('POST $path/endorsement', {'signature': 'signed key of Living room PC'}));
+    expect(find.text('F00D BEEF of key of Living room PC'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'Study');
     await tester.pumpAndSettle();
     await press(tester, 'RENAME');
     expectSent(client, ('PATCH $path', {'name': 'Study'}));
-    client.answers['DELETE $path'] = const RelayError(message: 'not now', stepUp: false);
+    client.changeError = const RelayError(message: 'not now', stepUp: false);
     await press(tester, 'REMOVE MACHINE');
     expect(client.sent.last.$1, 'PATCH $path');
     await press(tester, 'CONFIRM REMOVAL');
-    expectSent(client, ('DELETE $path', null));
     expect(find.text('not now'), findsOneWidget);
+    client.changeError = null;
+    await press(tester, 'REMOVE MACHINE');
+    await press(tester, 'CONFIRM REMOVAL');
+    expect(client.changes, ['remove Living room PC']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('files, both ways', (tester) async {
@@ -2587,8 +2611,8 @@ void main() {
     await tester.pumpAndSettle();
     client.events.add(
       const AppEvent.watching(
-        canControl: true,
-        canShell: true,
+        permissions: owners,
+        shell: true,
         clipboard: true,
         pictures: true,
         files: true,
@@ -2748,8 +2772,8 @@ void main() {
     expect(find.text('The machine isn\'t connected right now.'), findsOneWidget);
     client.events.add(
       const AppEvent.watching(
-        canControl: true,
-        canShell: true,
+        permissions: owners,
+        shell: true,
         clipboard: true,
         pictures: true,
         files: true,
@@ -2843,8 +2867,8 @@ void main() {
       ..add(const AppEvent.elevated(elevated: false))
       ..add(
         const AppEvent.watching(
-          canControl: true,
-          canShell: true,
+          permissions: owners,
+          shell: true,
           clipboard: true,
           pictures: true,
           files: true,
@@ -2954,8 +2978,8 @@ void main() {
       ..add(const AppEvent.elevated(elevated: true))
       ..add(
         const AppEvent.watching(
-          canControl: true,
-          canShell: true,
+          permissions: owners,
+          shell: true,
           clipboard: true,
           pictures: true,
           files: true,
@@ -2987,8 +3011,8 @@ void main() {
       ..add(const AppEvent.elevated(elevated: true))
       ..add(
         const AppEvent.watching(
-          canControl: true,
-          canShell: false,
+          permissions: owners,
+          shell: false,
           clipboard: true,
           pictures: true,
           files: true,
@@ -3100,9 +3124,9 @@ void main() {
 
   testWidgets('a script is scheduled, and its schedule changed', (tester) async {
     final size = debugDefaultTargetPlatformOverride == TargetPlatform.android ? phone : desktop;
-    Machine linux(String name, {String role = 'owner'}) =>
-        machine(name, role: role, hasScreen: false, scripts: const ['shell']);
-    final machines = [linux('db-1'), linux('web-1'), linux('theirs', role: 'dev')];
+    Machine linux(String name, {List<String>? permissions}) =>
+        machine(name, permissions: permissions, hasScreen: false, scripts: const ['shell']);
+    final machines = [linux('db-1'), linux('web-1'), linux('theirs', permissions: named('Terminal only'))];
     final client = await open(tester, size, machines);
     Future<void> tell(ScriptEvent event) async {
       client.scripts!.add(event);
@@ -3123,7 +3147,7 @@ void main() {
     await press(tester, 'SCRIPTS');
     await tester.enterText(find.byType(TextField).first, 'nightly-backup --verify');
     await press(tester, 'On a schedule');
-    expect(find.text('only its owner can schedule'), findsOneWidget);
+    expect(find.text('you may not schedule on it'), findsOneWidget);
     await press(tester, 'Sun');
     await press(tester, 'ALL 2 OF THESE');
     await picture(tester, 'schedule-form-${size.width.round()}');

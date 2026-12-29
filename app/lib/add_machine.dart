@@ -114,7 +114,9 @@ class _AddMachineState extends State<AddMachine> {
                 ),
             ]),
             _step(3, const [
-              Prose('The machine shows up here once it connects, and this app verifies its key by itself.'),
+              Prose(
+                'The machine shows up here once it connects, and this app adds it to your fleet, once its key matches the code. That can take a fresh code from your authenticator.',
+              ),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 spacing: 8,
@@ -138,7 +140,7 @@ class _AddMachineState extends State<AddMachine> {
       children: [
         Text(added.name, style: const TextStyle(fontWeight: FontWeight.w500)),
         const Text('is connected.', style: TextStyle(color: Hawk.fg2)),
-        added.verified ? const Tag('Verified', tone: Hawk.ok) : const Tag('Not verified yet', tone: Hawk.warn),
+        added.fleet == null ? const Tag('Not added yet', tone: Hawk.warn) : const Tag('In the fleet', tone: Hawk.ok),
       ],
     ),
     if (widget.check == KeyCheck.mismatch)

@@ -12,10 +12,13 @@ import 'widgets.dart';
 /// How a machine is doing, now and before, as in the dashboard's Analytics tab
 /// (dashboard/src/pages/AnalyticsPanel.tsx).
 class AnalyticsPane extends StatefulWidget {
-  const AnalyticsPane({super.key, required this.metrics, required this.onAsk});
+  const AnalyticsPane({super.key, required this.metrics, required this.history, required this.onAsk});
 
   /// Changes in place; whoever has it builds this again.
   final Metrics metrics;
+
+  /// Whether they may see more than what's live.
+  final bool history;
 
   /// Asks the machine for its history.
   final ValueChanged<HistoryRange> onAsk;
@@ -78,18 +81,19 @@ class _AnalyticsPaneState extends State<AnalyticsPane> {
           (label: 'Up for', value: formatUptime(latest.uptime), dot: null),
           (label: 'Processes', value: '${latest.processes}', dot: null),
         ]),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: Segmented<HistoryRange?>(
-            options: [
-              (null, 'Live'),
-              for (final range in info.ranges)
-                if (range != HistoryRange.last5m) (range, range.label),
-            ],
-            value: _range,
-            onChanged: _show,
+        if (widget.history)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Segmented<HistoryRange?>(
+              options: [
+                (null, 'Live'),
+                for (final range in info.ranges)
+                  if (range != HistoryRange.last5m) (range, range.label),
+              ],
+              value: _range,
+              onChanged: _show,
+            ),
           ),
-        ),
         if (metrics.error case final error?) ErrorNote(error),
         _sparks(live, latest),
         _Grid(

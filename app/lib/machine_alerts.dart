@@ -446,8 +446,9 @@ class _Number extends StatelessWidget {
 int _typed(TextEditingController field, int usual, (int, int) range) =>
     (int.tryParse(field.text.trim()) ?? usual).clamp(range.$1, range.$2);
 
-/// A machine's Alerts tab, its owner's. Offline can be set at any time; the
-/// rest with the machine there.
+/// A machine's Alerts tab. Its owner can set Offline at any time; the rest is
+/// set with the machine there. It's the owner's ways that are told, so only
+/// they choose among them.
 class MachineAlertsPane extends StatefulWidget {
   const MachineAlertsPane({
     super.key,
@@ -455,6 +456,7 @@ class MachineAlertsPane extends StatefulWidget {
     required this.machine,
     required this.alerts,
     required this.note,
+    required this.editable,
     required this.saving,
     required this.failure,
     required this.onSave,
@@ -467,6 +469,7 @@ class MachineAlertsPane extends StatefulWidget {
   /// Null until the machine has told; [note] says why not.
   final MachineAlerts? alerts;
   final Widget? note;
+  final bool editable;
   final bool saving;
 
   /// Why the machine didn't take the last ones.
@@ -489,7 +492,7 @@ class _MachineAlertsPaneState extends State<MachineAlertsPane> with Asking {
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    if (widget.machine.mine) unawaited(_load());
   }
 
   Future<void> _load() async {
@@ -518,27 +521,28 @@ class _MachineAlertsPaneState extends State<MachineAlertsPane> with Asking {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 16, children: [ErrorNote(error), here]);
     }
     final ways = _ways;
-    if (ways == null) return const Prose('Loading…');
+    if (ways == null && widget.machine.mine) return const Prose('Loading…');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (ways.isEmpty)
+        if (ways != null && ways.isEmpty)
           const Padding(
             padding: EdgeInsets.only(bottom: 16),
             child: Prose('First add a way to tell you, such as email or ntfy, under Alerts in Settings.'),
           ),
-        _Offline(client: client, machine: widget.machine, ways: ways),
+        if (ways != null) _Offline(client: client, machine: widget.machine, ways: ways),
         Block(
           'Its numbers',
           children: [
-            const Prose(
-              'The machine checks these itself, whether or not anyone is connected, and tells you by the ways you '
-              'choose.',
+            Prose(
+              'The machine checks these itself, whether or not anyone is connected, and tells '
+              '${ways == null ? 'its owner, by the ways they chose' : 'you by the ways you choose'}.',
             ),
             if (widget.alerts case final alerts? when widget.note == null)
               _Numbers(
                 alerts: alerts,
                 ways: ways,
+                editable: widget.editable,
                 saving: widget.saving,
                 failure: widget.failure,
                 onSave: widget.onSave,
@@ -661,13 +665,17 @@ class _Numbers extends StatefulWidget {
   const _Numbers({
     required this.alerts,
     required this.ways,
+    required this.editable,
     required this.saving,
     required this.failure,
     required this.onSave,
   });
 
   final MachineAlerts alerts;
-  final List<AlertWay> ways;
+
+  /// Null for all but the owner.
+  final List<AlertWay>? ways;
+  final bool editable;
   final bool saving;
   final String? failure;
   final ValueChanged<Json> onSave;
@@ -725,10 +733,13 @@ class _NumbersState extends State<_Numbers> {
   }
 
   /// Without ways that have since been removed: the machine can't know.
-  List<String> _known(Set<String> ids) => [
-    for (final way in widget.ways)
-      if (ids.contains(way.id)) way.id,
-  ];
+  List<String> _known(Set<String> ids) => switch (widget.ways) {
+    null => [...ids],
+    final ways => [
+      for (final way in ways)
+        if (ids.contains(way.id)) way.id,
+    ],
+  };
 
   void _save() {
     setState(() => _done = false);
@@ -764,13 +775,13 @@ class _NumbersState extends State<_Numbers> {
             Check(
               kind.question,
               value: _on.contains(kind),
-              onChanged: (on) => _change(() => on ? _on.add(kind) : _on.remove(kind)),
+              onChanged: widget.editable ? (on) => _change(() => on ? _on.add(kind) : _on.remove(kind)) : null,
             ),
             _Number(
               controller: _limits[kind]!,
               label: '${kind.question}, in ${kind.unit}',
               unit: kind.unit,
-              on: _on.contains(kind),
+              on: widget.editable && _on.contains(kind),
             ),
             if (kind.timed)
               _Number(
@@ -778,27 +789,32 @@ class _NumbersState extends State<_Numbers> {
                 label: '${kind.question}: for how many seconds',
                 unit: 's',
                 before: 'for',
-                on: _on.contains(kind),
+                on: widget.editable && _on.contains(kind),
               ),
           ],
         ),
-        if (_on.contains(kind))
+        if (widget.ways case final ways? when _on.contains(kind))
           Padding(
             padding: const EdgeInsets.only(left: 24, bottom: 4),
-            child: _Tell(ways: widget.ways, told: _tell[kind]!, what: kind.question, onChanged: () => _change(() {})),
+            child: _Tell(ways: ways, told: _tell[kind]!, what: kind.question, onChanged: () => _change(() {})),
           ),
       ],
-      Check('Tell me when it\'s back to normal, too', value: _over, onChanged: (on) => _change(() => _over = on)),
-      if (widget.ways.isNotEmpty) ...[
+      Check(
+        '${widget.ways == null ? 'Say' : 'Tell me'} when it\'s back to normal, too',
+        value: _over,
+        onChanged: widget.editable ? (on) => _change(() => _over = on) : null,
+      ),
+      if (widget.ways case final ways? when ways.isNotEmpty) ...[
         const Label('Without details'),
-        _Tell(ways: widget.ways, told: _discreet, what: 'Without details', onChanged: () => _change(() {})),
+        _Tell(ways: ways, told: _discreet, what: 'Without details', onChanged: () => _change(() {})),
         const Prose('These only hear that the machine needs attention, not why.'),
       ],
-      HawkButton(
-        widget.saving ? 'Saving…' : 'Save on the machine',
-        look: Look.primary,
-        onPressed: widget.saving ? null : _save,
-      ),
+      if (widget.editable)
+        HawkButton(
+          widget.saving ? 'Saving…' : 'Save on the machine',
+          look: Look.primary,
+          onPressed: widget.saving ? null : _save,
+        ),
       if (_done) const DoneNote('The machine has it.'),
       if (widget.failure case final failure?) ErrorNote(failure),
       const Label('What happened'),

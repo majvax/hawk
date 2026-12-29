@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use hawk_client::api::Compatibility;
 use hawk_client::client::{Client as Connection, News, Numbers};
 use hawk_client::crypto::to_base64;
-use hawk_client::protocol::{self, ClipboardAccess, Command, Role};
+use hawk_client::fleet::Permissions;
+use hawk_client::may;
+use hawk_client::protocol::{self, ClipboardAccess, Command};
 use hawk_client::session::{Message, Reply, Request, SessionError};
 use hawk_client::view::{ProcessEnded, Update, View};
 use serde_json::{Value, json};
@@ -81,6 +83,10 @@ pub fn act(
     }
 }
 
+fn names(permissions: &Permissions) -> Vec<String> {
+    permissions.iter().map(str::to_owned).collect()
+}
+
 fn list(machines: &[protocol::Machine]) -> Vec<Machine> {
     let mut machines: Vec<_> = machines
         .iter()
@@ -88,28 +94,30 @@ fn list(machines: &[protocol::Machine]) -> Vec<Machine> {
             id: machine.id.clone(),
             name: machine.name.clone(),
             owner: machine.owner_email.clone(),
-            role: format!("{:?}", machine.role).to_lowercase(),
+            mine: machine.owner,
+            fleet: machine.fleet.clone(),
+            permissions: names(&machine.permissions),
             online: machine.online,
-            can_view: machine.role.can_view() && machine.has_screen(),
+            can_view: machine.permissions.has(may::WATCH) && machine.has_screen(),
             hostname: machine.hostname.clone(),
             restarting: machine.restarting,
             has_screen: machine.has_screen(),
-            can_send_files: machine.role.can_use_files() && machine.has_files(),
-            can_shell: machine.role.can_open_shells() && machine.has_shell(),
-            scripts: if machine.role.can_open_shells() { machine.scripts.clone() } else { Vec::new() },
-            can_power: machine.role.can_control() && machine.power,
+            has_shell: machine.has_shell(),
+            has_files: machine.has_files(),
+            can_use_files: machine.permissions.has_files() && machine.has_files(),
+            can_shell: machine.permissions.has_as_any(may::TERMINAL) && machine.has_shell(),
+            scripts: if machine.permissions.has_as_any(may::SCRIPTS) { machine.scripts.clone() } else { Vec::new() },
+            can_power: machine.permissions.has_power() && machine.power,
             can_sleep: machine.sleep,
             can_hibernate: machine.hibernate,
-            can_press_sas: machine.role.can_control() && machine.sas,
+            can_press_sas: machine.permissions.has(may::SAS) && machine.sas,
             lists_outputs: machine.audio_devices,
             version: machine.version.clone(),
             update: machine.update_available.clone(),
             has_metrics: machine.has_metrics(),
-            can_see_metrics: machine.has_metrics() && (machine.role == Role::Owner || machine.analytics),
-            can_see_config: machine.role.can_control() && machine.has_config(),
-            can_end_processes: machine.role != Role::View && machine.end_process,
+            can_see_config: machine.permissions.has(may::CONFIG_SEE) && machine.has_config(),
+            can_end_processes: machine.permissions.has_as_any(may::END_PROCESSES) && machine.end_process,
             public_key: machine.public_key.clone(),
-            verified: machine.endorsement.is_some(),
             key_storage: machine.key_storage.clone(),
             enroll_code: machine.enroll_code_hash.clone(),
             enroll_proof: machine.enroll_binding.clone(),
@@ -209,6 +217,7 @@ pub async fn run_scripts(mut news: Receiver<News>, report: impl Fn(ScriptEvent) 
             News::Machines(machines) => ScriptEvent::Machines { machines: list(&machines) },
             News::Reconnecting { .. } => ScriptEvent::Reconnecting,
             News::OwnerSeen { email, key } => ScriptEvent::OwnerSeen { email, key: to_base64(&key) },
+            News::ListSeen { fleet, number } => ScriptEvent::ListSeen { fleet, number: i64::try_from(number).unwrap_or(i64::MAX) },
             News::Numbers { machine, numbers } => match numbers {
                 Numbers::Ready => ScriptEvent::Ready { machine },
                 Numbers::Elevated(elevated) => ScriptEvent::Elevated { machine, elevated },
@@ -271,10 +280,10 @@ fn on_news(
             }
             None
         }
-        News::View(Update::Accepted { role, answer }) => {
+        News::View(Update::Accepted { permissions, answer }) => {
             screen.video = screen.wanted.then(Video::start);
             screen.sound = screen.wanted.then(|| Sound::start(screen.muted.clone()));
-            let files = role.can_use_files() && answer.files;
+            let files = permissions.has_files() && answer.files;
             screen.allows_files = files;
             if files && screen.files.is_none() {
                 screen.files = Some(start_files());
@@ -288,8 +297,8 @@ fn on_news(
                 files,
                 clipboard,
                 pictures,
-                can_control: role.can_control(),
-                can_shell: role.can_open_shells() && answer.shell,
+                permissions: names(&permissions),
+                shell: answer.shell,
                 metrics: answer.analytics,
             })
         }
@@ -361,6 +370,9 @@ fn on_news(
             Some(AppEvent::SignedOut { reason: incompatible(how).unwrap_or_default().into(), over: false })
         }
         News::OwnerSeen { email, key } => Some(AppEvent::OwnerSeen { email, key: to_base64(&key) }),
+        News::ListSeen { fleet, number } => {
+            Some(AppEvent::ListSeen { fleet, number: i64::try_from(number).unwrap_or(i64::MAX) })
+        }
         News::Connecting | News::View(_) => None,
     }
 }

@@ -122,9 +122,12 @@ class Select<T> extends StatelessWidget {
 }
 
 class Check extends StatelessWidget {
-  const Check(this.text, {super.key, required this.value, required this.onChanged, this.label});
+  const Check(this.text, {super.key, required this.value, required this.onChanged, this.label, this.hint});
 
   final String text;
+
+  /// More about it, below.
+  final String? hint;
 
   /// What it's about, if the text doesn't say.
   final String? label;
@@ -137,8 +140,8 @@ class Check extends StatelessWidget {
     label: label,
     child: InkWell(
       onTap: onChanged == null ? null : () => onChanged!(!value),
-      child: SizedBox(
-        height: Hawk.controlHeight(context),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: Hawk.controlHeight(context)),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           spacing: 8,
@@ -152,7 +155,18 @@ class Check extends StatelessWidget {
               ),
               child: value ? const Icon(Icons.check, size: 12, color: Hawk.base) : null,
             ),
-            Text(text),
+            Flexible(
+              child: hint == null
+                  ? Text(text)
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(text),
+                        Text(hint!, style: const TextStyle(fontSize: 11.5, color: Hawk.fg3)),
+                      ],
+                    ),
+            ),
           ],
         ),
       ),
