@@ -29,6 +29,10 @@ have to trust with your screen.
   changes, and checks the signature on each itself, and that whoever signed it was allowed
   to. So a relay that tried to add a viewer would be refused. The changes follow one another: none can be left out,
   altered or put elsewhere without it showing.
+- **Hurry a machine that waits.** Where [new access or looser
+  settings](/docs/machine-config#new-access) wait, or have to be accepted, the machine keeps count
+  itself. The relay tells those who could stop it, so a dishonest one could keep quiet. At
+  the machine, `hawk-setup waiting` or `sudo hawk-agent waiting` still says what waits.
 - **Pose as your machine.** The machine's key lives in its TPM, where it
   can't be copied off. Your browser checks it when you enroll it and signs it into the
   fleet's list, and viewers check every stream against that.

@@ -84,7 +84,9 @@ These combine freely:
 
 **Change** opens a share in the form again; sharing with the same person anew
 replaces the old terms. Changing or ending a share applies at once, even to
-someone watching right now.
+someone watching right now. Some machines
+[wait before new access counts](/docs/machine-config#new-access), or have it accepted there. The
+Sharing tab lists that under **Waiting**.
 
 ## Checking who you share with
 

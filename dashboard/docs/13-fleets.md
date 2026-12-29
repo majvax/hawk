@@ -46,7 +46,9 @@ terminal … on 2 machines.* If you have two-factor on, it can ask for a fresh c
   anything away, so to stop someone, take them out of each group that allows it.
 - **A group reaches down, never up.** One that covers `Example Ltd` reaches Paris too, and
   is marked *From Example Ltd* there. One that covers `Paris` doesn't reach Lyon.
-- **Changes apply at once**, to everyone in the group.
+- **Changes apply at once**, to everyone in the group. A machine can
+  [wait before new access counts](/docs/machine-config#new-access), or have it accepted there;
+  the fleet's page then lists it under **Waiting**.
 
 ## Settings
 
@@ -69,12 +71,14 @@ System, files, every display) also takes **Loosen settings**.
 
 **Each machine decides whether that can be done from afar.** By default it can't: a fleet can
 turn terminals off, and only someone at the machine can turn them on. Install a
-company's machines with `--loosen-from-afar on` to decide it from here. See
+company's machines with `--loosen-from-afar on` to decide it from here, or with `wait` to
+have it count a day later. See
 [Letting people do more from afar](/docs/machine-config#letting-people-do-more-from-afar).
+Everyone else who has *Loosen settings* there is told.
 
-**Two settings only go one way**, under *Who decides*: new versions of Hawk, and letting
-people do more. A fleet can make them stricter, and each machine then keeps that for good.
-Going back takes someone at each of them.
+**Those under *Who decides* only go one way**: new versions of Hawk, letting people do
+more, when new access counts, and how long the wait is. A fleet can make them stricter, and
+each machine then keeps that for good. Going back takes someone at each of them.
 
 ## What can they do here?
 

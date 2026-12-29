@@ -51,6 +51,10 @@ message. Usually the share or your time in a group ended, or what you did isn't 
 looks after the machine. They can look it up with
 [What can they do here?](/docs/fleets#what-can-they-do-here)
 
+If it says that you've been given access and it counts later, or has to be accepted, the machine
+[waits before new access counts](/docs/machine-config#what-waits). Try again then, or ask
+someone at the machine to accept it.
+
 ## A picture won't paste, or doesn't come over
 
 - **"Too large"**: pictures go up to 8 MB as PNG and 8K pixels. Crop or

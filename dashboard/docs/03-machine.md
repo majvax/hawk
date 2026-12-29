@@ -87,7 +87,8 @@ hawk-setup install agent --relay relay.example.com --pin wqsPIpg8...xW0= --code 
 | `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
 | `--files` | `on` or `off`: file transfer into and out of one folder. Off on a new machine; left out, a repair keeps what's set. |
 | `--shell` | `on` or `off`: a shell for the owner and those they allow one. Off on a new machine; left out, a repair keeps what's set. |
-| `--loosen-from-afar` | `on` or `off`: whether shells, files and whatever else lets people do more can be turned on [from the dashboard and its fleet](/docs/machine-config#letting-people-do-more-from-afar), or only at the PC. Off on a new machine; left out, a repair keeps what's set. |
+| `--loosen-from-afar` | `on`, `wait` or `off`: whether shells, files and whatever else lets people do more can be turned on [from the dashboard and its fleet](/docs/machine-config#letting-people-do-more-from-afar), or only at the PC. With `wait`, its fleet can, and it counts a day later. Off on a new machine; left out, a repair keeps what's set. |
+| `--new-access` | `auto`, `wait` or `accept`: whether somebody who's given access has it [at once, a day later, or once it's accepted at the PC](/docs/machine-config#new-access). `auto` on a new machine; left out, a repair keeps what's set. |
 | `--quiet` | Print only warnings and errors. |
 
 Run it again with a different `--relay` or `--pin` to change them; the
@@ -136,7 +137,8 @@ mouse and keyboard. There's no sound or clipboard yet. The agent is one program,
    **Shells, scripts and files are off**, as on Windows. Add `--shell on` or
    `--files on` to have them, or turn them on later in its
    [config file](#its-config-file). With `--loosen-from-afar on`, you can turn
-   them on from the dashboard too.
+   them on from the dashboard too. `--new-access` is
+   [there as well](/docs/machine-config#new-access).
 
 That's all: it runs now, and whenever the machine does. It needs systemd, which
 most distributions have. Its log is `journalctl -u hawk-agent`.
