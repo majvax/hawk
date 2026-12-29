@@ -21,6 +21,13 @@ type ViewSession = (typeof ViewSession)["prototype"];
 const { account, machine, result, saved, share, view, waiting } = vectors;
 
 async function accepted(): Promise<ViewSession> {
+  const session = await asking();
+  await session.accept(view.answer);
+  return session;
+}
+
+// One the machine hasn't answered yet.
+async function asking(): Promise<ViewSession> {
   const privateKey = await crypto.subtle.importKey(
     "pkcs8",
     fromBase64(view.exchangePrivateKey),
@@ -29,9 +36,7 @@ async function accepted(): Promise<ViewSession> {
     ["deriveBits"],
   );
   const Session = ViewSession as unknown as new (...args: unknown[]) => ViewSession;
-  const session = new Session(machine.id, fromBase64(machine.publicKey), { privateKey }, view.join);
-  await session.accept(view.answer);
-  return session;
+  return new Session(machine.id, fromBase64(machine.publicKey), { privateKey }, view.join);
 }
 
 describe("formats shared with the native client", () => {
@@ -86,6 +91,14 @@ describe("formats shared with the native client", () => {
 
   test("fingerprints", async () => {
     expect(await fingerprint(fromBase64(machine.publicKey))).toBe(machine.fingerprint);
+  });
+
+  test("a stream key may come while the answer is still being read", async () => {
+    const session = await asking();
+    const answered = session.accept(view.answer);
+    await session.addStreamKey(view.answer.wrappedKey);
+    await answered;
+    expect(session.permissions).not.toBeNull();
   });
 
   test("frames open", async () => {
