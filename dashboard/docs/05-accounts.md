@@ -34,7 +34,7 @@ several groups may do what any of them allows.
 |---|---|
 | **Accounts** | See them, invite people, disable and enable them, reset their two-factor, lift their [limits on addresses](#limit-where-your-account-works) |
 | **Activity** | See everyone's |
-| **Settings** | See them, change two-factor for everyone, change what new machines are recommended |
+| **Settings** | See them, change each part of them: security, what new machines are recommended, limits, alerts, how long things are kept |
 | **Groups** | See them and who is in them, put people in them and take them out, make, change and remove them |
 
 *Everything* also covers whatever a later Hawk adds. **Administrators** has it, and is there
@@ -149,12 +149,12 @@ Keep your recovery codes somewhere safe.
 
 ### Requiring it for everyone
 
-In the Admin tab, **Require two-factor** sends everyone who doesn't have it
+Under **Admin → Security**, **Two-factor for every account** sends everyone who doesn't have it
 to set it up (a passkey or an authenticator app) as soon as they sign in.
 They can't do anything else until they have. Whoever turns this on needs
 it first.
 
-**Browsers can be trusted for**, below it, sets how long
+**Trust a browser for**, below it, sets how long
 [a trusted browser](#trusting-a-browser) goes without being asked, or
 **Never**. Shortening it applies to browsers already trusted.
 

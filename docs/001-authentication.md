@@ -102,7 +102,7 @@ Accounts are invite-only; there is no open sign-up.
   the next login it stands in for the second factor of that account, after
   the password, and that session doesn't count as stepped up. It lasts 30
   days from when it was given, not from its last use; the admin can shorten
-  that or turn it off (`trustedDeviceDays` in `/api/admin/policy`), for
+  that or turn it off (`security.trusted-browsers` in the relay's settings), for
   browsers already trusted too. Address and browser are kept to be looked
   at, never checked. At most 10 per account, the least recently used making
   room. Changing the password, adding or removing a factor, the admin's
@@ -135,7 +135,7 @@ Accounts are invite-only; there is no open sign-up.
   `POST /api/account/mfa/passkey` registers what the browser made.
 - **Admin:** the Users table shows who has two-factor on. **Reset
   two-factor** removes every factor and recovery code of an account that
-  lost them all, and signs it out. **Require two-factor** (only once the
+  lost them all, and signs it out. **Two-factor for every account** (only once the
   admin has it) confines every account without a factor to setting one up
   after signing in, and keeps anyone from removing their last one.
 - **Audit:** `mfa_added` and `mfa_removed` say which kind of factor and

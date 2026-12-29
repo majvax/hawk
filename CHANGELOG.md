@@ -59,6 +59,14 @@ Each release's section becomes its release notes (see
   you choose from how many machines, under **Large changes** on your top fleet's page. In the
   native app too. Update the relay, the machines and the app together. See
   [A second person](/docs/fleets#a-second-person).
+- **The relay's settings, without a restart.** Under **Admin**: which addresses may connect, how
+  long activity is kept, how often there's a backup and how many are kept, room for scripts'
+  results, and alerts to the relay's own network, beside two-factor and what new machines are
+  recommended. Each counts at once, and each part has its own permission. The variables
+  (`HAWK_DENY_NETWORKS`, `HAWK_AUDIT_RETENTION_DAYS` and the others) still say what they start
+  as, until somebody changes them there. Also `hawk-relay settings`, `set` and `unset`, in
+  `hawk-relay manage`, and in the native app. Update the relay and the app together. See
+  [Settings](/docs/relay#settings).
 - **Groups for running the relay.** Instead of one admin, make groups such as a help desk under
   **Admin → Groups** and tick what each may do: invite people, reset their two-factor, see
   everyone's activity, change the settings. Nobody can give more than they have, or act on
