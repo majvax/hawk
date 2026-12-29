@@ -24,8 +24,8 @@ use tokio_tungstenite::tungstenite::{Message as Frame, protocol::frame::coding::
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config};
 
 use crate::access::{Access, Admission, unix_seconds};
-use crate::account::As;
-use crate::config::Config;
+use crate::account::{Accounts, As};
+use crate::config::{Config, Editor, Parts};
 use crate::desk::{Desk, Screen};
 use crate::hub::{self, Allows, Channel, Command, Hub, Message};
 use crate::metrics::{self, Lists, Metrics};
@@ -67,8 +67,8 @@ pub enum Ended {
     /// The relay doesn't take this machine (or its code).
     Refused,
     Lost(String),
-    /// This computer has a screen now, or hasn't any more, which the relay
-    /// is told as it connects.
+    /// This computer has something now, or hasn't any more, which the relay
+    /// and the viewers are told as they connect.
     Changed,
 }
 
@@ -190,24 +190,20 @@ pub struct Agent {
     folder: Folder,
     machine: Machine,
     relay: RelayAddress,
-    /// As it runs; the file may be ahead of it.
+    /// As the file has it.
+    file: Config,
+    /// As it runs: with what its fleets say.
     config: Config,
     access: Access,
+    accounts: Accounts,
+    /// What of the config there is below.
+    built: Option<Parts>,
     shells: Shells,
     /// None where they're turned off.
     scripts: Option<Scripts>,
     files: Option<Files>,
     desk: Desk,
     metrics: Option<Metrics>,
-}
-
-/// What an agent has for its viewers.
-pub struct Has {
-    pub shells: Shells,
-    pub scripts: Option<Scripts>,
-    pub files: Option<Files>,
-    pub desk: Desk,
-    pub metrics: Option<Metrics>,
 }
 
 /// The stream's presets, as in agent/windows/service/quality.hpp.
@@ -341,20 +337,88 @@ impl Views {
 }
 
 impl Agent {
-    pub fn new(folder: Folder, machine: Machine, config: Config, has: Has) -> Result<Self, String> {
+    pub fn new(folder: Folder, machine: Machine, file: Config, accounts: Accounts, desk: Desk) -> Result<Self, String> {
         let (key, changes) = (to_base64(machine.key.public_key()), folder.changes()?);
         let access = Access::new(machine.id.clone(), key, &changes, folder.notes()?)
             .map_err(|why| format!("what's kept of its fleet doesn't hold up ({why}); enroll again"))?;
         folder.keep_changes(usize::try_from(access.number()).unwrap_or(usize::MAX))?;
-        let relay = config.relay().ok_or("its config doesn't say where its relay is: url, in [[relay]]")?;
-        let Has { shells, scripts, files, desk, metrics } = has;
-        Ok(Self { folder, machine, relay, config, access, shells, scripts, files, desk, metrics })
+        let relay = file.relay().ok_or("its config doesn't say where its relay is: url, in [[relay]]")?;
+        let config = file.within(access.above());
+        let shells = Shells::new(accounts.clone(), &config);
+        let (built, scripts, files, metrics) = (None, None, None, None);
+        let mut agent =
+            Self { folder, machine, relay, file, config, access, accounts, built, shells, scripts, files, desk, metrics };
+        agent.tighten();
+        Ok(agent)
+    }
+
+    /// Starts and ends what the config turned on and off.
+    async fn build(&mut self) {
+        let parts = self.config.parts();
+        let built = self.built.replace(parts.clone());
+        if built.as_ref() == Some(&parts) {
+            return;
+        }
+        let state = |on| if on { "on" } else { "off" };
+        tracing::info!("shells are {}, files {}", state(parts.shells), state(parts.files.is_some()));
+        if !parts.scripts {
+            if let Some(scripts) = self.scripts.take() {
+                scripts.close().await;
+            }
+        } else if self.scripts.is_none() {
+            match self.folder.scripts() {
+                Ok(folder) => self.scripts = Some(Scripts::new(folder, self.accounts.clone(), &self.config)),
+                Err(why) => tracing::error!("scripts are off: {why}"),
+            }
+        }
+        if built.as_ref().is_none_or(|built| built.files != parts.files) {
+            self.files = parts.files.is_some().then(|| Files::start(self.accounts.clone(), &self.config));
+        }
+        if built.is_none_or(|built| built.history_days != parts.history_days) {
+            if let Some(metrics) = self.metrics.take() {
+                metrics.close();
+            }
+            self.metrics = parts.history_days.map(|days| Metrics::start(self.folder.metrics(), self.folder.alerts(), days));
+        }
+    }
+
+    /// Writes down what its fleets closed for good, before anything opens it
+    /// again.
+    fn tighten(&mut self) {
+        let changes = self.file.onwards(self.access.above());
+        if changes.is_empty() {
+            return;
+        }
+        match self.folder.config().tighten(&changes) {
+            Ok(file) => self.file = file,
+            Err(why) => tracing::error!("couldn't keep what this machine's fleet closed for good: {why}"),
+        }
+        self.file.hold(&changes);
+        tracing::info!("from now on, only someone at this machine can let people do more here: its fleet says so");
+    }
+
+    /// Goes by the file and the fleets as they are now. That's a new connection
+    /// if there's something viewers have to be told.
+    async fn settle(&mut self, views: &mut Views, link: &mut Link) -> Result<(), Ended> {
+        self.config = self.file.within(self.access.above());
+        self.shells.follow(&self.config);
+        if let Some(scripts) = &mut self.scripts {
+            scripts.follow(&self.config);
+        }
+        if self.built.as_ref() != Some(&self.config.parts()) {
+            return Err(Ended::Changed);
+        }
+        if views.follow(&self.config) {
+            link.say(&quality(views.preset, views.rate)).await?;
+        }
+        Ok(())
     }
 
     /// Stays connected until `stop`, then ends every shell and script.
     pub async fn run(mut self, stop: impl Future<Output = ()>) {
         let connected = async {
             loop {
+                self.build().await;
                 let ended = self.connection().await;
                 self.shells.drop_viewers();
                 if let Some(scripts) = &mut self.scripts {
@@ -516,7 +580,15 @@ impl Agent {
                 rekey(views, link).await
             }
             Command::FleetChanges { changes, more } => {
-                let new = self.access.take(changes);
+                let mut new = Vec::new();
+                for change in changes {
+                    let taken = self.access.take(vec![change]);
+                    // Each may close something that the next one opens.
+                    if !taken.is_empty() {
+                        self.tighten();
+                    }
+                    new.extend(taken);
+                }
                 // They count all the same: some may take something away.
                 if !new.is_empty()
                     && let Err(error) = self.folder.add_changes(&new)
@@ -527,6 +599,7 @@ impl Agent {
                 if more {
                     return Ok(());
                 }
+                self.settle(views, link).await?;
                 let first = !std::mem::replace(&mut views.known, true);
                 for (viewer, request) in std::mem::take(&mut views.early) {
                     self.on_join(viewer, request, views, link).await?;
@@ -634,24 +707,23 @@ impl Agent {
                 if self.opened(hub, viewer, may::CONFIG_SEE, &sealed, hub::CONFIG_GET).is_none() {
                     return Ok(());
                 }
-                let may_change = self.now(hub, viewer).is_some_and(|who| who.may(may::CONFIG_CHANGE));
-                let config = self.folder.config().shown(may_change, false, "");
+                let Some(who) = self.now(hub, viewer) else { return Ok(()) };
+                let may = (who.may(may::CONFIG_CHANGE), who.may(may::CONFIG_LOOSEN));
+                let config = self.folder.config().shown(self.access.above(), may, false, "");
                 send(link, hub, Channel::Config, [(viewer, shown(config))]).await
             }
             Command::ConfigSet { viewer, sealed } => {
                 let Some(asked) = hub.open_config_set(viewer, &sealed) else { return Ok(()) };
-                if self.now(hub, viewer).is_none_or(|who| !who.may(may::CONFIG_CHANGE)) {
-                    return Ok(());
-                }
-                let (answer, saved) = self.folder.config().change(&asked);
+                let Some(who) = self.now(hub, viewer).filter(|who| who.may(may::CONFIG_CHANGE)) else { return Ok(()) };
+                let (file, may_loosen) = (self.folder.config(), who.may(may::CONFIG_LOOSEN));
+                let changed = file.change(&asked, Editor { may_loosen, running: &self.config });
+                let error = changed.as_ref().err().map_or("", String::as_str);
+                let answer = file.shown(self.access.above(), (true, may_loosen), changed.is_ok(), error);
                 send(link, hub, Channel::Config, [(viewer, shown(answer))]).await?;
-                let Some(saved) = saved else { return Ok(()) };
+                let Ok(changed) = changed else { return Ok(()) };
                 tracing::info!("viewer {viewer} changed the config");
-                self.config.take_live(&saved);
-                if views.follow(&self.config) {
-                    link.say(&quality(views.preset, views.rate)).await?;
-                }
-                Ok(())
+                self.file = changed;
+                self.settle(views, link).await
             }
             Command::ScriptResultKept { run } => {
                 if let Some(scripts) = &mut self.scripts {

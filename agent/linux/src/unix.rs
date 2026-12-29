@@ -10,12 +10,9 @@ use tokio::signal::unix::{SignalKind, signal};
 use crate::account::{Account, Accounts};
 use crate::config::Wanted;
 use crate::desk::{self, Desk};
-use crate::metrics::Metrics;
-use crate::relay::{self, Agent, Has, features};
-use crate::scripts::Scripts;
+use crate::relay::{self, Agent, features};
 use crate::service;
-use crate::transfers::{self, Files};
-use crate::shells::Shells;
+use crate::transfers;
 use crate::state::{Folder, Paths};
 
 /// Makes this computer a machine in its owner's Hawk: its screen, shells and health, for them and whoever they share it with.
@@ -79,6 +76,11 @@ struct Setup {
     /// have a terminal. Off on a new machine; left as it is otherwise
     #[arg(long)]
     files: Option<Switch>,
+    /// Whether shells, files and the rest that lets people do more can be turned on later
+    /// from the dashboard and this machine's fleet too. Off on a new machine, and once off
+    /// only turned on here; left as it is otherwise
+    #[arg(long)]
+    loosen_from_afar: Option<Switch>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -124,6 +126,7 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
         relay: relay.clone(),
         shells: setup.shell.map(is_on),
         files: setup.files.map(is_on),
+        loosen: setup.loosen_from_afar.map(is_on),
     };
     // Before the code is used up on it.
     let file = folder.config();
@@ -139,6 +142,9 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
     let shells = if config.shells() { "on" } else { "off" };
     let files = if config.files() { "on" } else { "off" };
     println!("Shells and scripts are {shells}.\nFiles are {files}. That, and the rest it allows: {}", file.0.display());
+    if config.may_loosen() {
+        println!("What lets people do more can be turned on from the dashboard and this machine's fleet too.");
+    }
     Ok(())
 }
 
@@ -194,25 +200,17 @@ fn run(paths: &Paths, no_screen: bool, as_self: bool) -> Result<(), String> {
     } else {
         Accounts::Service
     };
-    let state = |on| if on { "on" } else { "off" };
-    let (shells, files) = (state(config.shells()), state(config.files()));
     let who = match &accounts {
         Accounts::Own(account) => format!("as {}", account.name),
         Accounts::Service => "as a service".to_owned(),
     };
-    tracing::info!("running {who}, with shells {shells} and files {files}; key fingerprint {}", fingerprint(machine.key.public_key()));
+    tracing::info!("running {who}; key fingerprint {}", fingerprint(machine.key.public_key()));
     runtime()?.block_on(async {
         let on = |kind| signal(kind).map_err(|error| error.to_string());
         let (mut terminate, mut interrupt) = (on(SignalKind::terminate())?, on(SignalKind::interrupt())?);
         let mut desk = Desk::start(accounts.clone(), !no_screen);
         desk.settle().await;
-        let metrics = config.history_days().map(|days| Metrics::start(folder.metrics(), folder.alerts(), days));
-        let scripts =
-            if config.scripts() { Some(Scripts::new(folder.scripts()?, accounts.clone(), &config)) } else { None };
-        let files = config.files().then(|| Files::start(accounts.clone(), &config));
-        let shells = Shells::new(accounts, &config);
-        let agent = Agent::new(folder, machine, config, Has { shells, scripts, files, desk, metrics })?;
-        agent
+        Agent::new(folder, machine, config, accounts, desk)?
             .run(async {
                 tokio::select! {
                     _ = terminate.recv() => {}

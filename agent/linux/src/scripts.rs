@@ -386,6 +386,11 @@ impl Scripts {
         }
     }
 
+    /// What it changes, from now on.
+    pub fn follow(&mut self, config: &Config) {
+        self.system = config.root_shells();
+    }
+
     /// For [`Self::on_event`]. Dropping the future loses nothing.
     pub async fn next_event(&mut self) -> Event {
         self.events.recv().await.expect("this end keeps a sender")
@@ -1049,8 +1054,11 @@ impl Scripts {
             .runs
             .iter()
             .filter_map(|(serial, run)| {
-                let needed = as_account(may::SCRIPTS, &run.record.account);
-                Some((*serial, access.ended(run.terms.as_ref()?, &needed, now)?))
+                let (terms, account) = (run.terms.as_ref()?, &run.record.account);
+                if *account == As::System && !self.system {
+                    return Some((*serial, NOT_AS_ROOT));
+                }
+                Some((*serial, access.ended(terms, &as_account(may::SCRIPTS, account), now)?))
             })
             .collect();
         ended.into_iter().flat_map(|(serial, why)| self.stop(serial, Some(why))).collect()

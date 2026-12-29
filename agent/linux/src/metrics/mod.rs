@@ -258,6 +258,7 @@ pub struct Metrics {
     alerts: Arc<Mutex<Alerts>>,
     /// Changes when there's an alert for the relay.
     pub noticed: watch::Receiver<()>,
+    sampling: std::thread::JoinHandle<()>,
 }
 
 #[derive(Deserialize)]
@@ -283,7 +284,7 @@ impl Metrics {
         let watched = alerts.clone();
         let (notice, noticed) = watch::channel(());
         let started = Instant::now();
-        std::thread::spawn(move || {
+        let sampling = std::thread::spawn(move || {
             let mut next = Instant::now() + EVERY;
             loop {
                 match lists.recv_timeout(next.saturating_duration_since(Instant::now())) {
@@ -308,7 +309,13 @@ impl Metrics {
                 }
             }
         });
-        Self { info, store, samples, wanted, alerts, noticed }
+        Self { info, store, samples, wanted, alerts, noticed, sampling }
+    }
+
+    /// Ends it, and lets go of the files another one may want.
+    pub fn close(self) {
+        drop(self.wanted);
+        let _ = self.sampling.join();
     }
 
     fn alerts(&self) -> MutexGuard<'_, Alerts> {
