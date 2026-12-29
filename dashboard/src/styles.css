@@ -1059,6 +1059,7 @@ select {
 }
 
 .pane-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 12px;
