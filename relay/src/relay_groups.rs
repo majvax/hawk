@@ -64,6 +64,7 @@ fn by_id<S: serde::Serializer>(needs: &Option<Permission>, to: S) -> Result<S::O
 permissions! {
     AccountsSee = "accounts.see", "Accounts", "See them", None;
     AccountsInvite = "accounts.invite", "Accounts", "Invite people", None;
+    AccountsApprove = "accounts.approve", "Accounts", "Approve or refuse those who ask to join", None;
     AccountsDisable = "accounts.disable", "Accounts", "Disable and enable them", Some(Self::AccountsSee);
     AccountsMfa = "accounts.two-factor", "Accounts", "Reset their two-factor", Some(Self::AccountsSee);
     AccountsNetworks = "accounts.networks", "Accounts", "Lift their limits on addresses", Some(Self::AccountsSee);
@@ -71,6 +72,7 @@ permissions! {
     ActivityActions = "activity.actions", "Activity", "See what's done on machines, if the settings show it", Some(Self::ActivitySee);
     ActivityMachines = "activity.machines", "Activity", "See names of machines and which are online, if the settings show them", None;
     SettingsSee = "settings.see", "Settings", "See them", None;
+    SettingsJoining = "settings.joining", "Settings", "Change who can join", Some(Self::SettingsSee);
     SettingsSecurity = "settings.security", "Settings", "Change security: two-factor for everyone, and which addresses may connect", Some(Self::SettingsSee);
     SettingsMachines = "settings.machines", "Settings", "Change what new machines are recommended", Some(Self::SettingsSee);
     SettingsOperators = "settings.operators", "Settings", "Change what those who run the relay see of machines", Some(Self::SettingsSee);
@@ -152,7 +154,7 @@ pub fn somebody_has_everything(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM relay_group_members m JOIN relay_groups g ON g.id = m.group_id
                           JOIN users u ON u.id = m.user_id
-                         WHERE g.permissions = '*' AND NOT u.disabled)",
+                         WHERE g.permissions = '*' AND NOT u.disabled AND u.joining IS NULL)",
         [],
         |row| row.get(0),
     )
@@ -319,6 +321,9 @@ pub async fn set_member(state: &AppState, actor: Actor<'_>, id: i64, user: i64, 
     let (group, email, changed) = change(state, move |conn| {
         let group = or_return!(within(conn, powers, id)?);
         let Some(email) = db::user_email(conn, user)? else { return Ok(Err(ApiError::NotFound)) };
+        if member && db::joining(conn, user)?.0 {
+            return Ok(Err(ApiError::bad_request("they asked to join and nobody has approved it yet")));
+        }
         let sql = if member {
             "INSERT INTO relay_group_members (group_id, user_id) VALUES (?1, ?2) ON CONFLICT DO NOTHING"
         } else {

@@ -31,6 +31,8 @@ use crate::error::ApiError;
 use crate::relay_groups::Permission;
 use crate::trusted_devices;
 
+pub const JOINING_WHO: &str = "joining.who";
+pub const JOINING_CONFIRMED: &str = "joining.confirmed-email";
 pub const TWO_FACTOR: &str = "security.two-factor";
 pub const TRUSTED_BROWSERS: &str = "security.trusted-browsers";
 const DENIED: &str = "security.denied-networks";
@@ -133,6 +135,7 @@ struct Setting {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Part {
+    Joining,
     Security,
     Machines,
     Operators,
@@ -142,11 +145,12 @@ enum Part {
 }
 
 impl Part {
-    const ALL: [Self; 6] =
-        [Self::Security, Self::Machines, Self::Operators, Self::Limits, Self::Alerts, Self::Keeping];
+    const ALL: [Self; 7] =
+        [Self::Joining, Self::Security, Self::Machines, Self::Operators, Self::Limits, Self::Alerts, Self::Keeping];
 
     fn name(self) -> &'static str {
         match self {
+            Self::Joining => "Joining",
             Self::Security => "Security",
             Self::Machines => "New machines",
             Self::Operators => "What operators see",
@@ -158,6 +162,7 @@ impl Part {
 
     fn about(self) -> &'static str {
         match self {
+            Self::Joining => "Who can have an account on this relay. An invite link always works.",
             Self::Security => "Who may use this relay, and how they prove it's them.",
             Self::Machines => {
                 "What setup recommends to whoever adds a machine to this relay. It can only be stricter than Hawk's \
@@ -177,6 +182,7 @@ impl Part {
     /// What changing it takes.
     fn permission(self) -> Permission {
         match self {
+            Self::Joining => Permission::SettingsJoining,
             Self::Security => Permission::SettingsSecurity,
             Self::Machines => Permission::SettingsMachines,
             Self::Operators => Permission::SettingsOperators,
@@ -199,7 +205,27 @@ static ALL: LazyLock<Vec<Setting>> = LazyLock::new(|| {
     };
     let days = [("0", "Never"), ("1", "1 day"), ("7", "7 days"), ("30", "30 days")];
     let days = days.map(|(value, name)| (value.to_owned(), name.to_owned())).to_vec();
+    let who = [("invited", "Only who's invited"), ("approved", "Anyone, once approved"), ("anyone", "Anyone")];
+    let who = who.map(|(value, name)| (value.to_owned(), name.to_owned())).to_vec();
     let mut all = vec![
+        one(
+            JOINING_WHO,
+            Part::Joining,
+            "Who can join",
+            "Without an invite, people ask from the sign-in page. Those who ask are approved in the Admin tab.",
+            Kind::Choice { options: who },
+            "invited",
+            None,
+        ),
+        one(
+            JOINING_CONFIRMED,
+            Part::Joining,
+            "Confirmed email needed",
+            "Before the first sign-in, with a link. Only if this relay has a mail server, and not for those who run it.",
+            Kind::Switch,
+            ON,
+            None,
+        ),
         one(
             TWO_FACTOR,
             Part::Security,
@@ -336,7 +362,7 @@ impl Now {
         Self { values, changed, access }
     }
 
-    fn get(&self, id: &str) -> &str {
+    pub fn get(&self, id: &str) -> &str {
         self.values.get(id).map_or("", String::as_str)
     }
 

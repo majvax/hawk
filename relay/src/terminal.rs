@@ -32,6 +32,7 @@ use crate::admin::{self, Actor};
 use crate::audit::{Details, Kind};
 use crate::backup;
 use crate::error::ApiError;
+use crate::joining::{self, AskingView};
 use crate::relay_groups::Powers;
 use crate::settings::{self, SettingView};
 use crate::sight::{self, MachineLine, Sight};
@@ -49,6 +50,9 @@ Manage the relay running on this computer, as root or as its own user:
   machines                      the machines, whose they are, and which are online
   activity                      what happened lately: sign-ins, views, changes
   invite                        make an invite link, for one new account
+  asking                        those who asked for an account and wait for an answer
+  approve <email>               let one of them in
+  refuse <email>                or not, which deletes what they entered
   disable <email>               sign someone out and keep them out
   enable <email>                let them back in
   groups                        who may run the relay, and which part of it
@@ -62,7 +66,7 @@ Manage the relay running on this computer, as root or as its own user:
   backup                        back up the database now
   update [--check]              install the newest release (or only look for one)
 
-  --json                        status, users, groups, settings, machines, activity, invite, backup: for scripts
+  --json                        status, users, asking, groups, settings, machines, activity, invite, backup: for scripts
   --socket <path>               the relay's admin socket, when it isn't found by itself
 
   --version                     the version
@@ -94,6 +98,9 @@ enum Request {
     Machines,
     Activity,
     Invite,
+    /// Those who wait to be approved (crate::joining).
+    Asking,
+    Answer { email: String, approve: bool },
     SetDisabled { email: String, disabled: bool },
     ResetTwoFactor { email: String },
     Groups,
@@ -125,6 +132,7 @@ struct Status {
     users: usize,
     disabled_users: usize,
     pending_invites: usize,
+    asking: usize,
     machines: usize,
     machines_online: usize,
     dashboards: usize,
@@ -370,6 +378,16 @@ async fn answer(relay: &Relay, request: Request) -> Answer {
                 let url = format!("{}/invite/{}", relay.base_url, invite.token);
                 to_value(Invite { url, expires_at: invite.expires_at })
             }
+            Request::Asking => to_value(joining::asking(&relay.state).await?),
+            Request::Answer { email, approve } => {
+                let user = account(&relay.state, &email).await?;
+                joining::answer(&relay.state, Actor::Terminal, user, approve).await.map_err(|error| match error {
+                    ApiError::NotFound => ApiError::bad_request(format!("{email} isn't waiting for an answer")),
+                    error => error,
+                })?;
+                info!(user_id = user, approve, "someone who asked to join was answered from the terminal");
+                to_value(())
+            }
             Request::SetDisabled { email, disabled } => {
                 let user = account(&relay.state, &email).await?;
                 admin::set_user_disabled(&relay.state, Actor::Terminal, user, disabled).await?;
@@ -432,12 +450,12 @@ async fn account(state: &AppState, email: &str) -> Result<i64, ApiError> {
 
 async fn status(relay: &Relay) -> Result<Status, ApiError> {
     let now = auth::now();
-    let (users, invites, machines, database_bytes) = relay
+    let (users, invites, asking, machines, database_bytes) = relay
         .state
         .db
         .call(move |conn| {
             let machines: usize = db::machine_counts(conn)?.iter().map(|(_, count)| count).sum();
-            Ok((db::list_users(conn)?, db::list_pending_invites(conn, now)?.len(), machines, db::size(conn)?))
+            Ok((db::list_users(conn)?, db::list_pending_invites(conn, now)?.len(), db::list_asking(conn)?.len(), machines, db::size(conn)?))
         })
         .await?;
     let backups = match relay.backup_dir.clone() {
@@ -464,6 +482,7 @@ async fn status(relay: &Relay) -> Result<Status, ApiError> {
         disabled_users: users.iter().filter(|user| user.disabled).count(),
         users: users.len(),
         pending_invites: invites,
+        asking,
         machines,
         machines_online: live.machines,
         dashboards: live.dashboards,
@@ -562,11 +581,11 @@ fn parse(args: &[String]) -> Option<Result<Invocation, String>> {
     // What has to come with it.
     let names: &[&str] = match command.as_str() {
         "add-to-group" | "take-out" => &["email", "group"],
-        "disable" | "enable" | "reset-two-factor" => &["email"],
+        "approve" | "refuse" | "disable" | "enable" | "reset-two-factor" => &["email"],
         "set" => &["setting", "value"],
         "unset" => &["setting"],
-        "manage" | "status" | "users" | "groups" | "settings" | "machines" | "activity" | "invite" | "backup"
-        | "update" => &[],
+        "manage" | "status" | "users" | "groups" | "settings" | "machines" | "activity" | "invite" | "asking"
+        | "backup" | "update" => &[],
         _ => return None,
     };
     Some((|| {
@@ -601,6 +620,9 @@ fn parse(args: &[String]) -> Option<Result<Invocation, String>> {
             "machines" => Request::Machines,
             "activity" => Request::Activity,
             "invite" => Request::Invite,
+            "asking" => Request::Asking,
+            "approve" => Request::Answer { email: next(), approve: true },
+            "refuse" => Request::Answer { email: next(), approve: false },
             "backup" => Request::Backup,
             "disable" => Request::SetDisabled { email: next(), disabled: true },
             "enable" => Request::SetDisabled { email: next(), disabled: false },
@@ -747,6 +769,9 @@ fn describe(request: &Request, value: serde_json::Value, now: i64) -> serde_json
             let invite: Invite = from_value(value)?;
             format!("{}\nFor one new account, until {}.", invite.url, day(invite.expires_at))
         }
+        Request::Asking => describe_asking(&from_value::<Vec<AskingView>>(value)?, now),
+        Request::Answer { email, approve: true } => format!("{email} can sign in now"),
+        Request::Answer { email, approve: false } => format!("{email} was refused, and what they entered is deleted"),
         Request::SetDisabled { email, disabled: true } => format!("{email} is signed out and can't sign in"),
         Request::SetDisabled { email, disabled: false } => format!("{email} can sign in again"),
         Request::ResetTwoFactor { email } => {
@@ -832,6 +857,9 @@ fn status_lines(status: &Status, now: i64) -> Vec<(&'static str, String)> {
     if status.pending_invites > 0 {
         let _ = write!(users, ", {} open invite{}", status.pending_invites, if status.pending_invites == 1 { "" } else { "s" });
     }
+    if status.asking > 0 {
+        let _ = write!(users, ", {} asking to join", status.asking);
+    }
     let mut lines = vec![
         ("Relay", format!("{} (protocol {}), up {}", status.version, status.protocol, span(now - status.started_at))),
         ("Address", status.address.clone()),
@@ -900,6 +928,25 @@ fn describe_settings(settings: &[SettingView]) -> String {
         [setting.id.clone(), format!("{}: {}", setting.part, setting.label), setting.shown.clone(), start]
     };
     table(["SETTING", "WHAT IT IS", "NOW", ""], settings.iter().map(row))
+}
+
+impl AskingView {
+    fn cells(&self, now: i64) -> [String; 4] {
+        let confirmed = if self.confirmed { "" } else { "email not confirmed" };
+        [
+            self.email.clone(),
+            format!("{} ago", span(now - self.asked_at)),
+            self.note.clone().unwrap_or_default(),
+            confirmed.to_owned(),
+        ]
+    }
+}
+
+fn describe_asking(asking: &[AskingView], now: i64) -> String {
+    if asking.is_empty() {
+        return "Nobody waits for an answer.".to_owned();
+    }
+    table(["EMAIL", "ASKED", "WHO THEY SAY THEY ARE", ""], asking.iter().map(|one| one.cells(now)))
 }
 
 fn describe_users(users: &[UserLine]) -> String {
@@ -1073,6 +1120,9 @@ mod tests {
 
         // The relay's own, or nothing at all.
         assert!(parse(&args("healthcheck")).is_none());
+        let approve = |approve| Request::Answer { email: "a@b.c".into(), approve };
+        assert_eq!(task("approve a@b.c"), Ok(Task::Ask(approve(true))));
+        assert_eq!(task("refuse a@b.c"), Ok(Task::Ask(approve(false))));
         assert!(parse(&[]).is_none());
         for wrong in ["disable", "disable a@b.c d@e.f", "disable --json a@b.c", "users bob", "status --socket", "invite --check"] {
             assert!(task(wrong).is_err(), "{wrong}");
@@ -1338,6 +1388,7 @@ mod tests {
             users: 3,
             disabled_users: 1,
             pending_invites: 1,
+            asking: 0,
             machines: 5,
             machines_online: 2,
             dashboards: 1,

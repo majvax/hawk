@@ -62,6 +62,10 @@ pub enum Kind {
     MfaFailed,
     StepUp,
     SignedUp,
+    /// Without an invite, for somebody to answer (crate::joining).
+    JoinAsked,
+    JoinApproved,
+    JoinRefused,
     PasswordChanged,
     MfaAdded,
     MfaRemoved,
@@ -137,12 +141,15 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 60] = [
+    pub const ALL: [Self; 63] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
         Self::StepUp,
         Self::SignedUp,
+        Self::JoinAsked,
+        Self::JoinApproved,
+        Self::JoinRefused,
         Self::PasswordChanged,
         Self::MfaAdded,
         Self::MfaRemoved,
@@ -207,6 +214,9 @@ impl Kind {
             Self::MfaFailed => "mfa_failed",
             Self::StepUp => "step_up",
             Self::SignedUp => "signed_up",
+            Self::JoinAsked => "join_asked",
+            Self::JoinApproved => "join_approved",
+            Self::JoinRefused => "join_refused",
             Self::PasswordChanged => "password_changed",
             Self::MfaAdded => "mfa_added",
             Self::MfaRemoved => "mfa_removed",
@@ -955,6 +965,7 @@ pub(crate) mod tests {
             passkeys: Arc::new(crate::passkeys::Passkeys::new(None)),
             account_refusals: Arc::default(),
             alerts: Arc::new(crate::machine_alerts::Teller::new(None).unwrap()),
+            door: Arc::default(),
             fleets: crate::fleets::Fleets::default(),
             settings: Arc::new(crate::settings::Settings::of(&[("limits.results", "0")])),
         };

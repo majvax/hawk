@@ -17,6 +17,7 @@ mod fleet_notices;
 mod fleets;
 mod frontend;
 mod healthcheck;
+mod joining;
 mod logs;
 mod machine_alerts;
 mod machines;
@@ -112,6 +113,8 @@ pub struct AppState {
     pub account_refusals: Arc<Refused<(i64, Option<IpAddr>)>>,
     /// Tells owners that something is up with their machines.
     pub alerts: Arc<machine_alerts::Teller>,
+    /// Against too many asking for accounts.
+    pub door: Arc<joining::Door>,
     /// What those who run it can change while it runs.
     pub settings: Arc<Settings>,
 }
@@ -258,7 +261,13 @@ fn spawn_cleanup(state: AppState) {
             if let Err(error) = audit::prune(&state.db, state.settings.now().number(settings::ACTIVITY), now).await {
                 error!(%error, "pruning the audit log failed");
             }
+            if joining::confirms(&state)
+                && let Err(error) = state.db.call(move |conn| db::drop_unconfirmed(conn, now)).await
+            {
+                error!(%error, "dropping accounts nobody confirmed failed");
+            }
             state.limiter.prune();
+            state.door.prune();
             state.mfa_limiter.prune();
             state.mfa_tickets.prune();
             state.passkeys.prune();
@@ -535,6 +544,7 @@ async fn main() -> Result<(), String> {
         account_refusals: Arc::default(),
         alerts: Arc::new(machine_alerts::Teller::from_env()?),
         fleets: fleets::Fleets::default(),
+        door: Arc::default(),
         settings: Arc::new(settings),
     };
     spawn_cleanup(state.clone());
@@ -604,6 +614,7 @@ async fn main() -> Result<(), String> {
         .route("/api/login/mfa", post(api::login_mfa))
         .route("/api/login/mfa/passkey", post(passkeys::login_start))
         .route("/api/logout", post(api::logout))
+        .route("/api/joining", get(joining::get))
         .route("/api/signup", post(api::signup))
         .route("/api/invites/{token}", get(api::invite_info))
         .route("/api/account/password", post(api::change_password))
@@ -648,6 +659,8 @@ async fn main() -> Result<(), String> {
         .route("/api/admin/groups/{id}/people", post(relay_groups::add_person))
         .route("/api/admin/groups/{id}/people/{user}", delete(relay_groups::remove_person))
         .route("/api/admin/settings", get(settings::get).put(settings::set))
+        .route("/api/admin/asking", get(joining::list))
+        .route("/api/admin/asking/{id}", post(joining::approve).delete(joining::refuse))
         .route("/api/admin/invites", get(api::list_invites).post(api::create_invite))
         .route("/api/admin/invites/{id}", delete(api::delete_invite))
         .route("/api/fleets", get(fleets::list).post(fleets::create))
