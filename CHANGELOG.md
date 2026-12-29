@@ -59,6 +59,13 @@ Each release's section becomes its release notes (see
   you choose from how many machines, under **Large changes** on your top fleet's page. In the
   native app too. Update the relay, the machines and the app together. See
   [A second person](/docs/fleets#a-second-person).
+- **What those who run a relay see of your machines.** By default, no longer their names,
+  which are online, or what's done on them: only accounts, sign-ins and the relay itself. Two
+  settings under **Admin → What operators see** show them, for a company's relay say, with a
+  list of every machine. Each takes a permission too, and `hawk-relay machines` and
+  `activity` follow the settings. **After updating, turn them on if you used Admin → Activity
+  to follow machines.** In the native app too. See
+  [What operators see](/docs/relay#what-operators-see).
 - **The relay's settings, without a restart.** Under **Admin**: which addresses may connect, how
   long activity is kept, how often there's a backup and how many are kept, room for scripts'
   results, and alerts to the relay's own network, beside two-factor and what new machines are

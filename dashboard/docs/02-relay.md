@@ -217,6 +217,7 @@ and a change counts at once, with no restart:
 |---|---|
 | **Security** | [Two-factor for every account](/docs/accounts#requiring-it-for-everyone), how long a browser is trusted, and [which addresses may connect](#limit-who-can-connect) |
 | **New machines** | [What setup recommends](#recommend-settings-for-new-machines) |
+| **What operators see** | [Names of machines and which are online, and what's done on them](#what-operators-see) |
 | **Limits** | How much room each account has for scripts' results |
 | **Alerts** | Whether they may go to addresses in the relay's own network |
 | **Keeping** | How long activity is kept, how often there's a [backup](#backups), and how many are kept |
@@ -237,6 +238,32 @@ sudo hawk-relay unset keeping.activity
 
 What the relay needs to start stays in its variables: address, port, certificate, folders,
 proxies and mail server.
+
+### What operators see
+
+Those who [run the relay](/docs/accounts#who-runs-the-relay) look after accounts, and don't
+need to know what people do with their machines. So the Admin tab doesn't show it, until one
+of two settings is turned on:
+
+| Setting | What it shows |
+|---|---|
+| **Names of machines, and which are online** | A **Machines** section, with whose each one is, when it was last seen and its version |
+| **What's done on machines** | Views, terminals, files, shares and changes to fleets in **Admin → Activity**: who, when and from where. Never what was in them |
+
+![The setting, both parts on, and the Machines section it shows](images/what-operators-see.png)
+
+- Turn them on where the machines are the company's, say. On a relay you run for friends,
+  leave them off.
+- With the names off, activity on machines is shown without saying on which.
+- They take a permission too: a group sees no more than it's
+  [ticked for](/docs/accounts#who-runs-the-relay), even with both on.
+- [`hawk-relay`](#manage-it-from-the-terminal) goes by them as well: its `machines` and
+  `activity` say when something is left out. How many machines there are is always shown.
+- Turning one on or off is in the activity log, like any setting.
+
+**It's a courtesy, not a lock.** Whoever has the server can read its database, and find out
+who connects to which machine and when. What nobody can read there, whatever the settings, is
+what's on a screen, in a file or typed.
 
 ## TLS and the pin
 
@@ -369,13 +396,13 @@ two-factor, put someone in a group, back up, update. It asks before it changes a
 |---|---|
 | `manage` | The screen. |
 | `status` | Version, address, certificate and when it expires, pin, connections, backups. |
-| `users` | The accounts: machines online, two-factor, disabled or not. |
+| `users` | The accounts: how many machines, two-factor, disabled or not. |
 | `groups` | The [groups that run the relay](/docs/accounts#who-runs-the-relay), who is in them and what they may do. |
 | `add-to-group <email> <group>`, `take-out <email> <group>` | Puts someone in one of them, or takes them out. `add-to-group sam@example.com Administrators` lets someone do everything. |
 | `settings` | What the relay is [set to](#settings), with the name of each setting. |
 | `set <setting> <value>`, `unset <setting>` | Changes one, or puts it back to what it was before anybody did. Lists go in quotes: `set security.denied-networks "203.0.113.0/24, 198.51.100.7"`. |
-| `machines` | Every machine, whose it is, whether it's online and its release. |
-| `activity` | The last 100 things that happened. The dashboard's **Admin → Activity** has the rest. |
+| `machines` | Every machine, whose it is, whether it's online and its release, if the settings [show them](#what-operators-see). |
+| `activity` | The last 100 things that happened, as far as the settings [show them](#what-operators-see). The dashboard's **Admin → Activity** has the rest. |
 | `invite` | Makes an invite link, for one new account. |
 | `disable <email>`, `enable <email>` | Signs someone out and keeps them out, or lets them back in. Not the last one who may do everything. |
 | `reset-two-factor <email>` | For someone who lost their second factor and their recovery codes. It works on an administrator's account too. |

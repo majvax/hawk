@@ -346,8 +346,8 @@ Every setting can be changed at any time, whatever the relay started as. The fir
 value is what the starting point fills in.
 
 Built so far (`relay/src/settings.rs`): two-factor, addresses that may connect, what's
-recommended to whoever installs, room for results, alerts to private addresses, and
-keeping. They're one table on the relay, which the dashboard, the app and the terminal
+recommended to whoever installs, what operators see, room for results, alerts to private
+addresses, and keeping. They're one table on the relay, which the dashboard, the app and the terminal
 draw, so each of the others is a line in it once what it decides is built. A setting nobody
 changed is what the relay's environment says, or else Hawk's own.
 
@@ -395,7 +395,8 @@ proxies, folders and the mail server. Setup asks for them and `hawk-setup` chang
 them, not an account.
 
 **What operators don't see is a courtesy.** Whoever hosts a relay can find out who
-connects to what and when. The settings page says so.
+connects to what and when. The settings page says so. Root's commands follow these two
+settings as well, so they mean one thing, and turning one on is in the log.
 
 ### Four things no setting changes
 
