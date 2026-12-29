@@ -66,8 +66,18 @@ looks after the machine. They can look it up with
 Either it isn't ticked for you (see
 [Sharing](/docs/sharing#what-they-may-do)), or the machine's
 [config file](/docs/machine-config) doesn't allow it. Remember to restart
-the agent after editing the config, and check the log for `config:`
+the agent after editing the file by hand, and check the log for `config:`
 lines if a change didn't take.
+
+## A fleet's setting doesn't reach a machine
+
+Look at the machine's **Config** tab:
+
+- **Only at the machine**: it doesn't let terminals, files and the like be turned on from
+  afar. Someone has to [allow that there](/docs/machine-config#letting-people-do-more-from-afar).
+- **Locked**: the machine's file keeps it to itself.
+- **From** another fleet: one nearer to the machine says something else.
+- **Offline**: it follows once it's back.
 
 ## Ctrl+Alt+Del does nothing
 

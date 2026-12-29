@@ -1,6 +1,6 @@
 # Fleets, groups and permissions
 
-*Status: started. Everyone has a top fleet, and shares go through it with these permissions. Groups, fleets inside fleets and fleet settings are still to come. It replaces the fixed modes first planned in [#27](https://github.com/majvax/hawk/issues/27).*
+*Status: started. Fleets inside fleets, groups and settings for a fleet are built, with *automatic* and *only on the machine* for looser settings. *After a wait*, *accepted on the machine*, the second person and what setup recommends are still to come, and so is everything from step 6 on. It replaces the fixed modes first planned in [#27](https://github.com/majvax/hawk/issues/27).*
 
 Today a machine has one owner, and a share has one of three roles. That does for
 someone and their friends. It doesn't for a company where three people look after
@@ -486,8 +486,9 @@ Each one is a pull request that works by itself.
    above. Pages change little: a share has ticks instead of three roles.
 3. **As whom** a terminal runs, on Windows and Linux, and `shell.user` goes.
 4. **Groups and fleets inside fleets**, with their pages.
-5. **Settings for a fleet**, who decides for a machine, and what setup recommends. Until then new access is
-   automatic and looser settings are for the machine, as now.
+5. **Settings for a fleet**, who decides for a machine, and what setup recommends. In
+   three parts: the settings, with looser ones automatic or only on the machine; then
+   waiting, accepting and the second person; then setup. Until then new access is automatic.
 6. **The relay's settings and its groups**, in the dashboard and the relay's TUI,
    and the starting points in setup.
 7. **Own permissions only**, and handing a fleet over.

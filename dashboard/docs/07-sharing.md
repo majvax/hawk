@@ -27,6 +27,10 @@ Each thing has its own tick, so someone can restart a machine without seeing
 its screen, or get files without sending any. Some bring another along: *Mouse and
 keyboard* ticks *Watch the screen*.
 
+**Loosen settings** is apart from *Change its config*, for turning on terminals, files and
+whatever else lets people do more. The machine has to
+[allow that from afar](/docs/machine-config#letting-people-do-more-from-afar) too.
+
 ### As whom
 
 A terminal, a script and a drop folder are always those of one of the machine's own

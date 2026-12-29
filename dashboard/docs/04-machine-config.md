@@ -8,15 +8,16 @@ whether it gives out shells. They're set in a file on the machine:
 C:\ProgramData\HawkAgent\config.toml
 ```
 
-The agent reads it **when it starts**. After editing it, restart its
-service, from an elevated PowerShell:
+The agent reads the file **when it starts**. After editing it by hand, restart
+its service, from an elevated PowerShell:
 
 ```powershell
 Restart-Service HawkAgent
 ```
 
-The owner can also change it from the dashboard, in the machine's
-**Config** tab (see [below](/docs/machine-config#from-the-dashboard)).
+It can also be changed from the dashboard, in the machine's
+**Config** tab (see [below](/docs/machine-config#from-the-dashboard)), or for many machines
+at once, with the [settings of their fleet](/docs/fleets#settings). Neither needs a restart.
 
 With no file, every feature has its defaults: sound **on**, clipboard
 **pull**, file transfer **off**, shells **off**.
@@ -37,8 +38,8 @@ sudo systemctl restart hawk-agent
 ```
 
 It has the tables for what it can do so far: `[[stream]]`, `[[displays]]`,
-`[[files]]`, `[[shell]]`, `[[scripts]]`, `[[metrics]]`, `[[relay]]` and
-`[[locked]]`. What differs:
+`[[files]]`, `[[shell]]`, `[[scripts]]`, `[[metrics]]`, `[[relay]]`,
+`[[remote]]` and `[[locked]]`. What differs:
 
 - **A table or a setting it doesn't have is a mistake**, `[[clipboard]]`
   included. An unknown table also locks every setting.
@@ -88,9 +89,11 @@ enabled = true           # scripts, where shells are on
 enabled = true           # the Analytics, Processes and Inventory tabs
 history_days = 7         # how long the machine keeps its history, 1 to 90
 
-[[locked]]               # what the Config tab may only read; see below
-keys = ["shell.enabled", "shell.command", "shell.system", "scripts.enabled", "files.enabled",
-        "files.drop_dir", "relay.url", "update.manifest_url", "update.public_key"]
+[[remote]]
+loosen = "machine"       # auto | machine: where terminals, files and the like can be turned on
+
+[[locked]]               # what can only be changed here; see below
+keys = ["shell.command", "files.drop_dir", "relay.url", "update.manifest_url", "update.public_key"]
 ```
 
 ## From the dashboard
@@ -100,32 +103,61 @@ setting's default and a line about it. It needs a live connection to the
 machine, and a machine whose agent is new enough (older ones don't show
 it).
 
-- **Control** shares can read it. Only the **owner** can change it, after
-  confirming with a fresh code, as with power actions.
+- Those with *See its config* can read it, and those with *Change its config* change it,
+  after confirming with a fresh code, as with power actions.
 - The change is end-to-end encrypted. The machine checks it against the
   same rules it uses at startup and refuses it, saying why, if anything is
   wrong. Only the lines that change are rewritten; comments stay.
-- The clipboard settings, `displays.shareable` and `audio.enabled` take effect **at once** (the
-  picture pauses for a moment while the machine's capture restarts), and
-  so does `stream.quality`, without a pause, unless a viewer picked a
-  preset for the stream that's running.
-  Settings marked **after restart** take effect when the agent next
-  starts. Viewers already connected see a clipboard change in their menu
-  the next time they connect, but the machine holds them to it at once.
+- Changes take effect **at once**. The picture may pause for a moment, and turning
+  terminals, scripts, files or metrics on or off connects the machine again, which takes a second.
+  Terminals that are open stay, unless it's terminals you turn off. A setting marked **after
+  restart** waits until the agent next starts.
+- A setting marked with a fleet's name, such as **From Paris**, is
+  [decided there](/docs/fleets#settings). What the file says about it doesn't count
+  meanwhile, and can't be changed here.
 - If the file was edited on the machine since the tab loaded it, the
   change is refused and the tab shows the file as it is now.
 
-**Locked settings** can only be changed at the machine. By default those
-are the ones that widen what the machine allows: `shell.enabled`,
-`shell.command`, `shell.system`, `scripts.enabled`, `files.enabled`, `files.drop_dir`, `relay.url`,
-`update.manifest_url`, `update.public_key` and `displays.shareable`. A
-`[[locked]]` table
-replaces that list: add `clipboard.mode` to keep the clipboard as you set
-it here, or leave `keys = []` to let the owner change everything from the
-dashboard. A name in it that isn't a setting locks everything, so a typo
-can't unlock anything, and a list that has `shell.enabled` or
-`shell.command` locks `shell.system` too. One that has `shell.enabled` also
-locks `scripts.enabled`.
+## Letting people do more from afar
+
+Whoever gets into your account shouldn't be able to turn on terminals on your computer
+from the other side of the world. So these can be turned **off** from anywhere, but
+turned **on** only at the machine, unless it allows otherwise:
+
+`shell.enabled`, `shell.system`, `scripts.enabled`, `files.enabled`, and
+`displays.shareable` back to `all`.
+
+```toml
+[[remote]]
+loosen = "auto"          # auto | machine
+```
+
+- **`machine`**, the default: only someone at the machine can turn them on, with this file or
+  `hawk-setup`. The Config tab marks them **Only at the machine**.
+- **`auto`**: from the dashboard and the machine's fleet too, by its owner and those with
+  *Loosen settings* ticked. That's for a company's machines, which nobody wants to visit
+  one by one.
+
+**It only goes one way from afar.** It can be set from `auto` to `machine` in the dashboard,
+and from then on only someone at the machine can set it back. `update.policy` works the
+same way: from `auto` to `notify` to `off`.
+
+To answer it while installing, use `--loosen-from-afar on`, or tick **Let these be turned
+on from afar** in the setup window.
+
+If something in the file is wrong, nothing can be turned on from afar until it's fixed.
+
+## Locked settings
+
+These can only be changed at the machine, either way, whatever `loosen` says:
+`shell.command`, `files.drop_dir`, `relay.url`, `update.manifest_url` and
+`update.public_key`.
+
+A `[[locked]]` table replaces that list. Add `clipboard.mode` to keep the clipboard as you
+set it here, whatever its fleet says, or leave `keys = []` to lock nothing. A name in it that
+isn't a setting locks everything, so a typo can't unlock anything. A list that has
+`shell.enabled` or `shell.command` locks `shell.system` too, and one that has
+`shell.enabled` also locks `scripts.enabled`.
 
 ## Audio
 
@@ -194,7 +226,7 @@ Gives a terminal on the machine to the owner and to those they ticked **Terminal
   signed in has no access to network shares.
 - **`system = true`** allows shells as SYSTEM too, to the machine's owner and those
   they ticked **Terminal as System** for. They have full control of the PC, so it's off by default and can
-  only be turned on at the PC unless you unlock it. `command` never runs as SYSTEM, only the
+  only be turned on at the PC unless it [allows that from afar](/docs/machine-config#letting-people-do-more-from-afar). `command` never runs as SYSTEM, only the
   installed shells.
 - **Leaving doesn't end a shell.** It runs on without a viewer for
   `keep_minutes` (8 hours unless you change it, at most 7 days), and the same
