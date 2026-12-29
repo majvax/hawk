@@ -2,12 +2,12 @@ import { type DragEvent, type JSX, type ReactNode, Suspense, lazy, useEffect, us
 
 import {
   type EnrollmentCode,
-  describeShareTerms,
+  describeLimits,
   formatAgo,
   formatElapsed,
   formatTime,
 } from "../api.js";
-import { createEnrollment } from "../security/e2e.js";
+import { UNTRUSTED, createEnrollment } from "../security/e2e.js";
 import { docsUrl, relayHost } from "../relay.js";
 import { saveSetupFile } from "../setupFile.js";
 import type { Identity } from "../security/keys.js";
@@ -17,14 +17,9 @@ import {
   type Feature,
   type Machine,
   type PowerAction,
-  type Role,
-  canControl as roleCanControl,
-  canEndProcesses,
-  canFiles,
-  canShell,
-  canView,
   hasFeature,
 } from "../protocol.js";
+import { POWER, type Permission, may, mayOpenTerminals, mayUseFiles, summary } from "../permissions.js";
 import { canReadImages, canWriteImages, formatBytes, imageProblem } from "../transfer/clipboardImages.js";
 import { droppedItems } from "../transfer/folders.js";
 import { Alert, CodeBlock, CopyButton, Corners, Dot, Metric, Tag, errorMessage, useNow } from "../ui.js";
@@ -54,13 +49,12 @@ import { KeyStorage, MachineSettings, SharingPanel } from "./MachineAccess.js";
 // it's loaded the first time a terminal is shown.
 const ShellPanel = lazy(() => import("./ShellPanel.js").then((module) => ({ default: module.ShellPanel })));
 
-export const ROLE_LABEL: Record<Role, string> = {
-  owner: "Owner",
-  control: "Can control",
-  view: "View only",
-  dev: "Terminal only",
-};
-
+// What this account has on a machine, in a word or two.
+export function accessName(machine: Machine): string {
+  if (machine.owner) return "Owner";
+  if (machine.fleet === null) return "Not added yet";
+  return summary(machine.permissions, (feature) => hasFeature(machine, feature));
+}
 
 export function formatBitrate(kbps: number): string {
   return kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mb/s` : `${kbps} kb/s`;
@@ -84,8 +78,8 @@ export function presence(machine: Machine, now: number): string {
 
 // The time limits on a share this user was given, if any.
 export function accessTerms(machine: Machine): string {
-  if (machine.role === "owner") return "";
-  return describeShareTerms({ startsAt: null, expiresAt: machine.accessExpiresAt, singleView: machine.singleView });
+  if (machine.owner) return "";
+  return describeLimits({ from: null, until: machine.accessExpiresAt, once: machine.singleView });
 }
 
 export function MachinesPage({
@@ -139,15 +133,15 @@ export function MachinesPage({
   const [filter, setFilter] = useState(NO_FILTER);
   const found = useMemo(() => filterMachines(machines, filter), [machines, filter]);
 
-  // Ending a process from the Processes tab: control, dev or the owner, on a
-  // machine new enough, once the view is secured; the relay wants a step-up.
+  // Ending a process from the Processes tab: who may, on a machine that does,
+  // once the view is secured; the relay wants a step-up.
   const security = dashboard.security;
   const ending: ProcessEnding | null =
     selected !== null &&
     viewing?.id === selected.id &&
     selected.endProcess === true &&
     security?.kind === "secured" &&
-    canEndProcesses(security.role)
+    security.permissions.hasAsAny("health.end")
       ? {
           elevated: dashboard.elevated,
           onStepUp: () => void requestStepUp().then((ok) => ok && dashboard.elevate()),
@@ -248,14 +242,14 @@ export function MachinesPage({
                 </h1>
                 <span className="sub truncate">
                   {selected.hostname}
-                  {selected.role !== "owner" && ` · shared by ${selected.ownerEmail}`}
+                  {!selected.owner && selected.fleet !== null && ` · shared by ${selected.ownerEmail}`}
                 </span>
                 <TagEditor key={selected.id} machine={selected} machines={machines} />
               </div>
               <div className="pane-actions">
                 <AlertBadge kinds={alerts.active[selected.id]} />
-                {/* An owner's are on the tab. */}
-                {selected.role !== "owner" && (
+                {/* For the others, on the tab. */}
+                {!tabs.some(([id]) => id === "alerts") && selected.fleet !== null && (
                   <button
                     type="button"
                     className="btn"
@@ -273,7 +267,7 @@ export function MachinesPage({
                   <button
                     type="button"
                     className="btn btn-accent"
-                    disabled={!selected.online}
+                    disabled={!selected.online || selected.fleet === null}
                     onClick={() => connect(selected)}
                   >
                     Connect
@@ -300,7 +294,14 @@ export function MachinesPage({
             {detailTab === "files" && (
               <ToolTab dashboard={dashboard} machine={selected} viewing={viewing} onConnect={connect}>
                 {(connected) => (
-                  <FilesPanel files={dashboard.files} actions={dashboard.fileActions} connected={connected} />
+                  <FilesPanel
+                    files={dashboard.files}
+                    actions={dashboard.fileActions}
+                    connected={connected}
+                    see={may(selected, "files.see")}
+                    get={may(selected, "files.get")}
+                    send={may(selected, "files.send")}
+                  />
                 )}
               </ToolTab>
             )}
@@ -311,11 +312,14 @@ export function MachinesPage({
                     metrics={dashboard.metrics}
                     actions={dashboard.metricsActions}
                     sparks={dashboard.sparks.series(selected.id)}
+                    history={may(selected, "health.history")}
                   />
                 ) : detailTab === "inventory" ? (
                   <InventoryPanel
                     key={selected.id}
                     machine={selected.name}
+                    hardware={may(selected, "health.hardware")}
+                    programs={may(selected, "health.programs")}
                     metrics={dashboard.metrics}
                     actions={dashboard.metricsActions}
                   />
@@ -413,11 +417,9 @@ function RailItem({
         <AlertBadge kinds={alerts} />
       ) : live ? (
         <Tag tone="accent">Live</Tag>
-      ) : machine.role === "owner" && machine.keyStorage === null ? (
-        <Tag tone="err">Re-enroll</Tag>
-      ) : machine.publicKey !== null && machine.endorsement === null ? (
-        <Tag tone="warn" title="Its key hasn't been verified yet, so nobody can watch it">
-          Unverified
+      ) : machine.fleet === null ? (
+        <Tag tone="warn" title="It isn't in your fleet yet, so nobody has access">
+          Not added
         </Tag>
       ) : watchers > 0 ? (
         <Tag title={machine.viewers?.join(", ")}>{watchers} watching</Tag>
@@ -426,7 +428,7 @@ function RailItem({
       )}
       <span className="rail-meta">
         <span>{machine.hostname}</span>
-        <span>{machine.role === "owner" ? "owner" : machine.role}</span>
+        <span>{accessName(machine)}</span>
         {accessTerms(machine) !== "" && <span>{accessTerms(machine)}</span>}
       </span>
     </button>
@@ -470,9 +472,9 @@ function MachineStrip({
           {machine.lastSeenAt === null ? "never" : formatTime(machine.lastSeenAt)}
         </Metric>
       )}
-      <Metric label="Access">{ROLE_LABEL[machine.role]}</Metric>
+      <Metric label="Access">{accessName(machine)}</Metric>
       {terms !== "" && <Metric label="Share ends">{terms}</Metric>}
-      {machine.role === "owner" && (
+      {machine.owner && (
         <Metric label="Machine key">
           <KeyStorage storage={machine.keyStorage} />
         </Metric>
@@ -573,8 +575,9 @@ function Enrollment({ enrollment, onDone }: { enrollment: EnrollmentCode; onDone
         </li>
         <li>
           <span>
-            The machine shows up in the list once it connects, and this browser verifies its key on its own. Made
-            the code elsewhere? Compare fingerprints in the machine's Machine tab instead.
+            The machine shows up in the list once it connects. This browser then checks its key against the code
+            and adds it to your fleet, which can take a fresh second factor: its Machine tab asks for one. Made the
+            code elsewhere? Compare fingerprints there instead.
           </span>
           <span />
         </li>
@@ -767,59 +770,52 @@ function Viewer({
   const [sasWaiting, setSasWaiting] = useState(0);
 
   const onScreen = shown && viewing !== null && selected?.id === viewing.id;
-  // Nothing to send input to unless a picture is actually up, and the relay
-  // would drop it from a view-only share anyway.
+  // What the machine said this view may do. It checks again each time: this
+  // only decides which buttons make sense to show.
+  const can = (permission: Permission): boolean =>
+    security?.kind === "secured" && security.permissions.has(permission);
+  // Nothing to send input to unless a picture is actually up.
   const canControl =
     onScreen &&
-    roleCanControl(viewing.role) &&
     viewing.online &&
     status === "open" &&
     picture !== null &&
-    security?.kind === "secured" &&
-    roleCanControl(security.role) &&
+    can("screen.control") &&
     elevated;
   // Could control it, once a fresh second factor is proved.
   const controlLocked =
     onScreen &&
     viewing.online &&
     status === "open" &&
-    security?.kind === "secured" &&
-    roleCanControl(security.role) &&
+    can("screen.control") &&
     !elevated;
-  // The machine checks every clipboard request for itself; these only
-  // decide which buttons make sense to show.
   const secured = onScreen && viewing.online && status === "open" && security?.kind === "secured";
-  const canReadClipboard = secured && clipboard.access !== "off";
-  const canPaste = canReadClipboard && roleCanControl(security.role);
-  // Lock, sign out, restart, shut down: control, elevated, on a machine new
-  // enough to take them. The machine checks the role again.
-  const canPower = secured && viewing.power === true && roleCanControl(security.role) && elevated;
-  // The machine's output devices: anyone watching sees them; control (or
-  // the owner) can choose, elevated, which restarts the stream for a moment.
-  const listsDevices = secured && viewing.audioDevices === true;
-  const mayChooseDevice = listsDevices && roleCanControl(security.role);
-  const canChooseDevice = mayChooseDevice && elevated;
-  const chooseHint = mayChooseDevice ? "Confirm it's you first" : "Choosing the device needs control";
+  const canReadClipboard = secured && clipboard.access !== "off" && can("clipboard.read");
+  const canPaste = secured && clipboard.access !== "off" && can("clipboard.paste");
+  // Lock, sign out, restart, shut down: elevated, on a machine that does them.
+  const canPower = secured && viewing.power === true && POWER_ITEMS.some(({ action }) => can(POWER[action])) && elevated;
+  // The machine's output devices: choosing one takes a fresh factor, and
+  // restarts the stream for a moment.
+  const listsDevices = secured && viewing.audioDevices === true && can("screen.sound");
+  const canChooseDevice = listsDevices && elevated;
   const defaultName = audioDevices?.devices.find((device) => device.default)?.name;
-  // The stream's quality preset: control (or the owner) picks it for
-  // everyone watching, on a machine new enough to take one. No fresh
-  // factor: it only changes how the picture is encoded.
-  const canChooseQuality = secured && viewing.quality === true && roleCanControl(security.role);
+  // The stream's quality preset: whoever controls it picks it for everyone
+  // watching. No fresh factor: it only changes how the picture is encoded.
+  const canChooseQuality = secured && viewing.quality === true && can("screen.control");
   // Which screen everyone watching sees: control picks, when there's more
   // than one to pick from.
   const canChooseDisplay =
-    secured && viewing.displays === true && roleCanControl(security.role) && (displays?.displays.length ?? 0) > 1;
-  // Ctrl+Alt+Del: control, elevated, as with input (it's a key press), on a
-  // machine new enough to press it. The machine checks the role again.
-  const canSas = secured && viewing.sas === true && roleCanControl(security.role) && elevated;
+    secured && viewing.displays === true && can("screen.control") && (displays?.displays.length ?? 0) > 1;
+  // Ctrl+Alt+Del: elevated, as with input (it's a key press).
+  const canSas = secured && viewing.sas === true && can("screen.sas") && elevated;
 
-  const canSendFiles = secured && files.enabled && elevated;
+  const canSendFiles = secured && files.enabled && can("files.send") && elevated;
   // Dropping files on the screen sends them: to where they're let go, if the
-  // machine and this role allow it, or else to its drop folder. The Files
+  // machine and this account's access allow it, or else to its drop folder. The Files
   // tab follows them.
   const placeOf = (event: DragEvent): { x: number; y: number } | undefined => {
     const picture = canvasRef.current?.getBoundingClientRect();
-    if (files.listing?.places !== true || !canControl || !onScreen || picture === undefined) return undefined;
+    if (files.listing?.places !== true || !can("files.drop") || !onScreen || picture === undefined) return undefined;
     const x = (event.clientX - picture.left) / Math.max(1, picture.width);
     const y = (event.clientY - picture.top) / Math.max(1, picture.height);
     return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? { x, y } : undefined;
@@ -1210,7 +1206,7 @@ function Viewer({
             <span className="v truncate">{name}</span>
             {onScreen && stats !== null && <span>{String(stats.fps).padStart(2, " ")} fps</span>}
             {onScreen && stats?.debug != null && <span>{stats.debug}</span>}
-            {onScreen && viewing.role === "view" && <span>View only</span>}
+            {secured && !can("screen.control") && <span>View only</span>}
           </div>
           {controlLocked && (
             <button type="button" onClick={() => void requestStepUp().then((ok) => ok && dashboard.elevate())}>
@@ -1233,7 +1229,7 @@ function Viewer({
               Release
             </button>
           )}
-          {onScreen && sound.supported && (
+          {onScreen && sound.supported && can("screen.sound") && (
             <button
               type="button"
               aria-pressed={!sound.muted && !sound.blocked}
@@ -1350,7 +1346,7 @@ function Viewer({
                       role="menuitemradio"
                       aria-checked={audioDevices.selected === device.id}
                       disabled={!canChooseDevice}
-                      title={canChooseDevice ? undefined : chooseHint}
+                      title={canChooseDevice ? undefined : "Confirm it's you first"}
                       onClick={() => {
                         setMoreMenu(false);
                         if (audioDevices.selected !== device.id) selectAudioDevice(device.id);
@@ -1361,7 +1357,7 @@ function Viewer({
                     </button>
                   ))
                 )}
-                {audioDevices?.sound === true && mayChooseDevice && !elevated && (
+                {audioDevices?.sound === true && !elevated && (
                   <button
                     type="button"
                     onClick={() => void requestStepUp().then((ok) => ok && dashboard.elevate())}
@@ -1417,7 +1413,8 @@ function Viewer({
             )}
             {canPower &&
               POWER_ITEMS.filter(
-                ({ action }) => (action !== "sleep" && action !== "hibernate") || viewing[action] === true,
+                ({ action }) =>
+                  can(POWER[action]) && ((action !== "sleep" && action !== "hibernate") || viewing[action] === true),
               ).map((item) => (
                 <button
                   key={item.action}
@@ -1548,10 +1545,10 @@ function Viewer({
         <div className="stage-foot">
           {viewing.singleView && (
             <span>
-              <Tag tone="warn">One viewing</Tag> Once you disconnect, this machine is no longer shared with you.
+              <Tag tone="warn">One visit</Tag> Once you disconnect, this machine is no longer shared with you.
             </span>
           )}
-          {viewing.role === "view" && <span>View only: you can watch this screen but not send it input.</span>}
+          {secured && !can("screen.control") && <span>View only: you can watch this screen but not send it input.</span>}
           {canControl && !controlling && !touchShown && (
             <span>Click the screen to send it your mouse and keyboard.</span>
           )}
@@ -1678,25 +1675,26 @@ type DetailTab =
   | "sharing"
   | "machine";
 
-// The tabs a machine's user gets: only what it has and they can use. A dev share has
-// no screen, so it starts on the terminal; analytics is the owner's, or a
-// share's the owner allowed it for; control reads the config, and only the
-// owner changes it.
+// The tabs a machine's user gets: only what it has and they may use.
 function tabsFor(machine: Machine): [DetailTab, string][] {
-  const { role } = machine;
+  // Until it's in a fleet, there's only putting it there.
+  if (machine.fleet === null) return [["machine", "Machine"]];
   const tabs: [DetailTab, string][] = [];
   const has = (feature: Feature): boolean => hasFeature(machine, feature);
-  if (canView(role) && has("screen")) tabs.push(["screen", "Screen"]);
-  if (canShell(role) && has("shell")) tabs.push(["terminal", "Terminal"]);
-  if (canFiles(role) && has("files")) tabs.push(["files", "Files"]);
-  if ((role === "owner" || machine.analytics === true) && has("metrics")) {
-    tabs.push(["analytics", "Analytics"], ["processes", "Processes"], ["inventory", "Inventory"]);
+  if (may(machine, "screen.watch") && has("screen")) tabs.push(["screen", "Screen"]);
+  if (mayOpenTerminals(machine) && has("shell")) tabs.push(["terminal", "Terminal"]);
+  if (mayUseFiles(machine) && has("files")) tabs.push(["files", "Files"]);
+  if (has("metrics")) {
+    if (may(machine, "health.numbers")) tabs.push(["analytics", "Analytics"]);
+    if (may(machine, "health.processes")) tabs.push(["processes", "Processes"]);
+    if (may(machine, "health.hardware") || may(machine, "health.programs")) tabs.push(["inventory", "Inventory"]);
   }
-  if (roleCanControl(role) && has("config")) tabs.push(["config", "Config"]);
-  if (role === "owner") tabs.push(["alerts", "Alerts"]);
-  // The owner sees everyone's doings here; a share, only its own.
+  if (may(machine, "config.see") && has("config")) tabs.push(["config", "Config"]);
+  if (machine.owner || (may(machine, "alerts.see") && has("metrics"))) tabs.push(["alerts", "Alerts"]);
+  // The owner sees everyone's doings here; the others, only their own.
   tabs.push(["activity", "Activity"]);
-  if (role === "owner") tabs.push(["sharing", "Sharing"], ["machine", "Machine"]);
+  if (machine.owner) tabs.push(["sharing", "Sharing"]);
+  if (machine.owner || may(machine, "machine.rename")) tabs.push(["machine", "Machine"]);
   return tabs;
 }
 
@@ -1833,8 +1831,7 @@ function AnalyticsTab({
       {!secured && <NotConnected dashboard={dashboard} machine={machine} viewing={viewing} onConnect={onConnect} />}
       {secured && !dashboard.metrics.enabled && (
         <div className="empty">
-          This machine doesn't share its analytics with you: its config has them off, or your share doesn't include
-          them.
+          This machine's config has its analytics off.
         </div>
       )}
       {secured && dashboard.metrics.enabled && children}
@@ -1843,7 +1840,7 @@ function AnalyticsTab({
 }
 
 // The Config tab: over the view, like analytics. Reading it needs no second
-// factor; the owner's changes do, and the machine checks each one.
+// factor; changes do, and the machine checks each one.
 function ConfigTab({
   dashboard,
   machine,
@@ -1858,7 +1855,7 @@ function ConfigTab({
   const secured = isSecured(dashboard, machine, viewing);
   // A machine too old to send its config never shows the editor.
   const supported = machine.config === true;
-  const owner = machine.role === "owner";
+  const mayChange = may(machine, "config.change");
   const { config, requestConfig, saveConfig } = dashboard;
   // Bumped by Try again; a load the machine never answers stops waiting.
   const [attempt, setAttempt] = useState(0);
@@ -1885,7 +1882,7 @@ function ConfigTab({
           This machine's agent is too old to show its config here. Update it, or edit config.toml on the machine.
         </div>
       )}
-      {secured && supported && owner && !dashboard.elevated && (
+      {secured && supported && mayChange && !dashboard.elevated && (
         <StepUpNeeded dashboard={dashboard} what="Changing the config" />
       )}
       {waiting && !loadTimedOut && <div className="empty">Loading the config…</div>}
@@ -1898,7 +1895,7 @@ function ConfigTab({
         </div>
       )}
       {secured && supported && config !== null && (
-        <ConfigPanel config={config} editable={owner && dashboard.elevated && config.writable} onSave={saveConfig} />
+        <ConfigPanel config={config} editable={mayChange && dashboard.elevated && config.writable} onSave={saveConfig} />
       )}
     </div>
   );
@@ -2134,15 +2131,6 @@ function signalFor({
   }
   return null;
 }
-
-const UNTRUSTED: Record<Extract<ViewSecurity, { kind: "untrusted" }>["reason"], string> = {
-  "re-enroll": "This machine was enrolled before end-to-end encryption. Its owner needs to enroll it again.",
-  unendorsed:
-    "Its owner hasn't verified this machine's key yet, so there's no way to be sure the stream really comes from it.",
-  "owner-key-changed":
-    "The owner's key isn't the one first seen for them. Someone may be between you and the machine; check with the owner before going on.",
-  "bad-endorsement": "The machine's key isn't vouched for by its owner's key. Don't trust this machine.",
-};
 
 // Why the open view can't go ahead securely, if it can't.
 function securityProblem(security: ViewSecurity | null): { label: string; detail: string } | null {

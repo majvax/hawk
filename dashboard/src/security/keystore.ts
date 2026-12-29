@@ -5,7 +5,9 @@
 // - enrollment codes this browser made, until the machine using them shows
 //   up and its key has been checked against the code;
 // - other accounts' identity keys as first seen (trust on first use), so a
-//   key that changes later is noticed instead of silently trusted.
+//   key that changes later is noticed instead of silently trusted;
+// - how many changes each fleet's list had, so a relay can't go back to
+//   before somebody's access was taken away.
 //
 // Everything here is per browser and per origin. Nothing in it is needed to
 // recover the account: the identity key is also stored on the relay,
@@ -19,7 +21,7 @@ const dbName = (): string => {
   const relay = activeRelay();
   return relay === null || relay === "" ? "hawk-keys" : `hawk-keys@${relay}`;
 };
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export interface StoredIdentity {
   userId: number;
@@ -50,9 +52,11 @@ function open(): Promise<IDBDatabase> {
     const request = indexedDB.open(dbName(), DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
-      db.createObjectStore("identity");
-      db.createObjectStore("enrollments", { keyPath: "codeHash" });
-      db.createObjectStore("contacts", { keyPath: "email" });
+      const has = db.objectStoreNames;
+      if (!has.contains("identity")) db.createObjectStore("identity");
+      if (!has.contains("enrollments")) db.createObjectStore("enrollments", { keyPath: "codeHash" });
+      if (!has.contains("contacts")) db.createObjectStore("contacts", { keyPath: "email" });
+      if (!has.contains("fleets")) db.createObjectStore("fleets");
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error ?? new Error("can't open this browser's key store"));
@@ -136,4 +140,15 @@ export async function checkContact(email: string, publicKey: Uint8Array<ArrayBuf
 // whatever was pinned for them.
 export async function trustContact(email: string, publicKey: Uint8Array<ArrayBuffer>, verified: boolean): Promise<void> {
   await run("contacts", "readwrite", (store) => store.put({ email, publicKey, verified } satisfies Contact));
+}
+
+// --- Fleets' lists -----------------------------------------------------------------------
+
+// The number of the newest change this browser has seen, 0 for none.
+export async function newestChange(fleet: string): Promise<number> {
+  return ((await run("fleets", "readonly", (store) => store.get(fleet))) as number | undefined) ?? 0;
+}
+
+export async function rememberChange(fleet: string, number: number): Promise<void> {
+  if (number > (await newestChange(fleet))) await run("fleets", "readwrite", (store) => store.put(number, fleet));
 }

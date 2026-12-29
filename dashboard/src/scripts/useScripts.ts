@@ -2,19 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { DashboardEvent, Machine } from "../protocol.js";
 import { socketProtocols, socketUrl } from "../relay.js";
-import { ViewSession, trustMachine } from "../security/e2e.js";
+import { UNTRUSTED, ViewSession, trustMachine } from "../security/e2e.js";
 import type { Identity } from "../security/keys.js";
 import { useStepUp } from "../security/stepUp.js";
 import { Copies } from "./copies.js";
 import { WaitingScripts } from "./waiting.js";
 import { type Connection, NOTHING_SENT, type RunnerState, ScriptRunner } from "./runner.js";
-
-const NOT_TRUSTED: Record<string, string> = {
-  "re-enroll": "This machine has to be enrolled again.",
-  unendorsed: "Its owner hasn't vouched for this machine's key yet.",
-  "owner-key-changed": "Its owner's key isn't the one this browser knows. Open the machine to see more.",
-  "bad-endorsement": "This machine's key isn't the one its owner vouched for.",
-};
 
 function connect(onEvent: (event: DashboardEvent) => void, onClose: () => void): Connection {
   const socket = new WebSocket(socketUrl("/v1/dashboard"), socketProtocols());
@@ -78,8 +71,8 @@ export function useScripts(identity: Identity, storeKey: () => CryptoKey | undef
     connect,
     start: async (machine) => {
       const trust = await trustMachine(identity, machine);
-      if (!trust.ok) return { refused: NOT_TRUSTED[trust.reason] ?? trust.reason };
-      return ViewSession.start(identity, machine.id, trust.machineKey);
+      if (!trust.ok) return { refused: UNTRUSTED[trust.reason] };
+      return ViewSession.start(identity, machine.id, trust);
     },
     stepUp: () => stepUp.current(),
     hand: (machineId) => copies.hand(machineId),

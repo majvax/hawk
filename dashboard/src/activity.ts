@@ -1,6 +1,7 @@
 // The audit log as the Activity views show it (relay/src/audit.rs): what each
 // kind of event is called, which kinds a filter means, and the particulars
 // worth a column. Pure, so it's tested on its own.
+import { summary } from "./permissions.js";
 
 // What the relay recorded beyond who, where and when. Only these fields
 // exist; none of them is a secret.
@@ -18,7 +19,7 @@ export interface ActivityDetails {
   startsAt?: number;
   expiresAt?: number;
   singleView?: boolean;
-  analytics?: boolean;
+  permissions?: string; // what a share gives, comma-separated
   requireMfa?: boolean;
   newAddress?: boolean; // a sign-in from a network the account hadn't used
   newBrowser?: boolean;
@@ -37,7 +38,7 @@ export interface ActivityEvent {
   subjectEmail: string | null;
   machineId: string | null;
   machineName: string | null;
-  role: string | null;
+  through: string | null; // "owner", "share", or the groups it was by
   ip: string | null;
   userAgent: string | null;
   details: ActivityDetails;
@@ -178,7 +179,7 @@ export function describeDetails(event: ActivityEvent): string {
   const { details } = event;
   const parts: string[] = [];
   if (event.subjectEmail !== null && event.subjectId !== event.userId) parts.push(event.subjectEmail);
-  if (event.role !== null && event.kind !== "view_ended") parts.push(`as ${event.role}`);
+  if (event.through !== null && event.kind !== "view_ended") parts.push(describeThrough(event.through));
   if (details.reason !== undefined) parts.push(details.reason);
   if (details.factor !== undefined) parts.push(describeFactor(event.kind, details.factor));
   if (details.name !== undefined && event.kind !== "machine_renamed") parts.push(`"${details.name}"`);
@@ -195,8 +196,8 @@ export function describeDetails(event: ActivityEvent): string {
   if (details.recoveryCode === true) parts.push("with a recovery code");
   if (details.trustedDevice === true) parts.push("on a trusted browser");
   if (details.newAddress === true || details.newBrowser === true) parts.push(`from ${newInSignIn(details)}`);
-  if (details.singleView === true) parts.push("one viewing");
-  if (details.analytics === true) parts.push("with analytics");
+  if (details.permissions !== undefined) parts.push(summary(details.permissions.split(",")));
+  if (details.singleView === true) parts.push("one visit");
   if (details.requireMfa !== undefined) parts.push(details.requireMfa ? "required" : "optional");
   if (details.trustedDeviceDays !== undefined) {
     const days = details.trustedDeviceDays;
@@ -204,6 +205,9 @@ export function describeDetails(event: ActivityEvent): string {
   }
   return parts.join(" · ");
 }
+
+const describeThrough = (through: string): string =>
+  through === "owner" ? "as the owner" : through === "share" ? "by a share" : `by ${through}`;
 
 // "a new address and browser": what about a sign-in the account hadn't seen.
 export function newInSignIn({ newAddress, newBrowser }: { newAddress?: boolean; newBrowser?: boolean }): string {

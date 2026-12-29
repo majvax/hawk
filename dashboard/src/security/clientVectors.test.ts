@@ -5,11 +5,13 @@
 import { describe, expect, test } from "bun:test";
 
 import vectors from "../../../client/tests/vectors.json";
-import { fingerprint, fromBase64, statement, toBase64, unseal, utf8, verify } from "./crypto.js";
+import { fingerprint, fromBase64, toBase64, unseal, utf8 } from "./crypto.js";
 import type { InputEvent } from "../protocol.js";
 
 (globalThis as { window?: unknown }).window ??= globalThis;
-const { ViewSession, binding, codeHash, signGrant, signRevocation } = await import("./e2e.js");
+const { ViewSession, binding, codeHash, fleetBinding } = await import("./e2e.js");
+const { Fleet } = await import("./fleet.js");
+const { shareFields, sharesOf } = await import("./lists.js");
 const { authKeyFor, storeKeyOf } = await import("./keys.js");
 const { openSaved, sealSaved } = await import("../scripts/saved.js");
 const { boundTo, openKey } = await import("../scripts/copies.js");
@@ -82,18 +84,13 @@ describe("formats shared with the native client", () => {
     await expect(openKey(storeKey, "another", result.handed.sealed)).rejects.toThrow();
   });
 
-  test("fingerprints and endorsements", async () => {
+  test("fingerprints", async () => {
     expect(await fingerprint(fromBase64(machine.publicKey))).toBe(machine.fingerprint);
-    const endorsed = statement("hawk-machine-v1", [
-      ["machine", machine.id],
-      ["key", machine.publicKey],
-    ]);
-    expect(await verify(fromBase64(machine.ownerPublicKey), endorsed, fromBase64(machine.endorsement))).toBe(true);
   });
 
   test("frames open", async () => {
     const session = await accepted();
-    expect(session.role).toBe("owner");
+    expect(session.permissions?.list()).toEqual(["*", "*@*"]);
     for (const frame of view.frames) {
       const opened = await session.openFrame(fromBase64(frame.bytes).buffer);
       expect(opened).toEqual({
@@ -136,33 +133,20 @@ describe("formats shared with the native client", () => {
   });
 
   test("a code binds the same keys", async () => {
-    const { code, hash, ownerBinding, machineBinding } = vectors.enrollment;
+    const { code, hash, machineBinding } = vectors.enrollment;
     expect(await codeHash(code.toLowerCase())).toBe(hash);
-    const bound = async (context: string, key: string): Promise<string> =>
-      toBase64(await binding(code, context, fromBase64(key)));
-    expect(await bound("hawk-enroll-owner-v1", machine.ownerPublicKey)).toBe(ownerBinding);
-    expect(await bound("hawk-enroll-machine-v1", machine.publicKey)).toBe(machineBinding);
+    expect(await fleetBinding(code, vectors.fleet[0]!)).toBe(vectors.enrollment.fleetBinding);
+    expect(toBase64(await binding(code, "hawk-enroll-machine-v1", fromBase64(machine.publicKey)))).toBe(machineBinding);
   });
 
-  test("sharing signs the same", async () => {
-    const keys = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, [
-      "sign",
-      "verify",
-    ])) as CryptoKeyPair;
-    const owner = { userId: 1, email: "", privateKey: keys.privateKey, publicKey: new Uint8Array(65) };
-    const issued = ({ statement }: { statement: string }): number => Number(/issued=(\d+)$/.exec(statement)?.[1]);
-    const terms = share.terms as Parameters<typeof signGrant>[3];
-    const now = Date.now;
-    Date.now = () => issued(share.grant);
-    try {
-      const grant = await signGrant(owner, machine.id, share.recipient, terms, null);
-      expect(grant.statement).toBe(share.grant.statement);
-      Date.now = () => issued(share.revocation);
-      const revocation = await signRevocation(owner, machine.id, share.recipient, null);
-      expect(revocation.statement).toBe(share.revocation.statement);
-    } finally {
-      Date.now = now;
-    }
+  test("a share says the same, and is read again", async () => {
+    const { fleet, refused } = await Fleet.read(vectors.fleet);
+    expect([refused, fleet?.owner, fleet?.number]).toEqual([null, machine.ownerPublicKey, 3]);
+    const given = { ...share, permissions: share.permissions.split(",") };
+    expect(sharesOf(fleet!, machine.id)).toEqual([given]);
+    expect(sharesOf(fleet!, "another")).toEqual([]);
+    const last = vectors.fleet[2]!.statement;
+    expect(last).toEndWith(shareFields(fleet!, given).map((field) => field.join("=")).join("\n"));
   });
 
   test("everything received opens", async () => {

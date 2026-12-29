@@ -7,7 +7,7 @@ import type { Waiting } from "./waiting.js";
 import { type RunnerOptions, type RunnerState, NOTHING_SENT, ScriptRunner } from "./runner.js";
 
 const machine = (id: string, overrides: Partial<Machine> = {}): Machine =>
-  ({ id, name: id, hostname: id, online: true, singleView: false, role: "owner", scripts: ["shell"], ...overrides }) as Machine;
+  ({ id, name: id, hostname: id, online: true, singleView: false, owner: true, permissions: ["*", "*@*"], scripts: ["shell"], ...overrides }) as Machine;
 
 // What the runner sends is spread out over a few milliseconds, more on a busy
 // computer.
@@ -323,7 +323,7 @@ describe("the script runner", () => {
 
   test("schedules are found on one's own machines, and their scripts read", async () => {
     const { runner, machines, take, answer, state, cutOff } = world();
-    runner.findSchedules([...machines, machine("theirs", { role: "dev" }), machine("off", { online: false })]);
+    runner.findSchedules([...machines, machine("theirs", { owner: false, permissions: ["scripts.run@user"] }), machine("off", { online: false })]);
     await settled();
     expect(take().map(({ machine: to, op }) => [to, op])).toEqual([["a", SCRIPT_OP.schedules], ["b", SCRIPT_OP.schedules]]);
     expect(state()).toMatchObject({ looking: true, asked: true });

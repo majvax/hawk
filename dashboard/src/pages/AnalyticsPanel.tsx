@@ -434,11 +434,14 @@ export function AnalyticsPanel({
   metrics,
   actions,
   sparks,
+  history,
 }: {
   metrics: MetricsState;
   actions: MetricsActions;
   // This machine's last few minutes, kept across tabs and machines.
   sparks: SparkSeries | null;
+  // Whether they may see more than what's live.
+  history: boolean;
 }): JSX.Element {
   const [range, setRange] = useState<Range>("live");
   const { info, latest } = metrics;
@@ -446,9 +449,9 @@ export function AnalyticsPanel({
   // Live samples while the tab is open, and the last five minutes to start from.
   useEffect(() => {
     actions.watch(true);
-    actions.history("5m");
+    if (history) actions.history("5m");
     return () => actions.watch(false);
-  }, [actions]);
+  }, [actions, history]);
 
   useEffect(() => {
     if (range === "live") return;
@@ -475,7 +478,7 @@ export function AnalyticsPanel({
 
   const ranges: [Range, string][] = [
     ["live", RANGE_LABEL.live],
-    ...info.ranges.filter((name) => name !== "5m").map((name): [Range, string] => [name, RANGE_LABEL[name]]),
+    ...info.ranges.filter((name) => history && name !== "5m").map((name): [Range, string] => [name, RANGE_LABEL[name]]),
   ];
   const chart = (lines: Line[], format: (value: number) => string, max?: number) => (
     <TimeChart t={shown.t} lines={lines} step={shown.step} span={span} end={end} max={max} format={format} />
@@ -496,7 +499,7 @@ export function AnalyticsPanel({
           <Metric label="Up for">{formatDuration(latest.uptime)}</Metric>
           <Metric label="Processes">{latest.processes}</Metric>
         </div>
-        <Segmented small label="Time range" options={ranges} value={range} onChange={setRange} />
+        {ranges.length > 1 && <Segmented small label="Time range" options={ranges} value={range} onChange={setRange} />}
       </div>
       {metrics.error !== null && <div className="empty">{metrics.error}</div>}
 
@@ -672,8 +675,8 @@ const COLUMNS: [SortKey, string, string][] = [
 
 const REFRESH_PROCESSES_MS = 2_000;
 
-// What the Processes tab needs to end a process; null where this viewer's
-// role or the machine can't.
+// What the Processes tab needs to end a process; null where this viewer or
+// the machine can't.
 export interface ProcessEnding {
   // The relay passes it on only once the session has stepped up.
   elevated: boolean;

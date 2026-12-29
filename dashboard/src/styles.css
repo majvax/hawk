@@ -428,6 +428,49 @@ select {
   border-color: #e5e7eb;
 }
 
+/* What someone may do: a column for each part of a machine, as many as fit. */
+.permissions {
+  display: grid;
+  gap: 12px;
+}
+
+.permissions > .seg {
+  flex-wrap: wrap;
+  justify-self: start;
+}
+
+.permission-sections {
+  columns: 250px;
+  column-gap: 24px;
+}
+
+.permission-sections fieldset {
+  display: grid;
+  gap: 7px;
+  margin: 0 0 16px;
+  padding: 0;
+  border: 0;
+  break-inside: avoid;
+}
+
+.permission-sections legend {
+  margin-bottom: 7px;
+  padding: 0;
+}
+
+.permission {
+  align-items: flex-start;
+}
+
+.permission input {
+  flex: none;
+  margin-top: 3px;
+}
+
+.permission .field-hint {
+  display: block;
+}
+
 /* --- Status dots and tags ---------------------------------------------- */
 
 .dot {

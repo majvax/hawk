@@ -1,6 +1,7 @@
-// A machine's Alerts tab, its owner's: what to tell them with no dashboard
-// open. Offline is the relay's to notice, so it can be set at any time; the
-// rest the machine checks by itself, and is set over the secured view.
+// A machine's Alerts tab: what to tell its owner with no dashboard open.
+// Offline is the relay's to notice, so its owner can set it at any time; the
+// rest the machine checks by itself, and is set over the secured view. It's
+// the owner's ways that are told, so only they choose among them.
 import { type JSX, type ReactNode, useEffect, useState } from "react";
 
 import {
@@ -17,6 +18,7 @@ import {
 } from "../analytics/machineAlerts.js";
 import type { MetricsState } from "../analytics/metrics.js";
 import { ApiError, getAlertWays, getOfflineAlert, setOfflineAlert } from "../api.js";
+import { may } from "../permissions.js";
 import type { Machine } from "../protocol.js";
 import { Alert, errorMessage } from "../ui.js";
 import type { MetricsActions } from "../useDashboard.js";
@@ -139,10 +141,12 @@ function NumbersAlerts({
   metrics,
   actions,
   ways,
+  editable,
 }: {
   metrics: MetricsState;
   actions: MetricsActions;
-  ways: AlertWay[];
+  ways: AlertWay[] | null; // null for all but the owner
+  editable: boolean;
 }): JSX.Element {
   const { alerts } = metrics;
   const supported = metrics.info?.alerts === true;
@@ -183,7 +187,8 @@ function NumbersAlerts({
   };
   const rule = (kind: RuleKind, patch: Partial<MachineRules[RuleKind]>): void =>
     change({ [kind]: { ...draft[kind], ...patch } });
-  const silent = silentRules(withKnownWays(draft, ways));
+  const known = (rules: MachineRules): MachineRules => (ways === null ? rules : withKnownWays(rules, ways));
+  const silent = ways === null || ways.length === 0 ? [] : silentRules(known(draft));
 
   return (
     <>
@@ -196,6 +201,7 @@ function NumbersAlerts({
                 <input
                   type="checkbox"
                   checked={enabled}
+                  disabled={!editable}
                   onChange={(event) => rule(kind, { enabled: event.target.checked })}
                 />
                 {label}
@@ -206,7 +212,7 @@ function NumbersAlerts({
                 min={min}
                 max={max}
                 unit={unit}
-                disabled={!enabled}
+                disabled={!enabled || !editable}
                 onChange={(value) => rule(kind, { limit: value })}
               />
               {timed && (
@@ -218,12 +224,12 @@ function NumbersAlerts({
                     min={1}
                     max={3600}
                     unit="s"
-                    disabled={!enabled}
+                    disabled={!enabled || !editable}
                     onChange={(value) => rule(kind, { seconds: Math.round(value) })}
                   />
                 </>
               )}
-              {enabled && (
+              {enabled && ways !== null && (
                 <Tell
                   ways={ways}
                   told={tell}
@@ -236,10 +242,10 @@ function NumbersAlerts({
         })}
       </div>
       <label className="check">
-        <input type="checkbox" checked={draft.over} onChange={(event) => change({ over: event.target.checked })} />
-        Tell me when it's back to normal, too
+        <input type="checkbox" checked={draft.over} disabled={!editable} onChange={(event) => change({ over: event.target.checked })} />
+        {ways === null ? "Say" : "Tell me"} when it's back to normal, too
       </label>
-      {ways.length > 0 && (
+      {ways !== null && ways.length > 0 && (
         <div className="alert-notify">
           <span className="label">Without details</span>
           <Tell
@@ -251,20 +257,20 @@ function NumbersAlerts({
           <span className="field-hint">These only hear that the machine needs attention, not why.</span>
         </div>
       )}
-      {silent.length > 0 && ways.length > 0 && (
+      {silent.length > 0 && (
         <span className="field-hint">
           On, but telling nobody: {silent.map((field) => field.label.toLowerCase()).join(", ")}. It's still written
           below.
         </span>
       )}
-      <div>
+      <div hidden={!editable}>
         <button
           type="button"
           className="btn btn-primary"
           disabled={saving}
           onClick={() => {
             setSaved(false);
-            setSaving(actions.setAlerts(withKnownWays(draft, ways)));
+            setSaving(actions.setAlerts(known(draft)));
           }}
         >
           {saving ? "Saving…" : "Save on the machine"}
@@ -309,7 +315,9 @@ export function MachineAlertsPanel({
   const [ways, setWays] = useState<AlertWay[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const mine = machine.owner;
   useEffect(() => {
+    if (!mine) return;
     getAlertWays().then(
       (view) => setWays(usableWays(view.ways)),
       (caught: unknown) =>
@@ -319,7 +327,7 @@ export function MachineAlertsPanel({
             : errorMessage(caught),
         ),
     );
-  }, []);
+  }, [mine]);
 
   const here = (
     <section className="block">
@@ -342,24 +350,25 @@ export function MachineAlertsPanel({
       </div>
     );
   }
-  if (ways === null) return <div className="empty">Loading…</div>;
+  if (mine && ways === null) return <div className="empty">Loading…</div>;
 
   return (
     <div className="pane-body">
-      {ways.length === 0 && (
+      {ways?.length === 0 && (
         <Alert ok>First add a way to tell you, such as email or ntfy, under Alerts in Settings.</Alert>
       )}
-      <OfflineAlert key={machine.id} machine={machine} ways={ways} />
+      {ways !== null && <OfflineAlert key={machine.id} machine={machine} ways={ways} />}
       <section className="block">
         <div className="block-head">
           <span className="label">Its numbers</span>
         </div>
         <p className="prose muted">
-          The machine checks these itself, whether or not anyone is connected, and tells you by the ways you choose.
+          The machine checks these itself, whether or not anyone is connected, and tells
+          {mine ? " you by the ways you choose" : " its owner, by the ways they chose"}.
         </p>
         {!secured && notConnected}
         {secured && !metrics.enabled && <div className="empty">This machine's config has its analytics off.</div>}
-        {secured && metrics.enabled && <NumbersAlerts metrics={metrics} actions={actions} ways={ways} />}
+        {secured && metrics.enabled && <NumbersAlerts metrics={metrics} actions={actions} ways={ways} editable={may(machine, "alerts.change")} />}
       </section>
       {here}
     </div>

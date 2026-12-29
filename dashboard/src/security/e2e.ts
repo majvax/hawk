@@ -3,14 +3,16 @@
 // on trust:
 //
 // - Enrollment: the code is made here and only its hash goes to the relay.
-//   The machine and this browser each MAC their own key with the code, so
-//   each can check the other's key really came from the code's holder.
-// - Endorsement: once the machine's key checks out, the owner signs it.
-//   Everyone the machine is shared with trusts the key through that
-//   signature, and the owner's key through trust on first use (keystore.ts).
-// - Grants: the owner signs who may watch, in what role and when. The
-//   machine checks those signatures itself, against the owner key it pinned
-//   at enrollment, so the relay can't let anyone else in.
+//   The machine MACs its key with the code and this browser its fleet's
+//   first change, so each can check that the other's really came from
+//   whoever holds the code.
+// - Trust: once the machine's key checks out, its owner signs it into the
+//   fleet's list of changes (fleet.ts, lists.ts). Everyone with access
+//   trusts the key through that list, and the owner's key through trust on
+//   first use (keystore.ts).
+// - Access: the same list says who may do what and when. The machine reads
+//   it itself, from the first change it was enrolled with, so the relay
+//   can't let anyone else in.
 // - Viewing: each view is a fresh ECDH exchange, signed by the viewer's
 //   identity key and by the machine's key. The machine sends back the
 //   stream key wrapped for this viewer; frames are AES-GCM under it, and
@@ -18,7 +20,7 @@
 //
 // The formats match relay/src/e2e.rs and agent/windows/service/e2e.cpp.
 
-import type { EnrollmentCode, ShareTerms, SignedStatement } from "../api.js";
+import type { EnrollmentCode, SignedStatement } from "../api.js";
 import * as api from "../api.js";
 import {
   aesDecrypt,
@@ -42,9 +44,11 @@ import {
   utf8,
   verify,
 } from "./crypto.js";
+import { type Fleet, Permissions } from "./fleet.js";
 import type { Identity } from "./keys.js";
 import { checkContact, forgetPendingEnrollment, pendingEnrollment, savePendingEnrollment } from "./keystore.js";
-import type { InputEvent, Machine, ParsedVideoFrame, PowerAction, Role } from "../protocol.js";
+import { BadList, addMachine, ownList, readList } from "./lists.js";
+import type { InputEvent, Machine, ParsedVideoFrame, PowerAction } from "../protocol.js";
 
 const NO_SALT = new Uint8Array(0);
 
@@ -75,135 +79,95 @@ export async function codeHash(code: string): Promise<string> {
   return toBase64(await sha256(utf8(canonicalCode(code))));
 }
 
-// What proves to whoever has the code that a key is theirs.
-export async function binding(code: string, context: string, publicKey: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
-  return hmac(await enrollmentKey(code), concat(utf8(`${context}\0`), publicKey));
+// What proves to whoever has the code that this is what its maker meant.
+export async function binding(code: string, context: string, what: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  return hmac(await enrollmentKey(code), concat(utf8(`${context}\0`), what));
 }
 
-// Makes a one-time enrollment code and registers its hash, with the owner's
-// key bound to it, on the relay.
+// For the fleet that starts with this change.
+export const fleetBinding = async (code: string, first: SignedStatement): Promise<string> =>
+  toBase64(await binding(code, "hawk-enroll-fleet-v1", await sha256(utf8(first.statement))));
+
+// Makes a one-time enrollment code and registers its hash, with this
+// account's fleet bound to it, on the relay.
 export async function createEnrollment(identity: Identity): Promise<EnrollmentCode> {
+  const { fleet, first } = await ownList(identity);
   // 256 is a multiple of 32, so masking keeps every symbol equally likely.
   const symbols = Array.from(randomBytes(CODE_LENGTH), (byte) => ALPHABET[byte & 31]).join("");
   const code = symbols.match(/.{5}/g)?.join("-") ?? symbols;
   const hash = await codeHash(code);
-  const ownerBinding = await binding(code, "hawk-enroll-owner-v1", identity.publicKey);
   await savePendingEnrollment(hash, code);
-  const registered = await api.registerEnrollmentCode(hash, toBase64(ownerBinding));
+  const registered = await api.registerEnrollmentCode(hash, fleet.id, await fleetBinding(code, first));
   return { code, ...registered };
 }
 
-// What the owner signs to vouch for their machine's key.
-function machineStatement(machineId: string, machineKey: Uint8Array): string {
-  return statement("hawk-machine-v1", [
-    ["machine", machineId],
-    ["key", toBase64(machineKey)],
-  ]);
-}
+// "confirm": it's the right machine, and adding it takes a fresh second
+// factor. "unknown": another browser made the code; the owner can still
+// compare fingerprints by hand.
+export type EnrollmentCheck = "added" | "confirm" | "unknown" | "mismatch";
 
-export async function endorse(identity: Identity, machine: Machine): Promise<void> {
-  if (machine.publicKey === null) throw new Error("this machine has no key; enroll it again");
-  const signature = await sign(identity.privateKey, machineStatement(machine.id, fromBase64(machine.publicKey)));
-  await api.endorseMachine(machine.id, toBase64(signature));
-}
-
-export type EnrollmentCheck = "endorsed" | "unknown" | "mismatch";
-
-// For an owned machine not endorsed yet: if this browser made its
-// enrollment code, checks the key the machine answered with against the
-// code, and endorses it when it matches. "unknown" means another browser
-// made the code; the owner can still compare fingerprints by hand.
-export async function checkEnrollment(identity: Identity, machine: Machine): Promise<EnrollmentCheck> {
+// For a machine of this account that isn't in its fleet yet: if this browser
+// made its enrollment code, checks the key the machine answered with against
+// the code, and adds it when it matches.
+export async function checkEnrollment(identity: Identity, machine: Machine, ask: boolean): Promise<EnrollmentCheck> {
   if (machine.enrollCodeHash === null || machine.enrollBinding === null || machine.publicKey === null) return "unknown";
   const code = await pendingEnrollment(machine.enrollCodeHash);
   if (code === null) return "unknown";
   const expected = await binding(code, "hawk-enroll-machine-v1", fromBase64(machine.publicKey));
   if (!equalBytes(expected, fromBase64(machine.enrollBinding))) return "mismatch";
-  await endorse(identity, machine);
+  try {
+    await addMachine(identity, machine, ask);
+  } catch (error) {
+    if (error instanceof api.ApiError && error.stepUp) return "confirm";
+    throw error;
+  }
   await forgetPendingEnrollment(machine.enrollCodeHash);
-  return "endorsed";
-}
-
-// --- Grants and revocations -------------------------------------------------------------------
-
-const optionalTime = (time: number | null): string => (time === null ? "-" : String(time));
-
-function issuedOf(signed: SignedStatement | null, context: string): number {
-  const issued = signed === null ? undefined : parseStatement(signed.statement, context)?.get("issued");
-  return issued === undefined ? 0 : Number(issued) || 0;
-}
-
-// Later than anything signed before for this share, even if another of
-// the owner's devices had a clock running ahead: the machine only honours
-// the newest.
-function nextIssued(previous: SignedStatement | null): number {
-  return Math.max(Date.now(), issuedOf(previous, "hawk-grant-v1") + 1);
-}
-
-async function signed(identity: Identity, text: string): Promise<SignedStatement> {
-  return { statement: text, signature: toBase64(await sign(identity.privateKey, text)) };
-}
-
-export function signGrant(
-  identity: Identity,
-  machineId: string,
-  viewerKey: string,
-  terms: ShareTerms,
-  previous: SignedStatement | null,
-): Promise<SignedStatement> {
-  return signed(
-    identity,
-    statement("hawk-grant-v1", [
-      ["machine", machineId],
-      ["viewer", viewerKey],
-      ["role", terms.role],
-      ["not_before", optionalTime(terms.startsAt)],
-      ["not_after", optionalTime(terms.expiresAt)],
-      ["single_view", terms.singleView ? "1" : "0"],
-      ["analytics", terms.analytics ? "1" : "0"],
-      ["issued", String(nextIssued(previous))],
-    ]),
-  );
-}
-
-export function signRevocation(
-  identity: Identity,
-  machineId: string,
-  viewerKey: string,
-  grant: SignedStatement | null,
-): Promise<SignedStatement> {
-  return signed(
-    identity,
-    statement("hawk-revoke-v1", [
-      ["machine", machineId],
-      ["viewer", viewerKey],
-      ["issued", String(nextIssued(grant))],
-    ]),
-  );
+  return "added";
 }
 
 // --- Trusting a machine's key -------------------------------------------------------------------
 
-export type MachineTrust =
-  | { ok: true; machineKey: Uint8Array<ArrayBuffer> }
-  | { ok: false; reason: "re-enroll" | "unendorsed" | "owner-key-changed" | "bad-endorsement" };
+export type Untrusted = "not-added" | "not-listed" | "owner-key-changed" | "not-theirs" | "bad-list" | "older-list";
 
-// The machine's key, if the owner vouched for it with a key this browser
-// trusts: its own, for the owner, or the one first seen for that owner.
+export const UNTRUSTED: Record<Untrusted, string> = {
+  "not-added": "It hasn't been added to its owner's fleet yet, so there's no way to be sure the stream really comes from it.",
+  "not-listed": "Its owner's fleet doesn't have a machine with this key. Don't trust it.",
+  "owner-key-changed":
+    "The owner's key isn't the one first seen for them. Someone may be between you and the machine; check with the owner before going on.",
+  "not-theirs": "The relay says it's somebody's whose fleet it isn't in. Don't trust it.",
+  "bad-list": "The relay sent a list of who has access that doesn't hold up.",
+  "older-list": "The relay shows an older list of who has access than this browser has seen.",
+};
+
+// `number` is the fleet's newest change, for the machine to have it too
+// before it lets anyone in.
+export type MachineTrust =
+  | { ok: true; machineKey: Uint8Array<ArrayBuffer>; number: number }
+  | { ok: false; reason: Untrusted };
+
+// The machine's key, if it's in its fleet's list and the fleet is of someone
+// this browser knows: this account, or the owner as first seen. As in
+// client/src/trust.rs.
 export async function trustMachine(identity: Identity, machine: Machine): Promise<MachineTrust> {
-  if (machine.publicKey === null || machine.ownerPublicKey === null) return { ok: false, reason: "re-enroll" };
-  if (machine.endorsement === null) return { ok: false, reason: "unendorsed" };
-  const ownerKey = fromBase64(machine.ownerPublicKey);
-  if (machine.role === "owner") {
-    if (!equalBytes(ownerKey, identity.publicKey)) return { ok: false, reason: "owner-key-changed" };
-  } else if ((await checkContact(machine.ownerEmail, ownerKey)).kind === "changed") {
-    return { ok: false, reason: "owner-key-changed" };
+  if (machine.fleet === null) return { ok: false, reason: "not-added" };
+  let fleet: Fleet;
+  try {
+    ({ fleet } = await readList(identity, machine.fleet));
+  } catch (error) {
+    if (!(error instanceof BadList)) throw error;
+    return { ok: false, reason: error.why === "older" ? "older-list" : "bad-list" };
   }
-  const machineKey = fromBase64(machine.publicKey);
-  if (!(await verify(ownerKey, machineStatement(machine.id, machineKey), fromBase64(machine.endorsement)))) {
-    return { ok: false, reason: "bad-endorsement" };
+  const mine = fleet.owner === toBase64(identity.publicKey);
+  if (machine.owner !== mine) return { ok: false, reason: machine.owner ? "owner-key-changed" : "not-theirs" };
+  if (!mine) {
+    // Whose it says it is, is what people go by.
+    if (fleet.ownerAddress !== machine.ownerEmail) return { ok: false, reason: "not-theirs" };
+    const pin = await checkContact(machine.ownerEmail, fromBase64(fleet.owner));
+    if (pin.kind === "changed") return { ok: false, reason: "owner-key-changed" };
   }
-  return { ok: true, machineKey };
+  const listed = fleet.machines.get(machine.id);
+  if (listed === undefined) return { ok: false, reason: "not-listed" };
+  return { ok: true, machineKey: fromBase64(listed.key), number: fleet.number };
 }
 
 // --- A viewing session ------------------------------------------------------------------------
@@ -316,7 +280,8 @@ async function openChannel(
 
 export class ViewSession {
   readonly join: SignedStatement;
-  role: Role | null = null;
+  // What the machine said this viewer may do, once it answered.
+  permissions: Permissions | null = null;
   private settle: (accepted: boolean) => void = () => {};
   // Settles once the machine's answer checked out (true), or the session
   // was given up (false). Frames that arrive first wait on it: the stream
@@ -365,15 +330,20 @@ export class ViewSession {
   }
 
   // A signed request to join `machineId`'s stream, with a fresh exchange key.
-  static async start(identity: Identity, machineId: string, machineKey: Uint8Array<ArrayBuffer>): Promise<ViewSession> {
+  static async start(
+    identity: Identity,
+    machineId: string,
+    { machineKey, number }: Pick<Extract<MachineTrust, { ok: true }>, "machineKey" | "number">,
+  ): Promise<ViewSession> {
     const exchangeKey = await generateExchangeKey();
     const text = statement("hawk-join-v1", [
       ["machine", machineId],
       ["viewer", toBase64(identity.publicKey)],
       ["ephemeral", toBase64(await exportPublicKey(exchangeKey.publicKey))],
+      ["fleet_number", String(number)],
       ["time", String(Date.now())],
     ]);
-    const join = await signed(identity, text);
+    const join = { statement: text, signature: toBase64(await sign(identity.privateKey, text)) };
     return new ViewSession(machineId, machineKey, exchangeKey, join, toBase64(await sha256(utf8(join.statement))));
   }
 
@@ -395,14 +365,14 @@ export class ViewSession {
     }
     const fields = parseStatement(answer.statement, "hawk-accept-v1");
     const joinHash = await sha256(utf8(this.join.statement));
-    const role = fields?.get("role");
+    const permissions = Permissions.read(fields?.get("permissions") ?? "?");
     const ephemeral = fields?.get("ephemeral");
     if (
       fields === null ||
       fields.get("machine") !== this.machineId ||
       fields.get("join") !== toBase64(joinHash) ||
       ephemeral === undefined ||
-      (role !== "owner" && role !== "control" && role !== "view" && role !== "dev")
+      permissions === null
     ) {
       throw new Error("the machine's answer doesn't match this request");
     }
@@ -419,8 +389,8 @@ export class ViewSession {
     this.audioKey = await aesKey(keys.slice(192, 224), ["decrypt"]);
     this.configKey = await aesKey(keys.slice(224, 256), ["decrypt"]);
     this.imageKey = await aesKey(keys.slice(256, 288), ["decrypt"]);
-    this.role = role;
-    // A dev viewer doesn't watch the screen, and is never given its key.
+    this.permissions = permissions;
+    // Whoever may not watch the screen is never given its key.
     if (answer.wrappedKey !== "") await this.addStreamKey(answer.wrappedKey);
     this.settle(true);
   }
@@ -514,7 +484,7 @@ export class ViewSession {
     return this.sealChannel(op, header, data, FILE_AAD);
   }
 
-  // The same for the shell channel (dev and owner).
+  // The same for the shell channel.
   sealShell(op: number, header: object, data?: Uint8Array): Promise<string> | null {
     return this.sealChannel(op, header, data, SHELL_AAD);
   }
@@ -529,7 +499,7 @@ export class ViewSession {
     return this.sealChannel(op, header, data, CLIPBOARD_IMAGE_PUT_AAD);
   }
 
-  // The same for the metrics channel (owner, and shares with analytics).
+  // The same for the metrics channel.
   sealMetrics(op: number, header: object): Promise<string> | null {
     return this.sealChannel(op, header, undefined, METRICS_AAD);
   }

@@ -3,37 +3,7 @@
 
 // Bumped with relay/src/protocol.rs PROTOCOL_VERSION when a message changes
 // in a way the other side can't follow.
-export const PROTOCOL_VERSION = 12;
-
-// What a user may do with a machine. Not a ladder: dev gets a shell and
-// files, but neither the screen nor input.
-export type Role = "view" | "control" | "dev" | "owner";
-
-// Watches the screen.
-export function canView(role: Role): boolean {
-  return role !== "dev";
-}
-
-// Sends mouse and keyboard input.
-export function canControl(role: Role): boolean {
-  return role === "control" || role === "owner";
-}
-
-// Sends files to the machine and downloads from it.
-export function canFiles(role: Role): boolean {
-  return role !== "view";
-}
-
-// Opens shells on the machine.
-export function canShell(role: Role): boolean {
-  return role === "dev" || role === "owner";
-}
-
-// Ends processes on the machine: what control reaches through Task Manager
-// and dev through its shell anyway.
-export function canEndProcesses(role: Role): boolean {
-  return role !== "view";
-}
+export const PROTOCOL_VERSION = 13;
 
 // What the machine's config lets a viewer do with its clipboard: nothing,
 // read it when asked (and paste into it, with control), or also have every
@@ -56,69 +26,57 @@ export interface Machine {
   name: string;
   hostname: string;
   ownerEmail: string;
-  role: Role;
+  owner: boolean;
+  // The top fleet it's in; null until whoever enrolled it has put it in
+  // theirs, and until then nobody has access.
+  fleet: string | null;
+  // What this account may do on it, as far as the relay knows (permissions.ts).
+  permissions: string[];
   online: boolean;
   connectedAt: string | null; // RFC 3339, while online
   lastSeenAt: number | null; // unix seconds
   keyStorage: "tpm" | "software" | null; // null: must be re-enrolled
   accessExpiresAt: number | null; // unix seconds; when a temporary share ends
-  singleView: boolean; // the share is used up by one viewing
-  // May read the machine's analytics: always for the owner, for a share
-  // only if its owner allowed it. The machine checks the signed grant.
-  analytics?: boolean;
+  singleView: boolean; // the access is over once they leave
   viewers: string[] | null; // who's watching; owner only
-  // Base64 keys: the machine's and its owner's identity key; null for a
-  // machine that must be re-enrolled.
+  // Base64. The fleet's list has it too, and that's the one to trust.
   publicKey: string | null;
-  ownerPublicKey: string | null;
-  // The owner's signature over the machine's key, once they've checked it.
-  endorsement: string | null;
-  // Owner only, until endorsed: which enrollment code the machine used and
-  // the HMAC of its key under that code, for the browser that made the code.
+  // Until it's in the fleet: which enrollment code the machine used and the
+  // HMAC of its key under that code, for the browser that made the code.
   enrollCodeHash: string | null;
   enrollBinding: string | null;
-  // Whether the owner has signed a grant for this user (always for the owner).
-  granted: boolean;
   // Owner only, while online: the service's release, and a newer one its
   // updater is holding until the owner says to install it.
   version?: string | null;
   updateAvailable?: string | null;
   // The machine said it's restarting and isn't back yet.
   restarting?: boolean;
-  // While online: the machine takes power actions, and this user's role
-  // may ask for them.
+  // While online, from here on: what the machine does and this account may.
+  // Power actions, any of them.
   power?: boolean;
-  // While online: power actions this PC can also do.
+  // Those not every machine has.
   sleep?: boolean;
   hibernate?: boolean;
-  // While online: the machine lists its output devices (and lets control
-  // choose one).
+  // It lists its output devices, and takes a choice of one.
   audioDevices?: boolean;
-  // While online: the machine answers pings (the stats' round trip).
+  // It answers pings (the stats' round trip).
   ping?: boolean;
-  // While online: the machine shows its config to this user's role
-  // (control or owner), and lets the owner change it.
+  // It shows its config.
   config?: boolean;
-  // While online: the machine takes a quality preset from this user's role
-  // (control or owner).
+  // It takes a quality preset.
   quality?: boolean;
-  // While online: the machine lists its displays, and this user's role
-  // (control or owner) may choose one.
+  // It lists its displays, and takes a choice of one.
   displays?: boolean;
-  // While online: the machine presses Ctrl+Alt+Del for this user's role
-  // (control or owner).
+  // It presses Ctrl+Alt+Del.
   sas?: boolean;
-  // While online: the machine types `text` input events as characters, for
-  // this user's role (control or owner).
+  // It types `text` input events as characters.
   text?: boolean;
-  // While online: the machine ends a process for this user's role
-  // (control, dev or owner).
+  // It ends processes.
   endProcess?: boolean;
   // What the machine has, online or not; absent or null for everything, as
   // every Windows machine does. A Linux one lists what it has.
   features?: string[] | null;
-  // While online: the kinds of script it runs for this user's role (dev or
-  // owner); see scripts/protocol.ts.
+  // The kinds of script it runs for this account; see scripts/protocol.ts.
   scripts?: string[];
   // What this account tagged it with; nobody else sees them. Absent from a
   // relay that doesn't know tags.
@@ -131,7 +89,7 @@ export function hasFeature(machine: Machine, feature: Feature): boolean {
   return machine.features == null || machine.features.includes(feature);
 }
 
-// What a viewer with control can ask the machine to do with itself.
+// What the machine can be asked to do with itself.
 export type PowerAction = "lock" | "sign_out" | "restart" | "shut_down" | "sleep" | "hibernate";
 
 export type DashboardEvent =
@@ -234,8 +192,8 @@ export const MAX_TEXT_UNITS = 16;
 // What Windows counts as one notch of the wheel.
 export const WHEEL_DELTA = 120;
 
-// Only acted on while watching the machine with a control (or owner) role;
-// the relay drops anything else without a word.
+// Only acted on while viewing the machine and with the permission for it; the
+// relay drops anything else without a word.
 export type DashboardCommand =
   | { type: "start_view"; deviceId: string; join: { statement: string; signature: string }; numbers?: boolean }
   | { type: "stop_view"; deviceId: string }
@@ -245,47 +203,46 @@ export type DashboardCommand =
   // Sealed for the machine (ViewSession.sealInput); the relay can't read it.
   | { type: "input"; deviceId: string; sealed: string }
   // A clipboard request, sealed the same way (ViewSession.sealClipboard).
-  // Passed on for any role; the machine decides what its config allows.
+  // Passed on for all; the machine decides what its config allows.
   | { type: "clipboard"; deviceId: string; sealed: string }
   // An image-channel request (ViewSession.sealClipboardImage): hello, ack,
-  // cancel. Passed on for any role, as clipboard requests are.
+  // cancel. Passed on for all, as clipboard requests are.
   | { type: "clipboard_image"; deviceId: string; sealed: string }
-  // A chunk of a picture to paste (ViewSession.sealClipboardImagePut);
-  // control and owner.
+  // A chunk of a picture to paste (ViewSession.sealClipboardImagePut).
   | { type: "clipboard_image_put"; deviceId: string; sealed: string }
-  // A file-channel message (ViewSession.sealFile); control, dev and owner.
+  // A file-channel message (ViewSession.sealFile).
   | { type: "file"; deviceId: string; sealed: string }
-  // A shell-channel message (ViewSession.sealShell); dev and owner.
+  // A shell-channel message (ViewSession.sealShell).
   | { type: "shell"; deviceId: string; sealed: string }
-  // A metrics request (ViewSession.sealMetrics); owner, and shares with analytics.
+  // A metrics request (ViewSession.sealMetrics).
   | { type: "metrics"; deviceId: string; sealed: string }
-  // A power action (ViewSession.sealPower); control and owner, elevated.
+  // A power action (ViewSession.sealPower); elevated.
   | { type: "power"; deviceId: string; sealed: string }
-  // Asks for the output devices (ViewSession.sealAudioList); anyone watching.
+  // Asks for the output devices (ViewSession.sealAudioList).
   | { type: "audio_devices"; deviceId: string; sealed: string }
-  // Chooses one (ViewSession.sealAudioSelect); control and owner, elevated.
+  // Chooses one (ViewSession.sealAudioSelect); elevated.
   | { type: "audio_select"; deviceId: string; sealed: string }
-  // Asks for the config (ViewSession.sealConfigGet); control and owner.
+  // Asks for the config (ViewSession.sealConfigGet).
   | { type: "config_get"; deviceId: string; sealed: string }
-  // Changes it (ViewSession.sealConfigSet); the owner, elevated.
+  // Changes it (ViewSession.sealConfigSet); elevated.
   | { type: "config_set"; deviceId: string; sealed: string }
   // Asks the machine to echo `nonce` back (a pong); anyone watching. Not
   // sealed: it carries nothing, and only times the round trip.
   | { type: "ping"; deviceId: string; nonce: string }
-  // Picks the stream's quality preset (ViewSession.sealQuality); control and
-  // owner, no fresh factor needed. Everyone watching shares the stream.
+  // Picks the stream's quality preset (ViewSession.sealQuality); no
+  // fresh factor needed. Everyone watching shares the stream.
   | { type: "quality"; deviceId: string; sealed: string }
   // Picks the display the stream shows (ViewSession.sealDisplay), for
-  // everyone watching; control and the owner.
+  // everyone watching.
   | { type: "display"; deviceId: string; sealed: string }
-  // Presses Ctrl+Alt+Del on the machine (ViewSession.sealSas); control and
-  // owner, elevated, as input is.
+  // Presses Ctrl+Alt+Del on the machine (ViewSession.sealSas);
+  // elevated, as input is.
   | { type: "sas"; deviceId: string; sealed: string }
-  // Ends a process on the machine (ViewSession.sealEndProcess); control,
-  // dev and owner, elevated.
+  // Ends a process on the machine (ViewSession.sealEndProcess);
+  // elevated.
   | { type: "end_process"; deviceId: string; sealed: string }
-  // Owner only: install the update the machine is holding. The machine
-  // checks the release's signature itself.
+  // Install the update the machine is holding. It checks the release's signature
+  // itself.
   | { type: "install_update"; deviceId: string };
 
 // One H.264 access unit, once the frame carrying it has been decrypted
