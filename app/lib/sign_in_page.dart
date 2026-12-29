@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'account.dart';
+import 'joining.dart';
 import 'kept.dart';
 import 'machines_page.dart';
 import 'main.dart';
@@ -11,11 +12,13 @@ import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// [invite] asks for the link, [account] for who'll use it.
-enum _Step { logIn, code, invite, account }
+/// [invite] asks for the link, [account] for who'll use it; [made] says what
+/// a new account still waits for.
+enum _Step { logIn, code, invite, account, made }
 
 /// Relay, email and password, then a code if the account wants one. Or an
-/// invite link, then the account to make with it. The password isn't kept,
+/// invite link, then the account to make with it, or one without a link where
+/// people can join. The password isn't kept,
 /// only what it unlocks (kept.dart).
 class SignInPage extends StatefulWidget {
   const SignInPage({super.key, this.message, this.create = Client.create});
@@ -37,6 +40,7 @@ class _SignInPageState extends State<SignInPage> {
   final _again = TextEditingController();
   final _code = TextEditingController();
   final _invite = TextEditingController();
+  final _note = TextEditingController();
   _Step _step = _Step.logIn;
 
   /// Whose relay is waiting for the step's answer.
@@ -44,30 +48,42 @@ class _SignInPageState extends State<SignInPage> {
 
   /// The invite is for the relay's first account.
   bool _admin = false;
+
+  /// Making an account with an invite, or without one.
+  bool _invited = true;
+
+  /// Somebody has to approve the account.
+  bool _asks = false;
+  Waits? _waits;
   bool _busy = false;
   late String? _message = widget.message;
 
   @override
   void dispose() {
-    for (final field in [_relay, _pin, _email, _password, _again, _code, _invite]) {
+    for (final field in [_relay, _pin, _email, _password, _again, _code, _invite, _note]) {
       field.dispose();
     }
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit() => _try(
+    () => switch (_step) {
+      _Step.logIn => _logIn(),
+      _Step.code => _enterCode(_waiting!),
+      _Step.invite => _checkInvite(),
+      _Step.account => _signUp(_waiting!),
+      _Step.made => Future.sync(() => _go(_Step.logIn)),
+    },
+  );
+
+  Future<void> _try(Future<void> Function() act) async {
     if (_busy) return;
     setState(() {
       _busy = true;
       _message = null;
     });
     try {
-      await switch (_step) {
-        _Step.logIn => _logIn(),
-        _Step.code => _enterCode(_waiting!),
-        _Step.invite => _checkInvite(),
-        _Step.account => _signUp(_waiting!),
-      };
+      await act();
     } catch (error) {
       if (mounted) setState(() => _message = describe(error));
     } finally {
@@ -95,6 +111,22 @@ class _SignInPageState extends State<SignInPage> {
     final client = await _connect(_invite.text);
     if (client == null) return;
     _admin = await client.checkInvite(link: _invite.text);
+    _invited = true;
+    _asks = false;
+    _go(_Step.account, client);
+  }
+
+  Future<void> _join() async {
+    if (_relay.text.trim().isEmpty) throw 'enter the relay\'s address first';
+    final client = await _connect(_relay.text);
+    if (client == null) return;
+    final who = await client.whoCanJoin();
+    if (who == WhoCanJoin.invited) {
+      throw 'accounts on this relay are by invitation only: ask whoever runs it for an invite link';
+    }
+    _admin = false;
+    _invited = false;
+    _asks = who == WhoCanJoin.approved;
     _go(_Step.account, client);
   }
 
@@ -103,8 +135,17 @@ class _SignInPageState extends State<SignInPage> {
       throw 'the password needs at least $shortestPassword characters';
     }
     if (_password.text != _again.text) throw 'the two passwords aren\'t the same';
-    await client.signUp(link: _invite.text, email: _email.text, password: _password.text);
-    _enter(client);
+    final waits = await client.signUp(
+      link: _invited ? _invite.text : null,
+      email: _email.text,
+      password: _password.text,
+      note: _asks ? _note.text : null,
+    );
+    if (waits == null) return _enter(client);
+    // Where they'll sign in, once they can.
+    _relay.text = client.relay();
+    _waits = waits;
+    _go(_Step.made);
   }
 
   /// Null if it isn't encrypted and they'd rather not.
@@ -264,25 +305,27 @@ class _SignInPageState extends State<SignInPage> {
                   _field(_pin, 'Relay pin', hint: 'only if it\'s self-signed', last: true),
                 ],
                 _Step.account => _accountFields(),
+                _Step.made => [for (final sentence in whatNext(_waits!, _email.text.trim())) Text(sentence)],
               },
               if (_message != null) ErrorNote(_message!),
               HawkButton(_action, look: Look.primary, onPressed: _busy ? null : _submit),
               if (_step == _Step.logIn) ...[
                 HawkButton('I have an invite', look: Look.ghost, onPressed: _busy ? null : () => _go(_Step.invite)),
+                HawkButton('Join without one', look: Look.ghost, onPressed: _busy ? null : () => _try(_join)),
                 Container(
                   padding: const EdgeInsets.only(top: 12),
                   decoration: const BoxDecoration(border: Border(top: Hawk.hairline)),
                   child: Text(
-                    'Accounts are by invitation only. Your password never leaves this device: it unlocks the key '
+                    'Some relays let people join without an invite: enter its address first. Your password never leaves this device: it unlocks the key '
                     'your screen is encrypted with.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
-              ] else
+              ] else if (_step != _Step.made)
                 HawkButton(
                   'Back',
                   look: Look.ghost,
-                  onPressed: _busy ? null : () => _go(_step == _Step.account ? _Step.invite : _Step.logIn),
+                  onPressed: _busy ? null : () => _go(_step == _Step.account && _invited ? _Step.invite : _Step.logIn),
                 ),
             ],
           ),
@@ -295,13 +338,17 @@ class _SignInPageState extends State<SignInPage> {
     _Step.logIn => 'Sign in',
     _Step.code => 'Confirm it\'s you',
     _Step.invite => 'Use an invite',
+    _Step.account when _asks => 'Ask for an account',
     _Step.account => _admin ? 'Create the admin account' : 'Create your account',
+    _Step.made => _waits!.confirm ? 'Check your email' : 'Your request is sent',
   };
 
   String get _action => switch (_step) {
     _Step.logIn || _Step.code => _busy ? 'Unlocking…' : 'Log in',
     _Step.invite => _busy ? 'Checking…' : 'Continue',
+    _Step.account when _asks => _busy ? 'Asking…' : 'Ask for it',
     _Step.account => _busy ? 'Creating account…' : 'Create account',
+    _Step.made => 'Go to sign in',
   };
 
   List<Widget> _logInFields() => [
@@ -328,6 +375,7 @@ class _SignInPageState extends State<SignInPage> {
   List<Widget> _accountFields() => [
     Text(
       '${_admin ? 'This account will manage ${_waiting!.relay()} and invite others.' : 'On ${_waiting!.relay()}.'} '
+      '${_asks ? 'Whoever runs it has to approve your account before you can sign in. ' : ''}'
       'Nobody can recover a forgotten password: it unlocks the key your screen is encrypted with.',
       style: Theme.of(context).textTheme.bodySmall,
     ),
@@ -338,7 +386,8 @@ class _SignInPageState extends State<SignInPage> {
       autofill: AutofillHints.newPassword,
       secret: true,
     ),
-    _field(_again, 'Password again', autofill: AutofillHints.newPassword, secret: true, last: true),
+    _field(_again, 'Password again', autofill: AutofillHints.newPassword, secret: true, last: !_asks),
+    if (_asks) _field(_note, 'Who you are, for whoever approves it', hint: 'optional: Kim, from work', last: true),
   ];
 
   Widget _field(

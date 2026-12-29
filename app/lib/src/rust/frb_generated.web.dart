@@ -108,6 +108,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WaitingScripts dco_decode_box_autoadd_waiting_scripts(dynamic raw);
 
   @protected
+  Waits dco_decode_box_autoadd_waits(dynamic raw);
+
+  @protected
   Enrollment dco_decode_enrollment(dynamic raw);
 
   @protected
@@ -257,6 +260,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WaitingScripts? dco_decode_opt_box_autoadd_waiting_scripts(dynamic raw);
 
   @protected
+  Waits? dco_decode_opt_box_autoadd_waits(dynamic raw);
+
+  @protected
   List<String>? dco_decode_opt_list_String(dynamic raw);
 
   @protected
@@ -339,6 +345,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WaitingScripts dco_decode_waiting_scripts(dynamic raw);
+
+  @protected
+  Waits dco_decode_waits(dynamic raw);
+
+  @protected
+  WhoCanJoin dco_decode_who_can_join(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -431,6 +443,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   WaitingScripts sse_decode_box_autoadd_waiting_scripts(
     SseDeserializer deserializer,
   );
+
+  @protected
+  Waits sse_decode_box_autoadd_waits(SseDeserializer deserializer);
 
   @protected
   Enrollment sse_decode_enrollment(SseDeserializer deserializer);
@@ -600,6 +615,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  Waits? sse_decode_opt_box_autoadd_waits(SseDeserializer deserializer);
+
+  @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer);
 
   @protected
@@ -692,6 +710,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   WaitingScripts sse_decode_waiting_scripts(SseDeserializer deserializer);
+
+  @protected
+  Waits sse_decode_waits(SseDeserializer deserializer);
+
+  @protected
+  WhoCanJoin sse_decode_who_can_join(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -812,6 +836,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     WaitingScripts self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_box_autoadd_waits(Waits self, SseSerializer serializer);
 
   @protected
   void sse_encode_enrollment(Enrollment self, SseSerializer serializer);
@@ -1021,6 +1048,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_waits(Waits? self, SseSerializer serializer);
+
+  @protected
   void sse_encode_opt_list_String(List<String>? self, SseSerializer serializer);
 
   @protected
@@ -1121,6 +1151,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     WaitingScripts self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_waits(Waits self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_who_can_join(WhoCanJoin self, SseSerializer serializer);
 }
 
 // Section: wire_class

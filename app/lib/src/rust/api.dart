@@ -318,11 +318,14 @@ abstract class Client implements RustOpaqueInterface {
   /// Who that machine is shared with, by address.
   Future<List<Share>> shares({required String fleet, required String machine});
 
-  /// Makes the account the link is for, and signs in to it.
-  Future<void> signUp({
-    required String link,
+  /// Makes the account the invite link is for, or one without a link where
+  /// people can join. Signs in to it, or says what it waits for. `note` is
+  /// for whoever approves it.
+  Future<Waits?> signUp({
+    String? link,
     required String email,
     required String password,
+    String? note,
   });
 
   /// Makes this account's own, if there's none yet. `email` is its address.
@@ -374,6 +377,9 @@ abstract class Client implements RustOpaqueInterface {
   /// Whether to have the numbers of every machine that's online and shares
   /// them, beside those of the open view.
   void watchNumbers({required bool wanted});
+
+  /// Whether people can make an account on this relay without an invite.
+  Future<WhoCanJoin> whoCanJoin();
 
   /// Writes a whole file, over one that's there.
   Future<void> writeFile({required LocalFile to, required String text});
@@ -1813,4 +1819,34 @@ class WaitingScripts {
           scripts == other.scripts &&
           takes == other.takes &&
           ownersSeen == other.ownersSeen;
+}
+
+/// What still has to happen before a new account can sign in.
+class Waits {
+  /// Opening the link sent to its address.
+  final bool confirm;
+  final bool approval;
+
+  const Waits({required this.confirm, required this.approval});
+
+  @override
+  int get hashCode => confirm.hashCode ^ approval.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Waits &&
+          runtimeType == other.runtimeType &&
+          confirm == other.confirm &&
+          approval == other.approval;
+}
+
+/// Who can have an account on a relay.
+enum WhoCanJoin {
+  /// Only with an invite link.
+  invited,
+
+  /// Anyone, once somebody who runs the relay approves.
+  approved,
+  anyone,
 }

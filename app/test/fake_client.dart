@@ -84,8 +84,17 @@ class FakeClient implements Client {
   }
 
   @override
-  Future<void> signUp({required String link, required String email, required String password}) async =>
-      calls.add('$email signed up with $password');
+  Future<Waits?> signUp({String? link, required String email, required String password, String? note}) async {
+    calls.add('$email signed up with $password${note == null ? '' : ', as $note'}');
+    return waits;
+  }
+
+  /// What a new account waits for.
+  Waits? waits;
+  WhoCanJoin who = WhoCanJoin.invited;
+
+  @override
+  Future<WhoCanJoin> whoCanJoin() async => who;
 
   @override
   String? session() => 'the session';

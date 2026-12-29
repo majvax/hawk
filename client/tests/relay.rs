@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hawk_client::alerts::{Alerts, Heard};
-use hawk_client::api::{Api, ApiError, Compatibility, LogIn, RelayAddress};
+use hawk_client::api::{Api, ApiError, Compatibility, LogIn, RelayAddress, SignUp, SignedIn, Waits, Who};
 use hawk_client::account::Identity;
 use hawk_client::client::{Client, News, Numbers, Settings};
 use hawk_client::crypto::{AesKey, counter_nonce, from_base64, to_base64};
@@ -243,6 +243,10 @@ async fn news<T>(told: &mut tokio::sync::mpsc::Receiver<News>, mut wanted: impl 
     .await
 }
 
+async fn sign_up(relay: &Relay, api: &Api) -> SignedIn {
+    api.sign_up(Some(&relay.invite), EMAIL, PASSWORD, None).await.unwrap().done().unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a built relay in HAWK_RELAY_BIN"]
 async fn a_cut_link_comes_back_with_its_view() {
@@ -250,7 +254,7 @@ async fn a_cut_link_comes_back_with_its_view() {
     let link = Link::to(&relay).await;
     let address = RelayAddress::parse(&format!("https://localhost:{}", link.port)).unwrap();
     let api = Arc::new(Api::new(address, Some(relay.pin), None).unwrap());
-    api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    sign_up(&relay, &api).await;
     let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
     let (mut machine, code) = enroll(&relay, &api, &me.identity).await;
     let owner = Identity::from_pkcs8(me.identity.to_pkcs8(), me.identity.public_key()).unwrap();
@@ -286,7 +290,7 @@ async fn a_cut_link_comes_back_with_its_view() {
 async fn a_machines_numbers_come_without_watching_it() {
     let relay = Relay::start();
     let api = Arc::new(relay.api(Some(relay.pin)));
-    api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    sign_up(&relay, &api).await;
     let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
     let (mut machine, code) = enroll(&relay, &api, &me.identity).await;
     let owner = Identity::from_pkcs8(me.identity.to_pkcs8(), me.identity.public_key()).unwrap();
@@ -321,7 +325,7 @@ async fn a_machines_numbers_come_without_watching_it() {
 async fn a_machines_shells_are_reached_beside_its_view() {
     let relay = Relay::start();
     let api = Arc::new(relay.api(Some(relay.pin)));
-    api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    sign_up(&relay, &api).await;
     let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
     let (mut machine, code) = enroll(&relay, &api, &me.identity).await;
     let owner = Identity::from_pkcs8(me.identity.to_pkcs8(), me.identity.public_key()).unwrap();
@@ -367,7 +371,7 @@ async fn a_machines_shells_are_reached_beside_its_view() {
 async fn tags_come_back_with_the_machine() {
     let relay = Relay::start();
     let api = Arc::new(relay.api(Some(relay.pin)));
-    api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    sign_up(&relay, &api).await;
     let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
     let (_machine, _) = enroll(&relay, &api, &me.identity).await;
     let (_client, mut told) = Client::start(Arc::clone(&api), me.identity, Settings::default());
@@ -386,7 +390,7 @@ async fn tags_come_back_with_the_machine() {
 async fn saved_scripts_are_there_after_signing_in_again() {
     let relay = Relay::start();
     let api = relay.api(Some(relay.pin));
-    let me = api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap().identity;
+    let me = sign_up(&relay, &api).await.identity;
     let save = async |header: &str, script: &str, replaces: Option<i64>| {
         let sealed = to_base64(&saved::seal(&me, "one", header, script));
         api.text(Method::PUT, "/api/account/scripts/one", Some(&json!({ "sealed": sealed, "replaces": replaces }))).await
@@ -415,7 +419,7 @@ async fn saved_scripts_are_there_after_signing_in_again() {
 async fn a_phone_hears_alerts_with_the_app_closed() {
     let relay = Relay::start();
     let api = relay.api(Some(relay.pin));
-    api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    sign_up(&relay, &api).await;
     let Ok(LogIn::Done(_)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
     let added: Value = api.post("/api/alert-ways", &json!({ "kind": "app", "name": "Phone" })).await.unwrap();
     let (id, token) = (added["id"].as_str().unwrap(), added["token"].as_str().unwrap());
@@ -471,7 +475,7 @@ async fn a_phone_hears_alerts_with_the_app_closed() {
 async fn an_owner_installs_an_update_without_a_view() {
     let relay = Relay::start();
     let api = Arc::new(relay.api(Some(relay.pin)));
-    api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    sign_up(&relay, &api).await;
     let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
     let (mut machine, code) = enroll(&relay, &api, &me.identity).await;
     let owner = Identity::from_pkcs8(me.identity.to_pkcs8(), me.identity.public_key()).unwrap();
@@ -504,7 +508,7 @@ async fn a_client_signs_in_and_views_a_machine() {
     let api = relay.api(Some(relay.pin));
     assert_eq!(api.compatibility().await.unwrap(), Compatibility::Same);
     assert_eq!(api.session().await.unwrap(), None);
-    api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    sign_up(&relay, &api).await;
     api.log_out().await.unwrap();
     assert!(api.token().is_none());
 
@@ -621,7 +625,7 @@ async fn a_client_signs_in_and_views_a_machine() {
 async fn the_relay_takes_what_who_may_signs() {
     let relay = Relay::start();
     let api = relay.api(Some(relay.pin));
-    let me = api.sign_up(&relay.invite, EMAIL, PASSWORD).await.unwrap();
+    let me = sign_up(&relay, &api).await;
     let (_machine, code) = enroll(&relay, &api, &me.identity).await;
     let (_sender, mut receiver) = socket::connect(&api).await.unwrap();
     let Event::Snapshot { machines, .. } = next_event(&mut receiver).await else { panic!("no snapshot first") };
@@ -633,7 +637,8 @@ async fn the_relay_takes_what_who_may_signs() {
     assert!(!theirs.invite(invite["token"].as_str().unwrap()).await.unwrap().grants_admin);
     // The admin's own is used up.
     assert!(matches!(theirs.invite(&relay.invite).await, Err(ApiError::DeadInvite)));
-    let friend = theirs.sign_up(invite["token"].as_str().unwrap(), "friend@example.com", PASSWORD).await.unwrap();
+    let invite = invite["token"].as_str();
+    let friend = theirs.sign_up(invite, "friend@example.com", PASSWORD, None).await.unwrap().done().unwrap();
     let person: Value = api.post("/api/users/lookup", &json!({ "email": "friend@example.com" })).await.unwrap();
     let key = person["publicKey"].as_str().unwrap();
     assert_eq!(key, to_base64(friend.identity.public_key()));
@@ -697,4 +702,32 @@ async fn the_relay_takes_what_who_may_signs() {
         }
     }
     assert!(fleets::read(&theirs, &list.fleet.id, None, 0).await.is_err());
+}
+
+/// Without an invite, on a relay where people ask and are approved.
+#[tokio::test]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn whoever_is_approved_can_sign_in() {
+    let relay = Relay::start();
+    let api = relay.api(Some(relay.pin));
+    sign_up(&relay, &api).await;
+    let theirs = relay.api(Some(relay.pin));
+    let ask = async || theirs.sign_up(None, "kim@example.com", PASSWORD, Some("Kim, from work")).await;
+    assert_eq!(theirs.who_can_join().await.unwrap(), Who::Invited);
+    assert!(matches!(ask().await, Err(ApiError::Refused { status: 403, .. })));
+
+    api.submit(Method::PUT, "/api/admin/settings", &json!({ "joining.who": "approved" })).await.unwrap();
+    assert_eq!(theirs.who_can_join().await.unwrap(), Who::Approved);
+    let Ok(SignUp::Waits(waits)) = ask().await else { panic!("in at once") };
+    assert_eq!(waits, Waits { confirm: false, approval: true });
+    assert!(theirs.token().is_none());
+    let refused = theirs.log_in("kim@example.com", PASSWORD).await;
+    assert!(matches!(refused, Err(ApiError::Refused { status: 403, .. })));
+
+    let asking: Value = api.get("/api/admin/asking").await.unwrap();
+    assert_eq!(asking["asking"][0]["note"], "Kim, from work");
+    let path = format!("/api/admin/asking/{}", asking["asking"][0]["id"]);
+    api.submit(Method::POST, &path, &json!({})).await.unwrap();
+    // The key made when asking is there.
+    assert!(matches!(theirs.log_in("kim@example.com", PASSWORD).await, Ok(LogIn::Done(_))));
 }

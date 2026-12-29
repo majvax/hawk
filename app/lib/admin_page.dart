@@ -31,10 +31,14 @@ class AdminPage extends StatefulWidget {
 }
 
 class _AdminPageState extends State<AdminPage> with Asking {
-  static const _users = '/api/admin/users', _invites = '/api/admin/invites';
+  static const _users = '/api/admin/users', _invites = '/api/admin/invites', _askers = '/api/admin/asking';
 
   List<Json>? _userList;
   List<Json>? _inviteList;
+
+  /// Those who asked for an account, and whether people can ask now.
+  List<Json>? _askerList;
+  bool _open = false;
 
   /// Everyone's; null when this relay's settings don't show them
   /// (relay/src/sight.rs).
@@ -64,12 +68,16 @@ class _AdminPageState extends State<AdminPage> with Asking {
         read('accounts.see', _users),
         read('accounts.invite', _invites),
         read('activity.machines', '/api/admin/machines'),
+        read('accounts.approve', _askers),
       ]);
       if (!mounted) return;
       setState(() {
         _userList = (all[0] as List?)?.cast();
         _inviteList = (all[1] as List?)?.cast();
         _machines = (all[2] as List?)?.cast();
+        final asking = all[3] as Json?;
+        _askerList = (asking?['asking'] as List?)?.cast();
+        _open = asking?['open'] == true;
       });
     } catch (failure) {
       if (mounted) setState(() => error = describe(failure));
@@ -103,6 +111,7 @@ class _AdminPageState extends State<AdminPage> with Asking {
         ),
         MetricStrip(_figures()),
         if (error case final error?) Padding(padding: const EdgeInsets.all(14), child: ErrorNote(error)),
+        if (_askerList case final asking? when _open || asking.isNotEmpty) _askingSection(asking),
         if (_may('accounts.invite')) _inviteSection(),
         if (_may('settings.see')) RelaySettingsSections(client: client, onChanged: () => unawaited(_changed())),
         if (_may('accounts.see'))
@@ -157,14 +166,53 @@ class _AdminPageState extends State<AdminPage> with Asking {
       figure('Run the relay', count((user) => user['operator'] == true)),
       figure('Two-factor', users == null ? '—' : '${count((user) => user['mfa'] == true)}/${users.length}'),
       figure('Pending invites', '${_inviteList?.length ?? '—'}'),
+      if (_askerList case final asking? when _open || asking.isNotEmpty) figure('Asking to join', '${asking.length}'),
     ];
   }
+
+  Widget _askingSection(List<Json> asking) => Section(
+    'Asking to join',
+    about:
+        'They can\'t do anything until you let them in. Anyone can type any name: check that it\'s who you think. '
+        'Refusing deletes what they entered.',
+    children: [
+      if (asking.isEmpty)
+        const Prose('Nobody waits for an answer.')
+      else
+        Rows([
+          for (final one in asking)
+            (
+              title: one['email']! as String,
+              tag: one['confirmed'] == true ? null : const Tag('Email not confirmed', tone: Hawk.warn),
+              details: ['asked ${formatAgo(one['askedAt']! as int)}', ?one['note'] as String?].join('  '),
+              action: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  HawkButton(
+                    'Approve',
+                    small: true,
+                    onPressed: busy ? null : () => _do('POST', '$_askers/${one['id']}'),
+                  ),
+                  ConfirmButton(
+                    'Refuse',
+                    key: ValueKey(one['id']),
+                    confirm: 'Refuse them',
+                    small: true,
+                    onConfirm: busy ? null : () => _do('DELETE', '$_askers/${one['id']}'),
+                  ),
+                ],
+              ),
+            ),
+        ]),
+    ],
+  );
 
   Widget _inviteSection() {
     final invites = _inviteList;
     return Section(
       'Invites',
-      about: 'Accounts are by invitation only. Each link creates one account, once.',
+      about: 'Each link makes one account, once, and nobody has to approve it.',
       children: [
         Align(
           alignment: Alignment.centerLeft,

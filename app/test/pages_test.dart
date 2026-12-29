@@ -134,6 +134,45 @@ void main() {
     }
   }, variant: both);
 
+  testWidgets('people ask for an account where they can', (tester) async {
+    sized(tester, phone);
+    final client = FakeClient();
+    await tester.pumpWidget(HawkApp(home: SignInPage(create: ({required relay, pin}) => client)));
+    Future<void> fill(int field, String text) => tester.enterText(find.byType(TextField).at(field), text);
+
+    await fill(0, '');
+    await press(tester, 'JOIN WITHOUT ONE');
+    expect(find.textContaining('address first'), findsWidgets);
+    await fill(0, 'relay.example.com');
+    await press(tester, 'JOIN WITHOUT ONE');
+    expect(find.textContaining('by invitation only'), findsOneWidget);
+
+    client.who = WhoCanJoin.approved;
+    client.waits = const Waits(confirm: true, approval: true);
+    await press(tester, 'JOIN WITHOUT ONE');
+    expect(find.text('Ask for an account'), findsOneWidget);
+    await fill(0, 'kim@example.com');
+    await fill(1, 'long enough now');
+    await fill(2, 'long enough now');
+    await fill(3, 'Kim, from work');
+    await picture(tester, 'ask-to-join');
+    await press(tester, 'ASK FOR IT');
+    expect(client.calls, ['kim@example.com signed up with long enough now, as Kim, from work']);
+    expect(find.text('Check your email'), findsOneWidget);
+    expect(find.textContaining('a link to kim@example.com'), findsOneWidget);
+    expect(find.textContaining('has to approve'), findsOneWidget);
+    await press(tester, 'GO TO SIGN IN');
+    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.text('https://relay.example.com'), findsOneWidget);
+
+    // Not through the invite's step.
+    client.who = WhoCanJoin.anyone;
+    await press(tester, 'JOIN WITHOUT ONE');
+    expect(find.text('Create your account'), findsOneWidget);
+    await press(tester, 'BACK');
+    expect(find.text('Sign in'), findsOneWidget);
+  });
+
   testWidgets('an invite makes an account', (tester) async {
     sized(tester, debugDefaultTargetPlatformOverride == TargetPlatform.android ? phone : desktop);
     kept = Kept(FakeVault());
@@ -1300,6 +1339,13 @@ void main() {
         'GET $invites': [
           {'id': 5, 'createdAt': seconds, 'expiresAt': seconds + 604800},
         ],
+        'GET /api/admin/asking': {
+          'open': true,
+          'asking': [
+            {'id': 7, 'email': 'kim@example.com', 'note': 'Kim, from work', 'askedAt': seconds, 'confirmed': true},
+            {'id': 8, 'email': 'lee@example.com', 'note': null, 'askedAt': seconds, 'confirmed': false},
+          ],
+        },
         'GET $settings': {
           'parts': [
             {'name': 'Security', 'about': 'Who may use this relay, and how they prove it\'s them.'},
@@ -1365,6 +1411,12 @@ void main() {
       await press(tester, 'REVOKE');
       await press(tester, 'CONFIRM');
       expectSent(client, ('DELETE $invites/5', null));
+      expect(find.textContaining('Kim, from work'), findsOneWidget);
+      await press(tester, 'APPROVE');
+      expectSent(client, ('POST /api/admin/asking/7', null));
+      await press(tester, 'REFUSE');
+      await press(tester, 'REFUSE THEM');
+      expectSent(client, ('DELETE /api/admin/asking/7', null));
 
       await press(tester, 'Two-factor for every account');
       expectSent(client, ('PUT $settings', {'security.two-factor': 'on'}));

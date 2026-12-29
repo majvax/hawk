@@ -274,7 +274,7 @@ fn now() -> i64 {
 async fn signed_up() -> (World, Api, Identity) {
     let (world, invite) = World::start();
     let api = Api::new(RelayAddress::parse(&world.address).unwrap(), None, None).unwrap();
-    api.sign_up(&invite, EMAIL, PASSWORD).await.unwrap();
+    api.sign_up(Some(&invite), EMAIL, PASSWORD, None).await.unwrap();
     let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("sign-in failed") };
     let me = me.identity;
 

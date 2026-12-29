@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1692267648;
+  int get rustContentHash => 328924061;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -380,11 +380,12 @@ abstract class RustLibApi extends BaseApi {
     required String machine,
   });
 
-  Future<void> crateApiClientSignUp({
+  Future<Waits?> crateApiClientSignUp({
     required Client that,
-    required String link,
+    String? link,
     required String email,
     required String password,
+    String? note,
   });
 
   Future<void> crateApiClientStartFleet({
@@ -447,6 +448,8 @@ abstract class RustLibApi extends BaseApi {
   });
 
   void crateApiClientWatchNumbers({required Client that, required bool wanted});
+
+  Future<WhoCanJoin> crateApiClientWhoCanJoin({required Client that});
 
   Future<void> crateApiClientWriteFile({
     required Client that,
@@ -2728,11 +2731,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
-  Future<void> crateApiClientSignUp({
+  Future<Waits?> crateApiClientSignUp({
     required Client that,
-    required String link,
+    String? link,
     required String email,
     required String password,
+    String? note,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2742,9 +2746,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          sse_encode_String(link, serializer);
+          sse_encode_opt_String(link, serializer);
           sse_encode_String(email, serializer);
           sse_encode_String(password, serializer);
+          sse_encode_opt_String(note, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -2753,11 +2758,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_opt_box_autoadd_waits,
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiClientSignUpConstMeta,
-        argValues: [that, link, email, password],
+        argValues: [that, link, email, password, note],
         apiImpl: this,
       ),
     );
@@ -2765,7 +2770,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiClientSignUpConstMeta => const TaskConstMeta(
     debugName: "Client_sign_up",
-    argNames: ["that", "link", "email", "password"],
+    argNames: ["that", "link", "email", "password", "note"],
   );
 
   @override
@@ -3217,6 +3222,37 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<WhoCanJoin> crateApiClientWhoCanJoin({required Client that}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerClient(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 81,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_who_can_join,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiClientWhoCanJoinConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiClientWhoCanJoinConstMeta =>
+      const TaskConstMeta(debugName: "Client_who_can_join", argNames: ["that"]);
+
+  @override
   Future<void> crateApiClientWriteFile({
     required Client that,
     required LocalFile to,
@@ -3235,7 +3271,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 81,
+            funcId: 82,
             port: port_,
           );
         },
@@ -3264,7 +3300,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 82,
+            funcId: 83,
             port: port_,
           );
         },
@@ -3291,7 +3327,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 83,
+            funcId: 84,
             port: port_,
           );
         },
@@ -3319,7 +3355,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 84,
+            funcId: 85,
             port: port_,
           );
         },
@@ -3346,7 +3382,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 85,
+            funcId: 86,
             port: port_,
           );
         },
@@ -3373,7 +3409,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 86,
+            funcId: 87,
             port: port_,
           );
         },
@@ -3676,6 +3712,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   WaitingScripts dco_decode_box_autoadd_waiting_scripts(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_waiting_scripts(raw);
+  }
+
+  @protected
+  Waits dco_decode_box_autoadd_waits(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_waits(raw);
   }
 
   @protected
@@ -4126,6 +4168,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Waits? dco_decode_opt_box_autoadd_waits(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_waits(raw);
+  }
+
+  @protected
   List<String>? dco_decode_opt_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_list_String(raw);
@@ -4479,6 +4527,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Waits dco_decode_waits(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return Waits(
+      confirm: dco_decode_bool(arr[0]),
+      approval: dco_decode_bool(arr[1]),
+    );
+  }
+
+  @protected
+  WhoCanJoin dco_decode_who_can_join(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return WhoCanJoin.values[raw as int];
+  }
+
+  @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var inner = sse_decode_String(deserializer);
@@ -4795,6 +4861,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_waiting_scripts(deserializer));
+  }
+
+  @protected
+  Waits sse_decode_box_autoadd_waits(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_waits(deserializer));
   }
 
   @protected
@@ -5464,6 +5536,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Waits? sse_decode_opt_box_autoadd_waits(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_waits(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   List<String>? sse_decode_opt_list_String(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -5862,6 +5945,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Waits sse_decode_waits(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_confirm = sse_decode_bool(deserializer);
+    var var_approval = sse_decode_bool(deserializer);
+    return Waits(confirm: var_confirm, approval: var_approval);
+  }
+
+  @protected
+  WhoCanJoin sse_decode_who_can_join(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return WhoCanJoin.values[inner];
+  }
+
+  @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
     SseSerializer serializer,
@@ -6222,6 +6320,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_waiting_scripts(self, serializer);
+  }
+
+  @protected
+  void sse_encode_box_autoadd_waits(Waits self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_waits(self, serializer);
   }
 
   @protected
@@ -6758,6 +6862,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_waits(Waits? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_waits(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_list_String(
     List<String>? self,
     SseSerializer serializer,
@@ -7064,6 +7178,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_waiting_script(self.scripts, serializer);
     sse_encode_Map_String_list_String_None(self.takes, serializer);
     sse_encode_Map_String_String_None(self.ownersSeen, serializer);
+  }
+
+  @protected
+  void sse_encode_waits(Waits self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.confirm, serializer);
+    sse_encode_bool(self.approval, serializer);
+  }
+
+  @protected
+  void sse_encode_who_can_join(WhoCanJoin self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 }
 
@@ -7543,16 +7670,20 @@ class ClientImpl extends RustOpaque implements Client {
     machine: machine,
   );
 
-  /// Makes the account the link is for, and signs in to it.
-  Future<void> signUp({
-    required String link,
+  /// Makes the account the invite link is for, or one without a link where
+  /// people can join. Signs in to it, or says what it waits for. `note` is
+  /// for whoever approves it.
+  Future<Waits?> signUp({
+    String? link,
     required String email,
     required String password,
+    String? note,
   }) => RustLib.instance.api.crateApiClientSignUp(
     that: this,
     link: link,
     email: email,
     password: password,
+    note: note,
   );
 
   /// Makes this account's own, if there's none yet. `email` is its address.
@@ -7636,6 +7767,10 @@ class ClientImpl extends RustOpaque implements Client {
   /// them, beside those of the open view.
   void watchNumbers({required bool wanted}) => RustLib.instance.api
       .crateApiClientWatchNumbers(that: this, wanted: wanted);
+
+  /// Whether people can make an account on this relay without an invite.
+  Future<WhoCanJoin> whoCanJoin() =>
+      RustLib.instance.api.crateApiClientWhoCanJoin(that: this);
 
   /// Writes a whole file, over one that's there.
   Future<void> writeFile({required LocalFile to, required String text}) =>
