@@ -1,0 +1,23 @@
+{
+  "choices": [
+    {"key": "shell.enabled", "label": "Terminals and scripts", "hawk": "false", "values": [["true", "On", "Anyone who gets into your Hawk account can run programs here."], ["false", "Off", ""]]},
+    {"key": "shell.system", "label": "Terminals as System", "hawk": "false", "values": [["true", "On", "Anyone who gets into your Hawk account can take over this whole computer, every account on it included."], ["false", "Off", ""]]},
+    {"key": "files.enabled", "label": "Files", "hawk": "false", "values": [["true", "On", "Anyone who gets into your Hawk account can put files on this computer, and take those in its Hawk folder."], ["false", "Off", ""]]},
+    {"key": "displays.shareable", "label": "Screens", "hawk": "all", "values": [["all", "All of them", "Whoever watches can see every screen, not only the main one."], ["primary", "Only the main one", ""]]},
+    {"key": "clipboard.mode", "label": "Clipboard", "hawk": "pull", "values": [["sync", "Every copy is sent", "Whoever is connected gets everything you copy here, passwords too."], ["pull", "Read when asked", "Whoever is connected can read what you last copied here."], ["off", "Off", ""]]},
+    {"key": "update.policy", "label": "New versions of Hawk", "hawk": "notify", "values": [["auto", "By themselves", "New versions install without asking you. Only those signed by Hawk do."], ["notify", "When you say so", ""]]},
+    {"key": "remote.loosen", "label": "Turning these on from afar", "hawk": "machine", "values": [["auto", "At once", "Anyone who gets into your Hawk account can turn on terminals, files and the rest, with nobody at this computer."], ["wait", "After a wait", "This computer's fleet can turn on terminals, files and the rest a day later, with nobody at this computer."], ["machine", "Never", ""]]},
+    {"key": "remote.access", "label": "New access counts", "hawk": "auto", "values": [["auto", "At once", "Someone who is given access here has it before anyone can stop it."], ["wait", "After a wait", "Someone who is given access here has it a day later, unless it's stopped."], ["accept", "Once accepted", ""]]}
+  ],
+  "cases": [
+    {"name": "as recommended", "relay": {}, "counts": {}, "now": {}, "looser": []},
+    {"name": "terminals and files", "relay": {}, "counts": {}, "now": {"shell.enabled": "true", "files.enabled": "true"}, "looser": [["shell.enabled", "false", false], ["files.enabled", "false", false]]},
+    {"name": "as System, which takes terminals", "relay": {}, "counts": {}, "now": {"shell.system": "true"}, "looser": []},
+    {"name": "as System", "relay": {}, "counts": {}, "now": {"shell.enabled": "true", "shell.system": "true"}, "looser": [["shell.enabled", "false", false], ["shell.system", "false", false]]},
+    {"name": "halfway", "relay": {}, "counts": {}, "now": {"remote.loosen": "wait", "remote.access": "accept"}, "looser": [["remote.loosen", "machine", false]]},
+    {"name": "a relay that is stricter", "relay": {"remote.access": "wait", "clipboard.mode": "off"}, "counts": {"remote.access": "wait", "clipboard.mode": "off"}, "now": {"clipboard.mode": "sync"}, "looser": [["clipboard.mode", "off", true], ["remote.access", "wait", true]]},
+    {"name": "stricter still than the relay", "relay": {"remote.access": "wait"}, "counts": {"remote.access": "wait"}, "now": {"remote.access": "accept"}, "looser": []},
+    {"name": "a relay that would open computers", "relay": {"shell.enabled": "true", "remote.loosen": "auto", "clipboard.mode": "sync", "update.policy": "auto"}, "counts": {}, "now": {"shell.enabled": "true"}, "looser": [["shell.enabled", "false", false]]},
+    {"name": "what isn't known", "relay": {"remote.access": "never", "screen.off": "yes", "displays.shareable": "primary"}, "counts": {"displays.shareable": "primary"}, "now": {"update.policy": "off", "clipboard.mode": "?"}, "looser": [["displays.shareable", "primary", true]]}
+  ]
+}
