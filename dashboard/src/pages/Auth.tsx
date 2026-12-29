@@ -1,6 +1,7 @@
 import { type FormEvent, type JSX, type ReactNode, useEffect, useState } from "react";
 
-import { ApiError, type InviteInfo, type User, getInvite, verifyEmail } from "../api.js";
+import { ApiError, type InviteInfo, type User, getInvite, getJoining, verifyEmail } from "../api.js";
+import { type Joining, type Waits, offer, whatNext } from "../joining.js";
 import { type Entered, type Identity, type LoginStep, logIn, logOut, signUp, unlock } from "../security/keys.js";
 import {
   STANDALONE,
@@ -28,6 +29,15 @@ function errorMessage(error: unknown): string {
 function signInError(error: unknown): string {
   const disabled = error instanceof ApiError && error.status === 403 && error.message === "not allowed";
   return disabled ? "this account is disabled" : errorMessage(error);
+}
+
+// Who can join this relay; null until it says.
+function useJoining(): Joining | null {
+  const [joining, setJoining] = useState<Joining | null>(null);
+  useEffect(() => {
+    getJoining().then(setJoining, () => setJoining({ who: "invited", confirm: false }));
+  }, []);
+  return joining;
 }
 
 // Every signed-out screen: the mark large on the left, the form on the
@@ -70,11 +80,19 @@ function AuthFrame({
   );
 }
 
-export function LoginPage({ onLogin }: { onLogin: (entered: Entered) => void }): JSX.Element {
+export function LoginPage({
+  onLogin,
+  onJoin,
+}: {
+  onLogin: (entered: Entered) => void;
+  onJoin: () => void;
+}): JSX.Element {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const joining = useJoining();
+  const join = joining === null ? null : offer(joining);
   // Set once the password was right and a second factor is still needed.
   const [second, setSecond] = useState<SecondFactor | null>(null);
 
@@ -136,8 +154,13 @@ export function LoginPage({ onLogin }: { onLogin: (entered: Entered) => void }):
       <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
         {busy ? "Unlocking…" : "Log in"}
       </button>
+      {join !== null && (
+        <button type="button" className="btn btn-block" onClick={onJoin}>
+          {join}
+        </button>
+      )}
       <p className="auth-foot">
-        Accounts are by invitation only. Ask this relay's admin for an invite link. Your password never leaves this
+        {join === null && "Accounts are by invitation only. Ask this relay's admin for an invite link. "}Your password never leaves this
         browser: it unlocks the key your screen is encrypted with. Setting up? Read the{" "}
         <a href={docsUrl("/docs")} target={STANDALONE ? "_blank" : undefined} rel="noopener">
           docs
@@ -338,11 +361,11 @@ function SecondStep({
 // A verification link from an email, opened in whichever browser: it
 // needs no session.
 export function VerifyEmailPage({ token, onDone }: { token: string; onDone: () => void }): JSX.Element {
-  const [state, setState] = useState<"checking" | "done" | string>("checking");
+  const [state, setState] = useState<"checking" | "done" | "approval" | string>("checking");
 
   useEffect(() => {
     verifyEmail(token).then(
-      () => setState("done"),
+      ({ approval }) => setState(approval ? "approval" : "done"),
       (caught: unknown) => setState(errorMessage(caught)),
     );
   }, [token]);
@@ -354,14 +377,18 @@ export function VerifyEmailPage({ token, onDone }: { token: string; onDone: () =
       </AuthFrame>
     );
   }
+  const confirmed = state === "done" || state === "approval";
   return (
-    <AuthFrame title={state === "done" ? "Email confirmed" : "Link not valid"}>
-      {state === "done" ? (
-        <Alert ok>Your email address is confirmed. Machines can now be shared with this account.</Alert>
+    <AuthFrame title={confirmed ? "Email confirmed" : "Link not valid"}>
+      {confirmed ? (
+        <Alert ok>
+          Your email address is confirmed.{" "}
+          {state === "approval"
+            ? "Whoever runs this relay still has to approve your account. You'll get an email when they have."
+            : "Machines can now be shared with this account."}
+        </Alert>
       ) : (
-        <p className="prose">
-          {state}. Sign in and ask for a new link from the notice at the top of the dashboard.
-        </p>
+        <p className="prose">{state}. Sign in to get a new one.</p>
       )}
       <button type="button" className="btn btn-primary btn-block" onClick={onDone}>
         Continue
@@ -427,18 +454,32 @@ export function UnlockPage({
   );
 }
 
-export function SignupPage({ token, onSignup }: { token: string; onSignup: (entered: Entered) => void }): JSX.Element {
+// With an invite's token, or null to join without one.
+export function SignupPage({
+  token,
+  onSignup,
+  onLeave,
+}: {
+  token: string | null;
+  onSignup: (entered: Entered) => void;
+  onLeave: () => void;
+}): JSX.Element {
+  const joining = useJoining();
   const [invite, setInvite] = useState<InviteInfo | "invalid" | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [waits, setWaits] = useState<Waits | null>(null);
 
   useEffect(() => {
-    getInvite(token).then(setInvite, () => setInvite("invalid"));
+    if (token !== null) getInvite(token).then(setInvite, () => setInvite("invalid"));
   }, [token]);
 
+  // Somebody has to approve it.
+  const asks = token === null && joining?.who === "approved";
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     if (password !== confirm) {
@@ -448,7 +489,9 @@ export function SignupPage({ token, onSignup }: { token: string; onSignup: (ente
     setBusy(true);
     setError(null);
     try {
-      onSignup(await signUp(token, email, password));
+      const made = await signUp(token, email, password, asks ? note : "");
+      if ("waits" in made) setWaits(made.waits);
+      else onSignup(made);
     } catch (caught) {
       setError(errorMessage(caught));
     } finally {
@@ -456,9 +499,33 @@ export function SignupPage({ token, onSignup }: { token: string; onSignup: (ente
     }
   };
 
-  if (invite === null) {
+  if (waits !== null) {
     return (
-      <AuthFrame title="Checking invite">
+      <AuthFrame title={waits.confirm ? "Check your email" : "Your request is sent"}>
+        {whatNext(waits, email.trim()).map((sentence) => (
+          <p key={sentence} className="prose">
+            {sentence}
+          </p>
+        ))}
+        <button type="button" className="btn btn-block" onClick={onLeave}>
+          Go to sign in
+        </button>
+      </AuthFrame>
+    );
+  }
+  if (token === null && joining?.who === "invited") {
+    return (
+      <AuthFrame title="By invitation only">
+        <p className="prose">This relay doesn't let people join by themselves. Ask whoever runs it for an invite link.</p>
+        <button type="button" className="btn btn-block" onClick={onLeave}>
+          Go to sign in
+        </button>
+      </AuthFrame>
+    );
+  }
+  if (token === null ? joining === null : invite === null) {
+    return (
+      <AuthFrame title={token === null ? "One moment" : "Checking invite"}>
         <p className="muted">One moment…</p>
       </AuthFrame>
     );
@@ -474,12 +541,14 @@ export function SignupPage({ token, onSignup }: { token: string; onSignup: (ente
     );
   }
 
+  const grantsAdmin = invite !== null && invite.grantsAdmin;
   return (
     <AuthFrame
-      title={invite.grantsAdmin ? "Create the admin account" : "Create your account"}
+      title={grantsAdmin ? "Create the admin account" : asks ? "Ask for an account" : "Create your account"}
       onSubmit={(e) => void submit(e)}
     >
-      {invite.grantsAdmin && <p className="prose">This account will manage this Hawk server and invite others.</p>}
+      {grantsAdmin && <p className="prose">This account will manage this Hawk server and invite others.</p>}
+      {asks && <p className="prose">Whoever runs this relay has to approve it before you can sign in.</p>}
       <label className="field">
         <span className="label">Email</span>
         <input
@@ -516,10 +585,28 @@ export function SignupPage({ token, onSignup }: { token: string; onSignup: (ente
           required
         />
       </label>
+      {asks && (
+        <label className="field">
+          <span className="label">Who you are</span>
+          <input
+            className="input"
+            maxLength={200}
+            placeholder="Optional. For example: Kim, from work"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <span className="field-hint">For whoever approves it.</span>
+        </label>
+      )}
       {error !== null && <Alert>{error}</Alert>}
       <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
-        {busy ? "Creating account…" : "Create account"}
+        {busy ? "One moment…" : asks ? "Ask for it" : "Create account"}
       </button>
+      {token === null && (
+        <button type="button" className="btn btn-ghost btn-block" onClick={onLeave}>
+          Back to sign in
+        </button>
+      )}
     </AuthFrame>
   );
 }

@@ -22,6 +22,7 @@ import { type ConnectionStatus, type Dashboard, useDashboard } from "./useDashbo
 
 // The dashboard's own address: "/" is the website's on a relay that has both.
 const HOME = "/dashboard";
+const JOIN = "/join";
 
 type Tab = "machines" | "fleets" | "scripts" | "settings" | "admin";
 
@@ -48,6 +49,8 @@ function SignedOutOrIn(): JSX.Element {
   // be unlocked with the password.
   const [identity, setIdentity] = useState<Identity | null | undefined>(undefined);
   const [inviteToken, setInviteToken] = useState(inviteTokenFromPath);
+  // Making an account without an invite.
+  const [joins, setJoins] = useState(window.location.pathname === JOIN);
   const [verifyToken, setVerifyToken] = useState(verifyTokenFromPath);
 
   const recheckSession = useCallback((): void => {
@@ -68,12 +71,16 @@ function SignedOutOrIn(): JSX.Element {
     void getSession().then((session) => session !== null && setUser(session), () => {});
   }, []);
 
+  // Leave /invite/<token> so a reload doesn't show the signup page again.
+  const leaveSignup = (): void => {
+    if (inviteToken === null && !joins) return;
+    window.history.replaceState(null, "", HOME);
+    setInviteToken(null);
+    setJoins(false);
+  };
+
   const enter = ({ user: next, identity: unlocked }: { user: User; identity: Identity }): void => {
-    // Leave /invite/<token> so a reload doesn't show the signup page again.
-    if (inviteToken !== null) {
-      window.history.replaceState(null, "", HOME);
-      setInviteToken(null);
-    }
+    leaveSignup();
     setIdentity(unlocked);
     setUser(next);
   };
@@ -95,7 +102,9 @@ function SignedOutOrIn(): JSX.Element {
       />
     );
   }
-  if (inviteToken !== null && user !== undefined) return <SignupPage token={inviteToken} onSignup={enter} />;
+  if (inviteToken !== null && user !== undefined) {
+    return <SignupPage token={inviteToken} onSignup={enter} onLeave={leaveSignup} />;
+  }
   if (user === undefined || identity === undefined) {
     return (
       <div className="splash" aria-busy>
@@ -104,7 +113,18 @@ function SignedOutOrIn(): JSX.Element {
       </div>
     );
   }
-  if (user === null) return <LoginPage onLogin={enter} />;
+  if (user === null && joins) return <SignupPage token={null} onSignup={enter} onLeave={leaveSignup} />;
+  if (user === null) {
+    return (
+      <LoginPage
+        onLogin={enter}
+        onJoin={() => {
+          window.history.replaceState(null, "", JOIN);
+          setJoins(true);
+        }}
+      />
+    );
+  }
   if (user.mfaSetupRequired) return <MfaSetupPage user={user} onDone={refreshUser} onLogOut={leave} />;
   if (identity === null) {
     return <UnlockPage user={user} onUnlock={(unlocked) => enter({ user, identity: unlocked })} onLogOut={leave} />;

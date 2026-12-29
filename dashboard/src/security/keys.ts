@@ -15,6 +15,7 @@
 // non-extractable key (keystore.ts) until logout.
 
 import * as api from "../api.js";
+import type { Waits } from "../joining.js";
 import {
   aesKey,
   exportPrivateKey,
@@ -176,15 +177,20 @@ export async function unlock(user: Account, password: string): Promise<Identity>
   return unwrapStored(user, wrapKey);
 }
 
+// Creates an account: `token` is an invite's, or null where people can join
+// without one. Gives what it waits for when it isn't in yet: there's no session
+// then, and signing in brings the key.
 export async function signUp(
-  token: string,
+  token: string | null,
   email: string,
   password: string,
-): Promise<{ user: api.User; identity: Identity }> {
+  note = "",
+): Promise<Entered | { waits: Waits }> {
   const { authKey, wrapKey } = await stretch(password, email, DEFAULT_ITERATIONS);
   const key = await newIdentityKey(wrapKey);
-  const user = await api.signup(token, email, authKey, { ...key.upload, iterations: DEFAULT_ITERATIONS });
-  return { user, identity: await remember(user, key.pkcs8, key.publicKey) };
+  const answer = await api.signup(token, email, authKey, { ...key.upload, iterations: DEFAULT_ITERATIONS }, note);
+  if ("waits" in answer) return answer;
+  return { user: answer, identity: await remember(answer, key.pkcs8, key.publicKey) };
 }
 
 // Re-wraps the identity key under the new password; the key itself, and
