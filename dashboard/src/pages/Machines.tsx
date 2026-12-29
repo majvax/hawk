@@ -810,6 +810,15 @@ function Viewer({
   const canSas = secured && viewing.sas === true && can("screen.sas") && elevated;
 
   const canSendFiles = secured && files.enabled && can("files.send") && elevated;
+  // Without control, there may still be something here that takes a fresh code.
+  const othersLocked =
+    secured &&
+    !can("screen.control") &&
+    !elevated &&
+    ((viewing.power === true && POWER_ITEMS.some(({ action }) => can(POWER[action]))) ||
+      (viewing.sas === true && can("screen.sas")) ||
+      (files.enabled && can("files.send")) ||
+      listsDevices);
   // Dropping files on the screen sends them: to where they're let go, if the
   // machine and this account's access allow it, or else to its drop folder. The Files
   // tab follows them.
@@ -1208,9 +1217,9 @@ function Viewer({
             {onScreen && stats?.debug != null && <span>{stats.debug}</span>}
             {secured && !can("screen.control") && <span>View only</span>}
           </div>
-          {controlLocked && (
+          {(controlLocked || othersLocked) && (
             <button type="button" onClick={() => void requestStepUp().then((ok) => ok && dashboard.elevate())}>
-              Confirm to control
+              {controlLocked ? "Confirm to control" : "Confirm it's you"}
             </button>
           )}
           {canControl && (
