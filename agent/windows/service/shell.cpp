@@ -767,6 +767,9 @@ struct ShellSessions::Impl {
         startup.StartupInfo.cb = sizeof(startup);
         startup.StartupInfo.lpDesktop = const_cast<wchar_t*>(win::desktop_for(launch.account, launch.as.is_system()));
         startup.lpAttributeList = attributes;
+        // None: where the agent's own output goes to a file, the shell's would
+        // follow it there instead of its terminal.
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         PROCESS_INFORMATION process{};
         const BOOL          created = CreateProcessAsUserW(
             token, launch.application.empty() ? nullptr : launch.application.c_str(), launch.command_line.data(), nullptr, nullptr, FALSE,
