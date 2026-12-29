@@ -1,8 +1,7 @@
 #include "e2e.hpp"
 
 #include "clipboard_images.hpp"
-#include "statement.hpp"
-#include "win_util.hpp"
+#include "may.hpp"
 
 #include <glaze/glaze.hpp>
 #include <spdlog/spdlog.h>
@@ -10,39 +9,26 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <cstdint>
-#include <filesystem>
 #include <format>
-#include <fstream>
-#include <iterator>
 #include <map>
 #include <mutex>
 #include <set>
-#include <system_error>
 #include <utility>
 
 namespace hawk::service {
 
 namespace {
 
-namespace fs = std::filesystem;
-
-const fs::path kDataDirectory = R"(C:\ProgramData\HawkAgent)";
-const fs::path kOwnerKeyPath = kDataDirectory / "owner-key.txt";
-const fs::path kAccessStatePath = kDataDirectory / "access-state.txt";
-
 constexpr std::string_view kJoinContext = "hawk-join-v1";
-constexpr std::string_view kGrantContext = "hawk-grant-v1";
-constexpr std::string_view kRevokeContext = "hawk-revoke-v1";
 constexpr std::string_view kAcceptContext = "hawk-accept-v1";
 constexpr std::string_view kStreamKeyAad = "hawk-stream-key-v1";
 constexpr std::string_view kInputAad = "hawk-input-v1";
 constexpr std::string_view kClipboardAad = "hawk-clipboard-v1";
 // Clipboard pictures: the image channel either way, and a viewer's chunks
-// of one to paste, sealed apart so the relay can hold those to control.
+// of one to paste, sealed apart so the relay can tell those from the rest.
 constexpr std::string_view kClipboardImageAad = "hawk-clipboard-image-v1";
 constexpr std::string_view kClipboardImagePutAad = "hawk-clipboard-image-put-v1";
 // The image channel's answers, sealed on the reply key with clipboard text.
@@ -98,10 +84,6 @@ constexpr std::size_t kMaxEndProcessReply = 1024;
 constexpr std::size_t kMaxEndProcessName = 255;
 constexpr std::size_t kMaxEndProcessError = 512;
 
-// A single-view grant still admits its viewer this long after their
-// viewing ends, so a dashboard that dropped and reconnects isn't refused.
-// Mirrors the relay's SINGLE_VIEW_GRACE.
-constexpr std::int64_t kSingleViewGraceSeconds = 60;
 // Beyond this a wheel event is a bug or an attempt to spin the remote page.
 constexpr std::int32_t kMaxWheel = 1200;
 // More keys than a person can hold; caps what a viewer can make us track.
@@ -112,37 +94,6 @@ constexpr std::byte   kFrameKeyframeFlag{0x01};
 // The frame is an Opus packet, not video; see dashboard/src/security/e2e.ts.
 constexpr std::byte   kFrameAudioFlag{0x02};
 constexpr std::size_t kFrameAadSize = 14;  // kind, flags, timestamp, key id
-
-[[nodiscard]] std::int64_t unix_seconds() {
-    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
-        .count();
-}
-
-[[nodiscard]] std::optional<std::string> read_file(const fs::path& path) {
-    auto contents = win::read_protected_file(path);
-    if (!contents.has_value()) {
-        spdlog::error("e2e: ignoring {}: {}", path.string(), contents.error());
-        return std::nullopt;
-    }
-    return *std::move(contents);
-}
-
-// Writes to a temporary file and renames it over the old one, so a crash
-// mid-write never leaves half a file behind.
-[[nodiscard]] bool write_file(const fs::path& path, std::string_view contents) {
-    std::error_code error;
-    fs::create_directories(kDataDirectory, error);
-    const auto temporary = fs::path(path).concat(".tmp");
-    {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        file << contents;
-        if (!file) {
-            return false;
-        }
-    }
-    fs::rename(temporary, path, error);
-    return !error;
-}
 
 [[nodiscard]] std::string canonical_code(std::string_view code) {
     std::string canonical;
@@ -160,69 +111,6 @@ constexpr std::size_t kFrameAadSize = 14;  // kind, flags, timestamp, key id
     }
     return canonical;
 }
-
-// What the owner's signatures have said so far, kept across restarts so a
-// relay can't replay an old grant after a newer one, or after a revocation.
-struct AccessState {
-    std::map<std::string, std::int64_t, std::less<>> latest_grant;  // viewer key -> newest grant's issued (ms)
-    std::map<std::string, std::int64_t, std::less<>> revoked;       // viewer key -> newest revocation's issued (ms)
-    std::map<std::string, std::int64_t, std::less<>> used;          // single-view grant id -> when used (s)
-
-    static AccessState load() {
-        AccessState state;
-        const auto  contents = read_file(kAccessStatePath);
-        if (!contents.has_value()) {
-            return state;
-        }
-        std::string_view rest = *contents;
-        while (!rest.empty()) {
-            const auto newline = rest.find('\n');
-            const auto line = rest.substr(0, newline);
-            rest = newline == std::string_view::npos ? std::string_view{} : rest.substr(newline + 1);
-            const auto first = line.find(' ');
-            const auto second = line.rfind(' ');
-            if (first == std::string_view::npos || second == first) {
-                continue;
-            }
-            const auto kind = line.substr(0, first);
-            const auto key = std::string(line.substr(first + 1, second - first - 1));
-            const auto value = parse_int(line.substr(second + 1));
-            if (!value.has_value()) {
-                continue;
-            }
-            if (kind == "grant") {
-                state.latest_grant[key] = *value;
-            } else if (kind == "revoked") {
-                state.revoked[key] = *value;
-            } else if (kind == "used") {
-                state.used[key] = *value;
-            }
-        }
-        return state;
-    }
-
-    void save() const {
-        std::string contents;
-        for (const auto& [key, value] : latest_grant) {
-            contents += std::format("grant {} {}\n", key, value);
-        }
-        for (const auto& [key, value] : revoked) {
-            contents += std::format("revoked {} {}\n", key, value);
-        }
-        for (const auto& [key, value] : used) {
-            contents += std::format("used {} {}\n", key, value);
-        }
-        if (!write_file(kAccessStatePath, contents)) {
-            spdlog::error("e2e: saving {} failed", kAccessStatePath.string());
-        }
-    }
-
-    [[nodiscard]] std::int64_t get(const std::map<std::string, std::int64_t, std::less<>>& map,
-                                   std::string_view key) const {
-        const auto found = map.find(key);
-        return found == map.end() ? 0 : found->second;
-    }
-};
 
 // One input event as the dashboard seals it (protocol.ts InputEvent).
 struct InputMessage {
@@ -245,9 +133,9 @@ struct AcceptMessage {
     std::string   statement;
     std::string   signature;
     std::string   wrapped_key;
-    // What this viewer may do with the clipboard: "off", "pull" or "sync".
-    // For the dashboard to show the right buttons; the machine checks for
-    // itself on every request.
+    // How the clipboard goes, for someone who may use it one way or another:
+    // "off", "pull" or "sync". For the dashboard to show the right buttons;
+    // the machine checks for itself on every request.
     std::string clipboard;
     // Whether this viewer may send and fetch files. Likewise only a hint.
     bool files = false;
@@ -576,6 +464,23 @@ void put_u64_be(crypto::Bytes& out, std::uint64_t value) {
     return text.substr(0, end);
 }
 
+[[nodiscard]] std::string_view permission_for(PowerAction action) {
+    switch (action) {
+        case PowerAction::lock:
+            return may::lock;
+        case PowerAction::sign_out:
+            return may::sign_out;
+        case PowerAction::restart:
+            return may::restart;
+        case PowerAction::shut_down:
+            return may::shut_down;
+        case PowerAction::sleep:
+        case PowerAction::hibernate:
+            break;
+    }
+    return may::sleep;
+}
+
 struct StreamKey {
     std::uint32_t                 id = 0;
     crypto::Bytes                 raw;
@@ -591,9 +496,8 @@ struct StreamKey {
 }
 
 struct Viewer {
-    std::string                  viewer_key;  // base64 identity key
-    std::string                  role;        // "owner", "control" or "view"
-    std::string                  fingerprint;  // of viewer_key, for the log
+    Admission                    who;          // what they may do, as of the last look
+    std::string                  fingerprint;  // of their key, for the log
     crypto::AesGcm               input_key;
     crypto::AesGcm               wrap_key;
     // Seals what the machine sends this viewer alone (clipboard text),
@@ -622,29 +526,15 @@ struct Viewer {
     std::uint64_t                image_counter = 0;
     // Its dashboard said it takes pictures (an image-channel hello).
     bool                         takes_images = false;
-    // Whether the owner's grant allows analytics (always, for the owner).
-    bool                         analytics = false;
     // Shared by input and clipboard requests, which the dashboard numbers
     // from one counter.
     std::uint64_t                last_counter = 0;
-    std::int64_t                 grant_issued = 0;  // 0 for the owner
-    std::optional<std::int64_t>  not_after;         // unix seconds
-    std::optional<std::string>   single_view_grant;
     std::set<std::string, std::less<>> held;
     bool                         sent_input = false;
     bool                         awaiting_clipboard = false;
-    // Refused after it joined (revoked, expired): waits for the relay's
+    // Refused after it joined (nothing it may do is left): waits for the relay's
     // viewer_left to let go of its input, and gets nothing meanwhile.
     bool refused = false;
-};
-
-// What a grant lets a viewer do, once its signature and terms checked out.
-struct Admission {
-    std::string                 role;
-    bool                        analytics = false;
-    std::int64_t                grant_issued = 0;
-    std::optional<std::int64_t> not_after;
-    std::optional<std::string>  single_view_grant;
 };
 
 }  // namespace
@@ -654,11 +544,11 @@ std::string enroll_code_hash(std::string_view code) {
 }
 
 crypto::Sha256Digest enroll_binding(std::string_view code, std::string_view context,
-                                    std::span<const std::byte> public_key) {
+                                    std::span<const std::byte> what) {
     const auto key = crypto::hkdf_sha256(crypto::as_bytes(canonical_code(code)), {}, "hawk-enroll-v1", 32);
     auto       message = crypto::as_bytes(context);
     message.push_back(std::byte{0});
-    message.insert(message.end(), public_key.begin(), public_key.end());
+    message.insert(message.end(), what.begin(), what.end());
     return crypto::hmac_sha256(key, message);
 }
 
@@ -674,31 +564,10 @@ std::string fingerprint(std::span<const std::byte> public_key) {
     return text;
 }
 
-std::optional<crypto::Bytes> load_owner_key() {
-    const auto contents = read_file(kOwnerKeyPath);
-    if (!contents.has_value()) {
-        return std::nullopt;
-    }
-    auto text = std::string_view(*contents);
-    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())) != 0) {
-        text.remove_suffix(1);
-    }
-    auto key = crypto::base64_decode(text);
-    if (!key.has_value() || !crypto::is_public_key(*key)) {
-        return std::nullopt;
-    }
-    return key;
-}
-
-bool save_owner_key(std::span<const std::byte> key) {
-    return write_file(kOwnerKeyPath, crypto::base64_encode(key) + "\n");
-}
-
 struct ViewerHub::Impl {
     const MachineKey&            machine_key;
     std::string                  machine_id;
-    std::optional<crypto::Bytes> owner_key;
-    std::string                  owner_key_text;
+    Access&                      access;
     ClipboardConfig              clipboard;
     bool                         files_enabled = false;
     bool                         shell_enabled = false;
@@ -713,82 +582,100 @@ struct ViewerHub::Impl {
     // while ClipboardImages' worker sends chunks.
     std::mutex                   image_send_mutex;
 
-    std::mutex                       mutex;
-    AccessState                      state = AccessState::load();
-    std::map<std::uint64_t, Viewer>  viewers;
-    StreamKey                        stream = new_stream_key(1);
-    std::chrono::steady_clock::time_point last_expiry_check{};
+    // The relay thread's alone: whether all there is of the fleet's list has
+    // come over this connection, and who asked to come in before that.
+    bool                                                   known = false;
+    std::vector<std::pair<std::uint64_t, SignedStatement>> early;
 
-    Impl(const MachineKey& key, std::string id, std::optional<crypto::Bytes> owner, const MachineConfig& config,
-         Sender sender)
+    std::mutex                      mutex;
+    std::map<std::uint64_t, Viewer> viewers;
+    // One for the picture and one for the sound, each for those who may have
+    // it. Viewers find them by number.
+    StreamKey                       picture = new_stream_key(1);
+    StreamKey                       sound = new_stream_key(2);
+    std::chrono::steady_clock::time_point last_look{};
+
+    Impl(const MachineKey& key, std::string id, Access& who_may, const MachineConfig& config, Sender sender)
         : machine_key(key),
           machine_id(std::move(id)),
-          owner_key(std::move(owner)),
-          owner_key_text(owner_key.has_value() ? crypto::base64_encode(*owner_key) : std::string{}),
+          access(who_may),
           clipboard(config.clipboard),
           files_enabled(config.files.enabled),
           shell_enabled(config.shell.enabled),
           metrics_enabled(config.metrics.enabled),
           send(std::move(sender)) {}
 
-    // What each role may do. Not a ladder: dev has a shell and files but
-    // neither the screen nor input. Asked by capability, never by rank.
-    [[nodiscard]] static bool can_view(const Viewer& viewer) {
-        return viewer.role == "owner" || viewer.role == "control" || viewer.role == "view";
-    }
-    [[nodiscard]] static bool can_control(const Viewer& viewer) {
-        return viewer.role == "owner" || viewer.role == "control";
-    }
+    [[nodiscard]] static bool watches(const Viewer& viewer) { return !viewer.refused && viewer.who.may(may::watch); }
+    // Sound comes with the picture, or not at all.
+    [[nodiscard]] static bool hears(const Viewer& viewer) { return watches(viewer) && viewer.who.may(may::sound); }
 
-    // A write to the machine's disk is a write: control, dev or owner.
+    // The channels some permission or other opens. What's asked over them is
+    // for whoever does it to check.
     [[nodiscard]] bool may_use_files(const Viewer& viewer) const {
-        return files_enabled && !viewer.refused &&
-               (viewer.role == "owner" || viewer.role == "control" || viewer.role == "dev");
+        return files_enabled && may::has_files(viewer.who.permissions);
     }
-
     [[nodiscard]] bool may_use_shell(const Viewer& viewer) const {
-        return shell_enabled && !viewer.refused && (viewer.role == "owner" || viewer.role == "dev");
+        return shell_enabled && may::has_shells(viewer.who.permissions);
     }
-
-    // Ending a process: what control reaches through Task Manager, and dev
-    // through its shell, anyway; the owner too.
-    [[nodiscard]] static bool may_end_processes(const Viewer& viewer) {
-        return !viewer.refused &&
-               (viewer.role == "owner" || viewer.role == "control" || viewer.role == "dev");
-    }
-
-    // Read-only, and only what the owner allowed: not part of any role.
     [[nodiscard]] bool may_use_metrics(const Viewer& viewer) const {
-        return metrics_enabled && !viewer.refused && viewer.analytics;
+        return metrics_enabled && may::has_health(viewer.who.permissions);
     }
 
-    // Restarting or signing out takes the machine from whoever sits at it:
-    // control or owner, as with input.
-    [[nodiscard]] static bool may_use_power(const Viewer& viewer) {
-        return !viewer.refused && can_control(viewer);
+    [[nodiscard]] bool may_paste(const Viewer& viewer) const {
+        return clipboard.mode != ClipboardMode::off && viewer.who.may(may::clipboard_paste);
     }
-
-    // The machine's config: control reads it, only the owner changes it.
-    // It's the machine's own rules for everyone it's shared with.
-    [[nodiscard]] static bool may_read_config(const Viewer& viewer) {
-        return !viewer.refused && can_control(viewer);
-    }
-    [[nodiscard]] static bool may_change_config(const Viewer& viewer) {
-        return !viewer.refused && viewer.role == "owner";
-    }
-
-    [[nodiscard]] bool may_set_clipboard(const Viewer& viewer) const {
-        return clipboard.mode != ClipboardMode::off && can_control(viewer);
-    }
-
     [[nodiscard]] bool may_read_clipboard(const Viewer& viewer) const {
-        return clipboard.mode != ClipboardMode::off &&
-               (can_control(viewer) || (viewer.role == "view" && clipboard.view_pull));
+        return clipboard.mode != ClipboardMode::off && viewer.who.may(may::clipboard_read);
     }
-
     // Pictures go wherever text may, while the config allows them.
     [[nodiscard]] bool may_use_images(const Viewer& viewer) const {
-        return clipboard.images && !viewer.refused && may_read_clipboard(viewer);
+        return clipboard.images && (may_read_clipboard(viewer) || may_paste(viewer));
+    }
+
+    // Holds everyone here to what they may do now, once a second at most
+    // unless something changed.
+    void look(bool changed = false) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!changed && now - last_look < std::chrono::seconds(1)) {
+            return;
+        }
+        last_look = now;
+        bool fewer = false;
+        for (auto& [id, viewer] : viewers) {
+            if (viewer.refused) {
+                continue;
+            }
+            const bool watched = watches(viewer);
+            const bool heard = hears(viewer);
+            if (auto still = access.again(viewer.who); still.has_value()) {
+                viewer.who = std::move(*still);
+            } else {
+                viewer.refused = true;
+                reject(id, std::move(still.error()));
+            }
+            fewer |= (watched && !watches(viewer)) || (heard && !hears(viewer));
+        }
+        if (fewer) {
+            rekey();
+        }
+    }
+
+    // A viewer who's here, and what they may do now; null when they're gone
+    // or refused.
+    [[nodiscard]] Viewer* here(std::uint64_t id) {
+        look();
+        const auto found = viewers.find(id);
+        return found == viewers.end() || found->second.refused ? nullptr : &found->second;
+    }
+
+    // The same, for someone who may do this; anyone else is only logged.
+    [[nodiscard]] Viewer* here_for(std::uint64_t id, std::string_view permission) {
+        Viewer* viewer = here(id);
+        if (viewer != nullptr && viewer->who.may(permission)) {
+            return viewer;
+        }
+        spdlog::warn("e2e: viewer {} asked for something it takes {} for; ignored", id, permission);
+        return nullptr;
     }
 
     // op || u16 header length || header || data.
@@ -834,7 +721,7 @@ struct ViewerHub::Impl {
 
     // What the dashboard is told this viewer may do with the clipboard.
     [[nodiscard]] std::string clipboard_access(const Viewer& viewer) const {
-        if (!may_read_clipboard(viewer)) {
+        if (!may_read_clipboard(viewer) && !may_paste(viewer)) {
             return "off";
         }
         return clipboard.mode == ClipboardMode::sync ? "sync" : "pull";
@@ -893,9 +780,9 @@ struct ViewerHub::Impl {
         send(to_json(RejectMessage{.viewer = viewer, .reason = std::move(reason)}));
     }
 
-    // iv || AES-GCM(wrap key, key id || stream key): the stream key for
-    // one viewer's eyes only.
-    [[nodiscard]] std::string wrap_stream_key(const Viewer& viewer) const {
+    // iv || AES-GCM(wrap key, key id || stream key): a stream key for one
+    // viewer's eyes only.
+    [[nodiscard]] static std::string wrap(const Viewer& viewer, const StreamKey& stream) {
         crypto::Bytes plain;
         put_u32_be(plain, stream.id);
         plain.insert(plain.end(), stream.raw.begin(), stream.raw.end());
@@ -906,139 +793,93 @@ struct ViewerHub::Impl {
         return crypto::base64_encode(iv);
     }
 
-    // Moves every viewer still admitted to a fresh stream key. The new key
-    // goes out before the switch, and frames are sealed under the same
-    // lock, so nobody gets a frame before its key.
+    // Moves everyone still watching to fresh stream keys. Those go out before
+    // the switch, and frames are sealed under the same lock, so nobody gets a
+    // frame before its key. The picture's goes last: viewers keep the newest
+    // three, and what's still on its way needs the old one.
     void rekey() {
-        auto next = new_stream_key(stream.id + 1);
-        std::swap(stream, next);  // wrap_stream_key reads `stream`
+        sound = new_stream_key(sound.id + 2);
+        picture = new_stream_key(picture.id + 2);
         for (const auto& [id, viewer] : viewers) {
-            // A dev viewer never had the stream key, and isn't given one.
-            if (!viewer.refused && can_view(viewer)) {
-                send(to_json(StreamKeyMessage{.viewer = id, .wrapped_key = wrap_stream_key(viewer)}));
+            if (hears(viewer)) {
+                send(to_json(StreamKeyMessage{.viewer = id, .wrapped_key = wrap(viewer, sound)}));
+            }
+            if (watches(viewer)) {
+                send(to_json(StreamKeyMessage{.viewer = id, .wrapped_key = wrap(viewer, picture)}));
             }
         }
     }
 
-    // Refuses a viewer that had been admitted, and moves the rest to a key
-    // it doesn't have.
-    void refuse(std::uint64_t id, Viewer& viewer, std::string reason) {
-        if (viewer.refused) {
-            return;
+    void tell_ended(std::uint64_t id, Viewer& viewer, const ProcessTarget& target, const EndProcessOutcome& outcome) {
+        EndProcessReply reply{.pid = target.pid,
+                              .started = target.started,
+                              .name = std::string(utf8_prefix(outcome.name, kMaxEndProcessName)),
+                              .error = std::string(utf8_prefix(outcome.error, kMaxEndProcessError))};
+        auto json = to_json(reply);
+        if (json.size() > kMaxEndProcessReply) {
+            // A name escaped past the room left: the dashboard knows it anyway.
+            reply.name.clear();
+            json = to_json(reply);
         }
-        viewer.refused = true;
-        reject(id, std::move(reason));
-        rekey();
+        const auto sealed =
+            seal_reply(viewer, kEndProcessAad, outcome.ended ? kEndProcessEnded : kEndProcessFailed, json);
+        send(to_json(ChannelOutMessage{.type = "end_process", .viewer = id, .sealed = sealed}));
     }
 
-    // Checks the owner's grant for this viewer. Caller holds the lock.
-    [[nodiscard]] std::expected<Admission, std::string> admit(const std::string& viewer_key,
-                                                              const std::optional<SignedStatement>& grant) {
-        if (viewer_key == owner_key_text) {
-            return Admission{.role = "owner", .analytics = true};
-        }
-        if (!grant.has_value()) {
-            return std::unexpected("the owner hasn't signed a grant for this account");
-        }
-        if (!verify(*owner_key, *grant)) {
-            return std::unexpected("the grant isn't signed by the owner");
-        }
-        const auto fields = parse_statement(grant->statement, kGrantContext);
-        // Seven fields, or eight with analytics: grants signed before it
-        // existed still work, and allow none.
-        if (!fields.has_value() || (fields->size() != 7 && fields->size() != 8) ||
-            field(*fields, "machine") != machine_id || field(*fields, "viewer") != viewer_key) {
-            return std::unexpected("the grant is for someone or something else");
-        }
-        const auto analytics = field(*fields, "analytics");
-        if (fields->size() == 8 && analytics != "0" && analytics != "1") {
-            return std::unexpected("the grant is malformed");
-        }
-        const auto role = std::string(field(*fields, "role"));
-        const auto issued = parse_int(field(*fields, "issued"));
-        if ((role != "view" && role != "control" && role != "dev") || !issued.has_value()) {
-            return std::unexpected("the grant is malformed");
-        }
-        const auto now = unix_seconds();
-        std::optional<std::int64_t> not_after;
-        for (const auto* name : {"not_before", "not_after"}) {
-            const auto value = field(*fields, name);
-            if (value == "-") {
-                continue;
-            }
-            const auto time = parse_int(value);
-            if (!time.has_value()) {
-                return std::unexpected("the grant is malformed");
-            }
-            if (std::string_view(name) == "not_before" && now < *time) {
-                return std::unexpected("this share hasn't started yet");
-            }
-            if (std::string_view(name) == "not_after") {
-                if (now >= *time) {
-                    return std::unexpected("this share has expired");
-                }
-                not_after = *time;
-            }
-        }
-        if (*issued < state.get(state.latest_grant, viewer_key)) {
-            return std::unexpected("a newer grant replaced this one");
-        }
-        if (*issued <= state.get(state.revoked, viewer_key)) {
-            return std::unexpected("access was revoked");
-        }
-        std::optional<std::string> single_view;
-        if (field(*fields, "single_view") == "1") {
-            auto id = crypto::base64_encode(crypto::sha256(crypto::as_bytes(grant->statement)));
-            const auto used = state.used.find(id);
-            if (used != state.used.end() && now - used->second > kSingleViewGraceSeconds) {
-                return std::unexpected("this one-viewing share was already used");
-            }
-            single_view = std::move(id);
-        }
-        if (*issued > state.get(state.latest_grant, viewer_key)) {
-            state.latest_grant[viewer_key] = *issued;
-            state.save();
-        }
-        return Admission{.role = role,
-                         .analytics = analytics == "1",
-                         .grant_issued = *issued,
-                         .not_after = not_after,
-                         .single_view_grant = std::move(single_view)};
-    }
+    void admit(std::uint64_t viewer, const SignedStatement& request);
 };
 
-ViewerHub::ViewerHub(const MachineKey& key, std::string machine_id, std::optional<crypto::Bytes> owner_key,
-                     const MachineConfig& config, Sender send)
-    : impl_(std::make_unique<Impl>(key, std::move(machine_id), std::move(owner_key), config, std::move(send))) {}
+ViewerHub::ViewerHub(const MachineKey& key, std::string machine_id, Access& access, const MachineConfig& config,
+                     Sender send)
+    : impl_(std::make_unique<Impl>(key, std::move(machine_id), access, config, std::move(send))) {}
 
 ViewerHub::~ViewerHub() = default;
 
-void ViewerHub::join(std::uint64_t viewer, const SignedStatement& request, const std::optional<SignedStatement>& grant) {
+void ViewerHub::join(std::uint64_t viewer, SignedStatement request) {
     auto& impl = *impl_;
-    if (!impl.owner_key.has_value()) {
-        impl.reject(viewer, "this machine was enrolled before end-to-end encryption; its owner must enroll it again");
+    std::erase_if(impl.early, [&](const auto& asked) { return asked.first == viewer; });
+    if (!impl.known) {
+        impl.early.emplace_back(viewer, std::move(request));
         return;
     }
+    impl.admit(viewer, request);
+    // They may have brought word of changes that aren't here.
+    const std::lock_guard lock(impl.mutex);
+    impl.look(true);
+}
+
+void ViewerHub::take_changes(const std::vector<SignedStatement>& changes, bool more) {
+    auto& impl = *impl_;
+    impl.access.take(changes);
+    {
+        const std::lock_guard lock(impl.mutex);
+        impl.look(true);
+    }
+    if (more) {
+        return;
+    }
+    impl.known = true;
+    for (auto& [viewer, request] : std::exchange(impl.early, {})) {
+        join(viewer, std::move(request));
+    }
+}
+
+void ViewerHub::Impl::admit(std::uint64_t viewer, const SignedStatement& request) {
     const auto fields = parse_statement(request.statement, kJoinContext);
-    if (!fields.has_value() || field(*fields, "machine") != impl.machine_id) {
-        impl.reject(viewer, "malformed join request");
+    const auto newest = fields.has_value() ? parse_int(field(*fields, "fleet_number")) : std::nullopt;
+    if (!fields.has_value() || field(*fields, "machine") != machine_id || !newest.has_value()) {
+        reject(viewer, "malformed join request");
         return;
     }
     const auto viewer_key = public_key_field(*fields, "viewer");
     const auto ephemeral = public_key_field(*fields, "ephemeral");
     if (!viewer_key.has_value() || !ephemeral.has_value() || !verify(*viewer_key, request)) {
-        impl.reject(viewer, "the join request isn't signed by its viewer");
+        reject(viewer, "the join request isn't signed by its viewer");
         return;
     }
-    const auto viewer_key_text = std::string(field(*fields, "viewer"));
-
-    std::expected<Admission, std::string> admission;
-    {
-        const std::lock_guard lock(impl.mutex);
-        admission = impl.admit(viewer_key_text, grant);
-    }
+    auto admission = access.admit(std::string(field(*fields, "viewer")), *newest);
     if (!admission.has_value()) {
-        impl.reject(viewer, admission.error());
+        reject(viewer, std::move(admission.error()));
         return;
     }
 
@@ -1047,7 +888,7 @@ void ViewerHub::join(std::uint64_t viewer, const SignedStatement& request, const
     auto exchange = crypto::ExchangeKey::generate();
     auto shared = exchange.has_value() ? exchange->agree(*ephemeral) : std::nullopt;
     if (!shared.has_value()) {
-        impl.reject(viewer, "key exchange failed");
+        reject(viewer, "key exchange failed");
         return;
     }
     const auto join_hash = crypto::sha256(crypto::as_bytes(request.statement));
@@ -1063,21 +904,23 @@ void ViewerHub::join(std::uint64_t viewer, const SignedStatement& request, const
     auto audio_key = crypto::AesGcm::create(std::span(keys).subspan(192, 32));
     auto config_key = crypto::AesGcm::create(std::span(keys).subspan(224, 32));
     auto image_key = crypto::AesGcm::create(std::span(keys).subspan(256, 32));
-    const auto accept = std::format("{}\nmachine={}\njoin={}\nephemeral={}\nrole={}", kAcceptContext, impl.machine_id,
+    const auto accept = std::format("{}\nmachine={}\njoin={}\nephemeral={}\npermissions={}", kAcceptContext, machine_id,
                                     crypto::base64_encode(join_hash), crypto::base64_encode(exchange->public_key()),
-                                    admission->role);
-    const auto signature = impl.machine_key.sign(crypto::as_bytes(accept));
+                                    admission->permissions.to_string());
+    const auto signature = machine_key.sign(crypto::as_bytes(accept));
     if (!input_key.has_value() || !wrap_key.has_value() || !reply_key.has_value() || !file_key.has_value() ||
         !shell_key.has_value() || !metrics_key.has_value() || !audio_key.has_value() || !config_key.has_value() ||
         !image_key.has_value() || !signature.has_value()) {
-        impl.reject(viewer, "the machine couldn't sign its answer");
+        reject(viewer, "the machine couldn't sign its answer");
         return;
     }
 
-    const std::lock_guard lock(impl.mutex);
+    spdlog::info("e2e: viewer {} ({}) let in to {}", viewer, fingerprint(*viewer_key),
+                 admission->permissions.to_string());
+
+    const std::lock_guard lock(mutex);
     Viewer session{
-        .viewer_key = viewer_key_text,
-        .role = admission->role,
+        .who = std::move(*admission),
         .fingerprint = fingerprint(*viewer_key),
         .input_key = std::move(*input_key),
         .wrap_key = std::move(*wrap_key),
@@ -1088,40 +931,53 @@ void ViewerHub::join(std::uint64_t viewer, const SignedStatement& request, const
         .audio_key = std::move(*audio_key),
         .config_key = std::move(*config_key),
         .image_key = std::move(*image_key),
-        .analytics = admission->analytics,
-        .grant_issued = admission->grant_issued,
-        .not_after = admission->not_after,
-        .single_view_grant = admission->single_view_grant,
     };
     // Asked again by a viewer already watching: whatever its input holds
     // stays recorded, so it's still released when it leaves.
-    if (const auto previous = impl.viewers.find(viewer); previous != impl.viewers.end()) {
+    if (const auto previous = viewers.find(viewer); previous != viewers.end()) {
         session.held = std::move(previous->second.held);
         session.sent_input = previous->second.sent_input;
     }
-    // The screen is only for roles that watch it: a dev viewer gets no
-    // stream key, so frames are noise to it whatever the relay forwards.
-    const auto wrapped = Impl::can_view(session) ? impl.wrap_stream_key(session) : std::string{};
-    auto       clipboard = impl.clipboard_access(session);
-    const bool files = impl.may_use_files(session);
-    const bool shell = impl.may_use_shell(session);
-    const bool analytics = impl.may_use_metrics(session);
-    const bool images = impl.may_use_images(session);
-    spdlog::info("e2e: viewer {} ({}) admitted as {}", viewer, session.fingerprint, admission->role);
-    impl.viewers.insert_or_assign(viewer, std::move(session));
-    impl.send(to_json(AcceptMessage{.viewer = viewer,
-                                    .statement = accept,
-                                    .signature = crypto::base64_encode(*signature),
-                                    .wrapped_key = wrapped,
-                                    .clipboard = std::move(clipboard),
-                                    .files = files,
-                                    .analytics = analytics,
-                                    .shell = shell,
-                                    .clipboard_images = images}));
+    AcceptMessage answer{.viewer = viewer,
+                         .statement = accept,
+                         .signature = crypto::base64_encode(*signature),
+                         .wrapped_key = watches(session) ? wrap(session, picture) : std::string{},
+                         .clipboard = clipboard_access(session),
+                         .files = may_use_files(session),
+                         .analytics = may_use_metrics(session),
+                         .shell = may_use_shell(session),
+                         .clipboard_images = may_use_images(session)};
+    const auto wrapped_sound = hears(session) ? wrap(session, sound) : std::string{};
+    viewers.insert_or_assign(viewer, std::move(session));
+    send(to_json(answer));
+    if (!wrapped_sound.empty()) {
+        send(to_json(StreamKeyMessage{.viewer = viewer, .wrapped_key = wrapped_sound}));
+    }
+}
+
+std::optional<Admission> ViewerHub::who(std::uint64_t viewer) {
+    auto&                 impl = *impl_;
+    const std::lock_guard lock(impl.mutex);
+    const Viewer*         session = impl.here(viewer);
+    return session != nullptr ? std::optional(session->who) : std::nullopt;
+}
+
+bool ViewerHub::may(std::uint64_t viewer, std::string_view permission) {
+    auto&                 impl = *impl_;
+    const std::lock_guard lock(impl.mutex);
+    const Viewer*         session = impl.here(viewer);
+    return session != nullptr && session->who.may(permission);
+}
+
+void ViewerHub::check_access() {
+    auto&                 impl = *impl_;
+    const std::lock_guard lock(impl.mutex);
+    impl.look();
 }
 
 std::vector<ipc::InputPacket> ViewerHub::leave(std::uint64_t viewer) {
-    auto&                 impl = *impl_;
+    auto& impl = *impl_;
+    std::erase_if(impl.early, [&](const auto& asked) { return asked.first == viewer; });
     const std::lock_guard lock(impl.mutex);
     const auto            found = impl.viewers.find(viewer);
     if (found == impl.viewers.end()) {
@@ -1130,12 +986,12 @@ std::vector<ipc::InputPacket> ViewerHub::leave(std::uint64_t viewer) {
     Viewer leaving = std::move(found->second);
     impl.viewers.erase(found);
 
-    if (leaving.single_view_grant.has_value() && !impl.state.used.contains(*leaving.single_view_grant)) {
-        impl.state.used[*leaving.single_view_grant] = unix_seconds();
-        impl.state.save();
+    impl.access.left(leaving.who);
+    // Whoever is left moves to keys the one leaving never had; one who was
+    // refused has them moved already.
+    if (Impl::watches(leaving)) {
+        impl.rekey();
     }
-    // Whoever is left moves to a key the one leaving never had.
-    impl.rekey();
 
     // Lets go of what this viewer holds. With nobody else holding anything,
     // everything is released, which also catches a release that never
@@ -1162,11 +1018,12 @@ std::vector<ipc::InputPacket> ViewerHub::leave(std::uint64_t viewer) {
 std::optional<ipc::InputPacket> ViewerHub::input(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || found->second.refused || !Impl::can_control(found->second)) {
+    Viewer*               here = impl.here(viewer);
+    // Who may not any more can still let go of what they hold.
+    if (here == nullptr || (!here->who.may(may::control) && here->held.empty())) {
         return std::nullopt;
     }
-    Viewer&    session = found->second;
+    Viewer&    session = *here;
     const auto plain = Impl::open_request(session, sealed, kInputAad);
     if (!plain.has_value()) {
         return std::nullopt;
@@ -1186,8 +1043,12 @@ std::optional<ipc::InputPacket> ViewerHub::input(std::uint64_t viewer, std::stri
         ipc::is_display_id(event.display)) {
         std::ranges::copy(event.display, packet->code.begin());  // hawk-capture compares it
     }
+    const auto held = held_name(*packet);
+    if (!session.who.may(may::control) && (packet->down != 0 || !held.has_value() || !session.held.contains(*held))) {
+        return std::nullopt;
+    }
     session.sent_input = true;
-    if (const auto held = held_name(*packet); held.has_value()) {
+    if (held.has_value()) {
         if (packet->down == 0) {
             session.held.erase(*held);
         } else if (session.held.size() < kMaxHeld) {
@@ -1200,23 +1061,23 @@ std::optional<ipc::InputPacket> ViewerHub::input(std::uint64_t viewer, std::stri
 std::optional<ClipboardRequest> ViewerHub::clipboard(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || found->second.refused || !impl.may_read_clipboard(found->second)) {
+    Viewer*               here = impl.here(viewer);
+    if (here == nullptr) {
         return std::nullopt;
     }
-    Viewer&    session = found->second;
+    Viewer&    session = *here;
     const auto plain = Impl::open_request(session, sealed, kClipboardAad);
     if (!plain.has_value() || plain->empty()) {
         return std::nullopt;
     }
     const auto op = plain->front();
     const auto text = std::string_view(reinterpret_cast<const char*>(plain->data()) + 1, plain->size() - 1);
-    if (op == kClipboardGet && text.empty()) {
+    if (op == kClipboardGet && text.empty() && impl.may_read_clipboard(session)) {
         session.awaiting_clipboard = true;
         spdlog::info("clipboard: viewer {} ({}) asked for the clipboard", viewer, session.fingerprint);
         return ClipboardRequest{.op = ClipboardRequest::Op::get, .text = {}};
     }
-    if (op == kClipboardSet && impl.may_set_clipboard(session)) {
+    if (op == kClipboardSet && impl.may_paste(session)) {
         if (text.size() > impl.clipboard.max_size || !is_utf8(text)) {
             spdlog::warn("clipboard: viewer {} ({}) sent {} bytes that aren't text within the limit; ignored", viewer,
                          session.fingerprint, text.size());
@@ -1226,7 +1087,7 @@ std::optional<ClipboardRequest> ViewerHub::clipboard(std::uint64_t viewer, std::
                      text.size());
         return ClipboardRequest{.op = ClipboardRequest::Op::set, .text = std::string(text)};
     }
-    spdlog::warn("clipboard: viewer {} ({}) asked for something its role doesn't allow; ignored", viewer,
+    spdlog::warn("clipboard: viewer {} ({}) asked for something it may not do; ignored", viewer,
                  session.fingerprint);
     return std::nullopt;
 }
@@ -1237,6 +1098,7 @@ void ViewerHub::deliver_clipboard(std::string_view text, bool pushed) {
     if (pushed && impl.clipboard.mode != ClipboardMode::sync) {
         return;
     }
+    impl.look();
     const auto prefix = utf8_prefix(text, impl.clipboard.max_size);
     for (auto& [id, viewer] : impl.viewers) {
         if (viewer.refused || !impl.may_read_clipboard(viewer) || (!pushed && !viewer.awaiting_clipboard)) {
@@ -1258,6 +1120,7 @@ std::vector<std::uint64_t> ViewerHub::deliver_clipboard_image(bool pushed) {
     if (pushed && impl.clipboard.mode != ClipboardMode::sync) {
         return recipients;
     }
+    impl.look();
     for (auto& [id, viewer] : impl.viewers) {
         if (viewer.refused || !impl.may_read_clipboard(viewer) || (!pushed && !viewer.awaiting_clipboard)) {
             continue;
@@ -1278,14 +1141,14 @@ std::vector<std::uint64_t> ViewerHub::deliver_clipboard_image(bool pushed) {
 std::optional<ChannelMessage> ViewerHub::clipboard_image(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !impl.may_use_images(found->second)) {
+    Viewer*               here = impl.here(viewer);
+    if (here == nullptr || !impl.may_use_images(*here)) {
         return std::nullopt;
     }
-    const auto plain = Impl::open_request(found->second, sealed, kClipboardImageAad);
+    const auto plain = Impl::open_request(*here, sealed, kClipboardImageAad);
     auto       message = plain.has_value() ? Impl::parse_channel(*plain) : std::nullopt;
     if (message.has_value() && message->op == image_op::hello) {
-        found->second.takes_images = true;
+        here->takes_images = true;
         return std::nullopt;
     }
     return message;
@@ -1295,19 +1158,19 @@ std::optional<ChannelMessage> ViewerHub::clipboard_image_put(std::uint64_t viewe
                                                              std::string& refusal) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || found->second.refused) {
+    Viewer*               here = impl.here(viewer);
+    if (here == nullptr) {
         return std::nullopt;
     }
-    const auto plain = Impl::open_request(found->second, sealed, kClipboardImagePutAad);
+    const auto plain = Impl::open_request(*here, sealed, kClipboardImagePutAad);
     auto       message = plain.has_value() ? Impl::parse_channel(*plain) : std::nullopt;
-    if (message.has_value() && !impl.may_set_clipboard(found->second)) {
-        refusal = "pasting into the machine's clipboard needs control, and the clipboard on";
-    } else if (message.has_value() && !impl.may_use_images(found->second)) {
+    if (message.has_value() && !impl.may_paste(*here)) {
+        refusal = "you may not paste into this machine's clipboard";
+    } else if (message.has_value() && !impl.may_use_images(*here)) {
         refusal = "the machine's config keeps its clipboard to text";
     }
     if (!refusal.empty()) {
-        spdlog::warn("clipboard: viewer {} sent a picture its role or the config doesn't allow; refused", viewer);
+        spdlog::warn("clipboard: viewer {} sent a picture it or the config doesn't allow; refused", viewer);
     }
     return message;
 }
@@ -1319,11 +1182,11 @@ bool ViewerHub::send_clipboard_image(std::uint64_t viewer, const ChannelMessage&
     auto&                 impl = *impl_;
     const std::lock_guard order(impl.image_send_mutex);
     std::unique_lock      lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !impl.may_use_images(found->second) || !found->second.takes_images) {
+    Viewer*               here = impl.here(viewer);
+    if (here == nullptr || !impl.may_use_images(*here) || !impl.may_read_clipboard(*here) || !here->takes_images) {
         return false;
     }
-    Viewer&    session = found->second;
+    Viewer&    session = *here;
     const auto json = Impl::seal_channel(viewer, "clipboard_image", session.image_key, session.image_counter,
                                          kClipboardImageAad, message);
     // Outside the main lock, as with shells; still inside the ordering one.
@@ -1338,13 +1201,13 @@ bool ViewerHub::send_clipboard_image_reply(std::uint64_t viewer, const ChannelMe
     }
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || found->second.refused) {
+    Viewer*               here = impl.here(viewer);
+    if (here == nullptr) {
         return false;
     }
     // Under the lock, as clipboard text and Ctrl+Alt+Del answers are: they
     // share the reply key's counter, so they leave in the order numbered.
-    const auto sealed = Impl::seal_reply_bytes(found->second, kClipboardImageReplyAad, Impl::channel_plaintext(message));
+    const auto sealed = Impl::seal_reply_bytes(*here, kClipboardImageReplyAad, Impl::channel_plaintext(message));
     impl.send(to_json(ChannelOutMessage{.type = "clipboard_image_reply", .viewer = viewer, .sealed = sealed}));
     return true;
 }
@@ -1352,11 +1215,11 @@ bool ViewerHub::send_clipboard_image_reply(std::uint64_t viewer, const ChannelMe
 std::optional<ChannelMessage> ViewerHub::file(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !impl.may_use_files(found->second)) {
+    Viewer*               here = impl.here(viewer);
+    if (here == nullptr || !impl.may_use_files(*here)) {
         return std::nullopt;
     }
-    const auto plain = Impl::open_request(found->second, sealed, kFileAad);
+    const auto plain = Impl::open_request(*here, sealed, kFileAad);
     return plain.has_value() ? Impl::parse_channel(*plain) : std::nullopt;
 }
 
@@ -1366,11 +1229,11 @@ bool ViewerHub::send_file(std::uint64_t viewer, const ChannelMessage& message) {
     }
     auto&            impl = *impl_;
     std::unique_lock lock(impl.mutex);
-    const auto       found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !impl.may_use_files(found->second)) {
+    Viewer*          here = impl.here(viewer);
+    if (here == nullptr || !impl.may_use_files(*here)) {
         return false;
     }
-    Viewer&    session = found->second;
+    Viewer&    session = *here;
     const auto json = Impl::seal_channel(viewer, "file", session.file_key, session.file_counter, kFileAad, message);
     // Sent outside the lock: a chunk takes a while on a slow link, and the
     // capture thread seals frames under this lock. File messages are only
@@ -1383,11 +1246,11 @@ bool ViewerHub::send_file(std::uint64_t viewer, const ChannelMessage& message) {
 std::optional<ChannelMessage> ViewerHub::shell(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !impl.may_use_shell(found->second)) {
+    Viewer*               here = impl.here(viewer);
+    if (here == nullptr || !impl.may_use_shell(*here)) {
         return std::nullopt;
     }
-    const auto plain = Impl::open_request(found->second, sealed, kShellAad);
+    const auto plain = Impl::open_request(*here, sealed, kShellAad);
     return plain.has_value() ? Impl::parse_channel(*plain) : std::nullopt;
 }
 
@@ -1398,11 +1261,11 @@ bool ViewerHub::send_shell(std::uint64_t viewer, const ChannelMessage& message) 
     auto&                 impl = *impl_;
     const std::lock_guard order(impl.shell_send_mutex);
     std::unique_lock      lock(impl.mutex);
-    const auto       found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !impl.may_use_shell(found->second)) {
+    Viewer*          here = impl.here(viewer);
+    if (here == nullptr || !impl.may_use_shell(*here)) {
         return false;
     }
-    Viewer&    session = found->second;
+    Viewer&    session = *here;
     const auto json = Impl::seal_channel(viewer, "shell", session.shell_key, session.shell_counter, kShellAad, message);
     // Outside the main lock, as with files; still inside the ordering one.
     lock.unlock();
@@ -1413,11 +1276,11 @@ bool ViewerHub::send_shell(std::uint64_t viewer, const ChannelMessage& message) 
 std::optional<ChannelMessage> ViewerHub::metrics(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !impl.may_use_metrics(found->second)) {
+    Viewer*               here = impl.here(viewer);
+    if (here == nullptr || !impl.may_use_metrics(*here)) {
         return std::nullopt;
     }
-    const auto plain = Impl::open_request(found->second, sealed, kMetricsAad);
+    const auto plain = Impl::open_request(*here, sealed, kMetricsAad);
     return plain.has_value() ? Impl::parse_channel(*plain) : std::nullopt;
 }
 
@@ -1427,11 +1290,11 @@ bool ViewerHub::send_metrics(std::uint64_t viewer, const ChannelMessage& message
     }
     auto&            impl = *impl_;
     std::unique_lock lock(impl.mutex);
-    const auto       found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !impl.may_use_metrics(found->second)) {
+    Viewer*          here = impl.here(viewer);
+    if (here == nullptr || !impl.may_use_metrics(*here)) {
         return false;
     }
-    Viewer&    session = found->second;
+    Viewer&    session = *here;
     const auto json =
         Impl::seal_channel(viewer, "metrics", session.metrics_key, session.metrics_counter, kMetricsAad, message);
     // Outside the lock, as with files: only MetricsChannel's one thread
@@ -1441,73 +1304,6 @@ bool ViewerHub::send_metrics(std::uint64_t viewer, const ChannelMessage& message
     return true;
 }
 
-std::optional<ViewerHub::ShellOwner> ViewerHub::shell_owner(std::uint64_t viewer) {
-    auto&                 impl = *impl_;
-    const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !impl.may_use_shell(found->second)) {
-        return std::nullopt;
-    }
-    const Viewer& session = found->second;
-    return ShellOwner{.key = session.viewer_key,
-                      .grant_issued = session.grant_issued,
-                      .not_after = session.not_after,
-                      .single_view = session.single_view_grant.has_value()};
-}
-
-bool ViewerHub::may_keep_shell(const ShellOwner& owner) {
-    auto&                 impl = *impl_;
-    const std::lock_guard lock(impl.mutex);
-    if (owner.grant_issued == 0) {
-        // Enrolled again by someone else meanwhile, it's nobody's.
-        return owner.key == impl.owner_key_text;
-    }
-    if (owner.grant_issued <= impl.state.get(impl.state.revoked, owner.key) ||
-        (owner.not_after.has_value() && unix_seconds() >= *owner.not_after)) {
-        return false;
-    }
-    return std::ranges::none_of(impl.viewers, [&](const auto& entry) {
-        const Viewer& viewer = entry.second;
-        return viewer.viewer_key == owner.key && viewer.grant_issued >= owner.grant_issued &&
-               !impl.may_use_shell(viewer);
-    });
-}
-
-std::optional<ViewerHub::ShellOwner> ViewerHub::admit_shell(const std::string&                    viewer_key,
-                                                            const std::optional<SignedStatement>& grant) {
-    auto&                 impl = *impl_;
-    const std::lock_guard lock(impl.mutex);
-    if (!impl.owner_key.has_value()) {
-        return std::nullopt;
-    }
-    const auto admission = impl.admit(viewer_key, grant);
-    if (!admission.has_value()) {
-        spdlog::info("e2e: {} isn't admitted: {}", viewer_key, admission.error());
-        return std::nullopt;
-    }
-    if (!impl.shell_enabled || (admission->role != "owner" && admission->role != "dev")) {
-        return std::nullopt;
-    }
-    return ShellOwner{.key = viewer_key,
-                      .grant_issued = admission->grant_issued,
-                      .not_after = admission->not_after,
-                      .single_view = admission->single_view_grant.has_value()};
-}
-
-bool ViewerHub::may_open_system_shell(std::uint64_t viewer) {
-    auto&                 impl = *impl_;
-    const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    return found != impl.viewers.end() && impl.may_use_shell(found->second) && found->second.role == "owner";
-}
-
-bool ViewerHub::has_control(std::uint64_t viewer) {
-    auto&                 impl = *impl_;
-    const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    return found != impl.viewers.end() && !found->second.refused && Impl::can_control(found->second);
-}
-
 std::string ViewerHub::fingerprint_of(std::uint64_t viewer) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
@@ -1515,60 +1311,11 @@ std::string ViewerHub::fingerprint_of(std::uint64_t viewer) {
     return found == impl.viewers.end() ? std::string{} : found->second.fingerprint;
 }
 
-void ViewerHub::apply_revocations(const std::vector<SignedStatement>& revocations) {
-    auto&                 impl = *impl_;
-    const std::lock_guard lock(impl.mutex);
-    if (!impl.owner_key.has_value()) {
-        return;
-    }
-    bool changed = false;
-    for (const auto& revocation : revocations) {
-        const auto fields = parse_statement(revocation.statement, kRevokeContext);
-        if (!fields.has_value() || fields->size() != 3 || field(*fields, "machine") != impl.machine_id ||
-            !verify(*impl.owner_key, revocation)) {
-            spdlog::warn("e2e: ignoring a revocation that isn't the owner's, or isn't for this machine");
-            continue;
-        }
-        const auto viewer_key = std::string(field(*fields, "viewer"));
-        const auto issued = parse_int(field(*fields, "issued"));
-        if (!issued.has_value() || *issued <= impl.state.get(impl.state.revoked, viewer_key)) {
-            continue;
-        }
-        impl.state.revoked[viewer_key] = *issued;
-        changed = true;
-    }
-    if (!changed) {
-        return;
-    }
-    impl.state.save();
-    for (auto& [id, viewer] : impl.viewers) {
-        if (viewer.role != "owner" && viewer.grant_issued <= impl.state.get(impl.state.revoked, viewer.viewer_key)) {
-            impl.refuse(id, viewer, "access was revoked");
-        }
-    }
-}
-
-void ViewerHub::check_expiry() {
-    auto&      impl = *impl_;
-    const auto now = std::chrono::steady_clock::now();
-    const std::lock_guard lock(impl.mutex);
-    if (now - impl.last_expiry_check < std::chrono::seconds(1)) {
-        return;
-    }
-    impl.last_expiry_check = now;
-    const auto unix_now = unix_seconds();
-    for (auto& [id, viewer] : impl.viewers) {
-        if (viewer.not_after.has_value() && unix_now >= *viewer.not_after) {
-            impl.refuse(id, viewer, "this share has expired");
-        }
-    }
-}
-
 crypto::Bytes ViewerHub::seal_frame(std::span<const std::byte> access_unit, bool keyframe,
                                     std::chrono::microseconds timestamp, bool audio) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    auto&                 stream = impl.stream;
+    auto&                 stream = audio ? impl.sound : impl.picture;
     if (!stream.cipher.has_value()) {
         return {};
     }
@@ -1595,47 +1342,44 @@ crypto::Bytes ViewerHub::seal_frame(std::span<const std::byte> access_unit, bool
 std::optional<PowerAction> ViewerHub::power(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !Impl::may_use_power(found->second)) {
-        spdlog::warn("power: viewer {} asked for a power action its role doesn't allow; ignored", viewer);
+    Viewer*               here = impl.here(viewer);
+    if (here == nullptr) {
         return std::nullopt;
     }
-    const auto plain = Impl::open_request(found->second, sealed, kPowerAad);
+    const auto plain = Impl::open_request(*here, sealed, kPowerAad);
     if (!plain.has_value() || plain->size() != 1) {
         return std::nullopt;
     }
     const auto action = to_power_action(std::to_integer<std::uint8_t>(plain->front()));
-    if (action.has_value()) {
-        spdlog::info("power: viewer {} ({}) asked to {}", viewer, found->second.fingerprint, to_string(*action));
+    if (!action.has_value()) {
+        return std::nullopt;
     }
-    return action;
+    const bool allowed = here->who.may(permission_for(*action));
+    spdlog::info("power: viewer {} ({}) asked to {}{}", viewer, here->fingerprint, to_string(*action),
+                 allowed ? "" : ", which it may not; ignored");
+    return allowed ? action : std::nullopt;
 }
 
 bool ViewerHub::audio_devices(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || found->second.refused || !Impl::can_view(found->second)) {
-        return false;
-    }
-    return Impl::open_request(found->second, sealed, kAudioListAad).has_value();
+    Viewer*               here = impl.here_for(viewer, may::sound);
+    return here != nullptr && Impl::open_request(*here, sealed, kAudioListAad).has_value();
 }
 
 std::optional<std::string> ViewerHub::audio_select(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || found->second.refused || !Impl::can_control(found->second)) {
-        spdlog::warn("audio: viewer {} asked to choose the output device, which its role doesn't allow; ignored",
-                     viewer);
+    Viewer*               here = impl.here_for(viewer, may::sound);
+    if (here == nullptr) {
         return std::nullopt;
     }
-    const auto plain = Impl::open_request(found->second, sealed, kAudioSelectAad);
+    const auto plain = Impl::open_request(*here, sealed, kAudioSelectAad);
     if (!plain.has_value()) {
         return std::nullopt;
     }
     std::string id(reinterpret_cast<const char*>(plain->data()), plain->size());
-    spdlog::info("audio: viewer {} ({}) chose the output device {}", viewer, found->second.fingerprint,
+    spdlog::info("audio: viewer {} ({}) chose the output device {}", viewer, here->fingerprint,
                  id.empty() ? "(default)" : id);
     return id;
 }
@@ -1646,11 +1390,11 @@ bool ViewerHub::send_audio(std::uint64_t viewer, const ChannelMessage& message) 
     }
     auto&            impl = *impl_;
     std::unique_lock lock(impl.mutex);
-    const auto       found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || found->second.refused || !Impl::can_view(found->second)) {
+    Viewer*          here = impl.here(viewer);
+    if (here == nullptr || !here->who.may(may::sound)) {
         return false;
     }
-    Viewer&    session = found->second;
+    Viewer&    session = *here;
     const auto json = Impl::seal_channel(viewer, "audio", session.audio_key, session.audio_counter, kAudioAad, message);
     // Outside the lock, as with metrics: only the relay thread sends these.
     lock.unlock();
@@ -1661,33 +1405,22 @@ bool ViewerHub::send_audio(std::uint64_t viewer, const ChannelMessage& message) 
 bool ViewerHub::config_get(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !Impl::may_read_config(found->second)) {
-        return false;
-    }
-    return Impl::open_request(found->second, sealed, kConfigGetAad).has_value();
+    Viewer*               here = impl.here_for(viewer, may::config_see);
+    return here != nullptr && Impl::open_request(*here, sealed, kConfigGetAad).has_value();
 }
 
 std::optional<std::string> ViewerHub::config_set(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !Impl::may_change_config(found->second)) {
-        spdlog::warn("config: viewer {} asked to change the config, which only the owner may; ignored", viewer);
+    Viewer*               here = impl.here_for(viewer, may::config_change);
+    if (here == nullptr) {
         return std::nullopt;
     }
-    const auto plain = Impl::open_request(found->second, sealed, kConfigSetAad);
+    const auto plain = Impl::open_request(*here, sealed, kConfigSetAad);
     if (!plain.has_value()) {
         return std::nullopt;
     }
     return std::string(reinterpret_cast<const char*>(plain->data()), plain->size());
-}
-
-bool ViewerHub::may_change_config(std::uint64_t viewer) {
-    auto&                 impl = *impl_;
-    const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    return found != impl.viewers.end() && Impl::may_change_config(found->second);
 }
 
 bool ViewerHub::send_config(std::uint64_t viewer, const ChannelMessage& message) {
@@ -1696,11 +1429,11 @@ bool ViewerHub::send_config(std::uint64_t viewer, const ChannelMessage& message)
     }
     auto&            impl = *impl_;
     std::unique_lock lock(impl.mutex);
-    const auto       found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !Impl::may_read_config(found->second)) {
+    Viewer*          here = impl.here(viewer);
+    if (here == nullptr || !may::has_any(here->who.permissions, may::config_see, may::config_change)) {
         return false;
     }
-    Viewer&    session = found->second;
+    Viewer&    session = *here;
     const auto json =
         Impl::seal_channel(viewer, "config", session.config_key, session.config_counter, kConfigAad, message);
     // Outside the lock, as with audio: only the relay thread sends these.
@@ -1712,12 +1445,11 @@ bool ViewerHub::send_config(std::uint64_t viewer, const ChannelMessage& message)
 std::optional<QualityPreset> ViewerHub::quality(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || found->second.refused || !Impl::can_control(found->second)) {
-        spdlog::warn("quality: viewer {} asked for a quality preset, which its role doesn't allow; ignored", viewer);
+    Viewer*               here = impl.here_for(viewer, may::control);
+    if (here == nullptr) {
         return std::nullopt;
     }
-    const auto plain = Impl::open_request(found->second, sealed, kQualityAad);
+    const auto plain = Impl::open_request(*here, sealed, kQualityAad);
     if (!plain.has_value()) {
         return std::nullopt;
     }
@@ -1726,19 +1458,18 @@ std::optional<QualityPreset> ViewerHub::quality(std::uint64_t viewer, std::strin
         spdlog::warn("quality: viewer {} asked for a preset there isn't; ignored", viewer);
         return std::nullopt;
     }
-    spdlog::info("quality: viewer {} ({}) chose {}", viewer, found->second.fingerprint, to_string(*preset));
+    spdlog::info("quality: viewer {} ({}) chose {}", viewer, here->fingerprint, to_string(*preset));
     return preset;
 }
 
 std::optional<std::string> ViewerHub::display(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || found->second.refused || !Impl::can_control(found->second)) {
-        spdlog::warn("displays: viewer {} asked for another display, which its role doesn't allow; ignored", viewer);
+    Viewer*               here = impl.here_for(viewer, may::control);
+    if (here == nullptr) {
         return std::nullopt;
     }
-    const auto plain = Impl::open_request(found->second, sealed, kDisplayAad);
+    const auto plain = Impl::open_request(*here, sealed, kDisplayAad);
     if (!plain.has_value()) {
         return std::nullopt;
     }
@@ -1747,33 +1478,29 @@ std::optional<std::string> ViewerHub::display(std::uint64_t viewer, std::string_
         spdlog::warn("displays: viewer {} asked for a display there can't be; ignored", viewer);
         return std::nullopt;
     }
-    spdlog::info("displays: viewer {} ({}) chose {}", viewer, found->second.fingerprint, id);
+    spdlog::info("displays: viewer {} ({}) chose {}", viewer, here->fingerprint, id);
     return id;
 }
 
 bool ViewerHub::sas(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || found->second.refused || !Impl::can_control(found->second)) {
-        spdlog::warn("sas: viewer {} asked for Ctrl+Alt+Del, which its role doesn't allow; ignored", viewer);
+    Viewer*               here = impl.here_for(viewer, may::sas);
+    if (here == nullptr || !Impl::open_request(*here, sealed, kSasAad).has_value()) {
         return false;
     }
-    if (!Impl::open_request(found->second, sealed, kSasAad).has_value()) {
-        return false;
-    }
-    spdlog::info("sas: viewer {} ({}) pressed Ctrl+Alt+Del", viewer, found->second.fingerprint);
+    spdlog::info("sas: viewer {} ({}) pressed Ctrl+Alt+Del", viewer, here->fingerprint);
     return true;
 }
 
 void ViewerHub::send_sas_result(std::uint64_t viewer, std::string_view error) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || found->second.refused) {
+    Viewer*               here = impl.here(viewer);
+    if (here == nullptr) {
         return;
     }
-    const auto sealed = Impl::seal_reply(found->second, kSasAad, error.empty() ? kSasSent : kSasFailed,
+    const auto sealed = Impl::seal_reply(*here, kSasAad, error.empty() ? kSasSent : kSasFailed,
                                          utf8_prefix(error, kMaxSasError));
     impl.send(to_json(ChannelOutMessage{.type = "sas", .viewer = viewer, .sealed = sealed}));
 }
@@ -1781,12 +1508,11 @@ void ViewerHub::send_sas_result(std::uint64_t viewer, std::string_view error) {
 std::optional<EndProcessRequest> ViewerHub::end_process(std::uint64_t viewer, std::string_view sealed) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || !Impl::may_end_processes(found->second)) {
-        spdlog::warn("processes: viewer {} asked to end a process, which its role doesn't allow; ignored", viewer);
+    Viewer*               here = impl.here(viewer);
+    if (here == nullptr) {
         return std::nullopt;
     }
-    const auto plain = Impl::open_request(found->second, sealed, kEndProcessAad);
+    const auto plain = Impl::open_request(*here, sealed, kEndProcessAad);
     if (!plain.has_value()) {
         return std::nullopt;
     }
@@ -1796,32 +1522,24 @@ std::optional<EndProcessRequest> ViewerHub::end_process(std::uint64_t viewer, st
         spdlog::warn("processes: viewer {} sent a malformed request to end a process; ignored", viewer);
         return std::nullopt;
     }
-    spdlog::info("processes: viewer {} ({}) asked to end PID {}", viewer, found->second.fingerprint, body.pid);
-    return EndProcessRequest{.target = {.pid = body.pid, .started = body.started},
-                             .owner = found->second.role == "owner"};
+    spdlog::info("processes: viewer {} ({}) asked to end PID {}", viewer, here->fingerprint, body.pid);
+    const EndProcessRequest request{.target = {.pid = body.pid, .started = body.started},
+                                    .system = here->who.may_as(may::end_processes, true)};
+    if (!request.system && !here->who.may_as(may::end_processes, false)) {
+        impl.tell_ended(viewer, *here, request.target,
+                        {.ended = false, .name = {}, .error = "you may not end this computer's processes"});
+        return std::nullopt;
+    }
+    return request;
 }
 
 void ViewerHub::send_end_process_result(std::uint64_t viewer, const ProcessTarget& target,
                                         const EndProcessOutcome& outcome) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);
-    const auto            found = impl.viewers.find(viewer);
-    if (found == impl.viewers.end() || found->second.refused) {
-        return;
+    if (Viewer* here = impl.here(viewer); here != nullptr) {
+        impl.tell_ended(viewer, *here, target, outcome);
     }
-    EndProcessReply reply{.pid = target.pid,
-                          .started = target.started,
-                          .name = std::string(utf8_prefix(outcome.name, kMaxEndProcessName)),
-                          .error = std::string(utf8_prefix(outcome.error, kMaxEndProcessError))};
-    auto json = to_json(reply);
-    if (json.size() > kMaxEndProcessReply) {
-        // A name escaped past the room left: the dashboard knows it anyway.
-        reply.name.clear();
-        json = to_json(reply);
-    }
-    const auto sealed =
-        Impl::seal_reply(found->second, kEndProcessAad, outcome.ended ? kEndProcessEnded : kEndProcessFailed, json);
-    impl.send(to_json(ChannelOutMessage{.type = "end_process", .viewer = viewer, .sealed = sealed}));
 }
 
 void ViewerHub::set_clipboard(const ClipboardConfig& clipboard) {

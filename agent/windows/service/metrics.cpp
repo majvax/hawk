@@ -2,6 +2,7 @@
 
 #include "alerts.hpp"
 #include "inventory.hpp"
+#include "may.hpp"
 #include "win_util.hpp"
 
 // clang-format off
@@ -1387,7 +1388,7 @@ std::string MetricsRecorder::info_json() const {
     return glz::write_json(impl_->info).value_or("{}");
 }
 
-std::string MetricsRecorder::inventory_json() const {
+std::string MetricsRecorder::inventory_json(bool hardware, bool software) const {
     const auto&     info = impl_->info;
     InventoryBasics basics{.hostname = info.hostname,
                            .os = info.os,
@@ -1399,7 +1400,7 @@ std::string MetricsRecorder::inventory_json() const {
     for (const auto& gpu : info.gpus) {
         basics.graphics.push_back(gpu.name);
     }
-    return service::inventory_json(basics);
+    return service::inventory_json(basics, hardware, software);
 }
 
 std::string MetricsRecorder::sample_json() const {
@@ -1480,7 +1481,30 @@ struct MetricsChannel::Impl {
         send(viewer, metrics_op::error, {}, glz::write_json(ErrorHeader{.message = std::move(text)}).value_or("{}"));
     }
 
+    [[nodiscard]] bool may_ask(std::uint64_t viewer, std::uint8_t op) {
+        switch (op) {
+            case metrics_op::subscribe:
+                return hub.may(viewer, may::numbers);
+            case metrics_op::history:
+                return hub.may(viewer, may::history);
+            case metrics_op::processes:
+                return hub.may(viewer, may::processes);
+            case metrics_op::inventory:
+                return hub.may(viewer, may::hardware) || hub.may(viewer, may::programs);
+            case metrics_op::alerts:
+                return hub.may(viewer, may::alerts_see);
+            case metrics_op::set_alerts:
+                return hub.may(viewer, may::alerts_change);
+            default:
+                return true;
+        }
+    }
+
     void answer(std::uint64_t viewer, const ChannelMessage& message) {
+        if (!may_ask(viewer, message.op)) {
+            error(viewer, "you may not see or change this on this machine");
+            return;
+        }
         switch (message.op) {
             case metrics_op::subscribe: {
                 {
@@ -1515,15 +1539,13 @@ struct MetricsChannel::Impl {
                 send(viewer, metrics_op::process_list, recorder.processes_json());
                 break;
             case metrics_op::inventory:
-                send(viewer, metrics_op::inventory_data, recorder.inventory_json());
+                send(viewer, metrics_op::inventory_data, recorder.inventory_json(hub.may(viewer, may::hardware), hub.may(viewer, may::programs)));
                 break;
             case metrics_op::alerts:
                 send(viewer, metrics_op::alerts_now, recorder.alerts_json());
                 break;
             case metrics_op::set_alerts:
-                if (!hub.may_change_config(viewer)) {
-                    error(viewer, "only its owner sets this machine's alerts");
-                } else if (auto refused = recorder.set_alerts(message.header); refused.has_value()) {
+                if (auto refused = recorder.set_alerts(message.header); refused.has_value()) {
                     error(viewer, std::move(*refused));
                 } else {
                     send(viewer, metrics_op::alerts_now, recorder.alerts_json());
@@ -1556,7 +1578,9 @@ struct MetricsChannel::Impl {
             if (latest != sent && !watching.empty()) {
                 const auto body = recorder.sample_json();
                 for (const auto viewer : watching) {
-                    send(viewer, metrics_op::sample, body);
+                    if (hub.may(viewer, may::numbers)) {
+                        send(viewer, metrics_op::sample, body);
+                    }
                 }
             }
             sent = latest;

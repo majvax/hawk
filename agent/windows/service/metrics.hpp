@@ -11,9 +11,8 @@
 #include <string_view>
 
 // Analytics, the machine's side: the service samples its own health once
-// a second and keeps the history itself, never on the relay. Viewers the
-// owner allowed analytics (the owner always) ask for it over ViewerHub's
-// metrics channel, end-to-end encrypted like the file and shell channels.
+// a second and keeps the history itself, never on the relay. Viewers who
+// may see some of it ask for that over ViewerHub's metrics channel, end-to-end encrypted like the file and shell channels.
 //
 // Each message is an op, a small JSON header and, from the machine, a JSON
 // body as data (history and process lists don't fit a header):
@@ -24,7 +23,7 @@
 //   history     {range}            history   body: {range, step, t: [...], cpu: [...], ...}
 //   processes   {}                 processes body: {processes: [...]}
 //   alerts      {}                 alerts_now body: {rules, log, active}, see alerts.hpp
-//   set_alerts  {rules}            the same; only the owner's
+//   set_alerts  {rules}            the same
 //   inventory   {}                 inventory_data body: hardware and programs, see inventory.cpp
 //                                  error     {message}
 //
@@ -77,12 +76,12 @@ public:
     [[nodiscard]] std::string sample_json() const;
     [[nodiscard]] std::optional<std::string> history_json(std::string_view range) const;
     [[nodiscard]] std::string processes_json();
-    // What it's made of and what's installed on it (inventory.hpp).
-    [[nodiscard]] std::string inventory_json() const;
+    // What it's made of, what's installed on it, or both (inventory.hpp).
+    [[nodiscard]] std::string inventory_json(bool hardware, bool software) const;
 
     // The machine's own alerts (alerts.hpp), as a viewer is shown them.
     [[nodiscard]] std::string alerts_json() const;
-    // The owner's new rules. Says why if they're refused.
+    // The new rules. Says why if they're refused.
     [[nodiscard]] std::optional<std::string> set_alerts(const std::string& json);
     // What the relay should pass on next, and that it has it.
     [[nodiscard]] std::optional<std::string> waiting_alert() const;

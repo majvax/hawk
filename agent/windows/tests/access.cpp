@@ -1,0 +1,195 @@
+// What a machine makes of its fleet's list (service/access.hpp), as
+// agent/linux/src/access.rs's own tests have it.
+
+#include "home.hpp"
+
+#include "service/access.hpp"
+#include "service/may.hpp"
+
+#include <windows.h>
+
+#include <array>
+#include <cstdio>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
+
+namespace {
+
+namespace fs = std::filesystem;
+namespace may = hawk::service::may;
+using hawk::service::Access;
+using hawk::service::Permissions;
+using hawk::test::Account;
+using hawk::test::Home;
+
+constexpr auto kNow = hawk::test::kHomeNow;
+
+int failures = 0;
+
+void check(bool ok, const std::string& what) {
+    std::printf("%s %s\n", ok ? "ok    " : "FAILED", what.c_str());
+    failures += ok ? 0 : 1;
+}
+
+// Why not; empty if they're let in.
+std::string why(const Access::Verdict& verdict) {
+    return verdict.has_value() ? std::string{} : verdict.error();
+}
+
+bool refuses(const Access::Verdict& verdict, std::string_view because) {
+    return why(verdict).contains(because);
+}
+
+bool is(const std::optional<std::string>& ended, std::string_view because) {
+    return ended.has_value() && ended->contains(because);
+}
+
+void what_the_list_says() {
+    Home    home;
+    Account guest;
+    const auto owner = home.access.who(home.owner.name, kNow);
+    check(owner.has_value() && owner->owner && owner->may_as(may::terminal, true) && owner->may(may::watch) &&
+              owner->permissions.to_string() == "*,*@*",
+          "the owner may do everything");
+    check(refuses(home.access.admit(guest.name, 0, kNow), "don't have access"), "a stranger, nothing");
+
+    check(home.share(guest, "screen.watch,terminal.open@user"), "a share");
+    const auto who = home.access.admit(guest.name, 0, kNow);
+    check(who.has_value() && !who->owner && !who->once && who->may(may::watch) && !who->may(may::control) &&
+              who->may_as(may::terminal, false) && !who->may_as(may::terminal, true),
+          "is what it has ticks for");
+    check(who.has_value() && may::has_shells(who->permissions) && !may::has_files(who->permissions) &&
+              !may::has_health(who->permissions) && who->permissions.to_string() == "screen.watch,terminal.open@user",
+          "and which channels it opens");
+    if (!who.has_value()) {
+        return;
+    }
+
+    home.share(guest, "screen.watch");
+    check(!home.access.ended(*who, may::watch, kNow).has_value(), "with something taken away, the rest stays");
+    check(is(home.access.ended(*who, "terminal.open@user", kNow), "may not do this"), "and that ends");
+    home.unshare(guest);
+    check(is(home.access.ended(*who, may::watch, kNow), "don't have access"), "then all of it");
+
+    home.change("remove-machine", {{"id", "m1"}});
+    check(refuses(home.access.who(home.owner.name, kNow), "isn't in its fleet"), "a machine taken out lets nobody in");
+    home.change("add-machine", {{"id", "m1"}, {"key", guest.name}, {"into", "home"}});
+    check(refuses(home.access.who(home.owner.name, kNow), "isn't in its fleet"), "nor one that's there under another key");
+}
+
+void when_it_says() {
+    Home    home;
+    Account guest;
+    home.share(guest, "screen.watch", {{"from", "1800000000"}, {"until", "1800000009"}});
+    const auto who = home.access.admit(guest.name, 0, kNow);
+    check(who.has_value() && refuses(home.access.who(guest.name, kNow - 1), "don't have access"), "access starts when it says");
+    check(who.has_value() && !home.access.ended(*who, may::watch, kNow + 8).has_value() &&
+              home.access.ended(*who, may::watch, kNow + 9).has_value(),
+          "and ends then too");
+}
+
+void what_follows() {
+    Home       home;
+    Account    guest;
+    Account    stranger;
+    const auto forged = home.sign("remove-machine", {{"id", "m1"}}, &stranger);
+    const auto before = home.changes;
+    home.share(guest, "screen.watch");
+    home.access.take(before);
+    home.access.take({forged});
+    check(home.access.number() == 3 && home.access.who(guest.name, kNow).has_value(), "it doesn't go back, or by a stranger's word");
+    home.access.take({home.changes[2], home.sign("rename-fleet", {{"id", "home"}, {"name", "Ours"}})});
+    check(home.access.number() == 4, "the one it had is passed over");
+}
+
+void held_back(const fs::path& folder) {
+    Home    home(folder);
+    Account guest;
+    home.share(guest, "screen.watch");
+    const auto inside = home.access.admit(guest.name, 0, kNow);
+    check(refuses(home.access.admit(guest.name, 99, kNow), "newest changes") && home.access.who(guest.name, kNow).has_value(),
+          "a guest who says there's more only holds up themselves");
+    const auto change = home.sign("rename-fleet", {{"id", "home"}, {"name", "Ours"}});
+    check(refuses(home.access.admit(home.owner.name, 4, kNow), "newest changes") &&
+              refuses(home.access.admit(guest.name, 0, kNow), "newest changes") && inside.has_value() &&
+              is(home.access.ended(*inside, may::watch, kNow), "newest changes"),
+          "the owner's word holds up everyone");
+
+    Access     again(folder, true);
+    const auto opened = again.open("m1", home.machine.name);
+    check(opened.has_value() && again.number() == 3, "it's kept: " + (opened.has_value() ? "all of it" : opened.error()));
+    check(refuses(again.admit(guest.name, 0, kNow), "newest changes"), "after a restart too");
+    again.take({change});
+    check(again.admit(guest.name, 4, kNow).has_value(), "until it's here");
+}
+
+void one_visit(const fs::path& folder) {
+    Home    home(folder);
+    Account guest;
+    home.share(guest, "screen.watch", {{"once", "1"}});
+    const auto who = home.access.admit(guest.name, 0, kNow);
+    check(who.has_value() && who->once, "a share for one visit");
+    if (!who.has_value()) {
+        return;
+    }
+    home.access.left(*who, kNow);
+    check(home.access.who(guest.name, kNow + 60).has_value(), "a dropped connection may come back");
+    home.access.left(*who, kNow + 30);
+    check(refuses(home.access.who(guest.name, kNow + 61), "don't have access"), "it was used the first time");
+    Access again(folder, true);
+    check(again.open("m1", home.machine.name).has_value() && refuses(again.who(guest.name, kNow + 61), "don't have access"),
+          "after a restart too");
+    check(!home.access.ended(*who, may::watch, kNow + 500).has_value(), "who's still here stays until they leave");
+    home.share(guest, "screen.watch", {{"once", "1"}});
+    check(home.access.who(guest.name, kNow + 500).has_value(), "shared again, it's one more");
+}
+
+void what_is_kept(const fs::path& folder) {
+    Home    home(folder);
+    Account guest;
+    home.share(guest, "screen.watch");
+    const auto path = folder / "fleet.jsonl";
+    const auto size = fs::file_size(path);
+    {
+        // Cut off halfway, and then written on.
+        std::ofstream file(path, std::ios::binary | std::ios::app);
+        file << R"({"statement":"hawk-fl)" << "\n{}\n";
+    }
+    Access again(folder, true);
+    check(again.open("m1", home.machine.name).has_value() && again.number() == 3 && fs::file_size(path) == size,
+          "what doesn't hold up is dropped, and the rest stands");
+    again.take({home.sign("rename-fleet", {{"id", "home"}, {"name", "Ours"}})});
+    Access third(folder, true);
+    check(third.open("m1", home.machine.name).has_value() && third.number() == 4, "and it goes on from there");
+
+    std::ofstream(folder / "access.json", std::ios::binary) << "{";
+    Access careful(folder, true);
+    check(!careful.open("m1", home.machine.name).has_value() &&
+              refuses(careful.who(home.owner.name, kNow), "enroll it again"),
+          "damaged notes let nobody in: a used share could be hiding");
+    fs::remove(folder / "access.json");
+    fs::remove(path);
+    check(!careful.open("m1", home.machine.name).has_value() && careful.number() == 0, "nor does no list at all");
+}
+
+}  // namespace
+
+int main() {
+    std::array<wchar_t, MAX_PATH> temporary{};
+    GetTempPathW(static_cast<DWORD>(temporary.size()), temporary.data());
+    const fs::path place = fs::path(temporary.data()) / std::format("hawk-access-{}", GetCurrentProcessId());
+    what_the_list_says();
+    when_it_says();
+    what_follows();
+    held_back(place / "held");
+    one_visit(place / "visit");
+    what_is_kept(place / "kept");
+    std::error_code ignored;
+    fs::remove_all(place, ignored);
+    std::printf("%d failed\n", failures);
+    return failures == 0 ? 0 : 1;
+}

@@ -16,12 +16,12 @@
 // they're sealed and signed, and agent/linux/src/waiting.rs, which this follows:
 // change them together.
 //
-//   relay -> machine: waiting_script {run, statement, signature, grant, sealed}
+//   relay -> machine: waiting_script {run, statement, signature, sealed}
 //                     waiting_script_withdrawn {run, by}
 //   machine -> relay: mailbox {statement, signature}
 //                     waiting_script_done {run, by, problem?}
 //
-// Whoever may open a shell may leave one, and whether they still may is
+// Whoever may run scripts may be let leave one, and whether they still are is
 // checked when it's here and not when it was left. It's then a run like any
 // other (scripts.hpp). What can't be one is a run too, that failed, so that
 // its sender gets to read why; but for these, which only the relay is told:
@@ -35,10 +35,9 @@ namespace hawk::service {
 
 // As it came.
 struct LeftScript {
-    std::string                    run;
-    SignedStatement                order;
-    std::optional<SignedStatement> grant;
-    std::string                    sealed;  // base64
+    std::string     run;
+    SignedStatement order;
+    std::string     sealed;  // base64
 };
 
 // One that's signed as it should be, by whom it says.

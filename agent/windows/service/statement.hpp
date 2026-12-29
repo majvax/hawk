@@ -1,7 +1,6 @@
 #pragma once
 
 #include "crypto.hpp"
-#include "e2e.hpp"
 
 #include <charconv>
 #include <cstdint>
@@ -14,6 +13,12 @@
 // Reading what accounts sign (client/src/statement.rs): a context line,
 // then key=value lines.
 namespace hawk::service {
+
+// A statement and its signature, as the relay passes them on.
+struct SignedStatement {
+    std::string statement;
+    std::string signature;  // base64 r || s
+};
 
 [[nodiscard]] inline std::optional<std::int64_t> parse_int(std::string_view text) {
     std::int64_t value = 0;

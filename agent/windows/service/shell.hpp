@@ -1,13 +1,13 @@
 #pragma once
 
+#include "access.hpp"
 #include "config.hpp"
 #include "e2e.hpp"
 
 #include <cstdint>
 #include <memory>
 
-// Shells for viewers whose role allows one (owner and dev): a ConPTY
-// running the configured command, or an installed shell the viewer chose,
+// Shells for viewers who may open terminals: a ConPTY running the configured command, or an installed shell the viewer chose,
 // as the logged-on user, in that user's session and environment. Each one
 // runs in a job object that kills everything it started once the shell
 // closes.
@@ -16,12 +16,12 @@
 // (a closed tab, a lost network, a relay restarting) it runs on without
 // one, for the config's keep_minutes, and the same account can attach to it
 // again from anywhere: it gets the last of the output, then the rest as it
-// comes. It ends when it's closed, when that time is up, when the share
-// that allowed it does, or with the service. A viewer that didn't say it
-// can come back (`keep`), or that came on a single-viewing share, takes its
-// shells with it.
+// comes. It ends when it's closed, when that time is up, when the
+// permission it was opened with does, or with the service. A viewer that
+// didn't say it can come back (`keep`), that may not keep any, or that came on
+// a share for one visit, takes its shells with it.
 //
-// The owner, and only the owner, may have one as SYSTEM instead, if the
+// Whoever may open them as SYSTEM can have one as that instead, if the
 // config's shell.system says so. It runs in the service's own session, so
 // it needs nobody signed in and nothing it opens lands on their desktop.
 // Only the installed shells, by full path from folders only administrators
@@ -80,7 +80,8 @@ inline constexpr std::uint8_t detached = 23;
 // Destroying it closes every shell.
 class ShellSessions {
 public:
-    explicit ShellSessions(ShellConfig config);
+    // `access` has to outlive it.
+    ShellSessions(ShellConfig config, const Access& access);
     ~ShellSessions();
     ShellSessions(const ShellSessions&) = delete;
     ShellSessions& operator=(const ShellSessions&) = delete;

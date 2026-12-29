@@ -124,7 +124,7 @@ jobs:
         shell: msys2 {0}
         run: |
           cmake -S agent/windows -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/out"
-          cmake --build build --target all hawk-folder-test hawk-alerts-test hawk-inventory-test hawk-scripts-test hawk-fleet-test
+          cmake --build build --target all hawk-folder-test hawk-alerts-test hawk-inventory-test hawk-scripts-test hawk-fleet-test hawk-access-test hawk-hub-test
           ./out/hawk-agent.exe --version
       - name: Folders unpack, and only where they should
         run: |
@@ -145,6 +145,14 @@ jobs:
       - name: A fleet's changes are read as everywhere else
         run: |
           ./out/hawk-fleet-test.exe
+          if ($LASTEXITCODE) { throw 'failed' }
+      - name: And say who may do what here
+        run: |
+          ./out/hawk-access-test.exe
+          if ($LASTEXITCODE) { throw 'failed' }
+      - name: Viewers get what's theirs, and nothing else
+        run: |
+          ./out/hawk-hub-test.exe
           if ($LASTEXITCODE) { throw 'failed' }
       - name: Files land where they're dropped
         run: scripts/test-drop.ps1 -Capture "$PWD\out\hawk-capture.exe" -Pictures "$PWD\drops"

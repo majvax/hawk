@@ -267,28 +267,28 @@ void add_programs(std::vector<InventoryProgram>& programs, HKEY root, const std:
 
 }  // namespace
 
-std::string inventory_json(const InventoryBasics& basics, std::size_t most) {
-    const Key  board(HKEY_LOCAL_MACHINE, LR"(HARDWARE\DESCRIPTION\System\BIOS)");
-    const auto said = [&](const wchar_t* name) { return filled(board.text(name)); };
+std::string inventory_json(const InventoryBasics& basics, bool hardware, bool software, std::size_t most) {
     const auto now = std::chrono::system_clock::now().time_since_epoch();
-
-    Inventory all{
-        .t = std::chrono::duration_cast<std::chrono::milliseconds>(now).count(),
-        .hostname = basics.hostname,
-        .os = basics.os,
-        .arch = arch(),
-        .maker = said(L"SystemManufacturer"),
-        .model = said(L"SystemProductName"),
-        .board = joined({said(L"BaseBoardManufacturer"), said(L"BaseBoardProduct")}),
-        .firmware = joined({said(L"BIOSVendor"), said(L"BIOSVersion"), said(L"BIOSReleaseDate")}),
-        .cpu = {.name = basics.cpu, .cores = basics.cores, .threads = basics.threads},
-        .memory = basics.memory,
-        .graphics = basics.graphics,
-        .programs = programs(),
-    };
-    for (int number = 0; number < 32; ++number) {
-        if (auto found = disk(number); found.has_value()) {
-            all.disks.push_back(std::move(*found));
+    Inventory  all{.t = std::chrono::duration_cast<std::chrono::milliseconds>(now).count(), .arch = arch()};
+    if (software) {
+        all.programs = programs();
+    }
+    if (hardware) {
+        const Key  board(HKEY_LOCAL_MACHINE, LR"(HARDWARE\DESCRIPTION\System\BIOS)");
+        const auto said = [&](const wchar_t* name) { return filled(board.text(name)); };
+        all.hostname = basics.hostname;
+        all.os = basics.os;
+        all.maker = said(L"SystemManufacturer");
+        all.model = said(L"SystemProductName");
+        all.board = joined({said(L"BaseBoardManufacturer"), said(L"BaseBoardProduct")});
+        all.firmware = joined({said(L"BIOSVendor"), said(L"BIOSVersion"), said(L"BIOSReleaseDate")});
+        all.cpu = {.name = basics.cpu, .cores = basics.cores, .threads = basics.threads};
+        all.memory = basics.memory;
+        all.graphics = basics.graphics;
+        for (int number = 0; number < 32; ++number) {
+            if (auto found = disk(number); found.has_value()) {
+                all.disks.push_back(std::move(*found));
+            }
         }
     }
 

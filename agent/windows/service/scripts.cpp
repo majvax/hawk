@@ -697,7 +697,7 @@ struct Watcher {
 struct Run {
     ScriptRecord record;
     // Who sent it, and on what terms, until it's over.
-    std::optional<ViewerHub::ShellOwner> terms;
+    std::optional<Admission> terms;
     std::string                          script;  // until it starts
     std::optional<Tail>                  output;  // none when it's over and nobody reads it: it's on disk
     std::map<std::uint64_t, Watcher>     watchers;
@@ -731,6 +731,7 @@ std::vector<std::string> script_languages() {
 
 struct Scripts::Impl {
     ScriptsOptions options;
+    const Access&  access;
     // Why nothing can be run or kept, if so.
     std::optional<std::string> broken;
 
@@ -762,7 +763,7 @@ struct Scripts::Impl {
 
     std::jthread worker;
 
-    explicit Impl(ScriptsOptions given) : options(std::move(given)) {
+    Impl(ScriptsOptions given, const Access& who_may) : options(std::move(given)), access(who_may) {
         if (auto made = make_folder(options.folder); !made.has_value()) {
             broken = "scripts can't be kept here: " + made.error();
             spdlog::error("scripts: {}", *broken);
@@ -1070,7 +1071,7 @@ struct Scripts::Impl {
     // Says where to leave scripts for this PC, and puts in line those that
     // were, as soon as they can be.
     void deal() {
-        if (!ready || !viewers.has_value() || !viewers->tell_relay || !viewers->sign || !viewers->admit) {
+        if (!ready || !viewers.has_value() || !viewers->tell_relay || !viewers->sign) {
             return;
         }
         const auto now = std::chrono::steady_clock::now();
@@ -1140,8 +1141,11 @@ struct Scripts::Impl {
         if (order->not_after - order->issued / 1000 > kLongest) {
             return never("refused");
         }
-        const auto who = viewers->admit(order->viewer, left.grant);
-        if (!who.has_value() || who->single_view) {
+        const auto who = access.who(order->viewer, now / 1000);
+        if (!who.has_value() || who->once || !who->may(may::scripts_wait) ||
+            !who->permissions.has_as_any(may::scripts)) {
+            spdlog::info("scripts: one that was left isn't run: {}",
+                         who.has_value() ? "its sender may not leave any" : who.error());
             return never("refused");
         }
         const auto    opened = mailbox.open(viewers->machine, *order, *sealed);
@@ -1158,14 +1162,14 @@ struct Scripts::Impl {
         return {};
     }
 
-    void take(const ScriptOrder& order, const ViewerHub::ShellOwner& who, const ScriptRequest& header,
+    void take(const ScriptOrder& order, const Admission& who, const ScriptRequest& header,
               const std::string& script) {
         const bool                 as_system = header.account == kSystem;
         std::optional<std::string> refused;
         if (installed(header.language).empty()) {
             refused = "this machine doesn't run that kind of script";
-        } else if (as_system && !(options.system && who.grant_issued == 0)) {
-            refused = "this machine doesn't let you run scripts as SYSTEM";
+        } else if (const auto why = refuses(who, as_system); why.has_value()) {
+            refused = why;
         } else if (script.empty() || script.size() > kMaxScript) {
             refused = "a script is 64 KB at most, and not empty";
         }
@@ -1281,8 +1285,8 @@ struct Scripts::Impl {
         }
         const auto&            bytes = request.message.data;
         const std::string_view data(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-        if (request.message.op >= script_op::schedule && !viewers->is_owner(viewer)) {
-            refuse(viewer, header.id, "only this machine's owner can schedule scripts");
+        if (request.message.op >= script_op::schedule && !who->may(may::scripts_schedule)) {
+            refuse(viewer, header.id, "you may not schedule scripts on this machine");
             return;
         }
         switch (request.message.op) {
@@ -1291,16 +1295,16 @@ struct Scripts::Impl {
                 receive(viewer, *who, header, data, request.message.op == script_op::schedule);
                 break;
             case script_op::schedules:
-                list_schedules(viewer, header.id);
+                list_schedules(viewer, *who, header.id);
                 break;
             case script_op::unschedule:
-                unschedule(viewer, header.id);
+                unschedule(viewer, *who, header.id);
                 break;
             case script_op::pause:
-                pause(viewer, header.id, header.paused);
+                pause(viewer, *who, header.id, header.paused);
                 break;
             case script_op::script:
-                send_script(viewer, header.id);
+                send_script(viewer, *who, header.id);
                 break;
             case script_op::part: {
                 const auto found = uploads.find({viewer, header.id});
@@ -1320,14 +1324,14 @@ struct Scripts::Impl {
                 list(viewer, *who, header.id);
                 break;
             case script_op::watch:
-                if (const auto serial = find(viewer, *who, header.id); serial.has_value()) {
+                if (const auto serial = find(*who, header.id); serial.has_value()) {
                     watch(*serial, viewer, *who, header.offset);
                 } else {
                     refuse(viewer, header.id, "this machine doesn't have that run any more");
                 }
                 break;
             case script_op::ack:
-                if (const auto serial = find(viewer, *who, header.id); serial.has_value()) {
+                if (const auto serial = find(*who, header.id); serial.has_value()) {
                     Run& run = runs.at(*serial);
                     if (const auto watcher = run.watchers.find(viewer); watcher != run.watchers.end()) {
                         watcher->second.acked =
@@ -1338,7 +1342,7 @@ struct Scripts::Impl {
                 }
                 break;
             case script_op::stop:
-                if (const auto serial = find(viewer, *who, header.id); serial.has_value()) {
+                if (const auto serial = find(*who, header.id); serial.has_value()) {
                     const bool mine = runs.at(*serial).record.by == who->key;
                     stop(*serial, mine ? std::nullopt : std::optional<std::string>("this machine's owner stopped it"));
                 }
@@ -1348,27 +1352,39 @@ struct Scripts::Impl {
         }
     }
 
-    // Stops what its sender may no longer have here. An expired share ends
-    // it with the relay unreachable too.
+    // Stops what its sender may no longer have here, with the relay
+    // unreachable too.
     void reap() {
-        const auto               now = now_ms() / 1000;
-        std::vector<std::uint64_t> ended;
+        std::vector<std::pair<std::uint64_t, std::string>> ended;
         for (const auto& [serial, run] : runs) {
-            if (run.terms.has_value() && ((run.terms->not_after.has_value() && now >= *run.terms->not_after) ||
-                                          (viewers.has_value() && !viewers->may_keep(*run.terms)))) {
-                ended.push_back(serial);
+            if (!run.terms.has_value()) {
+                continue;
+            }
+            const auto needed = may::as_account(may::scripts, run.record.account == kSystem);
+            if (auto why = access.ended(*run.terms, needed, clock() / 1000); why.has_value()) {
+                ended.emplace_back(serial, std::move(*why));
             }
         }
-        for (const auto serial : ended) {
-            stop(serial, "its sender's access to this machine ended");
+        for (auto& [serial, why] : ended) {
+            stop(serial, std::move(why));
         }
+    }
+
+    // Why they can't have one run as that account, if so.
+    [[nodiscard]] std::optional<std::string> refuses(const Admission& who, bool system) const {
+        if (system && !(options.system && who.may_as(may::scripts, true))) {
+            return "this machine doesn't let you run scripts as SYSTEM";
+        }
+        if (!system && !who.may_as(may::scripts, false)) {
+            return "you may not run scripts on this machine";
+        }
+        return std::nullopt;
     }
 
     // --- Runs ---
 
     // A run this account sent; or anyone's, for the owner.
-    [[nodiscard]] std::optional<std::uint64_t> find(std::uint64_t viewer, const ViewerHub::ShellOwner& who,
-                                                    std::string_view id) {
+    [[nodiscard]] std::optional<std::uint64_t> find(const Admission& who, std::string_view id) const {
         std::optional<std::uint64_t> any;
         for (auto it = runs.rbegin(); it != runs.rend(); ++it) {
             if (it->second.record.id != id) {
@@ -1381,10 +1397,10 @@ struct Scripts::Impl {
                 any = it->first;
             }
         }
-        return any.has_value() && viewers->is_owner(viewer) ? any : std::nullopt;
+        return any.has_value() && who.owner ? any : std::nullopt;
     }
 
-    void receive(std::uint64_t viewer, const ViewerHub::ShellOwner& who, const ScriptRequest& header,
+    void receive(std::uint64_t viewer, const Admission& who, const ScriptRequest& header,
                  std::string_view script, bool scheduled) {
         for (const auto& [serial, run] : runs) {
             if (!scheduled && run.record.by == who.key && run.record.id == header.id) {
@@ -1396,12 +1412,12 @@ struct Scripts::Impl {
         const auto uploading = std::ranges::count_if(uploads, [&](const auto& it) { return it.first.first == viewer; });
         if (broken.has_value()) {
             refuse(viewer, header.id, *broken);
-        } else if (who.single_view) {
-            refuse(viewer, header.id, "a share for one viewing can't run scripts");
+        } else if (who.once) {
+            refuse(viewer, header.id, "a share for one visit can't run scripts");
+        } else if (const auto why = refuses(who, as_system); why.has_value()) {
+            refuse(viewer, header.id, *why);
         } else if (installed(header.language).empty()) {
             refuse(viewer, header.id, "this machine doesn't run that kind of script");
-        } else if (as_system && !(options.system && viewers->is_owner(viewer))) {
-            refuse(viewer, header.id, "this machine doesn't let you run scripts as SYSTEM");
         } else if (header.length == 0 || header.length > kMaxScript) {
             refuse(viewer, header.id, "a script is 64 KB at most, and not empty");
         } else if (static_cast<std::size_t>(uploading) >= kMaxUploads) {
@@ -1448,7 +1464,7 @@ struct Scripts::Impl {
     }
 
     // Puts it in line once all of it is here.
-    void received(std::uint64_t viewer, const ViewerHub::ShellOwner& who, const std::string& id) {
+    void received(std::uint64_t viewer, const Admission& who, const std::string& id) {
         const auto found = uploads.find({viewer, id});
         if (found->second.script.size() < found->second.length) {
             return;
@@ -1460,7 +1476,7 @@ struct Scripts::Impl {
             return;
         }
         if (upload.schedule.has_value()) {
-            schedule_script(viewer, std::move(*upload.schedule), std::move(upload.script));
+            schedule_script(viewer, who, std::move(*upload.schedule), std::move(upload.script));
             return;
         }
         if (is_full()) {
@@ -1485,7 +1501,7 @@ struct Scripts::Impl {
         return static_cast<std::size_t>(sent) >= kMaxWaiting;
     }
 
-    [[nodiscard]] std::optional<std::uint64_t> put_in_line(ScriptRecord record, const ViewerHub::ShellOwner& terms,
+    [[nodiscard]] std::optional<std::uint64_t> put_in_line(ScriptRecord record, const Admission& terms,
                                                            std::string script) {
         const std::uint64_t serial = runs.empty() ? 1 : runs.rbegin()->first + 1;
         if (!save(serial, record)) {
@@ -1530,13 +1546,23 @@ struct Scripts::Impl {
         return schedule::wall(clock()).time_since_epoch().count();
     }
 
-    [[nodiscard]] std::optional<std::uint64_t> numbered(std::string_view id) const {
-        const auto found = std::ranges::find_if(schedules, [&](const auto& it) { return it.second.kept.id == id; });
+    // One of theirs; or anyone's, for the owner.
+    [[nodiscard]] std::optional<std::uint64_t> numbered(const Admission& who, std::string_view id) const {
+        const auto found = std::ranges::find_if(
+            schedules, [&](const auto& it) { return it.second.kept.id == id && theirs(who, it.second.kept); });
         return found == schedules.end() ? std::nullopt : std::optional(found->first);
     }
 
-    void schedule_script(std::uint64_t viewer, ScriptSchedule schedule, std::string script) {
-        const auto known = numbered(schedule.id);
+    [[nodiscard]] static bool theirs(const Admission& who, const ScriptSchedule& schedule) {
+        return who.owner || schedule.by == who.key;
+    }
+
+    void schedule_script(std::uint64_t viewer, const Admission& who, ScriptSchedule schedule, std::string script) {
+        const auto known = numbered(who, schedule.id);
+        if (!known.has_value() && std::ranges::any_of(schedules, [&](const auto& it) { return it.second.kept.id == schedule.id; })) {
+            refuse(viewer, schedule.id, std::string(kNoSchedule));
+            return;
+        }
         if (!win::to_wide(script).has_value()) {
             refuse(viewer, schedule.id, "a script that's scheduled has to be text");
             return;
@@ -1559,8 +1585,8 @@ struct Scripts::Impl {
         tell_schedules(viewer, kept.id, true, {shown(kept)});
     }
 
-    void unschedule(std::uint64_t viewer, const std::string& id) {
-        if (const auto number = numbered(id); number.has_value()) {
+    void unschedule(std::uint64_t viewer, const Admission& who, const std::string& id) {
+        if (const auto number = numbered(who, id); number.has_value()) {
             std::error_code error;
             fs::remove(file(*number, "schedule"), error);
             if (error) {
@@ -1574,8 +1600,8 @@ struct Scripts::Impl {
         tell_schedules(viewer, id, true, {});
     }
 
-    void pause(std::uint64_t viewer, const std::string& id, bool paused) {
-        const auto number = numbered(id);
+    void pause(std::uint64_t viewer, const Admission& who, const std::string& id, bool paused) {
+        const auto number = numbered(who, id);
         if (!number.has_value()) {
             refuse(viewer, id, std::string(kNoSchedule));
             return;
@@ -1592,8 +1618,8 @@ struct Scripts::Impl {
         tell_schedules(viewer, id, true, {shown(schedules.at(*number).kept)});
     }
 
-    void send_script(std::uint64_t viewer, const std::string& id) {
-        const auto number = numbered(id);
+    void send_script(std::uint64_t viewer, const Admission& who, const std::string& id) {
+        const auto number = numbered(who, id);
         if (!number.has_value()) {
             refuse(viewer, id, std::string(kNoSchedule));
             return;
@@ -1606,9 +1632,12 @@ struct Scripts::Impl {
         }
     }
 
-    void list_schedules(std::uint64_t viewer, const std::string& id) {
+    void list_schedules(std::uint64_t viewer, const Admission& who, const std::string& id) {
         std::vector<std::vector<ScheduleShown>> pages(1);
         for (const auto& [number, schedule] : schedules) {
+            if (!theirs(who, schedule.kept)) {
+                continue;
+            }
             if (pages.back().size() == kListedAtOnce) {
                 pages.emplace_back();
             }
@@ -1653,12 +1682,12 @@ struct Scripts::Impl {
         return schedule::Wall(std::chrono::minutes(schedule.taken));
     }
 
-    [[nodiscard]] static ViewerHub::ShellOwner owner_of(const ScriptSchedule& schedule) {
-        return {.key = schedule.by, .grant_issued = 0, .not_after = std::nullopt, .single_view = false};
-    }
-
-    // Puts in line each schedule whose turn has come.
+    // Puts in line each schedule whose turn has come, if its author may still
+    // have it run.
     void take_turns() {
+        if (access.number() == 0) {
+            return;  // not before it's known whose this PC is
+        }
         const auto now = clock();
         const auto here = schedule::wall(now);
         for (auto& [number, schedule] : schedules) {
@@ -1674,10 +1703,6 @@ struct Scripts::Impl {
             if (!turn.has_value()) {
                 continue;
             }
-            // Not once this PC is someone else's.
-            if (viewers.has_value() && !viewers->may_keep(owner_of(kept))) {
-                continue;
-            }
             if (kept.catch_up && kept.account != kSystem && !options.as_self && !win::signed_in_user().token) {
                 continue;  // until somebody signs in
             }
@@ -1685,7 +1710,13 @@ struct Scripts::Impl {
             if (turn->missed && !kept.catch_up) {
                 spdlog::info("scripts: the schedule \"{}\" missed its turn", kept.name);
             } else {
-                take_turn(schedule, turn->at);
+                const auto who = access.who(kept.by, now / 1000);
+                if (who.has_value() && !who->once && who->may(may::scripts_schedule)) {
+                    take_turn(schedule, turn->at, *who);
+                } else {
+                    spdlog::warn("scripts: the schedule \"{}\" doesn't run: {}", kept.name,
+                                 who.has_value() ? "its author may not have any" : who.error());
+                }
             }
             // Only now: a turn is known by its id if this is never reached.
             static_cast<void>(save(number, kept));
@@ -1693,8 +1724,12 @@ struct Scripts::Impl {
         start_next();
     }
 
-    void take_turn(const Scheduled& schedule, schedule::Wall turn) {
+    void take_turn(const Scheduled& schedule, schedule::Wall turn, const Admission& who) {
         const ScriptSchedule& kept = schedule.kept;
+        if (const auto why = refuses(who, kept.account == kSystem); why.has_value()) {
+            spdlog::warn("scripts: the schedule \"{}\" doesn't run: {}", kept.name, *why);
+            return;
+        }
         const std::string     id = schedule::run_id(kept.id, turn);
         for (const auto& [serial, run] : runs) {
             if (run.record.id == id) {
@@ -1721,11 +1756,11 @@ struct Scripts::Impl {
                                                    .length = 0,
                                                    .schedule = kept.id,
                                                    .copy = kept.copy},
-                                      owner_of(kept), schedule.script));
+                                      who, schedule.script));
     }
 
     // Its state, then its output from `offset` on, as it comes.
-    void watch(std::uint64_t serial, std::uint64_t viewer, const ViewerHub::ShellOwner& who, std::uint64_t offset) {
+    void watch(std::uint64_t serial, std::uint64_t viewer, const Admission& who, std::uint64_t offset) {
         Run& run = runs.at(serial);
         if (!run.output.has_value()) {
             Tail tail{.kept = read_file(file(serial, "out")), .start = 0};
@@ -1740,12 +1775,11 @@ struct Scripts::Impl {
         rest(run);
     }
 
-    void list(std::uint64_t viewer, const ViewerHub::ShellOwner& who, const std::string& id) {
-        const bool                            owner = viewers->is_owner(viewer);
+    void list(std::uint64_t viewer, const Admission& who, const std::string& id) {
         std::vector<std::vector<ScriptShown>> pages(1);
         for (auto it = runs.rbegin(); it != runs.rend(); ++it) {
             const auto& record = it->second.record;
-            if (!owner && record.by != who.key) {
+            if (!who.owner && record.by != who.key) {
                 continue;
             }
             if (pages.back().size() == kListedAtOnce) {
@@ -1932,7 +1966,8 @@ struct Scripts::Impl {
     }
 };
 
-Scripts::Scripts(ScriptsOptions options) : impl_(std::make_unique<Impl>(std::move(options))) {}
+Scripts::Scripts(ScriptsOptions options, const Access& access)
+    : impl_(std::make_unique<Impl>(std::move(options), access)) {}
 
 Scripts::~Scripts() = default;
 

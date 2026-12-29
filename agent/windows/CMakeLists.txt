@@ -58,6 +58,7 @@ enable_language(RC)
 
 add_executable(hawk-agent
     service/main.cpp
+    service/access.cpp
     service/alerts.cpp
     service/audio_devices.cpp
     service/capture_host.cpp
@@ -69,6 +70,7 @@ add_executable(hawk-agent
     service/e2e.cpp
     service/file_names.cpp
     service/files.cpp
+    service/fleet.cpp
     service/folder.cpp
     service/inventory.cpp
     service/scripts.cpp
@@ -154,7 +156,9 @@ target_set_warning(hawk-inventory-test OFF)
 # Scripts sent to the computer, run on this one: `hawk-scripts-test`, by CI.
 add_executable(hawk-scripts-test EXCLUDE_FROM_ALL
     tests/scripts.cpp
+    service/access.cpp
     service/crypto.cpp
+    service/fleet.cpp
     service/scripts.cpp
     service/waiting.cpp
 )
@@ -177,6 +181,34 @@ target_compile_definitions(hawk-fleet-test PRIVATE UNICODE _UNICODE NOMINMAX WIN
 target_compile_definitions(hawk-fleet-test PRIVATE HAWK_FLEETS="${CMAKE_CURRENT_SOURCE_DIR}/../../client/tests/fleet.json")
 target_link_libraries(hawk-fleet-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze bcrypt crypt32)
 target_set_warning(hawk-fleet-test OFF)
+
+# What this machine makes of that list: `hawk-access-test`, by CI.
+add_executable(hawk-access-test EXCLUDE_FROM_ALL
+    tests/access.cpp
+    service/access.cpp
+    service/crypto.cpp
+    service/fleet.cpp
+)
+target_include_directories(hawk-access-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(hawk-access-test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(hawk-access-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 bcrypt crypt32 wtsapi32)
+target_set_warning(hawk-access-test OFF)
+
+# And what viewers get to do here: `hawk-hub-test`, by CI.
+add_executable(hawk-hub-test EXCLUDE_FROM_ALL
+    tests/hub.cpp
+    service/access.cpp
+    service/config.cpp
+    service/crypto.cpp
+    service/e2e.cpp
+    service/fleet.cpp
+    service/machine_key.cpp
+    service/power.cpp
+)
+target_include_directories(hawk-hub-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(hawk-hub-test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(hawk-hub-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 bcrypt crypt32 ncrypt powrprof wtsapi32)
+target_set_warning(hawk-hub-test OFF)
 
 # Standalone per-session helper: captures the desktop via DXGI Desktop
 # Duplication and replays the viewer's input with SendInput. Must run as an
@@ -242,4 +274,6 @@ if(MINGW)
     target_link_options(hawk-inventory-test PRIVATE -static)
     target_link_options(hawk-scripts-test PRIVATE -static)
     target_link_options(hawk-fleet-test PRIVATE -static)
+    target_link_options(hawk-access-test PRIVATE -static)
+    target_link_options(hawk-hub-test PRIVATE -static)
 endif()

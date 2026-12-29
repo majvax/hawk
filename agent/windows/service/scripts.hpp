@@ -1,5 +1,6 @@
 #pragma once
 
+#include "access.hpp"
 #include "e2e.hpp"
 #include "waiting.hpp"
 
@@ -13,9 +14,9 @@
 
 // Scripts sent to this PC (docs/roadmap/023): run one at a time, as whoever
 // is signed in, with the output kept for whoever sent them. They come over
-// the shell channel, from whoever may open a shell. The owner, and only the
-// owner, can have one run as SYSTEM instead, where shell.system says so and
-// when they ask for it: never because nobody is signed in.
+// the shell channel, from whoever may run them. Who may as SYSTEM can have one
+// run as that instead, where shell.system says so and when they ask for it:
+// never because nobody is signed in.
 //
 //   viewer -> machine                         machine -> viewer
 //   run   {id, name, language, minutes,       state  {id, state, ...}
@@ -27,8 +28,8 @@
 //   stop  {id}
 //   runs  {id}
 //
-// And from this PC's owner alone, for those that run by themselves
-// (schedule.hpp):
+// And for those that run by themselves (schedule.hpp), from whoever may have
+// them do so; the owner has everyone's, and others their own:
 //
 //   schedule   {id, name, language,           scheduled {id, last} + JSON
 //               minutes, account?, when,      script    {id, offset, length}
@@ -40,8 +41,8 @@
 //   script     {id}
 //
 // `part` goes on with a schedule as with a run. One sent again replaces what
-// it was. Each of its turns is a run like any other, the owner's, which says
-// whose turn it was; one that comes while the last still runs is passed over.
+// it was. Each of its turns is a run like any other of its author's, which says
+// which schedule it was; one that comes while the last still runs is passed over.
 // One to be made up for if it's missed also waits for somebody to sign in.
 //
 // The same numbers and names are in agent/linux/src/scripts.rs, which this
@@ -91,28 +92,21 @@ inline constexpr std::uint8_t text = 53;
 
 // What's asked of the relay connection's viewers (ViewerHub).
 struct ScriptViewers {
-    // Empty when that viewer is gone, or isn't allowed shells.
-    std::function<std::optional<ViewerHub::ShellOwner>(std::uint64_t)> sender;
-    // Whether they're this PC's owner.
-    std::function<bool(std::uint64_t)> is_owner;
-    // Whether what they sent may still run while they're away.
-    std::function<bool(const ViewerHub::ShellOwner&)>          may_keep;
+    // What they may do now; empty when that viewer is gone.
+    std::function<std::optional<Admission>(std::uint64_t)>    sender;
     std::function<void(std::uint64_t, const ChannelMessage&)> send;
     // Says something to the relay itself; false if it couldn't.
     std::function<bool(const std::string&)> tell_relay = {};
-    // For what's left here while it's off, all three; none is taken without.
-    // This PC's id, its signature (base64, empty if there's none), and
-    // whether someone who isn't here may still send it scripts.
+    // For what's left here while it's off, both; none is taken without. This
+    // PC's id, and its signature (base64, empty if there's none).
     std::string                                    machine = {};
     std::function<std::string(const std::string&)> sign = {};
-    std::function<std::optional<ViewerHub::ShellOwner>(const std::string&, const std::optional<SignedStatement>&)>
-        admit = {};
 };
 
 struct ScriptsOptions {
     // Only SYSTEM and the administrators may write to it.
     std::filesystem::path folder;
-    // shell.system: the owner may have one run as SYSTEM.
+    // shell.system: whoever may can have one run as SYSTEM.
     bool system = false;
     // For the tests, which aren't a service: run them as this process does.
     bool as_self = false;
@@ -124,7 +118,8 @@ struct ScriptsOptions {
 // ends the script that runs.
 class Scripts {
 public:
-    explicit Scripts(ScriptsOptions options);
+    // `access` has to outlive it.
+    Scripts(ScriptsOptions options, const Access& access);
     ~Scripts();
     Scripts(const Scripts&) = delete;
     Scripts& operator=(const Scripts&) = delete;
