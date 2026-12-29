@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'controls.dart';
 import 'machine_config.dart';
+import 'recommended.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
@@ -11,12 +12,16 @@ class ConfigPane extends StatefulWidget {
   const ConfigPane({
     super.key,
     required this.config,
+    this.byRelay = const {},
     required this.editable,
     required this.saving,
     required this.onSave,
   });
 
   final MachineConfig config;
+
+  /// What the relay recommends on top of Hawk.
+  final Map<String, String> byRelay;
   final bool editable;
 
   /// The last change waits for its answer.
@@ -86,6 +91,8 @@ class _ConfigPaneState extends State<ConfigPane> {
           ),
         if (!config.writable && config.settings.isNotEmpty)
           const Padding(padding: EdgeInsets.only(bottom: 16), child: Prose('You can see these, not change them.')),
+        if (_more() case final more when more.isNotEmpty)
+          Block('More than recommended', children: [for (final one in more) _looser(one)]),
         for (final MapEntry(key: table, value: settings) in config.tables.entries)
           Block(
             table,
@@ -113,6 +120,44 @@ class _ConfigPaneState extends State<ConfigPane> {
             ],
           ),
       ],
+    );
+  }
+
+  /// What a fleet decides was agreed to there, so it's nothing to warn of.
+  List<Looser> _more() {
+    final settings = {for (final one in widget.config.settings) one.key: one};
+    final now = settings.map((key, one) => MapEntry(key, '${one.value}'));
+    return [
+      for (final one in looserThan(now, widget.byRelay))
+        if (settings[one.key]!.fleet == null) one,
+    ];
+  }
+
+  /// Where it allows more than is recommended, and the way back.
+  Widget _looser(Looser one) {
+    final (:key, :label, :name, :opens, :recommended, :byRelay) = one;
+    final setting = widget.config.settings.firstWhere((setting) => setting.key == key);
+    final value = setting.type == SettingType.boolean ? recommended == 'true' : recommended;
+    final can = widget.editable && !widget.saving && !setting.fixed && !setting.refused.contains(value);
+    final relays = byRelay ? ' Your relay recommends “${recommendedName(key, recommended)}”.' : '';
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.only(top: 10),
+      decoration: const BoxDecoration(border: Border(top: Hawk.hairline)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 6,
+        children: [
+          Text('$label: ${name.toLowerCase()}'),
+          Text('$opens$relays', style: const TextStyle(fontSize: 12, height: 1.45, color: Hawk.fg2)),
+          if (can)
+            HawkButton(
+              'Set to ${recommendedName(key, recommended).toLowerCase()}',
+              small: true,
+              onPressed: _draft[key] == value ? null : () => _set(setting, value),
+            ),
+        ],
+      ),
     );
   }
 

@@ -1286,7 +1286,11 @@ void main() {
         'GET $invites': [
           {'id': 5, 'createdAt': seconds, 'expiresAt': seconds + 604800},
         ],
-        'GET $policy': {'requireMfa': false, 'trustedDeviceDays': 7},
+        'GET $policy': {
+          'requireMfa': false,
+          'trustedDeviceDays': 7,
+          'recommended': {'clipboard.mode': 'off'},
+        },
         'GET /api/admin/audit': {
           'events': [
             {'id': 1, 'at': seconds, 'kind': 'sign_in_failed', 'userEmail': null, 'ip': '203.0.113.9'},
@@ -1325,6 +1329,27 @@ void main() {
       expectSent(client, ('PUT $policy', {'requireMfa': true}));
       await press(tester, 'Never');
       expectSent(client, ('PUT $policy', {'trustedDeviceDays': 0}));
+
+      // What it recommends keeps the rest of it, and Hawk's own is nothing to say.
+      Future<void> pick(String setting, String choice) async {
+        final select = find.byWidgetPredicate((widget) => widget is Select<String> && widget.label == setting);
+        await tester.ensureVisible(select);
+        await tester.pumpAndSettle();
+        await tester.tap(select);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(choice).last);
+        await tester.pumpAndSettle();
+      }
+
+      await pick('New access counts', 'After a wait');
+      expectSent(client, (
+        'PUT $policy',
+        {
+          'recommended': {'clipboard.mode': 'off', 'remote.access': 'wait'},
+        },
+      ));
+      await pick('Clipboard', 'As Hawk does: read when asked');
+      expectSent(client, ('PUT $policy', {'recommended': <String, String>{}}));
 
       // Nothing to do to oneself.
       expect(find.text('DISABLE'), findsNWidgets(2));
@@ -2377,6 +2402,9 @@ void main() {
 
     testWidgets('a machine\'s config on a $name', (tester) async {
       final client = await open(tester, size, few);
+      client.answers['GET /api/recommended'] = {
+        'settings': {'clipboard.mode': 'off', 'displays.shareable': 'primary', 'files.enabled': 'true'},
+      };
       await press(tester, 'Living room PC');
       await press(tester, 'CONFIG');
       client.events.add(watching);
@@ -2447,6 +2475,18 @@ void main() {
                 'default': false,
               },
               {
+                'key': 'displays.shareable',
+                'type': 'choice',
+                'description': 'Which screens can be watched.',
+                'choices': ['all', 'primary'],
+                'apply': 'live',
+                'locked': false,
+                'fleet': 'Paris',
+                'refused': [],
+                'value': 'all',
+                'default': 'all',
+              },
+              {
                 'key': 'audio.enabled',
                 'type': 'boolean',
                 'description': 'Its sound.',
@@ -2469,7 +2509,8 @@ void main() {
       await press(tester, 'SAVE');
       expect(client.calls.last, 'config');
       // Off is for good from here, on is for the machine, and the fleet has its say.
-      expect(find.text('FROM PARIS'), findsOneWidget);
+      expect(find.text('FROM PARIS'), findsNWidgets(2));
+      expect(find.textContaining('Screens:'), findsNothing, reason: 'its fleet decided that');
       expect(find.text('ONLY AT THE MACHINE'), findsOneWidget);
       await press(tester, 'On');
       expect(find.textContaining('From here you can\'t set it back'), findsNothing, reason: 'locked, the first one is');
@@ -2481,7 +2522,21 @@ void main() {
       expect(find.text('From here you can\'t set it back to on.'), findsOneWidget);
       await tester.enterText(find.byType(TextField), '30');
       await tester.pumpAndSettle();
+      // Where it allows more than Hawk and this relay recommend, and the way back.
+      expect(find.text('Files: on'), findsOneWidget);
+      expect(find.textContaining('Your relay recommends “Off”'), findsOneWidget);
+      expect(find.text('SET TO OFF'), findsNWidgets(2), reason: 'terminals are locked');
       await picture(tester, 'config-$name');
+      await press(tester, 'DISCARD');
+      final tighten = find.text('SET TO OFF').last;
+      await tester.ensureVisible(tighten);
+      await tester.pumpAndSettle();
+      await tester.tap(tighten);
+      await tester.pumpAndSettle();
+      await press(tester, 'SAVE');
+      expect(client.calls.last, 'config {"version":"v1","changes":{"clipboard.mode":"off"}}');
+      answer(error: 'not now');
+      await tester.pumpAndSettle();
       await press(tester, 'DISCARD');
       await tester.enterText(find.byType(TextField), '30');
       await tester.pumpAndSettle();

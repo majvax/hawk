@@ -50,6 +50,7 @@ const _labels = {
   'invite_created': (Category.account, 'Invite created'),
   'invite_revoked': (Category.account, 'Invite revoked'),
   'mfa_policy_changed': (Category.account, 'Two-factor policy changed'),
+  'recommendation_changed': (Category.machines, 'Recommendation for new machines changed'),
   'backup_taken': (Category.account, 'Backup taken'),
   'alert_way_added': (Category.account, 'Way to be alerted added'),
   'alert_way_removed': (Category.account, 'Way to be alerted removed'),

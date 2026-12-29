@@ -7,6 +7,7 @@ import 'activity.dart';
 import 'controls.dart';
 import 'format.dart';
 import 'main.dart';
+import 'recommended.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
@@ -85,6 +86,7 @@ class _AdminPageState extends State<AdminPage> with Asking {
         if (error case final error?) Padding(padding: const EdgeInsets.all(14), child: ErrorNote(error)),
         _inviteSection(),
         _policySection(),
+        _recommendedSection(),
         Section(
           'Users',
           about:
@@ -194,6 +196,36 @@ class _AdminPageState extends State<AdminPage> with Asking {
       ],
     ],
   );
+
+  Widget _recommendedSection() {
+    final now = readRecommended(_policyNow?['recommended']);
+    void set(String key, String value) => _do('PUT', _policy, {
+      'recommended': stricter({...now, key: value}),
+    });
+    return Section(
+      'New machines',
+      about:
+          'What setup recommends to whoever adds a machine to this relay. It can only be stricter than Hawk\'s own, '
+          'they can still choose otherwise, and machines already here keep what they have.',
+      children: [
+        for (final (:key, :label, :values, :hawk) in canBeStricter) ...[
+          Label(label),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Select<String>(
+              label: label,
+              options: [
+                (hawk, 'As Hawk does: ${recommendedName(key, hawk).toLowerCase()}'),
+                for (final (value, name, _) in values) (value, name),
+              ],
+              value: now[key] ?? hawk,
+              onChanged: busy || _policyNow == null ? null : (value) => set(key, value),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 
   Item _user(Json user) {
     bool on(String name) => user[name] == true;

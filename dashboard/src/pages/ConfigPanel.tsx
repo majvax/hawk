@@ -13,6 +13,7 @@ import {
   isOneWay,
   settingName,
 } from "../machineConfig.js";
+import { type Looser, type Said, looser, nameOf } from "../recommended.js";
 import { Alert, Tag } from "../ui.js";
 
 // How long a save (or the first load) waits for the machine to answer.
@@ -96,14 +97,67 @@ function SettingControl({
   }
 }
 
+// Where the machine allows more than is recommended, and the way back.
+function LooserThanRecommended({
+  settings,
+  more,
+  draft,
+  editable,
+  onTighten,
+}: {
+  settings: readonly ConfigSetting[];
+  more: readonly Looser[];
+  draft: Readonly<Record<string, SettingValue>>;
+  editable: boolean;
+  onTighten: (key: string, value: SettingValue) => void;
+}): JSX.Element | null {
+  if (more.length === 0) return null;
+  return (
+    <div className="block">
+      <span className="label">More than recommended</span>
+      <div className="config-list">
+        {more.map(({ key, label, name, opens, recommended, byRelay }) => {
+          const setting = settings.find((one) => one.key === key)!;
+          const value = setting.type === "boolean" ? recommended === "true" : recommended;
+          const can = editable && !isFixed(setting) && !setting.refused.includes(value);
+          return (
+            <div key={key} className="config-row looser">
+              <span>
+                {label}: {name.toLowerCase()}
+              </span>
+              <span className="field-hint">
+                {opens}
+                {byRelay && ` Your relay recommends “${nameOf(key, recommended)}”.`}
+              </span>
+              {can && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={draft[key] === value}
+                  onClick={() => onTighten(key, value)}
+                >
+                  Set to {nameOf(key, recommended).toLowerCase()}
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // The machine's config, as a form generated from the schema it sends.
 // `editable` is someone who may change it, elevated; anyone else reads it.
 export function ConfigPanel({
   config,
   editable,
+  byRelay,
   onSave,
 }: {
   config: ConfigState;
+  // What the relay recommends on top of Hawk.
+  byRelay: Said;
   editable: boolean;
   onSave: (changes: Record<string, SettingValue>) => boolean;
 }): JSX.Element {
@@ -140,6 +194,12 @@ export function ConfigPanel({
     return value !== undefined && checkValue(setting, value) !== null;
   });
 
+  const values = Object.fromEntries(config.settings.map(({ key, value }) => [key, String(value)]));
+  // What a fleet decides was agreed to there, so it's nothing to warn of.
+  const more = looser(values, byRelay).filter(
+    ({ key }) => config.settings.find((setting) => setting.key === key)?.fleet === null,
+  );
+
   const save = (event: FormEvent): void => {
     event.preventDefault();
     if (changed.length === 0 || invalid || pending) return;
@@ -164,6 +224,14 @@ export function ConfigPanel({
       {!config.writable && config.settings.length > 0 && (
         <span className="field-hint">You can see these, not change them.</span>
       )}
+
+      <LooserThanRecommended
+        settings={config.settings}
+        more={more}
+        draft={draft}
+        editable={editable && !pending}
+        onTighten={(key, value) => setDraft((current) => ({ ...current, [key]: value }))}
+      />
 
       {groupByTable(config.settings).map(([table, settings]) => (
         <div key={table} className="block">

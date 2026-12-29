@@ -18,6 +18,7 @@ import {
   setPolicy,
   setUserDisabled,
 } from "../api.js";
+import { CAN_BE_STRICTER, nameOf, recommending } from "../recommended.js";
 import { ActivityTable } from "./Activity.js";
 import { Alert, CodeBlock, ConfirmButton, Dot, Metric, Segmented, Tag, errorMessage } from "../ui.js";
 
@@ -188,6 +189,35 @@ export function AdminPage({ me }: { me: User }): JSX.Element {
               />
             </div>
           )}
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-aside">
+          <h2>New machines</h2>
+          <p>
+            What setup recommends to whoever adds a machine to this relay. It can only be stricter than Hawk's own, they
+            can still choose otherwise, and machines already here keep what they have.
+          </p>
+        </div>
+        <div className="section-main">
+          {policy !== null &&
+            CAN_BE_STRICTER.map(({ key, label, values, hawk }) => (
+              <div key={key} className="field" style={{ alignItems: "flex-start" }}>
+                <span className="label">{label}</span>
+                <Segmented
+                  label={label}
+                  options={[[hawk, "As Hawk does"], ...values.map(([value, name]): [string, string] => [value, name])]}
+                  value={policy.recommended[key] ?? hawk}
+                  onChange={(value) =>
+                    void run(async () =>
+                      setPolicyShown(await setPolicy({ recommended: recommending(policy.recommended, key, value) })),
+                    )()
+                  }
+                />
+                <span className="field-hint">Hawk: {nameOf(key, hawk).toLowerCase()}.</span>
+              </div>
+            ))}
         </div>
       </section>
 
