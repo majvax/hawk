@@ -63,7 +63,7 @@ looks after the machine. They can look it up with
 
 ## Clipboard, Files or Terminal is missing or says it's off
 
-Either your access level doesn't include it (see
+Either it isn't ticked for you (see
 [Sharing](/docs/sharing#what-they-may-do)), or the machine's
 [config file](/docs/machine-config) doesn't allow it. Remember to restart
 the agent after editing the config, and check the log for `config:`
