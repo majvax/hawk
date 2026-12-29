@@ -6,6 +6,7 @@
 
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
+use crate::recommended::{CHOICES, Said};
 use crate::release::{Overrides, Source};
 
 /// The update settings in a machine's config, as written.
@@ -60,29 +61,33 @@ fn first_table<'a>(document: &'a DocumentMut, name: &str) -> Option<&'a Table> {
     document.get(name)?.as_array_of_tables()?.get(0)
 }
 
-/// Turns one of the features that are off by default ("files", "shell") on
-/// or off, keeping the rest of its table.
-pub fn set_enabled(document: &mut DocumentMut, feature: &str, on: bool) {
-    single_table(document, feature)["enabled"] = value(on);
+/// The settings setup asks about (client/src/recommended.rs), as they are here.
+pub fn chosen(document: &DocumentMut) -> Said {
+    let read = |key: &str, standard: &str| {
+        let (table, name) = key.split_once('.')?;
+        let item = first_table(document, table).and_then(|table| table.get(name));
+        let said = item.and_then(|item| item.as_str().map(str::to_owned).or(item.as_bool().map(|on| on.to_string())));
+        Some((key.to_owned(), said.filter(|said| !said.is_empty()).unwrap_or_else(|| standard.to_owned())))
+    };
+    // Hawk's own are what the agent goes by when it isn't told.
+    CHOICES.iter().filter_map(|choice| read(choice.key, choice.hawk)).collect()
 }
 
-/// Whether a feature is on; anything unclear reads as off, as the service
-/// reads it.
-pub fn enabled(document: &DocumentMut, feature: &str) -> bool {
-    first_table(document, feature).and_then(|table| table.get("enabled")).and_then(|item| item.as_bool()).unwrap_or(false)
+/// Sets those, keeping the rest of their tables.
+pub fn choose(document: &mut DocumentMut, said: &Said) {
+    for (key, said) in said {
+        let Some((table, name)) = key.split_once('.') else { continue };
+        single_table(document, table)[name] = match said.as_str() {
+            "true" => value(true),
+            "false" => value(false),
+            text => value(text),
+        };
+    }
 }
 
-/// What can be done here from afar: `loosen` says whether what lets people do
-/// more can be turned on from there, and `access` when people who are given
-/// something new here have it.
-pub fn set_remote(document: &mut DocumentMut, key: &str, choice: &str) {
-    single_table(document, "remote")[key] = value(choice);
-}
-
-/// The same, as the agent reads it when it isn't there.
-pub fn remote(document: &DocumentMut, key: &str) -> String {
-    let said = first_table(document, "remote").and_then(|table| table.get(key)).and_then(Item::as_str);
-    said.unwrap_or(if key == "loosen" { "machine" } else { "auto" }).to_owned()
+/// When people who are given something new here have it, as the agent reads it.
+pub fn access(document: &DocumentMut) -> String {
+    chosen(document).remove("remote.access").unwrap_or_default()
 }
 
 /// How long what's new waits, where it does.
@@ -159,6 +164,7 @@ wait_hours = 24
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recommended::recommended;
 
     #[test]
     fn edits_keep_the_rest() {
@@ -184,22 +190,26 @@ mod tests {
     fn new_config_parses() {
         let document = parse(NEW_CONFIG).unwrap();
         assert!(document.get("clipboard").is_some_and(Item::is_array_of_tables));
-        assert!(!enabled(&document, "files") && !enabled(&document, "shell") && remote(&document, "loosen") == "machine");
-        assert_eq!((remote(&document, "access").as_str(), wait_hours(&document)), ("auto", 24));
+        assert_eq!(chosen(&document), recommended(&Said::new()));
+        assert_eq!((access(&document).as_str(), wait_hours(&document)), ("auto", 24));
     }
 
     #[test]
     fn features_turn_on_in_place() {
         let mut document = parse(NEW_CONFIG).unwrap();
-        set_enabled(&mut document, "shell", true);
-        set_enabled(&mut document, "files", false);
-        set_remote(&mut document, "loosen", "wait");
-        assert_eq!(remote(&document, "loosen"), "wait");
+        let said = |all: &[(&str, &str)]| all.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect::<Said>();
+        let wanted = said(&[
+            ("shell.enabled", "true"),
+            ("files.enabled", "false"),
+            ("remote.loosen", "wait"),
+            ("displays.shareable", "primary"),
+        ]);
+        choose(&mut document, &wanted);
         let text = document.to_string();
         assert_eq!(text.matches("[[shell]]").count(), 1);
         assert!(text.contains("command = \"powershell.exe -NoLogo\""), "the rest of the table kept");
         let reread = parse(&text).unwrap();
-        assert!(enabled(&reread, "shell") && !enabled(&reread, "files"));
+        assert_eq!(chosen(&reread), recommended(&Said::new()).into_iter().chain(wanted).collect::<Said>());
     }
 
     #[test]

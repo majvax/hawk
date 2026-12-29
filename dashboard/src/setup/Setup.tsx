@@ -8,7 +8,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type FormEvent, type JSX, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
-import { Alert, ConfirmButton, Corners, Dot, Logo, Segmented, type Tone, errorMessage } from "../ui.js";
+import { CHOICES, type Looser, type Said, looser, nameOf, recommended, stricter } from "../recommended.js";
+import { Alert, ConfirmButton, Corners, Dot, Logo, Segmented, Tag, type Tone, errorMessage } from "../ui.js";
 
 interface ServiceStatus {
   state: string;
@@ -24,11 +25,8 @@ interface Status {
     service: string | null;
     status: ServiceStatus | null;
     relay: string | null;
-    update_policy: string | null;
-    files: boolean;
-    shell: boolean;
-    loosen: string;
-    access: string;
+    // By the names the config has (recommended.ts).
+    settings: Said;
   };
   status_text: string | null;
   app: string | null;
@@ -68,53 +66,31 @@ interface Line {
   text: string;
 }
 
-type Policy = "notify" | "auto" | "off";
-
 type Screen =
   | { kind: "home" }
   | { kind: "agent"; from: SetupFile | null }
   | { kind: "working"; title: string }
   | { kind: "done"; title: string; ok: boolean; message: string };
 
-const POLICIES: [Policy, string][] = [
-  ["notify", "Ask me"],
-  ["auto", "Automatic"],
-  ["off", "Never"],
-];
-
-const POLICY_HINT: Record<Policy, string> = {
-  notify: "New releases show in your dashboard; they install when you say so.",
-  auto: "New releases install by themselves, checked against the release signature first.",
-  off: "This PC never looks for updates. Run hawk-setup again to update it.",
+// What each is about; what a looser one opens is said beside it.
+const HINTS: Record<string, string> = {
+  "shell.enabled": "For those you let have them, as this PC's signed-in user or another account.",
+  "shell.system": "With full control of this PC.",
+  "files.enabled": "To and from one folder: Hawk, in Downloads.",
+  "displays.shareable": "Which can be watched.",
+  "clipboard.mode": "Whether what's copied here can be read by whoever is connected.",
+  "update.policy": "Only releases signed by Hawk install. With “Never” this PC doesn't look: run hawk-setup again to update it.",
+  "remote.loosen": "Turning them off always works from the dashboard. “After a wait” is by this PC's fleet, and a day later.",
+  "remote.access": "For whoever is given access to this PC later, or more of it. Those who could stop it are told at once.",
 };
 
-// As the config has them (agent_config.rs).
-type Loosen = "machine" | "wait" | "auto";
-type NewAccess = "auto" | "wait" | "accept";
-
-const LOOSEN: [Loosen, string][] = [
-  ["machine", "Never"],
-  ["wait", "After a wait"],
-  ["auto", "At once"],
-];
-
-const LOOSEN_HINT: Record<Loosen, string> = {
-  machine: "Only from this PC: open this setup again to change them. Turning them off always works from the dashboard.",
-  wait: "By this PC's fleet, and a day later: those who could stop it are told at once.",
-  auto: "From the dashboard and this PC's fleet, by those who may. Anyone who gets into such an account can too.",
+// The strictest first, as setup starts from there.
+const optionsOf = (key: string): [string, string][] => {
+  const values = CHOICES.find((choice) => choice.key === key)!.values.map(([value, name]): [string, string] => [value, name]);
+  return [...(key === "update.policy" ? [["off", "Never"] as [string, string]] : []), ...values.reverse()];
 };
 
-const ACCESS: [NewAccess, string][] = [
-  ["auto", "At once"],
-  ["wait", "After a wait"],
-  ["accept", "Once accepted"],
-];
-
-const ACCESS_HINT: Record<NewAccess, string> = {
-  auto: "Whoever is given access to this PC later, or more of it, has it right away.",
-  wait: "Whoever is given access to this PC later, or more of it, has it a day later: those who could stop it are told at once.",
-  accept: "Whoever is given access to this PC later, or more of it, has it once you accept it in this setup.",
-};
+const nameIn = (key: string, value: string): string => optionsOf(key).find(([one]) => one === value)?.[1] ?? value;
 
 const inHowLong = (seconds: number): string =>
   seconds < 3600 ? "within the hour" : seconds < 5400 ? "in an hour" : `in ${Math.round(seconds / 3600)} hours`;
@@ -266,6 +242,7 @@ function Home({
     );
   };
 
+  const more = looser(agent.settings, {});
   const linked = agent.status?.state === "connected" || agent.status?.state === "enrolled";
   const tone: Tone = agent.service !== "running" ? "err" : linked ? "ok" : "warn";
 
@@ -286,7 +263,13 @@ function Home({
             <dt>Relay</dt>
             <dd className="mono truncate">{relayFromUrl(agent.relay) || "not set"}</dd>
             <dt>Updates</dt>
-            <dd>{POLICIES.find(([id]) => id === agent.update_policy)?.[1] ?? "Ask me"}</dd>
+            <dd>{nameIn("update.policy", agent.settings["update.policy"] ?? "notify")}</dd>
+            <dt>Allows</dt>
+            <dd>
+              {more.length === 0
+                ? "No more than recommended"
+                : `More than recommended: ${more.map(({ label }) => label.toLowerCase()).join(", ")}`}
+            </dd>
           </dl>
           {status.waiting.length > 0 && <Waits waiting={status.waiting} onAccepted={onChange} />}
           {available === undefined ? (
@@ -448,12 +431,12 @@ interface Form {
   relay: string;
   pin: string;
   code: string;
-  policy: Policy;
-  files: boolean;
-  shell: boolean;
-  loosen: Loosen;
-  access: NewAccess;
+  settings: Record<string, string>;
 }
+
+// The relay and the code; Hawk's recommendation, to take as it is; every
+// setting; and what's looser than recommended, before anything is installed.
+type Step = "relay" | "recommended" | "choose" | "last";
 
 function MachineForm({
   status,
@@ -470,13 +453,11 @@ function MachineForm({
     relay: from?.relay ?? relayFromUrl(status.agent.relay),
     pin: from?.pin ?? "",
     code: from?.code ?? "",
-    policy: (status.agent.update_policy as Policy | null) ?? "notify",
-    // What the config says now: off on a new machine.
-    files: status.agent.files,
-    shell: status.agent.shell,
-    loosen: (status.agent.loosen || "machine") as Loosen,
-    access: (status.agent.access || "auto") as NewAccess,
+    settings: { ...status.agent.settings },
   });
+  const [step, setStep] = useState<Step>("relay");
+  // By the relay, on top of Hawk's.
+  const [byRelay, setByRelay] = useState<Said>({});
   const [checks, setChecks] = useState<Check[] | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -490,9 +471,14 @@ function MachineForm({
     event.preventDefault();
     setChecking(true);
     setError(null);
-    invoke<Check[]>("preflight", { relay: form.relay, pins: form.pin.split(/[\s,]+/) }).then(
-      (result) => {
+    const all = Promise.all([
+      invoke<Check[]>("preflight", { relay: form.relay, pins: form.pin.split(/[\s,]+/) }),
+      invoke<Said>("recommended", { relay: form.relay }).catch((): Said => ({})),
+    ]);
+    all.then(
+      ([result, said]) => {
         setChecks(result);
+        setByRelay(stricter(said));
         setChecking(false);
       },
       (caught: unknown) => {
@@ -502,7 +488,118 @@ function MachineForm({
     );
   };
 
+  const { installed } = status.agent;
   const ready = checks !== null && checks.every((item) => item.ok);
+  const more = looser(form.settings, byRelay);
+
+  if (step === "recommended") {
+    const settings = recommended(byRelay);
+    return (
+      <Panel title="What this PC allows">
+        <p className="prose">
+          Hawk recommends starting with little. You can allow more later, at this PC. Your own access to its screen, mouse
+          and keyboard works either way.
+        </p>
+        <dl className="setup-facts wide">
+          {CHOICES.filter(({ key }) => key !== "shell.system").map(({ key, label }) => (
+            <Fact key={key} label={label}>
+              {nameOf(key, settings[key] ?? "")} {byRelay[key] !== undefined && <Tag title="This relay recommends it">Your relay</Tag>}
+            </Fact>
+          ))}
+        </dl>
+        <button type="button" className="btn btn-primary btn-block" onClick={() => onInstall({ ...form, settings })}>
+          Install as recommended
+        </button>
+        <button
+          type="button"
+          className="btn btn-block"
+          onClick={() => {
+            set({ settings });
+            setStep("choose");
+          }}
+        >
+          Choose myself
+        </button>
+        <div className="setup-actions">
+          <button type="button" className="btn btn-ghost" onClick={() => setStep("relay")}>
+            Back
+          </button>
+        </div>
+      </Panel>
+    );
+  }
+
+  if (step === "choose") {
+    return (
+      <Panel title="What this PC allows" wide>
+        {CHOICES.filter(({ key }) => key !== "shell.system" || form.settings["shell.enabled"] === "true").map(({ key, label }) => (
+          <div key={key} className="field">
+            <span className="label">{label}</span>
+            <Segmented
+              label={label}
+              options={optionsOf(key)}
+              value={form.settings[key] ?? ""}
+              onChange={(value) => set({ settings: { ...form.settings, [key]: value } })}
+            />
+            <span className="field-hint">{HINTS[key]}</span>
+            {more
+              .filter((one) => one.key === key)
+              .map((one) => (
+                <span key={key} className="setup-opens">
+                  {one.opens}
+                  {one.byRelay && ` Your relay recommends “${nameOf(key, one.recommended)}”.`}
+                </span>
+              ))}
+          </div>
+        ))}
+        <div className="setup-actions">
+          <button type="button" className="btn btn-ghost" onClick={() => setStep(installed ? "relay" : "recommended")}>
+            Back
+          </button>
+          {more.length > 0 && (
+            <button type="button" className="btn" onClick={() => set({ settings: tightened(form.settings, more) })}>
+              As recommended
+            </button>
+          )}
+          <button type="button" className="btn btn-primary" onClick={() => setStep("last")}>
+            Next
+          </button>
+        </div>
+      </Panel>
+    );
+  }
+
+  if (step === "last") {
+    return (
+      <Panel title={installed ? "Before it changes" : "Before it's installed"}>
+        {more.length === 0 ? (
+          <p className="prose">This PC allows no more than recommended.</p>
+        ) : (
+          <>
+            <p className="prose">This PC will allow more than recommended:</p>
+            <ul className="setup-looser" aria-label="More than recommended">
+              {more.map(({ key, label, name, opens }) => (
+                <li key={key}>
+                  <strong>
+                    {label}: {name.toLowerCase()}
+                  </strong>
+                  <span>{opens}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        <div className="setup-actions">
+          <button type="button" className="btn btn-ghost" onClick={() => setStep("choose")}>
+            Back
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => onInstall(form)}>
+            {installed ? "Apply" : "Install"}
+          </button>
+        </div>
+      </Panel>
+    );
+  }
 
   return (
     <form className="auth-panel setup-panel" onSubmit={check}>
@@ -541,34 +638,6 @@ function MachineForm({
           required={!status.agent.installed}
         />
       </label>
-      <div className="field">
-        <span className="label">Updates</span>
-        <Segmented label="Updates" options={POLICIES} value={form.policy} onChange={(policy) => set({ policy })} />
-        <span className="field-hint">{POLICY_HINT[form.policy]}</span>
-      </div>
-      <div className="field">
-        <span className="label">Features</span>
-        <label className="check">
-          <input type="checkbox" checked={form.files} onChange={(e) => set({ files: e.target.checked })} />
-          File transfer
-        </label>
-        <span className="field-hint">Sending files to and from one folder (Downloads\Hawk).</span>
-        <label className="check">
-          <input type="checkbox" checked={form.shell} onChange={(e) => set({ shell: e.target.checked })} />
-          Shell
-        </label>
-        <span className="field-hint">Terminals and scripts, for those you let have them.</span>
-      </div>
-      <div className="field">
-        <span className="label">Turning these on from afar</span>
-        <Segmented label="Turning these on from afar" options={LOOSEN} value={form.loosen} onChange={(loosen) => set({ loosen })} />
-        <span className="field-hint">{LOOSEN_HINT[form.loosen]}</span>
-      </div>
-      <div className="field">
-        <span className="label">New access counts</span>
-        <Segmented label="New access counts" options={ACCESS} value={form.access} onChange={(access) => set({ access })} />
-        <span className="field-hint">{ACCESS_HINT[form.access]}</span>
-      </div>
       {checks !== null && (
         <ul className="setup-checks">
           {checks.map((item) => (
@@ -586,8 +655,8 @@ function MachineForm({
           Back
         </button>
         {ready ? (
-          <button type="button" className="btn btn-primary" onClick={() => onInstall(form)}>
-            {status.agent.installed ? "Apply" : "Install"}
+          <button type="button" className="btn btn-primary" onClick={() => setStep(installed ? "choose" : "recommended")}>
+            Next
           </button>
         ) : (
           <button type="submit" className="btn btn-primary" disabled={checking}>
@@ -596,6 +665,20 @@ function MachineForm({
         )}
       </div>
     </form>
+  );
+}
+
+const tightened = (settings: Said, more: Looser[]): Record<string, string> => ({
+  ...settings,
+  ...Object.fromEntries(more.map((one) => [one.key, one.recommended])),
+});
+
+function Fact({ label, children }: { label: string; children: ReactNode }): JSX.Element {
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </>
   );
 }
 
