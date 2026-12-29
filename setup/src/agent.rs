@@ -681,6 +681,9 @@ pub struct InstallOptions {
     /// says (off on a new machine).
     pub files: Option<bool>,
     pub shell: Option<bool>,
+    /// Whether these, and the rest that lets people do more, can be turned on
+    /// from afar.
+    pub loosen: Option<bool>,
     pub overrides: Overrides,
     /// Development builds only: install these binaries, unchecked.
     pub unsigned_from: Option<PathBuf>,
@@ -760,6 +763,9 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         update.public_key = Some(options.overrides.public_key.clone());
     }
     agent_config::set_update(&mut config, &update);
+    if let Some(on) = options.loosen {
+        agent_config::set_loosen(&mut config, on);
+    }
     for (feature, on) in [("files", options.files), ("shell", options.shell)] {
         if let Some(on) = on {
             agent_config::set_enabled(&mut config, feature, on);
@@ -1029,6 +1035,7 @@ pub struct Summary {
     pub update_policy: Option<String>,
     pub files: bool,
     pub shell: bool,
+    pub loosen: bool,
 }
 
 pub fn summary() -> Summary {
@@ -1043,6 +1050,7 @@ pub fn summary() -> Summary {
         update_policy: config.as_ref().map(|config| agent_config::update_settings(config).policy.unwrap_or("notify".into())),
         files: config.as_ref().is_some_and(|config| agent_config::enabled(config, "files")),
         shell: config.as_ref().is_some_and(|config| agent_config::enabled(config, "shell")),
+        loosen: config.as_ref().is_some_and(agent_config::loosen),
     }
 }
 
