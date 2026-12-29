@@ -4,11 +4,11 @@ import { expect, test } from "bun:test";
 
 import examples from "../../../client/tests/fleet.json";
 import { exportPublicKey, generateSigningKey, sign, toBase64 } from "./crypto.js";
-import { Fleet, type Place, createFleet } from "./fleet.js";
+import { Fleet, type Place, createFleet, writeSettings } from "./fleet.js";
 
 const { base, cases } = examples;
 
-for (const { name, new: fresh, changes, refused, may } of cases) {
+for (const { name, new: fresh, changes, refused, may, settings } of cases) {
   test(name, async () => {
     const list = fresh ? changes : [...base, ...changes];
     const read = await Fleet.read(list);
@@ -18,6 +18,9 @@ for (const { name, new: fresh, changes, refused, may } of cases) {
       const held = read.fleet?.permissions(who, place as Place, time);
       expect(has.filter((permission) => !held?.has(permission))).toEqual([]);
       expect(lacks.filter((permission) => held?.has(permission))).toEqual([]);
+    }
+    for (const { fleet, are } of settings) {
+      expect(writeSettings(read.fleet?.settings(fleet) ?? new Map())).toBe(are);
     }
   });
 }

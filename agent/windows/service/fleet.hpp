@@ -49,6 +49,21 @@ private:
     std::set<std::string, std::less<>> all_;
 };
 
+// What a fleet says of its machines' settings, by name: `shell.enabled`. In a
+// change they're `shell.enabled=false`, with a `+` before those that let people
+// do more than the other values would (see fleet.rs).
+struct FleetSetting {
+    std::string value;
+    // Whoever signed it said that. A machine that finds one unsaid takes the
+    // strictest value instead.
+    bool        looser = false;
+
+    bool operator==(const FleetSetting&) const = default;
+};
+using FleetSettings = std::map<std::string, FleetSetting, std::less<>>;
+
+[[nodiscard]] std::optional<FleetSettings> parse_fleet_settings(std::string_view text);
+
 struct Fleet {
     // Why a change isn't taken: `order` when it doesn't follow the newest,
     // `unknown` when a newer Hawk made it, `unfit` when it's about something
@@ -62,6 +77,9 @@ struct Fleet {
     struct Inner {
         std::string                name;
         std::optional<std::string> parent;  // none for the top one
+        // For the machines in it, and in the fleets inside that don't say
+        // otherwise.
+        FleetSettings              settings{};
     };
     struct Machine {
         std::string key;  // its public key (base64), which whoever added it vouches for
@@ -111,6 +129,12 @@ struct Fleet {
     [[nodiscard]] std::vector<const std::pair<const std::string, Group>*> through(std::string_view person,
                                                                                   std::string_view place,
                                                                                   std::int64_t     when) const;
+
+    // `fleet` and those it's in, up to the top one.
+    [[nodiscard]] std::vector<const std::pair<const std::string, Inner>*> upwards(std::string_view fleet) const;
+    // What holds for machines in `fleet`: of each setting, what the nearest
+    // says that says something.
+    [[nodiscard]] FleetSettings settings(std::string_view fleet) const;
 
 private:
     [[nodiscard]] std::vector<const std::pair<const std::string, Group>*> holding(

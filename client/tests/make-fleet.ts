@@ -31,6 +31,8 @@ interface Case {
   steps: Step[];
   refused?: string;
   may?: May[];
+  // What the machines of a fleet go by, in order.
+  settings?: { fleet: string; are: string }[];
 }
 
 const NOW = 1_800_000_000;
@@ -83,6 +85,14 @@ const group = (id: string, permissions: string, covers: string): Fields => ({ id
 const share = (id: string, name: string, machine: string, permissions: string, more: Fields = {}): Fields => ({
   id, machine, key: key("machine"), ...person(name), permissions, from: "-", until: "-", once: "0", ...more,
 });
+const settings = (id: string, all: string): Fields => ({ id, settings: all });
+// Pat may change the config of Paris, and Lou loosen it too, there and in Lyon.
+const CONFIG: Step[] = [
+  ["kim", "group", group("tidy", "config.change,machines.move", "fleet:paris,fleet:lyon")],
+  ["kim", "group", group("loose", "config.change,config.loosen,machines.move", "fleet:paris,fleet:lyon")],
+  ["kim", "put", put("tidy", "tom")],
+  ["kim", "put", put("loose", "ana")],
+];
 const watcher: Step = ["kim", "share", share("s1", "ana", "m1", "screen.watch")];
 // Tom may do what Pat does, for a day.
 const forADay: Step = ["kim", "put", put("paris-it", "tom", String(NOW + DAY))];
@@ -318,6 +328,78 @@ const CASES: Case[] = [
   })),
   { name: "a change that's too long", steps: [["kim", "group", { ...group("g1", Array(6000).fill("screen.watch").join(","), "fleet:top") }]], refused: "malformed" },
 
+  // What a fleet says of its machines' settings.
+  {
+    name: "a fleet's settings hold for those inside, where they don't say otherwise",
+    steps: [
+      ["kim", "settings", settings("top", "+shell.enabled=true,stream.quality=high,shell.keep_minutes=60")],
+      ["kim", "settings", settings("paris", "shell.enabled=false,stream.quality=low")],
+      ["kim", "settings", settings("north", "+shell.enabled=true,made_later.x=1")],
+    ],
+    settings: [
+      { fleet: "top", are: "+shell.enabled=true,shell.keep_minutes=60,stream.quality=high" },
+      { fleet: "lyon", are: "+shell.enabled=true,shell.keep_minutes=60,stream.quality=high" },
+      { fleet: "paris", are: "shell.enabled=false,shell.keep_minutes=60,stream.quality=low" },
+      { fleet: "north", are: "made_later.x=1,+shell.enabled=true,shell.keep_minutes=60,stream.quality=low" },
+      { fleet: "nowhere", are: "" },
+    ],
+  },
+  {
+    name: "a fleet's settings are replaced as a whole",
+    steps: [["kim", "settings", settings("top", "+shell.enabled=true,files.enabled=false")], ["kim", "settings", settings("top", "stream.quality=low")], ["kim", "settings", settings("lyon", "")]],
+    settings: [{ fleet: "lyon", are: "stream.quality=low" }],
+  },
+  {
+    name: "a new name for a fleet leaves its settings",
+    steps: [["kim", "settings", settings("paris", "stream.quality=low")], ["kim", "rename-fleet", { id: "paris", name: "Paris 2" }]],
+    settings: [{ fleet: "paris", are: "stream.quality=low" }],
+  },
+  {
+    name: "changing settings and loosening them are two permissions",
+    steps: [
+      ...CONFIG,
+      ["tom", "settings", settings("paris", "shell.enabled=false,stream.quality=low")],
+      ["ana", "settings", settings("paris", "+shell.enabled=true,stream.quality=low")],
+      // What was loosened stays so when somebody changes something else, and
+      // can be taken back by them.
+      ["tom", "settings", settings("paris", "+shell.enabled=true,stream.quality=high")],
+      ["tom", "settings", settings("paris", "stream.quality=high")],
+    ],
+    settings: [{ fleet: "north", are: "stream.quality=high" }],
+  },
+  { name: "settings by someone who may only watch", steps: [["pat", "settings", settings("paris", "stream.quality=low")]], refused: "not allowed" },
+  { name: "settings of the fleet above", steps: [...CONFIG, ["ana", "settings", settings("top", "stream.quality=low")]], refused: "not allowed" },
+  { name: "loosening without that permission", steps: [...CONFIG, ["tom", "settings", settings("paris", "+shell.enabled=true")]], refused: "not allowed" },
+  { name: "loosening further without that permission", steps: [...CONFIG, ["ana", "settings", settings("paris", "+clipboard.mode=pull")], ["tom", "settings", settings("paris", "+clipboard.mode=sync")]], refused: "not allowed" },
+  { name: "saying of a setting that it loosens", steps: [...CONFIG, ["tom", "settings", settings("paris", "clipboard.mode=sync")], ["tom", "settings", settings("paris", "+clipboard.mode=sync")]], refused: "not allowed" },
+  { name: "dropping what may hold someone back", steps: [...CONFIG, ["tom", "settings", settings("paris", "shell.enabled=false,stream.quality=low")], ["tom", "settings", settings("paris", "stream.quality=low")]], refused: "not allowed" },
+  {
+    name: "moving a machine to where more is allowed takes loosening it",
+    steps: [...CONFIG, ["kim", "settings", settings("lyon", "+shell.enabled=true")], ["ana", "move-machine", { id: "m1", into: "lyon" }]],
+    may: [{ who: "lou", place: "machine:m1", has: ["power.restart"] }, { who: "pat", place: "machine:m1", lacks: ["screen.watch"] }],
+  },
+  { name: "moving a machine to where more is allowed, without", steps: [...CONFIG, ["kim", "settings", settings("lyon", "+shell.enabled=true")], ["tom", "move-machine", { id: "m1", into: "lyon" }]], refused: "not allowed" },
+  { name: "moving a machine from where something is held back, without", steps: [...CONFIG, ["kim", "settings", settings("paris", "shell.enabled=false")], ["tom", "move-machine", { id: "m1", into: "lyon" }]], refused: "not allowed" },
+  { name: "settings of a fleet that isn't there", steps: [["kim", "settings", settings("nowhere", "stream.quality=low")]], refused: "unfit" },
+  { name: "settings with something more", steps: [["kim", "settings", { ...settings("top", ""), note: "x" }]], refused: "malformed" },
+  ...([
+    ["twice", "stream.quality=low,stream.quality=high"],
+    ["twice the same", "stream.quality=low,stream.quality=low"],
+    ["both ways", "+shell.enabled=true,shell.enabled=true"],
+    ["without a table", "quality=low"],
+    ["with two tables", "a.b.c=low"],
+    ["without a value", "stream.quality="],
+    ["without one at all", "stream.quality"],
+    ["with two", "stream.quality=low=high"],
+    ["with a space", "stream.quality=low, shell.enabled=false"],
+    ["that ends too early", "stream.quality=low,"],
+    ["in capitals", "stream.quality=LOW"],
+    ["that's too long", `stream.quality=${"x".repeat(41)}`],
+    ["with two signs", "++shell.enabled=true"],
+  ] as [string, string][]).map(([what, text]): Case => ({
+    name: `a setting ${what}`, steps: [["kim", "settings", settings("top", text)]], refused: "malformed",
+  })),
+
   // The first change.
   { name: "a fleet of one's own", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }]], may: [{ who: "eve", place: "fleet:top", has: ["*"] }, { who: "kim", place: "fleet:top", lacks: ["screen.watch"] }] },
   { name: "that doesn't start at one", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }, { raw: { number: "2" } }]], refused: "order" },
@@ -353,13 +435,14 @@ async function signAll(steps: Step[], after: Signed[]): Promise<Signed[]> {
 
 const base = await signAll(BASE, []);
 const cases = [];
-for (const { name, steps, refused = null, may = [], new: fresh = false } of CASES) {
+for (const { name, steps, refused = null, may = [], settings: held = [], new: fresh = false } of CASES) {
   cases.push({
     name,
     new: fresh,
     changes: await signAll(steps, fresh ? [] : base),
     refused,
     may: may.map(({ who, place, time = NOW, has = [], lacks = [] }) => ({ who: key(who), place, time, has, lacks })),
+    settings: held,
   });
 }
 const names = new Set(cases.map(({ name }) => name));
