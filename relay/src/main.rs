@@ -27,6 +27,7 @@ mod passkeys;
 mod phone_alerts;
 mod protocol;
 mod quality;
+mod recommended;
 mod registry;
 mod e2e;
 mod routes;
@@ -610,6 +611,7 @@ async fn main() -> Result<(), String> {
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/api/version", get(move || version(has_dashboard)))
+        .route("/api/recommended", get(recommended::get))
         .route("/api/session", get(api::session))
         .route("/api/login", post(api::login))
         .route("/api/login/params", post(api::login_params))

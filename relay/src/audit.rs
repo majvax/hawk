@@ -72,6 +72,8 @@ pub enum Kind {
     InviteCreated,
     InviteRevoked,
     MfaPolicyChanged,
+    /// What it recommends to whoever installs a machine.
+    RecommendationChanged,
     /// By hand; scheduled ones are only in the log.
     BackupTaken,
     /// Where alerts about machines go (see crate::machine_alerts).
@@ -129,7 +131,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 55] = [
+    pub const ALL: [Self; 56] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -145,6 +147,7 @@ impl Kind {
         Self::InviteCreated,
         Self::InviteRevoked,
         Self::MfaPolicyChanged,
+        Self::RecommendationChanged,
         Self::BackupTaken,
         Self::AlertWayAdded,
         Self::AlertWayRemoved,
@@ -204,6 +207,7 @@ impl Kind {
             Self::InviteCreated => "invite_created",
             Self::InviteRevoked => "invite_revoked",
             Self::MfaPolicyChanged => "mfa_policy_changed",
+            Self::RecommendationChanged => "recommendation_changed",
             Self::BackupTaken => "backup_taken",
             Self::AlertWayAdded => "alert_way_added",
             Self::AlertWayRemoved => "alert_way_removed",
