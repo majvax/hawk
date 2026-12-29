@@ -33,7 +33,7 @@ Look at the end of the machine's log.
 
 ## The machine shows "Not added"
 
-It isn't in your fleet yet, so nobody can use it, you included. See
+It isn't in a fleet yet, so nobody can use it, you included. See
 [Add it yourself](/docs/machine#4-add-it-yourself-if-needed).
 
 ## The screen stays black or never starts
@@ -47,7 +47,9 @@ It isn't in your fleet yet, so nobody can use it, you included. See
 ## "The machine refused this connection"
 
 The machine checked your share and said no. The reason follows the
-message. Usually the share ended, or what you did isn't ticked in it: ask the owner.
+message. Usually the share or your time in a group ended, or what you did isn't ticked: ask whoever
+looks after the machine. They can look it up with
+[What can they do here?](/docs/fleets#what-can-they-do-here)
 
 ## A picture won't paste, or doesn't come over
 
@@ -62,7 +64,7 @@ message. Usually the share ended, or what you did isn't ticked in it: ask the ow
 ## Clipboard, Files or Terminal is missing or says it's off
 
 Either your access level doesn't include it (see
-[Sharing](/docs/sharing#access-levels)), or the machine's
+[Sharing](/docs/sharing#what-they-may-do)), or the machine's
 [config file](/docs/machine-config) doesn't allow it. Remember to restart
 the agent after editing the config, and check the log for `config:`
 lines if a change didn't take.

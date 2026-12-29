@@ -11,11 +11,11 @@ not. Select one to open it. Its tabs depend on what you're allowed to do:
 | **Analytics**, **Processes**, **Inventory** | Who may see that part of its health |
 | **Config** | Who may see its config |
 | **Alerts** | Who may see them. The owner chooses who's told |
-| **Sharing** | The owner |
-| **Machine** | The owner, and who may rename it |
+| **Sharing** | Who may see who has access, or share it |
+| **Machine** | Who may rename or remove it |
 
-A machine's owner has all of them. On one [shared with you](/docs/sharing), it's what
-its owner ticked.
+A machine's owner has all of them. On another, it's what's ticked in your
+[share](/docs/sharing) and your [groups](/docs/fleets).
 
 The connection to each machine is encrypted end to end before anything
 shows. If it can't be secured, the dashboard says why instead of showing
@@ -491,4 +491,4 @@ once.
 
 ## Who's watching
 
-As the owner, you see live who is watching each of your machines.
+As the owner, or with *See who is connected*, you see live who is watching each machine.
