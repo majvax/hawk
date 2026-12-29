@@ -391,7 +391,7 @@ export class ViewSession {
     this.imageKey = await aesKey(keys.slice(256, 288), ["decrypt"]);
     this.permissions = permissions;
     // Whoever may not watch the screen is never given its key.
-    if (answer.wrappedKey !== "") await this.addStreamKey(answer.wrappedKey);
+    if (answer.wrappedKey !== "") await this.keepStreamKey(answer.wrappedKey);
     this.settle(true);
   }
 
@@ -400,7 +400,13 @@ export class ViewSession {
     this.settle(false);
   }
 
+  // One that came after the machine's answer. Right after it, as the sound's
+  // does, that may still be being read.
   async addStreamKey(wrappedKey: string): Promise<void> {
+    if (await this.ready) await this.keepStreamKey(wrappedKey);
+  }
+
+  private async keepStreamKey(wrappedKey: string): Promise<void> {
     if (this.wrapKey === null) throw new Error("stream key before the session was accepted");
     const plain = await unseal(this.wrapKey, fromBase64(wrappedKey), STREAM_KEY_AAD);
     if (plain.length !== 36) throw new Error("malformed stream key");
