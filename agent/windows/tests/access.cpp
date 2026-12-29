@@ -52,7 +52,7 @@ void what_the_list_says() {
     Home    home;
     Account guest;
     const auto owner = home.access.who(home.owner.name, kNow);
-    check(owner.has_value() && owner->owner && owner->may_as(may::terminal, true) && owner->may(may::watch) &&
+    check(owner.has_value() && owner->owner && owner->may_as(may::terminal, hawk::service::As::system()) && owner->may(may::watch) &&
               owner->permissions.to_string() == "*,*@*",
           "the owner may do everything");
     check(refuses(home.access.admit(guest.name, 0, kNow), "don't have access"), "a stranger, nothing");
@@ -60,7 +60,7 @@ void what_the_list_says() {
     check(home.share(guest, "screen.watch,terminal.open@user"), "a share");
     const auto who = home.access.admit(guest.name, 0, kNow);
     check(who.has_value() && !who->owner && !who->once && who->may(may::watch) && !who->may(may::control) &&
-              who->may_as(may::terminal, false) && !who->may_as(may::terminal, true),
+              who->may_as(may::terminal, {}) && !who->may_as(may::terminal, hawk::service::As::system()),
           "is what it has ticks for");
     check(who.has_value() && may::has_shells(who->permissions) && !may::has_files(who->permissions) &&
               !may::has_health(who->permissions) && who->permissions.to_string() == "screen.watch,terminal.open@user",

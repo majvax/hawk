@@ -218,6 +218,17 @@ void Permissions::add(const Permissions& other) {
     all_.insert(other.all_.begin(), other.all_.end());
 }
 
+std::set<std::string> Permissions::accounts() const {
+    constexpr std::string_view kNamed = "@account:";
+    std::set<std::string>      names;
+    for (const auto& permission : all_) {
+        if (const auto at = permission.find(kNamed); at != std::string::npos) {
+            names.insert(permission.substr(at + kNamed.size()));
+        }
+    }
+    return names;
+}
+
 std::string Permissions::to_string() const {
     std::string text;
     for (const auto& permission : all_) {

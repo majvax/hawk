@@ -52,8 +52,6 @@ using win::KnownShell;
 using win::UniqueHandle;
 using win::find_shell;
 using win::kKnownShells;
-using win::signed_in_user;
-using win::system_account;
 using win::system_directory;
 using win::to_utf8;
 using win::to_wide;
@@ -112,7 +110,7 @@ struct RunningShell {
 };
 
 struct Choices {
-    std::optional<std::string> user;  // who is signed in
+    std::vector<win::Offered>  accounts;
     std::vector<ShellChoice>   shells;
     std::vector<RunningShell>  running;
     std::uint32_t              keep_minutes = 0;
@@ -139,7 +137,7 @@ struct glz::meta<hawk::service::ShellChoice> {
 template <>
 struct glz::meta<hawk::service::Choices> {
     using T                     = hawk::service::Choices;
-    static constexpr auto value = object("user", &T::user, "shells", &T::shells, "running", &T::running,
+    static constexpr auto value = object("accounts", &T::accounts, "shells", &T::shells, "running", &T::running,
                                          "keep_minutes", &T::keep_minutes);
 };
 
@@ -175,13 +173,11 @@ namespace {
 
 constexpr std::string_view kConfigured = "default";
 constexpr std::string_view kConfiguredName = "Machine's default";
-constexpr std::string_view kAccountUser = "user";
-constexpr std::string_view kAccountSystem = "system";
 
 // What to start, and as whom.
 struct Launch {
     Account      account;
-    bool         system = false;
+    As           as;
     std::wstring application;  // full path; empty to find it from the command line
     std::wstring command_line;
     std::string  label;  // for the log and errors
@@ -197,7 +193,8 @@ struct Shell {
     std::string           id;
     std::string           name;
     std::optional<int>    bits;
-    bool                  system = false;
+    As                    as;
+    Account               account;
 
     // Worker thread only.
     Admission owner;
@@ -512,13 +509,13 @@ struct ShellSessions::Impl {
 
     // For SYSTEM's, the config has to allow it too. Asked again for every
     // shell: what the dashboard was told doesn't count.
-    [[nodiscard]] bool may_open(const Admission& who, bool system) const {
-        return (!system || config.system) && who.may_as(may::terminal, system);
+    [[nodiscard]] bool may_open(const Admission& who, const As& as) const {
+        return (!as.is_system() || config.system) && who.may_as(may::terminal, as);
     }
 
     // Gives a running shell to this viewer, with what it missed.
     void attach(std::uint64_t viewer, const Admission& owner, Shell& shell) {
-        if (!may_open(owner, shell.system)) {
+        if (!may_open(owner, shell.as)) {
             fail(viewer, shell.id, "you may not open that shell any more");
             return;
         }
@@ -563,31 +560,35 @@ struct ShellSessions::Impl {
     }
 
     void list(std::uint64_t viewer, const Admission& owner, const std::string& id) {
-        const auto user = may_open(owner, false) ? signed_in_user() : decltype(signed_in_user()){};
-        Choices    choices{.user = {}, .shells = {}, .running = {}, .keep_minutes = config.keep_minutes};
+        Choices choices{.accounts = win::offered(owner.permissions, {may::terminal}, config.system),
+                        .shells = {},
+                        .running = {},
+                        .keep_minutes = config.keep_minutes};
         for (const auto& [key, shell] : shells) {
             if (key.first == owner.key) {
                 choices.running.push_back(
                     RunningShell{.id = shell->id,
                                  .name = shell->name,
-                                 .account = std::string(shell->system ? kAccountSystem : kAccountUser),
+                                 .account = shell->as.text(),
                                  .bits = shell->bits,
                                  .attached = shell->viewer.has_value() && shell->viewer != viewer});
             }
         }
-        if (user.token) {
-            choices.user = user.name;
+        std::vector<std::string> accounts;
+        std::vector<std::string> people;  // who have the configured one
+        for (const auto& account : choices.accounts) {
+            if (account.name.has_value()) {
+                accounts.push_back(account.id);
+                if (account.id != As::system().text()) {
+                    people.push_back(account.id);
+                }
+            }
+        }
+        if (!people.empty()) {
             choices.shells.push_back(ShellChoice{.id = std::string(kConfigured),
                                                  .name = std::string(kConfiguredName),
-                                                 .accounts = {std::string(kAccountUser)},
+                                                 .accounts = std::move(people),
                                                  .bits = {}});
-        }
-        std::vector<std::string> accounts;
-        if (user.token) {
-            accounts.emplace_back(kAccountUser);
-        }
-        if (may_open(owner, true) && system_account().token) {
-            accounts.emplace_back(kAccountSystem);
         }
         for (const auto& known : kKnownShells) {
             ShellChoice choice{
@@ -608,15 +609,15 @@ struct ShellSessions::Impl {
     // What `open` asked for, if they may have it.
     [[nodiscard]] std::expected<Launch, std::string> resolve(const Admission& owner, const RequestHeader& header) const {
         Launch     launch;
-        const auto account = header.account.value_or(std::string(kAccountUser));
+        const auto as = As::parse(header.account);
         const auto wanted = header.shell.value_or(std::string(kConfigured));
-        if (account != kAccountUser && account != kAccountSystem) {
+        if (!as.has_value()) {
             return std::unexpected("the machine doesn't know that account");
         }
-        launch.system = account == kAccountSystem;
+        launch.as = *as;
 
         if (wanted == kConfigured) {
-            if (launch.system) {
+            if (launch.as.is_system()) {
                 return std::unexpected("the machine's default command doesn't run as SYSTEM; choose a shell");
             }
             auto command = to_wide(config.command);
@@ -645,24 +646,16 @@ struct ShellSessions::Impl {
             launch.command_line = std::format(L"\"{}\"{}", launch.application, known->arguments);
         }
 
-        if (launch.system) {
-            if (!may_open(owner, true)) {
-                return std::unexpected(config.system ? "you may not open a shell as SYSTEM on this machine"
-                                                     : "the machine's config doesn't allow shells as SYSTEM");
-            }
-            launch.account = system_account();
-            if (!launch.account.token) {
-                return std::unexpected("the machine's service isn't running as SYSTEM");
-            }
-        } else {
-            if (!may_open(owner, false)) {
-                return std::unexpected("you may not open a shell on this machine");
-            }
-            launch.account = signed_in_user();
-            if (!launch.account.token) {
-                return std::unexpected("nobody is logged on to the machine");
-            }
+        if (!may_open(owner, launch.as)) {
+            return std::unexpected(!launch.as.is_system() ? "you may not open a shell as that account on this machine"
+                                   : config.system        ? "you may not open a shell as SYSTEM on this machine"
+                                                          : "the machine's config doesn't allow shells as SYSTEM");
         }
+        auto account = win::account_of(launch.as);
+        if (!account.has_value()) {
+            return std::unexpected(std::move(account.error()));
+        }
+        launch.account = std::move(*account);
         return launch;
     }
 
@@ -694,11 +687,12 @@ struct ShellSessions::Impl {
         (*shell)->owner = owner;
         (*shell)->name = launch->name;
         (*shell)->bits = launch->bits;
-        (*shell)->system = launch->system;
+        (*shell)->as = launch->as;
         (*shell)->size = console_size(header.cols, header.rows);
         (*shell)->keep = header.keep && config.keep_minutes > 0 && !owner.once && owner.may(may::terminal_keep);
         spdlog::info("shell: viewer {} ({}) opened \"{}\" as {}", viewer, fingerprint_of(viewer), launch->label,
                      launch->account.name);
+        (*shell)->account = std::move(launch->account);
         reply(viewer, shell_op::opened, ReplyHeader{.id = header.id});
         start(**shell);
         shells.emplace(key, std::move(*shell));
@@ -750,7 +744,7 @@ struct ShellSessions::Impl {
         void* environment = nullptr;
         CreateEnvironmentBlock(&environment, token, FALSE);
         std::wstring directory = system_directory(64);
-        if (!launch.system) {
+        if (!launch.as.is_system()) {
             std::array<wchar_t, MAX_PATH> profile{};
             auto                          profile_size = static_cast<DWORD>(profile.size());
             const bool has_profile = GetUserProfileDirectoryW(token, profile.data(), &profile_size) != FALSE;
@@ -771,9 +765,7 @@ struct ShellSessions::Impl {
 
         STARTUPINFOEXW startup{};
         startup.StartupInfo.cb = sizeof(startup);
-        std::wstring desktop = L"winsta0\\default";
-        // SYSTEM's stays in the service's session, on its own desktop.
-        startup.StartupInfo.lpDesktop = launch.system ? nullptr : desktop.data();
+        startup.StartupInfo.lpDesktop = const_cast<wchar_t*>(win::desktop_for(launch.account, launch.as.is_system()));
         startup.lpAttributeList = attributes;
         PROCESS_INFORMATION process{};
         const BOOL          created = CreateProcessAsUserW(
@@ -892,7 +884,7 @@ struct ShellSessions::Impl {
             return true;
         }
         // Also with the relay unreachable, for a share that runs out.
-        return access.ended(shell.owner, may::as_account(may::terminal, shell.system)).has_value();
+        return access.ended(shell.owner, may::as_account(may::terminal, shell.as)).has_value();
     }
 
     void reap() {

@@ -55,11 +55,10 @@ struct ClipboardRequest {
 };
 
 // A process a viewer asked to end, once ViewerHub checked that they may end
-// some. `system`: as the service may; otherwise only what the signed-in user
-// could (process_control.hpp).
+// some; whose, `permissions` say (process_control.hpp).
 struct EndProcessRequest {
     ProcessTarget target;
-    bool          system = false;
+    Permissions   permissions;
 };
 
 // One message of the file or shell channel, either way, once opened: what

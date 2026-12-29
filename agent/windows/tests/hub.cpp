@@ -239,7 +239,7 @@ void who_gets_what(Desk& desk) {
               shared.told.size() == 1 && shared.told.back().type == "end_process",
           "one who may not end a process is told");
     const auto ends = desk.hub->end_process(1, owner.seal("hawk-end-process-v1", R"({"pid":7,"started":1})"));
-    check(ends.has_value() && ends->system, "the owner ends it as the service");
+    check(ends.has_value() && ends->permissions.has("health.end@system"), "the owner ends it as the service");
     const auto sealed = shared.seal("hawk-input-v1", kClick);
     check(desk.hub->input(2, sealed).has_value() && !desk.hub->input(2, sealed).has_value(), "nothing counts twice");
 
@@ -249,13 +249,13 @@ void who_gets_what(Desk& desk) {
                               {"person", guest.name}, {"address", "g@example.com"}, {"permissions", permissions},
                               {"from", "-"}, {"until", "-"}, {"once", "0"}});
     };
-    change("screen.watch,files.see");
+    change("screen.watch,files.see@user");
     check(!desk.hub->input(2, shared.seal("hawk-input-v1", R"({"kind":"key","code":"KeyB","down":true})")).has_value() &&
               desk.hub->input(2, shared.seal("hawk-input-v1", kLetGo)).has_value() &&
               !desk.hub->input(2, shared.seal("hawk-input-v1", kLetGo)).has_value(),
           "who may no longer control lets go of what they held, and that's all");
-    check(shared.opens(desk.frame(false)) && desk.hub->may(2, svc::may::files_see), "what they still have, or got, works");
-    change("files.see");
+    check(shared.opens(desk.frame(false)) && desk.hub->may(2, "files.see@user"), "what they still have, or got, works");
+    change("files.see@user");
     check(!shared.opens(desk.frame(false)) && owner.opens(desk.frame(false)) && owner.opens(desk.frame(true)),
           "who may no longer watch can't open what follows, and the rest can");
     check(desk.hub->who(2).has_value(), "though they're still here");

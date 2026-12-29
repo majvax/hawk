@@ -1524,8 +1524,8 @@ std::optional<EndProcessRequest> ViewerHub::end_process(std::uint64_t viewer, st
     }
     spdlog::info("processes: viewer {} ({}) asked to end PID {}", viewer, here->fingerprint, body.pid);
     const EndProcessRequest request{.target = {.pid = body.pid, .started = body.started},
-                                    .system = here->who.may_as(may::end_processes, true)};
-    if (!request.system && !here->who.may_as(may::end_processes, false)) {
+                                    .permissions = here->who.permissions};
+    if (!request.permissions.has_as_any(may::end_processes)) {
         impl.tell_ended(viewer, *here, request.target,
                         {.ended = false, .name = {}, .error = "you may not end this computer's processes"});
         return std::nullopt;

@@ -7,10 +7,10 @@
 #include <cstdint>
 #include <memory>
 
-// Shells for viewers who may open terminals: a ConPTY running the configured command, or an installed shell the viewer chose,
-// as the logged-on user, in that user's session and environment. Each one
-// runs in a job object that kills everything it started once the shell
-// closes.
+// Shells for viewers who may open terminals: a ConPTY running the configured
+// command, or an installed shell the viewer chose, as one of the PC's accounts
+// (accounts.hpp) in its own environment. Each one runs in a job object that
+// kills everything it started once the shell closes.
 //
 // A shell belongs to an account, not to a connection. When its viewer goes
 // (a closed tab, a lost network, a relay restarting) it runs on without
@@ -42,11 +42,11 @@
 //   ack    {id, received}                error  {id, message}
 //   close  {id}
 //
-// `choices` is what this viewer could open right now: who is signed in, and
-// each shell with its accounts ("user", "system") and 64- or 32-bit builds.
-// `open` names one of them, never a command; naming none runs the
-// configured command as the logged-on user, as older dashboards expect. It
-// also has the account's shells that are still running.
+// `choices` is what this viewer could open right now: the accounts, and each
+// shell with those it's for ("user", "account:NAME", "system") and its 64- or
+// 32-bit builds. `open` names one of them, never a command; naming none runs
+// the configured command as whoever is signed in. It also has the shells of
+// theirs that are still running.
 //
 // After `attached`, the first `length` bytes of output are what was missed,
 // drawn for a terminal of that size; offsets start over. A shell has one

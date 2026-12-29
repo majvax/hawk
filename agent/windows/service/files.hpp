@@ -9,7 +9,8 @@
 // File transfer, the machine's side: viewers with control send files into
 // one drop directory, and fetch files from it. Nothing outside that
 // directory is ever named, listed, read or written, and every file
-// operation runs as the logged-on user (impersonated), so a viewer gets
+// operation runs as one of the PC's accounts (impersonated): the signed-in
+// user, or the one `account` names in a message's header. So a viewer gets
 // exactly that user's rights there and no more: the service's own SYSTEM
 // rights never touch a path the user could redirect.
 //

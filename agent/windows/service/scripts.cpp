@@ -78,7 +78,6 @@ constexpr std::int64_t kAhead = 5LL * 60 * 1000;
 // The longest one may have waited (s), and some.
 constexpr std::int64_t kLongest = (7LL * 24 + 1) * 60 * 60;
 
-constexpr std::string_view kSystem = "system";
 constexpr std::string_view kNoSchedule = "this machine doesn't have that schedule any more";
 
 constexpr std::string_view kWaiting = "waiting";
@@ -118,7 +117,7 @@ struct ScriptRecord {
     std::string                 name;
     std::string                 language;
     std::uint32_t               minutes = 0;
-    std::optional<std::string>  account;  // "system", or left out
+    std::optional<std::string>  account;  // As::text()
     std::string                 state;
     std::optional<std::int32_t> code;
     std::optional<std::string>  message;  // why, where the state and the code don't say
@@ -184,6 +183,8 @@ struct ScriptReply {
     std::optional<bool>          last;
     std::optional<std::string>   message;
     std::optional<std::uint64_t> length = {};
+    // `listed` only: whom they may have scripts run as.
+    std::optional<std::vector<win::Offered>> accounts = {};
 };
 
 // To the relay: ScriptResult in relay/src/protocol.rs.
@@ -296,7 +297,8 @@ template <>
 struct glz::meta<hawk::service::ScriptReply> {
     using T                     = hawk::service::ScriptReply;
     static constexpr auto value =
-        object("id", &T::id, "offset", &T::offset, "last", &T::last, "message", &T::message, "length", &T::length);
+        object("id", &T::id, "offset", &T::offset, "last", &T::last, "message", &T::message, "length", &T::length,
+               "accounts", &T::accounts);
 };
 
 namespace hawk::service {
@@ -500,6 +502,7 @@ struct Tail {
 };
 
 struct Program {
+    win::Account account;  // it's theirs until it's over
     UniqueHandle process;
     UniqueHandle job;
     UniqueHandle output;
@@ -548,10 +551,11 @@ struct Program {
 }
 
 // Starts it in a job of its own, with nothing to read and one pipe for all
-// it prints, so that errors stay where they were printed. `token` is null
-// for this process's own account.
-[[nodiscard]] std::expected<Program, std::string> launch(HANDLE token, bool system, const std::wstring& program,
+// it prints, so that errors stay where they were printed. An account without
+// a token is this process's own.
+[[nodiscard]] std::expected<Program, std::string> launch(win::Account account, bool system, const std::wstring& program,
                                                          std::wstring command) {
+    HANDLE     token = account.token.get();
     const auto failed = [](std::string_view what) {
         return std::unexpected(std::format("{} (Win32 error {})", what, GetLastError()));
     };
@@ -616,9 +620,8 @@ struct Program {
     startup.StartupInfo.hStdInput = nothing.get();
     startup.StartupInfo.hStdOutput = printed.get();
     startup.StartupInfo.hStdError = printed.get();
-    std::wstring desktop = L"winsta0\\default";
-    // SYSTEM's stays in the service's session, on its own desktop.
-    startup.StartupInfo.lpDesktop = token == nullptr || system ? nullptr : desktop.data();
+    startup.StartupInfo.lpDesktop =
+        token == nullptr ? nullptr : const_cast<wchar_t*>(win::desktop_for(account, system));
     startup.lpAttributeList = list;
     constexpr DWORD kFlags =
         EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | CREATE_NO_WINDOW;
@@ -643,6 +646,7 @@ struct Program {
         return failed("couldn't put it in its job");
     }
     ResumeThread(thread.get());
+    started.account = std::move(account);
     return started;
 }
 
@@ -1154,8 +1158,7 @@ struct Scripts::Impl {
             glz::read<glz::opts{.error_on_unknown_keys = false}>(header, opened->header)) {
             return never("unreadable");
         }
-        const bool as_system = header.account == kSystem;
-        if (is_full() || (!as_system && !options.as_self && !win::signed_in_user().token)) {
+        if (is_full() || is_nobodys(header.account)) {
             return {.verdict = Verdict::later, .problem = {}};  // until there's room, or somebody signs in
         }
         take(*order, *who, header, opened->script);
@@ -1164,11 +1167,11 @@ struct Scripts::Impl {
 
     void take(const ScriptOrder& order, const Admission& who, const ScriptRequest& header,
               const std::string& script) {
-        const bool                 as_system = header.account == kSystem;
+        const auto                 as = As::parse(header.account);
         std::optional<std::string> refused;
         if (installed(header.language).empty()) {
             refused = "this machine doesn't run that kind of script";
-        } else if (const auto why = refuses(who, as_system); why.has_value()) {
+        } else if (const auto why = refuses(who, as); why.has_value()) {
             refused = why;
         } else if (script.empty() || script.size() > kMaxScript) {
             refused = "a script is 64 KB at most, and not empty";
@@ -1183,7 +1186,7 @@ struct Scripts::Impl {
                                 .name = tidy(header.name),
                                 .language = header.language,
                                 .minutes = std::clamp(header.minutes, 1U, kMaxMinutes),
-                                .account = as_system ? std::optional<std::string>(kSystem) : std::nullopt,
+                                .account = as.value_or(As{}).text(),
                                 .state = std::string(kWaiting),
                                 .code = std::nullopt,
                                 .message = refused,
@@ -1360,7 +1363,7 @@ struct Scripts::Impl {
             if (!run.terms.has_value()) {
                 continue;
             }
-            const auto needed = may::as_account(may::scripts, run.record.account == kSystem);
+            const auto needed = may::as_account(may::scripts, as_of(run.record.account));
             if (auto why = access.ended(*run.terms, needed, clock() / 1000); why.has_value()) {
                 ended.emplace_back(serial, std::move(*why));
             }
@@ -1371,14 +1374,27 @@ struct Scripts::Impl {
     }
 
     // Why they can't have one run as that account, if so.
-    [[nodiscard]] std::optional<std::string> refuses(const Admission& who, bool system) const {
-        if (system && !(options.system && who.may_as(may::scripts, true))) {
+    [[nodiscard]] std::optional<std::string> refuses(const Admission& who, const std::optional<As>& as) const {
+        if (!as.has_value()) {
+            return "the machine doesn't know that account";
+        }
+        if (as->is_system() && !(options.system && who.may_as(may::scripts, *as))) {
             return "this machine doesn't let you run scripts as SYSTEM";
         }
-        if (!system && !who.may_as(may::scripts, false)) {
-            return "you may not run scripts on this machine";
+        if (!who.may_as(may::scripts, *as)) {
+            return "you may not run scripts as that account on this machine";
         }
         return std::nullopt;
+    }
+
+    // Of what's kept here, which was looked at before.
+    [[nodiscard]] static As as_of(const std::optional<std::string>& account) {
+        return As::parse(account).value_or(As{});
+    }
+
+    // Whether it's for whoever is signed in, while nobody is.
+    [[nodiscard]] bool is_nobodys(const std::optional<std::string>& account) const {
+        return as_of(account).is_user() && !options.as_self && !win::signed_in_user().token;
     }
 
     // --- Runs ---
@@ -1408,13 +1424,13 @@ struct Scripts::Impl {
                 return;
             }
         }
-        const bool as_system = header.account == kSystem;
+        const auto as = As::parse(header.account);
         const auto uploading = std::ranges::count_if(uploads, [&](const auto& it) { return it.first.first == viewer; });
         if (broken.has_value()) {
             refuse(viewer, header.id, *broken);
         } else if (who.once) {
             refuse(viewer, header.id, "a share for one visit can't run scripts");
-        } else if (const auto why = refuses(who, as_system); why.has_value()) {
+        } else if (const auto why = refuses(who, as); why.has_value()) {
             refuse(viewer, header.id, *why);
         } else if (installed(header.language).empty()) {
             refuse(viewer, header.id, "this machine doesn't run that kind of script");
@@ -1430,7 +1446,7 @@ struct Scripts::Impl {
                                 .name = tidy(header.name),
                                 .language = header.language,
                                 .minutes = std::clamp(header.minutes, 1U, kMaxMinutes),
-                                .account = as_system ? std::optional<std::string>(kSystem) : std::nullopt,
+                                .account = as.value_or(As{}).text(),
                                 .state = std::string(kWaiting),
                                 .code = std::nullopt,
                                 .message = std::nullopt,
@@ -1703,7 +1719,7 @@ struct Scripts::Impl {
             if (!turn.has_value()) {
                 continue;
             }
-            if (kept.catch_up && kept.account != kSystem && !options.as_self && !win::signed_in_user().token) {
+            if (kept.catch_up && is_nobodys(kept.account)) {
                 continue;  // until somebody signs in
             }
             kept.taken = turn->at.time_since_epoch().count();
@@ -1726,7 +1742,7 @@ struct Scripts::Impl {
 
     void take_turn(const Scheduled& schedule, schedule::Wall turn, const Admission& who) {
         const ScriptSchedule& kept = schedule.kept;
-        if (const auto why = refuses(who, kept.account == kSystem); why.has_value()) {
+        if (const auto why = refuses(who, as_of(kept.account)); why.has_value()) {
             spdlog::warn("scripts: the schedule \"{}\" doesn't run: {}", kept.name, *why);
             return;
         }
@@ -1787,8 +1803,10 @@ struct Scripts::Impl {
             }
             pages.back().push_back(shown(record, record.by == who.key));
         }
+        const auto accounts = win::offered(who.permissions, {may::scripts}, options.system);
         for (std::size_t i = 0; i < pages.size(); ++i) {
-            reply(viewer, script_op::listed, {.id = id, .offset = {}, .last = i + 1 == pages.size(), .message = {}},
+            reply(viewer, script_op::listed,
+                  {.id = id, .offset = {}, .last = i + 1 == pages.size(), .message = {}, .length = {}, .accounts = accounts},
                   glz::write_json(pages[i]).value_or("[]"));
         }
     }
@@ -1861,17 +1879,17 @@ struct Scripts::Impl {
     }
 
     [[nodiscard]] std::expected<Program, std::string> start(std::uint64_t serial, const Run& run) {
-        const bool   system = run.record.account == kSystem;
+        const As     as = as_of(run.record.account);
         win::Account account;
-        if (system && !options.system) {
+        if (as.is_system() && !options.system) {
             return std::unexpected(std::string("this machine doesn't let scripts run as SYSTEM any more"));
         }
-        if (!options.as_self) {
-            account = system ? win::system_account() : win::signed_in_user();
-            if (!account.token) {
-                return std::unexpected(std::string(system ? "SYSTEM's account isn't available"
-                                                          : "nobody is signed in on this PC to run it as"));
+        if (!options.as_self || !as.is_user()) {
+            auto found = win::account_of(as);
+            if (!found.has_value()) {
+                return std::unexpected(std::move(found.error()));
             }
+            account = std::move(*found);
         }
         const std::wstring program_path = installed(run.record.language);
         if (program_path.empty()) {
@@ -1889,7 +1907,8 @@ struct Scripts::Impl {
         if (!write_file(path, batch ? with_line_ends(run.script) : run.script)) {
             return std::unexpected(std::format("couldn't keep the script (Win32 error {})", GetLastError()));
         }
-        return launch(account.token.get(), system, program_path, command_line(run.record.language, program_path, path));
+        return launch(std::move(account), as.is_system(), program_path,
+                      command_line(run.record.language, program_path, path));
     }
 
     // --- The follower's thread ---

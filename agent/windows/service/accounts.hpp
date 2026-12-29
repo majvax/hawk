@@ -1,12 +1,19 @@
 #pragma once
 
+#include "may.hpp"
 #include "win_util.hpp"
 
 #include <windows.h>
 #include <shlobj.h>
 
+#include <glaze/glaze.hpp>
+
 #include <array>
 #include <cstddef>
+#include <expected>
+#include <initializer_list>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -98,9 +105,15 @@ inline constexpr std::array kKnownShells{
 // The logged-on user's token, or empty: nobody is, or it's SYSTEM's own,
 // which must never pass for a user's.
 struct Account {
-    UniqueHandle token;
-    std::string  name;
+    UniqueHandle          token;
+    std::string           name;
+    std::shared_ptr<void> profile = {};  // for as long as anything runs as them
+    // Signed in by the service, and not at a screen: what's started as them has
+    // a desktop of its own that nobody sees.
+    bool apart = false;
 };
+
+inline constexpr std::string_view kNobody = "nobody is signed in on this PC";
 
 [[nodiscard]] inline Account signed_in_user() {
     Account account{.token = user_token(), .name = {}};
@@ -130,4 +143,37 @@ struct Account {
     return Account{.token = UniqueHandle(copy), .name = std::move(info.name)};
 }
 
+// One of them to act as; whether they may is another question. By name it's a
+// person's, of this PC (`sam`) or a domain (`CORP\\sam`), whether or not they're
+// signed in; never SYSTEM or a service's, and never with an administrator's
+// rights.
+[[nodiscard]] std::expected<Account, std::string> account_of(const As& as);
+
+// An account to choose from, as viewers get it.
+struct Offered {
+    std::string                id;    // As::text()
+    std::optional<std::string> name;  // none for the signed-in user while there's none
+};
+
+// Those someone with these permissions may do one of these things as. SYSTEM
+// only with `system`.
+[[nodiscard]] std::vector<Offered> offered(const Permissions& permissions, std::initializer_list<std::string_view> things,
+                                           bool system);
+
+// Whose a process is, as a permission names them. None if it's nobody's, or
+// has an administrator's rights.
+[[nodiscard]] std::optional<std::string> plain_owner(HANDLE process);
+
+// Where what's started as this account goes: on their desktop, or on one made
+// for them. SYSTEM's stays in the service's session, on its own.
+[[nodiscard]] inline const wchar_t* desktop_for(const Account& account, bool system) {
+    return system ? nullptr : account.apart ? L"" : L"winsta0\\default";
+}
+
 }  // namespace hawk::service::win
+
+template <>
+struct glz::meta<hawk::service::win::Offered> {
+    using T                     = hawk::service::win::Offered;
+    static constexpr auto value = object("id", &T::id, "name", &T::name);
+};
