@@ -31,7 +31,6 @@ pub const MOST_OF_A_MACHINE: i64 = 100;
 pub const SHARE_OF_A_MACHINE: i64 = 8;
 /// All of an account's: the list of them goes out in one piece.
 pub const MOST: i64 = 2000;
-const DEFAULT_MEGABYTES: i64 = 64;
 
 /// 256 KB of output, or what's known of a run, and the seal.
 const MAX_OUTPUT: usize = 256 * 1024 + 64;
@@ -52,18 +51,6 @@ pub struct Row {
     pub key: Vec<u8>,
     pub about: Vec<u8>,
     pub size: i64,
-}
-
-/// `HAWK_RESULTS_MB`: the room each account has, in bytes; 0 keeps none.
-pub fn most_bytes(setting: Option<&str>) -> Result<i64, String> {
-    let megabytes = match setting.map(str::trim).filter(|setting| !setting.is_empty()) {
-        None => DEFAULT_MEGABYTES,
-        Some(given) => given
-            .parse::<u32>()
-            .map_err(|_| format!("HAWK_RESULTS_MB: \"{given}\" isn't a number of megabytes (0 keeps no copies)"))?
-            .into(),
-    };
-    Ok(megabytes * 1024 * 1024)
 }
 
 /// What a machine sent, as it came.
@@ -96,7 +83,7 @@ impl Sent<'_> {
 
 /// Whether the machine is done with it: it's kept, or never will be.
 pub async fn on_result(state: &AppState, machine_id: &str, sent: &Sent<'_>) -> bool {
-    let most = state.results_bytes;
+    let most = state.settings.now().results_bytes();
     if most == 0 {
         return true;
     }
@@ -130,7 +117,7 @@ pub struct ResultView {
 
 /// Not found when none are kept here, as on a relay from before them.
 pub async fn list(State(state): State<AppState>, current: CurrentUser) -> Result<Json<Vec<ResultView>>, ApiError> {
-    if state.results_bytes == 0 {
+    if state.settings.now().results_bytes() == 0 {
         return Err(ApiError::NotFound);
     }
     let (fleets, user_id) = (state.fleets.clone(), current.user.id);
@@ -175,14 +162,6 @@ fn is_run(run: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn room_is_a_number_of_megabytes() {
-        assert_eq!(most_bytes(None), Ok(64 * 1024 * 1024));
-        assert_eq!(most_bytes(Some(" 2 ")), Ok(2 * 1024 * 1024));
-        assert_eq!(most_bytes(Some("0")), Ok(0));
-        assert!(most_bytes(Some("lots")).is_err() && most_bytes(Some("-1")).is_err());
-    }
 
     #[test]
     fn only_what_can_be_a_copy_is_read() {

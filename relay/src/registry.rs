@@ -19,6 +19,7 @@ use hawk_client::fleet::Permissions;
 use hawk_client::may;
 use hawk_client::statement::Signed;
 
+use crate::access::{AccessLists, Address};
 use crate::audit::{AuditLog, Client, Event, Kind, Use, ViewContext, ViewLog};
 use crate::auth::{self, STEP_UP_WINDOW};
 use crate::db::MachineRow;
@@ -138,6 +139,8 @@ struct Device {
     /// Distinguishes this connection from a newer one for the same machine.
     connection: u64,
     owner_id: i64,
+    /// Where it connected from.
+    address: Address,
     connected_at: OffsetDateTime,
     outbound: mpsc::UnboundedSender<DeviceOutbound>,
     viewers: HashMap<DashboardId, Viewer>,
@@ -225,6 +228,8 @@ pub struct DeviceInfo {
     pub scripts: Vec<String>,
     /// The newest change to its fleet that it knows.
     pub fleet_number: u64,
+    /// Where it connected from, as the relay sees it.
+    pub address: Address,
 }
 
 /// How long a machine that said it's restarting shows as such before it's
@@ -491,6 +496,7 @@ impl Registry {
         let device = Device {
             connection,
             owner_id,
+            address: info.address,
             connected_at: OffsetDateTime::now_utc(),
             outbound,
             viewers: HashMap::new(),
@@ -678,6 +684,22 @@ impl Registry {
     /// longer be.
     pub fn close_dashboards_from(&self, user_id: i64, refused: impl Fn(&Client) -> bool) {
         self.lock().close_dashboards_where(|handle| handle.user_id == user_id && refused(&handle.client));
+    }
+
+    /// The relay's address lists changed: closes what they no longer let in.
+    pub fn close_refused(&self, access: &AccessLists) {
+        let mut inner = self.lock();
+        inner.close_dashboards_where(|handle| {
+            let address = handle.client.ip.as_deref().and_then(|ip| ip.parse().ok());
+            access.keeps_out(Address(address))
+        });
+        let refused = |(id, device): (&String, &Device)| access.keeps_machine_out(device.address).then(|| id.clone());
+        for machine_id in inner.devices.iter().filter_map(refused).collect::<Vec<_>>() {
+            if let Some(device) = inner.drop_device(&machine_id) {
+                let _ = device.outbound.send(DeviceOutbound::Close(1008, "this relay no longer lets this address in"));
+            }
+            inner.publish(&machine_id);
+        }
     }
 
     /// Account disabled: closes the user's dashboards and disconnects the
@@ -1473,6 +1495,7 @@ impl Registry {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client_ip::Network;
     use crate::fleets::tests::{CONTROL, DEV, OWNER, VIEW, access};
 
     const MACHINE: &str = "machine-1";
@@ -1548,6 +1571,32 @@ mod tests {
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::StartCapture { .. })));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerJoin { .. })));
         (registry, dashboard, device_rx, events_rx)
+    }
+
+    #[test]
+    fn whoever_the_new_lists_refuse_is_cut_off() {
+        let list = |text| Network::parse_list(Some(text)).unwrap();
+        let from = |address: &str| Address(Some(address.parse().unwrap()));
+        for (deny, allow, machine_stays, dashboard_stays) in [
+            ("198.51.100.0/24", "", true, true),
+            ("192.0.2.7", "", false, true),
+            ("203.0.113.0/24", "", true, false),
+            // For dashboards only.
+            ("", "198.51.100.1", true, false),
+        ] {
+            let registry = Registry::default();
+            let (mut handle, mut events) = handle(1);
+            handle.client.ip = Some("203.0.113.9".to_owned());
+            registry.add_dashboard(handle, vec![row(OWNER)]);
+            let (outbound, mut device_rx) = mpsc::unbounded_channel();
+            let info = DeviceInfo { address: from("192.0.2.7"), ..DeviceInfo::default() };
+            registry.add_device(MACHINE, 1, info, outbound);
+            registry.close_refused(&AccessLists::new(list(deny), list(allow)));
+            let closed = std::iter::from_fn(|| events.try_recv().ok()).any(|event| matches!(event, Outbound::Close));
+            assert_eq!(!closed, dashboard_stays, "{deny} {allow}");
+            assert_eq!(registry.online().contains_key(MACHINE), machine_stays, "{deny} {allow}");
+            assert_eq!(!matches!(device_rx.try_recv(), Ok(DeviceOutbound::Close(..))), machine_stays);
+        }
     }
 
     /// The protocol says what came later for every machine; what a machine

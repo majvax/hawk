@@ -1,5 +1,5 @@
-//! Which networks may use this relay at all: `HAWK_DENY_NETWORKS` and
-//! `HAWK_DASHBOARD_ALLOW_NETWORKS`.
+//! Which networks may use this relay at all: two of its settings (see
+//! [`crate::settings`]), so they can change while it runs.
 //!
 //! The deny list is for everyone, machines included, and wins. The allow
 //! list, when there is one, shuts out everyone it doesn't name, except
@@ -31,6 +31,7 @@ use crate::api::session_origin;
 use crate::audit::{AuditLog, Client, Details, Event, Kind};
 use crate::client_ip::{Network, Unresolved};
 use crate::metrics::METRICS;
+use crate::settings::Settings;
 
 /// An address that keeps trying is written down once in this long.
 const REPORT_EVERY: Duration = Duration::from_secs(60 * 60);
@@ -79,7 +80,7 @@ pub fn judge(deny: &[Network], allow: &[Network], address: Option<IpAddr>) -> Re
 
 /// A request's client address, for judging by: None when a trusted proxy
 /// didn't say whose request it was.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Address(pub Option<IpAddr>);
 
 impl Address {
@@ -98,12 +99,18 @@ impl<S: Send + Sync> FromRequestParts<S> for Address {
 }
 
 impl AccessLists {
-    pub fn parse(deny: Option<&str>, dashboard_allow: Option<&str>) -> Result<Self, String> {
-        Ok(Self {
-            deny: Network::parse_list(deny).map_err(|error| format!("HAWK_DENY_NETWORKS: {error}"))?,
-            dashboard_allow: Network::parse_list(dashboard_allow)
-                .map_err(|error| format!("HAWK_DASHBOARD_ALLOW_NETWORKS: {error}"))?,
-        })
+    pub fn new(deny: Vec<Network>, dashboard_allow: Vec<Network>) -> Self {
+        Self { deny, dashboard_allow }
+    }
+
+    /// Whether whoever is there can't open the dashboard.
+    pub fn keeps_out(&self, address: Address) -> bool {
+        self.check(address.0, "/").is_err()
+    }
+
+    /// Whether a machine there can't connect.
+    pub fn keeps_machine_out(&self, address: Address) -> bool {
+        self.check(address.0, "/v1/ws").is_err()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -163,14 +170,14 @@ impl<K: Eq + Hash> Refused<K> {
 
 /// The lists, and what enforcing them needs.
 pub struct Gate {
-    lists: AccessLists,
+    settings: Arc<Settings>,
     audit: Arc<AuditLog>,
     reported: Refused<IpAddr>,
 }
 
 impl Gate {
-    pub fn new(lists: AccessLists, audit: Arc<AuditLog>) -> Self {
-        Self { lists, audit, reported: Refused::default() }
+    pub fn new(settings: Arc<Settings>, audit: Arc<AuditLog>) -> Self {
+        Self { settings, audit, reported: Refused::default() }
     }
 }
 
@@ -178,7 +185,7 @@ impl Gate {
 pub async fn enforce(State(gate): State<Arc<Gate>>, request: Request, next: Next) -> Response {
     let peer = request.extensions().get::<ConnectInfo<SocketAddr>>().map(|ConnectInfo(peer)| *peer);
     let Address(address) = Address::of(request.extensions());
-    let Err(refusal) = gate.lists.check(address, request.uri().path()) else {
+    let Err(refusal) = gate.settings.now().access.check(address, request.uri().path()) else {
         return next.run(request).await;
     };
     METRICS.address_refused();
@@ -212,7 +219,8 @@ mod tests {
     use crate::client_ip::{self, TrustedProxies};
 
     fn lists(deny: &str, allow: &str) -> AccessLists {
-        AccessLists::parse(Some(deny), Some(allow)).unwrap()
+        let list = |text| Network::parse_list(Some(text)).unwrap();
+        AccessLists::new(list(deny), list(allow))
     }
 
     fn check(lists: &AccessLists, address: &str, path: &str) -> Result<(), Refusal> {
@@ -221,7 +229,7 @@ mod tests {
 
     #[test]
     fn no_lists_let_everyone_in() {
-        let none = AccessLists::parse(None, Some(" ")).unwrap();
+        let none = lists("", " ");
         assert!(none.is_empty());
         assert_eq!(none.check(None, "/"), Ok(()));
         assert_eq!(check(&none, "203.0.113.9", "/api/login"), Ok(()));
@@ -263,12 +271,6 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_list_names_its_setting() {
-        assert!(AccessLists::parse(Some("home"), None).unwrap_err().starts_with("HAWK_DENY_NETWORKS: "));
-        assert!(AccessLists::parse(None, Some("10.0.0.1/8")).unwrap_err().starts_with("HAWK_DASHBOARD_ALLOW_NETWORKS: "));
-    }
-
-    #[test]
     fn refusals_are_written_down_once_an_hour_and_never_too_many() {
         let refused = Refused::default();
         let start = Instant::now();
@@ -289,7 +291,10 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let (audit, mut events) = AuditLog::new(16);
-        let gate = Arc::new(Gate::new(lists("", "203.0.113.9, 127.0.0.1"), Arc::new(audit)));
+        let gate = Arc::new(Gate::new(
+            Arc::new(Settings::of(&[("security.dashboard-networks", "203.0.113.9, 127.0.0.1")])),
+            Arc::new(audit),
+        ));
         let proxies = Arc::new(TrustedProxies::parse(Some("127.0.0.1"), None).unwrap());
         let app = Router::new()
             .route("/api/version", get(|| async { Body::from("in") }))

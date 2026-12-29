@@ -30,8 +30,9 @@ use tracing::{info, warn};
 use crate::acme::{Certificates, Progress};
 use crate::admin::{self, Actor};
 use crate::audit::{Details, Kind};
-use crate::backup::{self, BackupConfig};
+use crate::backup;
 use crate::error::ApiError;
+use crate::settings::{self, SettingView};
 use crate::{AppState, auth, db, protocol, relay_groups};
 
 mod screen;
@@ -51,12 +52,15 @@ Manage the relay running on this computer, as root or as its own user:
   groups                        who may run the relay, and which part of it
   add-to-group <email> <group>  put someone in one of them
   take-out <email> <group>      and take them out
+  settings                      what this relay is set to
+  set <setting> <value>         change one: set keeping.activity 365
+  unset <setting>               back to what it was before anybody changed it
   reset-two-factor <email>      for someone who lost their second factor and recovery codes
   clear-networks <email>        lift an account's limits on where it can be used from
   backup                        back up the database now
   update [--check]              install the newest release (or only look for one)
 
-  --json                        status, users, groups, machines, activity, invite, backup: for scripts
+  --json                        status, users, groups, settings, machines, activity, invite, backup: for scripts
   --socket <path>               the relay's admin socket, when it isn't found by itself
 
   --version                     the version
@@ -66,8 +70,9 @@ Manage the relay running on this computer, as root or as its own user:
 /// when the environment doesn't say, as in a plain `sudo hawk-relay users`.
 pub const INSTALLED_DATA_DIR: &str = "/var/lib/hawk";
 const SOCKET_NAME: &str = "admin.sock";
-/// A request is one short line; an answer lists every account.
-const MAX_REQUEST: u64 = 4 * 1024;
+/// A request is one line, at most a full list of networks; an answer lists
+/// every account.
+const MAX_REQUEST: u64 = 32 * 1024;
 const MAX_ANSWER: u64 = 64 * 1024 * 1024;
 /// Less than this left and the screen shows the certificate as a problem:
 /// certbot renews at 30 days.
@@ -91,6 +96,9 @@ enum Request {
     ResetTwoFactor { email: String },
     Groups,
     SetMember { email: String, group: String, member: bool },
+    Settings,
+    /// None for what it is until somebody changes it.
+    Set { setting: String, value: Option<String> },
     Backup,
 }
 
@@ -244,7 +252,7 @@ pub struct Relay {
     pub started_at: i64,
     pub certificate: Certificate,
     pub db_path: PathBuf,
-    pub backup: Option<BackupConfig>,
+    pub backup_dir: Option<PathBuf>,
 }
 
 /// `HAWK_ADMIN_SOCKET`: a path, or `off`. Beside the database by default,
@@ -382,11 +390,18 @@ async fn answer(relay: &Relay, request: Request) -> Answer {
                 info!(user_id = user, group_id = id, member, "group changed from the terminal");
                 to_value(())
             }
+            Request::Settings => to_value(settings::all(&relay.state.settings, |_| true)),
+            Request::Set { setting, value } => {
+                let id = setting.clone();
+                settings::change(&relay.state, Actor::Terminal, None, [(setting, value)].into()).await?;
+                info!(setting = id, "a setting changed from the terminal");
+                to_value(settings::all(&relay.state.settings, |_| true).into_iter().find(|one| one.id == id))
+            }
             Request::Backup => {
-                let Some(config) = &relay.backup else {
+                let Some(dir) = &relay.backup_dir else {
                     return Err(ApiError::bad_request("backups are off: set HAWK_BACKUP_DIR and restart the relay"));
                 };
-                let path = backup::take(config, &relay.db_path).await.map_err(ApiError::bad_request)?;
+                let path = backup::take(dir, backup::kept(&relay.state.settings.now()), &relay.db_path).await.map_err(ApiError::bad_request)?;
                 relay.state.audit.record(Actor::Terminal.event(Kind::BackupTaken, Details::default()));
                 to_value(Written { path: path.display().to_string() })
             }
@@ -423,15 +438,16 @@ async fn status(relay: &Relay) -> Result<Status, ApiError> {
             Ok((db::list_users(conn)?, db::list_pending_invites(conn, now)?.len(), machines, db::size(conn)?))
         })
         .await?;
-    let backups = match relay.backup.clone() {
+    let backups = match relay.backup_dir.clone() {
         None => None,
-        Some(config) => {
-            let dir = config.dir.clone();
-            let last = tokio::task::spawn_blocking(move || backup::newest(&dir)).await.ok().flatten();
+        Some(dir) => {
+            let settings = relay.state.settings.now();
+            let folder = dir.clone();
+            let last = tokio::task::spawn_blocking(move || backup::newest(&folder)).await.ok().flatten();
             Some(Backups {
-                dir: config.dir.display().to_string(),
-                every_hours: config.interval.as_secs() / 3600,
-                keep: config.keep,
+                dir: dir.display().to_string(),
+                every_hours: backup::interval(&settings).as_secs() / 3600,
+                keep: backup::kept(&settings),
                 last_at: last.map(OffsetDateTime::unix_timestamp),
             })
         }
@@ -547,44 +563,52 @@ enum Task {
 /// None when the first argument isn't one of these commands.
 fn parse(args: &[String]) -> Option<Result<Invocation, String>> {
     let (command, rest) = args.split_first()?;
-    let takes_group = matches!(command.as_str(), "add-to-group" | "take-out");
-    let takes_email = takes_group || matches!(command.as_str(), "disable" | "enable" | "reset-two-factor");
-    if !takes_email && !matches!(command.as_str(), "manage" | "status" | "users" | "groups" | "machines" | "activity" | "invite" | "backup" | "update") {
-        return None;
-    }
+    // What has to come with it.
+    let names: &[&str] = match command.as_str() {
+        "add-to-group" | "take-out" => &["email", "group"],
+        "disable" | "enable" | "reset-two-factor" => &["email"],
+        "set" => &["setting", "value"],
+        "unset" => &["setting"],
+        "manage" | "status" | "users" | "groups" | "settings" | "machines" | "activity" | "invite" | "backup"
+        | "update" => &[],
+        _ => return None,
+    };
     Some((|| {
-        let (mut json, mut check, mut socket, mut email, mut group) = (false, false, None, None, None);
+        let (mut json, mut check, mut socket, mut given) = (false, false, None, Vec::new());
         let mut rest = rest.iter();
         while let Some(argument) = rest.next() {
             match argument.as_str() {
-                "--json" if !takes_email && !matches!(command.as_str(), "update" | "manage") => json = true,
+                "--json" if names.is_empty() && !matches!(command.as_str(), "update" | "manage") => json = true,
                 "--check" if command == "update" => check = true,
                 "--socket" if command != "update" => {
                     socket = Some(PathBuf::from(rest.next().ok_or("--socket needs a path")?));
                 }
-                other if takes_email && email.is_none() && !other.starts_with('-') => email = Some(other.to_owned()),
-                other if takes_group && group.is_none() && !other.starts_with('-') => group = Some(other.to_owned()),
+                other if given.len() < names.len() && !other.starts_with('-') => given.push(other.to_owned()),
                 other => return Err(format!("`{command}` doesn't take {other:?}")),
             }
         }
-        let member = |member| match (&email, &group) {
-            (Some(email), Some(group)) => Ok(Request::SetMember { email: email.clone(), group: group.clone(), member }),
-            _ => Err(format!("usage: hawk-relay {command} <email> <group>")),
-        };
-        let email = || email.clone().ok_or_else(|| format!("usage: hawk-relay {command} <email>"));
+        if given.len() < names.len() {
+            let names: Vec<_> = names.iter().map(|name| format!("<{name}>")).collect();
+            return Err(format!("usage: hawk-relay {command} {}", names.join(" ")));
+        }
+        let mut given = given.into_iter();
+        let mut next = || given.next().unwrap_or_default();
         let task = Task::Ask(match command.as_str() {
             "groups" => Request::Groups,
-            "add-to-group" => member(true)?,
-            "take-out" => member(false)?,
+            "add-to-group" => Request::SetMember { email: next(), group: next(), member: true },
+            "take-out" => Request::SetMember { email: next(), group: next(), member: false },
+            "settings" => Request::Settings,
+            "set" => Request::Set { setting: next(), value: Some(next()) },
+            "unset" => Request::Set { setting: next(), value: None },
             "status" => Request::Status,
             "users" => Request::Users,
             "machines" => Request::Machines,
             "activity" => Request::Activity,
             "invite" => Request::Invite,
             "backup" => Request::Backup,
-            "disable" => Request::SetDisabled { email: email()?, disabled: true },
-            "enable" => Request::SetDisabled { email: email()?, disabled: false },
-            "reset-two-factor" => Request::ResetTwoFactor { email: email()? },
+            "disable" => Request::SetDisabled { email: next(), disabled: true },
+            "enable" => Request::SetDisabled { email: next(), disabled: false },
+            "reset-two-factor" => Request::ResetTwoFactor { email: next() },
             "manage" => return Ok(Invocation { task: Task::Manage, json, socket }),
             _ => return Ok(Invocation { task: Task::Update { check }, json, socket }),
         });
@@ -735,6 +759,11 @@ fn describe(request: &Request, value: serde_json::Value, now: i64) -> serde_json
         Request::Groups => describe_groups(&from_value::<Vec<GroupLine>>(value)?),
         Request::SetMember { email, group, member: true } => format!("{email} is in {group}"),
         Request::SetMember { email, group, member: false } => format!("{email} is no longer in {group}"),
+        Request::Settings => describe_settings(&from_value::<Vec<SettingView>>(value)?),
+        Request::Set { .. } => {
+            let now: SettingView = from_value(value)?;
+            format!("{}: {}", now.label, now.shown)
+        }
         Request::Backup => from_value::<Written>(value)?.path,
     })
 }
@@ -853,6 +882,14 @@ impl GroupLine {
 
 fn describe_groups(groups: &[GroupLine]) -> String {
     table(["GROUP", "PEOPLE", "MAY DO"], groups.iter().map(GroupLine::cells))
+}
+
+fn describe_settings(settings: &[SettingView]) -> String {
+    let row = |setting: &SettingView| {
+        let start = if setting.changed { format!("was {}", setting.start) } else { String::new() };
+        [setting.id.clone(), format!("{}: {}", setting.part, setting.label), setting.shown.clone(), start]
+    };
+    table(["SETTING", "WHAT IT IS", "NOW", ""], settings.iter().map(row))
 }
 
 fn describe_users(users: &[UserLine]) -> String {
@@ -988,7 +1025,7 @@ mod tests {
             started_at: 0,
             certificate: Certificate::File(None),
             db_path: PathBuf::new(),
-            backup: None,
+            backup_dir: None,
         };
         (relay, events)
     }
@@ -1175,6 +1212,26 @@ mod tests {
         assert!(request("add-to-group bob@example.com").unwrap_err().contains("<email> <group>"));
     }
 
+    #[tokio::test]
+    async fn settings_are_shown_changed_and_set_back() {
+        let (relay, _events) = relay().await;
+        let set = |value: Option<&str>| Request::Set { setting: "keeping.activity".into(), value: value.map(str::to_owned) };
+        let done = ok(answer(&relay, set(Some("365"))).await);
+        assert_eq!(describe(&set(None), done, 0).unwrap(), "Activity: 365 days");
+        let shown = describe(&Request::Settings, ok(answer(&relay, Request::Settings).await), 0).unwrap();
+        let line = shown.lines().find(|line| line.starts_with("keeping.activity")).unwrap();
+        assert!(line.contains("365 days") && line.contains("was 90 days"), "{line}");
+        ok(answer(&relay, set(None)).await);
+        assert_eq!(relay.state.settings.now().number("keeping.activity"), 90);
+        assert!(error(answer(&relay, set(Some("lots"))).await).contains("isn't a number"));
+
+        let request = |line: &str| parse(&args(line)).unwrap().map(|invocation| invocation.task);
+        assert_eq!(request("set keeping.activity 365"), Ok(Task::Ask(set(Some("365")))));
+        assert_eq!(request("unset keeping.activity"), Ok(Task::Ask(set(None))));
+        assert!(request("set keeping.activity").unwrap_err().contains("<setting> <value>"));
+        assert!(request("set keeping.activity 1 2").is_err());
+    }
+
     /// Or whoever has the browser could still skip the second factor.
     #[tokio::test]
     async fn trusted_browsers_are_forgotten_with_the_account_or_its_factors() {
@@ -1226,7 +1283,7 @@ mod tests {
         relay.db_path = folder.0.join("hawk.db");
         drop(db::Db::open(&relay.db_path).unwrap());
         let dir = folder.0.join("backups");
-        relay.backup = BackupConfig::parse(dir.to_str(), None, None).unwrap();
+        relay.backup_dir = Some(dir);
         let written = ok(answer(&relay, Request::Backup).await);
         assert!(Path::new(written["path"].as_str().unwrap()).exists());
         assert_eq!(events.try_recv().unwrap().kind, Kind::BackupTaken);

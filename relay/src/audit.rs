@@ -49,8 +49,6 @@ pub const QUEUE_LEN: usize = 4096;
 /// Events written per transaction.
 const BATCH_LEN: usize = 256;
 
-/// How long events are kept unless the relay is told otherwise.
-pub const DEFAULT_RETENTION_DAYS: u32 = 90;
 /// Events deleted per statement when pruning.
 const PRUNE_CHUNK: i64 = 5000;
 
@@ -72,9 +70,8 @@ pub enum Kind {
     UserEnabled,
     InviteCreated,
     InviteRevoked,
-    MfaPolicyChanged,
-    /// What it recommends to whoever installs a machine.
-    RecommendationChanged,
+    /// One of the relay's own (crate::settings).
+    RelaySettingChanged,
     /// Of those who run the relay (crate::relay_groups).
     RelayGroupCreated,
     RelayGroupChanged,
@@ -138,7 +135,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 61] = [
+    pub const ALL: [Self; 60] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -153,8 +150,7 @@ impl Kind {
         Self::UserEnabled,
         Self::InviteCreated,
         Self::InviteRevoked,
-        Self::MfaPolicyChanged,
-        Self::RecommendationChanged,
+        Self::RelaySettingChanged,
         Self::RelayGroupCreated,
         Self::RelayGroupChanged,
         Self::RelayGroupRemoved,
@@ -218,8 +214,7 @@ impl Kind {
             Self::UserEnabled => "user_enabled",
             Self::InviteCreated => "invite_created",
             Self::InviteRevoked => "invite_revoked",
-            Self::MfaPolicyChanged => "mfa_policy_changed",
-            Self::RecommendationChanged => "recommendation_changed",
+            Self::RelaySettingChanged => "relay_setting_changed",
             Self::RelayGroupCreated => "relay_group_created",
             Self::RelayGroupChanged => "relay_group_changed",
             Self::RelayGroupRemoved => "relay_group_removed",
@@ -346,9 +341,9 @@ pub struct Details {
     /// All that a fleet says now, as in its list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<String>,
-    /// The admin's two-factor policy, as changed.
+    /// What the relay's setting called `name` is now, for people.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub require_mfa: Option<bool>,
+    pub value: Option<String>,
     /// A sign-in from a network, or with a browser, the account hadn't used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_address: Option<bool>,
@@ -357,9 +352,6 @@ pub struct Details {
     /// A trusted browser stood in for the second factor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trusted_device: Option<bool>,
-    /// How long the admin lets browsers be trusted, as changed; 0 for never.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub trusted_device_days: Option<i64>,
     /// Done with one of the relay's own commands (see crate::terminal), by
     /// whoever runs it: there's no account to name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -561,17 +553,6 @@ pub fn spawn_writer(log: &AuditLog, db: Db, mut events: mpsc::Receiver<Event>) -
         }
     });
     AuditWriter { task, stop }
-}
-
-/// `HAWK_AUDIT_RETENTION_DAYS`: how many days events are kept, 0 for
-/// forever. Unset: [`DEFAULT_RETENTION_DAYS`].
-pub fn retention_days(setting: Option<&str>) -> Result<u32, String> {
-    match setting.map(str::trim).filter(|setting| !setting.is_empty()) {
-        None => Ok(DEFAULT_RETENTION_DAYS),
-        Some(days) => days
-            .parse()
-            .map_err(|_| format!("HAWK_AUDIT_RETENTION_DAYS: \"{days}\" isn't a number of days (0 keeps events forever)")),
-    }
 }
 
 /// Deletes events older than the retention; nothing with 0 days.
@@ -945,9 +926,9 @@ pub(crate) mod tests {
             audit,
             passkeys: Arc::new(crate::passkeys::Passkeys::new(None)),
             account_refusals: Arc::default(),
-            alerts: Arc::new(crate::machine_alerts::Teller::new(false, None).unwrap()),
+            alerts: Arc::new(crate::machine_alerts::Teller::new(None).unwrap()),
             fleets: crate::fleets::Fleets::default(),
-            results_bytes: 0,
+            settings: Arc::new(crate::settings::Settings::of(&[("limits.results", "0")])),
         };
         (state, events)
     }
@@ -1172,12 +1153,6 @@ pub(crate) mod tests {
         let filter = AuditFilter { limit: 10, ..AuditFilter::default() };
         let left = state.db.call(move |conn| db::audit_events(conn, &filter)).await.unwrap();
         assert_eq!(left.iter().map(|row| row.at).collect::<Vec<_>>(), [now, now - 89 * day]);
-
-        assert_eq!(retention_days(None), Ok(DEFAULT_RETENTION_DAYS));
-        assert_eq!(retention_days(Some(" 30 ")), Ok(30));
-        assert_eq!(retention_days(Some("0")), Ok(0));
-        assert!(retention_days(Some("-1")).is_err());
-        assert!(retention_days(Some("a month")).is_err());
     }
 
     /// A batch the database refuses is lost, and counted with the dropped.

@@ -27,13 +27,13 @@ mod passkeys;
 mod phone_alerts;
 mod protocol;
 mod quality;
-mod recommended;
 mod registry;
 mod relay_groups;
 mod e2e;
 mod routes;
 mod saved_scripts;
 mod script_results;
+mod settings;
 mod sign_in_alerts;
 mod sms;
 #[cfg(unix)]
@@ -61,11 +61,10 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, mpsc, watch};
 use tracing::{error, info, warn};
 
-use crate::access::{AccessLists, Refused};
+use crate::access::Refused;
 use crate::acme::AcmeConfig;
 use crate::audit::AuditLog;
 use crate::auth::{AccountLimiter, AllowedOrigins, LoginLimiter};
-use crate::backup::BackupConfig;
 use crate::client_ip::TrustedProxies;
 use crate::db::Db;
 use crate::mail::Mailer;
@@ -73,6 +72,7 @@ use crate::metrics::MetricsConfig;
 use crate::mfa::LoginTickets;
 use crate::passkeys::{PasskeyConfig, Passkeys};
 use crate::registry::Registry;
+use crate::settings::Settings;
 use crate::totp::SecretKey;
 
 /// Shared by every handler.
@@ -111,8 +111,8 @@ pub struct AppState {
     pub account_refusals: Arc<Refused<(i64, Option<IpAddr>)>>,
     /// Tells owners that something is up with their machines.
     pub alerts: Arc<machine_alerts::Teller>,
-    /// What each account's copies of scripts' results may come to; 0 for none.
-    pub results_bytes: i64,
+    /// What those who run it can change while it runs.
+    pub settings: Arc<Settings>,
 }
 
 struct Config {
@@ -136,18 +136,14 @@ struct Config {
     /// `HAWK_TRUSTED_PROXIES` and `HAWK_PROXY_HOPS`: whose word is taken for
     /// where a request came from.
     trusted_proxies: TrustedProxies,
-    /// `HAWK_DENY_NETWORKS` and `HAWK_DASHBOARD_ALLOW_NETWORKS`.
-    access: AccessLists,
-    /// How many days audit events are kept; 0 for forever.
-    audit_retention_days: u32,
     /// `HAWK_WEBAUTHN_RP_ID` and `HAWK_WEBAUTHN_ORIGINS`, read once the
     /// relay's own address is known (see crate::passkeys::PasskeyConfig).
     webauthn_rp_id: Option<String>,
     webauthn_origins: Option<String>,
     /// `HAWK_METRICS_TOKEN` and `HAWK_METRICS_ADDR`; off when neither is set.
     metrics: MetricsConfig,
-    /// `HAWK_BACKUP_DIR` and the rest; None when backups are off.
-    backup: Option<BackupConfig>,
+    /// `HAWK_BACKUP_DIR`; None when backups are off.
+    backup_dir: Option<PathBuf>,
 }
 
 /// What the default paths are relative to: `HAWK_SERVER_ROOT`, or this
@@ -211,22 +207,13 @@ impl Config {
                 std::env::var("HAWK_TRUSTED_PROXIES").ok().as_deref(),
                 std::env::var("HAWK_PROXY_HOPS").ok().as_deref(),
             )?,
-            access: AccessLists::parse(
-                std::env::var("HAWK_DENY_NETWORKS").ok().as_deref(),
-                std::env::var("HAWK_DASHBOARD_ALLOW_NETWORKS").ok().as_deref(),
-            )?,
-            audit_retention_days: audit::retention_days(std::env::var("HAWK_AUDIT_RETENTION_DAYS").ok().as_deref())?,
             webauthn_rp_id: std::env::var("HAWK_WEBAUTHN_RP_ID").ok(),
             webauthn_origins: std::env::var("HAWK_WEBAUTHN_ORIGINS").ok(),
             metrics: MetricsConfig::parse(
                 std::env::var("HAWK_METRICS_TOKEN").ok().as_deref(),
                 std::env::var("HAWK_METRICS_ADDR").ok().as_deref(),
             )?,
-            backup: BackupConfig::parse(
-                std::env::var("HAWK_BACKUP_DIR").ok().as_deref(),
-                std::env::var("HAWK_BACKUP_INTERVAL").ok().as_deref(),
-                std::env::var("HAWK_BACKUP_KEEP").ok().as_deref(),
-            )?,
+            backup_dir: backup::folder(std::env::var("HAWK_BACKUP_DIR").ok().as_deref()),
         })
     }
 }
@@ -258,7 +245,7 @@ async fn bootstrap_admin(db: &Db, base_url: &str) -> Result<(), String> {
 
 /// Hourly: drop expired sessions and invites, audit events past their
 /// retention, and stale login throttles.
-fn spawn_cleanup(state: AppState, audit_retention_days: u32) {
+fn spawn_cleanup(state: AppState) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(60 * 60));
         loop {
@@ -267,7 +254,7 @@ fn spawn_cleanup(state: AppState, audit_retention_days: u32) {
             if let Err(error) = state.db.call(move |conn| db::purge_expired(conn, now)).await {
                 error!(%error, "purging expired sessions failed");
             }
-            if let Err(error) = audit::prune(&state.db, audit_retention_days, now).await {
+            if let Err(error) = audit::prune(&state.db, state.settings.now().number(settings::ACTIVITY), now).await {
                 error!(%error, "pruning the audit log failed");
             }
             state.limiter.prune();
@@ -459,13 +446,6 @@ async fn main() -> Result<(), String> {
             "client addresses come from X-Forwarded-For when a trusted proxy sends it"
         );
     }
-    if !config.access.is_empty() {
-        info!(
-            denied = config.access.denied(),
-            dashboard_allowed = config.access.allowed(),
-            "address lists are on (networks in each; 0 allowed means anyone not denied)"
-        );
-    }
     let certificates = match &config.acme {
         Some(acme) => Some(Arc::new(acme::Certificates::open(acme.clone(), Some(&config.tls_key))?)),
         None => None,
@@ -484,6 +464,15 @@ async fn main() -> Result<(), String> {
     let db = Db::open(&config.db_path)?;
     info!("database at {}", config.db_path.display());
 
+    let settings = Settings::load(&db, |name| std::env::var(name).ok()).await?;
+    let access = &settings.now().access;
+    if !access.is_empty() {
+        info!(
+            denied = access.denied(),
+            dashboard_allowed = access.allowed(),
+            "address lists are on (networks in each; 0 allowed means anyone not denied)"
+        );
+    }
     let secret_key = SecretKey::load_or_create(&config.secret_key_path)?;
 
     let scheme = if tls.is_some() { "https" } else { "http" };
@@ -526,10 +515,6 @@ async fn main() -> Result<(), String> {
     let (audit, audit_rx) = AuditLog::new(audit::QUEUE_LEN);
     let audit = Arc::new(audit);
     let audit_writer = audit::spawn_writer(&audit, db.clone(), audit_rx);
-    match config.audit_retention_days {
-        0 => info!("audit events are kept forever"),
-        days => info!("audit events are kept for {days} days"),
-    }
     let state = AppState {
         registry: Arc::new(Registry::new(view_ended, audit.clone())),
         db,
@@ -549,17 +534,16 @@ async fn main() -> Result<(), String> {
         account_refusals: Arc::default(),
         alerts: Arc::new(machine_alerts::Teller::from_env()?),
         fleets: fleets::Fleets::default(),
-        results_bytes: script_results::most_bytes(std::env::var("HAWK_RESULTS_MB").ok().as_deref())?,
+        settings: Arc::new(settings),
     };
-    spawn_cleanup(state.clone(), config.audit_retention_days);
+    spawn_cleanup(state.clone());
     machines::spawn_share_clock(state.clone());
     machine_alerts::spawn_offline_watch(state.clone());
     machines::spawn_single_view_watch(state.clone(), view_ended_rx);
-    match &config.backup {
-        Some(backup) => {
-            let hours = backup.interval.as_secs() / 3600;
-            info!(dir = %backup.dir.display(), hours, keep = backup.keep, "scheduled backups are on");
-            backup::spawn(backup.clone(), config.db_path.clone());
+    match &config.backup_dir {
+        Some(dir) => {
+            info!(dir = %dir.display(), "scheduled backups are on");
+            backup::spawn(dir.clone(), config.db_path.clone(), state.settings.watch());
         }
         None => info!("scheduled backups are off (set HAWK_BACKUP_DIR)"),
     }
@@ -575,7 +559,7 @@ async fn main() -> Result<(), String> {
                 None => terminal::Certificate::File(cert_expires_at(&config.tls_cert)),
             },
             db_path: config.db_path.clone(),
-            backup: config.backup.clone(),
+            backup_dir: config.backup_dir.clone(),
         };
         terminal::spawn(relay, &path);
     }
@@ -612,7 +596,7 @@ async fn main() -> Result<(), String> {
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
         .route("/api/version", get(move || version(has_dashboard)))
-        .route("/api/recommended", get(recommended::get))
+        .route("/api/recommended", get(settings::recommended))
         .route("/api/session", get(api::session))
         .route("/api/login", post(api::login))
         .route("/api/login/params", post(api::login_params))
@@ -661,7 +645,7 @@ async fn main() -> Result<(), String> {
         .route("/api/admin/groups/{id}", put(relay_groups::update).delete(relay_groups::delete))
         .route("/api/admin/groups/{id}/people", post(relay_groups::add_person))
         .route("/api/admin/groups/{id}/people/{user}", delete(relay_groups::remove_person))
-        .route("/api/admin/policy", get(mfa::get_policy).put(mfa::set_policy))
+        .route("/api/admin/settings", get(settings::get).put(settings::set))
         .route("/api/admin/invites", get(api::list_invites).post(api::create_invite))
         .route("/api/admin/invites/{id}", delete(api::delete_invite))
         .route("/api/fleets", get(fleets::list).post(fleets::create))
@@ -689,7 +673,7 @@ async fn main() -> Result<(), String> {
         // Inside the metrics and CORS, so refusals are counted and a
         // dashboard on another origin can read why.
         .layer(axum::middleware::from_fn_with_state(
-            Arc::new(access::Gate::new(config.access.clone(), Arc::clone(&state.audit))),
+            Arc::new(access::Gate::new(Arc::clone(&state.settings), Arc::clone(&state.audit))),
             access::enforce,
         ))
         .layer(axum::middleware::from_fn(metrics::track))

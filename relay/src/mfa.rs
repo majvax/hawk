@@ -16,7 +16,6 @@ use std::time::{Duration, Instant};
 use axum::Json;
 use axum::extract::{ConnectInfo, Path, State};
 use axum::http::StatusCode;
-use hawk_client::recommended::Said;
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
@@ -27,10 +26,8 @@ use crate::auth::{self, Operator, SessionUser, SteppedUp};
 use crate::db::{self, FactorKind, NewTotp};
 use crate::error::ApiError;
 use crate::passkeys::{self, Assertion, Ceremony};
-use crate::recommended;
 use crate::relay_groups::Permission;
 use crate::totp;
-use crate::trusted_devices;
 
 pub const MAX_LABEL_LEN: usize = 64;
 /// More factors than anyone needs; keeps the per-login check cheap.
@@ -471,101 +468,6 @@ pub async fn admin_reset(
     let actor = operator.acting(Permission::AccountsMfa, &client)?;
     admin::reset_mfa(&state, actor, user_id).await?;
     Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Policy {
-    require_mfa: bool,
-    /// How long a browser can be trusted to skip the second factor; 0 for
-    /// never (see crate::trusted_devices).
-    trusted_device_days: i64,
-    /// To whoever installs a machine for this relay (see crate::recommended).
-    recommended: Said,
-}
-
-/// What to change; what's left out stays.
-#[derive(Default, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PolicyChange {
-    #[serde(default)]
-    pub require_mfa: Option<bool>,
-    #[serde(default)]
-    pub trusted_device_days: Option<i64>,
-    #[serde(default)]
-    pub recommended: Option<Said>,
-}
-
-pub async fn get_policy(
-    State(state): State<AppState>,
-    operator: Operator,
-) -> Result<Json<Policy>, ApiError> {
-    operator.may(Permission::SettingsSee)?;
-    let (trusted_device_days, recommended) =
-        state.db.call(|conn| Ok((db::trusted_device_days(conn)?, recommended::read(conn)?))).await?;
-    Ok(Json(Policy { require_mfa: operator.0.account.mfa_required, trusted_device_days, recommended }))
-}
-
-/// Requiring a second factor confines every account without one to setting
-/// one up. The admin needs one first, or they'd be confined too. Trusting
-/// browsers for less time, or not at all, applies to those already trusted.
-pub async fn set_policy(
-    State(state): State<AppState>,
-    client: Client,
-    operator: Operator,
-    Json(body): Json<PolicyChange>,
-) -> Result<Json<Policy>, ApiError> {
-    let mut actor = operator.acting(Permission::SettingsSee, &client)?;
-    if body.require_mfa.is_some() || body.trusted_device_days.is_some() {
-        actor = operator.acting(Permission::SettingsSecurity, &client)?;
-    }
-    if body.recommended.is_some() {
-        actor = operator.acting(Permission::SettingsMachines, &client)?;
-    }
-    if body.require_mfa == Some(true) && !operator.0.account.mfa {
-        return Err(ApiError::Conflict("set up a second factor on your own account first".into()));
-    }
-    let PolicyChange { require_mfa, trusted_device_days, recommended: recommend } = body;
-    if trusted_device_days.is_some_and(|days| !(0..=trusted_devices::MAX_DAYS).contains(&days)) {
-        let most = trusted_devices::MAX_DAYS;
-        return Err(ApiError::bad_request(format!("browsers can be trusted for 0 to {most} days")));
-    }
-    if let Some(said) = &recommend {
-        recommended::check(said)?;
-    }
-    let mut events = Vec::new();
-    if require_mfa.is_some() || trusted_device_days.is_some() {
-        let details = Details { require_mfa, trusted_device_days, ..Details::default() };
-        events.push(actor.event(Kind::MfaPolicyChanged, details));
-    }
-    if let Some(said) = &recommend {
-        let details = Details { settings: Some(recommended::text(said)), ..Details::default() };
-        events.push(actor.event(Kind::RecommendationChanged, details));
-    }
-    let now = auth::now();
-    let (trusted_for, recommended) = state
-        .db
-        .call(move |conn| {
-            if let Some(required) = require_mfa {
-                db::set_setting(conn, "require_mfa", if required { "1" } else { "0" })?;
-            }
-            if let Some(days) = trusted_device_days {
-                db::set_trusted_device_days(conn, days, now)?;
-            }
-            if let Some(said) = recommend {
-                recommended::write(conn, &said)?;
-            }
-            Ok((db::trusted_device_days(conn)?, recommended::read(conn)?))
-        })
-        .await?;
-    for event in events {
-        state.audit.record(event);
-    }
-    Ok(Json(Policy {
-        require_mfa: require_mfa.unwrap_or(operator.0.account.mfa_required),
-        trusted_device_days: trusted_for,
-        recommended,
-    }))
 }
 
 /// A security notice to the account's address, when there's a mailer.

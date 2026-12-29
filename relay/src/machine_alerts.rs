@@ -10,7 +10,7 @@
 //!
 //! An address is called from the relay, which may sit in a network the
 //! account can't reach. So it's only let out to public addresses, checked
-//! where the name is resolved, unless `HAWK_ALERTS_PRIVATE=1`.
+//! where the name is resolved, unless the relay's settings allow it.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
@@ -42,6 +42,7 @@ use crate::audit::{Client, Details, Event, Kind};
 use crate::auth::{self, CurrentUser, SteppedUp};
 use crate::error::ApiError;
 use crate::phone_alerts::{self, Phones, Told};
+use crate::settings::{Now, PRIVATE_ALERTS};
 use crate::sms::{self, Purpose, Texts};
 
 const MOST_WAYS: usize = 8;
@@ -335,7 +336,10 @@ impl Caller {
 
 /// What this part of the relay keeps in memory.
 pub struct Teller {
-    caller: Caller,
+    /// To addresses anyone can reach.
+    public: Caller,
+    /// To any, once the relay's settings allow it.
+    any: Caller,
     /// None when the admin has no service that sends them.
     texts: Option<Texts>,
     pub phones: Phones,
@@ -345,11 +349,15 @@ pub struct Teller {
 
 impl Teller {
     pub fn from_env() -> Result<Self, String> {
-        Self::new(std::env::var("HAWK_ALERTS_PRIVATE").is_ok_and(|on| on == "1"), Texts::from_env()?)
+        Self::new(Texts::from_env()?)
     }
 
-    pub fn new(private: bool, texts: Option<Texts>) -> Result<Self, String> {
-        Ok(Self { caller: Caller::new(private)?, texts, phones: Phones::default(), said: Mutex::default(), started: auth::now() })
+    pub fn new(texts: Option<Texts>) -> Result<Self, String> {
+        Ok(Self { public: Caller::new(false)?, any: Caller::new(true)?, texts, phones: Phones::default(), said: Mutex::default(), started: auth::now() })
+    }
+
+    fn caller(&self, settings: &Now) -> &Caller {
+        if settings.on(PRIVATE_ALERTS) { &self.any } else { &self.public }
     }
 
     /// Whether this account's machines may say one more thing, counting it.
@@ -386,7 +394,7 @@ async fn tell(state: &AppState, way: &Way, said: &Said) -> Result<(), String> {
         texts.take(way.user_id, Purpose::Alert)?;
         return texts.send(&address, &said.sentence()).await;
     }
-    state.alerts.caller.post(way.kind, &address, said).await
+    state.alerts.caller(&state.settings.now()).post(way.kind, &address, said).await
 }
 
 /// Tells one way in the background, trying again a few times, and writes down
@@ -676,7 +684,7 @@ pub async fn list(State(state): State<AppState>, current: CurrentUser) -> Result
         .await?;
     let email = can_email(&state, &current);
     let sms = state.alerts.texts.is_some();
-    Ok(Json(WaysView { ways: rows, email, sms, app: true, private: state.alerts.caller.private }))
+    Ok(Json(WaysView { ways: rows, email, sms, app: true, private: state.settings.now().on(PRIVATE_ALERTS) }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -724,7 +732,7 @@ pub async fn add(
         }
         (None, Vec::new())
     } else {
-        let url = state.alerts.caller.check(&body.address).map_err(ApiError::BadRequest)?;
+        let url = state.alerts.caller(&state.settings.now()).check(&body.address).map_err(ApiError::BadRequest)?;
         (url.host_str().map(str::to_owned), state.secret_key.seal(url.as_str().as_bytes(), &address_context(&id)))
     };
     let (user_id, kind, now) = (current.user.id, body.kind.name(), auth::now());
@@ -1006,7 +1014,7 @@ mod tests {
     /// Owner 1 with "m1", and someone else, 2, each with a way to be told.
     async fn setting(address: &str) -> AppState {
         let (mut state, _) = test_state();
-        state.alerts = Arc::new(Teller::new(true, None).unwrap());
+        state.settings = Arc::new(crate::settings::Settings::of(&[(PRIVATE_ALERTS, "on")]));
         let sealed = |id: &str| state.secret_key.seal(address.as_bytes(), &address_context(id));
         let (mine, theirs) = (sealed("mine"), sealed("theirs"));
         state
@@ -1062,7 +1070,7 @@ mod tests {
         heard.recv().await.unwrap();
         assert!(heard.try_recv().is_err());
 
-        let teller = Teller::new(false, None).unwrap();
+        let teller = Teller::new(None).unwrap();
         assert!((0..PER_HOUR).all(|_| teller.may_say(1)));
         assert!(!teller.may_say(1));
         assert!(teller.may_say(2));
@@ -1083,7 +1091,7 @@ mod tests {
         let mut state = setting("http://127.0.0.1:1/").await;
         let service = address.replace("http://", "http://AC1:token@");
         let texts = Texts::new(&service, "+15550001111".into(), 100).unwrap();
-        state.alerts = Arc::new(Teller::new(true, Some(texts)).unwrap());
+        state.alerts = Arc::new(Teller::new(Some(texts)).unwrap());
         (state, heard)
     }
 

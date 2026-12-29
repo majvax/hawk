@@ -32,6 +32,10 @@ macro_rules! permissions {
         impl Permission {
             const ALL: &[Self] = &[$(Self::$name,)*];
 
+            pub fn id(self) -> &'static str {
+                self.about().id
+            }
+
             fn about(self) -> About {
                 match self {
                     $(Self::$name => About { id: $id, part: $part, label: $label, needs: $needs },)*
@@ -54,7 +58,7 @@ pub struct About {
 
 #[allow(clippy::ref_option)]
 fn by_id<S: serde::Serializer>(needs: &Option<Permission>, to: S) -> Result<S::Ok, S::Error> {
-    needs.map(|needs| needs.about().id).serialize(to)
+    needs.map(Permission::id).serialize(to)
 }
 
 permissions! {
@@ -65,8 +69,11 @@ permissions! {
     AccountsNetworks = "accounts.networks", "Accounts", "Lift their limits on addresses", Some(Self::AccountsSee);
     ActivitySee = "activity.see", "Activity", "See everyone's", None;
     SettingsSee = "settings.see", "Settings", "See them", None;
-    SettingsSecurity = "settings.security", "Settings", "Change two-factor for everyone", Some(Self::SettingsSee);
+    SettingsSecurity = "settings.security", "Settings", "Change security: two-factor for everyone, and which addresses may connect", Some(Self::SettingsSee);
     SettingsMachines = "settings.machines", "Settings", "Change what new machines are recommended", Some(Self::SettingsSee);
+    SettingsLimits = "settings.limits", "Settings", "Change each account's limits", Some(Self::SettingsSee);
+    SettingsAlerts = "settings.alerts", "Settings", "Change where alerts may go", Some(Self::SettingsSee);
+    SettingsKeeping = "settings.keeping", "Settings", "Change how long activity and backups are kept", Some(Self::SettingsSee);
     GroupsSee = "groups.see", "Groups", "See them, and who is in them", None;
     GroupsPeople = "groups.people", "Groups", "Put people in them, and take them out", Some(Self::GroupsSee);
     GroupsChange = "groups.change", "Groups", "Make, change and remove them", Some(Self::GroupsSee);
@@ -108,7 +115,7 @@ impl Powers {
     /// As they're kept, those of several groups joined by commas. One that
     /// isn't known gives nothing.
     pub fn read(kept: &str) -> Self {
-        kept.split(',').fold(Self::default(), |powers, id| match Permission::ALL.iter().find(|one| one.about().id == id) {
+        kept.split(',').fold(Self::default(), |powers, id| match Permission::ALL.iter().find(|one| one.id() == id) {
             _ if id == EVERYTHING => Self::EVERYTHING,
             Some(permission) => powers.with(*permission),
             None => powers,
@@ -119,7 +126,7 @@ impl Powers {
         if self == Self::EVERYTHING {
             return vec![EVERYTHING];
         }
-        Permission::ALL.iter().filter(|one| self.may(**one)).map(|one| one.about().id).collect()
+        Permission::ALL.iter().filter(|one| self.may(**one)).map(|one| one.id()).collect()
     }
 }
 
@@ -243,7 +250,7 @@ impl Wanted {
         if name.is_empty() || name.chars().count() > MAX_NAME || name.chars().any(char::is_control) {
             return Err(ApiError::bad_request(format!("a group's name has 1 to {MAX_NAME} characters")));
         }
-        let known = |id: &String| id == EVERYTHING || Permission::ALL.iter().any(|one| one.about().id == id);
+        let known = |id: &String| id == EVERYTHING || Permission::ALL.iter().any(|one| one.id() == id);
         if let Some(unknown) = self.permissions.iter().find(|id| !known(id)) {
             return Err(ApiError::bad_request(format!("there's no permission {unknown:?}")));
         }
@@ -492,7 +499,7 @@ mod tests {
         assert!(Powers::read("").is_none() && Powers::read("accounts.invite,*") == Powers::EVERYTHING);
         assert!(Powers::EVERYTHING.covers(two) && !two.covers(Powers::EVERYTHING));
         // Everything is more than each there is now: what comes later is in it.
-        let each: Vec<_> = Permission::ALL.iter().map(|one| one.about().id).collect();
+        let each: Vec<_> = Permission::ALL.iter().map(|one| one.id()).collect();
         assert!(!Powers::read(&each.join(",")).covers(Powers::EVERYTHING));
         assert!(Permission::ALL.len() < 32);
     }

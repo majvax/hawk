@@ -154,10 +154,11 @@ mod tests {
     use crate::access::Address;
     use crate::api;
     use crate::audit::tests::test_state;
-    use crate::auth::{AllowedOrigins, Operator};
+    use crate::admin::Actor;
+    use crate::auth::AllowedOrigins;
     use crate::relay_groups;
     use crate::db::NewTotp;
-    use crate::mfa::{self, PolicyChange};
+    use crate::settings;
     use crate::totp;
 
     const PEER: &str = "203.0.113.9";
@@ -263,14 +264,9 @@ mod tests {
         }
     }
 
-    async fn set_days(state: &AppState, by: &Browser, days: i64) -> Result<(), ApiError> {
-        change(state, by, PolicyChange { trusted_device_days: Some(days), ..PolicyChange::default() }).await
-    }
-
-    async fn change(state: &AppState, by: &Browser, change: PolicyChange) -> Result<(), ApiError> {
-        let mut current = by.current(state).await;
-        current.step_up_at = Some(auth::now());
-        mfa::set_policy(State(state.clone()), Client::default(), Operator(current), Json(change)).await.map(|_| ())
+    async fn set_days(state: &AppState, days: i64) -> Result<(), ApiError> {
+        let change = [(settings::TRUSTED_BROWSERS.to_owned(), Some(days.to_string()))];
+        settings::change(state, Actor::Terminal, None, change.into()).await
     }
 
     #[tokio::test]
@@ -354,31 +350,21 @@ mod tests {
         let since = browser.devices(&state).await[0].created_at;
 
         for wrong in [-1, MAX_DAYS + 1] {
-            assert!(set_days(&state, &browser, wrong).await.is_err());
+            assert!(set_days(&state, wrong).await.is_err());
         }
-        set_days(&state, &browser, 7).await.unwrap();
+        set_days(&state, 7).await.unwrap();
         assert_eq!(browser.devices(&state).await[0].expires_at, since + 7 * 24 * 3600);
         // Longer again is for the browsers trusted from then on.
-        set_days(&state, &browser, 30).await.unwrap();
+        set_days(&state, 30).await.unwrap();
         assert_eq!(browser.devices(&state).await[0].expires_at, since + 7 * 24 * 3600);
 
-        set_days(&state, &browser, 0).await.unwrap();
+        set_days(&state, 0).await.unwrap();
         let asked = browser.password(&state).await;
         assert_eq!((&asked["mfaRequired"], &asked["rememberDays"]), (&json!(true), &Value::Null));
         browser.device = None;
         assert!(browser.sign_in(&state, 1, true).await.is_none(), "not even when asked to");
-        set_days(&state, &browser, 1).await.unwrap();
+        set_days(&state, 1).await.unwrap();
         assert_eq!(Browser::new(1).password(&state).await["rememberDays"], 1);
-
-        // Changing one part of the policy leaves the other.
-        let admin = Operator(browser.current(&state).await);
-        for (value, taken) in [("wait", true), ("auto", false)] {
-            let recommended = Some([("remote.access".to_owned(), value.to_owned())].into());
-            assert_eq!(change(&state, &browser, PolicyChange { recommended, ..PolicyChange::default() }).await.is_ok(), taken);
-        }
-        let policy = serde_json::to_value(mfa::get_policy(State(state.clone()), admin).await.unwrap().0).unwrap();
-        let recommended = json!({ "remote.access": "wait" });
-        assert_eq!(policy, json!({ "requireMfa": false, "trustedDeviceDays": 1, "recommended": recommended }));
     }
 
     #[tokio::test]
