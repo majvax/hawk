@@ -20,11 +20,13 @@ use sha2::{Digest, Sha256};
 use crate::AppState;
 use crate::access::Address;
 use crate::account_networks;
+use crate::admin::Actor;
 use crate::api::session_origin;
 use crate::audit::Client;
 use crate::db::{self, AccountFlags, User};
 use crate::error::ApiError;
 use crate::logs;
+use crate::relay_groups::Permission;
 
 pub const SESSION_COOKIE: &str = "hawk_session";
 pub const SESSION_TTL: time::Duration = time::Duration::days(30);
@@ -321,32 +323,33 @@ impl FromRequestParts<AppState> for SteppedUp {
     }
 }
 
-/// A CurrentUser who is the instance admin; 403 otherwise. Enough for
-/// reading the Admin tab; changing anything there takes [`SteppedUpAdmin`].
-pub struct AdminUser(pub CurrentUser);
+/// Someone who may do something on the relay itself (crate::relay_groups), by
+/// what they may: 403 for everybody else. Each request says what it takes.
+pub struct Operator(pub CurrentUser);
 
-impl FromRequestParts<AppState> for AdminUser {
+impl Operator {
+    /// To look at something.
+    pub fn may(&self, permission: Permission) -> Result<(), ApiError> {
+        if self.0.user.powers.may(permission) { Ok(()) } else { Err(ApiError::Forbidden) }
+    }
+
+    /// To change something: with a second factor proved lately too.
+    pub fn acting<'a>(&'a self, permission: Permission, client: &'a Client) -> Result<Actor<'a>, ApiError> {
+        self.may(permission)?;
+        if self.0.needs_step_up(now()) {
+            return Err(ApiError::StepUpRequired);
+        }
+        Ok(Actor::Operator { user: &self.0.user, client })
+    }
+}
+
+impl FromRequestParts<AppState> for Operator {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let current = <CurrentUser as FromRequestParts<AppState>>::from_request_parts(parts, state).await?;
-        if !current.user.is_admin {
+        if current.user.powers.is_none() {
             return Err(ApiError::Forbidden);
-        }
-        Ok(Self(current))
-    }
-}
-
-/// The admin, stepped up.
-pub struct SteppedUpAdmin(pub CurrentUser);
-
-impl FromRequestParts<AppState> for SteppedUpAdmin {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
-        let AdminUser(current) = AdminUser::from_request_parts(parts, state).await?;
-        if current.needs_step_up(now()) {
-            return Err(ApiError::StepUpRequired);
         }
         Ok(Self(current))
     }

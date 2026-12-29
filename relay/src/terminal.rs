@@ -32,7 +32,7 @@ use crate::admin::{self, Actor};
 use crate::audit::{Details, Kind};
 use crate::backup::{self, BackupConfig};
 use crate::error::ApiError;
-use crate::{AppState, auth, db, protocol};
+use crate::{AppState, auth, db, protocol, relay_groups};
 
 mod screen;
 
@@ -48,12 +48,15 @@ Manage the relay running on this computer, as root or as its own user:
   invite                        make an invite link, for one new account
   disable <email>               sign someone out and keep them out
   enable <email>                let them back in
+  groups                        who may run the relay, and which part of it
+  add-to-group <email> <group>  put someone in one of them
+  take-out <email> <group>      and take them out
   reset-two-factor <email>      for someone who lost their second factor and recovery codes
   clear-networks <email>        lift an account's limits on where it can be used from
   backup                        back up the database now
   update [--check]              install the newest release (or only look for one)
 
-  --json                        status, users, machines, activity, invite, backup: for scripts
+  --json                        status, users, groups, machines, activity, invite, backup: for scripts
   --socket <path>               the relay's admin socket, when it isn't found by itself
 
   --version                     the version
@@ -86,6 +89,8 @@ enum Request {
     Invite,
     SetDisabled { email: String, disabled: bool },
     ResetTwoFactor { email: String },
+    Groups,
+    SetMember { email: String, group: String, member: bool },
     Backup,
 }
 
@@ -150,13 +155,23 @@ struct Backups {
 #[serde(rename_all = "camelCase")]
 struct UserLine {
     email: String,
-    admin: bool,
+    /// Of those who run the relay.
+    groups: Vec<String>,
     disabled: bool,
     two_factor: bool,
     limited_networks: bool,
     created_at: i64,
     machines: usize,
     machines_online: usize,
+}
+
+/// Of those who run the relay (see [`crate::relay_groups`]).
+#[derive(Debug, Serialize, Deserialize)]
+struct GroupLine {
+    name: String,
+    /// `*` for everything.
+    permissions: Vec<String>,
+    people: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -357,6 +372,16 @@ async fn answer(relay: &Relay, request: Request) -> Answer {
                 info!(user_id = user, "second factors reset from the terminal");
                 to_value(())
             }
+            Request::Groups => to_value(groups(&relay.state).await?),
+            Request::SetMember { email, group, member } => {
+                let user = account(&relay.state, &email).await?;
+                let lookup = group.clone();
+                let found = relay.state.db.call(move |conn| relay_groups::find_by_name(conn, &lookup)).await?;
+                let id = found.ok_or_else(|| ApiError::bad_request(format!("no group {group:?}: see hawk-relay groups")))?;
+                relay_groups::set_member(&relay.state, Actor::Terminal, id, user, member).await?;
+                info!(user_id = user, group_id = id, member, "group changed from the terminal");
+                to_value(())
+            }
             Request::Backup => {
                 let Some(config) = &relay.backup else {
                     return Err(ApiError::bad_request("backups are off: set HAWK_BACKUP_DIR and restart the relay"));
@@ -431,16 +456,27 @@ async fn status(relay: &Relay) -> Result<Status, ApiError> {
     })
 }
 
+async fn groups(state: &AppState) -> Result<Vec<GroupLine>, ApiError> {
+    let groups = state.db.call(|conn| relay_groups::all(conn)).await?;
+    let line = |group: relay_groups::GroupView| GroupLine {
+        people: group.emails(),
+        permissions: group.permissions.iter().map(|&id| id.to_owned()).collect(),
+        name: group.name,
+    };
+    Ok(groups.into_iter().map(line).collect())
+}
+
 async fn users(state: &AppState) -> Result<Vec<UserLine>, ApiError> {
     let (users, machines) = state.db.call(|conn| Ok((db::list_users(conn)?, db::machine_counts(conn)?))).await?;
+    let groups = groups(state).await?;
     let online = state.registry.online();
     Ok(users
         .into_iter()
         .map(|row| UserLine {
             machines: machines.iter().find(|(owner, _)| *owner == row.user.id).map_or(0, |(_, count)| *count),
             machines_online: online.values().filter(|machine| machine.owner_id == row.user.id).count(),
+            groups: groups.iter().filter(|one| one.people.contains(&row.user.email)).map(|one| one.name.clone()).collect(),
             email: row.user.email,
-            admin: row.user.is_admin,
             disabled: row.disabled,
             two_factor: row.mfa,
             limited_networks: row.networks,
@@ -511,12 +547,13 @@ enum Task {
 /// None when the first argument isn't one of these commands.
 fn parse(args: &[String]) -> Option<Result<Invocation, String>> {
     let (command, rest) = args.split_first()?;
-    let takes_email = matches!(command.as_str(), "disable" | "enable" | "reset-two-factor");
-    if !takes_email && !matches!(command.as_str(), "manage" | "status" | "users" | "machines" | "activity" | "invite" | "backup" | "update") {
+    let takes_group = matches!(command.as_str(), "add-to-group" | "take-out");
+    let takes_email = takes_group || matches!(command.as_str(), "disable" | "enable" | "reset-two-factor");
+    if !takes_email && !matches!(command.as_str(), "manage" | "status" | "users" | "groups" | "machines" | "activity" | "invite" | "backup" | "update") {
         return None;
     }
     Some((|| {
-        let (mut json, mut check, mut socket, mut email) = (false, false, None, None);
+        let (mut json, mut check, mut socket, mut email, mut group) = (false, false, None, None, None);
         let mut rest = rest.iter();
         while let Some(argument) = rest.next() {
             match argument.as_str() {
@@ -526,11 +563,19 @@ fn parse(args: &[String]) -> Option<Result<Invocation, String>> {
                     socket = Some(PathBuf::from(rest.next().ok_or("--socket needs a path")?));
                 }
                 other if takes_email && email.is_none() && !other.starts_with('-') => email = Some(other.to_owned()),
+                other if takes_group && group.is_none() && !other.starts_with('-') => group = Some(other.to_owned()),
                 other => return Err(format!("`{command}` doesn't take {other:?}")),
             }
         }
+        let member = |member| match (&email, &group) {
+            (Some(email), Some(group)) => Ok(Request::SetMember { email: email.clone(), group: group.clone(), member }),
+            _ => Err(format!("usage: hawk-relay {command} <email> <group>")),
+        };
         let email = || email.clone().ok_or_else(|| format!("usage: hawk-relay {command} <email>"));
         let task = Task::Ask(match command.as_str() {
+            "groups" => Request::Groups,
+            "add-to-group" => member(true)?,
+            "take-out" => member(false)?,
             "status" => Request::Status,
             "users" => Request::Users,
             "machines" => Request::Machines,
@@ -687,6 +732,9 @@ fn describe(request: &Request, value: serde_json::Value, now: i64) -> serde_json
         Request::ResetTwoFactor { email } => {
             format!("{email} has no second factor any more, and is signed out: their password is enough to sign in")
         }
+        Request::Groups => describe_groups(&from_value::<Vec<GroupLine>>(value)?),
+        Request::SetMember { email, group, member: true } => format!("{email} is in {group}"),
+        Request::SetMember { email, group, member: false } => format!("{email} is no longer in {group}"),
         Request::Backup => from_value::<Written>(value)?.path,
     })
 }
@@ -786,13 +834,25 @@ fn describe_status(status: &Status, now: i64) -> String {
 impl UserLine {
     fn notes(&self) -> String {
         let notes = [
-            (self.admin, "admin"),
             (self.disabled, "disabled"),
             (!self.two_factor, "no two-factor"),
             (self.limited_networks, "limited networks"),
         ];
-        notes.iter().filter(|(is, _)| *is).map(|(_, note)| *note).collect::<Vec<_>>().join(", ")
+        let notes = notes.iter().filter(|(is, _)| *is).map(|(_, note)| *note);
+        self.groups.iter().map(String::as_str).chain(notes).collect::<Vec<_>>().join(", ")
     }
+}
+
+impl GroupLine {
+    fn cells(&self) -> [String; 3] {
+        let may = if self.permissions == ["*"] { "everything".to_owned() } else { self.permissions.join(", ") };
+        let people = if self.people.is_empty() { "nobody".to_owned() } else { self.people.join(", ") };
+        [self.name.clone(), people, may]
+    }
+}
+
+fn describe_groups(groups: &[GroupLine]) -> String {
+    table(["GROUP", "PEOPLE", "MAY DO"], groups.iter().map(GroupLine::cells))
 }
 
 fn describe_users(users: &[UserLine]) -> String {
@@ -913,8 +973,9 @@ mod tests {
             .db
             .call(|conn| {
                 conn.execute_batch(
-                    "INSERT INTO users (id, email, password_hash, is_admin, created_at)
-                         VALUES (1, 'admin@example.com', 'x', 1, 0), (2, 'bob@example.com', 'x', 0, 86400);
+                    "INSERT INTO users (id, email, password_hash, created_at)
+                         VALUES (1, 'admin@example.com', 'x', 0), (2, 'bob@example.com', 'x', 86400);
+                     INSERT INTO relay_group_members (group_id, user_id) VALUES (1, 1);
                      INSERT INTO machines (public_id, owner_id, name, hostname, key_fingerprint, created_at)
                          VALUES ('m1', 1, 'secret-name', 'secret-host', x'01', 0), ('m2', 1, 'b', 'b', x'02', 0);",
                 )
@@ -1084,15 +1145,34 @@ mod tests {
         ok(answer(&relay, set("bob@example.com", false)).await);
         assert_eq!(events.try_recv().unwrap().kind, Kind::UserEnabled);
 
-        assert!(error(answer(&relay, set("admin@example.com", true)).await).contains("only admin"));
+        assert!(error(answer(&relay, set("admin@example.com", true)).await).contains("may do everything"));
         assert!(error(answer(&relay, set("eve@example.com", true)).await).contains("no account eve@example.com"));
         assert!(error(answer(&relay, set("eve", true)).await).contains("isn't an email"));
         assert!(events.try_recv().is_err());
 
         // With another admin who can sign in, it's allowed.
-        relay.state.db.call(|conn| conn.execute("UPDATE users SET is_admin = 1", [])).await.unwrap();
+        relay.state.db.call(|conn| relay_groups::give_everything(conn, 2)).await.unwrap();
         ok(answer(&relay, set("admin@example.com", true)).await);
-        assert!(error(answer(&relay, set("bob@example.com", true)).await).contains("only admin"));
+        assert!(error(answer(&relay, set("bob@example.com", true)).await).contains("may do everything"));
+    }
+
+    #[tokio::test]
+    async fn groups_are_shown_and_people_put_in_them() {
+        let (relay, _events) = relay().await;
+        let set = |group: &str, member| Request::SetMember { email: "bob@example.com".into(), group: group.into(), member };
+        ok(answer(&relay, set("administrators", true)).await);
+        let groups = ok(answer(&relay, Request::Groups).await);
+        assert_eq!(groups[0]["people"], json!(["admin@example.com", "bob@example.com"]));
+        let shown = describe(&Request::Groups, groups, 0).unwrap();
+        assert!(shown.contains("Administrators") && shown.contains("everything"), "{shown}");
+        let users = describe(&Request::Users, ok(answer(&relay, Request::Users).await), 0).unwrap();
+        assert!(users.contains("Administrators, no two-factor"), "{users}");
+        ok(answer(&relay, set("Administrators", false)).await);
+        assert!(error(answer(&relay, set("Friends", true)).await).contains("no group \"Friends\""));
+
+        let request = |line: &str| parse(&args(line)).unwrap().map(|invocation| invocation.task);
+        assert_eq!(request("take-out bob@example.com Friends"), Ok(Task::Ask(set("Friends", false))));
+        assert!(request("add-to-group bob@example.com").unwrap_err().contains("<email> <group>"));
     }
 
     /// Or whoever has the browser could still skip the second factor.

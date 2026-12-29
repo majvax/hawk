@@ -27,17 +27,18 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
-use crate::admin::{self, Actor, NewInvite};
+use crate::admin::{self, NewInvite};
 use crate::access::Address;
 use crate::account_networks;
 use crate::audit::{Client, Details, Event, Kind};
-use crate::auth::{self, AdminUser, CurrentUser, SessionUser, SteppedUp, SteppedUpAdmin};
+use crate::auth::{self, CurrentUser, Operator, SessionUser, SteppedUp};
 use crate::db::{self, AccountFlags, NewCredentials, SignupError, User};
 use crate::e2e;
 use crate::error::ApiError;
 use crate::mail;
 use crate::mfa::{self, Answer, Proof};
 use crate::passkeys::Ceremony;
+use crate::relay_groups::Permission;
 use crate::sign_in_alerts::{self, News};
 use crate::trusted_devices;
 
@@ -46,7 +47,9 @@ use crate::trusted_devices;
 pub struct UserView {
     id: i64,
     email: String,
-    is_admin: bool,
+    /// What it may do on the relay itself (crate::relay_groups); `*` for
+    /// everything.
+    relay: Vec<&'static str>,
     /// Has at least one second factor.
     mfa: bool,
     email_verified: bool,
@@ -65,7 +68,7 @@ impl UserView {
         Self {
             id: user.id,
             email: user.email,
-            is_admin: user.is_admin,
+            relay: user.powers.names(),
             mfa: account.mfa,
             email_verified: email_verified(state, account),
             mfa_setup_required: account.mfa_required && !account.mfa,
@@ -813,7 +816,10 @@ pub async fn revoke_other_sessions(State(state): State<AppState>, current: Curre
 pub struct AdminUserView {
     id: i64,
     email: String,
-    is_admin: bool,
+    /// It has some say on the relay itself.
+    operator: bool,
+    /// More than whoever asks: only they can do something to it.
+    above: bool,
     disabled: bool,
     created_at: i64,
     mfa: bool,
@@ -822,7 +828,9 @@ pub struct AdminUserView {
     networks: bool,
 }
 
-pub async fn list_users(State(state): State<AppState>, _admin: AdminUser) -> Result<Json<Vec<AdminUserView>>, ApiError> {
+pub async fn list_users(State(state): State<AppState>, operator: Operator) -> Result<Json<Vec<AdminUserView>>, ApiError> {
+    operator.may(Permission::AccountsSee)?;
+    let powers = operator.0.user.powers;
     let users = state.db.call(db::list_users).await?;
     Ok(Json(
         users
@@ -830,7 +838,8 @@ pub async fn list_users(State(state): State<AppState>, _admin: AdminUser) -> Res
             .map(|row| AdminUserView {
                 id: row.user.id,
                 email: row.user.email,
-                is_admin: row.user.is_admin,
+                operator: !row.user.powers.is_none(),
+                above: !powers.covers(row.user.powers),
                 disabled: row.disabled,
                 created_at: row.created_at,
                 mfa: row.mfa,
@@ -849,11 +858,11 @@ pub struct SetDisabled {
 pub async fn set_user_disabled(
     State(state): State<AppState>,
     client: Client,
-    SteppedUpAdmin(admin): SteppedUpAdmin,
+    operator: Operator,
     Path(user_id): Path<i64>,
     Json(body): Json<SetDisabled>,
 ) -> Result<StatusCode, ApiError> {
-    let actor = Actor::Admin { user_id: admin.user.id, client: &client };
+    let actor = operator.acting(Permission::AccountsDisable, &client)?;
     admin::set_user_disabled(&state, actor, user_id, body.disabled).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -866,7 +875,8 @@ pub struct InviteView {
     expires_at: i64,
 }
 
-pub async fn list_invites(State(state): State<AppState>, _admin: AdminUser) -> Result<Json<Vec<InviteView>>, ApiError> {
+pub async fn list_invites(State(state): State<AppState>, operator: Operator) -> Result<Json<Vec<InviteView>>, ApiError> {
+    operator.may(Permission::AccountsInvite)?;
     let now = auth::now();
     let invites = state.db.call(move |conn| db::list_pending_invites(conn, now)).await?;
     Ok(Json(
@@ -890,9 +900,9 @@ pub struct CreatedInvite {
 pub async fn create_invite(
     State(state): State<AppState>,
     client: Client,
-    SteppedUpAdmin(admin): SteppedUpAdmin,
+    operator: Operator,
 ) -> Result<Json<CreatedInvite>, ApiError> {
-    let actor = Actor::Admin { user_id: admin.user.id, client: &client };
+    let actor = operator.acting(Permission::AccountsInvite, &client)?;
     let NewInvite { id, token, expires_at } = admin::create_invite(&state, actor).await?;
     Ok(Json(CreatedInvite { id, token, expires_at }))
 }
@@ -900,13 +910,14 @@ pub async fn create_invite(
 pub async fn delete_invite(
     State(state): State<AppState>,
     client: Client,
-    SteppedUpAdmin(admin): SteppedUpAdmin,
+    operator: Operator,
     Path(invite_id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
+    let actor = operator.acting(Permission::AccountsInvite, &client)?;
     let deleted = state.db.call(move |conn| db::delete_pending_invite(conn, invite_id)).await?;
     if !deleted {
         return Err(ApiError::NotFound);
     }
-    state.audit.record(Event::new(Kind::InviteRevoked).by(admin.user.id).client(&client));
+    state.audit.record(actor.event(Kind::InviteRevoked, Details::default()));
     Ok(StatusCode::NO_CONTENT)
 }

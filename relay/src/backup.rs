@@ -354,7 +354,7 @@ mod tests {
         let db = Db::open(&source).unwrap();
         db.call(|conn| {
             conn.execute(
-                "INSERT INTO users (email, password_hash, is_admin, created_at) VALUES ('a@example.com', 'x', 1, 0)",
+                "INSERT INTO users (email, password_hash, created_at) VALUES ('a@example.com', 'x', 0)",
                 [],
             )
         })

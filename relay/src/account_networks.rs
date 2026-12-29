@@ -23,11 +23,12 @@ use crate::AppState;
 use crate::admin::Actor;
 use crate::access::{Address, Refusal, judge};
 use crate::audit::{Client, Details, Event, Kind};
-use crate::auth::{self, CurrentUser, SteppedUp, SteppedUpAdmin};
+use crate::auth::{self, CurrentUser, Operator, SteppedUp};
 use crate::client_ip::Network;
 use crate::db::{self, Db};
 use crate::error::ApiError;
 use crate::mfa::notify;
+use crate::relay_groups::{self, Permission};
 
 /// Entries in one list: plenty for a person, and checked on every request.
 const MAX_ENTRIES: usize = 64;
@@ -146,19 +147,23 @@ pub async fn set(
 pub async fn admin_clear(
     State(state): State<AppState>,
     client: Client,
-    SteppedUpAdmin(admin): SteppedUpAdmin,
+    operator: Operator,
     Path(user_id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
+    let actor = operator.acting(Permission::AccountsNetworks, &client)?;
+    let powers = actor.powers();
     let email = state
         .db
         .call(move |conn| {
+            if let Err(refused) = relay_groups::check_reach(conn, powers, user_id)? {
+                return Ok(Err(refused));
+            }
             db::set_account_networks(conn, user_id, &AccountNetworks::default())?;
-            db::user_email(conn, user_id)
+            Ok(db::user_email(conn, user_id)?.ok_or(ApiError::NotFound))
         })
-        .await?
-        .ok_or(ApiError::NotFound)?;
-    state.audit.record(Event::new(Kind::NetworksChanged).by(admin.user.id).about(user_id).client(&client));
-    notify(&state, &email, "The server's admin removed the limits on which networks your account can be used from.");
+        .await??;
+    state.audit.record(actor.event(Kind::NetworksChanged, Details::default()).about(user_id));
+    notify(&state, &email, "Someone who runs this relay removed the limits on which networks your account can be used from.");
     Ok(StatusCode::NO_CONTENT)
 }
 
