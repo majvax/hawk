@@ -23,6 +23,12 @@ const COMMON: usize = 6;
 const MAX_STATEMENT: usize = 64 * 1024;
 /// It can't be given: accounts of kinds to come are in it.
 const OWNERS: &str = "*@*";
+/// What makes somebody a second person. Giving it takes one, however few
+/// machines it's for: otherwise a thief would make their own first.
+const DECIDES: [&str; 4] = ["access.share", "access.people", "access.groups", "config.loosen"];
+/// How long a proposal can be agreed to, in seconds.
+pub const LASTS: i64 = 30 * 86_400;
+const HOUR: i64 = 3600;
 
 /// Why a change isn't taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -42,6 +48,9 @@ pub enum Refused {
     Unfit,
     #[error("not allowed")]
     NotAllowed,
+    /// They may, but only propose it: somebody else has to agree.
+    #[error("second person")]
+    SecondPerson,
 }
 
 /// Somewhere permissions reach.
@@ -290,6 +299,26 @@ pub struct Group {
     pub people: BTreeMap<String, Member>,
 }
 
+/// Which changes take a second person: those that turn on what lets people do
+/// more, and those that give somebody access to this many machines or more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SecondPerson {
+    pub machines: u64,
+    /// After how many hours the owner may agree to their own.
+    pub hours: i64,
+}
+
+/// A change that waits for a second person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proposal {
+    /// Whose it is: their public key (base64).
+    pub by: String,
+    pub time: i64,
+    pub kind: String,
+    /// What that kind of change needs.
+    pub fields: BTreeMap<String, String>,
+}
+
 /// What people can do on a machine by one state of its fleet that they
 /// couldn't by another.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -321,6 +350,10 @@ pub struct Fleet {
     pub fleets: BTreeMap<String, Inner>,
     pub machines: BTreeMap<String, Machine>,
     pub groups: BTreeMap<String, Group>,
+    /// None while nothing takes a second person.
+    pub second: Option<SecondPerson>,
+    /// Those that wait for one, by the number of the change that proposed it.
+    pub proposals: BTreeMap<u64, Proposal>,
 }
 
 impl Fleet {
@@ -345,6 +378,8 @@ impl Fleet {
             fleets: [(change.fleet.to_owned(), Inner { name, parent: None, settings: Settings::default() })].into(),
             machines: BTreeMap::new(),
             groups: BTreeMap::new(),
+            second: None,
+            proposals: BTreeMap::new(),
         })
     }
 
@@ -369,7 +404,12 @@ impl Fleet {
         {
             return Err(Refused::Order);
         }
-        self.apply(&change)?;
+        match change.kind {
+            "propose" => self.propose(&change)?,
+            "agree" => self.agree(&change)?,
+            "drop" => self.drop(&change)?,
+            _ => self.apply(&change, false)?,
+        }
         self.number = change.number;
         self.head = change.hash();
         self.time = change.time;
@@ -481,6 +521,8 @@ impl Fleet {
             fleets: above.map(|(id, inner)| (id.to_owned(), inner.clone())).collect(),
             machines: listed.map(|(id, machine)| (id.clone(), machine.clone())).into_iter().collect(),
             groups: groups.map(|(id, group)| (id.clone(), group.clone())).collect(),
+            second: None,
+            proposals: BTreeMap::new(),
         }
     }
 
@@ -530,6 +572,110 @@ impl Fleet {
         }
     }
 
+    /// Whether `by` could only propose this at `time`.
+    pub fn takes_another(&self, by: &str, time: i64, kind: &str, fields: &[(&str, &str)]) -> bool {
+        let fields = fields.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+        let proposal = Proposal { by: by.into(), time, kind: kind.into(), fields };
+        self.clone().apply(&proposal.change(by, time, self.number + 1), false) == Err(Refused::SecondPerson)
+    }
+
+    /// Whether `by` could agree to a proposal at `time`, or drop it.
+    pub fn may_agree(&self, number: u64, by: &str, time: i64) -> bool {
+        self.agreed(number, by, time, self.number + 1).is_ok()
+    }
+
+    pub fn may_drop(&self, number: u64, by: &str, time: i64) -> bool {
+        self.proposals.get(&number).is_some_and(|proposal| {
+            // Whoever could make it has a say in it.
+            let could = || self.clone().apply(&proposal.change(by, time, self.number + 1), true).is_ok();
+            proposal.by == by || self.owner == by || could()
+        })
+    }
+
+    /// When whoever proposed it may agree to it by themselves. None for anyone
+    /// but the owner.
+    pub fn alone_from(&self, number: u64) -> Option<i64> {
+        let proposal = self.proposals.get(&number).filter(|proposal| proposal.by == self.owner)?;
+        Some(proposal.time + self.second?.hours * HOUR)
+    }
+
+    /// The machines that any of it reaches.
+    fn count(&self, reached: impl Fn(&Place) -> bool) -> u64 {
+        self.machines.keys().filter(|id| reached(&Place::Machine((*id).clone()))).count() as u64
+    }
+
+    /// Whether giving these permissions on so many machines takes a second
+    /// person.
+    fn is_large(&self, given: &Permissions, machines: impl FnOnce() -> u64) -> bool {
+        self.second.is_some_and(|second| DECIDES.iter().any(|one| given.has(one)) || machines() >= second.machines)
+    }
+
+    /// The same for a group that was `before`, for those in it.
+    fn grows(&self, before: Option<&Group>, permissions: &Permissions, covers: &BTreeSet<Place>) -> bool {
+        let Some(before) = before.filter(|group| !group.people.is_empty()) else { return false };
+        let new = Permissions(permissions.iter().filter(|new| !before.permissions.has(new)).map(str::to_owned).collect());
+        let is_new = |place: &Place| !self.reaches(&before.covers, place);
+        let farther = covers.iter().any(is_new);
+        if new.0.is_empty() && !farther {
+            return false;
+        }
+        let given = if farther { permissions } else { &new };
+        let all = !new.0.is_empty();
+        self.is_large(given, || self.count(|machine| self.reaches(covers, machine) && (all || is_new(machine))))
+    }
+
+    /// Keeps a change that somebody else has to agree to. It's one that its
+    /// author could make if it didn't take that.
+    fn propose(&mut self, change: &Change) -> Result<(), Refused> {
+        let kind = change.get("what");
+        let common = ["fleet", "number", "previous", "by", "time", "change", "what"];
+        let own = change.fields.iter().filter(|(name, _)| !common.contains(name));
+        let fields = own.map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
+        let proposal = Proposal { by: change.by.into(), time: change.time, kind: kind.into(), fields };
+        match self.clone().apply(&proposal.change(change.by, change.time, change.number), false) {
+            Err(Refused::SecondPerson) => {}
+            Ok(()) => return Err(Refused::Unfit),
+            Err(why) => return Err(why),
+        }
+        self.proposals.insert(change.number, proposal);
+        Ok(())
+    }
+
+    /// Makes a proposed change, which both could have made by themselves.
+    fn agree(&mut self, change: &Change) -> Result<(), Refused> {
+        let number = change.proposal()?;
+        *self = self.agreed(number, change.by, change.time, change.number)?;
+        Ok(())
+    }
+
+    /// What it is once `by` agreed to it, in the change `number`.
+    fn agreed(&self, proposal: u64, by: &str, time: i64, number: u64) -> Result<Self, Refused> {
+        let proposed = self.proposals.get(&proposal).ok_or(Refused::Unfit)?;
+        if time >= proposed.ends() {
+            return Err(Refused::Unfit);
+        }
+        if by == proposed.by && self.alone_from(proposal).is_none_or(|from| time < from) {
+            return Err(Refused::NotAllowed);
+        }
+        self.clone().apply(&proposed.change(by, time, number), true)?;
+        let mut after = self.clone();
+        after.proposals.remove(&proposal);
+        after.apply(&proposed.change(&proposed.by, time, number), true)?;
+        Ok(after)
+    }
+
+    fn drop(&mut self, change: &Change) -> Result<(), Refused> {
+        let number = change.proposal()?;
+        if !self.proposals.contains_key(&number) {
+            return Err(Refused::Unfit);
+        }
+        if !self.may_drop(number, change.by, change.time) {
+            return Err(Refused::NotAllowed);
+        }
+        self.proposals.remove(&number);
+        Ok(())
+    }
+
     fn needs(&self, change: &Change, permission: &str, place: &Place) -> Result<(), Refused> {
         let may = self.permissions(change.by, place, change.time).has(permission);
         if may { Ok(()) } else { Err(Refused::NotAllowed) }
@@ -559,7 +705,11 @@ impl Fleet {
         self.groups.retain(|_, group| !group.covers.remove(place) || !group.covers.is_empty());
     }
 
-    fn apply(&mut self, change: &Change) -> Result<(), Refused> {
+    /// `agreed` when a second person did; otherwise a change that takes one is
+    /// refused, if nothing else is wrong with it.
+    fn apply(&mut self, change: &Change, agreed: bool) -> Result<(), Refused> {
+        let alone = |large: bool| if large && !agreed { Err(Refused::SecondPerson) } else { Ok(()) };
+        let asks = self.second.is_some();
         match change.kind {
             "add-fleet" => {
                 change.has_only(&["id", "name", "parent"])?;
@@ -599,6 +749,7 @@ impl Fleet {
                 self.needs(change, "config.change", &place)?;
                 if settings.loosens(before) {
                     self.needs(change, "config.loosen", &place)?;
+                    alone(asks)?;
                 }
                 self.fleets.entry(id).and_modify(|fleet| fleet.settings = settings);
             }
@@ -630,6 +781,7 @@ impl Fleet {
                 }
                 if self.settings(&fleet).loosens(&self.settings(from)) {
                     self.needs(change, "config.loosen", &here)?;
+                    alone(asks)?;
                 }
                 self.machines.entry(id).and_modify(|machine| machine.fleet = fleet);
             }
@@ -658,6 +810,7 @@ impl Fleet {
                 }
                 let both = before.map(|group| (&group.permissions, &group.covers));
                 self.may_give(change, "access.groups", both.into_iter().chain([(&permissions, &covers)]), None)?;
+                alone(self.grows(before, &permissions, &covers))?;
                 let people = before.map(|group| group.people.clone()).unwrap_or_default();
                 self.groups.insert(id, Group { kind: Kind::Group { name }, permissions, covers, people });
             }
@@ -677,6 +830,10 @@ impl Fleet {
                 let (id, person, member) = (change.id("group")?, change.key("person")?, change.member()?);
                 let group = self.group(&id)?;
                 self.may_give(change, "access.people", [(&group.permissions, &group.covers)], member.until)?;
+                if !group.people.get(&person).is_some_and(|had| had.lasts_as_long_as(&member)) {
+                    let machines = || self.count(|machine| self.reaches(&group.covers, machine));
+                    alone(self.is_large(&group.permissions, machines))?;
+                }
                 self.groups.entry(id).and_modify(|group| _ = group.people.insert(person, member));
             }
             "take" => {
@@ -709,18 +866,92 @@ impl Fleet {
                 let both = before.map(|group| (&group.permissions, &group.covers));
                 let both = both.into_iter().chain([(&permissions, &covers)]);
                 self.may_give(change, "access.share", both, member.until)?;
+                let had = before.is_some_and(|share| {
+                    let as_long = share.people.get(&person).is_some_and(|had| had.lasts_as_long_as(&member));
+                    let lasts = matches!(share.kind, Kind::Share { once: None });
+                    as_long && lasts && share.covers == covers && share.permissions.includes(&permissions)
+                });
+                if !had {
+                    alone(self.is_large(&permissions, || 1))?;
+                }
                 let people = [(person, member)].into();
                 self.groups.insert(id, Group { kind: Kind::Share { once }, permissions, covers, people });
             }
-            "create" => return Err(Refused::Unfit),
+            "second-person" => {
+                change.has_only(&["machines", "hours"])?;
+                let second = change.second_person()?;
+                // For whoever may do everything there is, everywhere.
+                self.needs(change, "*", &Place::Fleet(self.id.clone()))?;
+                let less = |before: SecondPerson| {
+                    second.is_none_or(|second| second.machines > before.machines || second.hours < before.hours)
+                };
+                alone(self.second.is_some_and(less))?;
+                self.second = second;
+                if second.is_none() {
+                    self.proposals.clear();
+                }
+            }
+            "create" | "propose" | "agree" | "drop" => return Err(Refused::Unfit),
             _ => return Err(Refused::Unknown),
         }
+        // A proposal about what is different now isn't what its author meant.
+        let changed = Subject::of(change.kind, |name| change.get(name));
+        self.proposals.retain(|_, proposal| !proposal.is_about(&changed));
         Ok(())
     }
 
     /// One that people are put in, and not a share.
     fn group(&self, id: &str) -> Result<&Group, Refused> {
         self.groups.get(id).filter(|group| matches!(group.kind, Kind::Group { .. })).ok_or(Refused::Unfit)
+    }
+}
+
+/// What a change makes different.
+#[derive(Debug, PartialEq, Eq)]
+enum Subject<'a> {
+    Settings(&'a str),
+    Machine(&'a str),
+    Group(&'a str),
+    /// Someone in a group.
+    Member(&'a str, &'a str),
+    SecondPerson,
+    Else,
+}
+
+impl<'a> Subject<'a> {
+    fn of(kind: &str, get: impl Fn(&str) -> &'a str) -> Self {
+        match kind {
+            "settings" => Self::Settings(get("id")),
+            "move-machine" | "remove-machine" => Self::Machine(get("id")),
+            "group" | "remove-group" | "share" => Self::Group(get("id")),
+            "put" | "take" => Self::Member(get("group"), get("person")),
+            "second-person" => Self::SecondPerson,
+            _ => Self::Else,
+        }
+    }
+}
+
+impl Proposal {
+    fn get(&self, name: &str) -> &str {
+        self.fields.get(name).map_or("", String::as_str)
+    }
+
+    /// Whether it was made for how that was before.
+    fn is_about(&self, changed: &Subject) -> bool {
+        let own = Subject::of(&self.kind, |name| self.get(name));
+        // Being put in a group is about what the group is, too.
+        own == *changed || matches!((own, changed), (Subject::Member(group, _), Subject::Group(id)) if group == *id)
+    }
+
+    /// When it can't be agreed to any more.
+    pub fn ends(&self) -> i64 {
+        self.time + LASTS
+    }
+
+    /// As if `by` made it.
+    fn change<'a>(&'a self, by: &'a str, time: i64, number: u64) -> Change<'a> {
+        let fields = self.fields.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
+        Change { text: "", fleet: "", number, previous: "", by, time, kind: &self.kind, fields, common: 0 }
     }
 }
 
@@ -753,6 +984,8 @@ struct Change<'a> {
     by: &'a str,
     time: i64,
     kind: &'a str,
+    /// How many of the fields are in every change.
+    common: usize,
 }
 
 impl<'a> Change<'a> {
@@ -774,7 +1007,7 @@ impl<'a> Change<'a> {
         if !statement::verify(&key, text, &signed.signature) {
             return Err(Refused::Signature);
         }
-        Ok(Self { text, fleet, number, previous, by, time, kind, fields })
+        Ok(Self { text, fleet, number, previous, by, time, kind, fields, common: COMMON })
     }
 
     fn hash(&self) -> String {
@@ -784,7 +1017,7 @@ impl<'a> Change<'a> {
     /// Something more may matter, to a newer Hawk.
     fn has_only(&self, names: &[&str]) -> Result<(), Refused> {
         let all = names.iter().all(|name| self.fields.contains_key(name));
-        if all && self.fields.len() == COMMON + names.len() { Ok(()) } else { Err(Refused::Malformed) }
+        if all && self.fields.len() == self.common + names.len() { Ok(()) } else { Err(Refused::Malformed) }
     }
 
     fn get(&self, name: &str) -> &'a str {
@@ -802,6 +1035,22 @@ impl<'a> Change<'a> {
     fn key(&self, name: &str) -> Result<String, Refused> {
         let key = self.get(name);
         public_key(key).map(|_| key.to_owned()).ok_or(Refused::Malformed)
+    }
+
+    /// The number of the one it's about.
+    fn proposal(&self) -> Result<u64, Refused> {
+        self.has_only(&["proposal"])?;
+        whole(self.get("proposal")).and_then(|number| u64::try_from(number).ok()).ok_or(Refused::Malformed)
+    }
+
+    fn second_person(&self) -> Result<Option<SecondPerson>, Refused> {
+        let (machines, hours) = (self.get("machines"), self.get("hours"));
+        if (machines, hours) == ("-", "-") {
+            return Ok(None);
+        }
+        let machines = whole(machines).and_then(|machines| u64::try_from(machines).ok()).filter(|machines| *machines > 0);
+        let hours = whole(hours).filter(|hours| (1..=168).contains(hours));
+        machines.zip(hours).map(|(machines, hours)| Some(SecondPerson { machines, hours })).ok_or(Refused::Malformed)
     }
 
     fn permissions(&self) -> Result<Permissions, Refused> {
@@ -883,6 +1132,20 @@ mod tests {
         settings: Vec<Holds>,
         gains: Vec<New>,
         both: Vec<Both>,
+        /// Those that wait, by number.
+        proposals: Option<Vec<u64>>,
+        says: Vec<Says>,
+    }
+
+    /// Who has a say in a proposal.
+    #[derive(Deserialize)]
+    struct Says {
+        proposal: u64,
+        time: i64,
+        agree: Vec<String>,
+        drop: Vec<String>,
+        neither: Vec<String>,
+        alone: Option<i64>,
     }
 
     /// What's new on a machine since `after`.
@@ -920,7 +1183,7 @@ mod tests {
     #[test]
     fn everyone_reads_a_list_the_same_way() {
         let Examples { base, cases } = serde_json::from_str(include_str!("../tests/fleet.json")).unwrap();
-        for Case { name, new, changes, refused, may, settings, gains, both } in cases {
+        for Case { name, new, changes, refused, may, settings, gains, both, proposals, says } in cases {
             let list = if new { changes } else { [base.clone(), changes].concat() };
             let (fleet, why) = Fleet::read(&list);
             assert_eq!(why.map(|why| why.to_string()), refused, "{name}");
@@ -941,6 +1204,17 @@ mod tests {
                 let said: BTreeMap<_, _> = new.people.iter().map(|(who, new)| (who.clone(), new.to_string())).collect();
                 assert_eq!((said, new.settings.to_string()), (people, settings), "{name}: {machine}");
                 assert_eq!(fleet.as_ref().unwrap().about(&machine).gains(&before, &machine), new, "{name}: {machine}");
+            }
+            if let Some(proposals) = proposals {
+                assert_eq!(fleet.as_ref().unwrap().proposals.keys().copied().collect::<Vec<_>>(), proposals, "{name}");
+            }
+            for Says { proposal, time, agree, drop, neither, alone } in says {
+                let fleet = fleet.as_ref().unwrap();
+                assert!(agree.iter().all(|who| fleet.may_agree(proposal, who, time)), "{name}: {proposal}");
+                assert!(drop.iter().all(|who| fleet.may_drop(proposal, who, time)), "{name}: {proposal}");
+                let has_say = |who: &String| fleet.may_agree(proposal, who, time) || fleet.may_drop(proposal, who, time);
+                assert!(!neither.iter().any(has_say), "{name}: {proposal}");
+                assert!(alone.is_none_or(|alone| fleet.alone_from(proposal) == Some(alone)), "{name}: {proposal}");
             }
             for Both { one, two, are } in both {
                 let [one, two] = [one, two].map(|text| Permissions::parse(&text).unwrap());

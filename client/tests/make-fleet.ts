@@ -1,7 +1,8 @@
 // Makes fleet.json: lists of changes, and what comes of them. Held to it are
 // client/src/fleet.rs, dashboard/src/security/fleet.ts and
 // agent/windows/service/fleet.cpp. What's new (`gains`) and what's in `both`
-// is for those that machines run, so not for the dashboard.
+// is for those that machines run, so not for the dashboard, and who `says` what
+// of a proposal is for the other two.
 //
 //   bun client/tests/make-fleet.ts
 //
@@ -38,10 +39,16 @@ interface Case {
   gains?: { machine: string; last: number; people?: Record<string, string>; settings?: string }[];
   // What two lists of permissions have in common.
   both?: { one: string; two: string; are: string }[];
+  // The proposals that wait, by which of the steps they are.
+  proposals?: number[];
+  // Who may agree to one, or drop it, and who may not. When the owner may agree
+  // to their own.
+  says?: { proposal: number; time?: number; agree?: string[]; drop?: string[]; neither?: string[]; alone?: number }[];
 }
 
 const NOW = 1_800_000_000;
 const DAY = 86_400;
+const HOUR = 3600;
 
 // --- The company ------------------------------------------------------------
 
@@ -103,6 +110,14 @@ const CONFIG: Step[] = [
 const watcher: Step = ["kim", "share", share("s1", "ana", "m1", "screen.watch")];
 // Tom may do what Pat does, for a day.
 const forADay: Step = ["kim", "put", put("paris-it", "tom", String(NOW + DAY))];
+
+// What gives access to two machines or more takes a second person, or for the
+// owner two hours.
+const SECOND: Step = ["kim", "second-person", { machines: "2", hours: "2" }];
+const propose = (by: string, what: string, fields: Fields, time = NOW): Step => [by, "propose", { what, ...fields }, { raw: { time: String(time) } }];
+// About the step with that number, counted from one.
+const say = (by: string, change: "agree" | "drop", step: number, time = NOW): Step => [by, change, { proposal: String(BASE.length + step) }, { raw: { time: String(time) } }];
+const LOOSER = settings("paris", "+shell.enabled=true");
 
 const CASES: Case[] = [
   // What people may do.
@@ -470,6 +485,100 @@ const CASES: Case[] = [
     { one: "", two: "*,*@any", are: "" },
   ] },
 
+  // A second person.
+  { name: "without the rule, one is enough", steps: [["kim", "settings", LOOSER], ["pat", "put", put("paris-it", "eve")]], settings: [{ fleet: "paris", are: "+shell.enabled=true" }] },
+  { name: "without the rule, nothing is proposed", steps: [propose("kim", "settings", LOOSER)], refused: "unfit" },
+  { name: "with it, one person doesn't loosen settings", steps: [SECOND, ["kim", "settings", LOOSER]], refused: "second person" },
+  { name: "however few machines it's for", steps: [["kim", "second-person", { machines: "500", hours: "1" }], ["nia", "settings", settings("lille", "+files.enabled=true")]], refused: "second person" },
+  { name: "nor by taking away what held them back", steps: [["kim", "settings", settings("paris", "shell.enabled=false")], SECOND, ["kim", "settings", settings("paris", "")]], refused: "second person" },
+  { name: "nor by moving a machine to where they're looser", steps: [["kim", "settings", settings("lyon", "+shell.enabled=true")], SECOND, ["kim", "move-machine", { id: "m1", into: "lyon" }]], refused: "second person" },
+  { name: "stricter takes nobody else", steps: [SECOND, ["kim", "settings", settings("paris", "shell.enabled=false")]], settings: [{ fleet: "paris", are: "shell.enabled=false" }] },
+  { name: "whoever may not do it hears that first", steps: [SECOND, ["pat", "settings", LOOSER]], refused: "not allowed" },
+  {
+    name: "somebody else who may agrees, and it's done",
+    steps: [SECOND, propose("kim", "settings", LOOSER), say("nia", "agree", 2)],
+    settings: [{ fleet: "north", are: "+shell.enabled=true" }],
+    gains: [{ machine: "m4", last: 1, settings: "+shell.enabled=true" }],
+    proposals: [],
+  },
+  { name: "until then nothing is different", steps: [SECOND, propose("kim", "settings", LOOSER)], settings: [{ fleet: "north", are: "" }], gains: [{ machine: "m4", last: 1 }], proposals: [2] },
+  { name: "the owner agrees at once to somebody else's", steps: [SECOND, propose("nia", "settings", LOOSER), say("kim", "agree", 2)], settings: [{ fleet: "paris", are: "+shell.enabled=true" }], proposals: [] },
+  { name: "nobody agrees to their own", steps: [SECOND, propose("nia", "settings", LOOSER), say("nia", "agree", 2, NOW + 2 * HOUR)], refused: "not allowed" },
+  { name: "nor somebody who couldn't do it themselves", steps: [SECOND, propose("kim", "settings", LOOSER), say("pat", "agree", 2)], refused: "not allowed" },
+  { name: "the owner doesn't before the wait is over", steps: [SECOND, propose("kim", "settings", LOOSER), say("kim", "agree", 2, NOW + 2 * HOUR - 1)], refused: "not allowed" },
+  { name: "and does once it is", steps: [SECOND, propose("kim", "settings", LOOSER), say("kim", "agree", 2, NOW + 2 * HOUR)], settings: [{ fleet: "paris", are: "+shell.enabled=true" }], proposals: [] },
+  {
+    name: "who has a say in it",
+    steps: [SECOND, propose("kim", "settings", LOOSER), propose("nia", "put", put("paris-it", "eve"))],
+    says: [
+      { proposal: 2, agree: ["nia"], drop: ["nia", "kim"], neither: ["pat", "eve"], alone: NOW + 2 * HOUR },
+      { proposal: 2, time: NOW + 2 * HOUR, agree: ["nia", "kim"] },
+      { proposal: 3, agree: ["kim", "pat", "lou"], drop: ["kim", "pat", "nia"], neither: ["eve"] },
+      { proposal: 3, time: NOW + 2 * HOUR, agree: ["kim", "pat"] },
+      { proposal: 4, neither: ["kim", "nia"] },
+    ],
+    proposals: [2, 3],
+  },
+  { name: "a proposal lasts thirty days", steps: [SECOND, propose("kim", "settings", LOOSER), say("nia", "agree", 2, NOW + 30 * DAY)], refused: "unfit" },
+  { name: "and until then", steps: [SECOND, propose("kim", "settings", LOOSER), say("nia", "agree", 2, NOW + 30 * DAY - 1)], proposals: [] },
+  { name: "it's agreed to once", steps: [SECOND, propose("kim", "settings", LOOSER), say("nia", "agree", 2), say("nia", "agree", 2)], refused: "unfit" },
+  { name: "one that isn't there", steps: [SECOND, say("nia", "agree", 9)], refused: "unfit" },
+  { name: "one that isn't a number", steps: [SECOND, ["nia", "agree", { proposal: "first" }]], refused: "malformed" },
+  { name: "whoever proposed it left before it's agreed to", steps: [SECOND, propose("nia", "settings", LOOSER), ["kim", "take", { group: "national", person: key("nia") }], say("kim", "agree", 2)], refused: "not allowed" },
+  { name: "nobody proposes what they may not", steps: [SECOND, propose("pat", "settings", LOOSER)], refused: "not allowed" },
+  { name: "nor what takes nobody else", steps: [SECOND, propose("kim", "settings", settings("paris", "shell.enabled=false"))], refused: "unfit" },
+  { name: "nor what no Hawk knows", steps: [SECOND, propose("kim", "make-coffee", {})], refused: "unknown" },
+  { name: "nor a proposal", steps: [SECOND, propose("kim", "propose", {})], refused: "unfit" },
+  { name: "nor with something missing", steps: [SECOND, propose("kim", "settings", { id: "paris" })], refused: "malformed" },
+  { name: "nor with something more", steps: [SECOND, propose("kim", "settings", { ...LOOSER, more: "1" })], refused: "malformed" },
+
+  // What's large.
+  { name: "putting someone in where two machines are", steps: [SECOND, ["pat", "put", put("paris-it", "eve")]], refused: "second person" },
+  { name: "both could have done it", steps: [SECOND, propose("pat", "put", put("paris-it", "eve")), say("nia", "agree", 2)], may: [{ who: "eve", place: "machine:m4", has: ["screen.watch"] }] },
+  { name: "nobody agrees to more than they have", steps: [SECOND, propose("kim", "put", put("both", "eve")), say("pat", "agree", 2)], refused: "not allowed" },
+  { name: "nor for longer", steps: [forADay, SECOND, propose("kim", "put", put("paris-it", "eve")), say("tom", "agree", 3)], refused: "not allowed" },
+  { name: "one machine isn't many", steps: [["kim", "group", group("g1", "screen.watch", "fleet:lille")], SECOND, ["kim", "put", put("g1", "eve")], ["kim", "share", share("s1", "eve", "m1", "screen.watch")]], may: [{ who: "eve", place: "machine:m3", has: ["screen.watch"] }, { who: "eve", place: "machine:m1", has: ["screen.watch"] }] },
+  { name: "unless the rule says so", steps: [["kim", "second-person", { machines: "1", hours: "2" }], ["kim", "share", share("s1", "eve", "m1", "screen.watch")]], refused: "second person" },
+  { name: "but nobody makes a second person alone", steps: [SECOND, ["kim", "share", share("s1", "eve", "m1", "access.people")]], refused: "second person" },
+  { name: "not with everything either", steps: [["kim", "group", group("g1", "*", "fleet:lille")], SECOND, ["kim", "put", put("g1", "eve")]], refused: "second person" },
+  { name: "nor by giving a group a say", steps: [["kim", "group", group("g1", "screen.watch", "fleet:lille")], ["kim", "put", put("g1", "eve")], SECOND, ["kim", "group", group("g1", "screen.watch,config.loosen", "fleet:lille")]], refused: "second person" },
+  { name: "nor by having one reach a fleet with nothing in it", steps: [["kim", "add-fleet", { id: "new", name: "New", parent: "top" }], ["kim", "group", group("g1", "access.share", "fleet:lille")], ["kim", "put", put("g1", "eve")], SECOND, ["kim", "group", group("g1", "access.share", "fleet:lille,fleet:new")]], refused: "second person" },
+  { name: "a group with nobody in it gives nothing", steps: [SECOND, ["kim", "group", group("g1", EVERYTHING, "fleet:top")]], proposals: [] },
+  { name: "more for those in a group", steps: [["kim", "group", group("g1", "screen.watch", "fleet:paris")], ["kim", "put", put("g1", "eve")], SECOND, ["kim", "group", group("g1", "screen.watch,screen.control", "fleet:paris")]], refused: "second person" },
+  { name: "or farther", steps: [["kim", "group", group("g1", "screen.watch", "fleet:lille")], ["kim", "put", put("g1", "eve")], SECOND, ["kim", "group", group("g1", "screen.watch", "fleet:lille,fleet:paris")]], refused: "second person" },
+  { name: "only where it's new counts", steps: [["kim", "group", group("g1", "screen.watch", "fleet:paris")], ["kim", "put", put("g1", "eve")], SECOND, ["kim", "group", group("g1", "screen.watch", "fleet:paris,fleet:lille")]], may: [{ who: "eve", place: "machine:m3", has: ["screen.watch"] }] },
+  { name: "less, or another name, takes nobody else", steps: [["kim", "group", group("g1", "screen.watch,screen.control", "fleet:top")], ["kim", "put", put("g1", "eve")], SECOND, ["kim", "group", { ...group("g1", "screen.watch", "fleet:paris"), name: "Fewer" }]], may: [{ who: "eve", place: "machine:m1", has: ["screen.watch"], lacks: ["screen.control"] }] },
+  { name: "taking away doesn't", steps: [SECOND, ["pat", "take", { group: "paris-it", person: key("pat") }], ["kim", "remove-group", { id: "both" }]], may: [{ who: "pat", place: "machine:m1", lacks: ["screen.watch"] }] },
+  { name: "nor a shorter time", steps: [SECOND, ["kim", "put", put("paris-it", "pat", String(NOW + DAY))]], may: [{ who: "pat", place: "machine:m1", time: NOW + DAY, lacks: ["screen.watch"] }] },
+  { name: "a longer one does", steps: [forADay, SECOND, ["kim", "put", put("paris-it", "tom", String(NOW + 2 * DAY))]], refused: "second person" },
+  { name: "a share that had a say keeps it", steps: [["kim", "share", share("s1", "eve", "m1", "access.share,screen.watch")], SECOND, ["kim", "share", share("s1", "eve", "m1", "access.share", { until: String(NOW + DAY) })]], may: [{ who: "eve", place: "machine:m1", has: ["access.share"], lacks: ["screen.watch"] }] },
+  { name: "but not for somebody else", steps: [["kim", "share", share("s1", "eve", "m1", "access.share")], SECOND, ["kim", "share", share("s1", "tom", "m1", "access.share")]], refused: "second person" },
+  { name: "a proposed share for one visit is for one", steps: [["kim", "second-person", { machines: "1", hours: "2" }], propose("kim", "share", share("s1", "eve", "m1", "screen.watch", { once: "1" })), say("nia", "agree", 2)], may: [{ who: "eve", place: "machine:m1", has: ["screen.watch"] }] },
+  { name: "adding and moving machines takes nobody else", steps: [SECOND, ["kim", "add-machine", { id: "m5", key: key("machine"), into: "paris" }], ["kim", "move-machine", { id: "m5", into: "lyon" }]], may: [{ who: "lou", place: "machine:m5", has: ["screen.watch"] }] },
+
+  // The rule itself.
+  { name: "whoever may do everything sets it", steps: [["nia", "second-person", { machines: "2", hours: "2" }], ["nia", "settings", LOOSER]], refused: "second person" },
+  { name: "nobody else does", steps: [["pat", "second-person", { machines: "2", hours: "2" }]], refused: "not allowed" },
+  { name: "nobody takes it back alone", steps: [SECOND, ["kim", "second-person", { machines: "-", hours: "-" }]], refused: "second person" },
+  { name: "nor for more machines", steps: [SECOND, ["kim", "second-person", { machines: "3", hours: "2" }]], refused: "second person" },
+  { name: "nor with a shorter wait", steps: [SECOND, ["kim", "second-person", { machines: "2", hours: "1" }]], refused: "second person" },
+  { name: "stricter is fine", steps: [SECOND, ["kim", "second-person", { machines: "1", hours: "168" }], ["kim", "share", share("s1", "eve", "m1", "screen.watch")]], refused: "second person" },
+  { name: "two take it back, and what waited is gone", steps: [SECOND, propose("kim", "settings", LOOSER), propose("kim", "second-person", { machines: "-", hours: "-" }), say("nia", "agree", 3), ["kim", "settings", LOOSER]], settings: [{ fleet: "paris", are: "+shell.enabled=true" }], proposals: [] },
+  { name: "a rule for no machines", steps: [["kim", "second-person", { machines: "0", hours: "2" }]], refused: "malformed" },
+  { name: "a wait of more than a week", steps: [["kim", "second-person", { machines: "1", hours: "169" }]], refused: "malformed" },
+  { name: "a rule with half of it off", steps: [["kim", "second-person", { machines: "-", hours: "2" }]], refused: "malformed" },
+
+  // Dropping one, and what's overtaken.
+  { name: "whoever proposed it drops it", steps: [SECOND, propose("pat", "put", put("paris-it", "eve")), say("pat", "drop", 2)], proposals: [] },
+  { name: "so does whoever could agree", steps: [SECOND, propose("kim", "settings", LOOSER), say("nia", "drop", 2), say("nia", "agree", 2)], refused: "unfit" },
+  { name: "and nobody else", steps: [SECOND, propose("kim", "settings", LOOSER), say("pat", "drop", 2)], refused: "not allowed" },
+  { name: "one that isn't there can't be dropped", steps: [SECOND, say("kim", "drop", 1)], refused: "unfit" },
+  { name: "settings that changed meanwhile overtake it", steps: [SECOND, propose("kim", "settings", LOOSER), ["nia", "settings", settings("paris", "files.enabled=false")], say("nia", "agree", 2)], refused: "unfit" },
+  { name: "those of another fleet don't", steps: [SECOND, propose("kim", "settings", LOOSER), ["nia", "settings", settings("lyon", "files.enabled=false")]], proposals: [2] },
+  { name: "a group that changed overtakes who's to be in it", steps: [SECOND, propose("kim", "put", put("paris-it", "eve")), propose("kim", "put", put("both", "eve")), ["kim", "group", group("paris-it", "screen.watch", "fleet:paris")]], proposals: [3] },
+  { name: "two people wait for the same group", steps: [SECOND, propose("kim", "put", put("paris-it", "eve")), propose("kim", "put", put("paris-it", "tom")), say("nia", "agree", 2)], proposals: [3], may: [{ who: "eve", place: "machine:m1", has: ["screen.watch"] }, { who: "tom", place: "machine:m1", lacks: ["screen.watch"] }] },
+  { name: "of two for the same person, one counts", steps: [SECOND, propose("kim", "put", put("paris-it", "eve")), propose("nia", "put", put("paris-it", "eve", String(NOW + DAY))), say("nia", "agree", 2)], proposals: [] },
+
   // The first change.
   { name: "a fleet of one's own", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }]], may: [{ who: "eve", place: "fleet:top", has: ["*"] }, { who: "kim", place: "fleet:top", lacks: ["screen.watch"] }] },
   { name: "that doesn't start at one", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }, { raw: { number: "2" } }]], refused: "order" },
@@ -505,7 +614,7 @@ async function signAll(steps: Step[], after: Signed[]): Promise<Signed[]> {
 
 const base = await signAll(BASE, []);
 const cases = [];
-for (const { name, steps, refused = null, may = [], settings: held = [], gains = [], both = [], new: fresh = false } of CASES) {
+for (const { name, steps, refused = null, may = [], settings: held = [], gains = [], both = [], proposals = null, says = [], new: fresh = false } of CASES) {
   cases.push({
     name,
     new: fresh,
@@ -517,6 +626,10 @@ for (const { name, steps, refused = null, may = [], settings: held = [], gains =
       machine, after: BASE.length + steps.length - last, people, settings: loose,
     })),
     both,
+    proposals: proposals?.map((step) => BASE.length + step) ?? null,
+    says: says.map(({ proposal, time = NOW, agree = [], drop = [], neither = [], alone = null }) => ({
+      proposal: BASE.length + proposal, time, agree: agree.map(key), drop: drop.map(key), neither: neither.map(key), alone,
+    })),
   });
 }
 const names = new Set(cases.map(({ name }) => name));

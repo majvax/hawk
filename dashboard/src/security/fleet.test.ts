@@ -8,7 +8,7 @@ import { Fleet, type Place, createFleet, writeSettings } from "./fleet.js";
 
 const { base, cases } = examples;
 
-for (const { name, new: fresh, changes, refused, may, settings } of cases) {
+for (const { name, new: fresh, changes, refused, may, settings, proposals, says } of cases) {
   test(name, async () => {
     const list = fresh ? changes : [...base, ...changes];
     const read = await Fleet.read(list);
@@ -21,6 +21,14 @@ for (const { name, new: fresh, changes, refused, may, settings } of cases) {
     }
     for (const { fleet, are } of settings) {
       expect(writeSettings(read.fleet?.settings(fleet) ?? new Map())).toBe(are);
+    }
+    if (proposals !== null) expect([...(read.fleet?.proposals.keys() ?? [])]).toEqual(proposals);
+    for (const { proposal, time, agree, drop, neither, alone } of says) {
+      const mayAgree = (who: string) => read.fleet?.mayAgree(proposal, who, time) === true;
+      const mayDrop = (who: string) => read.fleet?.mayDrop(proposal, who, time) === true;
+      expect([agree.every(mayAgree), drop.every(mayDrop)]).toEqual([true, true]);
+      expect(neither.some((who) => mayAgree(who) || mayDrop(who))).toBe(false);
+      if (alone !== null) expect(read.fleet?.aloneFrom(proposal)).toBe(alone);
     }
   });
 }

@@ -13,11 +13,18 @@ const CONTEXT = "hawk-fleet-v1";
 // In every change.
 const COMMON = 6;
 const MAX_STATEMENT = 64 * 1024;
+// What makes somebody a second person: giving it takes one, however few
+// machines it's for.
+const DECIDES = ["access.share", "access.people", "access.groups", "config.loosen"];
+// How long a proposal can be agreed to, in seconds.
+const LASTS = 30 * 86_400;
+const HOUR = 3600;
 
 // "order": it doesn't follow the newest, somebody else's came first.
 // "unknown": made by a newer Hawk. "unfit": about something that isn't there,
-// or is already.
-export type Refusal = "malformed" | "signature" | "order" | "unknown" | "unfit" | "not allowed";
+// or is already. "second person": they may, but only propose it, as somebody
+// else has to agree.
+export type Refusal = "malformed" | "signature" | "order" | "unknown" | "unfit" | "not allowed" | "second person";
 
 export class Refused extends Error {
   constructor(readonly why: Refusal) {
@@ -143,6 +150,24 @@ export interface Group {
   people: ReadonlyMap<string, Member>;
 }
 
+// Which changes take a second person: those that turn on what lets people do
+// more, and those that give somebody access to this many machines or more.
+export interface SecondPerson {
+  machines: number;
+  // After how many hours the owner may agree to their own.
+  hours: number;
+}
+
+// A change that waits for a second person.
+export interface Proposal {
+  // Whose it is: their public key (base64).
+  by: string;
+  time: number;
+  kind: string;
+  // What that kind of change needs.
+  fields: ReadonlyMap<string, string>;
+}
+
 export type Given = Pick<Group, "permissions" | "covers">;
 
 // A top fleet, as of its newest change.
@@ -150,6 +175,10 @@ export class Fleet {
   readonly fleets = new Map<string, Inner>();
   readonly machines = new Map<string, FleetMachine>();
   readonly groups = new Map<string, Group>();
+  // null while nothing takes a second person.
+  second: SecondPerson | null = null;
+  // Those that wait for one, by the number of the change that proposed it.
+  readonly proposals = new Map<number, Proposal>();
 
   private constructor(
     readonly id: string,
@@ -195,6 +224,8 @@ export class Fleet {
     for (const [id, inner] of this.fleets) copy.fleets.set(id, inner);
     for (const [id, machine] of this.machines) copy.machines.set(id, machine);
     for (const [id, group] of this.groups) copy.groups.set(id, group);
+    for (const [number, proposal] of this.proposals) copy.proposals.set(number, proposal);
+    copy.second = this.second;
     return copy;
   }
 
@@ -203,7 +234,10 @@ export class Fleet {
     const change = await Change.read(signed);
     const follows = change.fleet === this.id && change.number === this.number + 1 && change.previous === this.head;
     if (!follows || change.time < this.time) throw new Refused("order");
-    this.apply(change);
+    if (change.kind === "propose") this.propose(change);
+    else if (change.kind === "agree") this.agree(change);
+    else if (change.kind === "drop") this.drop(change);
+    else this.apply(change, false);
     this.number = change.number;
     this.head = change.hash;
     this.time = change.time;
@@ -274,6 +308,114 @@ export class Fleet {
     return place.startsWith("machine:") ? this.machines.has(id) : this.fleets.has(id);
   }
 
+  // Whether `by` may make this change at `time`, and if so whether by
+  // themselves.
+  allows(by: string, kind: string, fields: [string, string][], time: number): "alone" | "with another" | null {
+    const why = this.refusal(Change.of({ by, time, kind, fields: new Map(fields) }, by, time, this.number + 1), false);
+    return why === null ? "alone" : why === "second person" ? "with another" : null;
+  }
+
+  // Whether `by` could agree to a proposal at `time`, or drop it.
+  mayAgree(number: number, by: string, time: number): boolean {
+    try {
+      this.checkAgreed(number, by, time, this.number + 1);
+      return true;
+    } catch (error) {
+      if (error instanceof Refused) return false;
+      throw error;
+    }
+  }
+
+  mayDrop(number: number, by: string, time: number): boolean {
+    const proposal = this.proposals.get(number);
+    if (proposal === undefined) return false;
+    // Whoever could make it has a say in it.
+    return proposal.by === by || this.owner === by || this.refusal(Change.of(proposal, by, time, this.number + 1), true) === null;
+  }
+
+  // When whoever proposed it may agree to it by themselves. null for anyone but
+  // the owner.
+  aloneFrom(number: number): number | null {
+    const proposal = this.proposals.get(number);
+    if (proposal?.by !== this.owner || this.second === null) return null;
+    return proposal.time + this.second.hours * HOUR;
+  }
+
+  // When it can't be agreed to any more.
+  ends(proposal: Proposal): number {
+    return proposal.time + LASTS;
+  }
+
+  // Why a change wouldn't be taken, leaving this one as it is.
+  private refusal(change: Change, agreed: boolean): Refusal | null {
+    try {
+      this.copy().apply(change, agreed);
+      return null;
+    } catch (error) {
+      if (error instanceof Refused) return error.why;
+      throw error;
+    }
+  }
+
+  private checkAgreed(number: number, by: string, time: number, as: number): Proposal {
+    const proposal = this.proposals.get(number);
+    if (proposal === undefined || time >= this.ends(proposal)) throw new Refused("unfit");
+    const alone = this.aloneFrom(number);
+    if (by === proposal.by && (alone === null || time < alone)) throw new Refused("not allowed");
+    // Both could have made it by themselves.
+    for (const who of [by, proposal.by]) {
+      const why = this.refusal(Change.of(proposal, who, time, as), true);
+      if (why !== null) throw new Refused(why);
+    }
+    return proposal;
+  }
+
+  // Keeps a change that somebody else has to agree to. It's one that its author
+  // could make if it didn't take that.
+  private propose(change: Change): void {
+    const proposal = { by: change.by, time: change.time, kind: change.get("what"), fields: change.proposed() };
+    const why = this.refusal(Change.of(proposal, change.by, change.time, change.number), false);
+    if (why !== "second person") throw new Refused(why ?? "unfit");
+    this.proposals.set(change.number, proposal);
+  }
+
+  private agree(change: Change): void {
+    const number = change.proposal();
+    const proposal = this.checkAgreed(number, change.by, change.time, change.number);
+    this.proposals.delete(number);
+    this.apply(Change.of(proposal, proposal.by, change.time, change.number), true);
+  }
+
+  private drop(change: Change): void {
+    const number = change.proposal();
+    if (!this.proposals.has(number)) throw new Refused("unfit");
+    if (!this.mayDrop(number, change.by, change.time)) throw new Refused("not allowed");
+    this.proposals.delete(number);
+  }
+
+  // The machines that any of it reaches.
+  private count(reached: (machine: Place) => boolean): number {
+    return [...this.machines.keys()].filter((id) => reached(`machine:${id}`)).length;
+  }
+
+  // Whether giving these permissions on so many machines takes a second person.
+  private isLarge(given: Permissions, machines: () => number): boolean {
+    return this.second !== null && (DECIDES.some((one) => given.has(one)) || machines() >= this.second.machines);
+  }
+
+  // The same for a group that was `before`, for those in it.
+  private grows(before: Group | undefined, { permissions, covers }: Given): boolean {
+    if (before === undefined || before.people.size === 0) return false;
+    const more = new Permissions(new Set(permissions.list().filter((one) => !before.permissions.has(one))));
+    const isNew = (place: Place): boolean => !this.reaches(before.covers, place);
+    const farther = [...covers].some(isNew);
+    const all = more.list().length > 0;
+    if (!all && !farther) return false;
+    return this.isLarge(farther ? permissions : more, () =>
+      this.count((machine) => this.reaches(covers, machine) && (all || isNew(machine))),
+    );
+  }
+
   private needs(change: Change, permission: string, place: Place): void {
     if (!this.permissions(change.by, place, change.time).has(permission)) throw new Refused("not allowed");
   }
@@ -311,10 +453,24 @@ export class Fleet {
     return group;
   }
 
-  private apply(change: Change): void {
+  // `agreed` when a second person did; otherwise a change that takes one is
+  // refused, if nothing else is wrong with it.
+  private apply(change: Change, agreed: boolean): void {
+    this.make(change, (large) => {
+      if (large && !agreed) throw new Refused("second person");
+    });
+    // A proposal about what is different now isn't what its author meant.
+    const [changed] = subjects(change.kind, (name) => change.get(name));
+    for (const [number, { kind, fields }] of this.proposals) {
+      if (changed !== undefined && subjects(kind, (name) => fields.get(name) ?? "").includes(changed)) this.proposals.delete(number);
+    }
+  }
+
+  private make(change: Change, alone: (large: boolean) => void): void {
     const unfit = (when: boolean): void => {
       if (when) throw new Refused("unfit");
     };
+    const asks = this.second !== null;
     switch (change.kind) {
       case "add-fleet": {
         change.hasOnly("id", "name", "parent");
@@ -352,7 +508,10 @@ export class Fleet {
         if (settings === null) throw new Refused("malformed");
         if (fleet === undefined) throw new Refused("unfit");
         this.needs(change, "config.change", `fleet:${id}`);
-        if (loosens(settings, fleet.settings)) this.needs(change, "config.loosen", `fleet:${id}`);
+        if (loosens(settings, fleet.settings)) {
+          this.needs(change, "config.loosen", `fleet:${id}`);
+          alone(asks);
+        }
         this.fleets.set(id, { ...fleet, settings });
         return;
       }
@@ -379,7 +538,10 @@ export class Fleet {
           const isNew = this.reaches(covers, there) && !this.reaches(covers, here);
           if (isNew && !held.includes(permissions)) throw new Refused("not allowed");
         }
-        if (loosens(this.settings(fleet), this.settings(machine.fleet))) this.needs(change, "config.loosen", here);
+        if (loosens(this.settings(fleet), this.settings(machine.fleet))) {
+          this.needs(change, "config.loosen", here);
+          alone(asks);
+        }
         this.machines.set(id, { ...machine, fleet });
         return;
       }
@@ -399,6 +561,7 @@ export class Fleet {
         const before = this.groups.get(id);
         unfit(covers.size === 0 || ![...covers].every((place) => this.has(place)) || before?.name === null);
         this.mayGive(change, "access.groups", [before, { permissions, covers }], null);
+        alone(this.grows(before, { permissions, covers }));
         this.groups.set(id, { name, once: null, permissions, covers, people: before?.people ?? new Map<string, Member>() });
         return;
       }
@@ -416,6 +579,9 @@ export class Fleet {
         const [id, person, member] = [change.id("group"), change.key("person"), change.member()];
         const group = this.group(id);
         this.mayGive(change, "access.people", [group], member.until);
+        if (!lastsAsLongAs(group.people.get(person), member)) {
+          alone(this.isLarge(group.permissions, () => this.count((machine) => this.reaches(group.covers, machine))));
+        }
         this.groups.set(id, { ...group, people: new Map(group.people).set(person, member) });
         return;
       }
@@ -437,16 +603,65 @@ export class Fleet {
         unfit(this.machines.get(machine)?.key !== change.key("key") || (before !== undefined && before.name !== null));
         const covers = new Set<Place>([`machine:${machine}`]);
         this.mayGive(change, "access.share", [before, { permissions, covers }], member.until);
+        const had =
+          before !== undefined &&
+          before.once === null &&
+          before.covers.has(`machine:${machine}`) &&
+          before.permissions.includes(permissions) &&
+          lastsAsLongAs(before.people.get(person), member);
+        if (!had) alone(this.isLarge(permissions, () => 1));
         const people = new Map([[person, member]]);
         this.groups.set(id, { name: null, once: once === "1" ? change.number : null, permissions, covers, people });
         return;
       }
+      case "second-person": {
+        change.hasOnly("machines", "hours");
+        const [before, second] = [this.second, change.secondPerson()];
+        // For whoever may do everything there is, everywhere.
+        this.needs(change, "*", `fleet:${this.id}`);
+        alone(before !== null && (second === null || second.machines > before.machines || second.hours < before.hours));
+        this.second = second;
+        if (second === null) this.proposals.clear();
+        return;
+      }
       case "create":
+      case "propose":
+      case "agree":
+      case "drop":
         throw new Refused("unfit");
       default:
         throw new Refused("unknown");
     }
   }
+}
+
+// What a change makes different, and for a proposal also what else it was made
+// for: being put in a group is about what the group is, too.
+function subjects(kind: string, get: (name: string) => string): string[] {
+  switch (kind) {
+    case "settings":
+      return [`settings ${get("id")}`];
+    case "move-machine":
+    case "remove-machine":
+      return [`machine ${get("id")}`];
+    case "group":
+    case "remove-group":
+    case "share":
+      return [`group ${get("id")}`];
+    case "put":
+    case "take":
+      return [`member ${get("group")} ${get("person")}`, `group ${get("group")}`];
+    case "second-person":
+      return [kind];
+    default:
+      return [];
+  }
+}
+
+function lastsAsLongAs(had: Member | undefined, member: Member): boolean {
+  if (had === undefined) return false;
+  const starts = had.from === null || (member.from !== null && had.from <= member.from);
+  return starts && (had.until === null || (member.until !== null && had.until >= member.until));
 }
 
 // The first change of a new top fleet, to sign as `owner`. `id` is made up.
@@ -488,7 +703,14 @@ class Change {
     readonly by: string,
     readonly time: number,
     readonly kind: string,
+    // How many of the fields are in every change.
+    private readonly common = COMMON,
   ) {}
+
+  // A proposed one, as if `by` made it.
+  static of({ kind, fields }: Proposal, by: string, time: number, number: number): Change {
+    return new Change(new Map(fields), "", "", number, "", by, time, kind, 0);
+  }
 
   static async read({ statement: text, signature }: SignedStatement): Promise<Change> {
     const malformed = new Refused("malformed");
@@ -513,11 +735,33 @@ class Change {
   // Something more may matter, to a newer Hawk.
   hasOnly(...names: string[]): void {
     const all = names.every((name) => this.fields.has(name));
-    if (!all || this.fields.size !== COMMON + names.length) throw new Refused("malformed");
+    if (!all || this.fields.size !== this.common + names.length) throw new Refused("malformed");
   }
 
   get(name: string): string {
     return this.fields.get(name) ?? "";
+  }
+
+  // What a proposed change needs.
+  proposed(): Map<string, string> {
+    const common = ["fleet", "number", "previous", "by", "time", "change", "what"];
+    return new Map([...this.fields].filter(([name]) => !common.includes(name)));
+  }
+
+  // The number of the one it's about.
+  proposal(): number {
+    this.hasOnly("proposal");
+    const number = whole(this.get("proposal"));
+    if (number === null) throw new Refused("malformed");
+    return number;
+  }
+
+  secondPerson(): SecondPerson | null {
+    const [machines, hours] = [this.get("machines"), this.get("hours")];
+    if (machines === "-" && hours === "-") return null;
+    const [many, wait] = [whole(machines), whole(hours)];
+    if (many === null || many < 1 || wait === null || wait < 1 || wait > 168) throw new Refused("malformed");
+    return { machines: many, hours: wait };
   }
 
   private only(name: string, good: (text: string) => boolean): string {

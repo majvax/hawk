@@ -17,6 +17,7 @@ const REFUSED: Record<Refusal, string> = {
   unknown: "it was made by a newer Hawk",
   unfit: "it's about something that isn't there, or is already",
   "not allowed": "you may not do that",
+  "second person": "it takes a second person",
 };
 
 // A list that's not to be gone by. "older": it had more changes when this
@@ -115,7 +116,11 @@ export async function ownList(identity: Identity): Promise<List> {
   }
 }
 
-// Signs a change and has the relay keep it; again, after what somebody else
+// Whether a change counts now, or once somebody else agrees to it.
+export type Made = "made" | "proposed";
+
+// Signs a change and has the relay keep it, or proposes it if it takes a second
+// person; again, after what somebody else
 // changed meanwhile. It takes a second factor proved lately: `ask` is whether
 // to ask for it now, or give up.
 export async function change(
@@ -124,11 +129,16 @@ export async function change(
   kind: string,
   fields: [string, string][],
   ask = true,
-): Promise<List> {
+): Promise<Made> {
   const key = toBase64(identity.publicKey);
   let list = known(identity, id).list ?? (await readList(identity, id));
   for (let tries = 0; ; tries++) {
-    const statement = await signed(identity, list.fleet.next(key, unixSeconds(), kind, fields));
+    const now = unixSeconds();
+    const proposed = list.fleet.allows(key, kind, fields, now) === "with another";
+    const next = proposed
+      ? list.fleet.next(key, now, "propose", [["what", kind], ...fields])
+      : list.fleet.next(key, now, kind, fields);
+    const statement = await signed(identity, next);
     let refused: Refusal | null = null;
     try {
       // Before anyone else is asked: what isn't allowed isn't sent.
@@ -140,7 +150,8 @@ export async function change(
     if (refused === null) {
       try {
         await api.changeFleet(id, statement, ask);
-        return await readList(identity, id);
+        await readList(identity, id);
+        return proposed ? "proposed" : "made";
       } catch (error) {
         if (!(error instanceof api.ApiError && error.status === 409) || tries >= TRIES) throw error;
       }
@@ -193,10 +204,10 @@ export function shareFields(fleet: Fleet, share: Share): [string, string][] {
 }
 
 // Gives someone access, in place of the share with the same id if there is one.
-export const share = (identity: Identity, fleet: Fleet, share: Share): Promise<List> =>
+export const share = (identity: Identity, fleet: Fleet, share: Share): Promise<Made> =>
   change(identity, fleet.id, "share", shareFields(fleet, share));
 
-export const unshare = (identity: Identity, fleet: Fleet, share: Share): Promise<List> =>
+export const unshare = (identity: Identity, fleet: Fleet, share: Share): Promise<Made> =>
   change(identity, fleet.id, "remove-group", [["id", share.id]]);
 
 // Where a machine goes: a top fleet, and the one inside, or that itself.

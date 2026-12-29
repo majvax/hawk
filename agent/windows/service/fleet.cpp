@@ -22,6 +22,11 @@ using std::unexpected;
 constexpr std::string_view kContext = "hawk-fleet-v1";
 constexpr std::size_t      kCommon = 6;  // fields in every change
 constexpr std::size_t      kMaxStatement = 64 * 1024;
+constexpr std::int64_t     kHour = 3600;
+constexpr std::int64_t     kLasts = 30 * 24 * kHour;  // how long a proposal can be agreed to
+// What makes somebody a second person: giving it takes one, however few
+// machines it's for.
+constexpr std::array       kDecides = {"access.share", "access.people", "access.groups", "config.loosen"};
 
 bool is_lower(char letter) {
     return letter >= 'a' && letter <= 'z';
@@ -168,6 +173,24 @@ bool lasts_as_long_as(const Fleet::Member& one, const Fleet::Member& other) {
            (!one.until.has_value() || (other.until.has_value() && *one.until >= *other.until));
 }
 
+// What a change makes different, and for a proposal also what else it was made
+// for: being put in a group is about what the group is, too.
+std::vector<std::string> subjects(std::string_view kind, const auto& get) {
+    if (kind == "settings") {
+        return {std::format("settings {}", get("id"))};
+    }
+    if (kind == "move-machine" || kind == "remove-machine") {
+        return {std::format("machine {}", get("id"))};
+    }
+    if (kind == "group" || kind == "remove-group" || kind == "share") {
+        return {std::format("group {}", get("id"))};
+    }
+    if (kind == "put" || kind == "take") {
+        return {std::format("member {} {}", get("group"), get("person")), std::format("group {}", get("group"))};
+    }
+    return kind == "second-person" ? std::vector{std::string(kind)} : std::vector<std::string>{};
+}
+
 }  // namespace
 
 std::string to_string(const FleetSettings& settings) {
@@ -211,6 +234,16 @@ struct FleetChange {
     std::string  hash;
     std::int64_t number = 0;
     std::int64_t time = 0;
+    std::size_t  common = kCommon;
+
+    // A proposed one, as if `by` made it.
+    [[nodiscard]] static FleetChange of(const Fleet::Proposal& proposal, const std::string& by, std::int64_t time,
+                                        std::int64_t number) {
+        Fields fields(proposal.fields.begin(), proposal.fields.end());
+        fields.insert_or_assign("by", by);
+        fields.insert_or_assign("change", proposal.kind);
+        return FleetChange{.fields = std::move(fields), .hash = {}, .number = number, .time = time, .common = 2};
+    }
 
     [[nodiscard]] static std::expected<FleetChange, Refused> read(const SignedStatement& signed_change) {
         const std::string_view text = signed_change.statement;
@@ -243,7 +276,7 @@ struct FleetChange {
 
     // Something more may matter, to a newer Hawk.
     [[nodiscard]] bool has_only(std::initializer_list<const char*> names) const {
-        return fields.size() == kCommon + names.size() &&
+        return fields.size() == common + names.size() &&
                std::ranges::all_of(names, [&](const char* name) { return fields.contains(name); });
     }
 
@@ -257,6 +290,11 @@ struct FleetChange {
 
     [[nodiscard]] bool key(std::string_view name) const {
         return public_key(field(fields, name)).has_value();
+    }
+
+    // The number of the proposal it's about.
+    [[nodiscard]] std::optional<std::int64_t> proposal() const {
+        return has_only({"proposal"}) ? whole(get("proposal")) : std::nullopt;
     }
 
     [[nodiscard]] std::optional<Permissions> permissions() const {
@@ -383,7 +421,12 @@ Fleet::Taken Fleet::add(const SignedStatement& signed_change) {
         change->time < time) {
         return unexpected(Refused::order);
     }
-    if (const auto taken = apply(*change); !taken.has_value()) {
+    const auto kind = change->get("change");
+    const auto taken = kind == "propose" ? propose(*change)
+                       : kind == "agree" ? agree(*change)
+                       : kind == "drop"  ? drop(*change)
+                                         : apply(*change, false);
+    if (!taken.has_value()) {
         return taken;
     }
     number = change->number;
@@ -576,10 +619,127 @@ void Fleet::forget(const std::string& place) {
     std::erase_if(groups, [&](auto& entry) { return entry.second.covers.erase(place) > 0 && entry.second.covers.empty(); });
 }
 
-Fleet::Taken Fleet::apply(const FleetChange& change) {
+// Whether giving these permissions there takes a second person, counting only
+// machines that `known` doesn't reach.
+bool Fleet::is_large(const Permissions& given, const Places& covers, const Places* known) const {
+    if (!second.has_value()) {
+        return false;
+    }
+    if (std::ranges::any_of(kDecides, [&](const char* one) { return given.has(one); })) {
+        return true;
+    }
+    const auto count = std::ranges::count_if(machines | std::views::keys, [&](const std::string& machine) {
+        const auto place = at_machine(machine);
+        return reaches(covers, place) && (known == nullptr || !reaches(*known, place));
+    });
+    return count >= second->machines;
+}
+
+// The same for a group that was `before`, for those in it.
+bool Fleet::grows(const Group& before, const Group& after) const {
+    const auto more = after.permissions.beyond(before.permissions);
+    const bool farther =
+        std::ranges::any_of(after.covers, [&](const auto& place) { return !reaches(before.covers, place); });
+    if (before.people.empty() || (more.empty() && !farther)) {
+        return false;
+    }
+    return is_large(farther ? after.permissions : more, after.covers, more.empty() ? &before.covers : nullptr);
+}
+
+// Keeps a change that somebody else has to agree to. It's one that its author
+// could make if it didn't take that.
+Fleet::Taken Fleet::propose(const FleetChange& change) {
+    Proposal proposal{.by = change.get("by"), .time = change.time, .kind = change.get("what"), .fields = {}};
+    for (const auto& [name, value] : change.fields) {
+        constexpr std::array kOthers = {"fleet", "number", "previous", "by", "time", "change", "what"};
+        if (std::ranges::find(kOthers, std::string_view(name)) == kOthers.end()) {
+            proposal.fields.emplace(name, value);
+        }
+    }
+    const auto taken = Fleet(*this).apply(FleetChange::of(proposal, proposal.by, change.time, change.number), false);
+    if (taken.has_value()) {
+        return unexpected(Refused::unfit);
+    }
+    if (taken.error() != Refused::second_person) {
+        return taken;
+    }
+    proposals.emplace(change.number, std::move(proposal));
+    return {};
+}
+
+// Makes a proposed change, which both could have made by themselves.
+Fleet::Taken Fleet::agree(const FleetChange& change) {
+    const auto wanted = change.proposal();
+    if (!wanted.has_value()) {
+        return unexpected(Refused::malformed);
+    }
+    const auto found = proposals.find(*wanted);
+    if (found == proposals.end() || change.time >= found->second.time + kLasts) {
+        return unexpected(Refused::unfit);
+    }
+    const auto proposal = found->second;
+    const auto by = change.get("by");
+    // The owner may agree to their own, after a wait.
+    const bool alone = by == owner && second.has_value() && change.time >= proposal.time + (second->hours * kHour);
+    if (by == proposal.by && !alone) {
+        return unexpected(Refused::not_allowed);
+    }
+    if (const auto taken = Fleet(*this).apply(FleetChange::of(proposal, by, change.time, change.number), true);
+        !taken.has_value()) {
+        return taken;
+    }
+    if (const auto taken = apply(FleetChange::of(proposal, proposal.by, change.time, change.number), true);
+        !taken.has_value()) {
+        return taken;
+    }
+    proposals.erase(*wanted);
+    return {};
+}
+
+Fleet::Taken Fleet::drop(const FleetChange& change) {
+    const auto wanted = change.proposal();
+    if (!wanted.has_value()) {
+        return unexpected(Refused::malformed);
+    }
+    const auto found = proposals.find(*wanted);
+    if (found == proposals.end()) {
+        return unexpected(Refused::unfit);
+    }
+    // Whoever could make it has a say in it.
+    const auto by = change.get("by");
+    if (by != found->second.by && by != owner &&
+        !Fleet(*this).apply(FleetChange::of(found->second, by, change.time, change.number), true).has_value()) {
+        return unexpected(Refused::not_allowed);
+    }
+    proposals.erase(found);
+    return {};
+}
+
+Fleet::Taken Fleet::apply(const FleetChange& change, bool agreed) {
+    if (const auto taken = make(change, agreed); !taken.has_value()) {
+        return taken;
+    }
+    // A proposal about what is different now isn't what its author meant.
+    const auto changed = subjects(change.get("change"), [&](const char* name) { return change.get(name); });
+    std::erase_if(proposals, [&](const auto& entry) {
+        const auto& proposal = entry.second;
+        const auto  about = subjects(proposal.kind, [&](const char* name) {
+            const auto value = proposal.fields.find(name);
+            return value == proposal.fields.end() ? std::string() : value->second;
+        });
+        return !changed.empty() && std::ranges::find(about, changed.front()) != about.end();
+    });
+    return {};
+}
+
+// `agreed` when a second person did; otherwise a change that takes one is
+// refused, if nothing else is wrong with it.
+Fleet::Taken Fleet::make(const FleetChange& change, bool agreed) {
     constexpr auto malformed = unexpected(Refused::malformed);
     constexpr auto unfit = unexpected(Refused::unfit);
     constexpr auto not_allowed = unexpected(Refused::not_allowed);
+    constexpr auto second_person = unexpected(Refused::second_person);
+    const bool     asks = second.has_value() && !agreed;
     const auto     kind = change.get("change");
     const auto     by_id = [&](const char* name) { return groups.find(change.get(name)); };
 
@@ -640,9 +800,12 @@ Fleet::Taken Fleet::apply(const FleetChange& change) {
             return unfit;
         }
         const auto place = at_fleet(fleet->first);
-        if (!may(change, "config.change", place) ||
-            (loosens(*settings, fleet->second.settings) && !may(change, "config.loosen", place))) {
+        const bool looser = loosens(*settings, fleet->second.settings);
+        if (!may(change, "config.change", place) || (looser && !may(change, "config.loosen", place))) {
             return not_allowed;
+        }
+        if (looser && asks) {
+            return second_person;
         }
         fleet->second.settings = std::move(*settings);
         return {};
@@ -682,8 +845,13 @@ Fleet::Taken Fleet::apply(const FleetChange& change) {
             })) {
             return not_allowed;
         }
-        if (loosens(settings(into), settings(machine->second.fleet)) && !may(change, "config.loosen", here)) {
-            return not_allowed;
+        if (loosens(settings(into), settings(machine->second.fleet))) {
+            if (!may(change, "config.loosen", here)) {
+                return not_allowed;
+            }
+            if (asks) {
+                return second_person;
+            }
         }
         machine->second.fleet = into;
         return {};
@@ -724,6 +892,9 @@ Fleet::Taken Fleet::apply(const FleetChange& change) {
         if (!may_give(change, "access.groups", {before, &after}, std::nullopt)) {
             return not_allowed;
         }
+        if (asks && before != nullptr && grows(*before, after)) {
+            return second_person;
+        }
         groups.insert_or_assign(change.get("id"), std::move(after));
         return {};
     }
@@ -754,6 +925,11 @@ Fleet::Taken Fleet::apply(const FleetChange& change) {
         }
         if (!may_give(change, "access.people", {&group->second}, member->until)) {
             return not_allowed;
+        }
+        const auto had = group->second.people.find(change.get("person"));
+        const bool more = had == group->second.people.end() || !lasts_as_long_as(had->second, *member);
+        if (asks && more && is_large(group->second.permissions, group->second.covers)) {
+            return second_person;
         }
         group->second.people.insert_or_assign(change.get("person"), std::move(*member));
         return {};
@@ -797,10 +973,44 @@ Fleet::Taken Fleet::apply(const FleetChange& change) {
         if (!may_give(change, "access.share", {before, &after}, until)) {
             return not_allowed;
         }
+        const auto had = [&] {
+            const auto& [person, now] = *after.people.begin();
+            const auto then = before->people.find(person);
+            return !before->once.has_value() && before->covers == after.covers &&
+                   before->permissions.includes(after.permissions) && then != before->people.end() &&
+                   lasts_as_long_as(then->second, now);
+        };
+        if (asks && (before == nullptr || !had()) && is_large(after.permissions, after.covers)) {
+            return second_person;
+        }
         groups.insert_or_assign(change.get("id"), std::move(after));
         return {};
     }
-    return unexpected(kind == "create" ? Refused::unfit : Refused::unknown);
+    if (kind == "second-person") {
+        const auto many = whole(change.get("machines"));
+        const auto wait = whole(change.get("hours"));
+        const bool off = change.get("machines") == "-" && change.get("hours") == "-";
+        if (!change.has_only({"machines", "hours"}) ||
+            (!off && (!many.has_value() || *many < 1 || !wait.has_value() || *wait < 1 || *wait > 168))) {
+            return malformed;
+        }
+        // For whoever may do everything there is, everywhere.
+        if (!may(change, "*", at_fleet(id))) {
+            return not_allowed;
+        }
+        if (asks && (off || *many > second->machines || *wait < second->hours)) {
+            return second_person;
+        }
+        if (off) {
+            second.reset();
+            proposals.clear();
+        } else {
+            second = SecondPerson{.machines = *many, .hours = *wait};
+        }
+        return {};
+    }
+    const bool known = kind == "create" || kind == "propose" || kind == "agree" || kind == "drop";
+    return unexpected(known ? Refused::unfit : Refused::unknown);
 }
 
 }  // namespace hawk::service

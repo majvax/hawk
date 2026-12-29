@@ -130,23 +130,39 @@ describe("fleets", () => {
     const { kim, machine } = await setting();
     const elsewhere = { ...kim.identity }; // another device
     beforeChange = async () => void (await lists.change(elsewhere, machine.fleet!, "rename-fleet", [["id", machine.fleet!], ["name", "Attic"]]));
-    const { fleet } = await lists.change(kim.identity, machine.fleet!, "add-fleet", [["id", "f2"], ["name", "Office"], ["parent", machine.fleet!]]);
+    expect(await lists.change(kim.identity, machine.fleet!, "add-fleet", [["id", "f2"], ["name", "Office"], ["parent", machine.fleet!]])).toBe("made");
+    const { fleet } = await lists.readList(kim.identity, machine.fleet!);
     expect([fleet.number, fleet.fleets.get(machine.fleet!)?.name, fleet.fleets.get("f2")?.name]).toEqual([4, "Attic", "Office"]);
   });
 
   test("a share is given, changed and taken back; the list others hold stays as it was", async () => {
     const { kim, machine } = await setting();
     const ana = await someone("ana@example.com");
-    const { fleet } = await lists.readList(kim.identity, machine.fleet!);
+    const read = async () => (await lists.readList(kim.identity, machine.fleet!)).fleet;
+    const fleet = await read();
     const given = { id: "s1", machine: "m1", person: ana.key, address: "ana@example.com", permissions: ["screen.watch"], from: null, until: 2_000_000_000, once: false };
-    const after = await lists.share(kim.identity, fleet, given);
-    expect(lists.sharesOf(after.fleet, "m1")).toEqual([given]);
+    await lists.share(kim.identity, fleet, given);
+    const after = await read();
+    expect(lists.sharesOf(after, "m1")).toEqual([given]);
     expect(lists.sharesOf(fleet, "m1")).toEqual([]);
-    const changed = await lists.share(kim.identity, after.fleet, { ...given, permissions: ["files.see@user"], until: null });
-    expect(lists.sharesOf(changed.fleet, "m1")).toEqual([{ ...given, permissions: ["files.see@user"], until: null }]);
-    expect(lists.sharesOf((await lists.unshare(kim.identity, changed.fleet, given)).fleet, "m1")).toEqual([]);
+    await lists.share(kim.identity, after, { ...given, permissions: ["files.see@user"], until: null });
+    const changed = await read();
+    expect(lists.sharesOf(changed, "m1")).toEqual([{ ...given, permissions: ["files.see@user"], until: null }]);
+    await lists.unshare(kim.identity, changed, given);
+    expect(lists.sharesOf(await read(), "m1")).toEqual([]);
     await lists.removeMachine(kim.identity, machine);
     expect(await trustMachine(kim.identity, machine)).toEqual({ ok: false, reason: "not-listed" });
+  });
+
+  test("what takes a second person is proposed", async () => {
+    const { kim, machine } = await setting();
+    const id = machine.fleet!;
+    expect(await lists.change(kim.identity, id, "second-person", [["machines", "1"], ["hours", "24"]])).toBe("made");
+    expect(await lists.change(kim.identity, id, "rename-fleet", [["id", id], ["name", "Attic"]])).toBe("made");
+    expect(await lists.change(kim.identity, id, "settings", [["id", id], ["settings", "+shell.enabled=true"]])).toBe("proposed");
+    const { fleet } = await lists.readList(kim.identity, id);
+    expect([...fleet.proposals.values()].map(({ kind }) => kind)).toEqual(["settings"]);
+    expect(fleet.fleets.get(id)?.settings.size).toBe(0);
   });
 
   test("what isn't allowed isn't sent", async () => {

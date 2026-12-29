@@ -74,8 +74,9 @@ using FleetSettings = std::map<std::string, FleetSetting, std::less<>>;
 struct Fleet {
     // Why a change isn't taken: `order` when it doesn't follow the newest,
     // `unknown` when a newer Hawk made it, `unfit` when it's about something
-    // that isn't there, or is already.
-    enum class Refused : std::uint8_t { malformed, signature, order, unknown, unfit, not_allowed };
+    // that isn't there, or is already, and `second_person` when they may, but
+    // only propose it, as somebody else has to agree.
+    enum class Refused : std::uint8_t { malformed, signature, order, unknown, unfit, not_allowed, second_person };
     using Taken = std::expected<void, Refused>;
 
     // `fleet:ID`, with all that's in it, or `machine:ID`.
@@ -105,6 +106,21 @@ struct Fleet {
         std::map<std::string, Member, std::less<>> people;  // by public key (base64)
     };
 
+    // Which changes take a second person: those that turn on what lets people
+    // do more, and those that give somebody access to this many machines or
+    // more.
+    struct SecondPerson {
+        std::int64_t machines = 0;
+        std::int64_t hours = 0;  // after how many the owner may agree to their own
+    };
+    // A change that waits for one.
+    struct Proposal {
+        std::string                                     by;  // whose it is: their public key (base64)
+        std::int64_t                                    time = 0;
+        std::string                                     kind;
+        std::map<std::string, std::string, std::less<>> fields;  // what that kind of change needs
+    };
+
     // A share that ends when they leave: its id, and the change that made it so.
     using Visit = std::pair<std::string, std::int64_t>;
 
@@ -119,6 +135,8 @@ struct Fleet {
     std::map<std::string, Inner, std::less<>>   fleets;  // the top one too
     std::map<std::string, Machine, std::less<>> machines;
     std::map<std::string, Group, std::less<>>   groups;
+    std::optional<SecondPerson>                 second;     // none while nothing takes a second person
+    std::map<std::int64_t, Proposal>            proposals;  // by the number of the change that proposed it
 
     // From its first change. That it's the right one is for the caller to know.
     [[nodiscard]] static std::expected<Fleet, Refused> start(const SignedStatement& first);
@@ -173,7 +191,13 @@ private:
     [[nodiscard]] bool        may_give(const FleetChange& change, std::string_view permission,
                                        std::initializer_list<const Group*> given, std::optional<std::int64_t> until) const;
     void                      forget(const std::string& place);
-    [[nodiscard]] Taken       apply(const FleetChange& change);
+    [[nodiscard]] bool        is_large(const Permissions& given, const Places& covers, const Places* known = nullptr) const;
+    [[nodiscard]] bool        grows(const Group& before, const Group& after) const;
+    [[nodiscard]] Taken       propose(const FleetChange& change);
+    [[nodiscard]] Taken       agree(const FleetChange& change);
+    [[nodiscard]] Taken       drop(const FleetChange& change);
+    [[nodiscard]] Taken       apply(const FleetChange& change, bool agreed);
+    [[nodiscard]] Taken       make(const FleetChange& change, bool agreed);
 };
 
 }  // namespace hawk::service

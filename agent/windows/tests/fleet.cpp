@@ -55,6 +55,7 @@ struct Example {
     std::vector<Holds>                          settings;
     std::vector<New>                            gains;
     std::vector<Both>                           both;
+    std::optional<std::vector<std::int64_t>>    proposals;  // those that wait, by number
 };
 
 struct Examples {
@@ -99,6 +100,7 @@ const char* why(Fleet::Refused refused) {
         case Fleet::Refused::unknown: return "unknown";
         case Fleet::Refused::unfit: return "unfit";
         case Fleet::Refused::not_allowed: return "not allowed";
+        case Fleet::Refused::second_person: return "second person";
     }
     return "?";
 }
@@ -159,6 +161,10 @@ std::string problem(const std::vector<hawk::service::SignedStatement>& base, con
             return "new on " + expected.machine + " is " + gains;
         }
     }
+    if (example.proposals.has_value() &&
+        !std::ranges::equal(fleet->proposals, *example.proposals, {}, [](const auto& entry) { return entry.first; })) {
+        return "other proposals wait: " + std::to_string(fleet->proposals.size());
+    }
     for (const auto& [one, two, are] : example.both) {
         const auto both = permissions(one).both(permissions(two)).to_string();
         if (both != are || permissions(two).both(permissions(one)).to_string() != are) {
@@ -175,7 +181,8 @@ struct glz::meta<Example> {
     using T = Example;
     static constexpr auto value =
         object("name", &T::name, "new", &T::fresh, "changes", &T::changes, "refused", &T::refused, "may", &T::may, "settings",
-               &T::settings, "gains", &T::gains, "both", &T::both);
+               &T::settings, "gains", &T::gains, "both", &T::both, "proposals",
+               &T::proposals, "says", glz::skip{});
 };
 
 int main() {

@@ -56,6 +56,8 @@ constexpr std::size_t kMostPeople = 20;
             return "it's about something that isn't there, or is already";
         case Fleet::Refused::not_allowed:
             return "who made it wasn't allowed to";
+        case Fleet::Refused::second_person:
+            return "it takes a second person";
     }
     return "?";
 }
