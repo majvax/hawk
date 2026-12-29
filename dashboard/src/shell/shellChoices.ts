@@ -3,12 +3,12 @@
 // checks every request again. The last pick is kept in this browser, per
 // machine.
 
-export type ShellAccount = "user" | "system";
+import { type Account, type OfferedAccount, isAccount, nameOf, parseOffered } from "../accounts.js";
 
 export interface ShellOption {
   id: string;
   name: string;
-  accounts: ShellAccount[];
+  accounts: Account[];
   bits: number[]; // empty: the machine's own command, whatever that is
 }
 
@@ -17,14 +17,14 @@ export interface ShellOption {
 export interface RunningShell {
   id: string;
   name: string;
-  account: ShellAccount;
+  account: Account;
   bits: number | null;
   attached: boolean; // open in another tab or on another device
 }
 
 export interface ShellChoices {
-  user: string | null; // who is signed in on the machine
-  system: string; // what the account with full control is called there
+  // Those this viewer may use, though a machine lists only so many.
+  accounts: OfferedAccount[];
   shells: ShellOption[];
   running: RunningShell[];
   // How long a shell goes on without its viewer. 0: it ends with the view,
@@ -34,11 +34,9 @@ export interface ShellChoices {
 
 export interface ShellChoice {
   shell: string;
-  account: ShellAccount;
+  account: Account;
   bits: number | null;
 }
-
-const isAccount = (value: unknown): value is ShellAccount => value === "user" || value === "system";
 
 function parseOption(value: unknown): ShellOption | null {
   if (typeof value !== "object" || value === null) return null;
@@ -61,11 +59,10 @@ function parseRunning(value: unknown): RunningShell | null {
 // The machine's list, or null for anything that isn't one.
 export function parseChoices(value: unknown): ShellChoices | null {
   if (typeof value !== "object" || value === null) return null;
-  const { user, system, shells, running, keep_minutes: keep } = value as Record<string, unknown>;
+  const { accounts, shells, running, keep_minutes: keep } = value as Record<string, unknown>;
   if (!Array.isArray(shells)) return null;
   return {
-    user: typeof user === "string" ? user : null,
-    system: typeof system === "string" ? system : "SYSTEM",
+    accounts: parseOffered(accounts),
     shells: shells.map(parseOption).filter((option) => option !== null),
     running: Array.isArray(running) ? running.map(parseRunning).filter((shell) => shell !== null) : [],
     keepMinutes: typeof keep === "number" ? keep : 0,
@@ -73,25 +70,30 @@ export function parseChoices(value: unknown): ShellChoices | null {
 }
 
 // The nearest thing to `wanted` the machine offers now; null when it offers
-// nothing. SYSTEM only when it was asked for, or is all there is.
-export function settleChoice(wanted: ShellChoice | null, choices: ShellChoices): ShellChoice | null {
+// nothing. SYSTEM only when it was asked for, or is all there is. Those
+// who may use any account (`any`) can name one that isn't in the list: the
+// machine says if there's none.
+export function settleChoice(wanted: ShellChoice | null, choices: ShellChoices, any = false): ShellChoice | null {
   const option = choices.shells.find(({ id }) => id === wanted?.shell) ?? choices.shells[0];
   if (option === undefined) return null;
   const account =
-    wanted !== null && option.accounts.includes(wanted.account)
+    wanted !== null && (option.accounts.includes(wanted.account) || (any && nameOf(wanted.account) !== null))
       ? wanted.account
-      : option.accounts.includes("user")
-        ? "user"
-        : "system";
+      : (option.accounts.find((one) => one === "user") ?? option.accounts.find((one) => one !== "system") ?? "system");
   const bits = option.bits.find((bit) => bit === wanted?.bits) ?? option.bits[0] ?? null;
   return { shell: option.id, account, bits };
 }
 
-// What the terminal opens by itself: the last pick, but never SYSTEM, which
-// takes a click. Null when that leaves nothing.
-export function automaticChoice(wanted: ShellChoice | null, choices: ShellChoices): ShellChoice | null {
-  const shells = choices.shells.filter(({ accounts }) => accounts.includes("user"));
-  return settleChoice(wanted === null ? null : { ...wanted, account: "user" }, { ...choices, shells });
+// What the terminal opens by itself: the last pick, the signed-in user or the
+// only account there is, but never SYSTEM, which takes a click. Null when
+// that leaves nothing.
+export function automaticChoice(wanted: ShellChoice | null, choices: ShellChoices, any = false): ShellChoice | null {
+  const last = wanted?.account === "system" ? null : wanted;
+  const people = choices.accounts.filter(({ id }) => id !== "system" && choices.shells.some(({ accounts }) => accounts.includes(id)));
+  const settled = settleChoice(last ?? (wanted === null ? null : { ...wanted, account: "user" }), choices, any);
+  if (settled === null || settled.account === "system") return null;
+  const sure = settled.account === "user" || settled.account === last?.account || people.length === 1;
+  return sure ? settled : null;
 }
 
 // "Command Prompt (32-bit)"; the usual 64 goes without saying.

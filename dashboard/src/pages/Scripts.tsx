@@ -3,10 +3,11 @@
 // shown of the answers scripts/results.ts's.
 import { type JSX, useEffect, useMemo, useRef, useState } from "react";
 
+import { type Account, asWhom, named, systemName } from "../accounts.js";
 import { filterMachines, tagCounts } from "../machineFilter.js";
-import { may, mayRunScripts } from "../permissions.js";
+import { accountsIn, may, mayAs, mayRunScripts } from "../permissions.js";
 import type { Machine } from "../protocol.js";
-import { LANGUAGES, MAX_SCRIPT_BYTES, languageLabel, systemName } from "../scripts/protocol.js";
+import { LANGUAGES, MAX_SCRIPT_BYTES, languageLabel } from "../scripts/protocol.js";
 import {
   type Bucket,
   type Group,
@@ -32,6 +33,7 @@ import { Alert, ConfirmButton, Corners, Dot, Segmented, type Tone, errorMessage 
 import { statusTone } from "./Machines.js";
 import { SavedList } from "./Saved.js";
 import { ScheduleList, WhenPicker } from "./Schedules.js";
+import { AccountPicker } from "./AccountPicker.js";
 
 const LIMITS: readonly (readonly [number, string])[] = [
   [1, "1 minute"],
@@ -93,7 +95,7 @@ interface Editing extends Terms {
 function unable(
   machine: Machine,
   takes: ReadonlyMap<string, string[]>,
-  { language, system, scheduled = false }: Pick<Draft, "language" | "system"> & { scheduled?: boolean },
+  { language, account, scheduled = false }: Pick<Draft, "language" | "account"> & { scheduled?: boolean },
 ): string | null {
   if (machine.singleView) return "a share for one viewing";
   const left = takes.get(machine.id) ?? [];
@@ -102,8 +104,8 @@ function unable(
   if (runs.length === 0) return "scripts are off, or its Hawk is too old";
   if (!runs.includes(language)) return `no ${languageLabel(language)}`;
   if (scheduled && !may(machine, "scripts.schedule")) return "you may not schedule on it";
-  if (system) return may(machine, "scripts.run@system") ? null : `you may not use ${systemName(language)}`;
-  return may(machine, "scripts.run@user") ? null : `you may only use ${systemName(language)}`;
+  if (mayAs(machine, "scripts.run", account)) return null;
+  return account === "user" ? "you may only use other accounts" : `you may not run them${asWhom(account, language)}`;
 }
 
 type View = "sent" | "schedules" | "saved";
@@ -213,12 +215,12 @@ export function ScriptsPage({
   };
 
   const send = (order: Draft, first?: string): void => {
-    const { name, language, minutes, system, script, wait } = order;
+    const { name, language, minutes, account, script, wait } = order;
     const targets = order.machines.map((machine) => machine.id);
     if (order.plan !== undefined) {
       const { id, when, catchUp, paused, remove } = order.plan;
       const gone = remove.map((machine) => machine.id);
-      const terms = { name, language, minutes, system, script, when, catchUp };
+      const terms = { name, language, minutes, account, script, when, catchUp };
       runner.schedule({ id, paused, ...terms, machines: targets, remove: gone }, machines);
       setTab("schedules");
       setEditing(null);
@@ -229,7 +231,7 @@ export function ScriptsPage({
       return;
     }
     setTab("sent");
-    setOpenId(runner.run({ name, language, minutes, system, script, wait, machines: targets, first }, machines));
+    setOpenId(runner.run({ name, language, minutes, account, script, wait, machines: targets, first }, machines));
     setDraft(null);
     // On a phone they're under everything that was just filled in.
     resultsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -244,9 +246,9 @@ export function ScriptsPage({
     if (from === undefined) return;
     setProblem(null);
     try {
-      const { name, language, minutes, system, when, catchUp, paused } = schedule;
+      const { name, language, minutes, account, when, catchUp, paused } = schedule;
       const script = await runner.scriptOf(id, from);
-      setEditing({ id, name, language, minutes, system, when, catchUp, paused, script, machines: has });
+      setEditing({ id, name, language, minutes, account, when, catchUp, paused, script, machines: has });
       setUsed(null);
       setMade((count) => count + 1);
       composerRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -418,7 +420,7 @@ function Composer({
   const [name, setName] = useState(editing?.name ?? "");
   const [script, setScript] = useState(editing?.script ?? "");
   const [minutes, setMinutes] = useState(editing?.minutes ?? 10);
-  const [asSystem, setAsSystem] = useState(editing?.system ?? false);
+  const [account, setAccount] = useState<Account>(editing?.account ?? "user");
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set(editing?.machines));
   const [chosen, setChosen] = useState<string | null>(editing?.language ?? null);
   const [scheduled, setScheduled] = useState(editing !== null);
@@ -440,10 +442,9 @@ function Composer({
   );
   const kind = offered.find(({ id }) => id === chosen) ?? offered[0] ?? LANGUAGES[0];
   const language = kind?.id ?? "shell";
-  const system = asSystem;
   const tags = tagCounts(machines);
   const shown = filterMachines(machines, { text, tags: tag === null ? [] : [tag] });
-  const why = (machine: Machine): string | null => unable(machine, takes, { language, system, scheduled });
+  const why = (machine: Machine): string | null => unable(machine, takes, { language, account, scheduled });
   const able = shown.filter((machine) => why(machine) === null);
   // Only what can still be sent to: one may have gone offline since.
   const targets = machines.filter((machine) => picked.has(machine.id) && why(machine) === null);
@@ -459,7 +460,7 @@ function Composer({
     name: name.trim() === "" ? nameOf(script) : name.trim(),
     language,
     minutes,
-    system,
+    account,
     script: script.replace(/\r\n?/g, "\n"),
   });
 
@@ -467,7 +468,7 @@ function Composer({
     setName(next.name);
     setScript(next.script);
     setMinutes(next.minutes);
-    setAsSystem(next.system);
+    setAccount(next.account);
     setChosen(next.language);
     setSavedId(id);
     setSaving(false);
@@ -496,7 +497,7 @@ function Composer({
   };
   const now = terms();
   const unchanged =
-    source !== null && (["name", "language", "minutes", "system", "script"] as const).every((key) => source[key] === now[key]);
+    source !== null && (["name", "language", "minutes", "account", "script"] as const).every((key) => source[key] === now[key]);
   const usable = script.trim() !== "" && size <= MAX_SCRIPT_BYTES;
 
   const pick = (ids: string[], on: boolean): void =>
@@ -592,17 +593,20 @@ function Composer({
           </select>
         </label>
       </div>
-      <label className="field">
+      <div className="field">
         <span className="label">Run it as</span>
-        <select
-          className="select"
-          value={system ? "system" : "user"}
-          onChange={(event) => setAsSystem(event.target.value === "system")}
-        >
-          <option value="user">Whoever is signed in</option>
-          <option value="system">{systemName(language)}, on your own machines that allow it</option>
-        </select>
-      </label>
+        <AccountPicker
+          label="Run it as"
+          value={account}
+          offered={[
+            { id: "user", name: null },
+            ...accountsIn(machines.flatMap(({ permissions }) => permissions)).map((name) => ({ id: named(name), name })),
+            { id: "system", name: `${systemName(language)}, where a machine allows it` },
+          ]}
+          any={machines.some((machine) => mayAs(machine, "scripts.run", "any"))}
+          onChange={setAccount}
+        />
+      </div>
 
       {editing === null && (
         <div className="field">
@@ -776,7 +780,7 @@ function Review({
           {plural(draft.machines.length, "machine")}?
         </h1>
         <p className="prose">
-          <strong>{draft.name}</strong> will run{draft.system && ` as ${systemName(draft.language)}`} on each of these
+          <strong>{draft.name}</strong> will run{asWhom(draft.account, draft.language)} on each of these
           {draft.plan !== undefined && `. ${describeWhen(draft.plan.when)}, by its own clock`}:
         </p>
         <ul>
@@ -886,7 +890,7 @@ function Results({
           <h1 className="truncate">{sent.name}</h1>
           <span className="sub">
             {languageLabel(sent.language)}
-            {sent.system && ` as ${systemName(sent.language)}`} · {new Date(sent.at).toLocaleString()}
+            {asWhom(sent.account, sent.language)} · {new Date(sent.at).toLocaleString()}
             {!sent.mine && " · sent by someone it's shared with"}
             {sent.schedule !== null && " · on a schedule"}
           </span>

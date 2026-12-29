@@ -6,6 +6,7 @@
 // back, or from another device. On a machine too old for that, it ends with
 // the view.
 
+import type { Account } from "../accounts.js";
 import { choiceName, parseChoices, shellName, type ShellChoice, type ShellChoices } from "./shellChoices.js";
 
 export const SHELL_OP = {
@@ -35,7 +36,7 @@ export type ShellState = "opening" | "open" | "away" | "elsewhere" | "exited" | 
 export interface ShellInfo {
   id: string;
   title: string;
-  system: boolean; // runs as SYSTEM, not the signed-in user
+  account: Account; // as whom it runs
   state: ShellState;
   code: number | null; // the exit code, once exited
   message: string | null; // why it failed, or ended
@@ -119,10 +120,10 @@ export class ShellManager {
   }
 
   snapshot(): ShellInfo[] {
-    return [...this.shells.values()].map(({ id, title, system, state, code, message }) => ({
+    return [...this.shells.values()].map(({ id, title, account, state, code, message }) => ({
       id,
       title,
-      system,
+      account,
       state,
       code,
       message,
@@ -135,19 +136,19 @@ export class ShellManager {
     if (this.sender === null) return null;
     const id = crypto.randomUUID();
     const name = choice === null || this.choices === null ? "Shell" : choiceName(choice, this.choices);
-    this.add(id, name, choice?.account === "system", "opening");
+    this.add(id, name, choice?.account ?? "user", "opening");
     const picked = choice === null ? {} : { ...choice, bits: choice.bits ?? undefined };
     if (!this.send(SHELL_OP.open, { id, cols, rows, ...picked, keep: true })) this.shells.delete(id);
     this.onChange();
     return this.shells.has(id) ? id : null;
   }
 
-  private add(id: string, name: string, system: boolean, state: ShellState): Shell {
+  private add(id: string, name: string, account: Account, state: ShellState): Shell {
     this.opened += 1;
     const shell: Shell = {
       id,
       title: `${name} ${this.opened}`,
-      system,
+      account,
       state,
       code: null,
       message: null,
@@ -174,7 +175,7 @@ export class ShellManager {
       let shell = this.shells.get(running.id);
       if (shell === undefined) {
         const state = running.attached ? "elsewhere" : "away";
-        shell = this.add(running.id, shellName(running.name, running.bits), running.account === "system", state);
+        shell = this.add(running.id, shellName(running.name, running.bits), running.account, state);
         shell.lost = !running.attached;
       }
       if (shell.lost) {

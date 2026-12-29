@@ -2,6 +2,8 @@
 // of messages) and agent/windows/service/scripts.hpp: change them together. They
 // go over the shell channel, sealed like the rest of it.
 
+import { type Account, accountOf } from "../accounts.js";
+
 export const SCRIPT_OP = {
   run: 32,
   part: 33,
@@ -33,9 +35,6 @@ export const LANGUAGES: readonly { id: string; label: string; hint: string }[] =
   { id: "cmd", label: "Command Prompt", hint: "For Windows, as a batch file" },
 ];
 
-// The account with full control where such a script runs.
-export const systemName = (language: string): string => (language === "shell" ? "root" : "SYSTEM");
-
 export const languageLabel = (id: string): string => LANGUAGES.find((language) => language.id === id)?.label ?? id;
 
 export type RunState = "waiting" | "running" | "done" | "timed_out" | "stopped" | "failed" | "interrupted";
@@ -47,7 +46,7 @@ export interface RunRecord {
   name: string;
   language: string;
   minutes: number;
-  system: boolean;
+  account: Account;
   state: RunState;
   code: number | null;
   message: string | null;
@@ -74,7 +73,7 @@ export function parseRun(raw: unknown): RunRecord | null {
     name: text(run.name) ?? "Script",
     language: text(run.language) ?? "",
     minutes: number(run.minutes) ?? 0,
-    system: run.account === "system",
+    account: accountOf(run.account),
     state: state as RunState,
     code: number(run.code),
     message: text(run.message),

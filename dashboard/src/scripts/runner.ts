@@ -5,6 +5,7 @@
 //
 // Every machine is asked again after anything drops, for as long as it owes
 // an answer. That's safe: a machine runs an id once, however often it's sent.
+import type { Account } from "../accounts.js";
 import { may } from "../permissions.js";
 import type { DashboardCommand, DashboardEvent, Machine } from "../protocol.js";
 import type { ChannelMessage } from "../security/e2e.js";
@@ -41,7 +42,7 @@ export interface Sent {
   name: string;
   language: string;
   minutes: number;
-  system: boolean; // as SYSTEM, or root on Linux, rather than whoever is signed in
+  account: Account;
   at: number; // unix milliseconds
   script: string | null; // null for one that was only found on the machines
   mine: boolean;
@@ -97,7 +98,7 @@ export interface Order {
   name: string;
   language: string;
   minutes: number;
-  system?: boolean;
+  account?: Account;
   script: string;
   // Machine ids. With `first`, only that one gets it for now.
   machines: string[];
@@ -108,7 +109,7 @@ export interface Order {
 }
 
 // What's to be a schedule, or to replace one with the same id.
-export interface Plan extends Pick<Schedule, "name" | "language" | "minutes" | "system" | "when" | "catchUp"> {
+export interface Plan extends Pick<Schedule, "name" | "language" | "minutes" | "account" | "when" | "catchUp"> {
   id?: string;
   paused?: boolean;
   script: string;
@@ -204,7 +205,7 @@ export class ScriptRunner {
       name: order.name,
       language: order.language,
       minutes: order.minutes,
-      system: order.system === true,
+      account: order.account ?? "user",
       at: Date.now(),
       script: order.script,
       mine: true,
@@ -284,8 +285,8 @@ export class ScriptRunner {
       for (const { id, run } of waiting) {
         const sent = this.sent.get(id);
         if (run === null || sent === undefined || sent.script !== null) continue;
-        const { name, language, minutes, system, sent: at } = run;
-        Object.assign(sent, { name, language, minutes, system, at });
+        const { name, language, minutes, account, sent: at } = run;
+        Object.assign(sent, { name, language, minutes, account, at });
       }
     };
     for (const job of this.jobs) {
@@ -306,7 +307,7 @@ export class ScriptRunner {
       const machine = machines.find(({ id }) => id === one.machineId);
       if (machine === undefined) continue;
       if (!this.sent.has(one.id)) {
-        const nameless = { name: "Script", language: "", minutes: 0, system: false, at: 0 };
+        const nameless = { name: "Script", language: "", minutes: 0, account: "user" as const, at: 0 };
         this.sent.set(one.id, { id: one.id, ...nameless, mine: true, schedule: null, script: null, wait: 0, rest: [] });
       }
       const job = this.job(one.id, machine);
@@ -329,11 +330,11 @@ export class ScriptRunner {
   }
 
   private async leave(job: Job, sent: Omit<Sent, "results" | "copied">): Promise<void> {
-    const { name, language, minutes, system, script } = sent;
+    const { name, language, minutes, account, script } = sent;
     const until = Math.floor(Date.now() / 1000) + sent.wait;
     job.wanted = false;
     try {
-      await this.options.leave?.(job.machineId, job.id, { name, language, minutes, system, script: script ?? "" }, until);
+      await this.options.leave?.(job.machineId, job.id, { name, language, minutes, account, script: script ?? "" }, until);
       if (job.result.phase !== "sending") return;
       job.result.phase = "left";
       job.result.until = until;
@@ -461,7 +462,7 @@ export class ScriptRunner {
   schedule(plan: Plan, machines: readonly Machine[]): string {
     const id = plan.id ?? newScheduleId();
     const script = new TextEncoder().encode(plan.script);
-    const { name, language, minutes, system, when, catchUp, paused = false } = plan;
+    const { name, language, minutes, account, when, catchUp, paused = false } = plan;
     const header = {
       id,
       name,
@@ -471,10 +472,10 @@ export class ScriptRunner {
       when,
       catch_up: catchUp,
       paused,
-      ...(system && { account: "system" }),
+      account,
     };
     this.asked = true;
-    this.plans.set(id, { id, name, language, minutes, system, when, catchUp, paused, next: null, latest: null });
+    this.plans.set(id, { id, name, language, minutes, account, when, catchUp, paused, next: null, latest: null });
     this.change(id, plan.machines, machines, (link) => {
       this.say(link, SCRIPT_OP.schedule, { ...header, ...copied(link) }, script.subarray(0, PART_BYTES));
       this.sayRest(link, id, script);
@@ -852,8 +853,8 @@ export class ScriptRunner {
       this.say(link, SCRIPT_OP.watch, { id, offset: job.received });
     } else {
       const script = new TextEncoder().encode(sent.script);
-      const { name, language, minutes } = sent;
-      const header = { id, name, language, minutes, length: script.length, ...(sent.system && { account: "system" }) };
+      const { name, language, minutes, account } = sent;
+      const header = { id, name, language, minutes, length: script.length, account };
       this.say(link, SCRIPT_OP.run, { ...header, ...copied(link) }, script.subarray(0, PART_BYTES));
       this.sayRest(link, id, script);
     }
@@ -1014,8 +1015,8 @@ export class ScriptRunner {
   // One that wasn't sent from here, or not since this page was opened.
   private found(run: RunRecord, machine: Machine): Job {
     if (!this.sent.has(run.id)) {
-      const { id, name, language, minutes, system, sent: at, mine, schedule } = run;
-      this.sent.set(id, { id, name, language, minutes, system, at, mine, schedule, script: null, wait: 0, rest: [] });
+      const { id, name, language, minutes, account, sent: at, mine, schedule } = run;
+      this.sent.set(id, { id, name, language, minutes, account, at, mine, schedule, script: null, wait: 0, rest: [] });
     }
     const job = this.job(run.id, machine);
     this.take(job, run);

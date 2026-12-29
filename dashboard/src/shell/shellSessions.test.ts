@@ -1,14 +1,18 @@
 import { describe, expect, test } from "bun:test";
 
+import { accountLabel, asWhom, named } from "../accounts.js";
 import { automaticChoice, choiceName, describeMinutes, parseChoices, settleChoice, type ShellChoices } from "./shellChoices.js";
 import { type OutputSink, SHELL_OP, ShellManager } from "./shellSessions.js";
 
 const both: ShellChoices = {
-  user: "PC\\ana",
-  system: "SYSTEM",
+  accounts: [
+    { id: "user", name: "PC\\ana" },
+    { id: "account:web", name: "web" },
+    { id: "system", name: "SYSTEM" },
+  ],
   shells: [
     { id: "default", name: "Machine's default", accounts: ["user"], bits: [] },
-    { id: "powershell", name: "Windows PowerShell", accounts: ["user", "system"], bits: [64, 32] },
+    { id: "powershell", name: "Windows PowerShell", accounts: ["user", "account:web", "system"], bits: [64, 32] },
     { id: "cmd", name: "Command Prompt", accounts: ["user", "system"], bits: [64, 32] },
   ],
   running: [],
@@ -16,8 +20,10 @@ const both: ShellChoices = {
 };
 // Nobody is signed in, and the owner may use SYSTEM.
 const signedOut: ShellChoices = {
-  user: null,
-  system: "SYSTEM",
+  accounts: [
+    { id: "user", name: null },
+    { id: "system", name: "SYSTEM" },
+  ],
   shells: [{ id: "cmd", name: "Command Prompt", accounts: ["system"], bits: [64, 32] }],
   running: [],
   keepMinutes: 480,
@@ -26,20 +32,16 @@ const signedOut: ShellChoices = {
 describe("shell choices", () => {
   test("the machine's list is checked", () => {
     expect(parseChoices({ ...both, keep_minutes: 480 })).toEqual(both);
-    expect(parseChoices({ user: null, shells: [] })).toEqual({
-      user: null,
-      system: "SYSTEM",
-      shells: [],
-      running: [],
-      keepMinutes: 0,
-    });
-    // Linux machines call it something else.
-    expect(parseChoices({ user: null, system: "root", shells: [] })?.system).toBe("root");
+    expect(parseChoices({ shells: [] })).toEqual({ accounts: [], shells: [], running: [], keepMinutes: 0 });
     expect(parseChoices({ shells: "cmd" })).toBeNull();
     expect(parseChoices(null)).toBeNull();
     // What a newer machine may add is left out, not misread.
     const odd = { id: "x", name: "X", accounts: ["guest"], bits: [64] };
-    expect(parseChoices({ user: "u", shells: [odd, { id: "y" }] })).toMatchObject({ user: "u", shells: [] });
+    const accounts = [{ id: "guest", name: "x" }, { id: "account:", name: "" }, { id: "account:web" }];
+    expect(parseChoices({ accounts, shells: [odd, { id: "y" }] })).toMatchObject({
+      accounts: [{ id: "account:web", name: null }],
+      shells: [],
+    });
   });
 
   test("the last pick is kept while the machine offers it", () => {
@@ -58,6 +60,27 @@ describe("shell choices", () => {
     const pick = { shell: "cmd", account: "system", bits: 32 } as const;
     expect(automaticChoice(pick, both)).toEqual({ shell: "cmd", account: "user", bits: 32 });
     expect(automaticChoice(pick, signedOut)).toBeNull();
+  });
+
+  test("nor somebody's, unless it was picked before or is the only one", () => {
+    const people = (...names: string[]): ShellChoices => ({
+      ...signedOut,
+      accounts: [{ id: "user", name: null }, ...names.map((name) => ({ id: named(name), name }))],
+      shells: [{ id: "login", name: "bash", accounts: names.map(named), bits: [] }],
+    });
+    const as = (name: string) => ({ shell: "login", account: named(name), bits: null });
+    expect(automaticChoice(null, people("kim", "web"))).toBeNull();
+    expect(automaticChoice(as("web"), people("kim", "web"))).toEqual(as("web"));
+    expect(automaticChoice(null, people("web"))).toEqual(as("web"));
+    expect(automaticChoice(as("gone"), people("kim", "web"))).toBeNull();
+    // Not in the list, but they may name any.
+    expect(automaticChoice(as("gone"), people("kim", "web"), true)).toEqual(as("gone"));
+  });
+
+  test("accounts are called what the machine calls them", () => {
+    expect(both.accounts.map(({ id }) => accountLabel(id, both.accounts))).toEqual(["Signed-in user (PC\\ana)", "web", "SYSTEM"]);
+    expect([accountLabel("user", signedOut.accounts), accountLabel(named("CORP\\kim"), [])]).toEqual(["Signed-in user", "CORP\\kim"]);
+    expect([asWhom("user", "cmd"), asWhom("system", "shell"), asWhom(named("web"), "shell")]).toEqual(["", " as root", " as web"]);
   });
 
   test("32-bit is said, 64 isn't", () => {
@@ -238,13 +261,13 @@ describe("shell sessions", () => {
     answer(manager, both);
     manager.open(80, 24, { shell: "cmd", account: "system", bits: 32 });
     expect(sent[0]?.header).toMatchObject({ cols: 80, rows: 24, shell: "cmd", account: "system", bits: 32 });
-    expect(manager.snapshot()[0]).toMatchObject({ title: "Command Prompt (32-bit) 1", system: true });
+    expect(manager.snapshot()[0]).toMatchObject({ title: "Command Prompt (32-bit) 1", account: "system" });
   });
 
   test("without one, the request is what older machines take", () => {
     const { sent, manager } = setup();
     const id = manager.open(80, 24);
     expect(sent).toEqual([{ op: SHELL_OP.open, header: { id, cols: 80, rows: 24, keep: true } }]);
-    expect(manager.snapshot()[0]).toMatchObject({ title: "Shell 1", system: false });
+    expect(manager.snapshot()[0]).toMatchObject({ title: "Shell 1", account: "user" });
   });
 });

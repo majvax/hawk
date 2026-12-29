@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import { type JSX, useEffect, useRef, useState } from "react";
 
+import { accountLabel, nameOf, named } from "../accounts.js";
 import {
   automaticChoice,
   choiceName,
@@ -116,17 +117,16 @@ function tabLabel(shell: ShellInfo): string {
 function ShellMenu({
   choices,
   choice,
+  anyAccount,
   onPick,
 }: {
   choices: ShellChoices;
   choice: ShellChoice;
+  anyAccount: boolean; // they may name one the machine left out
   onPick: (choice: ShellChoice) => void;
 }): JSX.Element {
   const option = choices.shells.find(({ id }) => id === choice.shell);
-  const accountLabel = (account: ShellChoice["account"]): string => {
-    if (account === "system") return choices.system;
-    return choices.user === null ? "Signed-in user" : `Signed-in user (${choices.user})`;
-  };
+  const [other, setOther] = useState("");
   const row = (key: string, label: string, checked: boolean, next: ShellChoice): JSX.Element => (
     <button key={key} type="button" role="menuitemradio" aria-checked={checked} onClick={() => onPick(next)}>
       {checked ? "✓ " : ""}
@@ -141,10 +141,33 @@ function ShellMenu({
       {option?.accounts.map((account) =>
         row(
           account,
-          accountLabel(account),
+          accountLabel(account, choices.accounts),
           account === choice.account,
           { ...choice, account },
         ),
+      )}
+      {option !== undefined && nameOf(choice.account) !== null && !option.accounts.includes(choice.account) && (
+        row(choice.account, accountLabel(choice.account, choices.accounts), true, choice)
+      )}
+      {anyAccount && (
+        <form
+          className="shell-menu-other"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (other.trim() !== "") onPick({ ...choice, account: named(other.trim()) });
+          }}
+        >
+          <input
+            className="input"
+            aria-label="Another account"
+            placeholder="Another account"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            value={other}
+            onChange={(event) => setOther(event.target.value)}
+          />
+        </form>
       )}
       {option !== undefined && option.bits.length > 1 && (
         <>
@@ -153,7 +176,7 @@ function ShellMenu({
         </>
       )}
       {choice.account === "system" && (
-        <div className="stage-menu-label shell-menu-warning">{choices.system} has full control of this machine.</div>
+        <div className="stage-menu-label shell-menu-warning">{accountLabel("system", choices.accounts)} has full control of this machine.</div>
       )}
       {choices.keepMinutes > 0 && (
         <div className="stage-menu-label shell-menu-note">
@@ -171,12 +194,15 @@ export function ShellPanel({
   actions,
   connected,
   visible,
+  anyAccount,
 }: {
   machineId: string;
   shells: ShellsState;
   actions: ShellActions;
   connected: boolean;
   visible: boolean;
+  // They may use any person's account.
+  anyAccount: boolean;
 }): JSX.Element {
   const panelRef = useRef<HTMLDivElement>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -189,7 +215,7 @@ export function ShellPanel({
   const [wanted, setWanted] = useState(() => loadChoice(machineId));
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
-  const choice = choices === null ? null : settleChoice(wanted, choices);
+  const choice = choices === null ? null : settleChoice(wanted, choices, anyAccount);
   const nothingToOpen = choices !== null && choice === null;
 
   const openShell = (picked: ShellChoice | null): void => {
@@ -215,7 +241,7 @@ export function ShellPanel({
     if (startedRef.current || !visible || !connected || (choices === null && !waited)) return;
     startedRef.current = true;
     if (list.length > 0) return;
-    const first = choices === null ? null : automaticChoice(wanted, choices);
+    const first = choices === null ? null : automaticChoice(wanted, choices, anyAccount);
     if (choices === null || first !== null) openShell(first);
   }, [visible, connected, choices, waited]);
 
@@ -230,11 +256,18 @@ export function ShellPanel({
 
   const emptyText = (): string => {
     if (!connected) return "Waiting for the machine…";
-    if (nothingToOpen) return "Nobody is signed in on this machine, so there's no account to open a shell as.";
+    if (nothingToOpen) {
+      return choices?.accounts.some(({ id, name }) => id === "user" && name === null) === true
+        ? "Nobody is signed in on this machine, so there's no account to open a shell as."
+        : "None of the accounts you may use can open a shell on this machine.";
+    }
     if (startedRef.current) {
-      return choice?.account === "system" && choices?.user === null
-        ? `Nobody is signed in on this machine. You can open a shell as ${choices.system}.`
-        : "No shell is open.";
+      if (choices === null || choice === null || choice.account === "user") return "No shell is open.";
+      if (choices.accounts.some(({ id, name }) => id === "user" && name !== null)) return "No shell is open.";
+      const others = choices.accounts.filter(({ id }) => id !== "user").length;
+      return others > 1
+        ? "Nobody is signed in on this machine. Choose whose account to open a shell as."
+        : `Nobody is signed in on this machine. You can open a shell as ${accountLabel(choice.account, choices.accounts)}.`;
     }
     return "Starting a shell…";
   };
@@ -289,7 +322,11 @@ export function ShellPanel({
               onClick={() => setActiveId(shell.id)}
             >
               {tabLabel(shell)}
-              {shell.system && <span className="tag tone-warn">{choices?.system ?? "SYSTEM"}</span>}
+              {shell.account !== "user" && (
+                <span className={shell.account === "system" ? "tag tone-warn" : "tag"}>
+                  {accountLabel(shell.account, choices?.accounts ?? [])}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -315,7 +352,9 @@ export function ShellPanel({
             onClick={() => openShell(choice)}
             disabled={!connected || nothingToOpen}
           >
-            {choice?.account === "system" ? `New ${choices?.system ?? "SYSTEM"} shell` : "New shell"}
+            {choice === null || choice.account === "user"
+              ? "New shell"
+              : `New shell as ${accountLabel(choice.account, choices?.accounts ?? [])}`}
           </button>
           {choices !== null && choice !== null && (
             <button
@@ -338,8 +377,9 @@ export function ShellPanel({
             <ShellMenu
               choices={choices}
               choice={choice}
+              anyAccount={anyAccount}
               onPick={(picked) => {
-                const settled = settleChoice(picked, choices);
+                const settled = settleChoice(picked, choices, anyAccount);
                 if (settled === null) return;
                 setWanted(settled);
                 saveChoice(machineId, settled);

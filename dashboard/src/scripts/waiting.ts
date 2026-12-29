@@ -27,6 +27,7 @@ import {
 import { trustMachine } from "../security/e2e.js";
 import type { Identity } from "../security/keys.js";
 import { boundTo, handKey, openKey } from "./copies.js";
+import type { Account } from "../accounts.js";
 import { type RunRecord, parseRun } from "./protocol.js";
 
 export interface Mailbox {
@@ -39,7 +40,7 @@ export interface Left {
   name: string;
   language: string;
   minutes: number;
-  system: boolean;
+  account: Account;
   script: string;
 }
 
@@ -79,8 +80,8 @@ export async function sealLeft(
   until: number, // unix seconds
 ): Promise<api.LeftScript> {
   const viewer = toBase64(identity.publicKey);
-  const { name, language, minutes, system, script } = left;
-  const terms = { name, language, minutes, ...(system && { account: "system" }) };
+  const { name, language, minutes, account, script } = left;
+  const terms = { name, language, minutes, account };
   const handed = storeKey === undefined ? null : await handKey(storeKey, machineId);
   const known = { id: run, ...terms, state: "waiting", sent: now, length: 0, until };
   const about =

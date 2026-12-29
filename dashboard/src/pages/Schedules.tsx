@@ -2,8 +2,9 @@
 // what every machine has.
 import type { JSX } from "react";
 
+import { asWhom } from "../accounts.js";
 import type { Machine } from "../protocol.js";
-import { languageLabel, systemName } from "../scripts/protocol.js";
+import { languageLabel } from "../scripts/protocol.js";
 import { bucketOf, outcome } from "../scripts/results.js";
 import type { ScriptRunner } from "../scripts/runner.js";
 import {
@@ -168,7 +169,7 @@ function ScheduleEntry({
           <h2 className="truncate">{schedule.name}</h2>
           <span className="sub">
             {describeWhen(schedule.when)} · {languageLabel(schedule.language)}
-            {schedule.system && ` as ${systemName(schedule.language)}`}
+            {asWhom(schedule.account, schedule.language)}
             {schedule.catchUp && " · made up for if missed"}
           </span>
         </div>

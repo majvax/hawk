@@ -471,6 +471,27 @@ select {
   display: block;
 }
 
+.account-picker {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.permission-accounts {
+  display: grid;
+  gap: 4px;
+}
+
+.permission-remove {
+  justify-self: start;
+}
+
+.permission-add {
+  display: flex;
+  gap: 8px;
+  max-width: 420px;
+}
+
 /* --- Status dots and tags ---------------------------------------------- */
 
 .dot {
@@ -1644,6 +1665,10 @@ select {
 .stage-menu .shell-menu-note {
   max-width: 260px;
   padding-bottom: 8px;
+}
+
+.stage-menu .shell-menu-other {
+  padding: 4px 8px 8px;
 }
 
 .stage-menu .shell-menu-warning {

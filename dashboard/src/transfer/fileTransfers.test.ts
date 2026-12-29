@@ -7,7 +7,7 @@ const PLACE = { x: 0.25, y: 0.5, display: "DISPLAY1" };
 
 // The machine's side (agent/windows/service/files.cpp), which takes every file at
 // once, and what it was asked.
-function machine(places: boolean, takes = true, folders = true) {
+function machine(places: boolean, takes = true) {
   const manager = new FileManager(() => {});
   const asked: { op: number; header: Record<string, unknown> }[] = [];
   const names = new Map<string, string>();
@@ -16,7 +16,10 @@ function machine(places: boolean, takes = true, folders = true) {
     const header = raw as Record<string, unknown>;
     asked.push({ op, header });
     const id = header.id as string;
-    if (op === FILE_OP.list) answer(FILE_OP.listing, { dir: "C:\\Drop", files: [], places, folders });
+    if (op === FILE_OP.list) {
+      const accounts = [{ id: "user", name: "ana" }, { id: "account:web", name: "web" }];
+      answer(FILE_OP.listing, { account: header.account, accounts, dir: "C:\\Drop", files: [], places });
+    }
     if (op === FILE_OP.offer) {
       names.set(id, header.name as string);
       answer(FILE_OP.accepted, { id, offset: header.size });
@@ -62,7 +65,7 @@ test("files that can't go there stay in the drop folder", async () => {
   expect(manager.snapshot()[1]?.placed).toEqual({ not: "the connection dropped meanwhile" });
 });
 
-test("a machine from before that just gets the files", async () => {
+test("where files can't be let go, the machine just gets them", async () => {
   const { manager, sent } = machine(false);
   await settled();
   manager.upload(files("a"), PLACE);
@@ -134,14 +137,23 @@ test("a folder goes where it was let go, like a file", async () => {
   expect(manager.snapshot()[1]).toMatchObject({ state: "done", placed: "there" });
 });
 
-test("a machine from before that is never sent a folder", async () => {
-  const { manager, sent } = machine(true, true, false);
-  // Not knowing yet, it waits for the listing.
-  manager.upload([{ name: "Photos", pack: () => packed({}) }]);
+test("everything about a file says whose folder it's in, whatever is shown since", async () => {
+  const { manager, sent } = machine(true);
+  manager.choose("account:web");
   await settled();
-  expect(sent(FILE_OP.offer)).toEqual([]);
-  expect(manager.snapshot()[0]?.state).toBe("failed");
-  expect(manager.snapshot()[0]?.message).toContain("takes no folders yet");
+  expect(manager.listing).toMatchObject({ account: "account:web", problem: null, places: true });
+  manager.upload(files("a"));
+  manager.download({ name: "b", size: 1, modified: 0 }, { write: async () => {}, close: async () => {}, abort: () => {} });
+  manager.choose("user");
+  // The screen is the signed-in user's, whatever is shown.
+  manager.upload(files("c"), PLACE, "user");
+  await settled();
+  expect(sent(FILE_OP.offer).map(({ name, account }) => [name, account])).toEqual([
+    ["a", "account:web"],
+    ["c", "user"],
+  ]);
+  expect(sent(FILE_OP.fetch)).toMatchObject([{ name: "b", account: "account:web" }]);
+  expect(sent(FILE_OP.list).map(({ account }) => account)).toEqual(expect.arrayContaining(["user", "account:web"]));
 });
 
 test("a folder that can't be read says so", async () => {

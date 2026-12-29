@@ -1,5 +1,6 @@
 // Scripts the account keeps on the relay, which can't read them. How they're
 // sealed is client/src/saved.rs's too: change them together.
+import { type Account, accountOf } from "../accounts.js";
 import * as api from "../api.js";
 import { concat, fromBase64, fromUtf8, seal, toBase64, unseal, utf8 } from "../security/crypto.js";
 
@@ -8,7 +9,7 @@ export interface Terms {
   name: string;
   language: string;
   minutes: number;
-  system: boolean;
+  account: Account;
   script: string;
 }
 
@@ -27,8 +28,8 @@ export interface Unreadable {
 const boundTo = (id: string): Uint8Array<ArrayBuffer> => utf8(`hawk-saved-script-v1\0${id}`);
 
 export async function sealSaved(key: CryptoKey, id: string, terms: Terms, at: number): Promise<string> {
-  const { name, language, minutes, system, script } = terms;
-  const header = utf8(JSON.stringify({ name, language, minutes, ...(system && { account: "system" }), at }));
+  const { name, language, minutes, account, script } = terms;
+  const header = utf8(JSON.stringify({ name, language, minutes, account, at }));
   const length = new Uint8Array(4);
   new DataView(length.buffer).setUint32(0, header.length);
   return toBase64(await seal(key, concat(length, header, utf8(script)), boundTo(id)));
@@ -45,7 +46,7 @@ export async function openSaved(key: CryptoKey, id: string, sealed: string): Pro
     name: typeof name === "string" ? name : "Script",
     language: typeof language === "string" ? language : "shell",
     minutes: typeof minutes === "number" ? minutes : 10,
-    system: account === "system",
+    account: accountOf(account),
     script: fromUtf8(plain.subarray(4 + length)),
     at: typeof at === "number" ? at : 0,
   };
