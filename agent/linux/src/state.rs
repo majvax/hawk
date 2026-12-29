@@ -1,7 +1,7 @@
 //! What the agent keeps between runs, in a folder only root can read:
 //! which machine it is and its key (`machine.json`), what it allows
-//! (`config.toml`), what the owner's signatures have said so far
-//! (`access.json`), how busy the computer has been (`metrics.bin`) and when to
+//! (`config.toml`), its fleet's list of changes (`fleet.jsonl`) and what that
+//! doesn't say (`access.json`), how busy the computer has been (`metrics.bin`) and when to
 //! say so (`alerts.json`), and the scripts it was sent, with what came of them
 //! (`scripts/`).
 
@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use hawk_client::account::Identity;
 use hawk_client::crypto::{from_base64, to_base64};
+use hawk_client::statement::Signed;
 use hawk_client::tls::Pin;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,8 @@ use crate::config::ConfigFile;
 
 const MACHINE: &str = "machine.json";
 const ACCESS: &str = "access.json";
+/// A signed change on each line, so that one more is written without the rest.
+const FLEET: &str = "fleet.jsonl";
 const LOCK: &str = "lock";
 const METRICS: &str = "metrics.bin";
 const ALERTS: &str = "alerts.json";
@@ -33,8 +36,6 @@ pub struct Machine {
     /// The relay's name for it.
     pub id: String,
     pub key: Identity,
-    /// The owner's identity key, base64, pinned when it enrolled.
-    pub owner_key: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -43,7 +44,6 @@ struct Stored {
     id: String,
     private_key: String,
     public_key: String,
-    owner_key: String,
 }
 
 /// Where it is, and its config.
@@ -126,15 +126,15 @@ impl Folder {
                 },
                 id: stored.id.clone(),
                 key: Identity::from_pkcs8(&from_base64(&stored.private_key).ok()?, &public_key).ok()?,
-                owner_key: stored.owner_key.clone(),
             })
         };
         read().map(Some).ok_or_else(|| format!("{} is damaged; enroll again", path.display()))
     }
 
-    /// Becomes `machine`, and forgets what the last one's owner said.
-    pub fn enroll(&self, machine: &Machine) -> Result<(), String> {
-        for old in [ACCESS, METRICS, ALERTS] {
+    /// Becomes `machine`, of the fleet that starts with `first`, and forgets
+    /// the last one's.
+    pub fn enroll(&self, machine: &Machine, first: &Signed) -> Result<(), String> {
+        for old in [ACCESS, FLEET, METRICS, ALERTS] {
             match fs::remove_file(self.path.join(old)) {
                 Err(error) if error.kind() != ErrorKind::NotFound => return Err(format!("{old}: {error}")),
                 _ => {}
@@ -144,6 +144,8 @@ impl Folder {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(format!("{SCRIPTS}: {error}")),
             _ => {}
         }
+        // Before the rest: a machine without it wouldn't know whose it is.
+        self.add_changes(std::slice::from_ref(first))?;
         self.write(
             MACHINE,
             &Stored {
@@ -151,7 +153,6 @@ impl Folder {
                 id: machine.id.clone(),
                 private_key: to_base64(machine.key.to_pkcs8()),
                 public_key: to_base64(machine.key.public_key()),
-                owner_key: machine.owner_key.clone(),
             },
         )
     }
@@ -181,14 +182,44 @@ impl Folder {
         Ok(ScriptFolder { path })
     }
 
+    /// The changes to its fleet that are known here. One that was cut off as
+    /// it was written was never gone by, and the relay has it. Anything else
+    /// that can't be read isn't passed over: it could be hiding that someone's
+    /// access was taken away.
+    pub fn changes(&self) -> Result<Vec<Signed>, String> {
+        let path = self.path.join(FLEET);
+        let failed = |error: std::io::Error| format!("{}: {error}", path.display());
+        let text = fs::read_to_string(&path).map_err(failed)?;
+        let whole = text.rfind('\n').map_or(0, |end| end + 1);
+        if whole < text.len() {
+            let file = OpenOptions::new().write(true).open(&path).map_err(failed)?;
+            file.set_len(whole as u64).map_err(failed)?;
+        }
+        let damaged = |_| format!("{} is damaged; enroll again", path.display());
+        text[..whole].lines().map(|line| serde_json::from_str(line).map_err(damaged)).collect()
+    }
+
+    /// Returns once they're on the disk.
+    pub fn add_changes(&self, changes: &[Signed]) -> Result<(), String> {
+        let path = self.path.join(FLEET);
+        let lines: String =
+            changes.iter().map(|change| serde_json::to_string(change).expect("a change is plain data") + "\n").collect();
+        let written = || {
+            let mut file = OpenOptions::new().create(true).append(true).mode(0o600).open(&path)?;
+            file.write_all(lines.as_bytes())?;
+            file.sync_all()
+        };
+        written().map_err(|error| format!("{}: {error}", path.display()))
+    }
+
     /// Nothing yet is fine. Something unreadable isn't: it could be hiding
-    /// that a share was revoked.
-    pub fn access<T: DeserializeOwned + Default>(&self) -> Result<T, String> {
+    /// that a share was used up.
+    pub fn notes<T: DeserializeOwned + Default>(&self) -> Result<T, String> {
         Ok(read(&self.path.join(ACCESS))?.unwrap_or_default())
     }
 
-    pub fn save_access(&self, access: &impl Serialize) -> Result<(), String> {
-        self.write(ACCESS, access)
+    pub fn save_notes(&self, notes: &impl Serialize) -> Result<(), String> {
+        self.write(ACCESS, notes)
     }
 
     fn write(&self, name: &str, value: &impl Serialize) -> Result<(), String> {
@@ -331,21 +362,31 @@ pub mod tests {
         let scratch = Scratch::new("state");
         let folder = Folder::open(&Paths::within(scratch.0.clone())).unwrap();
         assert!(folder.machine().unwrap().is_none());
-        folder.save_access(&vec![1]).unwrap();
+        folder.save_notes(&vec![1]).unwrap();
+        let change = |text: &str| Signed { statement: format!("hawk-fleet-v1\n{text}"), signature: "c2ln".into() };
+        folder.add_changes(&[change("another's")]).unwrap();
         let machine = Machine {
             pin: Pin::parse(&to_base64(&[7; 32])),
             id: "m1".into(),
             key: Identity::generate(),
-            owner_key: "owner".into(),
         };
-        folder.enroll(&machine).unwrap();
+        folder.enroll(&machine, &change("first")).unwrap();
         let back = folder.machine().unwrap().unwrap();
         assert_eq!((back.pin, back.id), (machine.pin, machine.id));
         assert_eq!(back.key.public_key(), machine.key.public_key());
-        // Another owner's revocations mean nothing now.
-        assert_eq!(folder.access::<Vec<u8>>().unwrap(), Vec::<u8>::new());
+        // Another fleet's changes mean nothing now.
+        assert_eq!(folder.notes::<Vec<u8>>().unwrap(), Vec::<u8>::new());
+        assert_eq!(folder.changes().unwrap(), [change("first")]);
+        folder.add_changes(&[change("second"), change("third")]).unwrap();
+        // The power went while it wrote the next.
+        let list = scratch.0.join(FLEET);
+        let mut file = OpenOptions::new().append(true).open(&list).unwrap();
+        file.write_all(b"{\"statement\":").unwrap();
+        assert_eq!(folder.changes().unwrap().len(), 3);
+        folder.add_changes(&[change("fourth")]).unwrap();
+        assert_eq!(folder.changes().unwrap().last(), Some(&change("fourth")));
         let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
-        assert_eq!((mode(&scratch.0), mode(&scratch.0.join(MACHINE))), (0o700, 0o600));
+        assert_eq!([&scratch.0, &scratch.0.join(MACHINE), &list].map(|path| mode(path)), [0o700, 0o600, 0o600]);
 
         assert!(Folder::open(&Paths::within(scratch.0.clone())).is_err_and(|error| error.contains("already running")));
         drop(folder);
@@ -359,7 +400,9 @@ pub mod tests {
         let folder = Folder::open(&Paths::within(scratch.0.clone())).unwrap();
         fs::write(scratch.0.join(ACCESS), "{").unwrap();
         fs::write(scratch.0.join(MACHINE), "{}").unwrap();
-        assert!(folder.access::<Vec<u8>>().is_err());
+        fs::write(scratch.0.join(FLEET), "{\n").unwrap();
+        assert!(folder.notes::<Vec<u8>>().is_err());
+        assert!(folder.changes().is_err());
         assert!(folder.machine().is_err());
     }
 }

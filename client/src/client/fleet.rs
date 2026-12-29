@@ -4,7 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{Act, Admission, Numbers, admission};
-use crate::protocol::{Command, Event, Machine, Role};
+use crate::may;
+use crate::protocol::{Command, Event, Machine};
 use crate::session::Reply;
 use crate::view::{Update, View};
 
@@ -13,7 +14,7 @@ use crate::view::{Update, View};
 pub(super) enum Purpose {
     #[default]
     Nothing,
-    /// The numbers of every machine that shares them.
+    /// The numbers of every machine whose numbers are shared.
     Numbers,
     /// The shell channel of these.
     Shells(HashSet<String>),
@@ -62,8 +63,8 @@ impl Fleet {
     pub fn wants(&self, machine: &Machine) -> bool {
         let wanted = match &self.purpose {
             Purpose::Nothing => false,
-            Purpose::Numbers => machine.has_metrics() && (machine.role == Role::Owner || machine.analytics),
-            Purpose::Shells(machines) => machines.contains(&machine.id) && machine.role.can_open_shells(),
+            Purpose::Numbers => machine.has_metrics() && machine.permissions.has(may::NUMBERS),
+            Purpose::Shells(machines) => machines.contains(&machine.id) && machine.permissions.has_shells(),
         };
         wanted
             && self.able

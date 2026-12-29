@@ -11,7 +11,8 @@ use serde_json::Value;
 
 use crate::account::Identity;
 use crate::crypto::{AesKey, CryptoError, TAG_LEN, counter_nonce, from_base64, hkdf, sha256, to_base64};
-use crate::protocol::{Answer, Role};
+use crate::fleet::Permissions;
+use crate::protocol::Answer;
 use crate::statement::{self, Signed};
 use crate::trust::TrustedMachine;
 
@@ -189,7 +190,7 @@ struct Receiving {
 }
 
 struct Keys {
-    role: Role,
+    permissions: Permissions,
     input: AesKey,
     counter: u64,
     wrap: AesKey,
@@ -221,6 +222,7 @@ impl ViewSession {
                 ("machine", &machine.id),
                 ("viewer", &to_base64(identity.public_key())),
                 ("ephemeral", &to_base64(public.as_ref())),
+                ("fleet_number", &machine.number.to_string()),
                 ("time", &time.to_string()),
             ],
         ));
@@ -236,9 +238,9 @@ impl ViewSession {
         &self.machine.id
     }
 
-    /// The role the machine gave, once it accepted.
-    pub fn role(&self) -> Option<Role> {
-        self.keys.as_ref().map(|keys| keys.role)
+    /// What the machine lets this viewer do, once it accepted.
+    pub fn permissions(&self) -> Option<&Permissions> {
+        self.keys.as_ref().map(|keys| &keys.permissions)
     }
 
     /// Whether that's the answer to this request, and not to one before it.
@@ -249,7 +251,7 @@ impl ViewSession {
     }
 
     /// Checks the machine's answer and derives the session's keys from it.
-    pub fn accept(&mut self, answer: &Answer) -> Result<Role, SessionError> {
+    pub fn accept(&mut self, answer: &Answer) -> Result<Permissions, SessionError> {
         if !statement::verify(&self.machine.key, &answer.statement, &answer.signature) {
             return Err(SessionError::BadSignature);
         }
@@ -259,20 +261,20 @@ impl ViewSession {
         if field("machine")? != self.machine.id || field("join")? != to_base64(&join_hash) {
             return Err(SessionError::Mismatch);
         }
-        let role = Role::parse(field("role")?).ok_or(SessionError::Mismatch)?;
+        let permissions = Permissions::read(field("permissions")?).ok_or(SessionError::Mismatch)?;
         let peer = from_base64(field("ephemeral")?).map_err(|_| SessionError::Mismatch)?;
         // An answer that was already used can't be used again.
         let exchange = self.exchange.take().ok_or(SessionError::Mismatch)?;
         let mut keys = agree_ephemeral(exchange, &UnparsedPublicKey::new(&ECDH_P256, peer), |shared| {
-            Keys::derive(shared, &join_hash, role)
+            Keys::derive(shared, &join_hash, permissions.clone())
         })
         .map_err(|_| SessionError::Mismatch)?;
-        // A dev viewer doesn't watch the screen, and is never given its key.
+        // Someone who may not watch the screen is never given its key.
         if !answer.wrapped_key.is_empty() {
             keys.add_stream_key(&answer.wrapped_key)?;
         }
         self.keys = Some(keys);
-        Ok(role)
+        Ok(permissions)
     }
 
     /// Takes the key the stream moved to.
@@ -317,14 +319,14 @@ impl ViewSession {
 }
 
 impl Keys {
-    fn derive(shared: &[u8], join_hash: &[u8; 32], role: Role) -> Self {
+    fn derive(shared: &[u8], join_hash: &[u8; 32], permissions: Permissions) -> Self {
         let keys = hkdf::<288>(shared, join_hash, "hawk-session-v1");
         let key = |index: usize| {
             let (keys, _) = keys.as_chunks::<32>();
             AesKey::new(&keys[index])
         };
         Self {
-            role,
+            permissions,
             input: key(0),
             counter: 0,
             wrap: key(1),

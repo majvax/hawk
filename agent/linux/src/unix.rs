@@ -145,8 +145,8 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
     let text = file.set_up(&wanted)?;
     if let (Some(relay), Some(code)) = (&relay, &setup.code) {
         // Whether there's a screen, it says once it runs.
-        let machine = runtime()?.block_on(relay::enroll(relay, pin, code, features(false)))?;
-        folder.enroll(&machine)?;
+        let (machine, first) = runtime()?.block_on(relay::enroll(relay, pin, code, features(false)))?;
+        folder.enroll(&machine, &first)?;
         println!("Enrolled. This machine's key fingerprint: {}", fingerprint(machine.key.public_key()));
     }
     file.save(&text)?;

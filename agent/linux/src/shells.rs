@@ -14,7 +14,9 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::access::{Access, Admission};
+use hawk_client::may;
+
+use crate::access::{Access, Admission, as_account};
 use crate::account::{Account, Accounts};
 use crate::config::Config;
 use crate::history::History;
@@ -181,7 +183,7 @@ impl Shells {
     /// Both the config and who asks have to allow it, every time: what a
     /// dashboard was told doesn't count.
     fn may_be_root(&self, who: &Admission) -> bool {
-        self.system && who.role == "owner"
+        self.system && who.may_as(may::TERMINAL, true)
     }
 
     /// For [`Self::on_event`]. Dropping the future loses nothing.
@@ -238,7 +240,9 @@ impl Shells {
             return if asked.op == op::ATTACH { failed("that shell has ended") } else { Vec::new() };
         };
         match asked.op {
-            op::ATTACH if shell.system && !may_be_root => return failed("the machine doesn't allow shells as root"),
+            op::ATTACH if !(if shell.system { may_be_root } else { who.may_as(may::TERMINAL, false) }) => {
+                return failed("you may not open that shell any more");
+            }
             op::ATTACH => return shell.attach(viewer, who, &header.id),
             // Another viewer of the same account may have it: closing it is
             // still this one's to ask, and nothing else.
@@ -270,7 +274,8 @@ impl Shells {
                         "attached": shell.viewer.is_some_and(|other| other != viewer) })
             })
             .collect();
-        let (user, root) = (self.accounts.user(), self.accounts.root().filter(|_| self.may_be_root(who)));
+        let user = self.accounts.user().filter(|_| who.may_as(may::TERMINAL, false));
+        let root = self.accounts.root().filter(|_| self.may_be_root(who));
         // By id: its name, and who may have it.
         let mut shells: BTreeMap<String, (String, Vec<&str>)> = BTreeMap::new();
         for (account, kind) in [(&user, USER), (&root, SYSTEM)] {
@@ -309,9 +314,10 @@ impl Shells {
     /// Whom a shell is asked for as, if they may have that.
     fn account(&self, who: &Admission, wanted: Option<&str>) -> Result<(Account, bool), &'static str> {
         match wanted.unwrap_or(USER) {
+            USER if !who.may_as(may::TERMINAL, false) => Err("you may not open a shell on this machine"),
             USER => Ok((self.accounts.user().ok_or(NOBODY)?, false)),
             SYSTEM if !self.system => Err("the machine's config doesn't allow shells as root"),
-            SYSTEM if !self.may_be_root(who) => Err("only the machine's owner can open a shell as root"),
+            SYSTEM if !self.may_be_root(who) => Err("you may not open a shell as root on this machine"),
             SYSTEM => Ok((self.accounts.root().ok_or("this machine's agent doesn't run as root")?, true)),
             _ => Err("the machine doesn't know that account"),
         }
@@ -349,7 +355,7 @@ impl Shells {
             name,
             owner: who.clone(),
             viewer: Some(viewer),
-            keep: header.keep && !self.keep.is_zero() && who.single_view.is_none(),
+            keep: header.keep && !self.keep.is_zero() && !who.once && who.may(may::TERMINAL_KEEP),
             pty,
             history: History::new(HISTORY),
             sent: 0,
@@ -392,7 +398,8 @@ impl Shells {
         self.shells.retain(|_, shell| {
             let told = shell.ended.is_some() && (shell.reported || !shell.keep);
             let forgotten = shell.viewer.is_none() && shell.left_at.elapsed() > keep;
-            !told && !forgotten && access.ended(&shell.owner, now).is_none()
+            let needed = as_account(may::TERMINAL, shell.system);
+            !told && !forgotten && access.ended(&shell.owner, &needed, now).is_none()
         });
     }
 
@@ -417,7 +424,7 @@ impl Shell {
         if let Some(previous) = self.viewer.replace(viewer).filter(|previous| *previous != viewer) {
             replies.push((previous, message(op::DETACHED, &json!({ "id": id }), &[])));
         }
-        self.owner = who.clone(); // a renewed share's dates, too
+        self.owner = who.clone();
         let (missed, truncated) = self.history.replay();
         (self.sent, self.acked) = (missed.len() as u64, 0);
         self.set_flow();
@@ -441,11 +448,13 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::access::tests::{Home, NOW, admission};
     use crate::account::tests::me;
+    use hawk_client::account::Identity;
     use serde_json::Value;
 
     fn who(key: &str) -> Admission {
-        Admission { key: key.into(), role: "owner", issued: 0, not_after: None, single_view: None, analytics: true }
+        admission(key, true, "")
     }
 
     fn shells(keep: u64) -> Shells {
@@ -494,7 +503,7 @@ mod tests {
         let (seen, code) = until(&mut shells, "never").await;
         assert!(seen.contains("33 101") && seen.contains("/dev/pts/") && seen.contains("xterm-256color /proc"), "{seen}");
         assert_eq!(code, Some(7));
-        shells.reap(&Access::default(), 0);
+        shells.reap(&Home::new().access, NOW);
         assert!(shells.shells.is_empty());
     }
 
@@ -520,7 +529,6 @@ mod tests {
         ask(&mut shells, 1, op::INPUT, json!({ "id": "a" }), b"echo be$((1))fore\n");
         until(&mut shells, "be1fore").await;
         shells.drop_viewers();
-        shells.reap(&Access::default(), 0);
 
         // Someone else can't find it, whatever they call it.
         let attach = message(op::ATTACH, &json!({ "id": "a" }), &[]);
@@ -595,13 +603,13 @@ mod tests {
     /// The config and the owner have to agree, and then the agent has to be
     /// able to. Trying it as root is tests/service.rs's.
     #[test]
-    fn root_is_for_the_owner_where_the_config_says_so() {
+    fn root_is_for_who_may_where_the_config_says_so() {
         let mut shells = shells(60);
-        let guest = Admission { role: "dev", ..who("guest") };
+        let guest = admission("guest", false, "terminal.open@user");
         let refused = |shells: &Shells, who: &Admission| shells.account(who, Some(SYSTEM)).unwrap_err();
         assert!(refused(&shells, &who("me")).contains("config"));
         shells.system = true;
-        assert!(refused(&shells, &guest).contains("owner"));
+        assert!(refused(&shells, &guest).contains("as root"));
         assert!(refused(&shells, &who("me")).contains("doesn't run as root"));
         shells.accounts = Accounts::Service { otherwise: None };
         assert_eq!(shells.account(&who("me"), Some(SYSTEM)).unwrap().0.uid, 0);
@@ -611,6 +619,24 @@ mod tests {
             listed["shells"].as_array().unwrap().iter().any(|shell| shell["accounts"].as_array().unwrap().contains(&json!(SYSTEM)))
         };
         assert!(accounts(&who("me")) && !accounts(&guest));
+    }
+
+    #[tokio::test]
+    async fn a_shell_ends_with_the_permission_for_it() {
+        let mut shells = shells(60);
+        let (mut home, guest) = (Home::new(), Identity::generate());
+        let open = |id: &str| message(op::OPEN, &json!({ "id": id, "keep": true }), &[]);
+        home.share(&guest, "screen.watch", &[]);
+        assert_eq!(shells.handle(1, &home.admit(&guest).unwrap(), open("a"))[0].1.op, op::ERROR);
+        home.share(&guest, "terminal.open@user", &[]);
+        let who = home.admit(&guest).unwrap();
+        assert_eq!(shells.handle(1, &who, open("a"))[0].1.op, op::OPENED);
+        assert!(!shells.shells.values().next().unwrap().keep, "that's another permission");
+        shells.reap(&home.access, NOW);
+        assert_eq!(shells.shells.len(), 1);
+        home.share(&guest, "screen.watch,scripts.run@user", &[]);
+        shells.reap(&home.access, NOW);
+        assert!(shells.shells.is_empty());
     }
 
     #[test]

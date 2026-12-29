@@ -1,6 +1,6 @@
 //! The one-time code a new machine is added with. It's made on the owner's
-//! device, and the relay only sees its hash: the code is how the machine and
-//! the owner check each other's keys without trusting the relay.
+//! device, and the relay only sees its hash: the code is how the machine knows
+//! the fleet it's for, and the owner the machine, without trusting the relay.
 
 use crate::crypto::{from_base64, hkdf, hmac, hmac_matches, random, sha256, to_base64};
 
@@ -10,6 +10,9 @@ const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// 125 bits: enough that the relay, which sees the code's hash and both
 /// bindings, can't guess it.
 const LENGTH: usize = 25;
+
+const FLEET: &str = "hawk-enroll-fleet-v1";
+const MACHINE: &str = "hawk-enroll-machine-v1";
 
 /// In its canonical form.
 #[derive(Clone, PartialEq, Eq)]
@@ -39,16 +42,29 @@ impl Code {
         to_base64(&sha256(self.0.as_bytes()))
     }
 
-    /// Base64: proves to the machine that whoever made the code has this key.
-    pub fn owner_binding(&self, owner_key: &[u8]) -> String {
-        to_base64(&hmac(self.key().as_slice(), &bound("hawk-enroll-owner-v1", owner_key)))
+    /// Base64: tells the machine that the code is for the fleet that starts
+    /// with this change, so for no other owner's.
+    pub fn fleet_binding(&self, first: &str) -> String {
+        to_base64(&hmac(self.key().as_slice(), &bound(FLEET, &sha256(first.as_bytes()))))
+    }
+
+    /// The machine's side of that: whether it is what whoever made the code
+    /// said. `binding` is base64, from the relay.
+    pub fn is_for(&self, first: &str, binding: &str) -> bool {
+        let Ok(binding) = from_base64(binding) else { return false };
+        hmac_matches(self.key().as_slice(), &bound(FLEET, &sha256(first.as_bytes())), &binding)
+    }
+
+    /// Base64: proves that the machine with this key had the code.
+    pub fn machine_binding(&self, machine_key: &[u8]) -> String {
+        to_base64(&hmac(self.key().as_slice(), &bound(MACHINE, machine_key)))
     }
 
     /// Whether the machine with this key had the code. Both are base64, from
     /// the relay.
     pub fn was_used_by(&self, machine_key: &str, binding: &str) -> bool {
         let (Ok(key), Ok(binding)) = (from_base64(machine_key), from_base64(binding)) else { return false };
-        hmac_matches(self.key().as_slice(), &bound("hawk-enroll-machine-v1", &key), &binding)
+        hmac_matches(self.key().as_slice(), &bound(MACHINE, &key), &binding)
     }
 
     fn key(&self) -> impl std::ops::Deref<Target = [u8; 32]> {
@@ -69,8 +85,8 @@ impl std::fmt::Display for Code {
     }
 }
 
-fn bound(context: &str, key: &[u8]) -> Vec<u8> {
-    [context.as_bytes(), &[0], key].concat()
+fn bound(context: &str, what: &[u8]) -> Vec<u8> {
+    [context.as_bytes(), &[0], what].concat()
 }
 
 #[cfg(test)]
@@ -85,5 +101,19 @@ mod tests {
         assert!(Code::parse(&format!(" {} ", text.to_lowercase())) == code);
         assert!(Code::parse("oil-0") == Code::parse("0110"));
         assert!(Code::generate() != code);
+    }
+
+    #[test]
+    fn a_code_is_for_one_fleet_and_one_machine() {
+        let (code, other) = (Code::generate(), Code::generate());
+        let binding = code.fleet_binding("the first change");
+        assert!(code.is_for("the first change", &binding));
+        assert!(!code.is_for("another", &binding) && !other.is_for("the first change", &binding));
+        assert!(!code.is_for("the first change", "no base64"));
+        let bound = code.machine_binding(b"its key");
+        assert!(code.was_used_by(&to_base64(b"its key"), &bound));
+        assert!(!code.was_used_by(&to_base64(b"another"), &bound) && !other.was_used_by(&to_base64(b"its key"), &bound));
+        // Neither passes for the other.
+        assert!(!code.is_for("its key", &bound));
     }
 }

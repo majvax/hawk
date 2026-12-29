@@ -105,7 +105,7 @@ async fn run(api: &Arc<Api>, me: SignedIn, options: &Options) -> Result<(), Box<
     let Some(wanted) = &options.machine else {
         for machine in &machines {
             let state = if machine.online { "online" } else { "offline" };
-            println!("{}\t{}\t{state}\t{:?}\t{}", machine.id, machine.name, machine.role, machine.owner_email);
+            println!("{}\t{}\t{state}\t{}\t{}", machine.id, machine.name, machine.permissions, machine.owner_email);
         }
         return Ok(());
     };
@@ -132,9 +132,9 @@ async fn run(api: &Arc<Api>, me: SignedIn, options: &Options) -> Result<(), Box<
             News::Reconnecting { wait, reason } => eprintln!("{reason}; trying again in {} s", wait.as_secs_f32().ceil()),
             // An app remembers this key; this only shows it.
             News::OwnerSeen { email, key } => eprintln!("{email}'s key, to compare with them: {}", fingerprint(&key)),
-            News::View(Update::Accepted { role, .. }) => {
-                eprintln!("watching {} as {role:?}", machine.name);
-                accepted = role.can_control();
+            News::View(Update::Accepted { permissions, .. }) => {
+                eprintln!("watching {} with {permissions}", machine.name);
+                accepted = permissions.has(hawk_client::may::CONTROL);
             }
             News::View(Update::Ended) => eprintln!("the machine went away; waiting for it"),
             News::View(Update::Elevated(true)) => elevated = true,

@@ -8,12 +8,15 @@ use hawk_client::account::Identity;
 use hawk_client::crypto::{
     AesKey, counter_nonce, fingerprint, from_base64, hkdf, is_public_key, random, sha256, to_base64,
 };
+use hawk_client::fleet::Permissions;
 use hawk_client::statement::{self, Signed};
 use ring::agreement::{ECDH_P256, EphemeralPrivateKey, UnparsedPublicKey, agree_ephemeral};
 use ring::rand::SystemRandom;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::{Value, json};
+
+use hawk_client::may;
 
 use crate::access::{Access, Admission};
 use crate::metrics::Target;
@@ -114,22 +117,12 @@ struct Viewer {
 }
 
 impl Viewer {
-    /// A dev share has shells, and no screen.
     fn may_watch(&self) -> bool {
-        self.admission.role != "dev"
+        self.admission.may(may::WATCH)
     }
 
-    fn may_use_files(&self) -> bool {
-        self.may_control() || self.admission.may_open_shells()
-    }
-
-    fn may_control(&self) -> bool {
-        matches!(self.admission.role, "owner" | "control")
-    }
-
-    /// With control they could from the screen, and with a shell from there.
-    fn may_end_processes(&self) -> bool {
-        self.may_control() || self.admission.may_open_shells()
+    fn has(&self) -> &Permissions {
+        &self.admission.permissions
     }
 
     /// The stream's key, for this viewer's eyes only.
@@ -199,31 +192,29 @@ impl Hub {
     }
 
     /// Lets a viewer in, or doesn't: what to answer, and whether `access`
-    /// has something new to save.
+    /// has something new to keep.
     pub fn join(
         &mut self,
-        machine: (&str, &Identity, &str),
+        machine: (&str, &Identity),
         access: &mut Access,
         viewer: u64,
         request: &Signed,
-        grant: Option<&Signed>,
         now: i64,
     ) -> (Value, bool) {
-        match self.admit(machine, access, viewer, request, grant, now) {
-            Ok((answer, news)) => (answer, news),
-            Err(reason) => (reject(viewer, reason), false),
-        }
+        let mut news = false;
+        let answer = self.admit(machine, access, viewer, request, now, &mut news);
+        (answer.unwrap_or_else(|reason| reject(viewer, reason)), news)
     }
 
     fn admit(
         &mut self,
-        (machine, key, owner_key): (&str, &Identity, &str),
+        (machine, key): (&str, &Identity),
         access: &mut Access,
         viewer: u64,
         request: &Signed,
-        grant: Option<&Signed>,
         now: i64,
-    ) -> Result<(Value, bool), &'static str> {
+        news: &mut bool,
+    ) -> Result<Value, &'static str> {
         // Whoever asks again starts over, let in or not.
         self.viewers.remove(&viewer);
         let fields = statement::parse(&request.statement, "hawk-join-v1")
@@ -237,7 +228,10 @@ impl Hub {
         if !statement::verify(&viewer_key, &request.statement, &request.signature) {
             return Err("the join request isn't signed by its viewer");
         }
-        let (admission, news) = access.admit(machine, owner_key, fields["viewer"], grant, now)?;
+        let newest = fields.get("fleet_number").and_then(|number| number.parse().ok()).ok_or("malformed join request")?;
+        let (admission, more) = access.admit(fields["viewer"], newest, now);
+        *news = more;
+        let admission = admission?;
 
         let exchange =
             EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).map_err(|_| "key exchange failed")?;
@@ -255,10 +249,10 @@ impl Hub {
                 ("machine", machine),
                 ("join", &to_base64(&hash)),
                 ("ephemeral", &to_base64(public.as_ref())),
-                ("role", admission.role),
+                ("permissions", &admission.permissions.to_string()),
             ],
         ));
-        tracing::info!("viewer {viewer} ({}) let in as {}", fingerprint(&viewer_key), admission.role);
+        tracing::info!("viewer {viewer} ({}) let in to {}", fingerprint(&viewer_key), admission.permissions);
         let session = Viewer {
             admission,
             requests: nth(0),
@@ -270,42 +264,50 @@ impl Hub {
             metrics: Replies::new(nth(5)),
             config: Replies::new(nth(7)),
         };
-        let analytics = self.allows.metrics && session.admission.analytics;
-        let shell = self.allows.shells && session.admission.may_open_shells();
-        let files = self.allows.files && session.may_use_files();
+        let analytics = self.allows.metrics && session.has().has_health();
+        let shell = self.allows.shells && session.has().has_shells();
+        let files = self.allows.files && session.has().has_files();
         let wrapped = self.stream.as_ref().filter(|_| session.may_watch()).map(|stream| session.wrap(stream));
         self.viewers.insert(viewer, session);
         let accept = json!({
             "type": "viewer_accept", "viewer": viewer, "statement": answer.statement, "signature": answer.signature,
             "wrapped_key": wrapped.unwrap_or_default(), "clipboard": "off", "files": files, "analytics": analytics, "shell": shell,
         });
-        Ok((accept, news))
+        Ok(accept)
     }
 
     pub fn leave(&mut self, viewer: u64) -> Option<Admission> {
         self.viewers.remove(&viewer).map(|viewer| viewer.admission)
     }
 
-    /// Turns away everyone who may no longer stay, and what to tell the relay.
-    pub fn turn_away(&mut self, access: &Access, now: i64) -> Vec<(u64, Value)> {
-        let mut refused = Vec::new();
-        self.viewers.retain(|id, viewer| match access.ended(&viewer.admission, now) {
-            Some(reason) => {
-                refused.push((*id, reject(*id, reason)));
-                false
+    /// Goes by what everyone here may do now, and turns away who may do nothing
+    /// any more: those, with what to tell the relay, and whether anyone can't
+    /// watch who could.
+    pub fn turn_away(&mut self, access: &Access, now: i64) -> (Vec<(u64, Value)>, bool) {
+        let (mut refused, mut fewer) = (Vec::new(), false);
+        self.viewers.retain(|id, viewer| {
+            let watched = viewer.may_watch();
+            match access.again(&viewer.admission, now) {
+                Ok(admission) => viewer.admission = admission,
+                Err(reason) => {
+                    refused.push((*id, reject(*id, reason)));
+                    fewer |= watched;
+                    return false;
+                }
             }
-            None => true,
+            fewer |= watched && !viewer.may_watch();
+            true
         });
-        refused
+        (refused, fewer)
     }
 
     pub fn admission(&self, viewer: u64) -> Option<&Admission> {
         self.viewers.get(&viewer).map(|viewer| &viewer.admission)
     }
 
-    /// What someone who may control this machine sealed as `kind`.
-    pub fn open_control(&mut self, viewer: u64, sealed: &str, kind: &[u8]) -> Option<Vec<u8>> {
-        self.viewers.get(&viewer).filter(|viewer| viewer.may_control())?;
+    /// What someone who has this permission sealed as `kind`.
+    pub fn open_with(&mut self, viewer: u64, permission: &str, sealed: &str, kind: &[u8]) -> Option<Vec<u8>> {
+        self.viewers.get(&viewer).filter(|viewer| viewer.admission.may(permission))?;
         self.open_as(viewer, sealed, kind)
     }
 
@@ -324,13 +326,14 @@ impl Hub {
         Some(plain)
     }
 
-    /// A viewer's message on a channel they may use.
+    /// A viewer's message on a channel they may use, for something or other:
+    /// what it asks is for whoever does it to check.
     pub fn open(&mut self, viewer: u64, channel: Channel, sealed: &str) -> Option<Message> {
         let who = self.viewers.get(&viewer)?;
         let may = match channel {
-            Channel::File => self.allows.files && who.may_use_files(),
-            Channel::Shell => self.allows.shells && who.admission.may_open_shells(),
-            Channel::Metrics => self.allows.metrics && who.admission.analytics,
+            Channel::File => self.allows.files && who.has().has_files(),
+            Channel::Shell => self.allows.shells && who.has().has_shells(),
+            Channel::Metrics => self.allows.metrics && who.has().has_health(),
             Channel::Config => false,
         };
         if !may {
@@ -357,15 +360,14 @@ impl Hub {
         Some(json!({ "type": channel.name(), "viewer": viewer, "sealed": replies.seal(&plain, channel.kind()) }))
     }
 
-    /// The change the owner wants made to this machine's config.
+    /// The change a viewer wants made to this machine's config.
     pub fn open_config_set(&mut self, viewer: u64, sealed: &str) -> Option<Vec<u8>> {
-        self.admission(viewer).filter(|who| who.role == "owner")?;
-        self.open_as(viewer, sealed, CONFIG_SET)
+        self.open_with(viewer, may::CONFIG_CHANGE, sealed, CONFIG_SET)
     }
 
     /// The process a viewer wants ended.
     pub fn open_end_process(&mut self, viewer: u64, sealed: &str) -> Option<Target> {
-        self.viewers.get(&viewer).filter(|viewer| viewer.may_end_processes())?;
+        self.viewers.get(&viewer).filter(|viewer| viewer.has().has_as_any(may::END_PROCESSES))?;
         serde_json::from_slice(&self.open_as(viewer, sealed, END_PROCESS)?).ok()
     }
 
@@ -392,8 +394,9 @@ fn reject(viewer: u64, reason: &str) -> Value {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     Challenge { nonce: String },
-    Enrolled { machine_id: String, owner_key: String, owner_binding: String },
-    ViewerJoin { viewer: u64, statement: String, signature: String, grant: Option<Signed> },
+    /// The first change of its fleet, and the code's word for it.
+    Enrolled { machine_id: String, fleet: Signed, binding: String },
+    ViewerJoin { viewer: u64, statement: String, signature: String },
     ViewerLeft { viewer: u64 },
     File { viewer: u64, sealed: String },
     Shell { viewer: u64, sealed: String },
@@ -411,10 +414,11 @@ pub enum Command {
     /// Auto's, from the relay.
     Bitrate { bitrate: u32 },
     Ping { viewer: u64, nonce: String },
-    Revocations { revocations: Vec<Signed> },
+    /// More of the fleet's list, and whether there's yet more to come.
+    FleetChanges { changes: Vec<Signed>, more: bool },
     ScriptResultKept { run: String },
     /// One left for this computer, base64, and who left it (waiting.rs).
-    WaitingScript { run: String, statement: String, signature: String, grant: Option<Signed>, sealed: String },
+    WaitingScript { run: String, statement: String, signature: String, sealed: String },
     WaitingScriptWithdrawn { run: String, by: String },
     #[serde(untagged)]
     Other(IgnoredAny),
@@ -423,7 +427,8 @@ pub enum Command {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::access::tests::{grant, revocation};
+    use crate::access::tests::Home;
+    use hawk_client::fleet::Fleet;
     use hawk_client::protocol::{Answer, Machine};
     use hawk_client::session::{Reply, Request, ViewSession};
     use hawk_client::trust;
@@ -431,36 +436,33 @@ mod tests {
     const NOW: i64 = 1_800_000_000;
 
     struct Setting {
-        key: Identity,
-        owner: Identity,
-        access: Access,
+        home: Home,
         hub: Hub,
     }
 
     impl Setting {
         fn new() -> Self {
-            Self { key: Identity::generate(), owner: Identity::generate(), access: Access::default(), hub: Hub::new(Allows { shells: true, ..Allows::default() }) }
+            Self { home: Home::new(), hub: Hub::new(Allows { shells: true, ..Allows::default() }) }
         }
 
         /// The viewer's side of a session, from the code the apps use.
         fn view(&self, identity: &Identity) -> ViewSession {
-            let key = to_base64(self.key.public_key());
-            let endorsement = self.owner.sign(statement::machine("m1", &key)).signature;
-            let role = if identity.public_key() == self.owner.public_key() { "owner" } else { "dev" };
+            let fleet = Fleet::read(&self.home.changes).0.unwrap();
             let machine: Machine = serde_json::from_value(json!({
-                "id": "m1", "name": "box", "hostname": "box", "ownerEmail": "o@example.com", "role": role,
-                "online": true, "connectedAt": null, "lastSeenAt": null, "keyStorage": "software",
-                "accessExpiresAt": null, "singleView": false, "viewers": null, "publicKey": key,
-                "ownerPublicKey": to_base64(self.owner.public_key()), "endorsement": endorsement,
-                "enrollCodeHash": null, "enrollBinding": null, "granted": true,
+                "id": "m1", "name": "box", "hostname": "box", "ownerEmail": "o@example.com",
+                "owner": identity.public_key() == self.home.owner.public_key(), "fleet": "home", "permissions": [],
+                "online": true,
             }))
             .unwrap();
-            ViewSession::start(identity, trust::check(identity, &machine, None).unwrap())
+            ViewSession::start(identity, trust::check(identity, &machine, &fleet, None).unwrap())
         }
 
-        fn join(&mut self, viewer: u64, request: &Signed, grant: Option<&Signed>) -> Value {
-            let owner = to_base64(self.owner.public_key());
-            self.hub.join(("m1", &self.key, &owner), &mut self.access, viewer, request, grant, NOW).0
+        fn owners_view(&self) -> ViewSession {
+            self.view(&self.home.owner)
+        }
+
+        fn join(&mut self, viewer: u64, request: &Signed) -> Value {
+            self.hub.join(("m1", &self.home.machine), &mut self.home.access, viewer, request, NOW).0
         }
     }
 
@@ -476,9 +478,8 @@ mod tests {
     #[test]
     fn a_viewer_and_the_machine_understand_each_other() {
         let mut setting = Setting::new();
-        let owner = Identity::from_pkcs8(setting.owner.to_pkcs8(), setting.owner.public_key()).unwrap();
-        let mut view = setting.view(&owner);
-        let accept = setting.join(1, view.join(), None);
+        let mut view = setting.owners_view();
+        let accept = setting.join(1, view.join());
         view.accept(&answer(&accept)).unwrap();
 
         let sealed = view.seal_message(Request::Shell, 2, &json!({ "id": "a" }), b"ls\n").unwrap();
@@ -504,15 +505,14 @@ mod tests {
         setting.hub = Hub::new(Allows { metrics: true, ..Allows::default() });
         let guest = Identity::generate();
         let ask = |view: &mut ViewSession| view.seal_message(Request::Metrics, 1, &json!({}), b"").unwrap();
-        for (viewer, analytics) in [(1, "0"), (2, "1")] {
-            let changes = [("analytics", analytics), ("issued", if viewer == 1 { "1000" } else { "2000" })];
-            let grant = grant(&setting.owner, &to_base64(guest.public_key()), &changes);
+        for (viewer, permissions, allowed) in [(1, "terminal.open@user", false), (2, "health.processes", true)] {
+            setting.home.share(&guest, permissions, &[]);
             let mut view = setting.view(&guest);
-            let accept = setting.join(viewer, view.join(), Some(&grant));
-            assert_eq!(accept["analytics"], json!(analytics == "1"));
+            let accept = setting.join(viewer, view.join());
+            assert_eq!(accept["analytics"], json!(allowed));
             view.accept(&answer(&accept)).unwrap();
-            assert_eq!(setting.hub.open(viewer, Channel::Metrics, &ask(&mut view)).is_some(), analytics == "1");
-            if analytics == "1" {
+            assert_eq!(setting.hub.open(viewer, Channel::Metrics, &ask(&mut view)).is_some(), allowed);
+            if allowed {
                 let sample = Message { op: 18, header: b"{}".to_vec(), data: b"{}".to_vec() };
                 let sealed = setting.hub.seal(viewer, Channel::Metrics, &sample).unwrap();
                 assert_eq!(sealed["type"], "metrics");
@@ -529,14 +529,16 @@ mod tests {
     fn each_share_may_do_what_it_says() {
         let mut setting = Setting::new();
         setting.hub = Hub::new(Allows { screen: true, metrics: true, shells: true, files: true });
-        let owner = Identity::from_pkcs8(setting.owner.to_pkcs8(), setting.owner.public_key()).unwrap();
-        let may = |setting: &mut Setting, viewer: u64, role: &str| {
-            let guest = Identity::generate();
-            let grant = grant(&setting.owner, &to_base64(guest.public_key()), &[("role", role)]);
-            let (who, grant) = if role == "owner" { (&owner, None) } else { (&guest, Some(&grant)) };
-            let mut view = setting.view(who);
-            let accept = setting.join(viewer, view.join(), grant);
-            assert_eq!(accept["type"], "viewer_accept", "{role}: {accept}");
+        let may = |setting: &mut Setting, viewer: u64, permissions: &str| {
+            let mut view = if permissions == "owner" {
+                setting.owners_view()
+            } else {
+                let guest = Identity::generate();
+                setting.home.share(&guest, permissions, &[]);
+                setting.view(&guest)
+            };
+            let accept = setting.join(viewer, view.join());
+            assert_eq!(accept["type"], "viewer_accept", "{permissions}: {accept}");
             view.accept(&answer(&accept)).unwrap();
             let end = view.seal(Request::EndProcess, br#"{"pid":1,"started":2}"#).unwrap();
             let get = view.seal(Request::ConfigGet, b"").unwrap();
@@ -546,11 +548,11 @@ mod tests {
             let may = [
                 accept["wrapped_key"] != "",
                 hub.open_end_process(viewer, &end).is_some(),
-                hub.open_control(viewer, &get, CONFIG_GET).is_some(),
+                hub.open_with(viewer, may::CONFIG_SEE, &get, CONFIG_GET).is_some(),
                 hub.open_config_set(viewer, &set).is_some(),
                 hub.open(viewer, Channel::Shell, &shell).is_some(),
             ];
-            assert_eq!(accept["shell"], json!(may[4]), "{role}");
+            assert_eq!(accept["shell"], json!(may[4]), "{permissions}");
             // It answers with its config under a key of its own.
             let reply = Message { op: 0, header: b"{}".to_vec(), data: Vec::new() };
             let sealed = hub.seal(viewer, Channel::Config, &reply).unwrap();
@@ -560,23 +562,22 @@ mod tests {
         };
         // Watch, end a process, read the config, change it, open a shell.
         assert_eq!(may(&mut setting, 1, "owner"), [true; 5]);
-        assert_eq!(may(&mut setting, 2, "control"), [true, true, true, false, false]);
-        assert_eq!(may(&mut setting, 3, "view"), [true, false, false, false, false]);
-        assert_eq!(may(&mut setting, 4, "dev"), [false, true, false, false, true]);
+        assert_eq!(may(&mut setting, 2, "screen.watch,health.end@user,config.see"), [true, true, true, false, false]);
+        assert_eq!(may(&mut setting, 3, "screen.watch"), [true, false, false, false, false]);
+        assert_eq!(may(&mut setting, 4, "terminal.open@user,config.change"), [false, false, false, true, true]);
         // Not even the owner, where the config has shells off.
         setting.hub.allows.shells = false;
         assert_eq!(may(&mut setting, 5, "owner"), [true, true, true, true, false]);
-        assert_eq!(may(&mut setting, 6, "dev"), [false, true, false, false, false]);
+        assert_eq!(may(&mut setting, 6, "scripts.run@user"), [false; 5]);
     }
 
     #[test]
     fn files_have_a_channel_of_their_own_unless_they_are_off() {
         let mut setting = Setting::new();
-        let owner = Identity::from_pkcs8(setting.owner.to_pkcs8(), setting.owner.public_key()).unwrap();
         for files in [false, true] {
             setting.hub = Hub::new(Allows { files, ..Allows::default() });
-            let mut view = setting.view(&owner);
-            let accept = setting.join(1, view.join(), None);
+            let mut view = setting.owners_view();
+            let accept = setting.join(1, view.join());
             assert_eq!(accept["files"], json!(files));
             view.accept(&answer(&accept)).unwrap();
             let mut ask = |request| view.seal_message(request, 1, &json!({}), b"").unwrap();
@@ -590,28 +591,27 @@ mod tests {
     fn only_who_may_watch_gets_the_pictures_and_only_until_they_leave() {
         let mut setting = Setting::new();
         setting.hub = Hub::new(Allows { screen: true, shells: true, ..Allows::default() });
-        let owner = Identity::from_pkcs8(setting.owner.to_pkcs8(), setting.owner.public_key()).unwrap();
-        let mut view = setting.view(&owner);
+        let mut view = setting.owners_view();
         assert!(!setting.hub.watched());
-        let accept = setting.join(1, view.join(), None);
+        let accept = setting.join(1, view.join());
         view.accept(&answer(&accept)).unwrap();
         assert!(setting.hub.watched());
         let first = setting.hub.seal_picture(true, 7, b"a picture").unwrap();
         let opened = view.open_frame(&first).unwrap();
         assert_eq!((opened.keyframe, opened.timestamp, opened.data.as_slice()), (true, 7, b"a picture".as_slice()));
 
-        // A dev share has shells, and neither pictures nor the pointer.
+        // Someone with only terminals gets neither pictures nor the pointer.
         let guest = Identity::generate();
-        let grant = grant(&setting.owner, &to_base64(guest.public_key()), &[("role", "dev")]);
+        setting.home.share(&guest, "terminal.open@user", &[]);
         let mut dev = setting.view(&guest);
-        let accept = setting.join(2, dev.join(), Some(&grant));
+        let accept = setting.join(2, dev.join());
         assert_eq!((&accept["type"], &accept["wrapped_key"]), (&json!("viewer_accept"), &json!("")));
         dev.accept(&answer(&accept)).unwrap();
         let click = br#"{"kind":"mouse_button","button":"left","down":true}"#;
-        assert_eq!(setting.hub.open_control(2, &dev.seal(Request::Input, click).unwrap(), INPUT), None);
+        assert_eq!(setting.hub.open_with(2, may::CONTROL, &dev.seal(Request::Input, click).unwrap(), INPUT), None);
         let sealed = view.seal(Request::Input, click).unwrap();
-        assert_eq!(setting.hub.open_control(1, &sealed, QUALITY), None, "sealed as something else");
-        assert_eq!(setting.hub.open_control(1, &sealed, INPUT).as_deref(), Some(click.as_slice()));
+        assert_eq!(setting.hub.open_with(1, may::CONTROL, &sealed, QUALITY), None, "sealed as something else");
+        assert_eq!(setting.hub.open_with(1, may::CONTROL, &sealed, INPUT).as_deref(), Some(click.as_slice()));
 
         setting.hub.leave(2).unwrap();
         let news = setting.hub.rekey();
@@ -623,22 +623,26 @@ mod tests {
     }
 
     #[test]
-    fn a_join_has_to_be_its_viewers_own_and_a_revoked_one_is_put_out() {
+    fn a_join_has_to_be_its_viewers_own_and_who_has_nothing_left_is_put_out() {
         let mut setting = Setting::new();
+        setting.hub = Hub::new(Allows { screen: true, shells: true, ..Allows::default() });
         let guest = Identity::generate();
-        let guest_key = to_base64(guest.public_key());
         let view = setting.view(&guest);
-        assert_eq!(setting.join(1, view.join(), None)["type"], "viewer_reject");
-        let grant = grant(&setting.owner, &guest_key, &[]);
+        assert_eq!(setting.join(1, view.join())["type"], "viewer_reject");
+        setting.home.share(&guest, "screen.watch,terminal.open@user", &[]);
         let forged = Identity::generate().sign(view.join().statement.clone());
-        assert_eq!(setting.join(1, &forged, Some(&grant))["type"], "viewer_reject");
+        assert_eq!(setting.join(1, &forged)["type"], "viewer_reject");
         assert!(setting.hub.viewers.is_empty());
-        assert_eq!(setting.join(1, view.join(), Some(&grant))["type"], "viewer_accept");
-        assert!(setting.hub.turn_away(&setting.access, NOW).is_empty());
+        assert_eq!(setting.join(1, view.join())["type"], "viewer_accept");
+        assert_eq!(setting.hub.turn_away(&setting.home.access, NOW), (Vec::new(), false));
 
-        let owner_key = to_base64(setting.owner.public_key());
-        setting.access.revoke("m1", &owner_key, &[revocation(&setting.owner, &guest_key, "1000")]);
-        let refused = setting.hub.turn_away(&setting.access, NOW);
+        // They stay with what they have left.
+        setting.home.share(&guest, "terminal.open@user", &[]);
+        assert_eq!(setting.hub.turn_away(&setting.home.access, NOW), (Vec::new(), true));
+        assert!(!setting.hub.watched() && setting.hub.admission(1).unwrap().may("terminal.open@user"));
+        let id = hawk_client::fleets::shares(&Fleet::read(&setting.home.changes).0.unwrap(), "m1").remove(0).id;
+        setting.home.change("remove-group", &[("id", &id)]);
+        let (refused, _) = setting.hub.turn_away(&setting.home.access, NOW);
         assert_eq!((refused[0].0, &refused[0].1["type"]), (1, &json!("viewer_reject")));
         assert!(setting.hub.admission(1).is_none());
     }
@@ -652,7 +656,7 @@ mod tests {
         assert!(matches!(read(r#"{"type":"viewer_left","viewer":3}"#), Command::ViewerLeft { viewer: 3 }));
         assert!(matches!(
             read(r#"{"type":"viewer_join","viewer":3,"statement":"s","signature":"x"}"#),
-            Command::ViewerJoin { grant: None, .. }
+            Command::ViewerJoin { viewer: 3, .. }
         ));
     }
 }

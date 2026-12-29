@@ -30,7 +30,9 @@ import {
 } from "../../dashboard/src/security/crypto.js";
 
 (globalThis as { window?: unknown }).window ??= globalThis;
-const { ViewSession, binding, codeHash, signGrant, signRevocation } = await import("../../dashboard/src/security/e2e.js");
+const { ViewSession, binding, codeHash, fleetBinding } = await import("../../dashboard/src/security/e2e.js");
+const { Fleet, createFleet } = await import("../../dashboard/src/security/fleet.js");
+const { shareFields } = await import("../../dashboard/src/security/lists.js");
 const { signUp, storeKeyOf } = await import("../../dashboard/src/security/keys.js");
 const { sealSaved } = await import("../../dashboard/src/scripts/saved.js");
 const { boundTo, handKey } = await import("../../dashboard/src/scripts/copies.js");
@@ -100,7 +102,7 @@ const identity = { userId: 1, email, privateKey: viewerKeys.privateKey, publicKe
 const subtle = crypto.subtle as unknown as { generateKey: (...args: unknown[]) => Promise<CryptoKeyPair> };
 const generateKey = subtle.generateKey.bind(crypto.subtle);
 subtle.generateKey = (algorithm, _extractable, usages) => generateKey(algorithm, true, usages);
-const session = await ViewSession.start(identity, machine, machineKey);
+const session = await ViewSession.start(identity, machine, { machineKey, number: 3 });
 subtle.generateKey = generateKey;
 const viewerExchange = (session as unknown as { exchangeKey: CryptoKeyPair }).exchangeKey;
 const machineExchange = await generateExchangeKey();
@@ -117,7 +119,7 @@ const wrappedKey = toBase64(
 const accept = statement("hawk-accept-v1", [
   ["machine", machine],
   ["join", toBase64(joinHash)],
-  ["role", "owner"],
+  ["permissions", "*,*@*"],
   ["ephemeral", toBase64(await exportPublicKey(machineExchange.publicKey))],
 ]);
 const answer = { statement: accept, signature: toBase64(await sign(machineKeys.privateKey, accept)), wrappedKey };
@@ -207,17 +209,28 @@ const messageReplies = [
   await reply("clipboard_image", 8, 1, "hawk-clipboard-image-v1", message),
 ].map((entry) => ({ ...entry, op: 9, header, text: "data" }));
 
-const endorsed = statement("hawk-machine-v1", [
-  ["machine", machine],
-  ["key", toBase64(machineKey)],
-]);
+// --- The fleet it's in, and sharing it ---------------------------------------
 
-// --- Sharing that machine ----------------------------------------------------
-
-const recipient = toBase64(machineKey); // any key will do
-const terms = { role: "control", startsAt: null, expiresAt: 1_800_000_000, singleView: true, analytics: false } as const;
-const grant = await signGrant(identity, machine, recipient, terms, null);
-const revocation = await signRevocation(identity, machine, recipient, grant);
+const owner = toBase64(viewerKey);
+const signed = async (text: string) => ({ statement: text, signature: toBase64(await sign(viewerKeys.privateKey, text)) });
+const share = {
+  id: "share-1",
+  machine,
+  person: toBase64(await exportPublicKey((await generateSigningKey()).publicKey)),
+  address: "someone@example.com",
+  permissions: ["files.get", "screen.watch", "terminal.open@user"],
+  from: null,
+  until: 1_800_000_000,
+  once: true,
+};
+const changes = [await signed(createFleet("home", owner, "o@example.com", "Home", 1_700_000_000))];
+const fleet = await Fleet.start(changes[0]!);
+const add = async (kind: string, fields: [string, string][]): Promise<void> => {
+  changes.push(await signed(fleet.next(owner, 1_700_000_000, kind, fields)));
+  await fleet.add(changes.at(-1)!);
+};
+await add("add-machine", [["id", machine], ["key", toBase64(machineKey)], ["into", "home"]]);
+await add("share", shareFields(fleet, share));
 
 // --- Adding it ----------------------------------------------------------------
 
@@ -225,7 +238,7 @@ const code = "01234-56789-ABCDE-FGHJK-MNPQR";
 const enrollment = {
   code,
   hash: await codeHash(code),
-  ownerBinding: toBase64(await binding(code, "hawk-enroll-owner-v1", viewerKey)),
+  fleetBinding: await fleetBinding(code, changes[0]!),
   machineBinding: toBase64(await binding(code, "hawk-enroll-machine-v1", machineKey)),
 };
 
@@ -274,11 +287,11 @@ const vectors = {
     id: machine,
     publicKey: toBase64(machineKey),
     fingerprint: await fingerprint(machineKey),
-    ownerPublicKey: toBase64(viewerKey),
-    endorsement: toBase64(await sign(viewerKeys.privateKey, endorsed)),
+    ownerPublicKey: owner,
   },
   enrollment,
-  share: { recipient, terms, grant, revocation },
+  fleet: changes,
+  share: { ...share, permissions: share.permissions.join(",") },
   view: {
     join: session.join,
     // The viewer's half for the dashboard, and what both halves come to for

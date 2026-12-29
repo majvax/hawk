@@ -2,12 +2,12 @@
 //! hands over once it's back (client/src/waiting.rs has how they're
 //! sealed and signed).
 //!
-//! relay -> machine: waiting_script {run, statement, signature, grant, sealed}
+//! relay -> machine: waiting_script {run, statement, signature, sealed}
 //!                   waiting_script_withdrawn {run, by}
 //! machine -> relay: mailbox {statement, signature}
 //!                   waiting_script_done {run, by, problem?}
 //!
-//! Whoever may open a shell may leave one, and whether they still may is
+//! Whoever may run scripts may be let leave one, and whether they still are is
 //! checked when it's here and not when it was left. It's then a run like any
 //! other. What can't be one is a run too, that failed, so that its sender gets
 //! to read why; but for these, which only the relay is told: `unreadable`
@@ -21,6 +21,7 @@
 use std::collections::BTreeMap;
 
 use hawk_client::crypto::{CryptoError, from_base64, random, to_base64};
+use hawk_client::may;
 use hawk_client::statement::Signed;
 use hawk_client::waiting::{Header, LONGEST, Order};
 use p256::elliptic_curve::sec1::ToSec1Point;
@@ -43,7 +44,6 @@ const AHEAD: i64 = 5 * 60 * 1000;
 pub struct Left {
     pub run: String,
     pub signed: Signed,
-    pub grant: Option<Signed>,
     pub sealed: Vec<u8>,
 }
 
@@ -140,43 +140,36 @@ impl Mailbox {
         self.keys.iter().rev().find_map(with).ok_or(CryptoError)
     }
 
-    /// Whether it may run, and whether `access` has something new to save.
-    pub fn check(
-        &self,
-        held: &Left,
-        (machine, owner_key): (&str, &str),
-        access: &mut Access,
-        now: i64,
-    ) -> (Verdict, bool) {
+    /// Whether it may run.
+    pub fn check(&self, held: &Left, machine: &str, access: &Access, now: i64) -> Verdict {
         let seconds = now / 1000;
         let Some(order) = Order::read(machine, &held.signed, &held.sealed).filter(|order| order.run == held.run) else {
-            return (Verdict::Never("refused"), false);
+            return Verdict::Never("refused");
         };
         if self.taken.contains_key(&name(&order.viewer, &order.run)) {
-            return (Verdict::Again, false);
+            return Verdict::Again;
         }
         if order.issued > now + AHEAD {
-            return (Verdict::Later, false);
+            return Verdict::Later;
         }
         if seconds >= order.not_after {
-            return (Verdict::Never("expired"), false);
+            return Verdict::Never("expired");
         }
         if order.not_after - order.issued / 1000 > LONGEST + 60 * 60 {
-            return (Verdict::Never("refused"), false);
+            return Verdict::Never("refused");
         }
-        let (who, news) = match access.admit(machine, owner_key, &order.viewer, held.grant.as_ref(), seconds) {
-            Ok(admitted) => admitted,
-            Err(why) => {
+        let who = match access.who(&order.viewer, seconds) {
+            Ok(who) if who.may(may::SCRIPTS_WAIT) && who.permissions.has_as_any(may::SCRIPTS) && !who.once => who,
+            other => {
+                let why = other.err().unwrap_or("its sender may not leave any");
                 tracing::info!("a script that was left here is refused: {why}");
-                return (Verdict::Never("refused"), false);
+                return Verdict::Never("refused");
             }
         };
-        let verdict = match self.open(machine, &order, &held.sealed) {
-            _ if who.single_view.is_some() || !who.may_open_shells() => Verdict::Never("refused"),
+        match self.open(machine, &order, &held.sealed) {
             Ok((header, script)) => Verdict::Now(Box::new(Taken { order, who, header, script })),
             Err(CryptoError) => Verdict::Never("unreadable"),
-        };
-        (verdict, news)
+        }
     }
 
     pub fn took(&mut self, order: &Order) {
@@ -198,7 +191,7 @@ pub fn mailbox(machine: &str, key: Option<&[u8]>, now: i64) -> String {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::access::tests::{grant, revocation};
+    use crate::access::tests::Home;
     use hawk_client::account::Identity;
     use hawk_client::waiting::{self, leave};
 
@@ -218,7 +211,7 @@ pub mod tests {
         let mailbox = waiting::Mailbox::read("m1", machine.public_key(), &signed).unwrap();
         let left = leave(sender, &mailbox, run, header, script.as_bytes(), now, now / 1000 + 3600).unwrap();
         let signed = Signed { statement: left.statement, signature: left.signature };
-        Left { run: run.into(), signed, grant: None, sealed: from_base64(&left.sealed).unwrap() }
+        Left { run: run.into(), signed, sealed: from_base64(&left.sealed).unwrap() }
     }
 
     pub fn header() -> Header {
@@ -246,49 +239,46 @@ pub mod tests {
 
     #[test]
     fn it_runs_what_its_sender_still_may_and_nothing_else() {
-        let (owner, friend, machine) = (Identity::generate(), Identity::generate(), Identity::generate());
-        let (owner_key, friend_key) = (to_base64(owner.public_key()), to_base64(friend.public_key()));
+        let (mut home, friend) = (Home::new(), Identity::generate());
         let mut mailbox = Mailbox::default();
         let key = mailbox.current(NOW).0;
-        let mut access = Access::default();
-        let check = |mailbox: &Mailbox, held: &Left, access: &mut Access, now| {
-            match mailbox.check(held, ("m1", &owner_key), access, now).0 {
-                Verdict::Later => "later",
-                Verdict::Again => "again",
-                Verdict::Never(why) => why,
-                Verdict::Now(_) => "now",
-            }
+        let check = |mailbox: &Mailbox, held: &Left, home: &Home, now| match mailbox.check(held, "m1", &home.access, now) {
+            Verdict::Later => "later",
+            Verdict::Again => "again",
+            Verdict::Never(why) => why,
+            Verdict::Now(_) => "now",
         };
-        let held = left(&owner, &machine, &key, "a", &header(), "echo hi", NOW);
-        assert_eq!(check(&mailbox, &held, &mut access, NOW + 1000), "now");
-        assert_eq!(check(&mailbox, &held, &mut access, NOW + 3_600_000), "expired");
+        let held = left(&home.owner, &home.machine, &key, "a", &header(), "echo hi", NOW);
+        assert_eq!(check(&mailbox, &held, &home, NOW + 1000), "now");
+        assert_eq!(check(&mailbox, &held, &home, NOW + 3_600_000), "expired");
         // This computer woke up in the past.
-        assert_eq!(check(&mailbox, &held, &mut access, NOW - DAY), "later");
-        assert_eq!(check(&mailbox, &Left { run: "b".into(), ..held.clone() }, &mut access, NOW), "refused");
-        assert_eq!(check(&mailbox, &Left { sealed: vec![0; 200], ..held.clone() }, &mut access, NOW), "refused");
-        assert_eq!(check(&Mailbox::default(), &held, &mut access, NOW), "unreadable");
+        assert_eq!(check(&mailbox, &held, &home, NOW - DAY), "later");
+        assert_eq!(check(&mailbox, &Left { run: "b".into(), ..held.clone() }, &home, NOW), "refused");
+        assert_eq!(check(&mailbox, &Left { sealed: vec![0; 200], ..held.clone() }, &home, NOW), "refused");
+        assert_eq!(check(&Mailbox::default(), &held, &home, NOW), "unreadable");
 
-        let mut friends = left(&friend, &machine, &key, "a", &header(), "echo hi", NOW);
-        assert_eq!(check(&mailbox, &friends, &mut access, NOW), "refused");
-        friends.grant = Some(grant(&owner, &friend_key, &[("single_view", "1")]));
-        assert_eq!(check(&mailbox, &friends, &mut access, NOW), "refused");
-        for role in ["view", "control"] {
-            friends.grant = Some(grant(&owner, &friend_key, &[("role", role)]));
-            assert_eq!(check(&mailbox, &friends, &mut access, NOW), "refused", "{role}");
+        let friends = left(&friend, &home.machine, &key, "a", &header(), "echo hi", NOW);
+        assert_eq!(check(&mailbox, &friends, &home, NOW), "refused");
+        let all = "scripts.run@user,scripts.wait";
+        home.share(&friend, all, &[("once", "1")]);
+        assert_eq!(check(&mailbox, &friends, &home, NOW), "refused");
+        for permissions in ["screen.watch", "scripts.run@user", "scripts.wait"] {
+            home.share(&friend, permissions, &[]);
+            assert_eq!(check(&mailbox, &friends, &home, NOW), "refused", "{permissions}");
         }
-        friends.grant = Some(grant(&owner, &friend_key, &[]));
-        assert_eq!(check(&mailbox, &friends, &mut access, NOW), "now");
+        home.share(&friend, all, &[]);
+        assert_eq!(check(&mailbox, &friends, &home, NOW), "now");
         // Taken away since it was left.
-        access.revoke("m1", &owner_key, &[revocation(&owner, &friend_key, "2000")]);
-        assert_eq!(check(&mailbox, &friends, &mut access, NOW), "refused");
+        home.share(&friend, "screen.watch", &[]);
+        assert_eq!(check(&mailbox, &friends, &home, NOW), "refused");
 
-        let Verdict::Now(taken) = mailbox.check(&held, ("m1", &owner_key), &mut access, NOW).0 else { panic!("refused") };
+        let Verdict::Now(taken) = mailbox.check(&held, "m1", &home.access, NOW) else { panic!("refused") };
         assert_eq!((taken.header.name.as_str(), taken.script.as_slice()), ("Test", b"echo hi".as_slice()));
         mailbox.took(&taken.order);
-        assert_eq!(check(&mailbox, &held, &mut access, NOW), "again");
+        assert_eq!(check(&mailbox, &held, &home, NOW), "again");
         // Until nobody could hand it over any more.
         mailbox.current(NOW + 5 * DAY);
-        assert_eq!(check(&mailbox, &held, &mut access, NOW), "again");
+        assert_eq!(check(&mailbox, &held, &home, NOW), "again");
         mailbox.current(NOW + 9 * DAY);
         assert!(mailbox.taken.is_empty());
     }

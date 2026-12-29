@@ -16,7 +16,7 @@ use super::unix_millis;
 const MOST_BYTES: usize = 480 * 1024;
 const LONGEST: usize = 100;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct Inventory {
     pub t: i64,
     pub hostname: String,
@@ -80,7 +80,7 @@ fn joined(parts: &[String]) -> String {
     parts.iter().filter(|part| !part.is_empty()).cloned().collect::<Vec<_>>().join(" ")
 }
 
-pub fn read(info: &Info) -> Inventory {
+fn programs() -> Vec<Program> {
     let mut programs = pacman(Path::new("/var/lib/pacman/local"));
     let states = text("/var/lib/apt/extended_states");
     programs.extend(dpkg(&text("/var/lib/dpkg/status"), &apt_needed(&states)));
@@ -88,7 +88,16 @@ pub fn read(info: &Info) -> Inventory {
     programs.extend(rpms(&said_by("rpm", &["-qa", "--qf", rpm])));
     programs.extend(flatpaks(&said_by("flatpak", &["list", "--app", "--columns=name,version,description"])));
     programs.sort_by_cached_key(|program| program.name.to_lowercase());
-    let mut inventory = Inventory {
+    programs
+}
+
+/// What it's made of, what's installed on it, or both; the rest is empty.
+pub fn read(info: &Info, hardware: bool, software: bool) -> Inventory {
+    let programs = if software { programs() } else { Vec::new() };
+    if !hardware {
+        return Inventory { t: unix_millis(), arch: std::env::consts::ARCH, programs, ..Inventory::default() }.fitting();
+    }
+    let inventory = Inventory {
         t: unix_millis(),
         hostname: info.hostname.clone(),
         os: info.os.clone(),
@@ -104,11 +113,15 @@ pub fn read(info: &Info) -> Inventory {
         programs,
         more: 0,
     };
-    inventory.fit(MOST_BYTES);
-    inventory
+    inventory.fitting()
 }
 
 impl Inventory {
+    fn fitting(mut self) -> Self {
+        self.fit(MOST_BYTES);
+        self
+    }
+
     /// Leaves out what matters least until it's small enough: first what the
     /// needed ones are about, then those themselves, then the last by name.
     fn fit(&mut self, most: usize) {
@@ -290,7 +303,8 @@ mod tests {
             needed: number.is_multiple_of(2),
             ..Program::default()
         };
-        let mut inventory = read(&read::Reader::new().info(7, Vec::new()));
+        let mut inventory = read(&read::Reader::new().info(7, Vec::new()), true, false);
+        assert!(inventory.memory > 0 && inventory.programs.is_empty());
         (inventory.programs, inventory.more) = ((0..1000).map(program).collect(), 0);
         let whole = serde_json::to_vec(&inventory).unwrap().len();
         inventory.fit(whole);
