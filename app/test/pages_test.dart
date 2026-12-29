@@ -1779,6 +1779,32 @@ void main() {
     }, variant: TargetPlatformVariant.only(platform));
   }
 
+  testWidgets('what\'s new and waits is said, on the fleet and the machine', (tester) async {
+    kept = Kept(FakeVault()..locked = true);
+    WaitingChange change(int? until, {String settings = ''}) => WaitingChange(
+      number: until == null ? 12 : 13,
+      until: until,
+      by: 'kim@example.com',
+      people: until == null ? const ['ana@example.com'] : const [],
+      settings: settings,
+    );
+    final waits = [change(null), change(4000000000, settings: '+shell.enabled=true')];
+    final client = await open(tester, desktop, [machine('Living room PC', waiting: waits), machine('Studio')]);
+    client.lists = [company()];
+    await press(tester, 'FLEETS');
+    expect(find.text('WAITING'), findsOneWidget);
+    expect(find.text('ana@example.com may do more'), findsOneWidget);
+    expect(find.text('From kim@example.com · on Living room PC · counts once accepted at the machine'), findsOneWidget);
+    expect(find.textContaining('counts from 2096-'), findsOneWidget);
+    await picture(tester, 'fleet-waiting-desktop');
+    await press(tester, 'MACHINES');
+    await press(tester, 'Living room PC');
+    await press(tester, 'SHARING');
+    expect(find.text('From kim@example.com · counts once accepted at the machine'), findsOneWidget);
+    await press(tester, 'Studio');
+    expect(find.text('WAITING'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('somebody else\'s fleet shows what they may do there', (tester) async {
     final client = await open(tester, desktop, few);
     client.lists = [company(me: 'key of kim')];

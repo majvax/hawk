@@ -471,6 +471,7 @@ Machine machine(
   String? update,
   List<String>? tags = const [],
   List<String> scripts = const [],
+  List<WaitingChange> waiting = const [],
 }) => Machine(
   scripts: scripts,
   id: name,
@@ -506,6 +507,7 @@ Machine machine(
   enrollFleet: added ? null : 'home',
   lastSeen: online ? null : 1766600000,
   singleView: singleView,
+  waiting: waiting,
   watching: permissions == null ? watching : null,
   tags: tags,
 );

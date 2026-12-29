@@ -5158,6 +5158,18 @@ impl SseDecode for Vec<crate::api::Transfer> {
     }
 }
 
+impl SseDecode for Vec<crate::api::WaitingChange> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::WaitingChange>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::WaitingScript> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5240,6 +5252,7 @@ impl SseDecode for crate::api::Machine {
         let mut var_lastSeen = <Option<i64>>::sse_decode(deserializer);
         let mut var_accessEnds = <Option<i64>>::sse_decode(deserializer);
         let mut var_singleView = <bool>::sse_decode(deserializer);
+        let mut var_waiting = <Vec<crate::api::WaitingChange>>::sse_decode(deserializer);
         let mut var_watching = <Option<Vec<String>>>::sse_decode(deserializer);
         let mut var_tags = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::api::Machine {
@@ -5278,6 +5291,7 @@ impl SseDecode for crate::api::Machine {
             last_seen: var_lastSeen,
             access_ends: var_accessEnds,
             single_view: var_singleView,
+            waiting: var_waiting,
             watching: var_watching,
             tags: var_tags,
         };
@@ -5762,6 +5776,24 @@ impl SseDecode for usize {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         deserializer.cursor.read_u64::<NativeEndian>().unwrap() as _
+    }
+}
+
+impl SseDecode for crate::api::WaitingChange {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_number = <i64>::sse_decode(deserializer);
+        let mut var_until = <Option<i64>>::sse_decode(deserializer);
+        let mut var_by = <String>::sse_decode(deserializer);
+        let mut var_people = <Vec<String>>::sse_decode(deserializer);
+        let mut var_settings = <String>::sse_decode(deserializer);
+        return crate::api::WaitingChange {
+            number: var_number,
+            until: var_until,
+            by: var_by,
+            people: var_people,
+            settings: var_settings,
+        };
     }
 }
 
@@ -6342,6 +6374,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Machine {
             self.last_seen.into_into_dart().into_dart(),
             self.access_ends.into_into_dart().into_dart(),
             self.single_view.into_into_dart().into_dart(),
+            self.waiting.into_into_dart().into_dart(),
             self.watching.into_into_dart().into_dart(),
             self.tags.into_into_dart().into_dart(),
         ]
@@ -6701,6 +6734,25 @@ impl flutter_rust_bridge::IntoDart for crate::api::TransferState {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::TransferState {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::TransferState> for crate::api::TransferState {
     fn into_into_dart(self) -> crate::api::TransferState {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::WaitingChange {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.number.into_into_dart().into_dart(),
+            self.until.into_into_dart().into_dart(),
+            self.by.into_into_dart().into_dart(),
+            self.people.into_into_dart().into_dart(),
+            self.settings.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::WaitingChange {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::WaitingChange> for crate::api::WaitingChange {
+    fn into_into_dart(self) -> crate::api::WaitingChange {
         self
     }
 }
@@ -7303,6 +7355,16 @@ impl SseEncode for Vec<crate::api::Transfer> {
     }
 }
 
+impl SseEncode for Vec<crate::api::WaitingChange> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::WaitingChange>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::WaitingScript> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -7378,6 +7440,7 @@ impl SseEncode for crate::api::Machine {
         <Option<i64>>::sse_encode(self.last_seen, serializer);
         <Option<i64>>::sse_encode(self.access_ends, serializer);
         <bool>::sse_encode(self.single_view, serializer);
+        <Vec<crate::api::WaitingChange>>::sse_encode(self.waiting, serializer);
         <Option<Vec<String>>>::sse_encode(self.watching, serializer);
         <Option<Vec<String>>>::sse_encode(self.tags, serializer);
     }
@@ -7770,6 +7833,17 @@ impl SseEncode for usize {
             .cursor
             .write_u64::<NativeEndian>(self as _)
             .unwrap();
+    }
+}
+
+impl SseEncode for crate::api::WaitingChange {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.number, serializer);
+        <Option<i64>>::sse_encode(self.until, serializer);
+        <String>::sse_encode(self.by, serializer);
+        <Vec<String>>::sse_encode(self.people, serializer);
+        <String>::sse_encode(self.settings, serializer);
     }
 }
 

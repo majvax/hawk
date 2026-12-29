@@ -206,6 +206,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Transfer> dco_decode_list_transfer(dynamic raw);
 
   @protected
+  List<WaitingChange> dco_decode_list_waiting_change(dynamic raw);
+
+  @protected
   List<WaitingScript> dco_decode_list_waiting_script(dynamic raw);
 
   @protected
@@ -309,6 +312,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt dco_decode_usize(dynamic raw);
+
+  @protected
+  WaitingChange dco_decode_waiting_change(dynamic raw);
 
   @protected
   WaitingScript dco_decode_waiting_script(dynamic raw);
@@ -515,6 +521,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<Transfer> sse_decode_list_transfer(SseDeserializer deserializer);
 
   @protected
+  List<WaitingChange> sse_decode_list_waiting_change(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<WaitingScript> sse_decode_list_waiting_script(
     SseDeserializer deserializer,
   );
@@ -632,6 +643,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
+
+  @protected
+  WaitingChange sse_decode_waiting_change(SseDeserializer deserializer);
 
   @protected
   WaitingScript sse_decode_waiting_script(SseDeserializer deserializer);
@@ -892,6 +906,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_list_transfer(List<Transfer> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_waiting_change(
+    List<WaitingChange> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_waiting_script(
     List<WaitingScript> self,
     SseSerializer serializer,
@@ -1025,6 +1045,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_waiting_change(WaitingChange self, SseSerializer serializer);
 
   @protected
   void sse_encode_waiting_script(WaitingScript self, SseSerializer serializer);

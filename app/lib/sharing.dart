@@ -11,6 +11,7 @@ import 'permissions.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
+import 'waiting.dart';
 import 'widgets.dart';
 
 // Who a machine is shared with, for those who may see or change it, as in
@@ -221,6 +222,7 @@ class _SharingPanelState extends State<SharingPanel> {
               if (trusted) _error = null;
             }),
           ),
+        WaitingBlock([widget.machine], one: true),
         Block(
           'Shared with',
           children: [

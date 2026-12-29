@@ -99,11 +99,28 @@ pub struct Machine {
     pub access_ends: Option<i64>,
     /// The access ends with one visit.
     pub single_view: bool,
+    /// What doesn't count yet there, for those who may see who has access.
+    pub waiting: Vec<WaitingChange>,
     /// Who is watching; only the owner is told.
     pub watching: Option<Vec<String>>,
     /// What this account calls it, seen by nobody else. None from a relay
     /// that doesn't keep any.
     pub tags: Option<Vec<String>>,
+}
+
+/// A change to its fleet that lets people do more on a machine, which it waits
+/// with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitingChange {
+    pub number: i64,
+    /// Unix seconds; None until someone at the machine accepts it.
+    pub until: Option<i64>,
+    /// The address of who made it, and of those it lets do more: some of them,
+    /// if they're many.
+    pub by: String,
+    pub people: Vec<String>,
+    /// The settings that let people do more, as in the fleet's list.
+    pub settings: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]

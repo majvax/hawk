@@ -4,6 +4,7 @@ import {
   type ConfigSetting,
   type ConfigState,
   type SettingValue,
+  byFleet,
   changesFrom,
   checkValue,
   formatValue,
@@ -183,9 +184,15 @@ export function ConfigPanel({
                     )}
                     {setting.fleet !== null && <Tag title="Set for the whole fleet: change it on the Fleets page">from {setting.fleet}</Tag>}
                     {!setting.locked && setting.fleet === null && isFixed(setting) && config.writable && (
-                      <Tag title="It lets people do more. That's for someone at the machine, or takes “Loosen settings” where the machine has remote.loosen on auto">
-                        only at the machine
-                      </Tag>
+                      byFleet(config.settings, setting) ? (
+                        <Tag title="It lets people do more. This machine waits before that counts, so it's set for its fleet, on the Fleets page">
+                          by its fleet, or there
+                        </Tag>
+                      ) : (
+                        <Tag title="It lets people do more. That's for someone at the machine, or takes “Loosen settings” where the machine has remote.loosen on auto">
+                          only at the machine
+                        </Tag>
+                      )
                     )}
                     {setting.apply === "restart" && (
                       <Tag tone="idle" title="Takes effect when the machine's agent next starts">

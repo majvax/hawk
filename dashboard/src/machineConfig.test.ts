@@ -5,6 +5,7 @@ import {
   checkValue,
   formatValue,
   groupByTable,
+  byFleet,
   isFixed,
   isOneWay,
   parseConfig,
@@ -229,6 +230,10 @@ test("what lets people do more can be taken from here, not given", () => {
   expect(isFixed(terminals(false))).toBe(true);
   expect(isFixed(terminals(true))).toBe(false);
   expect(isOneWay(terminals(true), false)).toBe(true);
+  const loosen = (value: string) => ({ ...terminals(false), key: "remote.loosen", type: "choice" as const, value });
+  expect(byFleet([loosen("wait")], terminals(false))).toBe(true);
+  expect(byFleet([loosen("machine")], terminals(false))).toBe(false);
+  expect(byFleet([loosen("wait")], loosen("wait"))).toBe(false);
   expect(changesFrom([terminals(false)], { "shell.enabled": true })).toEqual({});
   const answer = setting({ key: "remote.loosen", choices: ["auto", "machine"], value: "machine", refused: ["auto"] });
   expect(isFixed(answer)).toBe(true);

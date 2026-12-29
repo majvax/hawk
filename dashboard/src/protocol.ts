@@ -51,6 +51,9 @@ export interface Machine {
   // updater is holding until the owner says to install it.
   version?: string | null;
   updateAvailable?: string | null;
+  // What doesn't count yet there, while online, for those who may see who has
+  // access.
+  waiting?: WaitingChange[];
   // The machine said it's restarting and isn't back yet.
   restarting?: boolean;
   // While online, from here on: what the machine does and this account may.
@@ -83,6 +86,20 @@ export interface Machine {
   // What this account tagged it with; nobody else sees them. Absent from a
   // relay that doesn't know tags.
   tags?: string[];
+}
+
+// A change to its fleet that lets people do more on a machine, which it waits
+// with.
+export interface WaitingChange {
+  number: number;
+  // Unix seconds; null until someone at the machine accepts it.
+  until: number | null;
+  // The addresses of who made it, and of those it lets do more: some of them,
+  // if they're many.
+  by: string;
+  people: string[];
+  // The settings that let people do more, as in the fleet's list.
+  settings: string;
 }
 
 export type Feature = "screen" | "shell" | "files" | "metrics" | "config";
