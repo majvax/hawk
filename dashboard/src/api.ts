@@ -97,12 +97,12 @@ async function send<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 // A request that, when the relay wants a fresh second factor first, asks
-// for one and tries once more.
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+// for one and tries once more; unless told not to `ask`.
+async function request<T>(method: string, path: string, body?: unknown, ask = true): Promise<T> {
   try {
     return await send<T>(method, path, body);
   } catch (error) {
-    if (!(error instanceof ApiError && error.stepUp) || stepUpHandler === null) throw error;
+    if (!(error instanceof ApiError && error.stepUp) || stepUpHandler === null || !ask) throw error;
     if (!(await stepUpHandler())) throw new ApiError(error.status, "cancelled: this needs your passkey or a code");
     return send<T>(method, path, body);
   }
@@ -336,23 +336,6 @@ export interface SignedStatement {
   signature: string;
 }
 
-// When and how long a share grants access. All optional: an open-ended
-// share starts now and lasts until revoked.
-export interface ShareTerms {
-  role: "view" | "control" | "dev";
-  startsAt: number | null; // unix seconds; null: right away
-  expiresAt: number | null; // unix seconds; null: until revoked
-  singleView: boolean; // used up once the viewer stops watching
-  analytics: boolean; // may read the machine's health and processes
-}
-
-export interface Share extends ShareTerms {
-  userId: number;
-  email: string;
-  publicKey: string | null; // the recipient's identity key; null until they set one up
-  grant: SignedStatement | null; // what the owner signed; null for a share from before grants
-}
-
 // Scripts the account keeps, sealed (scripts/saved.ts).
 export interface SealedScript {
   id: string;
@@ -416,18 +399,29 @@ export const leaveScript = (machine: string, run: string, script: LeftScript) =>
 export const removeWaitingScript = (machine: string, run: string) =>
   request<void>("DELETE", `${machinePath(machine)}/waiting/${encodeURIComponent(run)}`);
 
-export const registerEnrollmentCode = (codeHash: string, ownerBinding: string) =>
-  request<Omit<EnrollmentCode, "code">>("POST", "/api/machines/enroll", { codeHash, ownerBinding });
-export const endorseMachine = (id: string, signature: string) =>
-  request<void>("POST", `${machinePath(id)}/endorsement`, { signature });
+export interface FleetEntry {
+  id: string;
+  number: number; // of its newest change
+  mine: boolean;
+  used: string[]; // if it's mine: the shares for one visit that had it
+}
+
+const fleetPath = (id: string) => `/api/fleets/${encodeURIComponent(id)}/changes`;
+
+// This account's own, and those it has access to something in (lists.ts).
+export const fleets = () => request<FleetEntry[]>("GET", "/api/fleets");
+export const createFleet = (first: SignedStatement) => request<FleetEntry>("POST", "/api/fleets", first);
+export const fleetChanges = (id: string, after: number) =>
+  request<SignedStatement[]>("GET", `${fleetPath(id)}?after=${after}`);
+export const changeFleet = (id: string, change: SignedStatement, ask: boolean) =>
+  request<void>("POST", fleetPath(id), change, ask);
+
+export const registerEnrollmentCode = (codeHash: string, fleet: string, fleetBinding: string) =>
+  request<Omit<EnrollmentCode, "code">>("POST", "/api/machines/enroll", { codeHash, fleet, fleetBinding });
 export const renameMachine = (id: string, name: string) => request<void>("PATCH", machinePath(id), { name });
 export const tagMachine = (id: string, tags: string[]) => request<void>("PUT", `${machinePath(id)}/tags`, { tags });
-export const removeMachine = (id: string) => request<void>("DELETE", machinePath(id));
-export const listShares = (id: string) => request<Share[]>("GET", `${machinePath(id)}/shares`);
-export const shareMachine = (id: string, email: string, terms: ShareTerms, grant: SignedStatement) =>
-  request<void>("PUT", `${machinePath(id)}/shares`, { email, ...terms, grant });
-export const unshareMachine = (id: string, userId: number, revocation: SignedStatement | null) =>
-  request<void>("DELETE", `${machinePath(id)}/shares/${userId}`, { revocation });
+// One that was enrolled and isn't in a fleet yet.
+export const removeNewMachine = (id: string) => request<void>("DELETE", machinePath(id));
 
 export function inviteUrl(token: string): string {
   return relayPageUrl(`/invite/${token}`);
@@ -466,12 +460,11 @@ export function formatShortTime(unixSeconds: number): string {
   return `${date.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })} ${time}`;
 }
 
-// "until 14:30 · one viewing": a share's time limits, empty if it has none.
-export function describeShareTerms(terms: Pick<ShareTerms, "startsAt" | "expiresAt" | "singleView">): string {
+// "until 14:30 · one visit": a share's limits, empty if it has none.
+export function describeLimits(limits: { from: number | null; until: number | null; once: boolean }): string {
   const parts: string[] = [];
-  const now = Date.now() / 1000;
-  if (terms.startsAt !== null && terms.startsAt > now) parts.push(`from ${formatShortTime(terms.startsAt)}`);
-  if (terms.expiresAt !== null) parts.push(`until ${formatShortTime(terms.expiresAt)}`);
-  if (terms.singleView) parts.push("one viewing");
+  if (limits.from !== null && limits.from > Date.now() / 1000) parts.push(`from ${formatShortTime(limits.from)}`);
+  if (limits.until !== null) parts.push(`until ${formatShortTime(limits.until)}`);
+  if (limits.once) parts.push("one visit");
   return parts.join(" · ");
 }

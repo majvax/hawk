@@ -11,7 +11,8 @@ import { SignInBanner, useSignInAlerts } from "./pages/SignIns.js";
 import { MfaSetupPage } from "./pages/TwoFactor.js";
 import { type AppUpdate, installAppUpdate, onAppUpdate } from "./desktop.js";
 import { STANDALONE, activeRelay, checkRelayProtocol, docsUrl, leaveRelay, relayIsTls } from "./relay.js";
-import { canShell, hasFeature } from "./protocol.js";
+import { hasFeature } from "./protocol.js";
+import { mayRunScripts } from "./permissions.js";
 import { useSaved } from "./scripts/useSaved.js";
 import { useScripts } from "./scripts/useScripts.js";
 import { StepUpProvider } from "./security/stepUp.js";
@@ -153,7 +154,7 @@ function Console({
   const scripts = useScripts(identity, saved.key);
   const shown: Record<Tab, boolean> = {
     machines: true,
-    scripts: tab === "scripts" || dashboard.machines.some((machine) => canShell(machine.role)),
+    scripts: tab === "scripts" || dashboard.machines.some(mayRunScripts),
     settings: true,
     admin: user.isAdmin,
   };

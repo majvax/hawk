@@ -5,7 +5,6 @@
 import { describe, expect, test } from "bun:test";
 
 import { aesDecrypt, aesEncrypt, fromBase64, toBase64 } from "./crypto.js";
-import { canEndProcesses } from "../protocol.js";
 
 // e2e.ts reaches relay.ts, which looks at `window` as it loads.
 (globalThis as { window?: unknown }).window ??= globalThis;
@@ -95,12 +94,5 @@ describe("end process", () => {
     Object.assign(view, { inputKey: null, replyKey: null, inputCounter: 0n, replyCounter: 0n });
     expect(view.sealEndProcess({ pid: 1, started: 1 })).toBeNull();
     expect(await view.openEndProcess("AAAA")).toBeNull();
-  });
-
-  test("control, dev and the owner may; a view share may not", () => {
-    expect(canEndProcesses("owner")).toBe(true);
-    expect(canEndProcesses("control")).toBe(true);
-    expect(canEndProcesses("dev")).toBe(true);
-    expect(canEndProcesses("view")).toBe(false);
   });
 });

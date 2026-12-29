@@ -44,8 +44,9 @@ import type {
   Machine,
   ParsedVideoFrame,
   PowerAction,
-  Role,
 } from "./protocol.js";
+import { POWER, type Permission } from "./permissions.js";
+import type { Permissions } from "./security/fleet.js";
 
 // "reconnecting": the link dropped and the next attempt is scheduled;
 // "closed": the session is over, nothing more will be tried.
@@ -114,7 +115,7 @@ interface StreamDecoder {
 // these changes, so a refusal (which itself updates the machine) can't
 // turn into a loop of joins.
 function admissionKey(machine: Machine): string {
-  return [machine.publicKey, machine.ownerPublicKey, machine.endorsement, machine.role, machine.granted, machine.accessExpiresAt].join("|");
+  return [machine.fleet, machine.publicKey, machine.owner, machine.permissions.join(), machine.accessExpiresAt].join("|");
 }
 
 function sortByName(machines: Machine[]): Machine[] {
@@ -139,7 +140,7 @@ const MAX_PENDING_FRAMES = 30;
 // Where the end-to-end handshake for the open view stands.
 export type ViewSecurity =
   | { kind: "securing" } // join sent, waiting for the machine's answer
-  | { kind: "secured"; role: Role } // the machine answered and its signature checked out
+  | { kind: "secured"; permissions: Permissions } // the machine answered and its signature checked out
   | { kind: "rejected"; reason: string } // the machine refused this viewer
   | { kind: "untrusted"; reason: Exclude<MachineTrust, { ok: true }>["reason"] }
   | { kind: "failed"; message: string }; // the answer didn't check out
@@ -268,7 +269,7 @@ export interface Dashboard {
   watchFleet: (range: MetricsRange | null) => void;
   // Whether the relay can pass them on for more than the machine in use.
   fleetAble: boolean;
-  // Owned machines whose enrollment this browser checked: "mismatch" means
+  // Machines whose enrollment this browser checked: "mismatch" means
   // the key the machine answered with isn't bound to the code made here.
   enrollmentChecks: Record<string, EnrollmentCheck>;
   // Whether the relay passes this view's input, files and shells on. An
@@ -281,40 +282,40 @@ export interface Dashboard {
   // The machine's output devices, once asked for (requestAudioDevices),
   // null before that.
   audioDevices: AudioDevicesState | null;
-  // Asks the machine for them; anyone watching. False when there's no
+  // Asks the machine for them. False when there's no
   // secured view to ask.
   requestAudioDevices: () => boolean;
   // Has the machine capture another device ("" for its default). The
-  // relay drops it unless this view has control and is elevated, and the
-  // machine checks the role again. The answer is a fresh list.
+  // relay drops it unless this view may and is elevated, and the machine
+  // checks again. The answer is a fresh list.
   selectAudioDevice: (id: string) => boolean;
   // The machine's config and its schema, once asked for (requestConfig),
   // null before that.
   config: ConfigState | null;
-  // Asks the machine for it; control and owner. False when there's no
+  // Asks the machine for it. False when there's no
   // secured view to ask.
   requestConfig: () => boolean;
   // Changes settings, against the version last received. The relay drops
-  // it unless this view is the owner's and elevated, and the machine
-  // checks the role and every value again. The answer is the config as it
+  // it unless this view may and is elevated, and the machine checks that
+  // and every value again. The answer is the config as it
   // now stands, with `saved` or the reason it wasn't.
   saveConfig: (changes: Record<string, SettingValue>) => boolean;
   // Asks the machine being watched to lock, sign out, restart or shut
-  // down. The relay drops it unless this view has control and is elevated,
-  // and the machine checks the role again. Returns false when there's no
-  // secured view with control to send it to.
+  // down. The relay drops it unless this view may and is elevated, and the
+  // machine checks again. Returns false when there's no secured view that
+  // may to send it to.
   sendPower: (action: PowerAction) => boolean;
   startView: (deviceId: string) => void;
   stopView: () => void;
   // Sends one input event to the machine being watched. The relay drops it
-  // unless this user may control that machine, so a view-only viewer can
+  // unless this user may control that machine, so one who only watches can
   // call this all it likes and nothing happens.
   sendInput: (event: InputEvent) => void;
-  // Pastes text into the machine's clipboard (control only), or with null
+  // Pastes text into the machine's clipboard (if this view may), or with null
   // asks for what's on it; the answer lands in `clipboard.latest`. Returns
   // false when there's no secured view to send it to.
   sendClipboard: (text: string | null) => boolean;
-  // Pastes a PNG into the machine's clipboard (control only, while
+  // Pastes a PNG into the machine's clipboard (if this view may, while
   // `clipboard.images`): settles once it's there, or with why not.
   pasteImage: (png: Uint8Array) => Promise<PasteResult>;
   // Skip the rest of the backoff and try now.
@@ -332,21 +333,20 @@ export interface Dashboard {
   displays: Displays | null;
   selectDisplay: (id: string) => boolean;
   // Picks the stream's preset for everyone watching. The relay drops it
-  // unless this view has control, and the machine checks the role again.
-  // False when there's no secured view with control to send it to.
+  // unless this view has control, and the machine checks again. False when
+  // there's no secured view with control to send it to.
   setQuality: (preset: QualityPreset) => boolean;
   // Presses Ctrl+Alt+Del on the machine being watched. The relay drops it
-  // unless this view has control and is elevated, as with input, and the
-  // machine checks the role again; its answer lands in `sasResult`. False
-  // when there's no secured view with control to send it to.
+  // unless this view may and is elevated, as with input, and the machine
+  // checks again; its answer lands in `sasResult`. False when there's no
+  // secured view that may to send it to.
   sendSas: () => boolean;
   sasResult: SasResult | null;
   // Call once `sasResult` is shown, so it isn't shown again.
   clearSasResult: () => void;
   // Ends a process on the machine being watched, named by its PID and when
   // it started (the process list's `started`). The relay drops it unless
-  // this view's role may (control, dev or owner) and it's elevated, and the
-  // machine checks the role again and refuses the processes Windows and
+  // this view may and it's elevated, and the machine checks again and refuses the processes Windows and
   // Hawk need; its answer lands in `endProcessResult`. False when there's
   // no secured view to send it to.
   endProcess: (target: { pid: number; started: number }) => boolean;
@@ -607,7 +607,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   fleet.current ??= new Fleet({
     start: async (machine) => {
       const trust = await trustMachine(identity, machine);
-      return trust.ok ? ViewSession.start(identity, machine.id, trust.machineKey) : { refused: trust.reason };
+      return trust.ok ? ViewSession.start(identity, machine.id, trust) : { refused: trust.reason };
     },
     send,
     admission: admissionKey,
@@ -622,7 +622,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   });
 
   // Opens an end-to-end session with the machine: checks its key is the one
-  // its owner vouched for, then sends a signed join for it to answer.
+  // in its fleet's list, then sends a signed join for it to answer.
   // streamingRef is set at once, so the stream isn't asked for twice while
   // the join is being signed.
   const requestStream = useCallback(
@@ -644,7 +644,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
           setSecurity({ kind: "untrusted", reason: trust.reason });
           return;
         }
-        const session = await ViewSession.start(identity, deviceId, trust.machineKey);
+        const session = await ViewSession.start(identity, deviceId, trust);
         if (viewingRef.current !== deviceId || streamingRef.current !== deviceId) return;
         sessionRef.current = session;
         if (!send({ type: "start_view", deviceId, join: session.join })) streamingRef.current = null;
@@ -1110,8 +1110,8 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
           if (!session.isAnsweredBy(payload.statement)) break;
           session.accept(payload).then(
             () => {
-              if (sessionRef.current === session && session.role !== null) {
-                setSecurity({ kind: "secured", role: session.role });
+              if (sessionRef.current === session && session.permissions !== null) {
+                setSecurity({ kind: "secured", permissions: session.permissions });
                 // A relay from before the clipboard says nothing: none, then.
                 // Likewise pictures, from a machine or relay before them.
                 const access = payload.clipboard ?? "off";
@@ -1312,14 +1312,16 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
     [clearView, fileSender, imageSender, metricsSender, requestStream, send, shellSender, teardownDecoder],
   );
 
-  // Owned machines not vouched for yet: if this browser made the code a
-  // machine enrolled with, check its key against the code and endorse it.
+  // This account's machines that aren't in its fleet yet: if this browser
+  // made the code one enrolled with, its key is checked against the code, and
+  // it's added. Without asking for a second factor out of the blue: the
+  // machine's page does, if it takes one.
   useEffect(() => {
     for (const machine of machines) {
-      if (machine.role !== "owner" || machine.endorsement !== null || machine.enrollCodeHash === null) continue;
+      if (machine.fleet !== null || machine.enrollCodeHash === null) continue;
       if (checkedEnrollmentsRef.current.has(machine.id)) continue;
       checkedEnrollmentsRef.current.add(machine.id);
-      checkEnrollment(identity, machine).then(
+      checkEnrollment(identity, machine, false).then(
         (result) => setEnrollmentChecks((prev) => ({ ...prev, [machine.id]: result })),
         (error: unknown) => {
           console.error("checking enrollment:", error);
@@ -1550,13 +1552,19 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
     return () => window.clearInterval(timer);
   }, [send, viewingId]);
 
+  // Whether the machine said this view may, once it has let it in.
+  const allowed = useCallback(
+    (permission: Permission): boolean => sessionRef.current?.permissions?.has(permission) === true,
+    [],
+  );
+
   const sendInput = useCallback(
     (event: InputEvent): void => {
-      // Only once the machine has accepted this viewer with a role that
-      // may control it: input to anything else goes nowhere.
+      // Only once the machine has accepted this viewer to control it: input
+      // to anything else goes nowhere.
       const deviceId = streamingRef.current;
       const session = sessionRef.current;
-      if (deviceId === null || session === null || (session.role !== "owner" && session.role !== "control")) return;
+      if (deviceId === null || session === null || !allowed("screen.control")) return;
       const pointer = event.kind === "mouse_move" || event.kind === "mouse_button" || event.kind === "wheel";
       const display = displayRef.current;
       const sealed = session.sealInput(pointer && display !== null ? { ...event, display } : event);
@@ -1603,9 +1611,8 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
 
   const pasteImage = useCallback(
     (png: Uint8Array): Promise<PasteResult> => {
-      const role = sessionRef.current?.role;
-      if (role !== "owner" && role !== "control") {
-        return Promise.resolve({ ok: false, message: "pasting needs control" });
+      if (!allowed("clipboard.paste")) {
+        return Promise.resolve({ ok: false, message: "you may not paste on this machine" });
       }
       return imageManager.paste(png);
     },
@@ -1691,9 +1698,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
     (action: PowerAction): boolean => {
       const deviceId = streamingRef.current;
       const session = sessionRef.current;
-      if (deviceId === null || session === null || (session.role !== "owner" && session.role !== "control")) {
-        return false;
-      }
+      if (deviceId === null || session === null || !allowed(POWER[action])) return false;
       const sealed = session.sealPower(action);
       if (sealed === null) return false;
       // Through the input chain: it's numbered from the same counter.
@@ -1736,8 +1741,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   );
   const selectAudioDevice = useCallback(
     (id: string): boolean => {
-      const role = sessionRef.current?.role;
-      if (role !== "owner" && role !== "control") return false;
+      if (!allowed("screen.sound")) return false;
       return sendSealed("audio_select", (session) => session.sealAudioSelect(id));
     },
     [sendSealed],
@@ -1748,30 +1752,26 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   );
   const setQuality = useCallback(
     (preset: QualityPreset): boolean => {
-      const role = sessionRef.current?.role;
-      if (role !== "owner" && role !== "control") return false;
+      if (!allowed("screen.control")) return false;
       return sendSealed("quality", (session) => session.sealQuality(preset));
     },
     [sendSealed],
   );
   const selectDisplay = useCallback(
     (id: string): boolean => {
-      const role = sessionRef.current?.role;
-      if (role !== "owner" && role !== "control") return false;
+      if (!allowed("screen.control")) return false;
       return sendSealed("display", (session) => session.sealDisplay(id));
     },
     [sendSealed],
   );
   const sendSas = useCallback((): boolean => {
-    const role = sessionRef.current?.role;
-    if (role !== "owner" && role !== "control") return false;
+    if (!allowed("screen.sas")) return false;
     return sendSealed("sas", (session) => session.sealSas());
   }, [sendSealed]);
   const clearSasResult = useCallback((): void => setSasResult(null), []);
   const endProcess = useCallback(
     (target: { pid: number; started: number }): boolean => {
-      const role = sessionRef.current?.role;
-      if (role === undefined || role === "view") return false;
+      if (sessionRef.current?.permissions?.hasAsAny("health.end") !== true) return false;
       return sendSealed("end_process", (session) => session.sealEndProcess(target));
     },
     [sendSealed],
@@ -1780,7 +1780,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   const saveConfig = useCallback(
     (changes: Record<string, SettingValue>): boolean => {
       const version = configRef.current?.version;
-      if (sessionRef.current?.role !== "owner" || version === undefined) return false;
+      if (!allowed("config.change") || version === undefined) return false;
       return sendSealed("config_set", (session) => session.sealConfigSet({ version, changes }));
     },
     [sendSealed],

@@ -47,6 +47,18 @@ export class Permissions {
     );
   }
 
+  // Whether they may as some account or other: which, the machine checks once
+  // it's asked.
+  hasAsAny(name: string): boolean {
+    return this.list().some((permission) => permission.startsWith(`${name}@`) || permission.startsWith("*@"));
+  }
+
+  // As a machine's answer says it; null if it isn't written as it should be.
+  static read(text: string): Permissions | null {
+    const all = text === "" ? [] : text.split(",");
+    return all.every((permission) => permission === "*@*" || isPermission(permission)) ? new Permissions(new Set(all)) : null;
+  }
+
   includes(other: Permissions): boolean {
     return [...other.all].every((permission) => this.has(permission));
   }
@@ -130,6 +142,15 @@ export class Fleet {
       return { fleet, refused: error.why };
     }
     return { fleet, refused: null };
+  }
+
+  // To add to, leaving this one as it is. Groups are never changed in place.
+  copy(): Fleet {
+    const copy = new Fleet(this.id, this.owner, this.ownerAddress, this.number, this.head, this.time);
+    for (const [id, inner] of this.fleets) copy.fleets.set(id, inner);
+    for (const [id, machine] of this.machines) copy.machines.set(id, machine);
+    for (const [id, group] of this.groups) copy.groups.set(id, group);
+    return copy;
   }
 
   // Takes in the next change; nothing is different if it's refused.

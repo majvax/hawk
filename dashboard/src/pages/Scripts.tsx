@@ -4,7 +4,8 @@
 import { type JSX, useEffect, useMemo, useRef, useState } from "react";
 
 import { filterMachines, tagCounts } from "../machineFilter.js";
-import { type Machine, canShell } from "../protocol.js";
+import { may, mayRunScripts } from "../permissions.js";
+import type { Machine } from "../protocol.js";
 import { LANGUAGES, MAX_SCRIPT_BYTES, languageLabel, systemName } from "../scripts/protocol.js";
 import {
   type Bucket,
@@ -96,12 +97,13 @@ function unable(
 ): string | null {
   if (machine.singleView) return "a share for one viewing";
   const left = takes.get(machine.id) ?? [];
-  if (!machine.online && (scheduled || left.length === 0)) return "offline";
+  if (!machine.online && (scheduled || left.length === 0 || !may(machine, "scripts.wait"))) return "offline";
   const runs = machine.online ? (machine.scripts ?? []) : left;
   if (runs.length === 0) return "scripts are off, or its Hawk is too old";
   if (!runs.includes(language)) return `no ${languageLabel(language)}`;
-  if (scheduled && machine.role !== "owner") return "only its owner can schedule";
-  return system && machine.role !== "owner" ? `only its owner can use ${systemName(language)}` : null;
+  if (scheduled && !may(machine, "scripts.schedule")) return "you may not schedule on it";
+  if (system) return may(machine, "scripts.run@system") ? null : `you may not use ${systemName(language)}`;
+  return may(machine, "scripts.run@user") ? null : `you may only use ${systemName(language)}`;
 }
 
 type View = "sent" | "schedules" | "saved";
@@ -118,7 +120,7 @@ export function ScriptsPage({
   visible: boolean;
 }): JSX.Element {
   const { state, runner, takes } = scripts;
-  const mine = useMemo(() => machines.filter((machine) => canShell(machine.role)), [machines]);
+  const mine = useMemo(() => machines.filter(mayRunScripts), [machines]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [chosen, setTab] = useState<View>("sent");
@@ -782,7 +784,7 @@ function Review({
             <li key={machine.id}>
               <Dot tone={statusTone(machine)} />
               {machine.name}
-              {machine.role !== "owner" && <span className="faint truncate">{machine.ownerEmail}</span>}
+              {!machine.owner && <span className="faint truncate">{machine.ownerEmail}</span>}
               {!machine.online && <span className="faint">off</span>}
             </li>
           ))}

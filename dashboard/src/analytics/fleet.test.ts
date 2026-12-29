@@ -5,7 +5,7 @@ import { Fleet, type FleetState, type NumbersSession } from "./fleet.js";
 import { METRICS_OP } from "./metrics.js";
 
 const machine = (id: string, overrides: Partial<Machine> = {}): Machine =>
-  ({ id, name: id, online: true, analytics: true, singleView: false, role: "owner", ...overrides }) as Machine;
+  ({ id, name: id, online: true, singleView: false, permissions: ["health.numbers"], ...overrides }) as Machine;
 
 // Lets every promise that's ready run.
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -34,7 +34,7 @@ function fleet() {
       return session;
     },
     send: (command) => sent.push(command) > 0,
-    admission: (target) => target.role,
+    admission: (target) => target.permissions.join(),
     onChange: (next) => (state = next),
     onSample: () => {},
   });
@@ -49,7 +49,7 @@ describe("the fleet", () => {
     const { made, take, sent } = fleet();
     made.connected(true);
     made.update(
-      [machine("a"), machine("off", { online: false }), machine("shared", { analytics: false }), machine("once", { singleView: true }), machine("used")],
+      [machine("a"), machine("off", { online: false }), machine("shared", { permissions: ["screen.watch"] }), machine("once", { singleView: true }), machine("used")],
       "used",
     );
     await settled();
@@ -120,7 +120,7 @@ describe("the fleet", () => {
     await settled();
     expect(take()).toEqual([]);
     // Until something about it changed.
-    made.update([machine("b", { role: "view" })], null);
+    made.update([machine("b", { permissions: ["health.numbers", "screen.watch"] })], null);
     await settled();
     expect(take()).toContain("start_view b");
     expect(state()["stranger"]).toBeUndefined();

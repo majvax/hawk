@@ -11,11 +11,12 @@ import { type Volume, areaPath, current, fleetTotals, roundBytes, slices } from 
 import { type MetricsRange, type Sample, formatBytes, formatDuration, formatRate } from "../analytics/metrics.js";
 import { sparkLabel } from "../analytics/sparkline.js";
 import type { Alerts } from "../analytics/useAlerts.js";
+import { may } from "../permissions.js";
 import type { Machine } from "../protocol.js";
 import { Dot, Segmented, Tag } from "../ui.js";
 import { AlertBadge } from "./Alerts.js";
 import { RANGE_SECONDS, type Series, fromHistory, liveSeries } from "./AnalyticsPanel.js";
-import { ROLE_LABEL, accessTerms, presence, statusText, statusTone } from "./Machines.js";
+import { accessName, accessTerms, presence, statusText, statusTone } from "./Machines.js";
 
 const RANGES: readonly (readonly [MetricsRange, string])[] = [
   ["5m", "Live"],
@@ -170,8 +171,9 @@ function Plot({
 // Why a lane is empty.
 function silence(machine: Machine, entry: FleetEntry | undefined, able: boolean): string {
   if (!machine.online) return machine.lastSeenAt === null ? "Hasn't connected yet" : "Offline";
-  if (machine.analytics !== true) return "Its owner hasn't shared its analytics with you";
-  if (machine.singleView) return "Shared for one viewing: its numbers are in it";
+  if (machine.fleet === null) return "Not in your fleet yet: open it to add it";
+  if (!may(machine, "health.numbers")) return "Its owner hasn't shared its numbers with you";
+  if (machine.singleView) return "Shared for one visit: its numbers are in it";
   if (entry?.refused != null) return `No numbers: ${entry.refused}`;
   if (!able) return "Update the relay to see its numbers here";
   return "Waiting for its numbers…";
@@ -371,7 +373,7 @@ export function FleetPage({
               const watching = machine.viewers ?? [];
               const about = [
                 sample === null ? presence(machine, now) : `up ${formatDuration(sample.uptime)}`,
-                ...(machine.role === "owner" ? [] : [`${ROLE_LABEL[machine.role]}, ${machine.ownerEmail}`]),
+                ...(machine.owner ? [] : [`${accessName(machine)}, ${machine.ownerEmail}`]),
                 ...(watching.length > 0 ? [`watched by ${watching.join(", ")}`] : []),
               ].join(" · ");
               return (
@@ -381,7 +383,7 @@ export function FleetPage({
                       <Dot tone={statusTone(machine)} title={statusText(machine)} />
                       <b className="truncate">{machine.name}</b>
                       {machine.id === viewingId && <Tag tone="accent">Live</Tag>}
-                      {machine.role === "owner" && machine.keyStorage === null && <Tag tone="err">Re-enroll</Tag>}
+                      {machine.fleet === null && <Tag tone="warn">Not added</Tag>}
                       {terms !== "" && <Tag tone="warn">{terms}</Tag>}
                       <AlertBadge kinds={alerts.active[machine.id]} />
                     </span>

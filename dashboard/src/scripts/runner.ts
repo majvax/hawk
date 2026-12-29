@@ -5,6 +5,7 @@
 //
 // Every machine is asked again after anything drops, for as long as it owes
 // an answer. That's safe: a machine runs an id once, however often it's sent.
+import { may } from "../permissions.js";
 import type { DashboardCommand, DashboardEvent, Machine } from "../protocol.js";
 import type { ChannelMessage } from "../security/e2e.js";
 import type { Copy, Handed } from "./copies.js";
@@ -440,11 +441,11 @@ export class ScriptRunner {
     this.lookBack(machines);
   }
 
-  // Has this account's own machines say what runs on them by itself.
+  // Has the machines this account may schedule on say what runs by itself.
   findSchedules(machines: readonly Machine[]): void {
     this.asked = true;
     for (const machine of machines) {
-      if (!machine.online || (machine.scripts ?? []).length === 0 || machine.role !== "owner") continue;
+      if (!machine.online || (machine.scripts ?? []).length === 0 || !may(machine, "scripts.schedule")) continue;
       this.do({
         machineId: machine.id,
         id: LIST,

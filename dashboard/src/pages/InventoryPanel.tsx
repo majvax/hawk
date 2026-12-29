@@ -49,10 +49,15 @@ function Hardware({ inventory }: { inventory: Inventory }): JSX.Element {
 
 export function InventoryPanel({
   machine,
+  hardware,
+  programs,
   metrics,
   actions,
 }: {
   machine: string;
+  // Which of it they may see.
+  hardware: boolean;
+  programs: boolean;
   metrics: MetricsState;
   actions: MetricsActions;
 }): JSX.Element {
@@ -87,8 +92,8 @@ export function InventoryPanel({
   const total = inventory.programs.length - (needed ? 0 : others);
   return (
     <div className="processes">
-      <Hardware inventory={inventory} />
-      <div className="processes-head">
+      {hardware && <Hardware inventory={inventory} />}
+      <div className="processes-head" hidden={!programs}>
         <input
           className="input"
           type="search"
@@ -118,7 +123,7 @@ export function InventoryPanel({
       {inventory.more > 0 && (
         <div className="processes-note">{inventory.more} more are installed than fit in the machine's answer.</div>
       )}
-      <div className="table-wrap">
+      <div className="table-wrap" hidden={!programs}>
         <table className="table processes-table">
           <thead>
             <tr>

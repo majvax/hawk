@@ -22,7 +22,7 @@ const event = (overrides: Partial<ActivityEvent>): ActivityEvent => ({
   subjectEmail: null,
   machineId: "m1",
   machineName: "desk",
-  role: "control",
+  through: "share",
   ip: "192.0.2.1",
   userAgent: null,
   details: {},
@@ -39,7 +39,7 @@ describe("activity", () => {
 
   test("a sign-in says what was new about it", () => {
     const signIn = (details: ActivityEvent["details"]): string =>
-      describeDetails(event({ kind: "sign_in", role: null, details }));
+      describeDetails(event({ kind: "sign_in", through: null, details }));
     expect(signIn({})).toBe("");
     expect(signIn({ factor: "totp", newAddress: true })).toBe("with a code · from a new address");
     expect(signIn({ newBrowser: true })).toBe("from a new browser");
@@ -81,25 +81,25 @@ describe("activity", () => {
     expect(describeDetails(event({ details: { seconds: 192, filesDown: 2048 } }))).toBe("3m 12s · files ↓ 2.0 KB");
     expect(
       describeDetails(
-        event({ kind: "share_granted", userId: 1, subjectId: 2, subjectEmail: "bob@example.com", role: "view", details: { singleView: true } }),
+        event({ kind: "share_granted", userId: 1, subjectId: 2, subjectEmail: "bob@example.com", through: "owner", details: { permissions: "screen.watch,screen.sound,clipboard.read", singleView: true } }),
       ),
-    ).toBe("bob@example.com · as view · one viewing");
-    expect(describeDetails(event({ kind: "sign_in_failed", role: null, details: { reason: "wrong password" } }))).toBe(
+    ).toBe("bob@example.com · as the owner · View only · one visit");
+    expect(describeDetails(event({ kind: "sign_in_failed", through: null, details: { reason: "wrong password" } }))).toBe(
       "wrong password",
     );
-    expect(describeDetails(event({ kind: "machine_renamed", role: null, details: { name: "Study" } }))).toBe('to "Study"');
-    expect(describeDetails(event({ kind: "mfa_added", role: null, details: { factor: "passkey", name: "YubiKey" } }))).toBe(
+    expect(describeDetails(event({ kind: "machine_renamed", through: null, details: { name: "Study" } }))).toBe('to "Study"');
+    expect(describeDetails(event({ kind: "mfa_added", through: null, details: { factor: "passkey", name: "YubiKey" } }))).toBe(
       'passkey · "YubiKey"',
     );
-    expect(describeDetails(event({ kind: "step_up", role: null, details: { factor: "passkey" } }))).toBe("with a passkey");
-    expect(describeDetails(event({ kind: "sign_in", role: null, details: { recoveryCode: true } }))).toBe(
+    expect(describeDetails(event({ kind: "step_up", through: null, details: { factor: "passkey" } }))).toBe("with a passkey");
+    expect(describeDetails(event({ kind: "sign_in", through: null, details: { recoveryCode: true } }))).toBe(
       "with a recovery code",
     );
-    expect(describeDetails(event({ kind: "sign_in", role: null, details: { trustedDevice: true } }))).toBe(
+    expect(describeDetails(event({ kind: "sign_in", through: null, details: { trustedDevice: true } }))).toBe(
       "on a trusted browser",
     );
     const limit = (days: number): string =>
-      describeDetails(event({ kind: "mfa_policy_changed", role: null, details: { trustedDeviceDays: days } }));
+      describeDetails(event({ kind: "mfa_policy_changed", through: null, details: { trustedDeviceDays: days } }));
     expect([limit(0), limit(1), limit(7)]).toEqual([
       "no trusted browsers",
       "browsers trusted for 1 day",

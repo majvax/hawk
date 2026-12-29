@@ -3,6 +3,7 @@
 // for them ("numbers" in start_view): the machine captures nothing and the
 // relay sees none of it. Only while a page asks for them, and not for the
 // machine being used, whose own view has them already.
+import { may } from "../permissions.js";
 import type { DashboardCommand, DashboardEvent, Machine } from "../protocol.js";
 import type { ChannelMessage } from "../security/e2e.js";
 import { EMPTY_METRICS, MetricsManager, type MetricsRange, type MetricsState, type Sample } from "./metrics.js";
@@ -162,7 +163,7 @@ export class Fleet {
     if (this.range !== null && this.able) {
       for (const machine of this.machines) {
         // Looking at the numbers would use up a share that's for one view.
-        if (!machine.online || machine.analytics !== true || machine.singleView === true) continue;
+        if (!machine.online || !may(machine, "health.numbers") || machine.singleView) continue;
         if (machine.id === this.inUse) continue;
         const refusal = this.refusals.get(machine.id);
         if (refusal !== undefined) {

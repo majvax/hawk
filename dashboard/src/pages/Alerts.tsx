@@ -4,6 +4,7 @@
 import { type FormEvent, type JSX, useEffect, useRef, useState } from "react";
 
 import { ALERT_KINDS, ALERT_LABEL, type AlertKind, type Thresholds, anyEnabled } from "../analytics/alerts.js";
+import { may } from "../permissions.js";
 import type { Machine } from "../protocol.js";
 import type { AlertToast, Alerts } from "../analytics/useAlerts.js";
 import { Corners, Tag } from "../ui.js";
@@ -101,7 +102,7 @@ export function AlertsDialog({
 }): JSX.Element {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState<Thresholds>(() => alerts.thresholdsFor(machine.id));
-  const samples = machine.role === "owner" || machine.analytics === true;
+  const samples = may(machine, "health.numbers");
 
   useEffect(() => {
     dialogRef.current?.showModal();
@@ -148,8 +149,8 @@ export function AlertsDialog({
         <p className="prose muted">
           Checked by this browser while the dashboard is open: the machine's numbers are end-to-end encrypted, so the
           relay can't watch them for you. CPU, memory, disk and temperature are checked while you're connected to the
-          machine{samples ? "" : ", and need a share with analytics"}; offline, for every machine.
-          {machine.role === "owner" && " To be told with no dashboard open, use the machine's Alerts tab."}
+          machine{samples ? "" : ", and need a share with its numbers"}; offline, for every machine.
+          {machine.owner && " To be told with no dashboard open, use the machine's Alerts tab."}
         </p>
         <div className="alert-rules">
           <div className="alert-rule">

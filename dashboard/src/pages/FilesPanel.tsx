@@ -83,10 +83,17 @@ export function FilesPanel({
   files,
   actions,
   connected,
+  see,
+  get,
+  send,
 }: {
   files: FilesState;
   actions: FileActions;
   connected: boolean;
+  // What of it they may.
+  see: boolean;
+  get: boolean;
+  send: boolean;
 }): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
@@ -96,15 +103,15 @@ export function FilesPanel({
   const onDragOver = (event: DragEvent): void => {
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
-    event.dataTransfer.dropEffect = connected ? "copy" : "none";
-    setDropping(connected);
+    event.dataTransfer.dropEffect = connected && send ? "copy" : "none";
+    setDropping(connected && send);
   };
   const onDrop = (event: DragEvent): void => {
     setDropping(false);
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
     const dropped = droppedItems(event.dataTransfer);
-    if (connected && dropped.length > 0) actions.upload(dropped);
+    if (connected && send && dropped.length > 0) actions.upload(dropped);
   };
 
   // The save picker has to open in the click itself, before anything is
@@ -128,12 +135,16 @@ export function FilesPanel({
           {files.listing !== null ? files.listing.dir : "the machine's drop folder"}
         </span>
         <span className="spacer" />
-        <button type="button" className="btn btn-sm btn-ghost" onClick={actions.list} disabled={!connected}>
-          Refresh
-        </button>
-        <button type="button" className="btn btn-sm" onClick={() => inputRef.current?.click()} disabled={!connected}>
-          Send files
-        </button>
+        {see && (
+          <button type="button" className="btn btn-sm btn-ghost" onClick={actions.list} disabled={!connected}>
+            Refresh
+          </button>
+        )}
+        {send && (
+          <button type="button" className="btn btn-sm" onClick={() => inputRef.current?.click()} disabled={!connected}>
+            Send files
+          </button>
+        )}
         <input
           ref={inputRef}
           type="file"
@@ -159,7 +170,8 @@ export function FilesPanel({
       )}
 
       {files.listingError !== null && <div className="empty">{files.listingError}</div>}
-      <div className="table-wrap">
+      {!see && <div className="empty">Drop files or folders here to send them. You may not see what's on the machine.</div>}
+      <div className="table-wrap" hidden={!see}>
         <table className="table">
           <thead>
             <tr>
@@ -173,8 +185,9 @@ export function FilesPanel({
             {files.listing !== null && files.listing.files.length === 0 && (
               <tr>
                 <td colSpan={4} className="muted">
-                  Nothing here yet. Drop files or folders here to send them to the machine. They land in this folder, and
-                  files put in it can be downloaded from here.
+                  Nothing here yet.
+                  {send && " Drop files or folders here to send them to the machine: they land in this folder."}
+                  {get && " Files put in it can be downloaded from here."}
                 </td>
               </tr>
             )}
@@ -186,14 +199,16 @@ export function FilesPanel({
                 <td className="num muted">{formatBytes(file.size)}</td>
                 <td className="num muted">{formatModified(file.modified)}</td>
                 <td className="actions">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => void download(file)}
-                    disabled={!connected}
-                  >
-                    Download
-                  </button>
+                  {get && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void download(file)}
+                      disabled={!connected}
+                    >
+                      Download
+                    </button>
+                  )}
                 </td>
               </tr>
             ))}
