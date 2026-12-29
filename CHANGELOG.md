@@ -59,6 +59,14 @@ Each release's section becomes its release notes (see
   you choose from how many machines, under **Large changes** on your top fleet's page. In the
   native app too. Update the relay, the machines and the app together. See
   [A second person](/docs/fleets#a-second-person).
+- **Setup recommends safe settings.** Installing starts with little: terminals, files and
+  System are off, and nothing can be turned on from afar. **Install as recommended** is one
+  button. Or choose yourself, and each looser choice says what it lets someone do before
+  anything is installed. A relay's admin can recommend stricter settings, never looser, under
+  **Admin → New machines**. A machine's Config tab lists what's looser than recommended, with a
+  button to set it back; what its fleet decides isn't listed. New when installing: `--system`
+  and `--screens`, and `--clipboard` on Windows. In the native app too. See
+  [Adding a machine](/docs/machine#3-install-the-agent).
 - **A script on many machines.** Write it once on the new **Scripts** page,
   choose the machines, Linux or Windows, and read what they all said in one
   place: what failed first, and those that said the same together. Try it on one

@@ -581,6 +581,25 @@ No password, code or token is ever logged, so a route is logged as
 link that creates the admin account, on a relay that has none yet: use it
 before anyone else can read the log.
 
+## Recommend settings for new machines
+
+Whoever installs Hawk on their computer may not know what a setting opens, so setup
+[recommends](/docs/machine#3-install-the-agent) starting with little. Your relay can recommend
+less still, under **Admin → New machines**: only the main screen, no clipboard, or that new
+access waits or has to be accepted.
+
+![The Admin tab's New machines section, recommending only the main screen and that new access waits](images/recommended.png)
+
+- **It can only be stricter than Hawk's own.** Setup ignores anything else, so a relay can't
+  talk people into opening their computers.
+- **It's a recommendation.** Whoever installs can choose otherwise, and sees what comes from
+  the relay.
+- Machines you already have keep their settings. Their Config tab
+  [lists](/docs/machine-config#more-than-recommended) what's looser.
+
+To decide for machines instead of recommending, use the
+[settings of their fleet](/docs/fleets#settings).
+
 ## Limit who can connect
 
 Two settings decide by address who can use the relay. Both take addresses and
