@@ -34,6 +34,7 @@ use crate::audit::{Client, Details, Event, Kind};
 use crate::auth::{self, CurrentUser, Operator, SessionUser, SteppedUp};
 use crate::db::{self, AccountFlags, NewCredentials, SignupError, User};
 use crate::e2e;
+use crate::joining::{self, Waits, Who};
 use crate::error::ApiError;
 use crate::mail;
 use crate::mfa::{self, Answer, Proof};
@@ -249,6 +250,20 @@ pub async fn login(
     }
     state.limiter.record_success(ip);
 
+    let waits = joining::waits(&state, &found.user).await?;
+    if waits.confirm {
+        failed(known, "email not confirmed");
+        // The first may be long gone.
+        if state.mailer.as_ref().is_some_and(|mailer| mailer.take_send(user_id)) {
+            send_verification(&state, &found.user).await?;
+        }
+        return Err(ApiError::Refused("confirm your email address first, with the link we sent to it".into()));
+    }
+    if waits.approval {
+        failed(known, "not approved yet");
+        return Err(ApiError::Refused("whoever runs this relay hasn't approved your account yet".into()));
+    }
+
     let account = state.db.call(move |conn| db::account_flags(conn, user_id)).await?;
     let origin = session_origin(peer, &headers);
     if account.mfa {
@@ -369,12 +384,27 @@ pub async fn invite_info(State(state): State<AppState>, Path(token): Path<String
 
 #[derive(Deserialize)]
 pub struct SignupRequest {
-    token: String,
+    /// An invite's. Without one, if the relay lets people join
+    /// (crate::joining).
+    #[serde(default)]
+    token: Option<String>,
+    /// For who approves it: who they are.
+    #[serde(default)]
+    note: Option<String>,
     email: String,
     /// The auth key derived from the password.
     password: String,
     #[serde(flatten)]
     key: KeyUpload,
+}
+
+/// In, or what has to happen first. That's also what's said of an address
+/// that has an account already.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum SignupOutcome {
+    SignedIn(UserView),
+    Waits { waits: Waits },
 }
 
 pub async fn signup(
@@ -383,21 +413,29 @@ pub async fn signup(
     headers: HeaderMap,
     jar: CookieJar,
     Json(body): Json<SignupRequest>,
-) -> Result<(CookieJar, Option<SessionToken>, Json<UserView>), ApiError> {
+) -> Result<(CookieJar, Option<SessionToken>, Json<SignupOutcome>), ApiError> {
     let email = auth::normalize_email(&body.email).ok_or_else(|| ApiError::bad_request("invalid email address"))?;
     auth::check_password_policy(&body.password)?;
     let key = body.key.decode()?;
+    let note = joining::note(body.note.as_deref())?;
+    let who = match body.token {
+        Some(_) => Who::Anyone,
+        None => joining::knock(&state, peer.ip()).await?,
+    };
 
     let password = body.password;
     let password_hash = tokio::task::spawn_blocking(move || auth::hash_password(&password))
         .await
         .map_err(|error| ApiError::internal(error.to_string()))??;
 
-    let invite_hash = auth::token_hash(&body.token);
+    let invite_hash = body.token.as_deref().map(auth::token_hash);
+    let invited = invite_hash.is_some();
     let now = auth::now();
     // With no mailer there's nothing to confirm the address with.
     let verified = state.mailer.is_none();
-    let user = state
+    let mut waits = Waits { confirm: joining::confirms(&state), approval: who == Who::Approved };
+    let wanted = email.clone();
+    let made = state
         .db
         .call(move |conn| {
             let credentials = NewCredentials {
@@ -406,14 +444,32 @@ pub async fn signup(
                 public_key: &key.public_key,
                 wrapped_key: &key.wrapped_key,
             };
-            Ok(db::redeem_invite(conn, &invite_hash, &email, &credentials, verified, now))
+            Ok(match invite_hash {
+                Some(hash) => db::redeem_invite(conn, &hash, &wanted, &credentials, verified, now),
+                None => db::join(conn, &wanted, &credentials, verified, waits, note.as_deref(), now),
+            })
         })
-        .await?
-        .map_err(|error| match error {
-            SignupError::InvalidInvite => ApiError::bad_request("this invite link is invalid or has expired"),
-            SignupError::EmailTaken => ApiError::Conflict("an account with this email already exists".into()),
-            SignupError::Db(error) => error.into(),
-        })?;
+        .await?;
+    let user = match made {
+        Ok(user) => user,
+        Err(SignupError::InvalidInvite) => {
+            return Err(ApiError::bad_request("this invite link is invalid or has expired"));
+        }
+        Err(SignupError::Full) => {
+            return Err(ApiError::Refused("too many people wait for an answer already: try again later".into()));
+        }
+        // Only its owner is told.
+        Err(SignupError::EmailTaken) if !invited && waits.any() => {
+            joining::tell_taken(&state, email).await?;
+            return Ok((jar, None, Json(SignupOutcome::Waits { waits })));
+        }
+        Err(SignupError::EmailTaken) => {
+            return Err(ApiError::Conflict("an account with this email already exists".into()));
+        }
+        Err(SignupError::Db(error)) => return Err(error.into()),
+    };
+    // Those who run the relay can mend its mail server.
+    waits.confirm &= user.powers.is_none();
 
     if !verified {
         // Counts against resending, so "send it again" can't replace the
@@ -424,9 +480,17 @@ pub async fn signup(
         send_verification(&state, &user).await?;
     }
     let origin = session_origin(peer, &headers);
-    state.audit.record(Event::new(Kind::SignedUp).by(user.id).client(&Client::from(&origin)));
+    let kind = if waits.approval { Kind::JoinAsked } else { Kind::SignedUp };
+    state.audit.record(Event::new(kind).by(user.id).client(&Client::from(&origin)));
+    if waits.any() {
+        // Otherwise once the address is confirmed.
+        if !waits.confirm {
+            joining::tell_approvers(&state).await?;
+        }
+        return Ok((jar, None, Json(SignupOutcome::Waits { waits })));
+    }
     let (jar, token, _) = start_session(&state, jar, &headers, &user, origin, SignInWith::Password).await?;
-    Ok((jar, token, Json(UserView::load(&state, user).await?)))
+    Ok((jar, token, Json(SignupOutcome::SignedIn(UserView::load(&state, user).await?))))
 }
 
 /// Mails the user a fresh link to confirm their address with, replacing any
@@ -450,20 +514,32 @@ pub struct VerifyEmail {
 
 /// Opens a verification link. Needs no session: the link may well be
 /// opened on another device than the one that signed up.
-pub async fn verify_email(State(state): State<AppState>, Json(body): Json<VerifyEmail>) -> Result<StatusCode, ApiError> {
-    confirm_email(&state, &body.token).await?;
-    Ok(StatusCode::NO_CONTENT)
+pub async fn verify_email(
+    State(state): State<AppState>,
+    Json(body): Json<VerifyEmail>,
+) -> Result<Json<Confirmed>, ApiError> {
+    Ok(Json(confirm_email(&state, &body.token).await?))
 }
 
-pub async fn confirm_email(state: &AppState, token: &str) -> Result<(), ApiError> {
+#[derive(Serialize)]
+pub struct Confirmed {
+    /// Somebody still has to approve the account.
+    pub approval: bool,
+}
+
+pub async fn confirm_email(state: &AppState, token: &str) -> Result<Confirmed, ApiError> {
     let hash = auth::token_hash(token);
     let now = auth::now();
-    state
+    let user_id = state
         .db
         .call(move |conn| db::redeem_email_verification(conn, &hash, now))
         .await?
         .ok_or_else(|| ApiError::bad_request("this link has expired or was already used"))?;
-    Ok(())
+    let (approval, _) = state.db.call(move |conn| db::joining(conn, user_id)).await?;
+    if approval {
+        joining::tell_approvers(state).await?;
+    }
+    Ok(Confirmed { approval })
 }
 
 /// Sends another verification link, at most once a minute.

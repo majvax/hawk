@@ -16,7 +16,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tracing::warn;
 
 use crate::AppState;
-use crate::api::confirm_email;
+use crate::api::{Confirmed, confirm_email};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Choice {
@@ -153,10 +153,17 @@ async fn verify_page() -> Response {
 
 async fn verify(State(state): State<AppState>, UrlPath(token): UrlPath<String>) -> Response {
     match confirm_email(&state, &token).await {
-        Ok(()) => page(StatusCode::OK, "Address confirmed", "<p>You can close this page.</p>"),
+        Ok(Confirmed { approval: false }) => {
+            page(StatusCode::OK, "Address confirmed", "<p>You can sign in now, and close this page.</p>")
+        }
+        Ok(Confirmed { approval: true }) => page(
+            StatusCode::OK,
+            "Address confirmed",
+            "<p>Whoever runs this relay still has to approve your account. You'll get an email.</p>",
+        ),
         Err(error) => {
             let status = error.into_response().status();
-            page(status, "That didn't work", "<p>The link has expired or was already used. Ask for a new one in the app.</p>")
+            page(status, "That didn't work", "<p>The link has expired or was already used. Sign in to get a new one.</p>")
         }
     }
 }

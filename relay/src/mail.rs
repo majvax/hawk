@@ -19,6 +19,9 @@ pub struct Mailer {
     /// Where links in emails point: the dashboard's address.
     base_url: String,
     resends: ResendLimiter,
+    /// To whom and about what, instead of sending it.
+    #[cfg(test)]
+    pub sent: Mutex<Vec<(String, String, String)>>,
 }
 
 impl Mailer {
@@ -40,12 +43,38 @@ impl Mailer {
             .map_err(|error| format!("invalid HAWK_SMTP_URL: {error}"))?
             .build();
         let from = from.parse().map_err(|error| format!("invalid HAWK_MAIL_FROM: {error}"))?;
-        Ok(Some(Self { transport, from, base_url: base_url.to_owned(), resends: ResendLimiter::default() }))
+        Ok(Some(Self {
+            transport,
+            from,
+            base_url: base_url.to_owned(),
+            resends: ResendLimiter::default(),
+            #[cfg(test)]
+            sent: Mutex::default(),
+        }))
+    }
+
+    #[cfg(test)]
+    pub fn that_keeps_them() -> Self {
+        Self {
+            transport: AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous("127.0.0.1").build(),
+            from: "hawk@example.com".parse().unwrap(),
+            base_url: "https://relay.example.com".into(),
+            resends: ResendLimiter::default(),
+            sent: Mutex::default(),
+        }
     }
 
     /// Sends in the background: a slow or broken mail server never holds up
     /// a request, and a failure is logged, not shown.
     fn send(&self, to: &str, subject: &str, body: String) {
+        #[cfg(test)]
+        return self.sent.lock().unwrap().push((to.to_owned(), subject.to_owned(), body));
+        #[cfg(not(test))]
+        self.send_now(to, subject, body);
+    }
+
+    #[cfg_attr(test, allow(dead_code))]
+    fn send_now(&self, to: &str, subject: &str, body: String) {
         let message = to.parse::<Mailbox>().map_err(|error| error.to_string()).and_then(|to| {
             Message::builder()
                 .from(self.from.clone())
@@ -79,10 +108,45 @@ impl Mailer {
             format!(
                 "Someone created a Hawk account at {base} with this address.\n\n\
                  If it was you, open this link within 24 hours to confirm it:\n\n{link}\n\n\
-                 If it wasn't, ignore this email: the account can't be shared machines until it's confirmed.\n",
+                 If it wasn't, ignore this email: nothing is done with the account until it's confirmed.\n",
                 base = self.base_url
             ),
         );
+    }
+
+    /// Someone asked for an account with an address that has one.
+    pub fn send_taken(&self, to: &str) {
+        let body = format!(
+            "Someone asked for a Hawk account at {base} with this address. It already has one, or has already \
+             asked for one.\n\nIf it was you, sign in instead. If it wasn't, there's nothing to do: they \
+             weren't told, and nothing changed.\n",
+            base = self.base_url
+        );
+        self.send(to, "You already have a Hawk account", body);
+    }
+
+    /// To those who can approve. Not who: what a stranger typed isn't put in
+    /// an email.
+    pub fn send_asked(&self, to: &str) {
+        let body = format!(
+            "Someone waits for you to approve their Hawk account at {base}.\n\n\
+             See the Admin tab, under Asking to join. You're told at most once an hour.\n",
+            base = self.base_url
+        );
+        self.send(to, "Someone asks to join your Hawk relay", body);
+    }
+
+    pub fn send_answer(&self, to: &str, approved: bool) {
+        let base = &self.base_url;
+        let (subject, body) = if approved {
+            ("Your Hawk account is ready", format!("Your account at {base} was approved: you can sign in now.\n"))
+        } else {
+            (
+                "Your Hawk account wasn't approved",
+                format!("Whoever runs {base} didn't approve your account, and what you entered is deleted.\n"),
+            )
+        };
+        self.send(to, subject, body);
     }
 
     /// Tells the account holder that something about their sign-in changed,

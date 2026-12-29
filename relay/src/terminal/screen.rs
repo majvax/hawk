@@ -22,6 +22,7 @@ use serde::de::DeserializeOwned;
 
 use super::{ACTIONS_HIDDEN, Activity, GroupLine, MACHINES_HIDDEN, MachineLine, Request, Status, UserLine};
 use crate::auth;
+use crate::joining::AskingView;
 use crate::settings::{Kind, SettingView};
 
 /// How often it asks again.
@@ -37,11 +38,19 @@ enum Tab {
     Activity,
     Groups,
     Settings,
+    Asking,
 }
 
 impl Tab {
-    const ALL: [Self; 6] =
-        [Self::Overview, Self::Users, Self::Machines, Self::Activity, Self::Groups, Self::Settings];
+    const ALL: [Self; 7] = [
+        Self::Overview,
+        Self::Users,
+        Self::Machines,
+        Self::Activity,
+        Self::Groups,
+        Self::Settings,
+        Self::Asking,
+    ];
 
     fn index(self) -> usize {
         Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
@@ -93,6 +102,8 @@ struct Screen {
     activity: Activity,
     groups: Vec<GroupLine>,
     settings: Vec<SettingView>,
+    /// Those who wait to be approved.
+    asking: Vec<AskingView>,
     /// The chosen row of each tab's table.
     chosen: [TableState; Tab::ALL.len()],
     popup: Option<Popup>,
@@ -116,6 +127,7 @@ impl Screen {
             activity: Activity { events: Vec::new(), machines: true },
             groups: Vec::new(),
             settings: Vec::new(),
+            asking: Vec::new(),
             chosen: std::array::from_fn(|_| TableState::new()),
             popup: None,
             busy: None,
@@ -133,6 +145,7 @@ impl Screen {
             Tab::Users => questions.extend([Request::Users, Request::Groups]),
             Tab::Groups => questions.push(Request::Groups),
             Tab::Settings => questions.push(Request::Settings),
+            Tab::Asking => questions.push(Request::Asking),
             Tab::Machines => questions.push(Request::Machines),
             Tab::Activity => questions.push(Request::Activity),
         }
@@ -149,6 +162,7 @@ impl Screen {
                     Request::Activity => self.activity = read(value)?,
                     Request::Groups => self.groups = read(value)?,
                     Request::Settings => self.settings = read(value)?,
+                    Request::Asking => self.set_asking(read(value)?),
                     _ => {}
                 }
             }
@@ -177,6 +191,16 @@ impl Screen {
         }
     }
 
+    /// Likewise: whoever is approved is the one that was chosen, or nobody.
+    fn set_asking(&mut self, asking: Vec<AskingView>) {
+        let before = self.chosen_asking().map(|one| one.id);
+        self.asking = asking;
+        if let Some(id) = before {
+            let row = self.asking.iter().position(|one| one.id == id);
+            self.chosen[Tab::Asking.index()].select(row);
+        }
+    }
+
     fn done(&mut self, request: &Request, answer: Result<serde_json::Value, String>, now: i64) {
         self.busy = None;
         let title = match request {
@@ -201,11 +225,16 @@ impl Screen {
             Tab::Activity => self.activity.events.len(),
             Tab::Groups => self.groups.len(),
             Tab::Settings => self.settings.len(),
+            Tab::Asking => self.asking.len(),
         }
     }
 
     fn chosen_user(&self) -> Option<&UserLine> {
         self.users.get(self.chosen[Tab::Users.index()].selected()?)
+    }
+
+    fn chosen_asking(&self) -> Option<&AskingView> {
+        self.asking.get(self.chosen[Tab::Asking.index()].selected()?)
     }
 
     fn chosen_setting(&self) -> Option<&SettingView> {
@@ -286,7 +315,7 @@ impl Screen {
             KeyCode::Char('q') | KeyCode::Esc => return Effect::Quit,
             KeyCode::Tab | KeyCode::Right => return self.go(self.tab.along(1)),
             KeyCode::BackTab | KeyCode::Left => return self.go(self.tab.along(Tab::ALL.len() - 1)),
-            KeyCode::Char(digit @ '1'..='6') => return self.go(Tab::ALL[digit as usize - '1' as usize]),
+            KeyCode::Char(digit @ '1'..='7') => return self.go(Tab::ALL[digit as usize - '1' as usize]),
             KeyCode::Down | KeyCode::Char('j') => return self.step(1),
             KeyCode::Up | KeyCode::Char('k') => return self.step(-1),
             KeyCode::PageDown => return self.step(10),
@@ -329,6 +358,16 @@ impl Screen {
                 let question = format!("Set “{}” back to {}?", setting.label, setting.start);
                 let request = Request::Set { setting: setting.id.clone(), value: None };
                 self.confirm(question, Action::Ask(request))
+            }
+            KeyCode::Char('a' | 'x') if self.tab == Tab::Asking => {
+                let Some(email) = self.chosen_asking().map(|one| one.email.clone()) else { return Effect::None };
+                let approve = key.code == KeyCode::Char('a');
+                let question = if approve {
+                    format!("Let {email} in? They get an account on this relay.")
+                } else {
+                    format!("Refuse {email}? What they entered is deleted. They can ask again.")
+                };
+                self.confirm(question, Action::Ask(Request::Answer { email, approve }))
             }
             KeyCode::Char('g') if self.tab == Tab::Users => {
                 let Some(email) = self.chosen_user().map(|user| user.email.clone()) else { return Effect::None };
@@ -377,6 +416,7 @@ impl Screen {
             "4 Activity".to_owned(),
             "5 Groups".to_owned(),
             "6 Settings".to_owned(),
+            format!("7 Asking {}", self.status.as_ref().map_or(0, |status| status.asking)),
         ];
         let tabs = Tabs::new(titles)
             .select(self.tab.index())
@@ -395,6 +435,7 @@ impl Screen {
             Tab::Activity => self.draw_activity(frame, body),
             Tab::Groups => self.draw_groups(frame, body),
             Tab::Settings => self.draw_settings(frame, body),
+            Tab::Asking => self.draw_asking(frame, body, now),
         }
         self.draw_bottom(frame, bottom);
         self.draw_popup(frame);
@@ -487,6 +528,17 @@ impl Screen {
         frame.render_stateful_widget(table, area, &mut self.chosen[Tab::Activity.index()]);
     }
 
+    fn draw_asking(&mut self, frame: &mut Frame, area: Rect, now: i64) {
+        if self.asking.is_empty() {
+            frame.render_widget(Paragraph::new("Nobody waits for an answer."), area);
+            return;
+        }
+        let rows = self.asking.iter().map(|one| Row::new(one.cells(now)));
+        let widths = [Constraint::Fill(3), Constraint::Length(16), Constraint::Fill(4), Constraint::Length(20)];
+        let table = table(["Email", "Asked", "Who they say they are", ""], widths, rows.collect());
+        frame.render_stateful_widget(table, area, &mut self.chosen[Tab::Asking.index()]);
+    }
+
     fn draw_groups(&mut self, frame: &mut Frame, area: Rect) {
         let rows = self.groups.iter().map(|group| Row::new(group.cells()));
         let widths = [Constraint::Fill(2), Constraint::Fill(3), Constraint::Fill(4)];
@@ -517,6 +569,9 @@ impl Screen {
         if self.tab == Tab::Users {
             let disabled = self.chosen_user().is_some_and(|user| user.disabled);
             hints.extend([("d", if disabled { "enable" } else { "disable" }), ("t", "reset two-factor"), ("g", "groups")]);
+        }
+        if self.tab == Tab::Asking && !self.asking.is_empty() {
+            hints.extend([("a", "approve"), ("x", "refuse")]);
         }
         if self.tab == Tab::Settings {
             hints.push(("Enter", "change"));
@@ -727,7 +782,7 @@ mod tests {
         json!({
             "version": "1.2.3", "protocol": 12, "startedAt": NOW - 7200, "address": "https://relay.example.com",
             "tls": { "pin": "abc=", "expiresAt": NOW + 5 * 86400 }, "users": 2, "disabledUsers": 0,
-            "pendingInvites": 0, "machines": 3, "machinesOnline": 1, "dashboards": 1, "views": 1,
+            "pendingInvites": 0, "asking": 1, "machines": 3, "machinesOnline": 1, "dashboards": 1, "views": 1,
             "databaseBytes": 4096, "backups": null, "mail": false,
         })
     }
@@ -758,7 +813,7 @@ mod tests {
         assert_eq!(screen.questions(), [Request::Status, Request::Users, Request::Groups]);
         press(&mut screen, KeyCode::Left);
         press(&mut screen, KeyCode::Left);
-        assert_eq!(screen.tab, Tab::Settings);
+        assert_eq!(screen.tab, Tab::Asking);
         assert_eq!(press(&mut screen, KeyCode::Char('q')), Effect::Quit);
         assert_eq!(screen.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Effect::Quit);
     }
@@ -893,6 +948,22 @@ mod tests {
             let text = drawn(&mut screen, 90, 14);
             assert!(text.contains("sign in") && text.contains("set operators.actions on") != machines, "{text}");
         }
+
+        press(&mut screen, KeyCode::Char('7'));
+        let one = |id: i64, email: &str| {
+            json!({ "id": id, "email": email, "note": "Kim, from work", "askedAt": NOW - 7200, "confirmed": false })
+        };
+        screen.refreshed(Ok(vec![(Request::Asking, json!([one(5, "kim@example.com")]))]));
+        let asking = drawn(&mut screen, 100, 14);
+        for shown in ["7 Asking 1", "kim@example.com", "2 hours ago", "Kim, from work", "not confirmed", "a approve"] {
+            assert!(asking.contains(shown), "{shown:?} in\n{asking}");
+        }
+        // Somebody new above: still the one that was chosen.
+        screen.refreshed(Ok(vec![(Request::Asking, json!([one(4, "eve@example.com"), one(5, "kim@example.com")]))]));
+        press(&mut screen, KeyCode::Char('a'));
+        let approve = Request::Answer { email: "kim@example.com".into(), approve: true };
+        assert_eq!(press(&mut screen, KeyCode::Char('y')), Effect::Do(Action::Ask(approve)));
+        screen.busy = None;
 
         press(&mut screen, KeyCode::Char('1'));
         let overview = drawn(&mut screen, 90, 20);

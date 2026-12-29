@@ -11,6 +11,7 @@ use hawk_client::fleet::Permissions;
 use hawk_client::may;
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::joining::{MAX_ASKING, Waits};
 use crate::account_networks::AccountNetworks;
 use crate::client_ip::Network;
 use crate::fleets::{Access, Fleets};
@@ -461,6 +462,13 @@ const MIGRATIONS: &[&str] = &["
     UPDATE settings SET key = 'security.two-factor', value = iif(value = '1', 'on', 'off') WHERE key = 'require_mfa';
     UPDATE settings SET key = 'security.trusted-browsers' WHERE key = 'trusted_device_days';
     UPDATE audit_events SET kind = 'relay_setting_changed' WHERE kind IN ('mfa_policy_changed', 'recommendation_changed');
+", "
+    -- Accounts made without an invite (joining.rs): 'ask' until somebody
+    -- approves them, 'confirm' until the first sign-in after opening the link
+    -- sent to their address. NULL once in.
+    ALTER TABLE users ADD COLUMN joining TEXT;
+    -- What they say about themselves, until they're answered.
+    ALTER TABLE users ADD COLUMN joining_note TEXT;
 "];
 
 #[derive(Clone)]
@@ -589,6 +597,8 @@ pub struct InviteRow {
 pub enum SignupError {
     InvalidInvite,
     EmailTaken,
+    /// Too many wait for an answer.
+    Full,
     Db(rusqlite::Error),
 }
 
@@ -645,7 +655,8 @@ pub fn public_key_by_email(
     require_verified: bool,
 ) -> rusqlite::Result<Option<(i64, Option<Vec<u8>>)>> {
     conn.query_row(
-        "SELECT id, public_key FROM users WHERE email = ?1 AND (email_verified_at IS NOT NULL OR NOT ?2)",
+        "SELECT id, public_key FROM users
+          WHERE email = ?1 AND (email_verified_at IS NOT NULL OR NOT ?2) AND joining IS NOT 'ask'",
         params![email, require_verified],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )
@@ -686,12 +697,13 @@ pub fn upgrade_account(
     Ok(changed > 0)
 }
 
+/// Without those who wait to be approved ([`list_asking`]).
 pub fn list_users(conn: &Connection) -> rusqlite::Result<Vec<UserRow>> {
     let mut statement = conn.prepare(&format!(
         "SELECT u.id, u.email, {POWERS_SQL}, u.disabled, u.created_at,
                 EXISTS (SELECT 1 FROM mfa_factors f WHERE f.user_id = u.id), u.email_verified_at IS NOT NULL,
                 u.allowed_networks IS NOT NULL OR u.denied_networks IS NOT NULL
-           FROM users u ORDER BY u.created_at, u.id",
+           FROM users u WHERE u.joining IS NOT 'ask' ORDER BY u.created_at, u.id",
     ))?;
     statement
         .query_map([], |row| {
@@ -786,6 +798,7 @@ pub fn sign_in(
     step_up_at: Option<i64>,
 ) -> rusqlite::Result<(News, bool)> {
     let tx = conn.unchecked_transaction()?;
+    in_for_good(&tx, user_id)?;
     // Sessions from before places were remembered count too.
     for row in list_sessions(&tx, user_id, now)? {
         if let Some(ip) = row.ip {
@@ -1135,19 +1148,14 @@ fn invite_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InviteRow> {
     Ok(InviteRow { id: row.get(0)?, grants_admin: row.get(1)?, created_at: row.get(2)?, expires_at: row.get(3)? })
 }
 
-/// Consumes an invite and creates its account in one transaction, so an
-/// invite can never produce two accounts.
-pub fn redeem_invite(
+fn insert_user(
     conn: &Connection,
-    token_hash: &[u8],
     email: &str,
     credentials: &NewCredentials<'_>,
     email_verified: bool,
     now: i64,
-) -> Result<User, SignupError> {
-    let tx = conn.unchecked_transaction()?;
-    let invite = find_invite(&tx, token_hash, now)?.ok_or(SignupError::InvalidInvite)?;
-    let inserted = tx.execute(
+) -> Result<i64, SignupError> {
+    let inserted = conn.execute(
         "INSERT INTO users (email, password_hash, created_at, kdf, kdf_iterations, public_key, wrapped_key,
                             email_verified_at)
          VALUES (?1, ?2, ?3, 'pbkdf2-sha256', ?4, ?5, ?6, ?7)",
@@ -1165,13 +1173,122 @@ pub fn redeem_invite(
         Err(rusqlite::Error::SqliteFailure(failure, _))
             if failure.code == rusqlite::ErrorCode::ConstraintViolation =>
         {
-            return Err(SignupError::EmailTaken);
+            Err(SignupError::EmailTaken)
         }
         other => {
             other?;
+            Ok(conn.last_insert_rowid())
         }
     }
-    let user_id = tx.last_insert_rowid();
+}
+
+/// An account without an invite, which waits for what `waits` says.
+pub fn join(
+    conn: &Connection,
+    email: &str,
+    credentials: &NewCredentials<'_>,
+    email_verified: bool,
+    waits: Waits,
+    note: Option<&str>,
+    now: i64,
+) -> Result<User, SignupError> {
+    let tx = conn.unchecked_transaction()?;
+    // First, or the answer would say whether the address has an account.
+    if waits.approval {
+        let asking: u32 = tx.query_row("SELECT COUNT(*) FROM users WHERE joining = 'ask'", [], |row| row.get(0))?;
+        if asking >= MAX_ASKING {
+            return Err(SignupError::Full);
+        }
+    }
+    let id = insert_user(&tx, email, credentials, email_verified, now)?;
+    let joining = match waits {
+        Waits { approval: true, .. } => Some("ask"),
+        Waits { confirm: true, .. } => Some("confirm"),
+        _ => None,
+    };
+    tx.execute("UPDATE users SET joining = ?1, joining_note = ?2 WHERE id = ?3", params![joining, note, id])?;
+    tx.commit()?;
+    Ok(User { id, email: email.to_owned(), powers: Powers::default() })
+}
+
+/// From here on it's an account like any other: [`drop_unconfirmed`] must
+/// never delete one that was used, whatever the settings say later.
+fn in_for_good(conn: &Connection, user_id: i64) -> rusqlite::Result<()> {
+    conn.execute("UPDATE users SET joining = NULL WHERE id = ?1 AND joining = 'confirm'", [user_id])?;
+    Ok(())
+}
+
+/// Whether somebody still has to approve the account, and whether its address
+/// is confirmed.
+pub fn joining(conn: &Connection, user_id: i64) -> rusqlite::Result<(bool, bool)> {
+    let sql = "SELECT joining IS 'ask', email_verified_at IS NOT NULL FROM users WHERE id = ?1";
+    conn.query_row(sql, [user_id], |row| Ok((row.get(0)?, row.get(1)?)))
+}
+
+pub struct AskingRow {
+    pub id: i64,
+    pub email: String,
+    pub note: Option<String>,
+    pub asked_at: i64,
+    pub verified: bool,
+}
+
+/// Those who wait to be approved, the longest waiting first.
+pub fn list_asking(conn: &Connection) -> rusqlite::Result<Vec<AskingRow>> {
+    conn.prepare(
+        "SELECT id, email, joining_note, created_at, email_verified_at IS NOT NULL
+           FROM users WHERE joining = 'ask' ORDER BY created_at, id",
+    )?
+    .query_map([], |row| {
+        Ok(AskingRow {
+            id: row.get(0)?,
+            email: row.get(1)?,
+            note: row.get(2)?,
+            asked_at: row.get(3)?,
+            verified: row.get(4)?,
+        })
+    })?
+    .collect()
+}
+
+/// Lets in someone who asked, or deletes the account. Their address, and
+/// whether it was confirmed; None if they don't wait (any more).
+pub fn answer_asking(conn: &Connection, user_id: i64, approve: bool) -> rusqlite::Result<Option<(String, bool)>> {
+    let sql = if approve {
+        "UPDATE users SET joining = NULL, joining_note = NULL WHERE id = ?1 AND joining = 'ask'
+         RETURNING email, email_verified_at IS NOT NULL"
+    } else {
+        "DELETE FROM users WHERE id = ?1 AND joining = 'ask' RETURNING email, email_verified_at IS NOT NULL"
+    };
+    // To the end: a statement that isn't may not have changed anything yet.
+    let rows: Vec<_> =
+        conn.prepare(sql)?.query_map([user_id], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?;
+    Ok(rows.into_iter().next())
+}
+
+/// Deletes the accounts asked for without an invite whose link ran out before
+/// it was opened, so nobody keeps an address that isn't theirs.
+pub fn drop_unconfirmed(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
+    conn.execute(
+        "DELETE FROM users WHERE joining IS NOT NULL AND email_verified_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM email_verifications v WHERE v.user_id = users.id AND v.expires_at > ?1)",
+        [now],
+    )
+}
+
+/// Consumes an invite and creates its account in one transaction, so an
+/// invite can never produce two accounts.
+pub fn redeem_invite(
+    conn: &Connection,
+    token_hash: &[u8],
+    email: &str,
+    credentials: &NewCredentials<'_>,
+    email_verified: bool,
+    now: i64,
+) -> Result<User, SignupError> {
+    let tx = conn.unchecked_transaction()?;
+    let invite = find_invite(&tx, token_hash, now)?.ok_or(SignupError::InvalidInvite)?;
+    let user_id = insert_user(&tx, email, credentials, email_verified, now)?;
     if invite.grants_admin {
         relay_groups::give_everything(&tx, user_id)?;
     }
@@ -1515,6 +1632,7 @@ pub fn redeem_email_verification(conn: &Connection, token_hash: &[u8], now: i64)
         "UPDATE users SET email_verified_at = ?1 WHERE id = ?2 AND email_verified_at IS NULL",
         params![now, user_id],
     )?;
+    in_for_good(&tx, user_id)?;
     tx.execute("DELETE FROM email_verifications WHERE user_id = ?1", [user_id])?;
     tx.commit()?;
     Ok(Some(user_id))
