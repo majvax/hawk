@@ -30,7 +30,7 @@ use crate::script_results;
 use crate::waiting_scripts;
 use crate::metrics::{METRICS, Peer};
 use crate::protocol::{
-    DashboardCommand, DashboardEvent, DeviceCommand, DeviceMessage, MAX_SEALED_CLIPBOARD_IMAGE_LEN,
+    FLEETS_PROTOCOL, DashboardCommand, DashboardEvent, DeviceCommand, DeviceMessage, MAX_SEALED_CLIPBOARD_IMAGE_LEN,
     MAX_SEALED_CLIPBOARD_IMAGE_REPLY_LEN, MAX_SEALED_CLIPBOARD_IMAGE_REQUEST_LEN, MAX_SEALED_CLIPBOARD_LEN, MAX_SEALED_END_PROCESS_LEN,
     MAX_SEALED_END_PROCESS_REPLY_LEN, MAX_SEALED_FILE_LEN,
     MAX_DISPLAY_ID_LEN, MAX_DISPLAYS, MAX_PING_NONCE_LEN, MAX_SEALED_AUDIO_LEN, MAX_SEALED_AUDIO_REQUEST_LEN, MAX_SEALED_CONFIG_LEN, MAX_SEALED_CONFIG_REQUEST_LEN, MAX_SEALED_DISPLAY_LEN, MAX_SEALED_INPUT_LEN, MAX_SEALED_METRICS_LEN, MAX_SEALED_POWER_LEN, MAX_SEALED_METRICS_REQUEST_LEN, MAX_SEALED_QUALITY_LEN, MAX_SEALED_SAS_LEN, MAX_SEALED_SAS_REPLY_LEN, MAX_SEALED_SHELL_LEN, PROTOCOL_VERSION, answer_fits, clipboard_access, features_text, names,
@@ -214,6 +214,10 @@ async fn authenticate_device(
     else {
         return Err(Refusal::Malformed);
     };
+    if protocol.unwrap_or(0) < FLEETS_PROTOCOL {
+        warn!(protocol, "relay: refusing a machine that knows nothing of fleets: update its agent");
+        return Err(Refusal::Unknown);
+    }
     if protocol.is_some_and(|protocol| protocol > PROTOCOL_VERSION) {
         warn!(protocol, "relay: a machine speaks a newer protocol than this relay: update the relay");
     }

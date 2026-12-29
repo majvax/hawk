@@ -12,7 +12,7 @@ use crate::quality::Preset;
 /// Bumped when a message changes in a way an older dashboard or machine
 /// can't follow. Must match `PROTOCOL_VERSION` in `dashboard/src/protocol.ts`
 /// and `kProtocolVersion` in `agent/windows/service/main.cpp`.
-pub const PROTOCOL_VERSION: u32 = 12;
+pub const PROTOCOL_VERSION: u32 = 13;
 
 /// What a machine can have. One that lists none in its hello has them all,
 /// as every Windows machine does; `agent/` lists only the shell.
@@ -77,6 +77,10 @@ pub const END_PROCESS_PROTOCOL: u32 = 11;
 /// The first protocol whose machines list their displays and let a viewer
 /// choose which one the stream shows.
 pub const DISPLAYS_PROTOCOL: u32 = 12;
+
+/// The first where a machine goes by its fleet's list. One before it can't
+/// let anyone in.
+pub const FLEETS_PROTOCOL: u32 = 13;
 
 /// More screens than any machine drives; and longer than any display's name.
 pub const MAX_DISPLAYS: usize = 16;

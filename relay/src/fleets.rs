@@ -342,11 +342,20 @@ pub struct FleetView {
     id: String,
     /// Of its newest change.
     number: u64,
+    /// The caller owns it.
+    mine: bool,
+    /// If it's theirs: the shares for one visit that had it.
+    used: Vec<String>,
 }
 
-impl From<&Fleet> for FleetView {
-    fn from(fleet: &Fleet) -> Self {
-        Self { id: fleet.id.clone(), number: fleet.number }
+impl FleetView {
+    fn new(fleet: &Fleet, person: &str, used: BTreeSet<(String, u64)>) -> Self {
+        let mine = fleet.owner == person;
+        let is_used = |share: &String, once: u64| {
+            fleet.groups.get(share).is_some_and(|group| matches!(group.kind, Kind::Share { once: Some(now) } if now == once))
+        };
+        let used = used.into_iter().filter(|(share, once)| mine && is_used(share, *once)).map(|(share, _)| share).collect();
+        Self { id: fleet.id.clone(), number: fleet.number, mine, used }
     }
 }
 
@@ -359,7 +368,9 @@ pub async fn list(State(state): State<AppState>, current: CurrentUser) -> Result
         .call(move |conn| {
             let mut mine = Vec::new();
             for id in ids_for(conn, &sender.key)? {
-                mine.extend(fleets.get(conn, &id)?.map(|fleet| FleetView::from(&*fleet)));
+                if let Some(fleet) = fleets.get(conn, &id)? {
+                    mine.push(FleetView::new(&fleet, &sender.key, used(conn, &id)?));
+                }
             }
             Ok(mine)
         })
@@ -377,7 +388,7 @@ pub async fn create(
     let sender = sender(&state, &current).await?;
     let fleets = state.fleets.clone();
     let fleet = state.db.call(move |conn| fleets.create(conn, &sender, &first, auth::now())).await??;
-    Ok(Json(FleetView::from(&*fleet)))
+    Ok(Json(FleetView::new(&fleet, &fleet.owner, BTreeSet::new())))
 }
 
 #[derive(Deserialize)]
@@ -424,19 +435,21 @@ pub async fn change(
             let before = before.unwrap_or_else(|| Arc::clone(&after));
             let users = db::users_with_keys(conn, people(&before).union(&people(&after)).copied())?;
             let events = events(conn, &before, &after, &users)?;
-            Ok(Ok(Done { after, gone, users, events }))
+            Ok(Ok(Done { before, after, gone, users, events }))
         })
         .await??;
 
     let by = current.user.id;
     let owner = done.users.get(&done.after.owner).copied().unwrap_or(by);
+    // The machines first: whoever has something new by it may ask them at
+    // once. Those taken out too, which nobody else would tell.
+    let taken_out = done.before.machines.keys().filter(|machine| !done.after.machines.contains_key(*machine));
+    state.registry.fleet_changed(done.after.machines.keys().chain(taken_out), &change);
     for (machine, name) in &done.gone {
         state.registry.remove_machine(machine);
         let removed = Event::new(Audited::MachineRemoved).by(by).on(machine, Some(name.clone()), owner);
         state.audit.record(removed.client(&client));
     }
-    // The machines first: whoever has something new by it may ask them at once.
-    state.registry.fleet_changed(done.after.machines.keys(), &change);
     for user in done.users.values() {
         refresh(&state, *user).await?;
     }
@@ -448,6 +461,7 @@ pub async fn change(
 }
 
 struct Done {
+    before: Arc<Fleet>,
     after: Arc<Fleet>,
     /// Machines that aren't in it any more, with their names.
     gone: Vec<(String, String)>,
