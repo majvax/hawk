@@ -121,6 +121,7 @@ fn list(machines: &[protocol::Machine]) -> Vec<Machine> {
             key_storage: machine.key_storage.clone(),
             enroll_code: machine.enroll_code_hash.clone(),
             enroll_proof: machine.enroll_binding.clone(),
+            enroll_fleet: machine.enroll_fleet.clone(),
             connected_at: machine.connected_at.clone(),
             last_seen: machine.last_seen_at,
             access_ends: machine.access_expires_at,

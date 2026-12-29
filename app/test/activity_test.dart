@@ -38,7 +38,8 @@ void main() {
     expect(activityPath(machine: 'a b', before: 40, limit: 50), '/api/audit?machine=a+b&before=40&limit=50');
     expect(
       activityPath(category: Category.machines, since: 10),
-      '/api/audit?kind=machine_enrolled%2Cmachine_renamed%2Cmachine_removed%2Cshare_granted%2Cshare_revoked&since=10',
+      '/api/audit?kind=machine_enrolled%2Cmachine_renamed%2Cmachine_removed%2Cmachine_moved%2Cfleet_created%2Cfleet_renamed%2Cfleet_removed%2C'
+      'group_created%2Cgroup_changed%2Cgroup_removed%2Cgroup_joined%2Cgroup_left%2Cshare_granted%2Cshare_revoked&since=10',
     );
   });
 

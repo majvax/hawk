@@ -32,7 +32,7 @@ class FleetView extends StatefulWidget {
   });
 
   final List<Machine> machines;
-  final Fleet fleet;
+  final Numbers fleet;
   final HistoryRange range;
   final ValueChanged<HistoryRange> onRange;
   final Color Function(Machine) tone;

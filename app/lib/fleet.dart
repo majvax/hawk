@@ -9,8 +9,8 @@ import 'src/rust/api.dart';
 /// Every machine's numbers at once, for the overview, as in
 /// dashboard/src/analytics/fleet.ts. The machines send them end to end
 /// encrypted, capture nothing for it, and only while a page asks.
-class Fleet extends ChangeNotifier {
-  Fleet(this._client);
+class Numbers extends ChangeNotifier {
+  Numbers(this._client);
 
   final Client _client;
   final _metrics = <String, Metrics>{};

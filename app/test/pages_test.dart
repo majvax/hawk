@@ -23,6 +23,41 @@ import 'package:material_ui/material_ui.dart';
 
 import 'fake_client.dart';
 
+/// Example Ltd with Paris and Lyon: Paris IT is in Paris, with Kim, and
+/// National IT everywhere, with Ana.
+Fleet company({String me = 'my key'}) => Fleet(
+  id: 'home',
+  owner: 'my key',
+  ownerAddress: me == 'my key' ? 'you@example.com' : 'owner@example.com',
+  me: me,
+  fleets: const [
+    InnerFleet(id: 'home', name: 'Example Ltd'),
+    InnerFleet(id: 'paris', name: 'Paris', parent: 'home'),
+    InnerFleet(id: 'lyon', name: 'Lyon', parent: 'home'),
+  ],
+  machines: const [
+    ListedMachine(id: 'Living room PC', fleet: 'paris'),
+    ListedMachine(id: 'linux-box', fleet: 'paris'),
+    ListedMachine(id: 'Old laptop', fleet: 'lyon'),
+  ],
+  groups: [
+    const Group(
+      id: 'national',
+      name: 'National IT',
+      permissions: ['screen.watch', 'power.lock', 'access.see', 'access.people', 'access.groups'],
+      covers: ['fleet:home'],
+      people: [Member(person: 'key of ana', address: 'ana@example.com')],
+    ),
+    Group(
+      id: 'it',
+      name: 'Paris IT',
+      permissions: named('View only'),
+      covers: const ['fleet:paris'],
+      people: const [Member(person: 'key of kim', address: 'kim@example.com')],
+    ),
+  ],
+);
+
 const phone = Size(390, 780);
 const desktop = Size(1280, 800);
 
@@ -265,8 +300,8 @@ void main() {
   testWidgets('the keyboard goes from the chosen machine to its Connect', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMessageHandler('hawk/video', (_) async => null);
     await open(tester, desktop, [machine('Living room PC')]);
-    // The three pages, log out, adding a machine or the overview, the machine.
-    for (var i = 0; i < 6; i++) {
+    // The four pages, log out, adding a machine or the overview, the machine.
+    for (var i = 0; i < 7; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -1516,8 +1551,11 @@ void main() {
     client.answers[enroll] = enrolled;
     await press(tester, 'ADD MACHINE');
     // The relay doesn't hear the code.
-    expectSent(client, (enroll, {'codeHash': 'the hash', 'fleet': 'home', 'fleetBinding': 'the binding'}));
-    expect(kept.code('the hash'), '01234-56789-ABCDE-FGHJK-MNPQR');
+    expectSent(client, (
+      enroll,
+      {'codeHash': 'the hash', 'fleet': 'home', 'into': 'home', 'fleetBinding': 'the binding'},
+    ));
+    expect(kept.code('the hash')?.code, '01234-56789-ABCDE-FGHJK-MNPQR');
     expect(find.text('Waiting for it'), findsOneWidget);
     // The commands, as hawk-setup and the Linux agent take them.
     expect(find.textContaining('hawk-setup install agent --relay relay.example.com --pin '), findsOneWidget);
@@ -1540,7 +1578,7 @@ void main() {
 
     client.events.add(AppEvent.machines(machines: [...few, added()]));
     await tester.pumpAndSettle();
-    expect(client.changes, ['add NEW-PC with key of NEW-PC']);
+    expect(client.changes, ['add NEW-PC with key of NEW-PC to home']);
     expect(kept.code('the hash'), isNull);
     client.events.add(AppEvent.machines(machines: [...few, added(there: true)]));
     await tester.pumpAndSettle();
@@ -1585,7 +1623,7 @@ void main() {
     expect(find.text('SHARING'), findsNothing);
     client.changeError = null;
     await press(tester, 'ADD IT');
-    expect(client.changes, ['add NEW-PC with key of NEW-PC']);
+    expect(client.changes, ['add NEW-PC with key of NEW-PC to home']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('a machine whose key isn\'t bound to the code isn\'t added', (tester) async {
@@ -1611,8 +1649,142 @@ void main() {
     final client = await open(tester, desktop, [added()]);
     expect(client.changes, isEmpty);
     await press(tester, 'NEW-PC');
+    // Not for this account to add, as far as is known.
     await press(tester, 'THE FINGERPRINTS MATCH: ADD IT');
-    expect(client.changes, ['add NEW-PC with key of NEW-PC']);
+    expect(client.changes, isEmpty);
+    expect(find.textContaining('You may not add machines'), findsOneWidget);
+    client.lists = [company()];
+    await press(tester, 'FLEETS');
+    await press(tester, 'MACHINES');
+    await press(tester, 'THE FINGERPRINTS MATCH: ADD IT');
+    expect(client.changes, ['add NEW-PC with key of NEW-PC to home']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  /// The one to type in with that example in it.
+  Finder field(String hint) => find.byWidgetPredicate((one) => one is TextField && one.decoration?.hintText == hint);
+
+  for (final (name, size, platform) in [
+    ('desktop', desktop, TargetPlatform.linux),
+    ('phone', phone, TargetPlatform.android),
+  ]) {
+    testWidgets('fleets, groups and what someone can do, on a $name', (tester) async {
+      final onPhone = size == phone;
+      // By the test's own clock, as for sharing.
+      kept = Kept(FakeVault()..locked = true);
+      final client = await open(tester, size, few);
+      client.lists = [company()];
+      Future<void> back() async {
+        if (!onPhone) return;
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+
+      await press(tester, 'FLEETS');
+      await picture(tester, 'fleets-$name');
+      await press(tester, 'Paris');
+      expect(find.text('Example Ltd · 2 machines'), findsOneWidget);
+      expect(find.text('Living room PC'), findsOneWidget);
+      // The one above reaches it too, and says so.
+      expect(find.text('FROM EXAMPLE LTD'), findsOneWidget);
+      await picture(tester, 'fleet-$name');
+
+      // Kim's, on all of it and on one machine.
+      expect(find.text('kim@example.com'), findsOneWidget);
+      final kims = find.text('WHAT CAN THEY DO HERE?').last;
+      await tester.ensureVisible(kims);
+      await tester.pumpAndSettle();
+      await tester.tap(kims);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('WHAT CAN KIM@EXAMPLE.COM DO HERE?'), findsOneWidget);
+      expect(find.textContaining('Watch the screen, Sound'), findsOneWidget);
+      await picture(tester, 'fleet-can-$name');
+
+      await press(tester, 'NEW FLEET INSIDE');
+      await tester.enterText(field('Paris'), ' Lab ');
+      await tester.pumpAndSettle();
+      await press(tester, 'CREATE');
+      expect(client.changes.removeLast(), 'add-fleet id=new 1 name=Lab parent=paris');
+      await press(tester, 'Move to…');
+      await tester.tap(find.text('Example Ltd / Lyon').last);
+      await tester.pumpAndSettle();
+      expect(client.changes.removeLast(), 'move-machine id=Living room PC into=lyon');
+
+      // A new group, for more than Paris.
+      await press(tester, 'NEW GROUP');
+      await tester.enterText(field('Technicians'), 'Night shift');
+      await press(tester, 'Lyon  (1 machine)');
+      await press(tester, 'HEALTH ONLY');
+      expect(find.text('This lets whoever is put in it see how it\'s doing on 3 machines.'), findsOneWidget);
+      await picture(tester, 'group-new-$name');
+      await press(tester, 'CREATE THE GROUP');
+      expect(
+        client.changes.removeLast(),
+        'group id=new 2 name=Night shift permissions=${named('Health only').join(',')} covers=fleet:paris,fleet:lyon',
+      );
+
+      // Somebody is put in one, for a week.
+      await back();
+      await press(tester, 'Paris IT');
+      client.answers['POST /api/users/lookup'] = {'email': 'lee@example.com', 'publicKey': 'key of lee'};
+      await tester.enterText(field('name@example.com'), 'Lee@example.com');
+      await press(tester, 'Until revoked');
+      await tester.tap(find.text('For 1 week').last);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('This lets Lee@example.com watch the screen'), findsOneWidget);
+      await picture(tester, 'group-$name');
+      await press(tester, 'PUT IN THE GROUP');
+      final week = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 7 * 86400;
+      final put = RegExp(r'^put group=it person=key of lee address=lee@example\.com from=- until=(\d+)$');
+      expect(int.parse(put.firstMatch(client.changes.removeLast())![1]!), closeTo(week, 60));
+      await press(tester, 'TAKE OUT');
+      await press(tester, 'CONFIRM');
+      expect(client.changes.removeLast(), 'take group=it person=key of kim');
+      await tester.pump(const Duration(seconds: 5));
+
+      // A machine for Lyon: how is said where the machines are.
+      await back();
+      await press(tester, 'Lyon');
+      client.answers[enroll] = enrolled;
+      await press(tester, 'ADD A MACHINE');
+      expect(find.text('Add a machine to Lyon'), findsOneWidget);
+      expect(client.sent.last.$2, containsPair('into', 'lyon'));
+      client.events.add(AppEvent.machines(machines: [...few, added()]));
+      await tester.pumpAndSettle();
+      expect(client.changes, ['add NEW-PC with key of NEW-PC to lyon']);
+      await tester.pump(const Duration(seconds: 5));
+    }, variant: TargetPlatformVariant.only(platform));
+  }
+
+  testWidgets('somebody else\'s fleet shows what they may do there', (tester) async {
+    final client = await open(tester, desktop, few);
+    client.lists = [company(me: 'key of kim')];
+    await press(tester, 'FLEETS');
+    // Kim may only use the machines.
+    expect(find.text('No fleet yet'), findsOneWidget);
+    await press(tester, 'START A FLEET');
+    expect(client.changes, ['start a fleet for you@example.com']);
+
+    // Ana gives others access, and no more than theirs.
+    client.lists = [company(me: 'key of ana')];
+    await press(tester, 'MACHINES');
+    await press(tester, 'FLEETS');
+    expect(find.text('OWNER@EXAMPLE.COM'), findsOneWidget);
+    expect(find.text('ADD A MACHINE'), findsNothing);
+    await press(tester, 'NEW GROUP');
+    expect(find.text('ADMINISTRATORS'), findsNothing);
+    await tester.enterText(field('Technicians'), 'Helpers');
+    // "View only" has sound, which Ana doesn't.
+    expect(find.textContaining('You can\'t give more than you have'), findsOneWidget);
+    await press(tester, 'Sound');
+    await press(tester, 'Read the clipboard');
+    expect(find.textContaining('You can\'t give more than you have'), findsNothing);
+    await press(tester, 'Shut down');
+    await press(tester, 'CREATE THE GROUP');
+    expect(client.changes.last, 'group id=new 1 name=Helpers permissions=screen.watch covers=fleet:home');
+    // One with more than Ana has isn't theirs to change.
+    await press(tester, 'Paris IT');
+    expect(find.textContaining('You can\'t change it'), findsOneWidget);
+    expect(find.text('TAKE OUT'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('sharing: signed here, for the key first seen', (tester) async {
@@ -1653,7 +1825,7 @@ void main() {
     expect(client.calls, containsAllInOrder(['trust new@example.com key of new', 'code 123456']));
     expect(kept.owners(client.relay())['new@example.com'], 'key of new');
     final given = client.shared['Living room PC']!.last;
-    expect(given.id, startsWith('new share'));
+    expect(given.id, startsWith('new '));
     expect((given.person, given.address), ('key of new', 'new@example.com'));
     expect(given.permissions, named('View only'));
     expect((given.from, given.until, given.once), (null, null, false));

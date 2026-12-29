@@ -112,6 +112,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FilesNow dco_decode_files_now(dynamic raw);
 
   @protected
+  Fleet dco_decode_fleet(dynamic raw);
+
+  @protected
+  Fleets dco_decode_fleets(dynamic raw);
+
+  @protected
+  Group dco_decode_group(dynamic raw);
+
+  @protected
   HandedKey dco_decode_handed_key(dynamic raw);
 
   @protected
@@ -121,13 +130,31 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 dco_decode_i_64(dynamic raw);
 
   @protected
+  InnerFleet dco_decode_inner_fleet(dynamic raw);
+
+  @protected
   LeftScript dco_decode_left_script(dynamic raw);
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
 
   @protected
+  List<Fleet> dco_decode_list_fleet(dynamic raw);
+
+  @protected
+  List<Group> dco_decode_list_group(dynamic raw);
+
+  @protected
+  List<InnerFleet> dco_decode_list_inner_fleet(dynamic raw);
+
+  @protected
+  List<ListedMachine> dco_decode_list_listed_machine(dynamic raw);
+
+  @protected
   List<Machine> dco_decode_list_machine(dynamic raw);
+
+  @protected
+  List<Member> dco_decode_list_member(dynamic raw);
 
   @protected
   List<OfferedAccount> dco_decode_list_offered_account(dynamic raw);
@@ -174,10 +201,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<WaitingScript> dco_decode_list_waiting_script(dynamic raw);
 
   @protected
+  ListedMachine dco_decode_listed_machine(dynamic raw);
+
+  @protected
   LocalFile dco_decode_local_file(dynamic raw);
 
   @protected
   Machine dco_decode_machine(dynamic raw);
+
+  @protected
+  Member dco_decode_member(dynamic raw);
 
   @protected
   MouseButton dco_decode_mouse_button(dynamic raw);
@@ -372,6 +405,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FilesNow sse_decode_files_now(SseDeserializer deserializer);
 
   @protected
+  Fleet sse_decode_fleet(SseDeserializer deserializer);
+
+  @protected
+  Fleets sse_decode_fleets(SseDeserializer deserializer);
+
+  @protected
+  Group sse_decode_group(SseDeserializer deserializer);
+
+  @protected
   HandedKey sse_decode_handed_key(SseDeserializer deserializer);
 
   @protected
@@ -381,13 +423,33 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
 
   @protected
+  InnerFleet sse_decode_inner_fleet(SseDeserializer deserializer);
+
+  @protected
   LeftScript sse_decode_left_script(SseDeserializer deserializer);
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
 
   @protected
+  List<Fleet> sse_decode_list_fleet(SseDeserializer deserializer);
+
+  @protected
+  List<Group> sse_decode_list_group(SseDeserializer deserializer);
+
+  @protected
+  List<InnerFleet> sse_decode_list_inner_fleet(SseDeserializer deserializer);
+
+  @protected
+  List<ListedMachine> sse_decode_list_listed_machine(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<Machine> sse_decode_list_machine(SseDeserializer deserializer);
+
+  @protected
+  List<Member> sse_decode_list_member(SseDeserializer deserializer);
 
   @protected
   List<OfferedAccount> sse_decode_list_offered_account(
@@ -442,10 +504,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  ListedMachine sse_decode_listed_machine(SseDeserializer deserializer);
+
+  @protected
   LocalFile sse_decode_local_file(SseDeserializer deserializer);
 
   @protected
   Machine sse_decode_machine(SseDeserializer deserializer);
+
+  @protected
+  Member sse_decode_member(SseDeserializer deserializer);
 
   @protected
   MouseButton sse_decode_mouse_button(SseDeserializer deserializer);
@@ -679,6 +747,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_files_now(FilesNow self, SseSerializer serializer);
 
   @protected
+  void sse_encode_fleet(Fleet self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_fleets(Fleets self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_group(Group self, SseSerializer serializer);
+
+  @protected
   void sse_encode_handed_key(HandedKey self, SseSerializer serializer);
 
   @protected
@@ -688,13 +765,37 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
 
   @protected
+  void sse_encode_inner_fleet(InnerFleet self, SseSerializer serializer);
+
+  @protected
   void sse_encode_left_script(LeftScript self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
 
   @protected
+  void sse_encode_list_fleet(List<Fleet> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_group(List<Group> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_inner_fleet(
+    List<InnerFleet> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_listed_machine(
+    List<ListedMachine> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_machine(List<Machine> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_member(List<Member> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_offered_account(
@@ -772,10 +873,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_listed_machine(ListedMachine self, SseSerializer serializer);
+
+  @protected
   void sse_encode_local_file(LocalFile self, SseSerializer serializer);
 
   @protected
   void sse_encode_machine(Machine self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_member(Member self, SseSerializer serializer);
 
   @protected
   void sse_encode_mouse_button(MouseButton self, SseSerializer serializer);

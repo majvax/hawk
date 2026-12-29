@@ -90,25 +90,26 @@ void main() {
   test('a code stays until its machine is verified, or for a week', () async {
     final vault = FakeVault();
     final kept = Kept(vault)..load();
-    await kept.codeMade('one', 'CODE1');
-    await kept.codeMade('two', 'CODE2');
+    await kept.codeMade('one', 'CODE1', fleet: 'home', into: 'paris');
+    await kept.codeMade('two', 'CODE2', fleet: 'home', into: 'paris');
     final later = Kept(vault);
     await later.load();
-    expect((later.code('one'), later.code('two'), later.code('three')), ('CODE1', 'CODE2', null));
+    expect((later.code('one')?.code, later.code('two')?.code, later.code('three')?.code), ('CODE1', 'CODE2', null));
+    expect(later.code('one'), (code: 'CODE1', fleet: 'home', into: 'paris'));
     await later.codeDone('one');
-    expect((later.code('one'), later.code('two')), (null, 'CODE2'));
+    expect((later.code('one')?.code, later.code('two')?.code), (null, 'CODE2'));
 
     final day = const Duration(days: 1).inMilliseconds;
     final now = DateTime.now().millisecondsSinceEpoch;
     final codes = {
-      'recent': {'code': 'RECENT', 'made': now - 6 * day},
-      'old': {'code': 'OLD', 'made': now - 8 * day},
+      'recent': {'code': 'RECENT', 'fleet': 'home', 'into': 'home', 'made': now - 6 * day},
+      'old': {'code': 'OLD', 'fleet': 'home', 'into': 'home', 'made': now - 8 * day},
       'odd': 5,
     };
     final old = Kept(vault..text = jsonEncode({'codes': codes}));
     await old.load();
-    expect((old.code('recent'), old.code('old'), old.code('odd')), ('RECENT', null, null));
-    await old.codeMade('new', 'NEW');
+    expect((old.code('recent')?.code, old.code('old')?.code, old.code('odd')?.code), ('RECENT', null, null));
+    await old.codeMade('new', 'NEW', fleet: 'home', into: 'paris');
     expect((vault.all['codes']! as Map).keys, ['recent', 'new']);
   });
 
@@ -116,16 +117,16 @@ void main() {
     final vault = FakeVault(
       jsonEncode({
         'codes': {
-          'before': {'code': 'BEFORE', 'made': DateTime.now().millisecondsSinceEpoch},
+          'before': {'code': 'BEFORE', 'fleet': 'home', 'into': 'home', 'made': DateTime.now().millisecondsSinceEpoch},
         },
       }),
     );
     vault.locked = true;
     final kept = Kept(vault);
-    await expectLater(kept.codeMade('now', 'NOW'), throwsA(anything));
-    expect(kept.code('now'), 'NOW');
+    await expectLater(kept.codeMade('now', 'NOW', fleet: 'home', into: 'paris'), throwsA(anything));
+    expect(kept.code('now')?.code, 'NOW');
     vault.locked = false;
-    await kept.codeMade('next', 'NEXT');
+    await kept.codeMade('next', 'NEXT', fleet: 'home', into: 'paris');
     expect((vault.all['codes']! as Map).keys, ['before', 'now', 'next']);
   });
 

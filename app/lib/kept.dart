@@ -168,15 +168,24 @@ class Kept {
 
   int get _now => DateTime.now().millisecondsSinceEpoch;
 
-  Future<void> codeMade(String hash, String code) {
+  /// The fleet it's for is a top one, and the one inside, or that itself.
+  Future<void> codeMade(String hash, String code, {required String fleet, required String into}) {
     _all['codes'] = {
       ..._codes,
-      hash: {'code': code, 'made': _now},
+      hash: {'code': code, 'fleet': fleet, 'into': into, 'made': _now},
     };
     return _store();
   }
 
-  String? code(String hash) => _map(_codes, hash)['code'] as String?;
+  /// One from before there was a choice of fleet is of no use.
+  ({String code, String fleet, String into})? code(String hash) => switch (_map(_codes, hash)) {
+    {'code': final String code, 'fleet': final String fleet, 'into': final String into} => (
+      code: code,
+      fleet: fleet,
+      into: into,
+    ),
+    _ => null,
+  };
 
   Future<void> codeDone(String hash) {
     _all['codes'] = _codes..remove(hash);

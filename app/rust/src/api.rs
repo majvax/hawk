@@ -12,7 +12,7 @@ use hawk_client::api::{Api, ApiError, LogIn, Method, PendingLogIn, RelayAddress,
 use hawk_client::client::{Client as Connection, Settings};
 use hawk_client::crypto::{fingerprint, from_base64, to_base64};
 use hawk_client::enrollment::Code;
-use hawk_client::fleet::Permissions;
+use hawk_client::fleet::{Kind, Permissions};
 use hawk_client::fleets::{self, FleetError, List};
 use hawk_client::protocol::{self, Command, InputEvent};
 use hawk_client::results::{Handed, Key, Part};
@@ -89,6 +89,8 @@ pub struct Machine {
     /// what its one-time code is known by, and its proof that it had it.
     pub enroll_code: Option<String>,
     pub enroll_proof: Option<String>,
+    /// And the top fleet the code was for.
+    pub enroll_fleet: Option<String>,
     /// Since when it's online, as RFC 3339.
     pub connected_at: Option<String>,
     /// Unix seconds.
@@ -332,9 +334,107 @@ pub struct Enrollment {
     pub code: String,
     /// What the relay knows it by.
     pub hash: String,
-    /// The one it's for, and what tells the machine so.
+    /// The one it's for: a top fleet, and the one inside, or that itself.
     pub fleet: String,
+    pub into: String,
+    /// What tells the machine so.
     pub fleet_binding: String,
+}
+
+/// One top fleet, as its list has it (client/src/fleet.rs). Keys are base64,
+/// and times Unix seconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fleet {
+    pub id: String,
+    /// The owner's key, and their address.
+    pub owner: String,
+    pub owner_address: String,
+    /// This account's key, which it's in the groups by.
+    pub me: String,
+    /// That one, and those inside, at any depth.
+    pub fleets: Vec<InnerFleet>,
+    pub machines: Vec<ListedMachine>,
+    pub groups: Vec<Group>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InnerFleet {
+    pub id: String,
+    pub name: String,
+    /// None for the top one.
+    pub parent: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedMachine {
+    pub id: String,
+    pub fleet: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    pub id: String,
+    /// None for a share.
+    pub name: Option<String>,
+    pub permissions: Vec<String>,
+    /// `fleet:ID`, with all that's in it, or `machine:ID`.
+    pub covers: Vec<String>,
+    pub people: Vec<Member>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub person: String,
+    pub address: String,
+    /// None for right away.
+    pub from: Option<i64>,
+    /// None until they're taken out.
+    pub until: Option<i64>,
+}
+
+/// Those that could be read, and why one couldn't.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fleets {
+    pub all: Vec<Fleet>,
+    pub problem: Option<String>,
+}
+
+fn fleet_shown(fleet: &hawk_client::fleet::Fleet, me: &str) -> Fleet {
+    let group = |(id, group): (&String, &hawk_client::fleet::Group)| Group {
+        id: id.clone(),
+        name: match &group.kind {
+            Kind::Group { name } => Some(name.clone()),
+            Kind::Share { .. } => None,
+        },
+        permissions: group.permissions.iter().map(str::to_owned).collect(),
+        covers: group.covers.iter().map(ToString::to_string).collect(),
+        people: group
+            .people
+            .iter()
+            .map(|(person, member)| Member {
+                person: person.clone(),
+                address: member.address.clone(),
+                from: member.from,
+                until: member.until,
+            })
+            .collect(),
+    };
+    let inner = fleet.fleets.iter().map(|(id, inner)| InnerFleet {
+        id: id.clone(),
+        name: inner.name.clone(),
+        parent: inner.parent.clone(),
+    });
+    let machines =
+        fleet.machines.iter().map(|(id, machine)| ListedMachine { id: id.clone(), fleet: machine.fleet.clone() });
+    Fleet {
+        id: fleet.id.clone(),
+        owner: fleet.owner.clone(),
+        owner_address: fleet.owner_address.clone(),
+        me: me.to_owned(),
+        fleets: inner.collect(),
+        machines: machines.collect(),
+        groups: fleet.groups.iter().map(group).collect(),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -900,13 +1000,53 @@ impl Client {
     }
 
     /// A new one-time code, for the relay to be told of: only its hash and
-    /// the binding go there. `email` is this account's address; its fleet is
-    /// made if there's none yet.
-    pub async fn new_enrollment(&self, email: String) -> Result<Enrollment, RelayError> {
-        let list = self.own_list(&email).await?;
+    /// the binding go there. It's for the fleet `into`, in the top one
+    /// `fleet`. Without those it's for this account's own, made if there's
+    /// none yet; `email` is its address.
+    pub async fn new_enrollment(
+        &self,
+        email: String,
+        fleet: Option<String>,
+        into: Option<String>,
+    ) -> Result<Enrollment, RelayError> {
+        let list = match &fleet {
+            Some(fleet) => self.list(fleet).await?,
+            None => self.own_list(&email).await?,
+        };
         let code = Code::generate();
         let fleet_binding = code.fleet_binding(&list.first.statement);
-        Ok(Enrollment { code: code.to_string(), hash: code.hash(), fleet: list.fleet.id, fleet_binding })
+        let into = into.unwrap_or_else(|| list.fleet.id.clone());
+        Ok(Enrollment { code: code.to_string(), hash: code.hash(), fleet: list.fleet.id, into, fleet_binding })
+    }
+
+    /// Those this account is in.
+    pub async fn fleets(&self) -> Result<Fleets, RelayError> {
+        let me = to_base64(self.identity()?.public_key());
+        let mut fleets = Fleets { all: Vec::new(), problem: None };
+        for entry in fleets::all(&self.api).await? {
+            match self.list(&entry.id).await {
+                Ok(list) => fleets.all.push(fleet_shown(&list.fleet, &me)),
+                Err(error) => fleets.problem = Some(error.message),
+            }
+        }
+        Ok(fleets)
+    }
+
+    /// Makes this account's own, if there's none yet. `email` is its address.
+    pub async fn start_fleet(&self, email: String) -> Result<(), RelayError> {
+        self.own_list(&email).await.map(drop)
+    }
+
+    /// Signs a change to a fleet, by the names client/src/fleet.rs has for
+    /// them: what the list wouldn't take isn't sent.
+    pub async fn change_fleet(
+        &self,
+        fleet: String,
+        kind: String,
+        fields: Vec<(String, String)>,
+    ) -> Result<(), RelayError> {
+        let fields: Vec<(&str, &str)> = fields.iter().map(|(name, value)| (&**name, &**value)).collect();
+        self.change(self.list(&fleet).await?, &kind, &fields).await
     }
 
     /// Whether the machine with this key had that code, going by its proof.
@@ -920,11 +1060,17 @@ impl Client {
         files::write_whole(to, text.as_bytes())
     }
 
-    /// Puts a machine in this account's fleet, `key` being known to be its own.
-    pub async fn add_machine(&self, email: String, machine: String, key: String) -> Result<(), RelayError> {
-        let list = self.own_list(&email).await?;
-        let into = list.fleet.id.clone();
-        self.change(list, "add-machine", &[("id", &machine), ("key", &key), ("into", &into)]).await
+    /// Puts a machine in the fleet `into`, in the top one `fleet`; `key` is
+    /// known to be its own.
+    pub async fn add_machine(
+        &self,
+        fleet: String,
+        into: String,
+        machine: String,
+        key: String,
+    ) -> Result<(), RelayError> {
+        let fields = [("id", &*machine), ("key", &*key), ("into", &*into)];
+        self.change(self.list(&fleet).await?, "add-machine", &fields).await
     }
 
     /// Takes it out, and with it everyone's access.
@@ -974,9 +1120,9 @@ impl Client {
         self.change(self.list(&fleet).await?, "remove-group", &[("id", &share)]).await
     }
 
-    /// For a new [`Share`].
+    /// For a new fleet, group or [`Share`].
     #[frb(sync)]
-    pub fn new_share_id(&self) -> String {
+    pub fn new_id(&self) -> String {
         fleets::new_id()
     }
 

@@ -8,7 +8,7 @@ import 'src/rust/api.dart';
 // The names are client/src/may.rs's, which the machines go by.
 
 class Tick {
-  const Tick(this.id, this.label, {this.hint, this.needs, this.part});
+  const Tick(this.id, this.label, {this.hint, this.needs, this.part, this.wide = false});
 
   final String id, label;
   final String? hint;
@@ -18,6 +18,9 @@ class Tick {
 
   /// The part of a machine it's about, if that's another than its section's.
   final String? part;
+
+  /// Of no use on one machine alone.
+  final bool wide;
 }
 
 class Section {
@@ -94,6 +97,39 @@ const sections = [
       Tick('alerts.change', 'Change alerts', hint: 'What\'s watched, and who is told', needs: 'alerts.see'),
       Tick('machine.update', 'Update the agent'),
       Tick('machine.rename', 'Rename'),
+    ],
+  ),
+  Section(
+    'The fleet',
+    ticks: [
+      Tick('viewers.see', 'See who is connected'),
+      Tick('activity.see', 'See activity', hint: 'What was done, and by whom'),
+      Tick('access.see', 'See who has access', hint: 'People, groups and what they may do'),
+      Tick(
+        'access.share',
+        'Share one machine',
+        hint: 'With one person, at most what they have themselves',
+        needs: 'access.see',
+      ),
+      Tick(
+        'access.people',
+        'Put people in groups',
+        hint: 'And take them out. Only in groups with nothing more than they have',
+        needs: 'access.see',
+        wide: true,
+      ),
+      Tick(
+        'access.groups',
+        'Change groups',
+        hint: 'Make them, what they may do and what they cover',
+        needs: 'access.see',
+        wide: true,
+      ),
+      Tick('machines.add', 'Add machines', wide: true),
+      Tick('machines.move', 'Move machines', hint: 'Between fleets, with this on both sides', wide: true),
+      Tick('machines.remove', 'Remove machines'),
+      Tick('fleets.create', 'Create fleets inside', hint: 'And rename them', wide: true),
+      Tick('fleets.remove', 'Remove fleets', hint: 'Once empty', wide: true),
     ],
   ),
 ];
@@ -245,8 +281,8 @@ bool has(List<String> all, String permission) {
 bool hasAsAny(List<String> all, String name) =>
     all.any((permission) => permission.startsWith('$name@') || permission.startsWith('*@'));
 
-/// What there is to tick on a machine, by what it has.
-List<Section> sectionsFor(bool Function(String part) fits) => [
+/// What there is to tick on a machine, by what it has; or, [wide], on a fleet.
+List<Section> sectionsFor(bool Function(String part) fits, {bool wide = false}) => [
   for (final Section(:name, :part, :ticks) in sections)
     if (part == null || fits(part))
       Section(
@@ -254,7 +290,7 @@ List<Section> sectionsFor(bool Function(String part) fits) => [
         part: part,
         ticks: [
           for (final tick in ticks)
-            if (tick.part == null || fits(tick.part!)) tick,
+            if ((tick.part == null || fits(tick.part!)) && (wide || !tick.wide)) tick,
         ],
       ),
 ];
@@ -346,7 +382,8 @@ const _parts = [
   ('Terminal and scripts', ['terminal', 'scripts']),
   ('Health', ['health', 'alerts.see']),
   ('Power', ['power']),
-  ('The machine', ['config', 'machine', 'alerts.change']),
+  ('The machine', ['config', 'machine.', 'alerts.change']),
+  ('The fleet', ['viewers', 'activity', 'access', 'machines', 'fleets']),
 ];
 
 bool _anything(String part) => true;

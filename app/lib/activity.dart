@@ -19,7 +19,7 @@ enum Category {
   sessions('Views'),
   actions('Actions'),
   account('Account'),
-  machines('Machines & shares');
+  machines('Machines & access');
 
   const Category(this.label);
 
@@ -60,6 +60,15 @@ const _labels = {
   'machine_enrolled': (Category.machines, 'Machine enrolled'),
   'machine_renamed': (Category.machines, 'Machine renamed'),
   'machine_removed': (Category.machines, 'Machine removed'),
+  'machine_moved': (Category.machines, 'Machine moved'),
+  'fleet_created': (Category.machines, 'Fleet created'),
+  'fleet_renamed': (Category.machines, 'Fleet renamed'),
+  'fleet_removed': (Category.machines, 'Fleet removed'),
+  'group_created': (Category.machines, 'Group created'),
+  'group_changed': (Category.machines, 'Group changed'),
+  'group_removed': (Category.machines, 'Group removed'),
+  'group_joined': (Category.machines, 'Put in a group'),
+  'group_left': (Category.machines, 'Taken out of a group'),
   'share_granted': (Category.machines, 'Shared'),
   'share_revoked': (Category.machines, 'Share revoked'),
   'view_started': (Category.sessions, 'View started'),
@@ -119,7 +128,9 @@ class Happening {
         _ => changed ? 'authenticator app' : 'with a code',
       });
     }
-    if (details['name'] case final String name) parts.add('${kind == 'machine_renamed' ? 'to ' : ''}"$name"');
+    // Of these, the name is the new one, or where it went.
+    const to = {'machine_renamed', 'machine_moved', 'fleet_renamed'};
+    if (details['name'] case final String name) parts.add('${to.contains(kind) ? 'to ' : ''}"$name"');
     if (details['seconds'] case final num seconds) parts.add(formatDuration(seconds.round()));
     const traffic = {'shellUp': 'shell ↑', 'shellDown': 'shell ↓', 'filesUp': 'files ↑', 'filesDown': 'files ↓'};
     for (final MapEntry(:key, value: name) in traffic.entries) {

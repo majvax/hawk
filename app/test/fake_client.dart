@@ -235,12 +235,30 @@ class FakeClient implements Client {
   }
 
   @override
-  String newShareId() => 'new share ${++_newShares}';
-  int _newShares = 0;
+  String newId() => 'new ${++_newIds}';
+  int _newIds = 0;
 
   @override
-  Future<void> addMachine({required String email, required String machine, required String key}) =>
-      _change('add $machine with $key');
+  Future<void> addMachine({
+    required String fleet,
+    required String into,
+    required String machine,
+    required String key,
+  }) => _change('add $machine with $key to $into');
+
+  /// The top fleets, as their lists have them, and why one couldn't be read.
+  List<Fleet> lists = const [];
+  String? listProblem;
+
+  @override
+  Future<Fleets> fleets() async => Fleets(all: lists, problem: listProblem);
+
+  @override
+  Future<void> startFleet({required String email}) => _change('start a fleet for $email');
+
+  @override
+  Future<void> changeFleet({required String fleet, required String kind, required List<(String, String)> fields}) =>
+      _change('$kind ${[for (final (name, value) in fields) '$name=$value'].join(' ')}');
 
   @override
   Future<void> removeMachine({required String fleet, required String machine}) => _change('remove $machine');
@@ -261,8 +279,13 @@ class FakeClient implements Client {
   String ownFingerprint() => 'CAFE BABE of mine';
 
   @override
-  Future<Enrollment> newEnrollment({required String email}) async =>
-      const Enrollment(code: _code, hash: 'the hash', fleet: 'home', fleetBinding: 'the binding');
+  Future<Enrollment> newEnrollment({required String email, String? fleet, String? into}) async => Enrollment(
+    code: _code,
+    hash: 'the hash',
+    fleet: fleet ?? 'home',
+    into: into ?? fleet ?? 'home',
+    fleetBinding: 'the binding',
+  );
 
   static const _code = '01234-56789-ABCDE-FGHJK-MNPQR';
 
@@ -480,6 +503,7 @@ Machine machine(
   keyStorage: 'tpm',
   enrollCode: enrollCode,
   enrollProof: enrollCode == null ? null : 'proof of $enrollCode',
+  enrollFleet: added ? null : 'home',
   lastSeen: online ? null : 1766600000,
   singleView: singleView,
   watching: permissions == null ? watching : null,

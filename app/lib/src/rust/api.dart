@@ -9,8 +9,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `change`, `chord`, `files`, `identity`, `input`, `learn`, `list`, `lock`, `metrics_header`, `own_list`, `settings`, `unix_seconds`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These functions are ignored because they are not marked as `pub`: `change`, `chord`, `files`, `fleet_shown`, `identity`, `input`, `learn`, `list`, `lock`, `metrics_header`, `own_list`, `settings`, `unix_seconds`, `with`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -21,9 +21,11 @@ Future<void> keep({required String value}) =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>>
 abstract class Client implements RustOpaqueInterface {
-  /// Puts a machine in this account's fleet, `key` being known to be its own.
+  /// Puts a machine in the fleet `into`, in the top one `fleet`; `key` is
+  /// known to be its own.
   Future<void> addMachine({
-    required String email,
+    required String fleet,
+    required String into,
     required String machine,
     required String key,
   });
@@ -53,6 +55,14 @@ abstract class Client implements RustOpaqueInterface {
   /// Changes it: JSON with the `version` it was made against and the
   /// `changes`. Answered the same.
   void changeConfig({required String change});
+
+  /// Signs a change to a fleet, by the names client/src/fleet.rs has for
+  /// them: what the list wouldn't take isn't sent.
+  Future<void> changeFleet({
+    required String fleet,
+    required String kind,
+    required List<(String, String)> fields,
+  });
 
   /// Signs out every other session. The account's key stays the same.
   Future<void> changePassword({
@@ -101,6 +111,9 @@ abstract class Client implements RustOpaqueInterface {
   /// For people to compare two keys by.
   String fingerprint({required String key});
 
+  /// Those this account is in.
+  Future<Fleets> fleets();
+
   /// For this machine alone.
   HandedKey handKey({required String machine});
 
@@ -139,12 +152,17 @@ abstract class Client implements RustOpaqueInterface {
   void mute({required bool muted});
 
   /// A new one-time code, for the relay to be told of: only its hash and
-  /// the binding go there. `email` is this account's address; its fleet is
-  /// made if there's none yet.
-  Future<Enrollment> newEnrollment({required String email});
+  /// the binding go there. It's for the fleet `into`, in the top one
+  /// `fleet`. Without those it's for this account's own, made if there's
+  /// none yet; `email` is its address.
+  Future<Enrollment> newEnrollment({
+    required String email,
+    String? fleet,
+    String? into,
+  });
 
-  /// For a new [`Share`].
-  String newShareId();
+  /// For a new fleet, group or [`Share`].
+  String newId();
 
   /// This account's own, for others to compare.
   String ownFingerprint();
@@ -298,6 +316,9 @@ abstract class Client implements RustOpaqueInterface {
     required String email,
     required String password,
   });
+
+  /// Makes this account's own, if there's none yet. `email` is its address.
+  Future<void> startFleet({required String email});
 
   /// Proves the second factor again, then asks for input to get through.
   Future<void> stepUp({required String code});
@@ -512,20 +533,28 @@ class Enrollment {
   /// What the relay knows it by.
   final String hash;
 
-  /// The one it's for, and what tells the machine so.
+  /// The one it's for: a top fleet, and the one inside, or that itself.
   final String fleet;
+  final String into;
+
+  /// What tells the machine so.
   final String fleetBinding;
 
   const Enrollment({
     required this.code,
     required this.hash,
     required this.fleet,
+    required this.into,
     required this.fleetBinding,
   });
 
   @override
   int get hashCode =>
-      code.hashCode ^ hash.hashCode ^ fleet.hashCode ^ fleetBinding.hashCode;
+      code.hashCode ^
+      hash.hashCode ^
+      fleet.hashCode ^
+      into.hashCode ^
+      fleetBinding.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -535,6 +564,7 @@ class Enrollment {
           code == other.code &&
           hash == other.hash &&
           fleet == other.fleet &&
+          into == other.into &&
           fleetBinding == other.fleetBinding;
 }
 
@@ -593,6 +623,115 @@ class FilesNow {
           places == other.places;
 }
 
+/// One top fleet, as its list has it (client/src/fleet.rs). Keys are base64,
+/// and times Unix seconds.
+class Fleet {
+  final String id;
+
+  /// The owner's key, and their address.
+  final String owner;
+  final String ownerAddress;
+
+  /// This account's key, which it's in the groups by.
+  final String me;
+
+  /// That one, and those inside, at any depth.
+  final List<InnerFleet> fleets;
+  final List<ListedMachine> machines;
+  final List<Group> groups;
+
+  const Fleet({
+    required this.id,
+    required this.owner,
+    required this.ownerAddress,
+    required this.me,
+    required this.fleets,
+    required this.machines,
+    required this.groups,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      owner.hashCode ^
+      ownerAddress.hashCode ^
+      me.hashCode ^
+      fleets.hashCode ^
+      machines.hashCode ^
+      groups.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Fleet &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          owner == other.owner &&
+          ownerAddress == other.ownerAddress &&
+          me == other.me &&
+          fleets == other.fleets &&
+          machines == other.machines &&
+          groups == other.groups;
+}
+
+/// Those that could be read, and why one couldn't.
+class Fleets {
+  final List<Fleet> all;
+  final String? problem;
+
+  const Fleets({required this.all, this.problem});
+
+  @override
+  int get hashCode => all.hashCode ^ problem.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Fleets &&
+          runtimeType == other.runtimeType &&
+          all == other.all &&
+          problem == other.problem;
+}
+
+class Group {
+  final String id;
+
+  /// None for a share.
+  final String? name;
+  final List<String> permissions;
+
+  /// `fleet:ID`, with all that's in it, or `machine:ID`.
+  final List<String> covers;
+  final List<Member> people;
+
+  const Group({
+    required this.id,
+    this.name,
+    required this.permissions,
+    required this.covers,
+    required this.people,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      permissions.hashCode ^
+      covers.hashCode ^
+      people.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Group &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          permissions == other.permissions &&
+          covers == other.covers &&
+          people == other.people;
+}
+
 /// What a machine is to seal a copy of a script's results with
 /// (client/src/results.rs).
 class HandedKey {
@@ -611,6 +750,28 @@ class HandedKey {
           runtimeType == other.runtimeType &&
           key == other.key &&
           sealed == other.sealed;
+}
+
+class InnerFleet {
+  final String id;
+  final String name;
+
+  /// None for the top one.
+  final String? parent;
+
+  const InnerFleet({required this.id, required this.name, this.parent});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode ^ parent.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is InnerFleet &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          parent == other.parent;
 }
 
 /// What to leave for a machine that's off, but for its id.
@@ -647,6 +808,24 @@ class LeftScript {
           minutes == other.minutes &&
           account == other.account &&
           script == other.script;
+}
+
+class ListedMachine {
+  final String id;
+  final String fleet;
+
+  const ListedMachine({required this.id, required this.fleet});
+
+  @override
+  int get hashCode => id.hashCode ^ fleet.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ListedMachine &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          fleet == other.fleet;
 }
 
 @freezed
@@ -731,6 +910,9 @@ class Machine {
   final String? enrollCode;
   final String? enrollProof;
 
+  /// And the top fleet the code was for.
+  final String? enrollFleet;
+
   /// Since when it's online, as RFC 3339.
   final String? connectedAt;
 
@@ -781,6 +963,7 @@ class Machine {
     this.keyStorage,
     this.enrollCode,
     this.enrollProof,
+    this.enrollFleet,
     this.connectedAt,
     this.lastSeen,
     this.accessEnds,
@@ -821,6 +1004,7 @@ class Machine {
       keyStorage.hashCode ^
       enrollCode.hashCode ^
       enrollProof.hashCode ^
+      enrollFleet.hashCode ^
       connectedAt.hashCode ^
       lastSeen.hashCode ^
       accessEnds.hashCode ^
@@ -863,12 +1047,45 @@ class Machine {
           keyStorage == other.keyStorage &&
           enrollCode == other.enrollCode &&
           enrollProof == other.enrollProof &&
+          enrollFleet == other.enrollFleet &&
           connectedAt == other.connectedAt &&
           lastSeen == other.lastSeen &&
           accessEnds == other.accessEnds &&
           singleView == other.singleView &&
           watching == other.watching &&
           tags == other.tags;
+}
+
+class Member {
+  final String person;
+  final String address;
+
+  /// None for right away.
+  final PlatformInt64? from;
+
+  /// None until they're taken out.
+  final PlatformInt64? until;
+
+  const Member({
+    required this.person,
+    required this.address,
+    this.from,
+    this.until,
+  });
+
+  @override
+  int get hashCode =>
+      person.hashCode ^ address.hashCode ^ from.hashCode ^ until.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Member &&
+          runtimeType == other.runtimeType &&
+          person == other.person &&
+          address == other.address &&
+          from == other.from &&
+          until == other.until;
 }
 
 enum MouseButton { left, right, middle }
