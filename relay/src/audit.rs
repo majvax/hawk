@@ -42,6 +42,7 @@ use crate::relay_groups::Permission;
 use crate::db::{self, AuditFilter, Db, FactorKind, MachineRow, SessionOrigin};
 use crate::error::ApiError;
 use crate::metrics::METRICS;
+use crate::sight::Sight;
 
 /// Events waiting for the writer before new ones are dropped: minutes of
 /// a busy relay's worth, and a few hundred KB at most.
@@ -93,6 +94,7 @@ pub enum Kind {
     /// does (see crate::trusted_devices).
     DeviceTrusted,
     DeviceForgotten,
+    // From here on, on machines and in fleets (see `on_machines`).
     // Machines and shares.
     MachineEnrolled,
     MachineRenamed,
@@ -261,6 +263,17 @@ impl Kind {
             Self::ConfigChanged => "config_changed",
             Self::UpdateInstall => "update_install",
         }
+    }
+
+    /// Whether it's of machines and fleets, and not of accounts or the relay.
+    fn on_machines(self) -> bool {
+        self as usize >= Self::MachineEnrolled as usize
+    }
+
+    /// Those that aren't: all that's shown when the settings don't show what's
+    /// done on machines (crate::sight).
+    pub fn of_the_relay() -> Vec<&'static str> {
+        Self::ALL.into_iter().filter(|kind| !kind.on_machines()).map(Self::as_str).collect()
     }
 
     pub fn parse(name: &str) -> Option<Self> {
@@ -787,6 +800,7 @@ impl AuditQuery {
             machine_id: self.machine.filter(|machine| !machine.is_empty()),
             user_id: self.user,
             kinds,
+            only: None,
             since: self.since,
             until: self.until,
             before: self.before,
@@ -820,9 +834,12 @@ pub struct EventPage {
     events: Vec<EventView>,
     /// Pass as `before` for the next (older) page; None on the last.
     next: Option<i64>,
+    /// Of everyone's: what's in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sees: Option<Sight>,
 }
 
-async fn page(state: &AppState, mut filter: AuditFilter) -> Result<Json<EventPage>, ApiError> {
+async fn page(state: &AppState, mut filter: AuditFilter, sees: Option<Sight>) -> Result<Json<EventPage>, ApiError> {
     let limit = filter.limit;
     let viewer = filter.visible_to;
     let machines: HashSet<String> = filter.machines.iter().cloned().collect();
@@ -844,6 +861,9 @@ async fn page(state: &AppState, mut filter: AuditFilter) -> Result<Json<EventPag
                 row.ip = None;
                 row.user_agent = None;
             }
+            if let Some(sight) = sees {
+                sight.blank(&mut row);
+            }
             row
         })
         .map(|row| EventView {
@@ -862,7 +882,7 @@ async fn page(state: &AppState, mut filter: AuditFilter) -> Result<Json<EventPag
             details: row.details.and_then(|details| serde_json::from_str(&details).ok()).unwrap_or_default(),
         })
         .collect();
-    Ok(Json(EventPage { events, next }))
+    Ok(Json(EventPage { events, next, sees }))
 }
 
 /// The caller's view of the log: what they did, what was done to their
@@ -876,17 +896,24 @@ pub async fn list(
     let (fleets, user_id) = (state.fleets.clone(), current.user.id);
     let machines = state.db.call(move |conn| db::accessible_machines(conn, &fleets, user_id, auth::now())).await?;
     let seen = machines.into_iter().filter(|machine| !machine.is_owner() && machine.has_permission(may::ACTIVITY_SEE));
-    page(&state, query.filter(Some(user_id), seen.map(|machine| machine.public_id).collect())?).await
+    page(&state, query.filter(Some(user_id), seen.map(|machine| machine.public_id).collect())?, None).await
 }
 
-/// Everything, for those who may see it.
+/// Everyone's, for those who may see it: what's done on machines, and which,
+/// only as far as they see that (crate::sight).
 pub async fn admin_list(
     State(state): State<AppState>,
     operator: Operator,
     Query(query): Query<AuditQuery>,
 ) -> Result<Json<EventPage>, ApiError> {
     operator.may(Permission::ActivitySee)?;
-    page(&state, query.filter(None, Vec::new())?).await
+    let sight = Sight::of(operator.0.user.powers, &state.settings.now());
+    if query.machine.is_some() && !sight.machines {
+        return Err(ApiError::Forbidden);
+    }
+    let mut filter = query.filter(None, Vec::new())?;
+    filter.only = (!sight.actions).then(Kind::of_the_relay);
+    page(&state, filter, Some(sight)).await
 }
 
 #[cfg(test)]
@@ -904,6 +931,7 @@ pub(crate) mod tests {
     use crate::mfa::LoginTickets;
     use crate::registry::Registry;
     use crate::relay_groups::{self, Powers};
+    use crate::settings::{SEE_ACTIONS, SEE_MACHINES};
     use crate::totp::SecretKey;
 
     pub(crate) fn test_state() -> (AppState, mpsc::Receiver<Event>) {
@@ -988,9 +1016,80 @@ pub(crate) mod tests {
         }
     }
 
+    /// With these settings on.
+    fn shown_to_operators(settings: &[&str]) -> (AppState, mpsc::Receiver<Event>) {
+        let (state, events) = test_state();
+        let on: Vec<_> = settings.iter().map(|id| (*id, crate::settings::ON)).collect();
+        (AppState { settings: Arc::new(crate::settings::Settings::of(&on)), ..state }, events)
+    }
+
     async fn kinds_for(state: &AppState, user_id: i64, query: AuditQuery) -> Vec<(String, Option<i64>)> {
         let Json(page) = list(State(state.clone()), current(user_id, false), Query(query)).await.unwrap();
         page.events.into_iter().map(|event| (event.kind, event.user_id)).collect()
+    }
+
+    /// What's done on machines, and their names, take the setting and the
+    /// permission both, and no filter gets around that.
+    #[tokio::test]
+    async fn operators_see_what_the_settings_show() {
+        let may = |permissions: &str| {
+            let mut current = current(4, false);
+            current.user.powers = Powers::read(permissions);
+            Operator(current)
+        };
+        for (settings, permissions, actions, machines) in [
+            (&[][..], "*", false, false),
+            (&[SEE_ACTIONS][..], "*", true, false),
+            (&[SEE_MACHINES][..], "*", false, true),
+            (&[SEE_ACTIONS, SEE_MACHINES][..], "*", true, true),
+            (&[SEE_ACTIONS, SEE_MACHINES][..], "activity.see", false, false),
+            (&[SEE_ACTIONS, SEE_MACHINES][..], "activity.actions", true, false),
+            (&[SEE_ACTIONS, SEE_MACHINES][..], "activity.see,activity.machines", false, true),
+        ] {
+            let (state, _events) = shown_to_operators(settings);
+            seed(&state.db).await;
+            let context = ViewContext::new(2, &Client::default(), &row(CONTROL));
+            let renamed = Event::new(Kind::MachineRenamed)
+                .by(1)
+                .on("m1", Some("desk".into()), 1)
+                .details(Details::name("secret plans"));
+            write(&state.db, vec![Event::new(Kind::SignIn).by(3), context.event(Kind::ViewStarted), renamed]).await;
+            let case = format!("{settings:?} {permissions}");
+            let ask = |query| admin_list(State(state.clone()), may(permissions), Query(query));
+
+            let Json(page) = ask(AuditQuery::default()).await.unwrap();
+            assert_eq!(page.events.len(), if actions { 3 } else { 1 }, "{case}");
+            assert_eq!(page.sees, Some(Sight { actions, machines }), "{case}");
+            let text = serde_json::to_string(&page).unwrap();
+            for name in ["desk", "m1", "secret plans"] {
+                assert_eq!(text.contains(name), actions && machines, "{name} in {case}: {text}");
+            }
+            // Asking for them by kind is no way around it.
+            let views = AuditQuery { kind: Some("view_started".into()), ..AuditQuery::default() };
+            assert_eq!(ask(views).await.unwrap().events.len(), usize::from(actions), "{case}");
+            assert_eq!(ask(query(Some("m1"), None)).await.is_ok(), machines, "{case}");
+
+            let listed = crate::sight::list_machines(State(state.clone()), may(permissions)).await;
+            match listed {
+                Ok(Json(Some(listed))) => {
+                    assert!(machines && listed[0].name == "desk" && listed[0].viewers.is_some() == actions, "{case}");
+                }
+                Ok(Json(None)) => assert!(!settings.contains(&SEE_MACHINES), "{case}"),
+                Err(_) => assert!(permissions != "*" && !permissions.contains("machines"), "{case}"),
+            }
+        }
+    }
+
+    /// The dashboard sorts them the same way: what it calls "Account" is what's
+    /// left when what's done on machines isn't shown.
+    #[test]
+    fn kinds_are_sorted_as_in_the_dashboard() {
+        let labels = include_str!("../../dashboard/src/activity.ts");
+        for kind in Kind::ALL {
+            let line = format!("  {}: [\"", kind.as_str());
+            let (_, rest) = labels.split_once(&line).unwrap_or_else(|| panic!("{} has no label", kind.as_str()));
+            assert_eq!(rest.starts_with("account"), !kind.on_machines(), "{}", kind.as_str());
+        }
     }
 
     /// The owner sees everything on their machine; a shared user only their
@@ -998,7 +1097,7 @@ pub(crate) mod tests {
     /// it; the admin everything, and only the admin gets the admin list.
     #[tokio::test]
     async fn who_sees_what() {
-        let (state, _events) = test_state();
+        let (state, _events) = shown_to_operators(&[SEE_ACTIONS, SEE_MACHINES]);
         seed(&state.db).await;
         let shared = ViewContext::new(2, &Client::default(), &row(CONTROL));
         let owned = ViewContext::new(1, &Client::default(), &row(OWNER));
@@ -1356,7 +1455,7 @@ pub(crate) mod tests {
     /// the old rows about them.
     #[tokio::test]
     async fn filters_never_widen_what_a_user_sees() {
-        let (state, _events) = test_state();
+        let (state, _events) = shown_to_operators(&[SEE_ACTIONS, SEE_MACHINES]);
         seed(&state.db).await;
         state
             .db

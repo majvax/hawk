@@ -32,7 +32,9 @@ use crate::admin::{self, Actor};
 use crate::audit::{Details, Kind};
 use crate::backup;
 use crate::error::ApiError;
+use crate::relay_groups::Powers;
 use crate::settings::{self, SettingView};
+use crate::sight::{self, MachineLine, Sight};
 use crate::{AppState, auth, db, protocol, relay_groups};
 
 mod screen;
@@ -170,7 +172,8 @@ struct UserLine {
     limited_networks: bool,
     created_at: i64,
     machines: usize,
-    machines_online: usize,
+    /// None when the settings don't show which are online.
+    machines_online: Option<usize>,
 }
 
 /// Of those who run the relay (see [`crate::relay_groups`]).
@@ -180,19 +183,6 @@ struct GroupLine {
     /// `*` for everything.
     permissions: Vec<String>,
     people: Vec<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct MachineLine {
-    name: String,
-    owner: String,
-    online: bool,
-    /// None if it's online now, or never was.
-    last_seen_at: Option<i64>,
-    /// Its release, while it's online.
-    version: Option<String>,
-    viewers: usize,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -208,6 +198,18 @@ struct ActivityLine {
     machine: Option<String>,
     ip: Option<String>,
     reason: Option<String>,
+    /// What it's called: the setting, the group, the machine's new name.
+    name: Option<String>,
+    /// What that setting is now.
+    value: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Activity {
+    /// Newest first.
+    events: Vec<ActivityLine>,
+    /// Whether what's done on machines is in there.
+    machines: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -360,7 +362,7 @@ async fn answer(relay: &Relay, request: Request) -> Answer {
         match request {
             Request::Status => to_value(status(relay).await?),
             Request::Users => to_value(users(&relay.state).await?),
-            Request::Machines => to_value(machines(&relay.state).await?),
+            Request::Machines => to_value(sight::machines(&relay.state, seen(&relay.state)).await?),
             Request::Activity => to_value(activity(&relay.state).await?),
             Request::Invite => {
                 let invite = admin::create_invite(&relay.state, Actor::Terminal).await?;
@@ -485,12 +487,14 @@ async fn groups(state: &AppState) -> Result<Vec<GroupLine>, ApiError> {
 async fn users(state: &AppState) -> Result<Vec<UserLine>, ApiError> {
     let (users, machines) = state.db.call(|conn| Ok((db::list_users(conn)?, db::machine_counts(conn)?))).await?;
     let groups = groups(state).await?;
-    let online = state.registry.online();
+    let online = seen(state).machines.then(|| state.registry.online());
     Ok(users
         .into_iter()
         .map(|row| UserLine {
             machines: machines.iter().find(|(owner, _)| *owner == row.user.id).map_or(0, |(_, count)| *count),
-            machines_online: online.values().filter(|machine| machine.owner_id == row.user.id).count(),
+            machines_online: online
+                .as_ref()
+                .map(|online| online.values().filter(|machine| machine.owner_id == row.user.id).count()),
             groups: groups.iter().filter(|one| one.people.contains(&row.user.email)).map(|one| one.name.clone()).collect(),
             email: row.user.email,
             disabled: row.disabled,
@@ -501,31 +505,20 @@ async fn users(state: &AppState) -> Result<Vec<UserLine>, ApiError> {
         .collect())
 }
 
-async fn machines(state: &AppState) -> Result<Vec<MachineLine>, ApiError> {
-    let machines = state.db.call(db::list_machines).await?;
-    let mut online = state.registry.online();
-    Ok(machines
-        .into_iter()
-        .map(|machine| {
-            let connected = online.remove(&machine.public_id);
-            MachineLine {
-                name: machine.name,
-                owner: machine.owner,
-                last_seen_at: machine.last_seen_at.filter(|_| connected.is_none()),
-                viewers: connected.as_ref().map_or(0, |connected| connected.viewers),
-                online: connected.is_some(),
-                version: connected.and_then(|connected| connected.version),
-            }
-        })
-        .collect())
+/// What the settings show: here nobody lacks a permission.
+fn seen(state: &AppState) -> Sight {
+    Sight::of(Powers::EVERYTHING, &state.settings.now())
 }
 
-async fn activity(state: &AppState) -> Result<Vec<ActivityLine>, ApiError> {
-    let filter = db::AuditFilter { limit: ACTIVITY_LINES, ..db::AuditFilter::default() };
+async fn activity(state: &AppState) -> Result<Activity, ApiError> {
+    let sight = seen(state);
+    let only = (!sight.actions).then(Kind::of_the_relay);
+    let filter = db::AuditFilter { only, limit: ACTIVITY_LINES, ..db::AuditFilter::default() };
     let events = state.db.call(move |conn| db::audit_events(conn, &filter)).await?;
-    Ok(events
+    let events = events
         .into_iter()
-        .map(|event| {
+        .map(|mut event| {
+            sight.blank(&mut event);
             let details: Details =
                 event.details.and_then(|details| serde_json::from_str(&details).ok()).unwrap_or_default();
             ActivityLine {
@@ -537,9 +530,12 @@ async fn activity(state: &AppState) -> Result<Vec<ActivityLine>, ApiError> {
                 machine: event.machine_name,
                 ip: event.ip,
                 reason: details.reason,
+                name: details.name,
+                value: details.value,
             }
         })
-        .collect())
+        .collect();
+    Ok(Activity { events, machines: sight.actions })
 }
 
 // ---- the command's side --------------------------------------------------
@@ -745,8 +741,8 @@ fn describe(request: &Request, value: serde_json::Value, now: i64) -> serde_json
     Ok(match request {
         Request::Status => describe_status(&from_value(value)?, now),
         Request::Users => describe_users(&from_value::<Vec<UserLine>>(value)?),
-        Request::Machines => describe_machines(&from_value::<Vec<MachineLine>>(value)?, now),
-        Request::Activity => describe_activity(&from_value::<Vec<ActivityLine>>(value)?),
+        Request::Machines => describe_machines(from_value::<Option<Vec<MachineLine>>>(value)?.as_deref(), now),
+        Request::Activity => describe_activity(&from_value(value)?),
         Request::Invite => {
             let invite: Invite = from_value(value)?;
             format!("{}\nFor one new account, until {}.", invite.url, day(invite.expires_at))
@@ -860,7 +856,21 @@ fn describe_status(status: &Status, now: i64) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
+/// Why something isn't there, and what shows it.
+const MACHINES_HIDDEN: &str = "The settings don't show machines to those who run this relay. To see them:
+hawk-relay set operators.machines on";
+const ACTIONS_HIDDEN: &str = "Without what's done on machines: the settings don't show it. To see it:
+hawk-relay set operators.actions on";
+
 impl UserLine {
+    /// `1 of 3`, online; only how many when that isn't shown.
+    fn machines(&self) -> String {
+        match self.machines_online {
+            Some(online) => format!("{online} of {}", self.machines),
+            None => self.machines.to_string(),
+        }
+    }
+
     fn notes(&self) -> String {
         let notes = [
             (self.disabled, "disabled"),
@@ -896,15 +906,19 @@ fn describe_users(users: &[UserLine]) -> String {
     let rows = users.iter().map(|user| {
         [
             user.email.clone(),
-            format!("{} of {}", user.machines_online, user.machines),
+            user.machines(),
             day(user.created_at),
             user.notes(),
         ]
     });
-    table(["EMAIL", "MACHINES ONLINE", "SINCE", ""], rows)
+    table(["EMAIL", "MACHINES", "SINCE", ""], rows)
 }
 
 impl MachineLine {
+    fn watching(&self) -> String {
+        self.viewers.filter(|viewers| *viewers > 0).map_or_else(String::new, |viewers| format!("{viewers} watching"))
+    }
+
     /// `online`, `3 days ago`, `never connected`.
     fn seen(&self, now: i64) -> String {
         match self.last_seen_at {
@@ -915,7 +929,8 @@ impl MachineLine {
     }
 }
 
-fn describe_machines(machines: &[MachineLine], now: i64) -> String {
+fn describe_machines(machines: Option<&[MachineLine]>, now: i64) -> String {
+    let Some(machines) = machines else { return MACHINES_HIDDEN.to_owned() };
     if machines.is_empty() {
         return "No machines yet.".to_owned();
     }
@@ -925,7 +940,7 @@ fn describe_machines(machines: &[MachineLine], now: i64) -> String {
             machine.owner.clone(),
             machine.seen(now),
             machine.version.clone().unwrap_or_default(),
-            if machine.viewers == 0 { String::new() } else { format!("{} watching", machine.viewers) },
+            machine.watching(),
         ]
     });
     table(["MACHINE", "OWNER", "SEEN", "RELEASE", ""], rows)
@@ -946,19 +961,20 @@ impl ActivityLine {
 
     /// Whom or what it was about, and why.
     fn about(&self) -> String {
-        [&self.about, &self.machine, &self.reason].into_iter().flatten().cloned().collect::<Vec<_>>().join(", ")
+        [&self.about, &self.machine, &self.name, &self.value, &self.reason].into_iter().flatten().cloned().collect::<Vec<_>>().join(", ")
     }
 }
 
 /// Oldest first, as a log reads.
-fn describe_activity(activity: &[ActivityLine]) -> String {
-    if activity.is_empty() {
-        return "Nothing recorded.".to_owned();
+fn describe_activity(activity: &Activity) -> String {
+    let hidden = if activity.machines { String::new() } else { format!("\n\n{ACTIONS_HIDDEN}") };
+    if activity.events.is_empty() {
+        return format!("Nothing recorded.{hidden}");
     }
-    let rows = activity.iter().rev().map(|line| {
+    let rows = activity.events.iter().rev().map(|line| {
         [minute(line.at), line.who().to_owned(), line.what(), line.about(), line.ip.clone().unwrap_or_default()]
     });
-    table(["WHEN (UTC)", "WHO", "WHAT", "ABOUT", "FROM"], rows)
+    table(["WHEN (UTC)", "WHO", "WHAT", "ABOUT", "FROM"], rows) + &hidden
 }
 
 fn table<const COLUMNS: usize>(header: [&str; COLUMNS], rows: impl Iterator<Item = [String; COLUMNS]>) -> String {
@@ -1130,6 +1146,15 @@ mod tests {
     #[tokio::test]
     async fn lists_every_machine_and_whose_it_is() {
         let (relay, _events) = relay().await;
+        // Root goes by the settings too, and can change them.
+        let hidden = ok(answer(&relay, Request::Machines).await);
+        assert_eq!(hidden, json!(null));
+        assert!(describe(&Request::Machines, hidden, 0).unwrap().contains("set operators.machines on"));
+        assert_eq!(ok(answer(&relay, Request::Users).await)[0]["machinesOnline"], json!(null));
+        for setting in [settings::SEE_MACHINES, settings::SEE_ACTIONS] {
+            ok(answer(&relay, Request::Set { setting: setting.into(), value: Some("on".into()) }).await);
+        }
+        assert_eq!(ok(answer(&relay, Request::Users).await)[0]["machinesOnline"], 0);
         relay.state.db.call(|conn| conn.execute("UPDATE machines SET last_seen_at = 100 WHERE id = 1", [])).await.unwrap();
         let machines = ok(answer(&relay, Request::Machines).await);
         assert_eq!(machines[0]["name"], "b");
@@ -1147,15 +1172,26 @@ mod tests {
     async fn activity_says_who_did_what() {
         let (relay, mut events) = relay().await;
         ok(answer(&relay, Request::SetDisabled { email: "bob@example.com".into(), disabled: true }).await);
-        let written = [events.try_recv().unwrap(), Event::new(Kind::SignIn).by(1), Event::new(Kind::SignInFailed)];
+        let view = Event::new(Kind::ViewStarted).by(1).on("m1", Some("secret-name".into()), 1);
+        let written = [events.try_recv().unwrap(), Event::new(Kind::SignIn).by(1), Event::new(Kind::SignInFailed), view];
         relay.state.db.call(move |conn| db::insert_audit_events(conn, &written)).await.unwrap();
         let text = describe(&Request::Activity, ok(answer(&relay, Request::Activity).await), 0).unwrap();
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 4);
+        assert_eq!(lines.len(), 7);
+        assert!(lines[6].contains("set operators.actions on") && !text.contains("view started"), "{text}");
         assert!(lines[1].contains("the relay's terminal") && lines[1].contains("user disabled"), "{text}");
         assert!(lines[1].contains("bob@example.com"), "{text}");
         assert!(lines[2].contains("admin@example.com"), "{text}");
         assert!(lines[3].contains("unknown account"), "{text}");
+
+        ok(answer(&relay, Request::Set { setting: settings::SEE_ACTIONS.into(), value: Some("on".into()) }).await);
+        let text = describe(&Request::Activity, ok(answer(&relay, Request::Activity).await), 0).unwrap();
+        assert!(text.contains("view started") && !text.contains("secret-name"), "{text}");
+        let changed = Event::new(Kind::RelaySettingChanged)
+            .details(Details { value: Some("On".into()), terminal: Some(true), ..Details::name("A setting") });
+        relay.state.db.call(move |conn| db::insert_audit_events(conn, &[changed])).await.unwrap();
+        let text = describe(&Request::Activity, ok(answer(&relay, Request::Activity).await), 0).unwrap();
+        assert!(text.contains("A setting, On"), "{text}");
     }
 
     #[tokio::test]

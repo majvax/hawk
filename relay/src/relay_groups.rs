@@ -67,10 +67,13 @@ permissions! {
     AccountsDisable = "accounts.disable", "Accounts", "Disable and enable them", Some(Self::AccountsSee);
     AccountsMfa = "accounts.two-factor", "Accounts", "Reset their two-factor", Some(Self::AccountsSee);
     AccountsNetworks = "accounts.networks", "Accounts", "Lift their limits on addresses", Some(Self::AccountsSee);
-    ActivitySee = "activity.see", "Activity", "See everyone's", None;
+    ActivitySee = "activity.see", "Activity", "See sign-ins, and what's done on the relay itself", None;
+    ActivityActions = "activity.actions", "Activity", "See what's done on machines, if the settings show it", Some(Self::ActivitySee);
+    ActivityMachines = "activity.machines", "Activity", "See names of machines and which are online, if the settings show them", None;
     SettingsSee = "settings.see", "Settings", "See them", None;
     SettingsSecurity = "settings.security", "Settings", "Change security: two-factor for everyone, and which addresses may connect", Some(Self::SettingsSee);
     SettingsMachines = "settings.machines", "Settings", "Change what new machines are recommended", Some(Self::SettingsSee);
+    SettingsOperators = "settings.operators", "Settings", "Change what those who run the relay see of machines", Some(Self::SettingsSee);
     SettingsLimits = "settings.limits", "Settings", "Change each account's limits", Some(Self::SettingsSee);
     SettingsAlerts = "settings.alerts", "Settings", "Change where alerts may go", Some(Self::SettingsSee);
     SettingsKeeping = "settings.keeping", "Settings", "Change how long activity and backups are kept", Some(Self::SettingsSee);
