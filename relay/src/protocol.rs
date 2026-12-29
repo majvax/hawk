@@ -171,6 +171,10 @@ pub enum DeviceMessage {
         over: bool,
         ways: Vec<crate::machine_alerts::Asked>,
     },
+    /// The changes to its fleet that let people do more there and don't count
+    /// yet, because the machine waits first or someone at it has to accept
+    /// them. All of them each time.
+    Waiting { changes: Vec<WaitingChange> },
     /// How a script went, sealed for the account that sent it (see
     /// crate::script_results), all in base64. Answered with a
     /// script_result_kept.
@@ -550,6 +554,20 @@ pub enum DashboardCommand {
     InstallUpdate { device_id: String },
 }
 
+/// A change to its fleet that a machine waits with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingChange {
+    pub number: u64,
+    /// Unix seconds; None until someone at the machine accepts it.
+    pub until: Option<i64>,
+    /// The address of who made it, and of those it lets do more: some of them,
+    /// if they're many.
+    pub by: String,
+    pub people: Vec<String>,
+    /// The settings that let people do more, as in the fleet's list.
+    pub settings: String,
+}
+
 /// A machine as one dashboard's user sees it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -594,6 +612,9 @@ pub struct MachineView {
     /// its updater found and is holding until the owner says so.
     pub version: Option<String>,
     pub update_available: Option<String>,
+    /// What doesn't count yet there, while online, for those who may see who
+    /// has access.
+    pub waiting: Vec<WaitingChange>,
     /// The machine said it's restarting, and hasn't come back yet. Cleared
     /// when it reconnects, or some minutes on if it doesn't.
     pub restarting: bool,

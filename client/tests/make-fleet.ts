@@ -1,6 +1,7 @@
 // Makes fleet.json: lists of changes, and what comes of them. Held to it are
 // client/src/fleet.rs, dashboard/src/security/fleet.ts and
-// agent/windows/service/fleet.cpp.
+// agent/windows/service/fleet.cpp. What's new (`gains`) and what's in `both`
+// is for those that machines run, so not for the dashboard.
 //
 //   bun client/tests/make-fleet.ts
 //
@@ -33,6 +34,10 @@ interface Case {
   may?: May[];
   // What the machines of a fleet go by, in order.
   settings?: { fleet: string; are: string }[];
+  // What's new on a machine by the last `last` steps: permissions by address.
+  gains?: { machine: string; last: number; people?: Record<string, string>; settings?: string }[];
+  // What two lists of permissions have in common.
+  both?: { one: string; two: string; are: string }[];
 }
 
 const NOW = 1_800_000_000;
@@ -81,6 +86,8 @@ const BASE: Step[] = [
   ["kim", "put", put("both", "lou")],
 ];
 
+// As a set of them is written.
+const sorted = (permissions: string): string => permissions.split(",").sort().join(",");
 const group = (id: string, permissions: string, covers: string): Fields => ({ id, name: "A group", permissions, covers });
 const share = (id: string, name: string, machine: string, permissions: string, more: Fields = {}): Fields => ({
   id, machine, key: key("machine"), ...person(name), permissions, from: "-", until: "-", once: "0", ...more,
@@ -400,6 +407,69 @@ const CASES: Case[] = [
     name: `a setting ${what}`, steps: [["kim", "settings", settings("top", text)]], refused: "malformed",
   })),
 
+  // What a machine may wait with: only what lets somebody do more there.
+  { name: "someone put in a group gains it where that reaches", steps: [["kim", "put", put("paris-it", "tom")]], gains: [
+    { machine: "m1", last: 1, people: { "tom@example.com": sorted(SITE) } },
+    { machine: "m4", last: 1, people: { "tom@example.com": sorted(SITE) } },
+    { machine: "m2", last: 1 },
+    { machine: "m9", last: 1 },
+  ] },
+  { name: "what they had some other way isn't new", steps: [["kim", "put", put("paris-it", "lou")], ["kim", "put", put("both", "pat")]], gains: [
+    { machine: "m1", last: 2, people: { "pat@example.com": "power.restart" } },
+    { machine: "m1", last: 1, people: { "pat@example.com": "power.restart" } },
+    { machine: "m2", last: 2, people: { "pat@example.com": sorted(`${SITE},power.restart`) } },
+  ] },
+  { name: "nor is what the owner is given", steps: [["kim", "put", put("paris-it", "kim")]], gains: [{ machine: "m1", last: 1 }] },
+  { name: "taking away gives nothing, and giving back does", steps: [["kim", "take", { group: "paris-it", person: key("pat") }], ["kim", "put", put("paris-it", "pat")]], gains: [
+    { machine: "m1", last: 1, people: { "pat@example.com": sorted(SITE) } },
+    { machine: "m1", last: 2 },
+  ] },
+  { name: "a group that may do more, for some it's new", steps: [["kim", "group", group("paris-it", `${SITE},power.restart,terminal.open@any`, "fleet:paris")]], gains: [
+    { machine: "m1", last: 1, people: { "pat@example.com": "power.restart,terminal.open@any" } },
+  ] },
+  { name: "a name is only a name", steps: [["kim", "rename-fleet", { id: "paris", name: "Paris 2" }], ["kim", "group", { id: "paris-it", name: "P", permissions: SITE, covers: "fleet:paris" }]], gains: [{ machine: "m1", last: 2 }] },
+  { name: "for longer is new, and for less isn't", steps: [forADay, ["kim", "put", put("paris-it", "tom", String(NOW + 2 * DAY))], ["kim", "put", put("paris-it", "tom", String(NOW + 9), String(NOW + 5))]], gains: [
+    { machine: "m1", last: 3, people: { "tom@example.com": sorted(SITE) } },
+    { machine: "m1", last: 2 },
+    { machine: "m1", last: 1 },
+  ] },
+  { name: "from earlier is new", steps: [["kim", "put", put("paris-it", "tom", "-", String(NOW + 9))], ["kim", "put", put("paris-it", "tom")]], gains: [
+    { machine: "m1", last: 1, people: { "tom@example.com": sorted(SITE) } },
+  ] },
+  { name: "one more visit is new", steps: [["kim", "share", share("s1", "ana", "m1", "screen.watch", { once: "1" })], ["kim", "share", share("s1", "ana", "m1", "screen.watch", { once: "1" })]], gains: [
+    { machine: "m1", last: 1, people: { "ana@example.com": "screen.watch" } },
+  ] },
+  { name: "to last after a visit too", steps: [["kim", "share", share("s1", "ana", "m1", "screen.watch", { once: "1" })], ["kim", "share", share("s1", "ana", "m1", "screen.watch")]], gains: [
+    { machine: "m1", last: 1, people: { "ana@example.com": "screen.watch" } },
+  ] },
+  { name: "a visit for whoever may anyway isn't", steps: [watcher, ["kim", "share", share("s2", "ana", "m1", "screen.watch", { once: "1" })]], gains: [{ machine: "m1", last: 1 }] },
+  { name: "a machine that moves meets others", steps: [["kim", "move-machine", { id: "m3", into: "paris" }]], gains: [
+    { machine: "m3", last: 1, people: { "pat@example.com": sorted(SITE), "lou@example.com": sorted(`${SITE},power.restart`) } },
+    { machine: "m1", last: 1 },
+  ] },
+  { name: "taken out and put back in, all of it is new", steps: [["kim", "remove-machine", { id: "m3" }], ["kim", "add-machine", { id: "m3", key: key("machine"), into: "lille" }]], gains: [
+    { machine: "m3", last: 1, people: { "nia@example.com": EVERYTHING } },
+  ] },
+  { name: "settings that let people do more are new, others aren't", steps: [["kim", "settings", settings("top", "+shell.enabled=true,stream.quality=low")], ["kim", "settings", settings("paris", "shell.enabled=false,+files.enabled=true")]], gains: [
+    { machine: "m1", last: 2, settings: "+files.enabled=true" },
+    { machine: "m2", last: 2, settings: "+shell.enabled=true" },
+    { machine: "m2", last: 1 },
+  ] },
+  { name: "nor is the end of one", steps: [["kim", "settings", settings("paris", "shell.enabled=false")], ["kim", "settings", settings("paris", "")]], gains: [{ machine: "m1", last: 1 }] },
+  { name: "unless what's further up says it then", steps: [["kim", "settings", settings("top", "+shell.enabled=true")], ["kim", "settings", settings("paris", "shell.enabled=false")], ["kim", "settings", settings("paris", "")]], gains: [
+    { machine: "m1", last: 1, settings: "+shell.enabled=true" },
+  ] },
+  { name: "what two lists have in common", steps: [], both: [
+    { one: "screen.watch,power.restart", two: "screen.watch,files.send@user", are: "screen.watch" },
+    { one: "*", two: "screen.watch,terminal.open@user", are: "screen.watch" },
+    { one: "*,*@any", two: "screen.watch,terminal.open@user,terminal.open@system", are: "screen.watch,terminal.open@user" },
+    { one: "terminal.open@any", two: "terminal.open@account:CORP\\kim,files.get@user", are: "terminal.open@account:CORP\\kim" },
+    { one: "terminal.open@any", two: "*@user", are: "terminal.open@user" },
+    { one: "terminal.open@any", two: "terminal.open@system", are: "" },
+    { one: "terminal.open@user", two: "terminal.open", are: "" },
+    { one: "", two: "*,*@any", are: "" },
+  ] },
+
   // The first change.
   { name: "a fleet of one's own", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }]], may: [{ who: "eve", place: "fleet:top", has: ["*"] }, { who: "kim", place: "fleet:top", lacks: ["screen.watch"] }] },
   { name: "that doesn't start at one", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }, { raw: { number: "2" } }]], refused: "order" },
@@ -435,7 +505,7 @@ async function signAll(steps: Step[], after: Signed[]): Promise<Signed[]> {
 
 const base = await signAll(BASE, []);
 const cases = [];
-for (const { name, steps, refused = null, may = [], settings: held = [], new: fresh = false } of CASES) {
+for (const { name, steps, refused = null, may = [], settings: held = [], gains = [], both = [], new: fresh = false } of CASES) {
   cases.push({
     name,
     new: fresh,
@@ -443,6 +513,10 @@ for (const { name, steps, refused = null, may = [], settings: held = [], new: fr
     refused,
     may: may.map(({ who, place, time = NOW, has = [], lacks = [] }) => ({ who: key(who), place, time, has, lacks })),
     settings: held,
+    gains: gains.map(({ machine, last, people = {}, settings: loose = "" }) => ({
+      machine, after: BASE.length + steps.length - last, people, settings: loose,
+    })),
+    both,
   });
 }
 const names = new Set(cases.map(({ name }) => name));

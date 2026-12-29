@@ -8,7 +8,8 @@ use hawk_client::tls::Pin;
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::account::{Account, Accounts};
-use crate::config::Wanted;
+use crate::access::{Notes, unix_seconds};
+use crate::config::{ConfigFile, Takes, Wanted};
 use crate::desk::{self, Desk};
 use crate::relay::{self, Agent, features};
 use crate::service;
@@ -49,6 +50,12 @@ enum Command {
     },
     /// Shows this machine's key fingerprint, to compare with the dashboard
     Fingerprint,
+    /// Shows who was given access here, and what else lets people do more, that doesn't count yet
+    Waiting {
+        /// Accept all of it: it counts from now on
+        #[arg(long)]
+        accept: bool,
+    },
     /// The helper that shows the signed-in user's screen
     #[command(hide = true)]
     Desktop,
@@ -77,10 +84,30 @@ struct Setup {
     #[arg(long)]
     files: Option<Switch>,
     /// Whether shells, files and the rest that lets people do more can be turned on later
-    /// from the dashboard and this machine's fleet too. Off on a new machine, and once off
-    /// only turned on here; left as it is otherwise
+    /// from the dashboard and this machine's fleet too: "wait" for only by its fleet, and a
+    /// day later. Off on a new machine, and once stricter only set back here; left as it is
+    /// otherwise
     #[arg(long)]
-    loosen_from_afar: Option<Switch>,
+    loosen_from_afar: Option<Loosen>,
+    /// When people who are given access here later, or more of it, have it: at once, after a
+    /// day, or once it's accepted with "hawk-agent waiting --accept". "auto" on a new machine,
+    /// and once stricter only set back here; left as it is otherwise
+    #[arg(long)]
+    new_access: Option<NewAccess>,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Loosen {
+    On,
+    Wait,
+    Off,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum NewAccess {
+    Auto,
+    Wait,
+    Accept,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -126,7 +153,16 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
         relay: relay.clone(),
         shells: setup.shell.map(is_on),
         files: setup.files.map(is_on),
-        loosen: setup.loosen_from_afar.map(is_on),
+        loosen: setup.loosen_from_afar.map(|loosen| match loosen {
+            Loosen::On => "auto",
+            Loosen::Wait => "wait",
+            Loosen::Off => "machine",
+        }),
+        access: setup.new_access.map(|access| match access {
+            NewAccess::Auto => "auto",
+            NewAccess::Wait => "wait",
+            NewAccess::Accept => "accept",
+        }),
     };
     // Before the code is used up on it.
     let file = folder.config();
@@ -142,8 +178,59 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
     let shells = if config.shells() { "on" } else { "off" };
     let files = if config.files() { "on" } else { "off" };
     println!("Shells and scripts are {shells}.\nFiles are {files}. That, and the rest it allows: {}", file.0.display());
-    if config.may_loosen() {
-        println!("What lets people do more can be turned on from the dashboard and this machine's fleet too.");
+    let (terms, wait) = (config.terms(), hours(config.terms().wait));
+    match terms.looser {
+        Takes::Now => println!("What lets people do more can be turned on from the dashboard and this machine's fleet too."),
+        Takes::Later => println!("What lets people do more can be turned on by this machine's fleet too, {wait} later."),
+        Takes::Here => {}
+    }
+    match terms.access {
+        Takes::Now => {}
+        Takes::Later => println!("Whoever is given access here has it {wait} later."),
+        Takes::Here => println!("Whoever is given access here has it once it's accepted with: sudo hawk-agent waiting --accept"),
+    }
+    Ok(())
+}
+
+fn hours(seconds: i64) -> String {
+    match seconds / 3600 {
+        1 => "an hour".to_owned(),
+        24 => "a day".to_owned(),
+        hours if hours % 24 == 0 => format!("{} days", hours / 24),
+        hours => format!("{hours} hours"),
+    }
+}
+
+/// What doesn't count yet, and has it accepted.
+fn waiting(paths: &Paths, accept: bool) -> Result<(), String> {
+    let notes: Notes = Folder::peek_notes(&paths.state)?;
+    let Some(last) = notes.waiting.last() else {
+        println!("Nothing is waiting here.");
+        return Ok(());
+    };
+    let terms = ConfigFile(paths.config.clone()).load().terms();
+    for waiting in &notes.waiting {
+        println!("From {}:", waiting.by);
+        for (person, permissions) in &waiting.people {
+            println!("  {person} gets {}", permissions.replace(',', ", "));
+        }
+        if !waiting.settings.is_empty() {
+            println!("  Turned on: {}", waiting.settings.replace(['+'], "").replace(',', ", "));
+        }
+        if accept {
+            continue;
+        }
+        let left = (waiting.seen + terms.wait - unix_seconds()).max(0);
+        match terms.access {
+            Takes::Here if !waiting.people.is_empty() => println!("  It waits until it's accepted here."),
+            _ => println!("  It counts in {} h {} min.", left / 3600, left % 3600 / 60),
+        }
+    }
+    if accept {
+        Folder::accept(&paths.state, last.number)?;
+        println!("Accepted.");
+    } else {
+        println!("To accept all of it now: sudo hawk-agent waiting --accept\nTo stop any of it, take it back in the dashboard.");
     }
     Ok(())
 }
@@ -183,6 +270,7 @@ fn start(cli: Cli) -> Result<(), String> {
             println!("{}", fingerprint(machine.key.public_key()));
             Ok(())
         }
+        Command::Waiting { accept } => waiting(&paths()?, accept),
         Command::Desktop => runtime()?.block_on(desk::help()),
         Command::Files => runtime()?.block_on(transfers::help()),
     }

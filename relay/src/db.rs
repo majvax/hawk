@@ -430,6 +430,9 @@ const MIGRATIONS: &[&str] = &["
     ALTER TABLE enrollment_codes ADD COLUMN fleet_binding BLOB;
     -- As what someone did it: the owner, by a share, or in which groups.
     ALTER TABLE audit_events RENAME COLUMN role TO through;
+", "
+    -- Whether those who could stop it heard of a change (fleet_notices.rs).
+    ALTER TABLE fleet_changes ADD COLUMN told INTEGER NOT NULL DEFAULT 0;
 "];
 
 #[derive(Clone)]
@@ -2323,6 +2326,12 @@ pub fn delete_new_machine(conn: &Connection, public_id: &str, owner_id: i64) -> 
 }
 
 /// What the owner named the machine.
+/// The top fleet a machine is in, and its name.
+pub fn machine_fleet(conn: &Connection, public_id: &str) -> rusqlite::Result<Option<(String, String)>> {
+    let find = "SELECT fleet_id, name FROM machines WHERE public_id = ?1 AND fleet_id IS NOT NULL";
+    conn.query_row(find, [public_id], |row| Ok((row.get(0)?, row.get(1)?))).optional()
+}
+
 pub fn machine_name(conn: &Connection, public_id: &str) -> rusqlite::Result<Option<String>> {
     conn.query_row("SELECT name FROM machines WHERE public_id = ?1", [public_id], |row| row.get(0)).optional()
 }

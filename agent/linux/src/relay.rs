@@ -51,6 +51,8 @@ const RETRY: Duration = Duration::from_secs(5);
 const RETRY_SCREEN: Duration = Duration::from_secs(5);
 /// After being turned away, which rarely changes by itself.
 const RETRY_REFUSED: Duration = Duration::from_secs(60);
+/// Of those a change is about, how many are named: whoever made it knows them.
+const MOST_PEOPLE: usize = 20;
 
 /// What this computer has, by the relay's names (`feature` in its
 /// protocol.rs), whether or not its config lets anyone use it.
@@ -226,6 +228,8 @@ struct Views {
     known: bool,
     /// Those who asked too early.
     early: Vec<(u64, Signed)>,
+    /// What the relay was told doesn't count yet.
+    waiting: Vec<Value>,
     /// It has someone who wants pictures.
     wanted: bool,
     screen: Option<Screen>,
@@ -255,6 +259,7 @@ impl Views {
             hub: Hub::new(allows),
             known: false,
             early: Vec::new(),
+            waiting: Vec::new(),
             wanted: false,
             screen: None,
             failed: None,
@@ -339,11 +344,11 @@ impl Views {
 impl Agent {
     pub fn new(folder: Folder, machine: Machine, file: Config, accounts: Accounts, desk: Desk) -> Result<Self, String> {
         let (key, changes) = (to_base64(machine.key.public_key()), folder.changes()?);
-        let access = Access::new(machine.id.clone(), key, &changes, folder.notes()?)
+        let access = Access::new(machine.id.clone(), key, &changes, folder.notes()?, file.terms())
             .map_err(|why| format!("what's kept of its fleet doesn't hold up ({why}); enroll again"))?;
         folder.keep_changes(usize::try_from(access.number()).unwrap_or(usize::MAX))?;
         let relay = file.relay().ok_or("its config doesn't say where its relay is: url, in [[relay]]")?;
-        let config = file.within(access.above());
+        let config = file.within(&access.above(unix_seconds()));
         let shells = Shells::new(accounts.clone(), &config);
         let (built, scripts, files, metrics) = (None, None, None, None);
         let mut agent =
@@ -385,7 +390,7 @@ impl Agent {
     /// Writes down what its fleets closed for good, before anything opens it
     /// again.
     fn tighten(&mut self) {
-        let changes = self.file.onwards(self.access.above());
+        let changes = self.file.onwards(&self.access.above(unix_seconds()));
         if changes.is_empty() {
             return;
         }
@@ -394,13 +399,21 @@ impl Agent {
             Err(why) => tracing::error!("couldn't keep what this machine's fleet closed for good: {why}"),
         }
         self.file.hold(&changes);
-        tracing::info!("from now on, only someone at this machine can let people do more here: its fleet says so");
+        self.access.go_by(self.file.terms());
+        let keys: Vec<_> = changes.keys().map(String::as_str).collect();
+        tracing::info!("{} stricter from now on, as its fleet says; only someone here can set it back", keys.join(", "));
     }
 
     /// Goes by the file and the fleets as they are now. That's a new connection
     /// if there's something viewers have to be told.
     async fn settle(&mut self, views: &mut Views, link: &mut Link) -> Result<(), Ended> {
-        self.config = self.file.within(self.access.above());
+        let now = unix_seconds();
+        self.access.go_by(self.file.terms());
+        if self.access.settle(None, now) {
+            self.keep_notes();
+        }
+        self.say_waiting(views, link).await?;
+        self.config = self.file.within(&self.access.above(now));
         self.shells.follow(&self.config);
         if let Some(scripts) = &mut self.scripts {
             scripts.follow(&self.config);
@@ -411,6 +424,38 @@ impl Agent {
         if views.follow(&self.config) {
             link.say(&quality(views.preset, views.rate)).await?;
         }
+        Ok(())
+    }
+
+    /// Lets what waited for long enough count, or what was accepted here.
+    async fn let_in(&mut self, views: &mut Views, link: &mut Link) -> Result<(), Ended> {
+        if self.access.notes.waiting.is_empty() {
+            return Ok(());
+        }
+        let accepted = self.folder.accepted();
+        if !self.access.settle(accepted, unix_seconds()) {
+            return Ok(());
+        }
+        tracing::info!("what's new in this machine's fleet counts now{}", if accepted.is_some() { ": it was accepted here" } else { "" });
+        self.keep_notes();
+        self.turn_away(views, link).await?;
+        self.settle(views, link).await
+    }
+
+    /// Tells the relay what doesn't count yet, for those who can stop it.
+    async fn say_waiting(&self, views: &mut Views, link: &mut Link) -> Result<(), Ended> {
+        let changes: Vec<_> = self.access.notes.waiting.iter().map(|waiting| {
+            let people: Vec<_> = waiting.people.keys().take(MOST_PEOPLE).collect();
+            json!({
+                "number": waiting.number, "until": self.access.until(waiting), "by": waiting.by, "people": people,
+                "settings": waiting.settings,
+            })
+        }).collect();
+        if changes == views.waiting {
+            return Ok(());
+        }
+        link.say(&json!({ "type": "waiting", "changes": changes })).await?;
+        views.waiting = changes;
         Ok(())
     }
 
@@ -541,6 +586,9 @@ impl Agent {
                 }
                 () = next_notice(&mut noticed) => self.tell_alerts(&mut link).await?,
                 _ = tick.tick() => {
+                    if views.known {
+                        self.let_in(&mut views, &mut link).await?;
+                    }
                     self.turn_away(&mut views, &mut link).await?;
                     self.leave_copy(&mut link).await?;
                     if views.known {
@@ -582,18 +630,22 @@ impl Agent {
             Command::FleetChanges { changes, more } => {
                 let mut new = Vec::new();
                 for change in changes {
-                    let taken = self.access.take(vec![change]);
+                    let taken = self.access.take(vec![change], unix_seconds());
                     // Each may close something that the next one opens.
                     if !taken.is_empty() {
                         self.tighten();
                     }
                     new.extend(taken);
                 }
-                // They count all the same: some may take something away.
-                if !new.is_empty()
-                    && let Err(error) = self.folder.add_changes(&new)
-                {
-                    tracing::error!("couldn't keep what's new in this machine's fleet: {error}");
+                let joined = !more && self.access.caught_up();
+                // First that they wait, or they wouldn't after a restart. They
+                // count all the same if they aren't kept: some may take
+                // something away.
+                if !new.is_empty() || joined {
+                    let kept = self.folder.save_notes(&self.access.notes).and_then(|()| self.folder.add_changes(&new));
+                    if let Err(error) = kept {
+                        tracing::error!("couldn't keep what's new in this machine's fleet: {error}");
+                    }
                 }
                 self.turn_away(views, link).await?;
                 if more {
@@ -709,7 +761,7 @@ impl Agent {
                 }
                 let Some(who) = self.now(hub, viewer) else { return Ok(()) };
                 let may = (who.may(may::CONFIG_CHANGE), who.may(may::CONFIG_LOOSEN));
-                let config = self.folder.config().shown(self.access.above(), may, false, "");
+                let config = self.folder.config().shown(&self.access.above(unix_seconds()), may, false, "");
                 send(link, hub, Channel::Config, [(viewer, shown(config))]).await
             }
             Command::ConfigSet { viewer, sealed } => {
@@ -718,7 +770,7 @@ impl Agent {
                 let (file, may_loosen) = (self.folder.config(), who.may(may::CONFIG_LOOSEN));
                 let changed = file.change(&asked, Editor { may_loosen, running: &self.config });
                 let error = changed.as_ref().err().map_or("", String::as_str);
-                let answer = file.shown(self.access.above(), (true, may_loosen), changed.is_ok(), error);
+                let answer = file.shown(&self.access.above(unix_seconds()), (true, may_loosen), changed.is_ok(), error);
                 send(link, hub, Channel::Config, [(viewer, shown(answer))]).await?;
                 let Ok(changed) = changed else { return Ok(()) };
                 tracing::info!("viewer {viewer} changed the config");

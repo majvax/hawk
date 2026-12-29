@@ -503,9 +503,58 @@ async fn a_fleets_settings_through_a_real_relay() {
     // The config from afar does the same, both ways while the machine lets it.
     let change = |shown: &Value, changes: Value| json!({ "version": shown["version"], "changes": changes }).to_string();
     let saved = viewer.config(Request::ConfigSet, &change(&shown, json!({ "remote.loosen": "machine" }))).await;
-    assert_eq!((&saved["saved"], &setting(&saved, "remote.loosen")["refused"]), (&json!(true), &json!(["auto"])));
+    assert_eq!((&saved["saved"], &setting(&saved, "remote.loosen")["refused"]), (&json!(true), &json!(["auto", "wait"])));
     let (_, _, answer) = told(&api, &me, viewer, "shell.enabled=false").await;
     assert!(!answer.shell && answer.files);
+}
+
+/// What lets people do more, on a machine that wants to see it accepted or wait.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn what_is_new_waits_through_a_real_relay() {
+    let (mut world, api, me) = enrolled(None).await;
+    let (address, heard) = ntfy();
+    let way = json!({ "kind": "ntfy", "name": "Phone", "address": address });
+    let _: Value = api.post("/api/alert-ways", &way).await.unwrap();
+    let file = world.folder.join("agent/config.toml");
+    let mut written = std::fs::read_to_string(&file).unwrap();
+    let changes =
+        [("\nenabled = true", "\nenabled = false"), ("\nloosen = \"machine\"", "\nloosen = \"wait\""), ("\naccess = \"auto\"", "\naccess = \"accept\"")];
+    for (from, to) in changes {
+        assert!(written.contains(from), "{from}");
+        written = written.replace(from, to);
+    }
+    std::fs::write(&file, written).unwrap();
+    let agent = world.agent.as_mut().unwrap();
+    agent.kill().unwrap();
+    agent.wait().unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    world.run_agent();
+    let (mut viewer, _, answer) = Viewer::meet(&api, &me).await;
+    assert!(!answer.shell);
+
+    let mut list = fleets::own(&api, &me, EMAIL, now()).await.unwrap();
+    let (id, before) = (list.fleet.id.clone(), now());
+    fleets::change(&api, &me, &mut list, now(), "settings", &[("id", &id), ("settings", "+shell.enabled=true")]).await.unwrap();
+    let is_waiting = |event| matches!(event, Event::MachineUpdated { ref machine } if !machine.waiting.is_empty()).then_some(event);
+    let Event::MachineUpdated { machine } = event(&mut viewer.receiver, is_waiting).await else { unreachable!() };
+    let [ref waiting] = machine.waiting[..] else { panic!("{:?}", machine.waiting) };
+    assert_eq!((waiting.by.as_str(), waiting.settings.as_str(), waiting.people.len()), (EMAIL, "+shell.enabled=true", 0));
+    assert!(waiting.until.is_some_and(|until| (before + 86_400..before + 86_500).contains(&until)));
+    let said = tokio::task::spawn_blocking(move || heard.recv_timeout(Duration::from_secs(10)).unwrap()).await.unwrap();
+    assert!(said.contains(&format!("{EMAIL} turned on terminals for 1 machine")), "{said}");
+    let shown = viewer.config(Request::ConfigGet, "").await;
+    let shell = shown["settings"].as_array().unwrap().iter().find(|setting| setting["key"] == "shell.enabled").unwrap();
+    assert_eq!((&shell["value"], &shell["fleet"]), (&json!(false), &Value::Null));
+
+    // Someone at the machine looks, and says it's fine.
+    let looked = world.agent(&["waiting"]).stdout(Stdio::piped()).output().unwrap();
+    let looked = String::from_utf8(looked.stdout).unwrap();
+    assert!(looked.contains("shell.enabled=true") && looked.contains("It counts in 2"), "{looked}");
+    assert!(world.agent(&["waiting", "--accept"]).status().unwrap().success());
+    event(&mut viewer.receiver, |event| matches!(event, Event::MachineUpdated { machine } if !machine.online).then_some(())).await;
+    let (_, machine, answer) = Viewer::meet(&api, &me).await;
+    assert!(answer.shell && machine.waiting.is_empty());
 }
 
 /// Somewhere to be told, on this computer: the body of every call to it.

@@ -13,6 +13,7 @@ mod client_ip;
 mod db;
 mod dns;
 mod error;
+mod fleet_notices;
 mod fleets;
 mod frontend;
 mod healthcheck;

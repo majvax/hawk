@@ -6,13 +6,15 @@
 //!
 //! From afar they can always be made stricter. What lets people do more is for
 //! the machine to allow: `[[remote]] loosen`, which only someone here can turn on.
-//! `[[locked]]` keeps a setting to the machine altogether.
+//! It can also have it wait a while first, as it can with people who are given
+//! something new here (access.rs). `[[locked]]` keeps a setting to the machine
+//! altogether.
 //!
 //! The file, its rules and what the dashboard is sent are
 //! agent/windows/service/config.hpp's and config_sync.hpp's: change them together.
 //! A setting is one entry in [`SETTINGS`], and nothing else.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
@@ -54,7 +56,7 @@ enum Afar {
     /// Except to its loosest value, which lets people do more: that takes
     /// [`LOOSEN`], and that they may.
     Stricter,
-    /// Only to a choice further on, and never back.
+    /// Only to a choice further on, or a higher number, and never back.
     Onwards,
     /// Nobody, unless `[[locked]]` leaves it out.
     None,
@@ -76,7 +78,40 @@ struct Setting {
 /// Whether what lets people do more can be turned on from afar.
 const LOOSEN: &str = "remote.loosen";
 
+/// The same for people who are given something new.
+const ACCESS: &str = "remote.access";
+const WAIT: &str = "remote.wait_hours";
+
 const HERE: &str = "machine";
+
+/// When something new from afar counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+    Now,
+    /// Once it's been here for a while, for whoever could stop it.
+    Later,
+    /// Once someone at the machine says so.
+    Here,
+}
+
+/// That, for each thing it's about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Terms {
+    pub access: Takes,
+    /// `Here` is never, for those: they're this machine's own to say then.
+    pub looser: Takes,
+    /// How long later is (s).
+    pub wait: i64,
+}
+
+/// What a machine's fleets say of its settings.
+#[derive(Debug, Default, Clone)]
+pub struct Above {
+    /// The one it's in first, then the one that's in, and so on.
+    pub fleets: Vec<Inner>,
+    /// The looser settings that haven't been here for long.
+    pub new: BTreeSet<String>,
+}
 
 const QUALITIES: &[&str] = &["auto", "low", "balanced", "high", "max"];
 
@@ -191,10 +226,28 @@ const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: LOOSEN,
-        kind: Kind::Choice { default: HERE, of: &["auto", HERE] },
-        description: "Whether what lets people do more (terminals, files, every screen) can be turned on from the \
-                      dashboard and its fleet too: auto, or only at the machine. Only someone at the machine can \
-                      set it back to auto.",
+        kind: Kind::Choice { default: HERE, of: &["auto", "wait", HERE] },
+        description: "Whether what lets people do more (terminals, files, every screen) can be turned on from afar \
+                      too: auto, wait (only by its fleet, and after wait_hours) or only at the machine. Only someone \
+                      at the machine can set it back.",
+        live: true,
+        afar: Afar::Onwards,
+        broken: None,
+    },
+    Setting {
+        key: ACCESS,
+        kind: Kind::Choice { default: "auto", of: &["auto", "wait", "accept"] },
+        description: "When someone who is given access here, or more of it, has it: auto (at once), wait (after \
+                      wait_hours) or accept (once someone at the machine accepts it). Only someone at the machine \
+                      can set it back.",
+        live: true,
+        afar: Afar::Onwards,
+        broken: Some(Value::Text(String::new())), // which is none of them, so as strict as can be
+    },
+    Setting {
+        key: WAIT,
+        kind: Kind::Number { default: 24, min: 1, max: 30 * 24, unit: "hours" },
+        description: "How long that is. Only someone at the machine can make it shorter.",
         live: true,
         afar: Afar::Onwards,
         broken: None,
@@ -229,12 +282,16 @@ impl Setting {
     /// As a fleet's list has it, or as strict as it gets if that makes no sense.
     /// None if it doesn't matter then.
     fn read(&self, said: &str) -> Option<Value> {
+        self.parse(said).or_else(|| self.strictest())
+    }
+
+    fn parse(&self, said: &str) -> Option<Value> {
         let value = match self.kind {
             Kind::Flag(_) => said.parse().ok().map(Value::Flag),
             Kind::Number { .. } => said.parse().ok().map(Value::Number),
             Kind::Choice { .. } | Kind::Text { .. } => Some(Value::Text(said.to_owned())),
         };
-        value.filter(|value| self.check(value).is_ok()).or_else(|| self.strictest())
+        value.filter(|value| self.check(value).is_ok())
     }
 
     /// Whether it lets people do more than its other values.
@@ -254,10 +311,13 @@ impl Setting {
         }
     }
 
-    /// How far on a choice is.
-    fn place(&self, value: &Value) -> Option<usize> {
-        let (Kind::Choice { of, .. }, Value::Text(text)) = (&self.kind, value) else { return None };
-        of.iter().position(|choice| choice == text)
+    /// How far on a choice is, or a number. Something else is as far as it goes.
+    fn place(&self, value: &Value) -> u64 {
+        match (&self.kind, value) {
+            (Kind::Choice { of, .. }, Value::Text(text)) => of.iter().position(|choice| choice == text).unwrap_or(of.len()) as u64,
+            (Kind::Number { .. }, Value::Number(number)) => *number,
+            _ => u64::MAX,
+        }
     }
 
     fn table(&self) -> &'static str {
@@ -408,11 +468,10 @@ impl Config {
         Some(self.text("relay.url")).filter(|url| !url.is_empty()).and_then(|url| RelayAddress::parse(url).ok())
     }
 
-    /// What it goes by, with what its fleets say: the one it's in first, then
-    /// the one that's in, and so on.
-    pub fn within<'a>(&self, fleets: impl IntoIterator<Item = &'a Inner>) -> Self {
+    /// What it goes by, with what its fleets say.
+    pub fn within(&self, above: &Above) -> Self {
         let mut config = self.clone();
-        for fleet in fleets {
+        for fleet in &above.fleets {
             for (key, said) in fleet.settings.iter() {
                 let Some(setting) = find(key).filter(|setting| matches!(setting.afar, Afar::Any | Afar::Stricter)) else {
                     continue;
@@ -424,7 +483,11 @@ impl Config {
                 if setting.is_loose(&value) {
                     if !said.looser {
                         value = setting.strictest().expect("it has a looser one");
-                    } else if !self.may_loosen() {
+                    } else if match self.terms().looser {
+                        Takes::Now => false,
+                        Takes::Later => above.new.contains(key),
+                        Takes::Here => true,
+                    } {
                         // Its own stands, and what's further up has no say.
                         config.fleets.insert(setting.key, String::new());
                         continue;
@@ -438,16 +501,23 @@ impl Config {
         config
     }
 
-    pub fn may_loosen(&self) -> bool {
-        !self.mistaken && self.text(LOOSEN) == "auto"
+    /// When what's new from afar counts.
+    pub fn terms(&self) -> Terms {
+        let takes = |key| match find(key).expect("it's a setting").place(&self.values[key]) {
+            0 => Takes::Now,
+            1 => Takes::Later,
+            _ => Takes::Here,
+        };
+        let wait = i64::try_from(self.number(WAIT)).unwrap_or(i64::MAX).saturating_mul(3600);
+        Terms { access: takes(ACCESS), looser: if self.mistaken { Takes::Here } else { takes(LOOSEN) }, wait }
     }
 
     /// What its fleets make stricter for good: see [`Afar::Onwards`].
-    pub fn onwards<'a>(&self, fleets: impl IntoIterator<Item = &'a Inner>) -> BTreeMap<String, Value> {
+    pub fn onwards(&self, above: &Above) -> BTreeMap<String, Value> {
         let mut changes = BTreeMap::new();
-        for (key, said) in fleets.into_iter().flat_map(|fleet| fleet.settings.iter()) {
+        for (key, said) in above.fleets.iter().flat_map(|fleet| fleet.settings.iter()) {
             let Some(setting) = find(key).filter(|setting| setting.afar == Afar::Onwards) else { continue };
-            let value = Value::Text(said.value.clone());
+            let Some(value) = setting.parse(&said.value) else { continue };
             let now = changes.get(key).unwrap_or(&self.values[setting.key]);
             if !self.is_locked(setting) && setting.place(&value) > setting.place(now) {
                 changes.insert(key.to_owned(), value);
@@ -456,19 +526,23 @@ impl Config {
         changes
     }
 
-    /// Which values someone from afar can't give it, as it is.
-    fn refused(&self, setting: &Setting, may_loosen: bool) -> Vec<Value> {
-        match (setting.afar, &setting.kind) {
-            (Afar::Stricter, kind) if !may_loosen || !self.may_loosen() => match kind {
-                Kind::Choice { of, .. } => vec![Value::Text(of[0].to_owned())],
-                _ => vec![Value::Flag(true)],
-            },
-            (Afar::Onwards, Kind::Choice { of, .. }) => {
-                let now = setting.place(&self.values[setting.key]).unwrap_or(of.len());
-                of[..now].iter().map(|choice| Value::Text((*choice).to_owned())).collect()
-            }
-            _ => Vec::new(),
+    /// Whether someone from afar can't make it this, as it is.
+    fn refuses(&self, setting: &Setting, may_loosen: bool, value: &Value) -> bool {
+        match setting.afar {
+            Afar::Stricter => setting.is_loose(value) && !(may_loosen && self.terms().looser == Takes::Now),
+            Afar::Onwards => setting.place(value) < setting.place(&self.values[setting.key]),
+            Afar::Any | Afar::None => false,
         }
+    }
+
+    /// Those of a few that it does, to say so beforehand.
+    fn refused(&self, setting: &Setting, may_loosen: bool) -> Vec<Value> {
+        let all = match setting.kind {
+            Kind::Flag(_) => vec![Value::Flag(true), Value::Flag(false)],
+            Kind::Choice { of, .. } => of.iter().map(|choice| Value::Text((*choice).to_owned())).collect(),
+            _ => Vec::new(),
+        };
+        all.into_iter().filter(|value| self.refuses(setting, may_loosen, value)).collect()
     }
 
     /// Whether the dashboard may only read it. A list that locks shells locks
@@ -634,11 +708,13 @@ fn edit(text: &str, changes: &BTreeMap<String, Value>, by: Option<Editor>) -> Re
             if let Some(fleet) = running.fleets.get(setting.key) {
                 return Err(format!("{key} is set by the fleet {fleet}: change it there"));
             }
-            if *value != before.values[setting.key] && before.refused(setting, may_loosen).contains(value) {
-                return Err(if setting.afar == Afar::Stricter && before.may_loosen() {
-                    format!("you may not let people do more on this machine, as {key} would")
-                } else {
-                    format!("{key} can only be changed to that at the machine")
+            if *value != before.values[setting.key] && before.refuses(setting, may_loosen, value) {
+                return Err(match (setting.afar, before.terms().looser) {
+                    (Afar::Stricter, Takes::Now) => format!("you may not let people do more on this machine, as {key} would"),
+                    (Afar::Stricter, Takes::Later) => {
+                        format!("this machine waits before {key} can be that: set it in the settings of its fleet")
+                    }
+                    _ => format!("{key} can only be changed to that at the machine"),
                 });
             }
         }
@@ -671,11 +747,15 @@ system = false       # as root too, for those who may
 enabled = false
 drop_dir = ""        # empty: Hawk, in the account's downloads
 
-# Whether shells, files and the rest that lets people do more can be turned on from the
-# dashboard and this machine's fleet too: "auto", or "machine" for only here. Turning
-# them off can always be done from there.
+# What can be done here from afar. Turning something off, or taking it away, always can.
+#   loosen: turning on shells, files and the rest that lets people do more: "auto", "wait"
+#     (this machine's fleet can, after wait_hours) or "machine" (only here).
+#   access: when people who are given something new here have it: "auto" (at once), "wait"
+#     (after wait_hours) or "accept" (once it's accepted here: sudo hawk-agent waiting).
 [[remote]]
 loosen = "machine"
+access = "auto"
+wait_hours = 24
 "#;
 
 /// What was said while setting it up; the rest stays as it is.
@@ -684,8 +764,10 @@ pub struct Wanted {
     pub relay: Option<RelayAddress>,
     pub shells: Option<bool>,
     pub files: Option<bool>,
-    /// Whether to let these be turned on from afar.
-    pub loosen: Option<bool>,
+    /// Whether these can be turned on from afar, as the file says it.
+    pub loosen: Option<&'static str>,
+    /// When new access counts, likewise.
+    pub access: Option<&'static str>,
 }
 
 /// Where it is.
@@ -733,7 +815,8 @@ impl ConfigFile {
         let changes = [
             ("shell.enabled", wanted.shells.map(Value::Flag)),
             ("files.enabled", wanted.files.map(Value::Flag)),
-            (LOOSEN, wanted.loosen.map(|on| Value::Text(if on { "auto" } else { HERE }.to_owned()))),
+            (LOOSEN, wanted.loosen.map(|choice| Value::Text(choice.to_owned()))),
+            (ACCESS, wanted.access.map(|choice| Value::Text(choice.to_owned()))),
             ("relay.url", wanted.relay.as_ref().map(|relay| Value::Text(relay.machine_socket()))),
         ];
         for (key, value) in changes.into_iter().filter_map(|(key, value)| Some((key, value?))) {
@@ -773,9 +856,9 @@ impl ConfigFile {
 
     /// The file as it is now, for a viewer who `writable` says may change it, and
     /// what its fleets say.
-    pub fn shown<'a>(
+    pub fn shown(
         &self,
-        fleets: impl IntoIterator<Item = &'a Inner>,
+        above: &Above,
         (writable, may_loosen): (bool, bool),
         saved: bool,
         error: &str,
@@ -786,7 +869,7 @@ impl ConfigFile {
             Err(why) if error.is_empty() => (String::new(), None, format!("the machine's config: {why}; fix it there")),
             Err(_) => (String::new(), None, error.to_owned()),
         };
-        let config = config.map(|config| config.within(fleets));
+        let config = config.map(|config| config.within(above));
         let settings: Vec<Json> =
             config.iter().flat_map(|config| SETTINGS.iter().map(|setting| view(setting, config, may_loosen))).collect();
         json!({ "version": version, "settings": settings, "writable": writable, "saved": saved, "error": error })
@@ -796,16 +879,19 @@ impl ConfigFile {
 }
 
 fn view(setting: &Setting, config: &Config, may_loosen: bool) -> Json {
+    let now = &config.values[setting.key];
     let (kind, choices, min, max, unit): (_, &[&str], _, _, _) = match setting.kind {
         Kind::Flag(_) => ("boolean", &[], 0, 0, ""),
-        Kind::Number { min, max, unit, .. } => ("integer", &[], min, max, unit),
+        Kind::Number { min, max, unit, .. } => {
+            ("integer", &[], if setting.afar == Afar::Onwards { setting.place(now) } else { min }, max, unit)
+        }
         Kind::Choice { of, .. } => ("choice", of, 0, 0, ""),
         Kind::Text { .. } => ("text", &[], 0, 0, ""),
     };
     json!({
         "key": setting.key, "type": kind, "description": setting.description, "choices": choices,
         "min": min, "max": max, "unit": unit, "apply": if setting.live { "live" } else { "restart" },
-        "locked": config.is_locked(setting), "value": config.values[setting.key], "default": setting.default(),
+        "locked": config.is_locked(setting), "value": now, "default": setting.default(),
         "fleet": config.fleets.get(setting.key), "refused": config.refused(setting, may_loosen),
     })
 }
@@ -823,6 +909,10 @@ mod tests {
         let file = ConfigFile(scratch.0.join("config.toml"));
         write(&file.0, text.as_bytes()).unwrap();
         (scratch, file)
+    }
+
+    fn above(fleets: &[Inner]) -> Above {
+        Above { fleets: fleets.to_vec(), new: BTreeSet::new() }
     }
 
     fn changes(changes: Json) -> BTreeMap<String, Value> {
@@ -970,7 +1060,7 @@ mod tests {
 
     #[test]
     fn its_fleet_counts_more_than_the_file() {
-        let load = |text: &str, fleets: &[Inner]| Config::parse(text).unwrap().within(fleets);
+        let load = |text: &str, fleets: &[Inner]| Config::parse(text).unwrap().within(&above(fleets));
         let on = fleet("Paris", "+shell.enabled=true,+files.enabled=true,stream.quality=low,shell.keep_minutes=5");
         let config = load(AUTO, std::slice::from_ref(&on));
         assert!(config.shells() && config.files() && config.scripts() && !config.root_shells());
@@ -1001,7 +1091,7 @@ mod tests {
         assert!(load(AUTO, &[fleet("Paris", "relay.url=x")]).relay().is_none());
         // A mistake in the file doesn't keep the fleet from closing it.
         let (mistaken, _) = Config::read(&document(&format!("{AUTO}[[shell]]\nenabled = true\n[[x]]\n")).unwrap());
-        assert!(mistaken.shells() && !mistaken.within(&[company]).shells() && !mistaken.within(&[on]).files());
+        assert!(mistaken.shells() && !mistaken.within(&above(&[company])).shells() && !mistaken.within(&above(&[on])).files());
 
         let shown = |by| view(find("shell.enabled").unwrap(), &load(AUTO, &[fleet("Paris", "shell.enabled=false")]), by);
         assert_eq!((&shown(true)["fleet"], &shown(true)["refused"]), (&json!("Paris"), &json!([])));
@@ -1014,18 +1104,55 @@ mod tests {
     #[test]
     fn a_fleet_can_close_it_for_good() {
         let (_scratch, file) = file("config-onwards", AUTO);
-        let onwards = |said: &str| file.load().onwards(&[fleet("Paris", said), fleet("Company", "stream.quality=low")]);
+        let onwards = |said: &str| file.load().onwards(&above(&[fleet("Paris", said), fleet("Company", "stream.quality=low")]));
         assert!(onwards("+remote.loosen=auto").is_empty() && onwards("remote.loosen=x").is_empty());
         let change = onwards("remote.loosen=machine");
-        assert!(!file.tighten(&change).unwrap().may_loosen());
-        assert!(!file.load().may_loosen() && onwards("remote.loosen=machine").is_empty() && onwards("+remote.loosen=auto").is_empty());
+        assert_eq!(file.tighten(&change).unwrap().terms().looser, Takes::Here);
+        assert!(file.load().terms().looser == Takes::Here && onwards("remote.loosen=machine").is_empty() && onwards("+remote.loosen=auto").is_empty());
+    }
+
+    #[test]
+    fn what_is_new_can_wait_here() {
+        let load = |text: &str| Config::parse(text).unwrap();
+        let day = 24 * 3600;
+        assert_eq!(load("").terms(), Terms { access: Takes::Now, looser: Takes::Here, wait: day });
+        let text = "[[remote]]\nloosen = \"wait\"\naccess = \"accept\"\nwait_hours = 2\n";
+        assert_eq!(load(text).terms(), Terms { access: Takes::Here, looser: Takes::Later, wait: 7200 });
+        // A mistake is as strict as can be.
+        for wrong in ["access = \"never\"", "wait_hours = 0", "x = 1"] {
+            let config = Config::read(&document(&format!("[[remote]]\n{wrong}\n")).unwrap()).0;
+            assert_eq!((config.terms().access, config.terms().looser), (Takes::Here, Takes::Here), "{wrong}");
+        }
+        assert_eq!(Config::broken().terms().access, Takes::Here);
+
+        // The fleet's looser settings wait, the others don't.
+        let paris = [fleet("Paris", "+shell.enabled=true,scripts.enabled=false")];
+        let new = |keys: &[&str]| Above { fleets: paris.to_vec(), new: keys.iter().map(|key| (*key).to_owned()).collect() };
+        let config = load(text).within(&new(&["shell.enabled", "scripts.enabled"]));
+        assert!(!config.shells() && !config.flag("scripts.enabled") && !config.fleets.contains_key("shell.enabled"));
+        assert!(load(text).within(&new(&[])).shells() && load(AUTO).within(&new(&["shell.enabled"])).shells());
+
+        // Only its fleet can turn them on, so that everyone sees it coming.
+        let running = Config::default();
+        let by = Some(Editor { may_loosen: true, running: &running });
+        assert!(edit(text, &changes(json!({ "shell.enabled": true })), by).unwrap_err().contains("fleet"));
+        // It only gets longer from afar.
+        assert!(edit(text, &changes(json!({ "remote.wait_hours": 1 })), by).unwrap_err().contains("at the machine"));
+        assert!(edit(text, &changes(json!({ "remote.wait_hours": 3 })), by).is_ok());
+        assert!(edit(text, &changes(json!({ "remote.access": "wait" })), by).is_err());
+        let onwards = |said| load(text).onwards(&above(&[fleet("Paris", said)]));
+        assert!(onwards("remote.wait_hours=1,remote.access=auto,remote.loosen=auto").is_empty());
+        assert_eq!(onwards("remote.wait_hours=72,remote.loosen=machine").len(), 2);
+        let shown = view(find(WAIT).unwrap(), &load(text), true);
+        assert_eq!((&shown["min"], &shown["max"], &shown["refused"]), (&json!(2), &json!(720), &json!([])));
+        assert_eq!(view(find(LOOSEN).unwrap(), &load(text), true)["refused"], json!(["auto"]));
     }
 
     #[test]
     fn a_change_is_against_the_file_as_it_was_shown() {
         let (_scratch, file) = file("config-change", "[[stream]]\nquality = \"high\"\n");
         let read = |shown: &[u8]| serde_json::from_slice::<Json>(shown).unwrap();
-        let show = |saved, error: &str| read(&file.shown([], (false, false), saved, error));
+        let show = |saved, error: &str| read(&file.shown(&Above::default(), (false, false), saved, error));
         let shown = show(false, "");
         assert_eq!((&shown["writable"], &shown["saved"], &shown["error"]), (&json!(false), &json!(false), &json!("")));
         let settings = shown["settings"].as_array().unwrap();

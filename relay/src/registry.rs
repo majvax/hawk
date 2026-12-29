@@ -25,7 +25,7 @@ use crate::db::MachineRow;
 use crate::metrics::{self, METRICS};
 use crate::protocol::{
     AUDIO_DEVICES_PROTOCOL, CONFIG_PROTOCOL, DashboardEvent, DeviceCommand, END_PROCESS_PROTOCOL, IMAGE_CLIPBOARD_PROTOCOL, MachineView,
-    DISPLAYS_PROTOCOL, Display, PING_PROTOCOL, POWER_PROTOCOL, QUALITY_PROTOCOL, SAS_PROTOCOL, SignedView, TEXT_INPUT_PROTOCOL, feature, is_audio, is_keyframe, timestamp_us,
+    DISPLAYS_PROTOCOL, Display, PING_PROTOCOL, POWER_PROTOCOL, QUALITY_PROTOCOL, SAS_PROTOCOL, SignedView, TEXT_INPUT_PROTOCOL, WaitingChange, feature, is_audio, is_keyframe, timestamp_us,
 };
 use crate::quality::{Meter, Preset, RateController, TICK_US};
 
@@ -144,6 +144,7 @@ struct Device {
     /// As the machine reports them: its release, and an update it holds.
     version: Option<String>,
     update_available: Option<String>,
+    waiting: Vec<WaitingChange>,
     /// The protocol the machine said it speaks in its hello.
     protocol: u32,
     sleep: bool,
@@ -311,6 +312,10 @@ impl Inner {
             update_available: device
                 .filter(|_| row.has_permission(may::UPDATE))
                 .and_then(|device| device.update_available.clone()),
+            waiting: device
+                .filter(|_| row.has_permission(may::ACCESS_SEE))
+                .map(|device| device.waiting.clone())
+                .unwrap_or_default(),
             restarting: self.restarting.get(&row.public_id).is_some_and(|until| *until > auth::now()),
             power: row.may(Permissions::has_power)
                 && row.has(feature::POWER)
@@ -491,6 +496,7 @@ impl Registry {
             viewers: HashMap::new(),
             version: info.version,
             update_available: None,
+            waiting: Vec::new(),
             protocol: info.protocol,
             sleep: info.sleep,
             hibernate: info.hibernate,
@@ -1080,6 +1086,18 @@ impl Registry {
         };
         if device.update_available != available {
             device.update_available = available;
+            inner.publish(machine_id);
+        }
+    }
+
+    /// What the machine waits with now.
+    pub fn set_waiting(&self, machine_id: &str, connection: u64, waiting: Vec<WaitingChange>) {
+        let mut inner = self.lock();
+        let Some(device) = inner.devices.get_mut(machine_id).filter(|device| device.connection == connection) else {
+            return;
+        };
+        if device.waiting != waiting {
+            device.waiting = waiting;
             inner.publish(machine_id);
         }
     }

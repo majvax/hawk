@@ -10,6 +10,21 @@ use crate::statement::Signed;
 /// other side can't follow.
 pub const PROTOCOL_VERSION: u32 = 13;
 
+/// A change to its fleet that lets people do more on a machine, which it waits
+/// with.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct WaitingChange {
+    pub number: u64,
+    /// Unix seconds; None until someone at the machine accepts it.
+    pub until: Option<i64>,
+    /// The address of who made it, and of those it lets do more: some of them,
+    /// if they're many.
+    pub by: String,
+    pub people: Vec<String>,
+    /// The settings that let people do more, as in the fleet's list.
+    pub settings: String,
+}
+
 /// A machine as the signed-in user sees it. The flags at the end say what
 /// it takes right now from this user; all are off while it's offline.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -54,6 +69,9 @@ pub struct Machine {
     pub connected_at: Option<String>,
     pub version: Option<String>,
     pub update_available: Option<String>,
+    /// What doesn't count yet there, for those who may see who has access.
+    #[serde(default)]
+    pub waiting: Vec<WaitingChange>,
     #[serde(default)]
     pub restarting: bool,
     #[serde(default)]

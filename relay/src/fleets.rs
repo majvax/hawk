@@ -22,6 +22,7 @@ use crate::audit::{Client, Details, Event, Kind as Audited};
 use crate::auth::{self, CurrentUser, SteppedUp};
 use crate::db;
 use crate::error::ApiError;
+use crate::fleet_notices::{self, Notice};
 
 /// How far ahead of the relay's clock whoever signs may be. No further: the
 /// next change can't be from before.
@@ -426,7 +427,7 @@ pub async fn change(
     Json(change): Json<Signed>,
 ) -> Result<StatusCode, ApiError> {
     let sender = sender(&state, &current).await?;
-    let (fleets, signed) = (state.fleets.clone(), change.clone());
+    let (fleets, signed, by_email) = (state.fleets.clone(), change.clone(), sender.email.clone());
     let done = state
         .db
         .call(move |conn| {
@@ -439,7 +440,8 @@ pub async fn change(
             let before = before.unwrap_or_else(|| Arc::clone(&after));
             let users = db::users_with_keys(conn, people(&before).union(&people(&after)).copied())?;
             let events = events(conn, &before, &after, &users)?;
-            Ok(Ok(Done { before, after, gone, users, events }))
+            let notices = fleet_notices::loosened(conn, &before, &after, &by_email)?;
+            Ok(Ok(Done { before, after, gone, users, events, notices }))
         })
         .await??;
 
@@ -461,6 +463,7 @@ pub async fn change(
     for event in done.events {
         state.audit.record(event.by(by).client(&client));
     }
+    fleet_notices::tell(&state, done.notices).await;
     state.shares_changed.notify_one();
     Ok(StatusCode::NO_CONTENT)
 }
@@ -473,6 +476,7 @@ struct Done {
     /// Those it's about, or was, by key.
     users: HashMap<String, i64>,
     events: Vec<Event>,
+    notices: Vec<Notice>,
 }
 
 /// What the log says is different: shares, and what [`fleet_events`] adds.

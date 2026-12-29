@@ -6,15 +6,22 @@
 //! follow from there, so what's kept never goes back. A relay could still hold
 //! some back: the owner says, with each join, how many there are, and nobody
 //! is let in until they're all here.
+//!
+//! This machine may be told to wait with what's new, or to have someone here
+//! accept it (`[[remote]]` in config.rs). Then a change that gives somebody
+//! more here leaves behind what they had before it, for as long as it waits,
+//! and what someone may do is what they have by all of those and by the list
+//! as it is. So what's taken away is gone at once, and given back it's new.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use hawk_client::fleet::{Fleet, Inner, Kind, Permissions, Place, Refused};
-use hawk_client::statement::Signed;
+use hawk_client::fleet::{Fleet, Gains, Group, Kind, Permissions, Place, Refused, Settings};
+use hawk_client::statement::{self, Signed};
 use serde::{Deserialize, Serialize};
 
 use crate::account::As;
+use crate::config::{Above, Takes, Terms};
 
 /// How long a share for one visit still works after its viewer left, for a
 /// dashboard that lost its connection.
@@ -24,6 +31,8 @@ const CATCHING_UP: &str = "this machine is waiting for the newest changes to its
 const NOT_IN_FLEET: &str = "this machine isn't in its fleet yet, or not any more";
 const NO_ACCESS: &str = "you don't have access to this machine, or not any more";
 const TAKEN_AWAY: &str = "you may not do this here any more";
+const TOO_NEW: &str = "you've been given access, and this machine waits a while before that counts";
+const NOT_ACCEPTED: &str = "you've been given access, and someone at this machine has to accept it first";
 
 /// What the list doesn't say, kept beside it.
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -34,6 +43,24 @@ pub struct Notes {
     visits: BTreeMap<String, i64>,
     /// The newest change the owner said there is.
     newest: u64,
+    /// It has been in its fleet. What the list said by then is as whoever added
+    /// it wanted it; only what comes later is new.
+    joined: bool,
+    /// The changes that wait, oldest first.
+    pub waiting: Vec<Waiting>,
+}
+
+/// A change that lets people do more here than before, and doesn't count yet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waiting {
+    pub number: u64,
+    /// Since when it's here, by this machine's clock (s).
+    pub seen: i64,
+    /// The address of who made it.
+    pub by: String,
+    /// What's new for whom, by address, and the settings as the list has them.
+    pub people: BTreeMap<String, String>,
+    pub settings: String,
 }
 
 pub struct Access {
@@ -42,6 +69,9 @@ pub struct Access {
     key: String,
     fleet: Fleet,
     pub notes: Notes,
+    terms: Terms,
+    /// What the fleet was, to this machine, before each change that waits.
+    before: Vec<Fleet>,
 }
 
 /// A share for one visit, and the change that made it so.
@@ -88,11 +118,25 @@ fn note((id, once): &Visit) -> String {
 impl Access {
     /// By the list as it was kept, up to where it stops making sense: `number`
     /// says how much of it that is.
-    pub fn new(machine: String, key: String, changes: &[Signed], notes: Notes) -> Result<Self, Refused> {
-        match Fleet::read(changes) {
-            (Some(fleet), _) => Ok(Self { machine, key, fleet, notes }),
-            (None, refused) => Err(refused.unwrap_or(Refused::Malformed)),
+    pub fn new(machine: String, key: String, changes: &[Signed], mut notes: Notes, terms: Terms) -> Result<Self, Refused> {
+        let (first, rest) = changes.split_first().ok_or(Refused::Malformed)?;
+        let mut fleet = Fleet::start(first)?;
+        let mut before = Vec::new();
+        for change in rest {
+            let was = notes.waiting.iter().any(|waiting| waiting.number == fleet.number + 1).then(|| fleet.about(&machine));
+            if fleet.add(change).is_err() {
+                break;
+            }
+            before.extend(was);
         }
+        // One that's to come again is new then.
+        notes.waiting.truncate(before.len());
+        Ok(Self { machine, key, fleet, notes, terms, before })
+    }
+
+    /// Goes by these from now on. What was waiting may count then.
+    pub fn go_by(&mut self, terms: Terms) {
+        self.terms = terms;
     }
 
     /// Of the newest change that's here.
@@ -101,23 +145,105 @@ impl Access {
     }
 
     /// The fleet this machine is in, and those that's in, for their settings.
-    pub fn above(&self) -> impl Iterator<Item = &Inner> {
-        let machine = self.fleet.machines.get(&self.machine).filter(|listed| listed.key == self.key);
-        machine.into_iter().flat_map(|machine| self.fleet.upwards(&machine.fleet)).map(|(_, inner)| inner)
+    pub fn above(&self, now: i64) -> Above {
+        let Some(machine) = self.fleet.machines.get(&self.machine).filter(|listed| listed.key == self.key) else {
+            return Above::default();
+        };
+        let later: Vec<_> = self.still(Takes::Later, now).map(|before| self.settings(before)).collect();
+        let settings = self.fleet.settings(&machine.fleet);
+        let looser = settings.iter().filter(|(_, setting)| setting.looser);
+        let new = looser.filter(|(key, setting)| later.iter().any(|before| before.get(key) != Some(setting)));
+        Above {
+            new: new.map(|(key, _)| key.to_owned()).collect(),
+            fleets: self.fleet.upwards(&machine.fleet).map(|(_, inner)| inner.clone()).collect(),
+        }
+    }
+
+    fn settings(&self, fleet: &Fleet) -> Settings {
+        fleet.machines.get(&self.machine).map(|machine| fleet.settings(&machine.fleet)).unwrap_or_default()
     }
 
     /// Takes in what the relay passed on, and gives back what's new of it, to
     /// keep. What doesn't follow is passed over: some of it may have come
     /// already, and the rest nobody was allowed to make.
-    pub fn take(&mut self, changes: Vec<Signed>) -> Vec<Signed> {
-        let taken = |change: &Signed| match self.fleet.add(change) {
-            Ok(()) => true,
-            Err(why) => {
-                tracing::warn!("passing over a change to this machine's fleet: {why}");
-                false
-            }
+    pub fn take(&mut self, changes: Vec<Signed>, now: i64) -> Vec<Signed> {
+        changes.into_iter().filter(|change| self.take_one(change, now)).collect()
+    }
+
+    fn take_one(&mut self, change: &Signed, now: i64) -> bool {
+        let before = self.notes.joined.then(|| self.fleet.about(&self.machine));
+        if let Err(why) = self.fleet.add(change) {
+            tracing::warn!("passing over a change to this machine's fleet: {why}");
+            return false;
+        }
+        let Some(before) = before else { return true };
+        let Gains { people, settings } = self.fleet.gains(&before, &self.machine);
+        let by = statement::parse(&change.statement, "hawk-fleet-v1").and_then(|fields| self.fleet.address(fields.get("by")?));
+        let waiting = Waiting {
+            number: self.fleet.number,
+            // A clock that's far behind would otherwise be done waiting once
+            // it's right.
+            seen: now.max(self.fleet.time),
+            by: by.unwrap_or("someone who isn't in it any more").to_owned(),
+            people: people.into_iter().map(|(address, permissions)| (address, permissions.to_string())).collect(),
+            settings: settings.to_string(),
         };
-        changes.into_iter().filter(taken).collect()
+        if self.waits(&waiting, now) {
+            self.notes.waiting.push(waiting);
+            self.before.push(before);
+        }
+        true
+    }
+
+    /// Whether what's from `seen` is still too new.
+    fn is_new(&self, takes: Takes, seen: i64, now: i64) -> bool {
+        match takes {
+            Takes::Now => false,
+            Takes::Later => now < seen.saturating_add(self.terms.wait),
+            Takes::Here => true,
+        }
+    }
+
+    fn waits(&self, waiting: &Waiting, now: i64) -> bool {
+        let settings = !waiting.settings.is_empty() && self.terms.looser == Takes::Later;
+        !waiting.people.is_empty() && self.is_new(self.terms.access, waiting.seen, now)
+            || settings && self.is_new(Takes::Later, waiting.seen, now)
+    }
+
+    /// What there was before each change that's still too new.
+    fn still(&self, takes: Takes, now: i64) -> impl Iterator<Item = &Fleet> {
+        let all = self.notes.waiting.iter().zip(&self.before);
+        all.filter(move |(waiting, _)| self.is_new(takes, waiting.seen, now)).map(|(_, before)| before)
+    }
+
+    /// Lets go of what has waited for long enough, and up to the change that was
+    /// `accepted` here. Whether there was any.
+    pub fn settle(&mut self, accepted: Option<u64>, now: i64) -> bool {
+        let count = self.before.len();
+        let keep: Vec<bool> = self
+            .notes
+            .waiting
+            .iter()
+            .map(|waiting| accepted.is_none_or(|number| waiting.number > number) && self.waits(waiting, now))
+            .collect();
+        let (mut one, mut other) = (keep.iter(), keep.iter());
+        self.notes.waiting.retain(|_| one.next() == Some(&true));
+        self.before.retain(|_| other.next() == Some(&true));
+        self.before.len() < count
+    }
+
+    /// All there was is here. Whether that's the first time this machine is in
+    /// its fleet, which is something to keep.
+    pub fn caught_up(&mut self) -> bool {
+        let joins = !self.notes.joined && self.fleet.machines.get(&self.machine).is_some_and(|listed| listed.key == self.key);
+        self.notes.joined |= joins;
+        joins
+    }
+
+    /// When this one counts; None if that's for someone here to say.
+    pub fn until(&self, waiting: &Waiting) -> Option<i64> {
+        let accept = !waiting.people.is_empty() && self.terms.access == Takes::Here;
+        (!accept).then(|| waiting.seen.saturating_add(self.terms.wait))
     }
 
     /// Whether whoever holds this key may come in, and to do what. `newest` is
@@ -173,19 +299,33 @@ impl Access {
             .filter_map(|(visit, _)| visit.split_once(' ').and_then(|(id, once)| Some((id.to_owned(), once.parse().ok()?))))
             .filter(|visit| !here_by.contains(visit))
             .collect();
-        let place = Place::Machine(self.machine.clone());
-        let through: Vec<_> = self.fleet.through(person, &place, now, &used).map(|(id, group, _)| (id, group)).collect();
-        if through.is_empty() {
-            return Err(NO_ACCESS);
+        let (mut permissions, mut visits, mut once) = self.by(&self.fleet, person, now, &used).ok_or(NO_ACCESS)?;
+        for before in self.still(self.terms.access, now) {
+            let (had, those, only) = self.by(before, person, now, &used).unwrap_or_default();
+            permissions = permissions.and(&had);
+            // Without the visits, there would be nothing left by that either.
+            once |= only;
+            let more: Vec<Visit> = those.into_iter().filter(|visit| !visits.contains(visit)).collect();
+            visits.extend(more);
         }
-        let visit = |(id, group): &(&str, &hawk_client::fleet::Group)| match group.kind {
+        if permissions.is_empty() {
+            return Err(if self.terms.access == Takes::Here { NOT_ACCEPTED } else { TOO_NEW });
+        }
+        Ok(Admission { key, owner: false, permissions, visits, once })
+    }
+
+    /// What someone has by `fleet`, the shares among it that end with this
+    /// visit, and whether that's all of it.
+    fn by(&self, fleet: &Fleet, person: &str, now: i64, used: &BTreeSet<Visit>) -> Option<(Permissions, Vec<Visit>, bool)> {
+        let place = Place::Machine(self.machine.clone());
+        let through: Vec<_> = fleet.through(person, &place, now, used).map(|(id, group, _)| (id, group)).collect();
+        let visit = |(id, group): &(&str, &Group)| match group.kind {
             Kind::Share { once: Some(once) } => Some(((*id).to_owned(), once)),
             _ => None,
         };
         let visits: Vec<Visit> = through.iter().filter_map(visit).collect();
         let once = visits.len() == through.len();
-        let permissions = through.iter().map(|(_, group)| &group.permissions).collect();
-        Ok(Admission { key, owner: false, permissions, visits, once })
+        (!through.is_empty()).then(|| (through.iter().map(|(_, group)| &group.permissions).collect(), visits, once))
     }
 
     /// A viewer left: their shares for one visit are used from now; whether
@@ -211,6 +351,8 @@ pub mod tests {
 
     pub const NOW: i64 = 1_800_000_000;
 
+    pub const AT_ONCE: Terms = Terms { access: Takes::Now, looser: Takes::Here, wait: 100 };
+
     /// An owner with a machine called `m1` in their fleet.
     pub struct Home {
         pub owner: Identity,
@@ -233,10 +375,11 @@ pub mod tests {
         pub fn new() -> Self {
             let (owner, machine) = (Identity::generate(), Identity::generate());
             let first = owner.sign(fleet::create("home", &key(&owner), "o@example.com", "Home", NOW - 1000));
-            let access = Access::new("m1".into(), key(&machine), std::slice::from_ref(&first), Notes::default());
+            let access = Access::new("m1".into(), key(&machine), std::slice::from_ref(&first), Notes::default(), AT_ONCE);
             let mut home = Self { access: access.unwrap(), owner, changes: vec![first], machine };
             let key = key(&home.machine);
             home.change("add-machine", &[("id", "m1"), ("key", &key), ("into", "home")]);
+            assert!(home.access.caught_up() && !home.access.caught_up());
             home
         }
 
@@ -249,7 +392,7 @@ pub mod tests {
         pub fn change(&mut self, kind: &str, fields: &[(&str, &str)]) {
             let change = self.sign(kind, fields);
             self.changes.push(change.clone());
-            assert_eq!(self.access.take(vec![change]).len(), 1);
+            assert_eq!(self.access.take(vec![change], NOW).len(), 1);
         }
 
         /// With some of the usual fields replaced.
@@ -332,10 +475,10 @@ pub mod tests {
         };
         let before = home.changes.clone();
         home.share(&guest, "screen.watch", &[]);
-        assert!(home.access.take(before).is_empty(), "it doesn't go back");
-        assert!(home.access.take(vec![forged]).is_empty());
+        assert!(home.access.take(before, NOW).is_empty(), "it doesn't go back");
+        assert!(home.access.take(vec![forged], NOW).is_empty());
         let later = home.sign("rename-fleet", &[("id", "home"), ("name", "Ours")]);
-        assert_eq!(home.access.take(vec![home.changes[2].clone(), later]).len(), 1, "the one it had is passed over");
+        assert_eq!(home.access.take(vec![home.changes[2].clone(), later], NOW).len(), 1, "the one it had is passed over");
         assert_eq!(home.access.number(), 4);
     }
 
@@ -345,11 +488,11 @@ pub mod tests {
         let guest = Identity::generate();
         home.share(&guest, "screen.watch", &[]);
         let gap = [&home.changes[..1], &home.changes[2..]].concat();
-        let mut again = Access::new("m1".into(), key(&home.machine), &gap, Notes::default()).unwrap();
+        let mut again = Access::new("m1".into(), key(&home.machine), &gap, Notes::default(), AT_ONCE).unwrap();
         assert_eq!((again.number(), again.who(&key(&guest), NOW)), (1, Err(NOT_IN_FLEET)));
-        assert_eq!(again.take(home.changes[1..].to_vec()).len(), 2);
+        assert_eq!(again.take(home.changes[1..].to_vec(), NOW).len(), 2);
         assert!(again.who(&key(&guest), NOW).is_ok());
-        assert!(Access::new("m1".into(), key(&home.machine), &gap[1..], Notes::default()).is_err());
+        assert!(Access::new("m1".into(), key(&home.machine), &gap[1..], Notes::default(), AT_ONCE).is_err());
     }
 
     #[test]
@@ -369,9 +512,9 @@ pub mod tests {
         assert_eq!(home.access.ended(&inside, "screen.watch", NOW), Some(CATCHING_UP));
         // Nor after a restart.
         let notes = serde_json::from_str(&serde_json::to_string(&home.access.notes).unwrap()).unwrap();
-        let mut again = Access::new("m1".into(), key(&home.machine), &home.changes, notes).unwrap();
+        let mut again = Access::new("m1".into(), key(&home.machine), &home.changes, notes, AT_ONCE).unwrap();
         assert_eq!(again.admit(&person, 0, NOW).0, Err(CATCHING_UP));
-        assert_eq!(again.take(vec![change]).len(), 1);
+        assert_eq!(again.take(vec![change], NOW).len(), 1);
         assert!(again.admit(&person, 4, NOW).0.is_ok());
     }
 
@@ -392,5 +535,124 @@ pub mod tests {
         // Shared again, it's one more.
         home.share(&guest, "screen.watch", &[("once", "1")]);
         assert!(home.access.who(&person, NOW + 500).is_ok());
+    }
+
+    fn waiting(access: Takes, looser: Takes) -> Home {
+        let mut home = Home::new();
+        home.access.go_by(Terms { access, looser, wait: 100 });
+        home
+    }
+
+    #[test]
+    fn what_is_new_waits_and_what_is_gone_does_not() {
+        let mut home = waiting(Takes::Later, Takes::Here);
+        let guest = Identity::generate();
+        let person = key(&guest);
+        home.share(&guest, "screen.watch", &[]);
+        assert_eq!(home.access.who(&person, NOW + 99), Err(TOO_NEW));
+        assert!(home.owner().owner, "nothing is new to them");
+        let [ref waiting] = home.access.notes.waiting[..] else { panic!("one waits") };
+        assert_eq!((waiting.by.as_str(), waiting.people["g@example.com"].as_str()), ("o@example.com", "screen.watch"));
+        assert_eq!((waiting.number, home.access.until(waiting)), (3, Some(NOW + 100)));
+        assert!(!home.access.settle(None, NOW + 99) && home.access.settle(None, NOW + 100));
+        let who = home.access.who(&person, NOW + 100).unwrap();
+
+        // More of it waits, with what they had meanwhile.
+        home.share(&guest, "screen.watch,terminal.open@user", &[]);
+        let some = home.access.again(&who, NOW + 1).unwrap();
+        assert!(some.may("screen.watch") && !some.may_as("terminal.open", &As::User));
+        assert!(home.access.who(&person, NOW + 100).unwrap().may_as("terminal.open", &As::User));
+
+        // Taken away, it's gone, and given back it's as new as ever.
+        assert!(home.access.settle(None, NOW + 100));
+        home.share(&guest, "power.lock", &[]);
+        assert_eq!(home.access.who(&person, NOW), Err(TOO_NEW));
+        home.share(&guest, "screen.watch", &[]);
+        assert_eq!(home.access.who(&person, NOW), Err(TOO_NEW));
+        assert_eq!(home.access.notes.waiting.len(), 2);
+        assert!(home.access.who(&person, NOW + 100).is_ok());
+    }
+
+    #[test]
+    fn it_still_waits_after_a_restart() {
+        let mut home = waiting(Takes::Later, Takes::Later);
+        let guest = Identity::generate();
+        home.change("rename-fleet", &[("id", "home"), ("name", "Ours")]);
+        home.share(&guest, "screen.watch", &[]);
+        home.change("settings", &[("id", "home"), ("settings", "+shell.enabled=true,+files.enabled=true")]);
+        let again = |changes: &[Signed], home: &Home| {
+            let notes = serde_json::from_str(&serde_json::to_string(&home.access.notes).unwrap()).unwrap();
+            let terms = Terms { access: Takes::Later, looser: Takes::Later, wait: 100 };
+            Access::new("m1".into(), key(&home.machine), changes, notes, terms).unwrap()
+        };
+        let access = again(&home.changes, &home);
+        assert_eq!(access.who(&key(&guest), NOW + 99), Err(TOO_NEW));
+        assert!(access.who(&key(&guest), NOW + 100).is_ok());
+        assert_eq!((access.above(NOW + 99).new.len(), access.above(NOW + 100).new.len()), (2, 0));
+        // What wasn't kept whole is new once it's here again.
+        let mut access = again(&home.changes[..4], &home);
+        assert_eq!((access.notes.waiting.len(), access.above(NOW).fleets.len()), (1, 1));
+        assert_eq!(access.take(home.changes[4..].to_vec(), NOW + 50).len(), 1);
+        assert_eq!((access.above(NOW + 149).new.len(), access.above(NOW + 150).new.len()), (2, 0));
+    }
+
+    #[test]
+    fn someone_at_the_machine_accepts_it() {
+        let mut home = waiting(Takes::Here, Takes::Here);
+        let (guest, other) = (Identity::generate(), Identity::generate());
+        home.share(&guest, "screen.watch", &[]);
+        assert_eq!(home.access.who(&key(&guest), NOW + 1_000_000), Err(NOT_ACCEPTED));
+        assert!(!home.access.settle(None, NOW + 1_000_000));
+        home.share(&other, "screen.watch", &[]);
+        assert_eq!(home.access.until(&home.access.notes.waiting[0]), None);
+        // Up to where they saw it.
+        assert!(home.access.settle(Some(3), NOW));
+        assert!(home.access.who(&key(&guest), NOW).is_ok());
+        assert_eq!(home.access.who(&key(&other), NOW), Err(NOT_ACCEPTED));
+        // Nor does it wait any more once the machine is told not to.
+        home.access.go_by(AT_ONCE);
+        assert!(home.access.settle(None, NOW) && home.access.who(&key(&other), NOW).is_ok());
+    }
+
+    #[test]
+    fn out_of_the_fleet_and_back_in_is_new() {
+        let mut home = waiting(Takes::Later, Takes::Here);
+        let guest = Identity::generate();
+        home.change("group", &[("id", "g"), ("name", "Us"), ("permissions", "screen.watch"), ("covers", "fleet:home")]);
+        let put = [("group", "g"), ("person", &key(&guest)), ("address", "g@example.com"), ("from", "-"), ("until", "-")];
+        home.change("put", &put);
+        assert!(home.access.settle(None, NOW + 100) && home.access.who(&key(&guest), NOW).is_ok());
+        home.change("remove-machine", &[("id", "m1")]);
+        let key_of_it = key(&home.machine);
+        home.change("add-machine", &[("id", "m1"), ("key", &key_of_it), ("into", "home")]);
+        assert_eq!(home.access.who(&key(&guest), NOW), Err(TOO_NEW));
+    }
+
+    #[test]
+    fn a_visit_that_waits_is_still_one_visit() {
+        let mut home = waiting(Takes::Later, Takes::Here);
+        let guest = Identity::generate();
+        let person = key(&guest);
+        home.share(&guest, "screen.watch", &[("once", "1")]);
+        assert_eq!(home.access.who(&person, NOW), Err(TOO_NEW));
+        let who = home.access.who(&person, NOW + 100).unwrap();
+        assert!(who.once && home.access.settle(None, NOW + 100));
+        // For good, from when that has waited: until then it's the visit.
+        home.share(&guest, "screen.watch", &[]);
+        let who = home.access.again(&who, NOW + 1).unwrap();
+        assert!(who.once && home.access.left(&who, NOW + 1));
+        assert_eq!(home.access.who(&person, NOW + 99), Err(TOO_NEW));
+        assert!(home.access.who(&person, NOW + 100).is_ok());
+    }
+
+    #[test]
+    fn a_clock_that_is_put_right_does_not_end_the_wait() {
+        let mut home = waiting(Takes::Later, Takes::Here);
+        let guest = Identity::generate();
+        home.share(&guest, "screen.watch", &[]);
+        let change = home.changes.pop().unwrap();
+        let mut access = Access::new("m1".into(), key(&home.machine), &home.changes, Notes { joined: true, ..Notes::default() }, home.access.terms).unwrap();
+        assert_eq!(access.take(vec![change], 5).len(), 1);
+        assert_eq!(access.who(&key(&guest), NOW - 1000 + 99), Err(TOO_NEW));
     }
 }

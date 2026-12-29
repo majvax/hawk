@@ -1,7 +1,8 @@
 //! What the agent keeps between runs, in a folder only root can read:
 //! which machine it is and its key (`machine.json`), what it allows
 //! (`config.toml`), its fleet's list of changes (`fleet.jsonl`) and what that
-//! doesn't say (`access.json`), how busy the computer has been (`metrics.bin`) and when to
+//! doesn't say (`access.json`), how much of it someone here accepted
+//! (`accepted`), how busy the computer has been (`metrics.bin`) and when to
 //! say so (`alerts.json`), and the scripts it was sent, with what came of them
 //! (`scripts/`).
 
@@ -23,6 +24,7 @@ const MACHINE: &str = "machine.json";
 const ACCESS: &str = "access.json";
 /// A signed change on each line, so that one more is written without the rest.
 const FLEET: &str = "fleet.jsonl";
+const ACCEPTED: &str = "accepted";
 const LOCK: &str = "lock";
 const METRICS: &str = "metrics.bin";
 const ALERTS: &str = "alerts.json";
@@ -134,7 +136,7 @@ impl Folder {
     /// Becomes `machine`, of the fleet that starts with `first`, and forgets
     /// the last one's.
     pub fn enroll(&self, machine: &Machine, first: &Signed) -> Result<(), String> {
-        for old in [ACCESS, FLEET, METRICS, ALERTS] {
+        for old in [ACCESS, ACCEPTED, FLEET, METRICS, ALERTS] {
             match fs::remove_file(self.path.join(old)) {
                 Err(error) if error.kind() != ErrorKind::NotFound => return Err(format!("{old}: {error}")),
                 _ => {}
@@ -228,6 +230,27 @@ impl Folder {
     /// that a share was used up.
     pub fn notes<T: DeserializeOwned + Default>(&self) -> Result<T, String> {
         Ok(read(&self.path.join(ACCESS))?.unwrap_or_default())
+    }
+
+    /// The change up to which someone at this machine accepted what waits, said
+    /// once.
+    pub fn accepted(&self) -> Option<u64> {
+        let path = self.path.join(ACCEPTED);
+        let number = fs::read_to_string(&path).ok()?;
+        if let Err(error) = fs::remove_file(&path) {
+            tracing::warn!("{}: {error}", path.display());
+        }
+        number.trim().parse().ok()
+    }
+
+    /// Says that for the agent that's running with the state at `path`.
+    pub fn accept(path: &Path, number: u64) -> Result<(), String> {
+        write(&path.join(ACCEPTED), number.to_string().as_bytes())
+    }
+
+    /// The notes kept at `path`, whether or not the agent is running.
+    pub fn peek_notes<T: DeserializeOwned + Default>(path: &Path) -> Result<T, String> {
+        Ok(read(&path.join(ACCESS))?.unwrap_or_default())
     }
 
     pub fn save_notes(&self, notes: &impl Serialize) -> Result<(), String> {
