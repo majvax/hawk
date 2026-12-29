@@ -1,6 +1,6 @@
 # Fleets, groups and permissions
 
-*Status: started. Fleets inside fleets, groups, settings for a fleet and who decides for a machine are built. The second person and what setup recommends are still to come, and so is everything from step 6 on. It replaces the fixed modes first planned in [#27](https://github.com/majvax/hawk/issues/27).*
+*Status: started. Fleets inside fleets, groups, settings for a fleet, who decides for a machine and the second person are built. What setup recommends is still to come, and so is everything from step 6 on. It replaces the fixed modes first planned in [#27](https://github.com/majvax/hawk/issues/27).*
 
 Today a machine has one owner, and a share has one of three roles. That does for
 someone and their friends. It doesn't for a company where three people look after
@@ -266,6 +266,22 @@ An account that can loosen settings for 500 machines is worth stealing. So:
 - **A second person**, if the fleet asks for it: a change that loosens settings or gives
   access to many machines waits until another person with that permission agrees.
 
+How a second person works:
+
+- One rule for a whole top fleet says from how many machines giving access is large, and
+  how long the owner waits. It takes `*` to change.
+- Always large, on however few machines: loosening settings, or giving *Share one
+  machine*, *Put people in groups*, *Change groups*, *Loosen settings* or `*`. Weakening the
+  rule is too. Otherwise a thief would first let in a second account of their own.
+- Whoever could make the change can agree to it or drop it. Both people have to be allowed
+  it when it's agreed to, not only when it was proposed.
+- **The owner can go ahead alone after the wait**, from 1 hour to a week. Without that, a
+  fleet with nobody else would be stuck. It holds when others are there as well: the owner
+  could take them out first anyway. Everyone who could stop it is told when the wait starts.
+- **Small changes one after another aren't added up.** Nine machines and nine more is two
+  small changes. Adding them up would need a time to do it over, and a rule that nobody could
+  work out from the page. Each is in the activity.
+
 Whoever has administrator rights on a computer can always change this there, or
 remove Hawk. That can't be prevented, only made visible: the machine's activity says
 when it was loosened.
@@ -448,6 +464,11 @@ covers=fleet:paris
 - `time` never goes back from one change to the next. The relay refuses one that's
   ahead of its clock.
 
+- **A second person** is in it as well: `change=second-person` sets the rule,
+  `change=propose` holds the change that `what` names with its own lines, and
+  `change=agree` and `change=drop` name the proposal by its number. So machines
+  refuse a large change by one person whatever the relay says. The wait counts from
+  the proposal's `time`; the relay refuses one that's behind its clock too.
 - The first one creates the fleet and names the owner's key.
 - Whoever reads the list goes through it from the start, and ignores it from the
   first change its author wasn't allowed to make at that point. So a change made by
