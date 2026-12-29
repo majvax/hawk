@@ -5,6 +5,7 @@
 
 import { type ActivityFilter, type ActivityPage, activityQuery } from "./activity.js";
 import type { AlertWays, OfflineRule, WayKind } from "./analytics/machineAlerts.js";
+import { type Said, stricter } from "./recommended.js";
 import { apiUrl, relayPageUrl, sessionToken, setSessionToken } from "./relay.js";
 import type { CreationOptionsJson, RequestOptionsJson } from "./security/webauthn.js";
 
@@ -319,10 +320,16 @@ export const clearUserNetworks = (id: number) => request<void>("DELETE", `/api/a
 export interface Policy {
   requireMfa: boolean;
   trustedDeviceDays?: number; // 0: browsers can't be trusted; missing from an older relay
+  // To whoever installs a machine: only what's stricter than Hawk's own.
+  recommended: Said;
 }
 
 export const getPolicy = () => request<Policy>("GET", "/api/admin/policy");
 export const setPolicy = (change: Partial<Policy>) => request<Policy>("PUT", "/api/admin/policy", change);
+
+// The same, for anyone.
+export const getRecommended = async (): Promise<Said> =>
+  stricter((await request<{ settings: Said }>("GET", "/api/recommended")).settings);
 
 export interface EnrollmentCode {
   code: string; // made in this browser; the relay only ever sees its hash

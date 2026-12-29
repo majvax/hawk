@@ -4,6 +4,7 @@ import {
   type EnrollmentCode,
   describeLimits,
   formatAgo,
+  getRecommended,
   formatElapsed,
   formatTime,
 } from "../api.js";
@@ -31,6 +32,7 @@ import { useStepUp } from "../security/stepUp.js";
 import type { AlertKind } from "../analytics/alerts.js";
 import { type Alerts, useAlerts } from "../analytics/useAlerts.js";
 import type { SparkStore } from "../analytics/sparkline.js";
+import type { Said } from "../recommended.js";
 import { ActivityTable } from "./Activity.js";
 import { AlertBadge, AlertToasts, AlertsDialog } from "./Alerts.js";
 import { MachineAlertsPanel } from "./MachineAlerts.js";
@@ -1880,6 +1882,12 @@ function ConfigTab({
   const [attempt, setAttempt] = useState(0);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
   const waiting = secured && supported && config === null;
+  const [byRelay, setByRelay] = useState<Said>({});
+
+  // Without it, Hawk's own recommendations still show.
+  useEffect(() => {
+    getRecommended().then(setByRelay, () => {});
+  }, []);
 
   // Fresh whenever the tab is opened on a live view.
   useEffect(() => {
@@ -1914,7 +1922,12 @@ function ConfigTab({
         </div>
       )}
       {secured && supported && config !== null && (
-        <ConfigPanel config={config} editable={mayChange && dashboard.elevated && config.writable} onSave={saveConfig} />
+        <ConfigPanel
+          config={config}
+          editable={mayChange && dashboard.elevated && config.writable}
+          byRelay={byRelay}
+          onSave={saveConfig}
+        />
       )}
     </div>
   );

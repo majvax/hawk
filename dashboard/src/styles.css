@@ -1742,6 +1742,10 @@ select {
   border-top: 1px solid var(--line);
 }
 
+.config-row.looser {
+  grid-template-columns: minmax(150px, 220px) minmax(0, 1fr) auto;
+}
+
 .config-name {
   display: flex;
   flex-wrap: wrap;
@@ -1751,8 +1755,10 @@ select {
 }
 
 @media (max-width: 860px) {
-  .config-row {
+  .config-row,
+  .config-row.looser {
     grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
   }
 }
 

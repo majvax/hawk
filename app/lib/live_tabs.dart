@@ -13,6 +13,7 @@ import 'machine_config.dart';
 import 'main.dart';
 import 'metrics.dart';
 import 'processes_pane.dart';
+import 'recommended.dart';
 import 'relay.dart';
 import 'permissions.dart';
 import 'src/rust/api.dart';
@@ -58,6 +59,9 @@ class _LiveTabsState extends State<LiveTabs> {
   late final StreamSubscription<AppEvent> _events;
   Metrics _metrics = Metrics();
   MachineConfig? _config;
+
+  /// By the relay, on top of Hawk's. Without it, Hawk's own still show.
+  Map<String, String> _recommended = const {};
   bool _asked = false;
   bool _watching = false;
   bool _elevated = false;
@@ -172,6 +176,16 @@ class _LiveTabsState extends State<LiveTabs> {
     _client.readConfig();
     _reading?.cancel();
     _reading = Timer(_patience, () => setState(() {}));
+    unawaited(_readRecommended());
+  }
+
+  Future<void> _readRecommended() async {
+    try {
+      final answer = await _client.get('/api/recommended');
+      if (mounted && answer is Json) setState(() => _recommended = readRecommended(answer['settings']));
+    } on RelayError {
+      // Hawk's own are enough.
+    }
   }
 
   void _saveConfig(Map<String, Object?> changes) {
@@ -358,6 +372,7 @@ class _LiveTabsState extends State<LiveTabs> {
           if (_note case final note?) Padding(padding: const EdgeInsets.only(bottom: 16), child: ErrorNote(note)),
           ConfigPane(
             config: config,
+            byRelay: _recommended,
             editable: mayChange && _elevated && config.writable,
             saving: _runs(_saving),
             onSave: _saveConfig,
