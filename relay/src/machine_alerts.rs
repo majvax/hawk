@@ -1013,8 +1013,8 @@ mod tests {
             .db
             .call(move |conn| {
                 conn.execute_batch(
-                    "INSERT INTO users (id, email, password_hash, is_admin, created_at)
-                     VALUES (1, 'you@example.com', 'x', 0, 0), (2, 'other@example.com', 'x', 0, 0);
+                    "INSERT INTO users (id, email, password_hash, created_at)
+                     VALUES (1, 'you@example.com', 'x', 0), (2, 'other@example.com', 'x', 0);
                      INSERT INTO machines (public_id, owner_id, name, hostname, key_fingerprint, created_at, last_seen_at)
                      VALUES ('m1', 1, 'Desk', 'desk', x'01', 0, 0);",
                 )?;
@@ -1070,7 +1070,7 @@ mod tests {
 
     fn signed_in(id: i64) -> CurrentUser {
         CurrentUser {
-            user: crate::db::User { id, email: "you@example.com".into(), is_admin: false },
+            user: crate::db::User { id, email: "you@example.com".into(), powers: Default::default() },
             session_id: 1,
             step_up_at: None,
             account: crate::db::AccountFlags { mfa: false, email_verified: true, mfa_required: false, passkeys: false },

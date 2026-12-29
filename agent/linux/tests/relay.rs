@@ -62,6 +62,9 @@ impl World {
     /// A relay, and the invite for its first account.
     fn start() -> (Self, String) {
         let binary = std::env::var("HAWK_RELAY_BIN").expect("set HAWK_RELAY_BIN to a built hawk-relay");
+        // One at a time, until it has its port: another would find it free too.
+        static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _starting = STARTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let folder = std::env::temp_dir().join(format!("hawk-agent-relay-{}-{port}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();

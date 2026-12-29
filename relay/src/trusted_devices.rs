@@ -154,7 +154,8 @@ mod tests {
     use crate::access::Address;
     use crate::api;
     use crate::audit::tests::test_state;
-    use crate::auth::{AdminUser, AllowedOrigins, SteppedUpAdmin};
+    use crate::auth::{AllowedOrigins, Operator};
+    use crate::relay_groups;
     use crate::db::NewTotp;
     use crate::mfa::{self, PolicyChange};
     use crate::totp;
@@ -171,15 +172,15 @@ mod tests {
             .call(move |conn| {
                 for id in [1, 2] {
                     conn.execute(
-                        "INSERT INTO users (id, email, password_hash, is_admin, created_at) VALUES (?1, ?2, ?3, ?4, 0)",
-                        rusqlite::params![id, format!("user{id}@example.com"), hash, id == 1],
+                        "INSERT INTO users (id, email, password_hash, created_at) VALUES (?1, ?2, ?3, 0)",
+                        rusqlite::params![id, format!("user{id}@example.com"), hash],
                     )?;
                     let codes: Vec<_> = (0..20)
                         .map(|n| auth::token_hash(&totp::normalize_recovery_code(&format!("code-{n}"))))
                         .collect();
                     db::add_totp_factor(conn, id, &NewTotp { label: "phone", secret: b"x", counter: 0 }, &codes, 0, 0)?;
                 }
-                Ok(())
+                relay_groups::give_everything(conn, 1)
             })
             .await
             .unwrap();
@@ -269,7 +270,7 @@ mod tests {
     async fn change(state: &AppState, by: &Browser, change: PolicyChange) -> Result<(), ApiError> {
         let mut current = by.current(state).await;
         current.step_up_at = Some(auth::now());
-        mfa::set_policy(State(state.clone()), Client::default(), SteppedUpAdmin(current), Json(change)).await.map(|_| ())
+        mfa::set_policy(State(state.clone()), Client::default(), Operator(current), Json(change)).await.map(|_| ())
     }
 
     #[tokio::test]
@@ -370,7 +371,7 @@ mod tests {
         assert_eq!(Browser::new(1).password(&state).await["rememberDays"], 1);
 
         // Changing one part of the policy leaves the other.
-        let admin = AdminUser(browser.current(&state).await);
+        let admin = Operator(browser.current(&state).await);
         for (value, taken) in [("wait", true), ("auto", false)] {
             let recommended = Some([("remote.access".to_owned(), value.to_owned())].into());
             assert_eq!(change(&state, &browser, PolicyChange { recommended, ..PolicyChange::default() }).await.is_ok(), taken);
@@ -399,7 +400,7 @@ mod tests {
                 Ok(())
             }),
             ("factors reset", |conn| db::reset_mfa(conn, 1)),
-            ("account disabled", |conn| db::set_user_disabled(conn, 1, true).map(|_| ())),
+            ("account disabled", |conn| db::set_user_disabled(conn, 1, true)),
         ];
         for (what, change) in changes {
             let (state, _events) = state().await;

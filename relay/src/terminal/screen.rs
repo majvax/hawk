@@ -20,7 +20,7 @@ use ratatui::widgets::{Block, Borders, Cell, Clear, Paragraph, Row, Table, Table
 use ratatui::{DefaultTerminal, Frame};
 use serde::de::DeserializeOwned;
 
-use super::{ActivityLine, MachineLine, Request, Status, UserLine};
+use super::{ActivityLine, GroupLine, MachineLine, Request, Status, UserLine};
 use crate::auth;
 
 /// How often it asks again.
@@ -34,10 +34,11 @@ enum Tab {
     Users,
     Machines,
     Activity,
+    Groups,
 }
 
 impl Tab {
-    const ALL: [Self; 4] = [Self::Overview, Self::Users, Self::Machines, Self::Activity];
+    const ALL: [Self; 5] = [Self::Overview, Self::Users, Self::Machines, Self::Activity, Self::Groups];
 
     fn index(self) -> usize {
         Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
@@ -54,6 +55,9 @@ impl Tab {
 enum Popup {
     /// Done only on `y`.
     Confirm { question: String, action: Action },
+    /// The groups by number, and whether the account is in each: a number
+    /// asks to change that.
+    Groups { email: String, groups: Vec<(String, bool)> },
     /// Gone at any key.
     Message { title: &'static str, text: String },
 }
@@ -79,6 +83,7 @@ struct Screen {
     users: Vec<UserLine>,
     machines: Vec<MachineLine>,
     activity: Vec<ActivityLine>,
+    groups: Vec<GroupLine>,
     /// The chosen row of each tab's table.
     chosen: [TableState; Tab::ALL.len()],
     popup: Option<Popup>,
@@ -100,6 +105,7 @@ impl Screen {
             users: Vec::new(),
             machines: Vec::new(),
             activity: Vec::new(),
+            groups: Vec::new(),
             chosen: std::array::from_fn(|_| TableState::new()),
             popup: None,
             busy: None,
@@ -114,7 +120,8 @@ impl Screen {
         let mut questions = vec![Request::Status];
         match self.tab {
             Tab::Overview => {}
-            Tab::Users => questions.push(Request::Users),
+            Tab::Users => questions.extend([Request::Users, Request::Groups]),
+            Tab::Groups => questions.push(Request::Groups),
             Tab::Machines => questions.push(Request::Machines),
             Tab::Activity => questions.push(Request::Activity),
         }
@@ -129,6 +136,7 @@ impl Screen {
                     Request::Users => self.set_users(read(value)?),
                     Request::Machines => self.machines = read(value)?,
                     Request::Activity => self.activity = read(value)?,
+                    Request::Groups => self.groups = read(value)?,
                     _ => {}
                 }
             }
@@ -179,6 +187,7 @@ impl Screen {
             Tab::Users => self.users.len(),
             Tab::Machines => self.machines.len(),
             Tab::Activity => self.activity.len(),
+            Tab::Groups => self.groups.len(),
         }
     }
 
@@ -221,6 +230,18 @@ impl Screen {
         }
         match self.popup.take() {
             Some(Popup::Confirm { action, .. }) if key.code == KeyCode::Char('y') => return self.act(action),
+            Some(Popup::Groups { email, groups }) => {
+                let KeyCode::Char(digit @ '1'..='9') = key.code else { return Effect::None };
+                let Some((group, member)) = groups.into_iter().nth(digit as usize - '1' as usize) else {
+                    return Effect::None;
+                };
+                let question = if member {
+                    format!("Take {email} out of {group}?")
+                } else {
+                    format!("Put {email} in {group}? They can then do what it may on this relay.")
+                };
+                return self.confirm(question, Action::Ask(Request::SetMember { email, group, member: !member }));
+            }
             Some(_) => return Effect::None,
             None => {}
         }
@@ -228,7 +249,7 @@ impl Screen {
             KeyCode::Char('q') | KeyCode::Esc => return Effect::Quit,
             KeyCode::Tab | KeyCode::Right => return self.go(self.tab.along(1)),
             KeyCode::BackTab | KeyCode::Left => return self.go(self.tab.along(Tab::ALL.len() - 1)),
-            KeyCode::Char(digit @ '1'..='4') => return self.go(Tab::ALL[digit as usize - '1' as usize]),
+            KeyCode::Char(digit @ '1'..='5') => return self.go(Tab::ALL[digit as usize - '1' as usize]),
             KeyCode::Down | KeyCode::Char('j') => return self.step(1),
             KeyCode::Up | KeyCode::Char('k') => return self.step(-1),
             KeyCode::PageDown => return self.step(10),
@@ -250,6 +271,12 @@ impl Screen {
                 "Look for a newer release and install it? Everyone is disconnected while the relay restarts.".into(),
                 Action::Update,
             ),
+            KeyCode::Char('g') if self.tab == Tab::Users => {
+                let Some(email) = self.chosen_user().map(|user| user.email.clone()) else { return Effect::None };
+                let groups = self.groups.iter().map(|group| (group.name.clone(), group.people.contains(&email)));
+                self.popup = Some(Popup::Groups { groups: groups.collect(), email });
+                Effect::None
+            }
             KeyCode::Char('d' | 't') if self.tab == Tab::Users => {
                 let Some(user) = self.chosen_user() else { return Effect::None };
                 let (email, disabled) = (user.email.clone(), user.disabled);
@@ -289,6 +316,7 @@ impl Screen {
             format!("2 Users {users}"),
             format!("3 machines {online}/{pcs}"),
             "4 Activity".to_owned(),
+            "5 Groups".to_owned(),
         ];
         let tabs = Tabs::new(titles)
             .select(self.tab.index())
@@ -305,6 +333,7 @@ impl Screen {
             Tab::Users => self.draw_users(frame, body),
             Tab::Machines => self.draw_machines(frame, body, now),
             Tab::Activity => self.draw_activity(frame, body),
+            Tab::Groups => self.draw_groups(frame, body),
         }
         self.draw_bottom(frame, bottom);
         self.draw_popup(frame);
@@ -389,6 +418,13 @@ impl Screen {
         frame.render_stateful_widget(table, area, &mut self.chosen[Tab::Activity.index()]);
     }
 
+    fn draw_groups(&mut self, frame: &mut Frame, area: Rect) {
+        let rows = self.groups.iter().map(|group| Row::new(group.cells()));
+        let widths = [Constraint::Fill(2), Constraint::Fill(3), Constraint::Fill(4)];
+        let table = table(["Group", "People", "May do"], widths, rows.collect());
+        frame.render_stateful_widget(table, area, &mut self.chosen[Tab::Groups.index()]);
+    }
+
     fn draw_bottom(&self, frame: &mut Frame, area: Rect) {
         let [state, keys] = Layout::vertical([Constraint::Length(1), Constraint::Length(1)]).areas(area);
         // Before the first answer, the reason takes the body.
@@ -401,7 +437,7 @@ impl Screen {
         let mut hints = vec![("←→", "tab"), ("i", "invite"), ("b", "back up"), ("u", "update")];
         if self.tab == Tab::Users {
             let disabled = self.chosen_user().is_some_and(|user| user.disabled);
-            hints.extend([("d", if disabled { "enable" } else { "disable" }), ("t", "reset two-factor")]);
+            hints.extend([("d", if disabled { "enable" } else { "disable" }), ("t", "reset two-factor"), ("g", "groups")]);
         }
         hints.push(("q", "quit"));
         let hints = hints.into_iter().flat_map(|(key, does)| {
@@ -411,8 +447,17 @@ impl Screen {
     }
 
     fn draw_popup(&self, frame: &mut Frame) {
+        let listed;
         let (title, text, hint) = match &self.popup {
             None => return,
+            Some(Popup::Groups { email, groups }) => {
+                let line = |(at, (name, member)): (usize, &(String, bool))| {
+                    format!("{} {} {name}\n", at + 1, if *member { "[x]" } else { "[ ]" })
+                };
+                // More than there are keys for: hawk-relay add-to-group.
+                listed = format!("{email}\n\n{}", groups.iter().take(9).enumerate().map(line).collect::<String>());
+                ("Groups", &listed, "a number to put in or take out   any other key to close")
+            }
             Some(Popup::Confirm { question, .. }) => ("Sure?", question, "y yes   any other key no"),
             Some(Popup::Message { title, text }) => (*title, text, "any key to close"),
         };
@@ -590,7 +635,7 @@ mod tests {
     }
 
     fn user(email: &str, disabled: bool) -> serde_json::Value {
-        json!({ "email": email, "admin": false, "disabled": disabled, "twoFactor": true, "limitedNetworks": false,
+        json!({ "email": email, "groups": [], "disabled": disabled, "twoFactor": true, "limitedNetworks": false,
                 "createdAt": NOW, "machines": 1, "machinesOnline": 0 })
     }
 
@@ -612,10 +657,10 @@ mod tests {
         let mut screen = Screen::new();
         assert_eq!(screen.questions(), [Request::Status]);
         assert_eq!(press(&mut screen, KeyCode::Tab), Effect::Refresh);
-        assert_eq!(screen.questions(), [Request::Status, Request::Users]);
+        assert_eq!(screen.questions(), [Request::Status, Request::Users, Request::Groups]);
         press(&mut screen, KeyCode::Left);
         press(&mut screen, KeyCode::Left);
-        assert_eq!(screen.tab, Tab::Activity);
+        assert_eq!(screen.tab, Tab::Groups);
         assert_eq!(press(&mut screen, KeyCode::Char('q')), Effect::Quit);
         assert_eq!(screen.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Effect::Quit);
     }
@@ -635,6 +680,29 @@ mod tests {
         // Busy with it: nothing else starts, and the tabs still work.
         assert_eq!(press(&mut screen, KeyCode::Char('b')), Effect::None);
         assert_eq!(press(&mut screen, KeyCode::Char('3')), Effect::Refresh);
+    }
+
+    #[test]
+    fn puts_someone_in_a_group_and_takes_them_out() {
+        let mut screen = with_users(json!([user("bob@example.com", false)]));
+        let groups = json!([{ "name": "Administrators", "permissions": ["*"], "people": ["sam@example.com"] },
+                            { "name": "Help desk", "permissions": ["accounts.see"], "people": ["bob@example.com"] }]);
+        screen.refreshed(Ok(vec![(Request::Groups, groups)]));
+        press(&mut screen, KeyCode::Char('g'));
+        let shown = drawn(&mut screen, 90, 20);
+        assert!(shown.contains("1 [ ] Administrators") && shown.contains("2 [x] Help desk"), "{shown}");
+        press(&mut screen, KeyCode::Char('3'));
+        assert_eq!(screen.popup, None);
+        for (digit, group, member) in [('1', "Administrators", true), ('2', "Help desk", false)] {
+            press(&mut screen, KeyCode::Char('g'));
+            assert_eq!(press(&mut screen, KeyCode::Char(digit)), Effect::None, "it asks first");
+            let request = Request::SetMember { email: "bob@example.com".into(), group: group.into(), member };
+            assert_eq!(press(&mut screen, KeyCode::Char('y')), Effect::Do(Action::Ask(request)));
+            screen.busy = None;
+        }
+        press(&mut screen, KeyCode::Char('5'));
+        let shown = drawn(&mut screen, 90, 20);
+        assert!(shown.contains("everything") && shown.contains("sam@example.com"), "{shown}");
     }
 
     #[test]

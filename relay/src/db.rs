@@ -14,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::account_networks::AccountNetworks;
 use crate::client_ip::Network;
 use crate::fleets::{Access, Fleets};
+use crate::relay_groups::{self, POWERS_SQL, Powers, powers_from};
 use crate::saved_scripts::{self, Saved};
 use crate::script_results;
 use crate::waiting_scripts;
@@ -433,6 +434,23 @@ const MIGRATIONS: &[&str] = &["
 ", "
     -- Whether those who could stop it heard of a change (fleet_notices.rs).
     ALTER TABLE fleet_changes ADD COLUMN told INTEGER NOT NULL DEFAULT 0;
+", "
+    -- Who may run the relay, and which part of it (relay_groups.rs). There
+    -- were only admins.
+    CREATE TABLE relay_groups (
+        id          INTEGER PRIMARY KEY,
+        name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        permissions TEXT NOT NULL   -- by commas, or * for everything
+    );
+    CREATE TABLE relay_group_members (
+        group_id INTEGER NOT NULL REFERENCES relay_groups(id) ON DELETE CASCADE,
+        user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        PRIMARY KEY (group_id, user_id)
+    ) WITHOUT ROWID;
+    CREATE INDEX relay_group_members_user_id ON relay_group_members (user_id);
+    INSERT INTO relay_groups (id, name, permissions) VALUES (1, 'Administrators', '*');
+    INSERT INTO relay_group_members (group_id, user_id) SELECT 1, id FROM users WHERE is_admin;
+    ALTER TABLE users DROP COLUMN is_admin;
 "];
 
 #[derive(Clone)]
@@ -509,7 +527,8 @@ fn migrate(conn: &Connection) -> rusqlite::Result<()> {
 pub struct User {
     pub id: i64,
     pub email: String,
-    pub is_admin: bool,
+    /// What the account may do on the relay itself.
+    pub powers: Powers,
 }
 
 pub struct UserWithPassword {
@@ -575,11 +594,11 @@ pub fn user_count(conn: &Connection) -> rusqlite::Result<i64> {
 
 pub fn find_user_by_email(conn: &Connection, email: &str) -> rusqlite::Result<Option<UserWithPassword>> {
     conn.query_row(
-        "SELECT id, email, is_admin, password_hash, disabled FROM users WHERE email = ?1",
+        &format!("SELECT u.id, u.email, {POWERS_SQL}, u.password_hash, u.disabled FROM users u WHERE u.email = ?1"),
         [email],
         |row| {
             Ok(UserWithPassword {
-                user: User { id: row.get(0)?, email: row.get(1)?, is_admin: row.get(2)? },
+                user: User { id: row.get(0)?, email: row.get(1)?, powers: powers_from(row, 2)? },
                 password_hash: row.get(3)?,
                 disabled: row.get(4)?,
             })
@@ -625,8 +644,9 @@ pub fn public_key_by_email(
 
 /// The account, unless it's disabled or gone.
 pub fn active_user(conn: &Connection, user_id: i64) -> rusqlite::Result<Option<User>> {
-    conn.query_row("SELECT id, email, is_admin FROM users WHERE id = ?1 AND disabled = 0", [user_id], |row| {
-        Ok(User { id: row.get(0)?, email: row.get(1)?, is_admin: row.get(2)? })
+    let sql = format!("SELECT u.id, u.email, {POWERS_SQL} FROM users u WHERE u.id = ?1 AND u.disabled = 0");
+    conn.query_row(&sql, [user_id], |row| {
+        Ok(User { id: row.get(0)?, email: row.get(1)?, powers: powers_from(row, 2)? })
     })
     .optional()
 }
@@ -657,16 +677,16 @@ pub fn upgrade_account(
 }
 
 pub fn list_users(conn: &Connection) -> rusqlite::Result<Vec<UserRow>> {
-    let mut statement = conn.prepare(
-        "SELECT u.id, u.email, u.is_admin, u.disabled, u.created_at,
+    let mut statement = conn.prepare(&format!(
+        "SELECT u.id, u.email, {POWERS_SQL}, u.disabled, u.created_at,
                 EXISTS (SELECT 1 FROM mfa_factors f WHERE f.user_id = u.id), u.email_verified_at IS NOT NULL,
                 u.allowed_networks IS NOT NULL OR u.denied_networks IS NOT NULL
            FROM users u ORDER BY u.created_at, u.id",
-    )?;
+    ))?;
     statement
         .query_map([], |row| {
             Ok(UserRow {
-                user: User { id: row.get(0)?, email: row.get(1)?, is_admin: row.get(2)? },
+                user: User { id: row.get(0)?, email: row.get(1)?, powers: powers_from(row, 2)? },
                 disabled: row.get(3)?,
                 created_at: row.get(4)?,
                 mfa: row.get(5)?,
@@ -675,16 +695,6 @@ pub fn list_users(conn: &Connection) -> rusqlite::Result<Vec<UserRow>> {
             })
         })?
         .collect()
-}
-
-/// Whether the account is an admin and no other one can sign in.
-pub fn is_last_admin(conn: &Connection, user_id: i64) -> rusqlite::Result<bool> {
-    conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND is_admin)
-            AND NOT EXISTS (SELECT 1 FROM users WHERE id <> ?1 AND is_admin AND NOT disabled)",
-        [user_id],
-        |row| row.get(0),
-    )
 }
 
 /// How many machines each account has, for those that have any.
@@ -718,17 +728,15 @@ pub fn size(conn: &Connection) -> rusqlite::Result<i64> {
     conn.query_row("SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()", [], |row| row.get(0))
 }
 
-/// Disabling also ends every session the user has. Returns false if there
-/// is no such user.
-pub fn set_user_disabled(conn: &Connection, user_id: i64, disabled: bool) -> rusqlite::Result<bool> {
-    let tx = conn.unchecked_transaction()?;
-    let changed = tx.execute("UPDATE users SET disabled = ?1 WHERE id = ?2", params![disabled, user_id])?;
+/// Disabling also ends every session the user has. For within a transaction
+/// (crate::relay_groups::change).
+pub fn set_user_disabled(conn: &Connection, user_id: i64, disabled: bool) -> rusqlite::Result<()> {
+    conn.execute("UPDATE users SET disabled = ?1 WHERE id = ?2", params![disabled, user_id])?;
     if disabled {
-        tx.execute("DELETE FROM sessions WHERE user_id = ?1", [user_id])?;
-        forget_devices(&tx, user_id)?;
+        conn.execute("DELETE FROM sessions WHERE user_id = ?1", [user_id])?;
+        forget_devices(conn, user_id)?;
     }
-    tx.commit()?;
-    Ok(changed > 0)
+    Ok(())
 }
 
 /// Where a session was signed in from.
@@ -917,7 +925,7 @@ fn account_flags_from(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result
 pub fn find_session(conn: &Connection, token_hash: &[u8], now: i64) -> rusqlite::Result<Option<SessionInfo>> {
     conn.query_row(
         &format!(
-            "SELECT s.id, u.id, u.email, u.is_admin, s.step_up_at, u.allowed_networks, u.denied_networks,
+            "SELECT s.id, u.id, u.email, {POWERS_SQL}, s.step_up_at, u.allowed_networks, u.denied_networks,
                     {ACCOUNT_FLAGS_SQL}
                FROM sessions s JOIN users u ON u.id = s.user_id
               WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.disabled = 0"
@@ -926,7 +934,7 @@ pub fn find_session(conn: &Connection, token_hash: &[u8], now: i64) -> rusqlite:
         |row| {
             Ok(SessionInfo {
                 id: row.get(0)?,
-                user: User { id: row.get(1)?, email: row.get(2)?, is_admin: row.get(3)? },
+                user: User { id: row.get(1)?, email: row.get(2)?, powers: powers_from(row, 3)? },
                 step_up_at: row.get(4)?,
                 networks: networks_from(row, 5)?,
                 account: account_flags_from(row, 7)?,
@@ -1130,13 +1138,12 @@ pub fn redeem_invite(
     let tx = conn.unchecked_transaction()?;
     let invite = find_invite(&tx, token_hash, now)?.ok_or(SignupError::InvalidInvite)?;
     let inserted = tx.execute(
-        "INSERT INTO users (email, password_hash, is_admin, created_at, kdf, kdf_iterations, public_key, wrapped_key,
+        "INSERT INTO users (email, password_hash, created_at, kdf, kdf_iterations, public_key, wrapped_key,
                             email_verified_at)
-         VALUES (?1, ?2, ?3, ?4, 'pbkdf2-sha256', ?5, ?6, ?7, ?8)",
+         VALUES (?1, ?2, ?3, 'pbkdf2-sha256', ?4, ?5, ?6, ?7)",
         params![
             email,
             credentials.password_hash,
-            invite.grants_admin,
             now,
             credentials.iterations,
             credentials.public_key,
@@ -1155,9 +1162,13 @@ pub fn redeem_invite(
         }
     }
     let user_id = tx.last_insert_rowid();
+    if invite.grants_admin {
+        relay_groups::give_everything(&tx, user_id)?;
+    }
     tx.execute("UPDATE invites SET used_by = ?1, used_at = ?2 WHERE id = ?3", params![user_id, now, invite.id])?;
     tx.commit()?;
-    Ok(User { id: user_id, email: email.to_owned(), is_admin: invite.grants_admin })
+    let powers = if invite.grants_admin { Powers::EVERYTHING } else { Powers::default() };
+    Ok(User { id: user_id, email: email.to_owned(), powers })
 }
 
 pub fn purge_expired(conn: &Connection, now: i64) -> rusqlite::Result<()> {
@@ -2676,6 +2687,27 @@ mod tests {
         };
         assert_eq!((count("users"), count("machines"), count("audit_events")), (2, 0, 1));
         assert!(conn.prepare("SELECT 1 FROM machine_shares").is_err());
+    }
+
+    /// Whoever was an admin still runs the relay, and nobody else does.
+    #[test]
+    fn relay_groups_migration_keeps_admins_in_charge() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let before = MIGRATIONS.iter().position(|migration| migration.contains("CREATE TABLE relay_groups")).unwrap();
+        for migration in &MIGRATIONS[..before] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.pragma_update(None, "user_version", i64::try_from(before).unwrap()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, email, password_hash, is_admin, created_at)
+             VALUES (1, 'a@example.com', '', 1, 0), (2, 'b@example.com', '', 0, 0);",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let powers = |id| active_user(&conn, id).unwrap().unwrap().powers;
+        assert_eq!((powers(1), powers(2)), (Powers::EVERYTHING, Powers::default()));
+        assert!(relay_groups::somebody_has_everything(&conn).unwrap());
     }
 
     /// Everyone has their own tags on a machine, and only on one they can get

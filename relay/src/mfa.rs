@@ -20,14 +20,15 @@ use hawk_client::recommended::Said;
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
-use crate::admin::{self, Actor};
+use crate::admin;
 use crate::api;
 use crate::audit::{Client, Details, Event, Kind};
-use crate::auth::{self, AdminUser, SessionUser, SteppedUp, SteppedUpAdmin};
+use crate::auth::{self, Operator, SessionUser, SteppedUp};
 use crate::db::{self, FactorKind, NewTotp};
 use crate::error::ApiError;
 use crate::passkeys::{self, Assertion, Ceremony};
 use crate::recommended;
+use crate::relay_groups::Permission;
 use crate::totp;
 use crate::trusted_devices;
 
@@ -464,10 +465,10 @@ pub async fn regenerate_recovery_codes(
 pub async fn admin_reset(
     State(state): State<AppState>,
     client: Client,
-    SteppedUpAdmin(admin): SteppedUpAdmin,
+    operator: Operator,
     Path(user_id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    let actor = Actor::Admin { user_id: admin.user.id, client: &client };
+    let actor = operator.acting(Permission::AccountsMfa, &client)?;
     admin::reset_mfa(&state, actor, user_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -497,11 +498,12 @@ pub struct PolicyChange {
 
 pub async fn get_policy(
     State(state): State<AppState>,
-    AdminUser(admin): AdminUser,
+    operator: Operator,
 ) -> Result<Json<Policy>, ApiError> {
+    operator.may(Permission::SettingsSee)?;
     let (trusted_device_days, recommended) =
         state.db.call(|conn| Ok((db::trusted_device_days(conn)?, recommended::read(conn)?))).await?;
-    Ok(Json(Policy { require_mfa: admin.account.mfa_required, trusted_device_days, recommended }))
+    Ok(Json(Policy { require_mfa: operator.0.account.mfa_required, trusted_device_days, recommended }))
 }
 
 /// Requiring a second factor confines every account without one to setting
@@ -510,10 +512,17 @@ pub async fn get_policy(
 pub async fn set_policy(
     State(state): State<AppState>,
     client: Client,
-    SteppedUpAdmin(admin): SteppedUpAdmin,
+    operator: Operator,
     Json(body): Json<PolicyChange>,
 ) -> Result<Json<Policy>, ApiError> {
-    if body.require_mfa == Some(true) && !admin.account.mfa {
+    let mut actor = operator.acting(Permission::SettingsSee, &client)?;
+    if body.require_mfa.is_some() || body.trusted_device_days.is_some() {
+        actor = operator.acting(Permission::SettingsSecurity, &client)?;
+    }
+    if body.recommended.is_some() {
+        actor = operator.acting(Permission::SettingsMachines, &client)?;
+    }
+    if body.require_mfa == Some(true) && !operator.0.account.mfa {
         return Err(ApiError::Conflict("set up a second factor on your own account first".into()));
     }
     let PolicyChange { require_mfa, trusted_device_days, recommended: recommend } = body;
@@ -527,11 +536,11 @@ pub async fn set_policy(
     let mut events = Vec::new();
     if require_mfa.is_some() || trusted_device_days.is_some() {
         let details = Details { require_mfa, trusted_device_days, ..Details::default() };
-        events.push(Event::new(Kind::MfaPolicyChanged).details(details));
+        events.push(actor.event(Kind::MfaPolicyChanged, details));
     }
     if let Some(said) = &recommend {
         let details = Details { settings: Some(recommended::text(said)), ..Details::default() };
-        events.push(Event::new(Kind::RecommendationChanged).details(details));
+        events.push(actor.event(Kind::RecommendationChanged, details));
     }
     let now = auth::now();
     let (trusted_for, recommended) = state
@@ -550,10 +559,10 @@ pub async fn set_policy(
         })
         .await?;
     for event in events {
-        state.audit.record(event.by(admin.user.id).client(&client));
+        state.audit.record(event);
     }
     Ok(Json(Policy {
-        require_mfa: require_mfa.unwrap_or(admin.account.mfa_required),
+        require_mfa: require_mfa.unwrap_or(operator.0.account.mfa_required),
         trusted_device_days: trusted_for,
         recommended,
     }))

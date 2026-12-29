@@ -60,6 +60,9 @@ impl Relay {
         // Cargo runs tests in the package's folder, but people give paths
         // from the workspace's.
         let binary = PathBuf::from("..").join(binary);
+        // One at a time, until it has its port: another would find it free too.
+        static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _starting = STARTING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let folder = std::env::temp_dir().join(format!("hawk-client-test-{}-{port}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();

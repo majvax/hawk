@@ -165,7 +165,8 @@ pub struct Invite {
 pub struct User {
     pub id: i64,
     pub email: String,
-    pub is_admin: bool,
+    /// What it may do on the relay itself; `*` for everything.
+    pub relay: Vec<String>,
     /// Has a second factor.
     pub mfa: bool,
     pub email_verified: bool,

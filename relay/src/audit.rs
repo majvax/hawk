@@ -37,7 +37,8 @@ use tracing::{error, info, warn};
 
 use crate::AppState;
 use crate::api;
-use crate::auth::{self, AdminUser, CurrentUser};
+use crate::auth::{self, CurrentUser, Operator};
+use crate::relay_groups::Permission;
 use crate::db::{self, AuditFilter, Db, FactorKind, MachineRow, SessionOrigin};
 use crate::error::ApiError;
 use crate::metrics::METRICS;
@@ -74,6 +75,12 @@ pub enum Kind {
     MfaPolicyChanged,
     /// What it recommends to whoever installs a machine.
     RecommendationChanged,
+    /// Of those who run the relay (crate::relay_groups).
+    RelayGroupCreated,
+    RelayGroupChanged,
+    RelayGroupRemoved,
+    RelayGroupJoined,
+    RelayGroupLeft,
     /// By hand; scheduled ones are only in the log.
     BackupTaken,
     /// Where alerts about machines go (see crate::machine_alerts).
@@ -131,7 +138,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 61] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -148,6 +155,11 @@ impl Kind {
         Self::InviteRevoked,
         Self::MfaPolicyChanged,
         Self::RecommendationChanged,
+        Self::RelayGroupCreated,
+        Self::RelayGroupChanged,
+        Self::RelayGroupRemoved,
+        Self::RelayGroupJoined,
+        Self::RelayGroupLeft,
         Self::BackupTaken,
         Self::AlertWayAdded,
         Self::AlertWayRemoved,
@@ -208,6 +220,11 @@ impl Kind {
             Self::InviteRevoked => "invite_revoked",
             Self::MfaPolicyChanged => "mfa_policy_changed",
             Self::RecommendationChanged => "recommendation_changed",
+            Self::RelayGroupCreated => "relay_group_created",
+            Self::RelayGroupChanged => "relay_group_changed",
+            Self::RelayGroupRemoved => "relay_group_removed",
+            Self::RelayGroupJoined => "relay_group_joined",
+            Self::RelayGroupLeft => "relay_group_left",
             Self::BackupTaken => "backup_taken",
             Self::AlertWayAdded => "alert_way_added",
             Self::AlertWayRemoved => "alert_way_removed",
@@ -881,12 +898,13 @@ pub async fn list(
     page(&state, query.filter(Some(user_id), seen.map(|machine| machine.public_id).collect())?).await
 }
 
-/// Everything, for the admin.
+/// Everything, for those who may see it.
 pub async fn admin_list(
     State(state): State<AppState>,
-    _admin: AdminUser,
+    operator: Operator,
     Query(query): Query<AuditQuery>,
 ) -> Result<Json<EventPage>, ApiError> {
+    operator.may(Permission::ActivitySee)?;
     page(&state, query.filter(None, Vec::new())?).await
 }
 
@@ -904,6 +922,7 @@ pub(crate) mod tests {
     use crate::fleets::tests::{CONTROL, Home, OWNER, access};
     use crate::mfa::LoginTickets;
     use crate::registry::Registry;
+    use crate::relay_groups::{self, Powers};
     use crate::totp::SecretKey;
 
     pub(crate) fn test_state() -> (AppState, mpsc::Receiver<Event>) {
@@ -937,12 +956,13 @@ pub(crate) mod tests {
     /// it; 4 is the admin.
     async fn seed(db: &Db) {
         db.call(|conn| {
-            for (id, admin) in [(1, false), (2, false), (3, false), (4, true)] {
+            for id in 1..=4 {
                 conn.execute(
-                    "INSERT INTO users (id, email, password_hash, is_admin, created_at) VALUES (?1, ?2, 'x', ?3, 0)",
-                    rusqlite::params![id, format!("user{id}@example.com"), admin],
+                    "INSERT INTO users (id, email, password_hash, created_at) VALUES (?1, ?2, 'x', 0)",
+                    rusqlite::params![id, format!("user{id}@example.com")],
                 )?;
             }
+            relay_groups::give_everything(conn, 4)?;
             conn.execute(
                 "INSERT INTO machines (public_id, owner_id, name, hostname, key_fingerprint, created_at)
                  VALUES ('m1', 1, 'desk', 'desk', x'01', 0)",
@@ -977,9 +997,10 @@ pub(crate) mod tests {
         db.call(move |conn| db::insert_audit_events(conn, &events)).await.unwrap();
     }
 
-    pub(crate) fn current(user_id: i64, is_admin: bool) -> CurrentUser {
+    pub(crate) fn current(user_id: i64, admin: bool) -> CurrentUser {
+        let powers = if admin { Powers::EVERYTHING } else { Powers::default() };
         CurrentUser {
-            user: db::User { id: user_id, email: format!("user{user_id}@example.com"), is_admin },
+            user: db::User { id: user_id, email: format!("user{user_id}@example.com"), powers },
             session_id: user_id,
             step_up_at: None,
             account: AccountFlags { mfa: false, email_verified: true, mfa_required: false, passkeys: false },
@@ -1032,14 +1053,14 @@ pub(crate) mod tests {
         assert!(stranger.is_empty());
         assert_eq!(kinds_for(&state, 3, AuditQuery::default()).await, [("sign_in".to_owned(), Some(3))]);
 
-        let Json(all) = admin_list(State(state.clone()), AdminUser(current(4, true)), Query(AuditQuery::default()))
+        let Json(all) = admin_list(State(state.clone()), Operator(current(4, true)), Query(AuditQuery::default()))
             .await
             .unwrap();
         assert_eq!(all.events.len(), 8);
         assert_eq!(all.events[0].user_email, None);
         assert_eq!(all.events[1].user_email.as_deref(), Some("user3@example.com"));
 
-        // The admin extractor itself: a signed-in non-admin is refused.
+        // The admin extractor itself: an account with no say on the relay is refused.
         for (user_id, allowed) in [(3, false), (4, true)] {
             let token = format!("token-{user_id}");
             let hash = auth::token_hash(&token);
@@ -1053,7 +1074,7 @@ pub(crate) mod tests {
                 .unwrap();
             let (mut parts, ()) =
                 Request::builder().header("cookie", format!("hawk_session={token}")).body(()).unwrap().into_parts();
-            let admin = AdminUser::from_request_parts(&mut parts, &state).await;
+            let admin = Operator::from_request_parts(&mut parts, &state).await;
             assert_eq!(admin.is_ok(), allowed, "user {user_id}");
             assert!(allowed || matches!(admin, Err(ApiError::Forbidden)));
         }
@@ -1341,7 +1362,7 @@ pub(crate) mod tests {
     }
 
     async fn admin_page(state: &AppState, query: AuditQuery) -> Vec<EventView> {
-        let Json(page) = admin_list(State(state.clone()), AdminUser(current(4, true)), Query(query)).await.unwrap();
+        let Json(page) = admin_list(State(state.clone()), Operator(current(4, true)), Query(query)).await.unwrap();
         page.events
     }
 
@@ -1366,8 +1387,8 @@ pub(crate) mod tests {
             .db
             .call(|conn| {
                 conn.execute(
-                    "INSERT INTO users (id, email, password_hash, is_admin, created_at)
-                     VALUES (5, 'user5@example.com', 'x', 0, 0)",
+                    "INSERT INTO users (id, email, password_hash, created_at)
+                     VALUES (5, 'user5@example.com', 'x', 0)",
                     [],
                 )
             })

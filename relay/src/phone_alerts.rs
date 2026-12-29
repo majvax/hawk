@@ -266,8 +266,8 @@ mod tests {
             .db
             .call(|conn| {
                 conn.execute_batch(
-                    "INSERT INTO users (id, email, password_hash, is_admin, created_at)
-                     VALUES (1, 'you@example.com', 'x', 0, 0);
+                    "INSERT INTO users (id, email, password_hash, created_at)
+                     VALUES (1, 'you@example.com', 'x', 0);
                      INSERT INTO alert_ways (id, user_id, kind, name, address, created_at)
                      VALUES ('phone', 1, 'app', 'Phone', x'', 0), ('tablet', 1, 'app', 'Tablet', x'', 0);",
                 )

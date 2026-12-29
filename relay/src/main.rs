@@ -29,6 +29,7 @@ mod protocol;
 mod quality;
 mod recommended;
 mod registry;
+mod relay_groups;
 mod e2e;
 mod routes;
 mod saved_scripts;
@@ -656,6 +657,10 @@ async fn main() -> Result<(), String> {
         .route("/api/admin/users/{id}/disabled", post(api::set_user_disabled))
         .route("/api/admin/users/{id}/reset-mfa", post(mfa::admin_reset))
         .route("/api/admin/users/{id}/networks", delete(account_networks::admin_clear))
+        .route("/api/admin/groups", get(relay_groups::list).post(relay_groups::create))
+        .route("/api/admin/groups/{id}", put(relay_groups::update).delete(relay_groups::delete))
+        .route("/api/admin/groups/{id}/people", post(relay_groups::add_person))
+        .route("/api/admin/groups/{id}/people/{user}", delete(relay_groups::remove_person))
         .route("/api/admin/policy", get(mfa::get_policy).put(mfa::set_policy))
         .route("/api/admin/invites", get(api::list_invites).post(api::create_invite))
         .route("/api/admin/invites/{id}", delete(api::delete_invite))
