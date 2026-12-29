@@ -4214,6 +4214,34 @@ a.btn {
 }
 
 /* Who runs the relay, on the Admin page. */
+.setting {
+  align-items: flex-start;
+  justify-items: start;
+}
+
+.setting-typed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.setting-typed .num {
+  width: 110px;
+}
+
+.setting-typed .setting-networks {
+  flex: 1 1 260px;
+}
+
+.setting-changed {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 .relay-group {
   padding: 12px;
   border: 1px solid var(--line);

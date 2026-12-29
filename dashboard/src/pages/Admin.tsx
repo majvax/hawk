@@ -4,33 +4,22 @@ import {
   type AdminUserRow,
   type CreatedInvite,
   type PendingInvite,
-  type Policy,
   type User,
   clearUserNetworks,
   createInvite,
   deleteInvite,
   formatTime,
-  getPolicy,
   inviteUrl,
   listInvites,
   listUsers,
   resetUserMfa,
-  setPolicy,
   setUserDisabled,
 } from "../api.js";
-import { CAN_BE_STRICTER, nameOf, recommending } from "../recommended.js";
 import { mayOnRelay } from "../relayGroups.js";
 import { ActivityTable } from "./Activity.js";
 import { RelayGroupsSection } from "./RelayGroups.js";
-import { Alert, CodeBlock, ConfirmButton, Dot, Metric, Segmented, Tag, errorMessage } from "../ui.js";
-
-// In days; 0 turns it off. The relay takes any number up to 30.
-const TRUST_CHOICES: readonly (readonly [string, string])[] = [
-  ["0", "Never"],
-  ["1", "1 day"],
-  ["7", "7 days"],
-  ["30", "30 days"],
-];
+import { RelaySettingsSections } from "./RelaySettings.js";
+import { Alert, CodeBlock, ConfirmButton, Dot, Metric, Tag, errorMessage } from "../ui.js";
 
 // Running the relay: each part for those who may (relay/src/relay_groups.rs).
 export function AdminPage({ me, onAccountChanged }: { me: User; onAccountChanged: () => void }): JSX.Element {
@@ -39,23 +28,20 @@ export function AdminPage({ me, onAccountChanged }: { me: User; onAccountChanged
   const [users, setUsers] = useState<AdminUserRow[] | null>(null);
   const [invites, setInvites] = useState<PendingInvite[] | null>(null);
   const [created, setCreated] = useState<CreatedInvite | null>(null);
-  const [policy, setPolicyShown] = useState<Policy | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
-      const [nextUsers, nextInvites, nextPolicy] = await Promise.all([
+      const [nextUsers, nextInvites] = await Promise.all([
         seesUsers ? listUsers() : null,
         invitesPeople ? listInvites() : null,
-        seesSettings ? getPolicy() : null,
       ]);
       setUsers(nextUsers);
       setInvites(nextInvites);
-      setPolicyShown(nextPolicy);
     } catch (caught) {
       setError(errorMessage(caught, "failed to load"));
     }
-  }, [seesUsers, invitesPeople, seesSettings]);
+  }, [seesUsers, invitesPeople]);
 
   useEffect(() => {
     void refresh();
@@ -165,78 +151,7 @@ export function AdminPage({ me, onAccountChanged }: { me: User; onAccountChanged
         </section>
       )}
 
-      {seesSettings && (
-        <section className="section">
-          <div className="section-aside">
-            <h2>Two-factor policy</h2>
-            <p>
-              Required, an account without a second factor can only set one up after signing in. Turn it on once your
-              own account has one. A trusted browser signs in without it; shortening that applies to those already
-              trusted.
-            </p>
-          </div>
-          <div className="section-main">
-            <label className="cell" style={{ gap: 8 }}>
-              <input
-                type="checkbox"
-                checked={policy?.requireMfa ?? false}
-                disabled={policy === null || !may("settings.security")}
-                onChange={(e) => {
-                  const requireMfa = e.target.checked;
-                  void run(async () => setPolicyShown(await setPolicy({ requireMfa })))();
-                }}
-              />
-              Require two-factor authentication for every account
-            </label>
-            {policy?.trustedDeviceDays !== undefined && may("settings.security") && (
-              <div className="field" style={{ alignItems: "flex-start" }}>
-                <span className="label">Browsers can be trusted for</span>
-                <Segmented
-                  label="Browsers can be trusted for"
-                  options={TRUST_CHOICES}
-                  value={String(policy.trustedDeviceDays)}
-                  onChange={(days) =>
-                    void run(async () => setPolicyShown(await setPolicy({ trustedDeviceDays: Number(days) })))()
-                  }
-                />
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-
-      {seesSettings && (
-        <section className="section">
-          <div className="section-aside">
-            <h2>New machines</h2>
-            <p>
-              What setup recommends to whoever adds a machine to this relay. It can only be stricter than Hawk's own, they
-              can still choose otherwise, and machines already here keep what they have.
-            </p>
-          </div>
-          <div className="section-main">
-            {!may("settings.machines") && <p className="prose">You can't change these.</p>}
-            {policy !== null &&
-              may("settings.machines") &&
-              CAN_BE_STRICTER.map(({ key, label, values, hawk }) => (
-                <div key={key} className="field" style={{ alignItems: "flex-start" }}>
-                  <span className="label">{label}</span>
-                  <Segmented
-                    label={label}
-                    options={[[hawk, "As Hawk does"], ...values.map(([value, name]): [string, string] => [value, name])]}
-                    value={policy.recommended[key] ?? hawk}
-                    onChange={(value) =>
-                      void run(async () =>
-                        setPolicyShown(await setPolicy({ recommended: recommending(policy.recommended, key, value) })),
-                      )()
-                    }
-                  />
-                  <span className="field-hint">Hawk: {nameOf(key, hawk).toLowerCase()}.</span>
-                </div>
-              ))}
-          </div>
-        </section>
-      )}
+      {seesSettings && <RelaySettingsSections run={run} />}
 
       {seesUsers && (
         <section className="section">
