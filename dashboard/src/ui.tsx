@@ -139,19 +139,21 @@ export function CodeBlock({ value, big = false }: { value: string; big?: boolean
   );
 }
 
-// A destructive button that asks twice: the first click arms it, the second
-// within a few seconds goes through. Saves a native confirm() dialog.
+// A button that asks twice, red unless it's `plain`: the first click arms it,
+// the second within a few seconds goes through. Saves a native confirm() dialog.
 export function ConfirmButton({
   children,
   confirmLabel,
   onConfirm,
   small = false,
+  plain = false,
   disabled = false,
 }: {
   children: ReactNode;
   confirmLabel: string;
   onConfirm: () => void;
   small?: boolean;
+  plain?: boolean;
   disabled?: boolean;
 }): JSX.Element {
   const [armed, setArmed] = useState(false);
@@ -161,7 +163,7 @@ export function ConfirmButton({
     return () => window.clearTimeout(timer);
   }, [armed]);
 
-  const className = ["btn", "btn-danger", small && "btn-sm", armed && "armed"].filter(Boolean).join(" ");
+  const className = ["btn", plain ? armed && "btn-primary" : "btn-danger", small && "btn-sm", armed && "armed"].filter(Boolean).join(" ");
   return (
     <button
       type="button"

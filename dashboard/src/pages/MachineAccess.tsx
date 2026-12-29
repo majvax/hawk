@@ -16,12 +16,15 @@ import { type EnrollmentCheck, checkEnrollment } from "../security/e2e.js";
 import { type Fleet, Permissions, type Place } from "../security/fleet.js";
 import type { Identity } from "../security/keys.js";
 import {
+  type Made,
   type Share,
   addMachine,
+  change,
   newId,
   readList,
   removeMachine,
   share,
+  shareFields,
   sharesOf,
   unixSeconds,
   unshare,
@@ -41,6 +44,7 @@ import {
   recipient,
 } from "./People.js";
 import { PermissionPicker } from "./PermissionPicker.js";
+import { Proposals, ProposedNote, TakesAnother } from "./Proposals.js";
 import { Waiting } from "./Waiting.js";
 
 export function SharingPanel({ machine, identity }: { machine: Machine; identity: Identity }): JSX.Element {
@@ -57,6 +61,7 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
   const [error, setError] = useState<string | null>(null);
   const [keyChange, setKeyChange] = useState<KeyChangedError["change"] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [proposed, setProposed] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const shares = fleet === null ? null : sharesOf(fleet, machine.id);
   const place: Place = `machine:${machine.id}`;
@@ -86,12 +91,13 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
     return () => window.clearInterval(timer);
   }, [refresh]);
 
-  const run = async (action: (fleet: Fleet) => Promise<unknown>): Promise<boolean> => {
+  const run = async (action: (fleet: Fleet) => Promise<Made>): Promise<boolean> => {
     if (fleet === null) return false;
     setError(null);
+    setProposed(false);
     setBusy(true);
     try {
-      await action(fleet);
+      setProposed((await action(fleet)) === "proposed");
       await refresh();
       return true;
     } catch (caught) {
@@ -143,7 +149,7 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
       if (!fleet.gives(me, "access.share", [before && fleet.groups.get(before.id), given], unixSeconds(), limits.until)) {
         throw new Error("that's more than you have here yourself, or for longer");
       }
-      await share(identity, fleet, { id, machine: machine.id, ...to, ...limits, permissions, once });
+      return share(identity, fleet, { id, machine: machine.id, ...to, ...limits, permissions, once });
     });
     if (done) reset();
   };
@@ -155,10 +161,25 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
   };
 
   const now = Date.now() / 1000;
+  // Whose key it is doesn't matter yet: the owner has no share.
+  const another = ((): boolean => {
+    if (fleet === null || email.trim() === "") return false;
+    try {
+      const before = editing ?? sharesOf(fleet, machine.id).find((share) => share.address === email.trim().toLowerCase());
+      const to = before ?? { id: "new", person: fleet.owner, address: email.trim() };
+      const limits = limitsOf(term, unixSeconds());
+      const { id, person, address } = to;
+      const fields = shareFields(fleet, { id, person, address, machine: machine.id, ...limits, permissions, once });
+      return fleet.allows(me, "share", fields, unixSeconds()) === "with another";
+    } catch {
+      return false;
+    }
+  })();
 
   return (
     <div className="pane-body">
       {error !== null && <Alert>{error}</Alert>}
+      {proposed && <ProposedNote where="here and under Fleets" />}
       {keyChange !== null && (
         <KeyChanged
           change={keyChange}
@@ -169,6 +190,16 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
         />
       )}
 
+      {fleet !== null && (
+        <Proposals
+          fleet={fleet}
+          me={me}
+          busy={busy}
+          machineName={() => machine.name}
+          only={({ kind, fields }) => kind === "share" && fields.get("machine") === machine.id}
+          onChange={async (kind, fields) => ((await run((fleet) => change(identity, fleet.id, kind, fields))) ? "made" : null)}
+        />
+      )}
       <Waiting machines={[machine]} one />
 
       <div className="block">
@@ -294,6 +325,7 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
           </label>
         </div>
         <PermissionPicker value={permissions} onChange={setPermissions} fits={fits} most={most} />
+        {fleet !== null && <TakesAnother fleet={fleet} me={me} when={another} />}
         <div className="form-row tight">
           <button type="submit" className="btn btn-primary" disabled={busy || fleet === null}>
             {busy ? "Signing…" : editing === null ? "Share" : "Save"}

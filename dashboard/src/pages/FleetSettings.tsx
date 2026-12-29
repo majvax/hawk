@@ -3,6 +3,8 @@ import { type JSX, useState } from "react";
 
 import { FLEET_SETTINGS, inherited, others, saidOf, valueName, withSetting } from "../fleetSettings.js";
 import { type Fleet, type Settings, loosens, writeSettings } from "../security/fleet.js";
+import type { Made } from "../security/lists.js";
+import { TakesAnother } from "./Proposals.js";
 
 const NOTHING = "";
 
@@ -11,6 +13,7 @@ export function FleetSettings({
   id,
   mayChange,
   mayLoosen,
+  me,
   busy,
   onSave,
 }: {
@@ -18,8 +21,9 @@ export function FleetSettings({
   id: string;
   mayChange: boolean;
   mayLoosen: boolean;
+  me: string;
   busy: boolean;
-  onSave: (settings: string) => Promise<boolean>;
+  onSave: (settings: string) => Promise<Made | null>;
 }): JSX.Element {
   const now: Settings = fleet.fleets.get(id)?.settings ?? new Map();
   const [draft, setDraft] = useState<Settings | null>(null);
@@ -29,7 +33,7 @@ export function FleetSettings({
   const unknown = others(settings);
 
   const save = async (): Promise<void> => {
-    if (await onSave(writeSettings(settings))) setDraft(null);
+    if ((await onSave(writeSettings(settings))) !== null) setDraft(null);
   };
 
   return (
@@ -94,6 +98,7 @@ export function FleetSettings({
           ))}
         </div>
       )}
+      <TakesAnother fleet={fleet} me={me} when={changes.length > 0 && !refused && loosens(settings, now)} />
       {refused && <span className="warn">Letting people do more takes “Loosen settings”, which you don't have here.</span>}
       {mayChange && (
         <div className="form-row tight">

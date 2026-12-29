@@ -19,7 +19,7 @@ use hawk_client::client::{Client, News, Numbers, Settings};
 use hawk_client::crypto::{AesKey, counter_nonce, from_base64, to_base64};
 use hawk_client::enrollment::Code;
 use hawk_client::fleet::{Fleet, Permissions};
-use hawk_client::fleets::{self, FleetError, List};
+use hawk_client::fleets::{self, FleetError, List, Made};
 use hawk_client::protocol::{Command, Event, InputEvent, Machine};
 use hawk_client::socket::{self, Incoming, Receiver};
 use hawk_client::tls::Pin;
@@ -671,6 +671,20 @@ async fn the_relay_takes_what_who_may_signs() {
     assert!(shared[0].permissions == share.permissions && shared[0].single_view && !shared[0].owner);
     assert_eq!(shared[0].access_expires_at, ends);
     trust::check(&friend.identity, &shared[0], &list.fleet, Some(me.identity.public_key())).unwrap();
+
+    // With a second person for all that's large, more is only proposed.
+    let rule = [("machines", "1"), ("hours", "24")];
+    let made = fleets::change(&api, &me.identity, &mut list, now(), "second-person", &rule).await.unwrap();
+    assert_eq!(made, Made::Now);
+    let more = fleets::Share { permissions: Permissions::parse("power.lock").unwrap(), ..share.clone() };
+    assert_eq!(fleets::share(&api, &me.identity, &mut list, now(), &more).await.unwrap(), Made::Proposed);
+    assert_eq!(fleets::shares(&list.fleet, &share.machine), [share.clone()]);
+    let number = list.fleet.number.to_string();
+    let about = [("proposal", number.as_str())];
+    let early = fleets::change(&api, &me.identity, &mut list, now(), "agree", &about).await;
+    assert!(matches!(early, Err(FleetError::Refused(hawk_client::fleet::Refused::NotAllowed))), "{early:?}");
+    fleets::change(&api, &me.identity, &mut list, now(), "drop", &about).await.unwrap();
+    assert!(list.fleet.proposals.is_empty());
 
     fleets::change(&api, &me.identity, &mut list, now(), "remove-group", &[("id", &share.id)]).await.unwrap();
     assert_eq!(fleets::shares(&list.fleet, &share.machine), []);

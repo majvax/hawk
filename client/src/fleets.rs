@@ -102,8 +102,16 @@ pub async fn own(api: &Api, identity: &Identity, email: &str, now: i64) -> Resul
     List::read(&[first])
 }
 
-/// Signs a change and has the relay keep it. It takes a recently proved
-/// second factor. Again, after what somebody else changed meanwhile.
+/// Whether a change counts now, or once somebody else agrees to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Made {
+    Now,
+    Proposed,
+}
+
+/// Signs a change and has the relay keep it, or proposes it if it takes a
+/// second person. It takes a recently proved second factor. Again, after what
+/// somebody else changed meanwhile.
 pub async fn change(
     api: &Api,
     identity: &Identity,
@@ -111,12 +119,18 @@ pub async fn change(
     now: i64,
     kind: &str,
     fields: &[(&str, &str)],
-) -> Result<(), FleetError> {
+) -> Result<Made, FleetError> {
     let key = to_base64(identity.public_key());
     let path = format!("/api/fleets/{}/changes", list.fleet.id);
     let mut tries = 0;
     loop {
-        let signed = identity.sign(list.fleet.next(&key, now, kind, fields));
+        let (made, statement) = if list.fleet.takes_another(&key, now, kind, fields) {
+            let fields = [&[("what", kind)], fields].concat();
+            (Made::Proposed, list.fleet.next(&key, now, "propose", &fields))
+        } else {
+            (Made::Now, list.fleet.next(&key, now, kind, fields))
+        };
+        let signed = identity.sign(statement);
         let mut after = list.fleet.clone();
         // Before anyone else is asked: what isn't allowed isn't sent.
         let fits = after.add(&signed);
@@ -126,7 +140,7 @@ pub async fn change(
                 Err(error) => return Err(error.into()),
                 Ok(()) => {
                     list.fleet = after;
-                    return Ok(());
+                    return Ok(made);
                 }
             }
         }
@@ -160,7 +174,8 @@ pub async fn add_machine(
 ) -> Result<(), FleetError> {
     let proof = machine.public_key.as_ref().zip(machine.enroll_binding.as_ref());
     let (key, _) = proof.filter(|(key, binding)| code.was_used_by(key, binding)).ok_or(FleetError::NotEnrolled)?;
-    change(api, identity, list, now, "add-machine", &[("id", &machine.id), ("key", key), ("into", into)]).await
+    change(api, identity, list, now, "add-machine", &[("id", &machine.id), ("key", key), ("into", into)]).await?;
+    Ok(())
 }
 
 /// One person's access to one machine.
@@ -178,6 +193,25 @@ pub struct Share {
     pub until: Option<i64>,
     /// It ends when they leave.
     pub once: bool,
+}
+
+impl Share {
+    /// For a change of the kind `share`.
+    pub fn fields(&self, fleet: &Fleet) -> Result<Vec<(&'static str, String)>, FleetError> {
+        let key = fleet.machines.get(&self.machine).ok_or(FleetError::Refused(Refused::Unfit))?.key.clone();
+        let time = |time: Option<i64>| time.map_or_else(|| "-".to_owned(), |time| time.to_string());
+        Ok(vec![
+            ("id", self.id.clone()),
+            ("machine", self.machine.clone()),
+            ("key", key),
+            ("person", self.person.clone()),
+            ("address", self.address.clone()),
+            ("permissions", self.permissions.to_string()),
+            ("from", time(self.from)),
+            ("until", time(self.until)),
+            ("once", if self.once { "1" } else { "0" }.to_owned()),
+        ])
+    }
 }
 
 /// Those of a machine, by address.
@@ -209,21 +243,9 @@ pub async fn share(
     list: &mut List,
     now: i64,
     share: &Share,
-) -> Result<(), FleetError> {
-    let key = list.fleet.machines.get(&share.machine).ok_or(FleetError::Refused(Refused::Unfit))?.key.clone();
-    let time = |time: Option<i64>| time.map_or_else(|| "-".to_owned(), |time| time.to_string());
-    let (permissions, from, until) = (share.permissions.to_string(), time(share.from), time(share.until));
-    let fields = [
-        ("id", share.id.as_str()),
-        ("machine", &share.machine),
-        ("key", &key),
-        ("person", &share.person),
-        ("address", &share.address),
-        ("permissions", &permissions),
-        ("from", &from),
-        ("until", &until),
-        ("once", if share.once { "1" } else { "0" }),
-    ];
+) -> Result<Made, FleetError> {
+    let fields = share.fields(&list.fleet)?;
+    let fields: Vec<_> = fields.iter().map(|(name, value)| (*name, value.as_str())).collect();
     change(api, identity, list, now, "share", &fields).await
 }
 

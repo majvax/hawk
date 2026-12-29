@@ -149,6 +149,12 @@ FleetSaid saidBy(InnerFleet? fleet) => {
 String writeSettings(FleetSaid said) =>
     [for (final key in said.keys.toList()..sort()) '${said[key]!.looser ? '+' : ''}$key=${said[key]!.value}'].join(',');
 
+FleetSaid readSettings(String text) => {
+  for (final line in text.split(','))
+    if (line.indexOf('=') case final at when at > 0)
+      line.substring(line.startsWith('+') ? 1 : 0, at): (value: line.substring(at + 1), looser: line.startsWith('+')),
+};
+
 /// Those it says that this app doesn't know; they stay as they are.
 List<String> others(FleetSaid said) => [
   for (final key in said.keys)

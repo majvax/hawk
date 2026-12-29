@@ -360,6 +360,7 @@ pub struct Enrollment {
 
 /// One top fleet, as its list has it (client/src/fleet.rs). Keys are base64,
 /// and times Unix seconds.
+#[frb]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fleet {
     pub id: String,
@@ -372,6 +373,52 @@ pub struct Fleet {
     pub fleets: Vec<InnerFleet>,
     pub machines: Vec<ListedMachine>,
     pub groups: Vec<Group>,
+    /// What takes a second person; None for nothing.
+    pub second_person: Option<SecondPerson>,
+    /// Those that aren't over, the oldest first.
+    #[frb(default = "const []")]
+    pub proposals: Vec<Proposal>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SecondPerson {
+    /// Giving access to so many.
+    pub machines: i64,
+    /// After how many the owner may go ahead alone.
+    pub hours: i64,
+}
+
+/// A large change that waits for a second person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Proposal {
+    pub number: i64,
+    /// Whose it is: their key.
+    pub by: String,
+    pub time: i64,
+    /// As for [`Client::change_fleet`].
+    pub kind: String,
+    pub fields: HashMap<String, String>,
+    /// Whether this account may, now.
+    pub may_agree: bool,
+    pub may_drop: bool,
+    /// When whoever made it may go ahead by themselves; None if they can't.
+    pub alone_from: Option<i64>,
+}
+
+/// Whether a change to a fleet counts now, or once somebody else agrees to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Made {
+    Now,
+    Proposed,
+}
+
+impl From<fleets::Made> for Made {
+    fn from(made: fleets::Made) -> Self {
+        match made {
+            fleets::Made::Now => Self::Now,
+            fleets::Made::Proposed => Self::Proposed,
+        }
+    }
 }
 
 #[frb]
@@ -430,6 +477,18 @@ pub struct Fleets {
 }
 
 fn fleet_shown(fleet: &hawk_client::fleet::Fleet, me: &str) -> Fleet {
+    let now = unix_seconds();
+    let whole = |number: u64| i64::try_from(number).unwrap_or(i64::MAX);
+    let proposals = fleet.proposals.iter().filter(|(_, proposal)| now < proposal.ends()).map(|(number, proposal)| Proposal {
+        number: whole(*number),
+        by: proposal.by.clone(),
+        time: proposal.time,
+        kind: proposal.kind.clone(),
+        fields: proposal.fields.clone().into_iter().collect(),
+        may_agree: fleet.may_agree(*number, me, now),
+        may_drop: fleet.may_drop(*number, me, now),
+        alone_from: fleet.alone_from(*number),
+    });
     let group = |(id, group): (&String, &hawk_client::fleet::Group)| Group {
         id: id.clone(),
         name: match &group.kind {
@@ -473,6 +532,10 @@ fn fleet_shown(fleet: &hawk_client::fleet::Fleet, me: &str) -> Fleet {
         fleets: inner.collect(),
         machines: machines.collect(),
         groups: fleet.groups.iter().map(group).collect(),
+        second_person: fleet
+            .second
+            .map(|second| SecondPerson { machines: whole(second.machines), hours: second.hours }),
+        proposals: proposals.collect(),
     }
 }
 
@@ -594,6 +657,13 @@ pub struct Share {
     pub once: bool,
     /// They did.
     pub used: bool,
+}
+
+fn to_give(machine: String, share: Share) -> Result<fleets::Share, RelayError> {
+    let wrong = || RelayError { message: "that isn't something to allow".into(), step_up: false };
+    let permissions = Permissions::parse(&share.permissions.join(",")).ok_or_else(wrong)?;
+    let Share { id, person, address, from, until, once, .. } = share;
+    Ok(fleets::Share { id, machine, person, address, permissions, from, until, once })
 }
 
 /// One relay, and the account signed in to it.
@@ -1025,10 +1095,10 @@ impl Client {
     }
 
     /// Signs a change to it and has the relay keep it.
-    async fn change(&self, mut list: List, kind: &str, fields: &[(&str, &str)]) -> Result<(), RelayError> {
-        fleets::change(&self.api, &self.identity()?, &mut list, unix_seconds(), kind, fields).await?;
+    async fn change(&self, mut list: List, kind: &str, fields: &[(&str, &str)]) -> Result<Made, RelayError> {
+        let made = fleets::change(&self.api, &self.identity()?, &mut list, unix_seconds(), kind, fields).await?;
         self.learn(&list);
-        Ok(())
+        Ok(made.into())
     }
 
     fn learn(&self, list: &List) {
@@ -1077,15 +1147,30 @@ impl Client {
     }
 
     /// Signs a change to a fleet, by the names client/src/fleet.rs has for
-    /// them: what the list wouldn't take isn't sent.
+    /// them: what the list wouldn't take isn't sent, and what takes a second
+    /// person is proposed.
     pub async fn change_fleet(
         &self,
         fleet: String,
         kind: String,
         fields: Vec<(String, String)>,
-    ) -> Result<(), RelayError> {
+    ) -> Result<Made, RelayError> {
         let fields: Vec<(&str, &str)> = fields.iter().map(|(name, value)| (&**name, &**value)).collect();
         self.change(self.list(&fleet).await?, &kind, &fields).await
+    }
+
+    /// Whether [`Client::change_fleet`] would only propose this, by the list
+    /// as it was last read here.
+    pub async fn takes_another(
+        &self,
+        fleet: String,
+        kind: String,
+        fields: Vec<(String, String)>,
+    ) -> Result<bool, RelayError> {
+        let fields: Vec<(&str, &str)> = fields.iter().map(|(name, value)| (&**name, &**value)).collect();
+        let me = to_base64(self.identity()?.public_key());
+        let lists = self.lists.lock().await;
+        Ok(lists.get(&fleet).is_some_and(|list| list.fleet.takes_another(&me, unix_seconds(), &kind, &fields)))
     }
 
     /// Whether the machine with this key had that code, going by its proof.
@@ -1109,12 +1194,12 @@ impl Client {
         key: String,
     ) -> Result<(), RelayError> {
         let fields = [("id", &*machine), ("key", &*key), ("into", &*into)];
-        self.change(self.list(&fleet).await?, "add-machine", &fields).await
+        self.change(self.list(&fleet).await?, "add-machine", &fields).await.map(drop)
     }
 
     /// Takes it out, and with it everyone's access.
     pub async fn remove_machine(&self, fleet: String, machine: String) -> Result<(), RelayError> {
-        self.change(self.list(&fleet).await?, "remove-machine", &[("id", &machine)]).await
+        self.change(self.list(&fleet).await?, "remove-machine", &[("id", &machine)]).await.map(drop)
     }
 
     /// The key a machine has in its fleet's list, base64. None if it isn't
@@ -1143,20 +1228,33 @@ impl Client {
 
     /// Gives someone access to a machine, in place of the share with the same
     /// id if there is one.
-    pub async fn share(&self, fleet: String, machine: String, share: Share) -> Result<(), RelayError> {
-        let wrong = || RelayError { message: "that isn't something to allow".into(), step_up: false };
-        let permissions = Permissions::parse(&share.permissions.join(",")).ok_or_else(wrong)?;
-        let Share { id, person, address, from, until, once, .. } = share;
-        let share = fleets::Share { id, machine, person, address, permissions, from, until, once };
+    pub async fn share(&self, fleet: String, machine: String, share: Share) -> Result<Made, RelayError> {
+        let share = to_give(machine, share)?;
         let mut list = self.list(&fleet).await?;
-        fleets::share(&self.api, &self.identity()?, &mut list, unix_seconds(), &share).await?;
+        let made = fleets::share(&self.api, &self.identity()?, &mut list, unix_seconds(), &share).await?;
         self.learn(&list);
-        Ok(())
+        Ok(made.into())
+    }
+
+    /// As [`Client::takes_another`], for [`Client::share`].
+    pub async fn share_takes_another(
+        &self,
+        fleet: String,
+        machine: String,
+        share: Share,
+    ) -> Result<bool, RelayError> {
+        let share = to_give(machine, share)?;
+        let me = to_base64(self.identity()?.public_key());
+        let lists = self.lists.lock().await;
+        let Some(list) = lists.get(&fleet) else { return Ok(false) };
+        let fields = share.fields(&list.fleet)?;
+        let fields: Vec<_> = fields.iter().map(|(name, value)| (*name, value.as_str())).collect();
+        Ok(list.fleet.takes_another(&me, unix_seconds(), "share", &fields))
     }
 
     /// Takes a share back.
     pub async fn unshare(&self, fleet: String, share: String) -> Result<(), RelayError> {
-        self.change(self.list(&fleet).await?, "remove-group", &[("id", &share)]).await
+        self.change(self.list(&fleet).await?, "remove-group", &[("id", &share)]).await.map(drop)
     }
 
     /// For a new fleet, group or [`Share`].

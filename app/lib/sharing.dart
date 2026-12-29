@@ -8,6 +8,7 @@ import 'main.dart';
 import 'people.dart';
 import 'permission_picker.dart';
 import 'permissions.dart';
+import 'proposals.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
@@ -42,6 +43,9 @@ class _SharingPanelState extends State<SharingPanel> {
   String? _error;
   bool _busy = false;
 
+  /// What was just signed is only proposed.
+  bool _proposed = false;
+
   KeyChanged? _changed;
 
   /// The one the form is about, if it isn't a new one.
@@ -50,6 +54,7 @@ class _SharingPanelState extends State<SharingPanel> {
   Term _term = const Term();
   bool _once = false;
   final _formKey = GlobalKey();
+  final _noteKey = GlobalKey();
 
   Client get _client => widget.client;
   String get _fleet => widget.machine.fleet!;
@@ -60,6 +65,7 @@ class _SharingPanelState extends State<SharingPanel> {
   @override
   void initState() {
     super.initState();
+    _email.addListener(() => setState(() {}));
     unawaited(_load());
     // Shares get used up, and are changed on other devices.
     _refresh = Timer.periodic(const Duration(seconds: 30), (_) => _load());
@@ -86,19 +92,24 @@ class _SharingPanelState extends State<SharingPanel> {
     }
   }
 
-  /// Whether it was done.
-  Future<bool> _run(Future<void> Function() act) async {
+  /// Null if it wasn't done.
+  Future<Made?> _run(Future<Made> Function() act) async {
     setState(() {
       _busy = true;
       _error = null;
+      _proposed = false;
     });
     try {
-      final done = await confirmed(context, _client, () async {
-        await act();
-        return true;
-      });
-      if (done ?? false) await _load();
-      return done ?? false;
+      final made = await confirmed(context, _client, act);
+      if (made != null) await _load();
+      if (mounted) setState(() => _proposed = made == Made.proposed);
+      // That's said at the top, with what was proposed.
+      if (_proposed) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_noteKey.currentContext case final note?) unawaited(Scrollable.ensureVisible(note));
+        });
+      }
+      return made;
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -106,18 +117,22 @@ class _SharingPanelState extends State<SharingPanel> {
           if (error is KeyChanged) _changed = error;
         });
       }
-      return false;
+      return null;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<bool> _give(Share share) => _run(() => _client.share(fleet: _fleet, machine: widget.machine.id, share: share));
+  Future<Made?> _give(Share share) =>
+      _run(() => _client.share(fleet: _fleet, machine: widget.machine.id, share: share));
 
-  Future<bool> _revoke(Share share) => _run(() => _client.unshare(fleet: _fleet, share: share.id));
+  Future<Made?> _revoke(Share share) => _run(() async {
+    await _client.unshare(fleet: _fleet, share: share.id);
+    return Made.now;
+  });
 
   /// Pushes a temporary share's end back by an hour, from now if it's over.
-  Future<bool> _extend(Share share) {
+  Future<Made?> _extend(Share share) {
     final end = share.until!;
     final now = unixSeconds();
     return _give(_as(share, until: (end > now ? end : now) + 3600));
@@ -181,7 +196,7 @@ class _SharingPanelState extends State<SharingPanel> {
       final (:address, :key) = await personBy(_client, email);
       // One share for each person: another takes its place.
       final before = editing ?? _shares?.where((share) => share.address == address).firstOrNull;
-      await _client.share(
+      return _client.share(
         fleet: _fleet,
         machine: widget.machine.id,
         share: Share(
@@ -196,7 +211,39 @@ class _SharingPanelState extends State<SharingPanel> {
         ),
       );
     });
-    if (done && mounted) _reset();
+    if (done != null && mounted) _reset();
+  }
+
+  /// Beside the form; what doesn't fit is said on saving.
+  Widget _takesAnother(Fleet fleet) {
+    final email = _email.text.trim().toLowerCase();
+    Share? share;
+    try {
+      final before = _editing ?? _shares?.where((share) => share.address == email).firstOrNull;
+      final limits = _term.limits;
+      if (email.isNotEmpty && _permissions.isNotEmpty) {
+        share = Share(
+          id: before?.id ?? 'new',
+          // Whose key it is doesn't matter yet: the owner has no share.
+          person: before?.person ?? fleet.owner,
+          address: email,
+          permissions: _permissions,
+          from: limits.from,
+          until: limits.until,
+          once: _once,
+          used: false,
+        );
+      }
+    } catch (_) {
+      // The dates.
+    }
+    return TakesAnother(
+      fleet,
+      about: share == null
+          ? null
+          : [share.id, share.address, ...share.permissions, share.from, share.until, share.once].join(' '),
+      ask: () => _client.shareTakesAnother(fleet: _fleet, machine: widget.machine.id, share: share!),
+    );
   }
 
   String get _place => 'machine:${widget.machine.id}';
@@ -221,6 +268,20 @@ class _SharingPanelState extends State<SharingPanel> {
               _changed = null;
               if (trusted) _error = null;
             }),
+          ),
+        if (_proposed)
+          Padding(
+            key: _noteKey,
+            padding: const EdgeInsets.only(bottom: 16),
+            child: const Said('$proposedText here and under Fleets.'),
+          ),
+        if (_list case final fleet?)
+          ProposalsBlock(
+            fleet,
+            busy: _busy,
+            nameOfMachine: (_) => widget.machine.name,
+            only: (proposal) => proposal.kind == 'share' && proposal.fields['machine'] == widget.machine.id,
+            onChange: (kind, fields) => _run(() => _client.changeFleet(fleet: _fleet, kind: kind, fields: fields)),
           ),
         WaitingBlock([widget.machine], one: true),
         Block(
@@ -347,6 +408,7 @@ class _SharingPanelState extends State<SharingPanel> {
           most: widget.machine.mine ? null : widget.machine.permissions,
           onChanged: (permissions) => setState(() => _permissions = permissions),
         ),
+        if (_list case final fleet?) _takesAnother(fleet),
         Wrap(
           spacing: 8,
           runSpacing: 8,

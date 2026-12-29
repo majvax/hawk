@@ -96,6 +96,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ResultCopy dco_decode_box_autoadd_result_copy(dynamic raw);
 
   @protected
+  SecondPerson dco_decode_box_autoadd_second_person(dynamic raw);
+
+  @protected
   Share dco_decode_box_autoadd_share(dynamic raw);
 
   @protected
@@ -177,6 +180,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<Proposal> dco_decode_list_proposal(dynamic raw);
+
+  @protected
   List<(String, PlatformInt64)> dco_decode_list_record_string_i_64(dynamic raw);
 
   @protected
@@ -221,6 +227,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Machine dco_decode_machine(dynamic raw);
 
   @protected
+  Made dco_decode_made(dynamic raw);
+
+  @protected
   Member dco_decode_member(dynamic raw);
 
   @protected
@@ -242,6 +251,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Placed? dco_decode_opt_box_autoadd_placed(dynamic raw);
 
   @protected
+  SecondPerson? dco_decode_opt_box_autoadd_second_person(dynamic raw);
+
+  @protected
   WaitingScripts? dco_decode_opt_box_autoadd_waiting_scripts(dynamic raw);
 
   @protected
@@ -261,6 +273,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PowerAction dco_decode_power_action(dynamic raw);
+
+  @protected
+  Proposal dco_decode_proposal(dynamic raw);
 
   @protected
   (String, PlatformInt64) dco_decode_record_string_i_64(dynamic raw);
@@ -285,6 +300,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScriptEvent dco_decode_script_event(dynamic raw);
+
+  @protected
+  SecondPerson dco_decode_second_person(dynamic raw);
 
   @protected
   Share dco_decode_share(dynamic raw);
@@ -399,6 +417,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ResultCopy sse_decode_box_autoadd_result_copy(SseDeserializer deserializer);
 
   @protected
+  SecondPerson sse_decode_box_autoadd_second_person(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Share sse_decode_box_autoadd_share(SseDeserializer deserializer);
 
   @protected
@@ -488,6 +511,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<Proposal> sse_decode_list_proposal(SseDeserializer deserializer);
+
+  @protected
   List<(String, PlatformInt64)> sse_decode_list_record_string_i_64(
     SseDeserializer deserializer,
   );
@@ -540,6 +566,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Machine sse_decode_machine(SseDeserializer deserializer);
 
   @protected
+  Made sse_decode_made(SseDeserializer deserializer);
+
+  @protected
   Member sse_decode_member(SseDeserializer deserializer);
 
   @protected
@@ -559,6 +588,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Placed? sse_decode_opt_box_autoadd_placed(SseDeserializer deserializer);
+
+  @protected
+  SecondPerson? sse_decode_opt_box_autoadd_second_person(
+    SseDeserializer deserializer,
+  );
 
   @protected
   WaitingScripts? sse_decode_opt_box_autoadd_waiting_scripts(
@@ -586,6 +620,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PowerAction sse_decode_power_action(SseDeserializer deserializer);
+
+  @protected
+  Proposal sse_decode_proposal(SseDeserializer deserializer);
 
   @protected
   (String, PlatformInt64) sse_decode_record_string_i_64(
@@ -616,6 +653,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ScriptEvent sse_decode_script_event(SseDeserializer deserializer);
+
+  @protected
+  SecondPerson sse_decode_second_person(SseDeserializer deserializer);
 
   @protected
   Share sse_decode_share(SseDeserializer deserializer);
@@ -756,6 +796,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_second_person(
+    SecondPerson self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_box_autoadd_share(Share self, SseSerializer serializer);
 
   @protected
@@ -858,6 +904,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_proposal(List<Proposal> self, SseSerializer serializer);
+
+  @protected
   void sse_encode_list_record_string_i_64(
     List<(String, PlatformInt64)> self,
     SseSerializer serializer,
@@ -927,6 +976,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_machine(Machine self, SseSerializer serializer);
 
   @protected
+  void sse_encode_made(Made self, SseSerializer serializer);
+
+  @protected
   void sse_encode_member(Member self, SseSerializer serializer);
 
   @protected
@@ -953,6 +1005,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_opt_box_autoadd_placed(
     Placed? self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_opt_box_autoadd_second_person(
+    SecondPerson? self,
     SseSerializer serializer,
   );
 
@@ -987,6 +1045,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_power_action(PowerAction self, SseSerializer serializer);
 
   @protected
+  void sse_encode_proposal(Proposal self, SseSerializer serializer);
+
+  @protected
   void sse_encode_record_string_i_64(
     (String, PlatformInt64) self,
     SseSerializer serializer,
@@ -1018,6 +1079,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_script_event(ScriptEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_second_person(SecondPerson self, SseSerializer serializer);
 
   @protected
   void sse_encode_share(Share self, SseSerializer serializer);
