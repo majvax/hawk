@@ -68,6 +68,10 @@ Each release's section becomes its release notes (see
   address before signing in**, except those who run the relay; turn it off there if you'd
   rather not. Update the relay and the app together. See
   [Letting people join](/docs/accounts#letting-people-join).
+- **Limits for each account.** Under **Admin → Limits**, say how many machines an account
+  may have, how many it may open at once, and how much bandwidth it gets. None has a limit
+  until you set one, and one account can be given its own. In the native app and the
+  terminal too. See [Limits](/docs/relay#limits-for-each-account).
 - **What those who run a relay see of your machines.** By default, no longer their names,
   which are online, or what's done on them: only accounts, sign-ins and the relay itself. Two
   settings under **Admin → What operators see** show them, for a company's relay say, with a
