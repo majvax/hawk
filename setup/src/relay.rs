@@ -18,11 +18,13 @@ use serde::{Deserialize, Serialize};
 use crate::probe::{self, RelayAddress};
 use crate::proxy;
 use crate::release::{Overrides, Staging};
+use crate::relay_settings::{ALL, Start, Values, fill, read_list, write_list};
 use crate::report::Report;
 
 const INSTALL_DIR: &str = "/opt/hawk";
 const DATA_DIR: &str = "/var/lib/hawk";
 const CONFIG_DIR: &str = "/etc/hawk";
+const BACKUPS_DIR: &str = "/var/lib/hawk/scheduled-backups";
 const USER: &str = "hawk";
 const UNIT: &str = "hawk-relay.service";
 const UPDATE_UNIT: &str = "hawk-update.service";
@@ -592,6 +594,8 @@ pub struct InstallOptions {
     pub origins: Vec<String>,
     pub mail: Mail,
     pub policy: Option<String>,
+    /// What a new relay's settings start as, all of them.
+    pub settings: Option<Values>,
     /// None leaves it as it is, or the dashboard on a new relay.
     pub frontend: Option<Frontend>,
     pub overrides: Overrides,
@@ -674,6 +678,8 @@ fn merged_env(ours: &[(&str, String)], dropped: &[&str], before: &[(String, Stri
 #[derive(Debug, Default)]
 pub struct Current {
     pub version: Option<String>,
+    /// There's a database: its settings are in it, and stay.
+    pub has_data: bool,
     settings: Vec<(String, String)>,
     pub policy: Option<String>,
 }
@@ -682,6 +688,7 @@ impl Current {
     pub fn read() -> Self {
         Self {
             version: installed_version(),
+            has_data: Path::new(DATA_DIR).join("hawk.db").exists(),
             settings: parse_env(&fs::read_to_string(env_path()).unwrap_or_default()),
             policy: update_path().exists().then(|| read_update_settings().policy),
         }
@@ -689,7 +696,7 @@ impl Current {
 
     #[cfg(test)]
     pub fn from_settings(version: &str, env: &str, policy: &str) -> Self {
-        Self { version: Some(version.into()), settings: parse_env(env), policy: Some(policy.into()) }
+        Self { version: Some(version.into()), has_data: true, settings: parse_env(env), policy: Some(policy.into()) }
     }
 
     /// Installed to leave TLS to a proxy.
@@ -707,6 +714,19 @@ impl Current {
         self.is_automatic() && self.setting("HAWK_ACME_DNS").is_some()
     }
 
+    /// What an earlier install chose for the relay's settings.
+    pub fn chosen(&self) -> Values {
+        self.setting("HAWK_SETTINGS").and_then(|list| read_list(list).ok()).unwrap_or_default()
+    }
+
+    /// Every setting: as a relay for `start` has them, or when nobody said
+    /// what it's for, as they were chosen before. `given` counts over both.
+    pub fn fill(&self, start: Option<Start>, given: &Values) -> Result<Values, String> {
+        let mut base = if start.is_none() { self.chosen() } else { Values::new() };
+        base.extend(given.clone());
+        fill(start.unwrap_or(Start::Private), &base)
+    }
+
     pub fn port(&self) -> Option<u16> {
         self.setting("PORT")?.parse().ok()
     }
@@ -715,6 +735,13 @@ impl Current {
         let found = self.settings.iter().rev().find(|(known, _)| known == name)?;
         Some(found.1.as_str()).filter(|value| !value.is_empty())
     }
+}
+
+/// What `HAWK_SETTINGS` says: those that aren't Hawk's own anyway, so the file
+/// says what's special about this relay.
+fn settings_line(settings: &Values) -> String {
+    let differs = |(id, value): &(&String, &String)| ALL.iter().any(|setting| setting.id == **id && setting.hawk != **value);
+    write_list(&settings.iter().filter(differs).map(|(id, value)| (id.clone(), value.clone())).collect())
 }
 
 /// The desktop app's origins: on Windows, then macOS and Linux.
@@ -756,6 +783,9 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
         Tls::Automatic { check, .. } => check_automatic(&address, check)?,
         Tls::Certbot { .. } if !has_certbot() => return Err(NO_CERTBOT.into()),
         Tls::Certbot { .. } | Tls::SelfSigned | Tls::Proxy => {}
+    }
+    if options.settings.is_some() && Current::read().has_data {
+        report.detail("Settings somebody changed on this relay since stay as they are");
     }
     report.ok(format!("Relay at {public_url}, listening on port {listen_port}"));
 
@@ -937,8 +967,8 @@ fn check_dns_file(file: &DnsFile, unpacked: &Path, report: &Report) -> Result<Op
     let Ok(checked) = Command::new(&relay).arg("check-dns-file").arg(&copy).output() else { return Ok(Some(text)) };
     if !checked.status.success() {
         let said = String::from_utf8_lossy(&checked.stderr);
-        let said = said.trim().trim_start_matches("Error: ").trim_matches('"');
-        return Err(said.replace(&copy.display().to_string(), &name).replace("\\\"", "\""));
+        let said = said.trim().trim_start_matches("Error: ");
+        return Err(said.replace(&copy.display().to_string(), &name));
     }
     report.ok(format!("DNS records through {}", String::from_utf8_lossy(&checked.stdout).trim()));
     Ok(Some(text))
@@ -988,6 +1018,12 @@ fn put_in_place(
         ("HAWK_ALLOWED_ORIGINS", origins.join(",")),
     ];
     let mut dropped = Vec::new();
+    if let Some(settings) = &options.settings {
+        ours.push(("HAWK_SETTINGS", settings_line(settings)));
+        // Beside the copies updates make, which are fewer.
+        let backups = before.setting("HAWK_BACKUP_DIR").unwrap_or(BACKUPS_DIR);
+        ours.push(("HAWK_BACKUP_DIR", backups.to_owned()));
+    }
     if behind_proxy {
         dropped.extend(["TLS_CERT_PATH", "TLS_KEY_PATH"]);
         let trusted = before.setting("HAWK_TRUSTED_PROXIES").unwrap_or(LOCAL_PROXY);
@@ -1365,6 +1401,26 @@ pub fn summary() -> Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_settings_line_says_what_is_special_and_is_read_back() {
+        let private = fill(Start::Private, &Values::new()).unwrap();
+        assert_eq!(settings_line(&private), "");
+        let given = Values::from([("security.denied-networks".to_owned(), "192.0.2.0/24, 10.0.0.1".to_owned())]);
+        let chosen = fill(Start::Public, &given).unwrap();
+        let line = settings_line(&chosen);
+        assert!(line.contains("limits.machines=10; ") && !line.contains("keeping.activity"), "{line}");
+        let env = merged_env(&[("HAWK_SETTINGS", line)], &[], &[]).unwrap();
+        let read = parse_env(&env).pop().unwrap().1;
+        assert_eq!(fill(Start::Private, &read_list(&read).unwrap()).as_ref(), Ok(&chosen));
+
+        // Installing again keeps what was chosen, but for what's said now.
+        let current = Current::from_settings("1.0.0", &env, "notify");
+        assert_eq!(current.fill(None, &Values::new()).as_ref(), Ok(&chosen));
+        let more = current.fill(None, &read_list("limits.views=9").unwrap()).unwrap();
+        assert_eq!((&*more["limits.views"], &*more["joining.who"]), ("9", "approved"));
+        assert_eq!(current.fill(Some(Start::Private), &Values::new()), Ok(private));
+    }
 
     #[test]
     fn settings_come_back_as_they_went() {
