@@ -239,7 +239,7 @@ enum InstallPart {
         #[arg(long, value_name = "NAME")]
         company: Option<String>,
         /// Its sites, each a fleet inside the company's: "Paris, Lyon".
-        #[arg(long, value_name = "NAMES", requires = "company")]
+        #[arg(long, value_name = "NAMES")]
         sites: Option<String>,
         /// Whom the first account is for, by email. Only that address can have
         /// it, and with a mail server they get the invite by email.
@@ -549,9 +549,8 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
             first_admin,
             source,
         } => {
-            let first = [company, sites, first_admin].map(Option::unwrap_or_default);
-            let first = company::First::read(&first[0], &first[1], &first[2])?;
-            let first = Some(first).filter(|first| *first != company::First::default());
+            let is_told = company.is_some() || sites.is_some() || first_admin.is_some();
+            let first = is_told.then(|| relay::Current::read().first(company, sites, first_admin)).transpose()?;
             let given = relay_settings::read_list(&settings.join("\n")).map_err(|error| format!("--set: {error}"))?;
             let mail = smtp_url.zip(mail_from).map(|(url, from)| relay::Mail::Server { url, from });
             let policy = updates.map(|policy| policy.as_str().to_owned());
