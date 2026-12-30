@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
+use hawk_client::relay_settings::Kind;
 use ratatui::crossterm::event::{self, Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -23,7 +24,7 @@ use serde::de::DeserializeOwned;
 use super::{ACTIONS_HIDDEN, Activity, GroupLine, MACHINES_HIDDEN, MachineLine, Request, Status, UserLine};
 use crate::auth;
 use crate::joining::AskingView;
-use crate::settings::{Kind, SettingView};
+use crate::settings::SettingView;
 
 /// How often it asks again.
 const REFRESH: Duration = Duration::from_secs(2);

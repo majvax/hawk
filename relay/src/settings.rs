@@ -2,23 +2,25 @@
 //! the Admin tab, the app or `hawk-relay`. What it needs to start (its
 //! address, certificate, folders, mail server) stays in its environment.
 //!
-//! All of them are in one table, [`ALL`]: the pages and the terminal draw
-//! what the relay answers, so a new one takes a line there and nothing else.
-//! A setting nobody has changed is what the environment says, or else Hawk's
-//! own. Changed ones are in the database's `settings`, by their ids.
+//! All of them are in one table, [`ALL`] (client/src/relay_settings.rs): the
+//! pages and the terminal draw what the relay answers, so a new one takes a
+//! line there and nothing else. A setting nobody has changed is what the
+//! environment says, or else Hawk's own. Changed ones are in the database's
+//! `settings`, by their ids.
 //!
 //! None of them gives access to a machine, or moves one that's there.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
 use hawk_client::recommended::{CHOICES, Said};
+use hawk_client::relay_settings::{self, ALL, DASHBOARD, DENIED, Kind, Part, RECOMMENDED, Setting, Start, Values};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, watch};
-use tracing::error;
+use tracing::{error, warn};
 
 use crate::AppState;
 use crate::access::{AccessLists, Address};
@@ -28,351 +30,25 @@ use crate::auth::{self, Operator};
 use crate::client_ip::Network;
 use crate::db::{self, Db};
 use crate::error::ApiError;
-use crate::limits::{self, RESULTS};
 use crate::relay_groups::Permission;
-use crate::trusted_devices;
 
-pub const JOINING_WHO: &str = "joining.who";
-pub const JOINING_CONFIRMED: &str = "joining.confirmed-email";
-pub const TWO_FACTOR: &str = "security.two-factor";
-pub const TRUSTED_BROWSERS: &str = "security.trusted-browsers";
-const DENIED: &str = "security.denied-networks";
-const DASHBOARD: &str = "security.dashboard-networks";
-/// What those who run the relay see (crate::sight).
-pub const SEE_MACHINES: &str = "operators.machines";
-pub const SEE_ACTIONS: &str = "operators.actions";
-pub const PRIVATE_ALERTS: &str = "alerts.private";
-pub const ACTIVITY: &str = "keeping.activity";
-pub const BACKUP_HOURS: &str = "keeping.backup-hours";
-pub const BACKUPS: &str = "keeping.backups";
-/// Then the key, as in a machine's config.
-const RECOMMENDED: &str = "recommended.";
+pub use hawk_client::relay_settings::{
+    ACTIVITY, BACKUP_HOURS, BACKUPS, JOINING_CONFIRMED, JOINING_WHO, ON, PRIVATE_ALERTS, SEE_ACTIONS, SEE_MACHINES,
+    TRUSTED_BROWSERS, TWO_FACTOR,
+};
 
-pub const ON: &str = "on";
-const OFF: &str = "off";
-/// In one list: they're checked on every request.
-const MAX_NETWORKS: usize = 256;
-
-/// What a setting can be.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum Kind {
-    Switch,
-    /// Values and what they're called.
-    Choice { options: Vec<(String, String)> },
-    Number {
-        least: u32,
-        most: u32,
-        unit: String,
-        /// What 0 means, when it isn't a number like others.
-        zero: Option<String>,
-    },
-    /// Addresses and networks, by commas.
-    Networks,
-}
-
-impl Kind {
-    fn number(least: u32, most: u32, unit: &str, zero: Option<&str>) -> Self {
-        Self::Number { least, most, unit: unit.to_owned(), zero: zero.map(str::to_owned) }
-    }
-
-    /// `text` as it's kept, or why it can't be.
-    fn read(&self, text: &str) -> Result<String, String> {
-        let text = text.trim();
-        match self {
-            Self::Switch => match text.to_lowercase().as_str() {
-                "on" | "1" | "true" | "yes" => Ok(ON.to_owned()),
-                "off" | "0" | "false" | "no" | "" => Ok(OFF.to_owned()),
-                _ => Err(format!("{text:?} is neither on nor off")),
-            },
-            Self::Choice { options } => match options.iter().find(|(value, _)| value == text) {
-                Some((value, _)) => Ok(value.clone()),
-                None => {
-                    let values: Vec<_> = options.iter().map(|(value, _)| value.as_str()).collect();
-                    Err(format!("{text:?} isn't one of {}", values.join(", ")))
-                }
-            },
-            Self::Number { least, most, .. } => match text.parse::<u32>() {
-                Ok(number) if (*least..=*most).contains(&number) => Ok(number.to_string()),
-                _ => Err(format!("{text:?} isn't a number from {least} to {most}")),
-            },
-            Self::Networks => {
-                let networks = Network::parse_list(Some(text))?;
-                if networks.len() > MAX_NETWORKS {
-                    return Err(format!("at most {MAX_NETWORKS} networks in a list"));
-                }
-                Ok(networks.iter().map(Network::to_string).collect::<Vec<_>>().join(", "))
-            }
-        }
-    }
-
-    /// For people: "90 days", "For ever".
-    fn shown(&self, value: &str) -> String {
-        match self {
-            Self::Switch => if value == ON { "On" } else { "Off" }.to_owned(),
-            Self::Choice { options } => {
-                options.iter().find(|(one, _)| one == value).map_or(value, |(_, name)| name).to_owned()
-            }
-            Self::Number { zero: Some(zero), .. } if value == "0" => zero.clone(),
-            // Not "1 Mbit/".
-            Self::Number { unit, .. } if value == "1" && !unit.contains('/') => format!("1 {}", unit.strip_suffix('s').unwrap_or(unit)),
-            Self::Number { unit, .. } => format!("{value} {unit}"),
-            Self::Networks if value.is_empty() => "None".to_owned(),
-            Self::Networks => value.to_owned(),
-        }
+/// What changing one of them takes.
+fn permission(part: Part) -> Permission {
+    match part {
+        Part::Joining => Permission::SettingsJoining,
+        Part::Security => Permission::SettingsSecurity,
+        Part::Machines => Permission::SettingsMachines,
+        Part::Operators => Permission::SettingsOperators,
+        Part::Limits => Permission::SettingsLimits,
+        Part::Alerts => Permission::SettingsAlerts,
+        Part::Keeping => Permission::SettingsKeeping,
     }
 }
-
-struct Setting {
-    id: String,
-    part: Part,
-    label: &'static str,
-    hint: &'static str,
-    kind: Kind,
-    /// Until somebody changes it, unless `env` says otherwise.
-    hawk: String,
-    env: Option<&'static str>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Part {
-    Joining,
-    Security,
-    Machines,
-    Operators,
-    Limits,
-    Alerts,
-    Keeping,
-}
-
-impl Part {
-    const ALL: [Self; 7] =
-        [Self::Joining, Self::Security, Self::Machines, Self::Operators, Self::Limits, Self::Alerts, Self::Keeping];
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Joining => "Joining",
-            Self::Security => "Security",
-            Self::Machines => "New machines",
-            Self::Operators => "What operators see",
-            Self::Limits => "Limits",
-            Self::Alerts => "Alerts",
-            Self::Keeping => "Keeping",
-        }
-    }
-
-    fn about(self) -> &'static str {
-        match self {
-            Self::Joining => "Who can have an account on this relay. An invite link always works.",
-            Self::Security => "Who may use this relay, and how they prove it's them.",
-            Self::Machines => {
-                "What setup recommends to whoever adds a machine to this relay. It can only be stricter than Hawk's \
-                 own, they can still choose otherwise, and machines already here keep what they have."
-            }
-            Self::Operators => {
-                "What this relay shows those who run it, of everyone's machines. It's a courtesy: whoever has the \
-                 server can find out who connects to what, and when. Screens, files and what's typed can't be read \
-                 there either way."
-            }
-            Self::Limits => {
-                "What each account can take up. One can be given its own, under Users. A lower limit takes nothing \
-                 away: nothing is added until there's room."
-            }
-            Self::Alerts => "Where this relay may send them.",
-            Self::Keeping => "What's kept, and how long.",
-        }
-    }
-
-    /// What changing it takes.
-    fn permission(self) -> Permission {
-        match self {
-            Self::Joining => Permission::SettingsJoining,
-            Self::Security => Permission::SettingsSecurity,
-            Self::Machines => Permission::SettingsMachines,
-            Self::Operators => Permission::SettingsOperators,
-            Self::Limits => Permission::SettingsLimits,
-            Self::Alerts => Permission::SettingsAlerts,
-            Self::Keeping => Permission::SettingsKeeping,
-        }
-    }
-}
-
-static ALL: LazyLock<Vec<Setting>> = LazyLock::new(|| {
-    let one = |id: &str, part, label, hint, kind, hawk: &str, env| Setting {
-        id: id.to_owned(),
-        part,
-        label,
-        hint,
-        kind,
-        hawk: hawk.to_owned(),
-        env,
-    };
-    let days = [("0", "Never"), ("1", "1 day"), ("7", "7 days"), ("30", "30 days")];
-    let days = days.map(|(value, name)| (value.to_owned(), name.to_owned())).to_vec();
-    let who = [("invited", "Only who's invited"), ("approved", "Anyone, once approved"), ("anyone", "Anyone")];
-    let who = who.map(|(value, name)| (value.to_owned(), name.to_owned())).to_vec();
-    let mut all = vec![
-        one(
-            JOINING_WHO,
-            Part::Joining,
-            "Who can join",
-            "Without an invite, people ask from the sign-in page. Those who ask are approved in the Admin tab.",
-            Kind::Choice { options: who },
-            "invited",
-            None,
-        ),
-        one(
-            JOINING_CONFIRMED,
-            Part::Joining,
-            "Confirmed email needed",
-            "Before the first sign-in, with a link. Only if this relay has a mail server, and not for those who run it.",
-            Kind::Switch,
-            ON,
-            None,
-        ),
-        one(
-            TWO_FACTOR,
-            Part::Security,
-            "Two-factor for every account",
-            "An account without it can only set it up after signing in. Yours needs it first.",
-            Kind::Switch,
-            OFF,
-            None,
-        ),
-        one(
-            TRUSTED_BROWSERS,
-            Part::Security,
-            "Trust a browser for",
-            "A trusted browser signs in without the second factor. Less applies to those already trusted.",
-            Kind::Choice { options: days },
-            &trusted_devices::MAX_DAYS.to_string(),
-            None,
-        ),
-        one(
-            DENIED,
-            Part::Security,
-            "Addresses kept out",
-            "Addresses or networks that can't use this relay at all, machines included.",
-            Kind::Networks,
-            "",
-            Some("HAWK_DENY_NETWORKS"),
-        ),
-        one(
-            DASHBOARD,
-            Part::Security,
-            "Only these may open the dashboard",
-            "With none, every address may. Machines still connect from anywhere.",
-            Kind::Networks,
-            "",
-            Some("HAWK_DASHBOARD_ALLOW_NETWORKS"),
-        ),
-    ];
-    // Hawk's own, and what's stricter; the rest can't be recommended.
-    for choice in CHOICES {
-        let hawk = choice.values.iter().position(|one| one.value == choice.hawk).unwrap_or(0);
-        let options: Vec<_> = choice.values[hawk..].iter().map(|one| (one.value.to_owned(), one.name.to_owned())).collect();
-        if options.len() > 1 {
-            let id = format!("{RECOMMENDED}{}", choice.key);
-            all.push(one(&id, Part::Machines, choice.label, "", Kind::Choice { options }, choice.hawk, None));
-        }
-    }
-    all.extend([
-        one(
-            SEE_MACHINES,
-            Part::Operators,
-            "Names of machines, and which are online",
-            "With whose they are, and the version they run.",
-            Kind::Switch,
-            OFF,
-            None,
-        ),
-        one(
-            SEE_ACTIONS,
-            Part::Operators,
-            "What's done on machines",
-            "In the activity: views, terminals, files, shares, and by whom. Never what was in them.",
-            Kind::Switch,
-            OFF,
-            None,
-        ),
-        one(
-            limits::MACHINES,
-            Part::Limits,
-            "Machines",
-            "In an account's fleet, whoever adds them. 0 for no limit.",
-            Kind::number(0, 100_000, "machines", Some("No limit")),
-            "0",
-            None,
-        ),
-        one(
-            limits::VIEWS,
-            Part::Limits,
-            "Machines open at once",
-            "By one account, in all its tabs and apps. Numbers alone, as on the analytics page, don't count. 0 for no limit.",
-            Kind::number(0, 10_000, "machines", Some("No limit")),
-            "0",
-            None,
-        ),
-        one(
-            limits::BANDWIDTH,
-            Part::Limits,
-            "Bandwidth",
-            "What an account sends and gets through this relay, all its views and files together. A picture on Auto \
-             settles to it. 0 for no limit.",
-            Kind::number(0, 100_000, "Mbit/s", Some("No limit")),
-            "0",
-            None,
-        ),
-        one(
-            RESULTS,
-            Part::Limits,
-            "Room for scripts' results",
-            "The oldest make way. 0 keeps none.",
-            Kind::number(0, 1_000_000, "MB", Some("Keeps none")),
-            "64",
-            Some("HAWK_RESULTS_MB"),
-        ),
-        one(
-            PRIVATE_ALERTS,
-            Part::Alerts,
-            "To addresses in this relay's own network",
-            "And over plain http: your own ntfy, home automation. Every account can then make this relay call them.",
-            Kind::Switch,
-            OFF,
-            Some("HAWK_ALERTS_PRIVATE"),
-        ),
-        one(
-            ACTIVITY,
-            Part::Keeping,
-            "Activity",
-            "0 keeps it for ever. Less deletes what's older, within the hour.",
-            Kind::number(0, 36_500, "days", Some("For ever")),
-            "90",
-            Some("HAWK_AUDIT_RETENTION_DAYS"),
-        ),
-        one(
-            BACKUP_HOURS,
-            Part::Keeping,
-            "A backup every",
-            "Once the server has a folder for them (HAWK_BACKUP_DIR).",
-            Kind::number(1, 24 * 365, "hours", None),
-            "24",
-            Some("HAWK_BACKUP_INTERVAL"),
-        ),
-        one(
-            BACKUPS,
-            Part::Keeping,
-            "Backups kept",
-            "The newest ones. Fewer deletes the rest when the next is made.",
-            Kind::number(1, 10_000, "backups", None),
-            "7",
-            Some("HAWK_BACKUP_KEEP"),
-        ),
-    ]);
-    all
-});
-
-type Values = BTreeMap<String, String>;
 
 /// Every setting, as it is now.
 #[derive(Debug, Default)]
@@ -416,6 +92,11 @@ impl Now {
     }
 }
 
+/// What the relay is for ([`Start`]), and single settings. They only say what
+/// each is until somebody changes it.
+const START: &str = "HAWK_START";
+const GIVEN: &str = "HAWK_SETTINGS";
+
 pub struct Settings {
     /// What each is until somebody changes it.
     starts: Values,
@@ -428,15 +109,32 @@ impl Settings {
     /// `env` reads the environment: a value there that can't be is an error,
     /// and the relay doesn't start.
     pub async fn load(db: &Db, env: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let mut starts = Values::new();
+        let env = |name: &str| env(name).filter(|value| !value.trim().is_empty());
+        let named = |name: &'static str| move |error: String| format!("{name}: {error}");
+        let mut start = env(START).map_or(Ok(Start::Private), |start| Start::read(&start)).map_err(named(START))?;
+        let mut given = env(GIVEN).map_or_else(|| Ok(Values::new()), |given| relay_settings::read_list(&given)).map_err(named(GIVEN))?;
+        // A variable of a setting's own counts before the list.
         for setting in ALL.iter() {
-            let given = setting.env.and_then(|name| Some((name, env(name).filter(|value| !value.trim().is_empty())?)));
-            let start = match given {
-                Some((name, value)) => setting.kind.read(&value).map_err(|error| format!("{name}: {error}"))?,
-                None => setting.hawk.clone(),
-            };
-            starts.insert(setting.id.clone(), start);
+            if let Some((name, value)) = setting.env.and_then(|name| Some((name, env(name)?))) {
+                given.insert(setting.id.clone(), setting.kind.read(&value).map_err(named(name))?);
+            }
         }
+        // Once it's in use, a Hawk that has other settings still starts.
+        let in_use = db.call(|conn| Ok(db::user_count(conn)? > 0)).await.map_err(|error| error.to_string())?;
+        if in_use {
+            given.retain(|id, _| {
+                let known = ALL.iter().any(|setting| setting.id == *id);
+                if !known {
+                    warn!(setting = id, "{GIVEN} has a setting this relay doesn't");
+                }
+                known
+            });
+            if start == Start::Custom && relay_settings::fill(start, &given).is_err() {
+                warn!("{GIVEN} doesn't say every setting: the others are Hawk's own");
+                start = Start::Private;
+            }
+        }
+        let starts = relay_settings::fill(start, &given).map_err(named(GIVEN))?;
         let kept = db.call(kept).await.map_err(|error| error.to_string())?;
         let now = Arc::new(Now::new(&starts, kept));
         Ok(Self { starts, now: watch::Sender::new(now), changing: Mutex::default() })
@@ -489,7 +187,7 @@ pub async fn change(state: &AppState, actor: Actor<'_>, address: Option<Address>
     for (id, value) in changes {
         let setting = ALL.iter().find(|setting| setting.id == id);
         let setting = setting.ok_or_else(|| ApiError::bad_request(format!("there's no setting {id:?}")))?;
-        if !actor.powers().may(setting.part.permission()) {
+        if !actor.powers().may(permission(setting.part)) {
             return Err(ApiError::Forbidden);
         }
         let read = |value: String| setting.kind.read(&value).map_err(|error| ApiError::bad_request(format!("{}: {error}", setting.label)));
@@ -641,7 +339,7 @@ pub fn all(settings: &Settings, may: impl Fn(Permission) -> bool) -> Vec<Setting
         shown: setting.kind.shown(now.get(&setting.id)),
         start: setting.kind.shown(settings.starts.get(&setting.id).map_or("", String::as_str)),
         changed: now.changed.contains_key(&setting.id),
-        may: may(setting.part.permission()),
+        may: may(permission(setting.part)),
     };
     ALL.iter().map(view).collect()
 }
@@ -707,24 +405,9 @@ mod tests {
     }
 
     #[test]
-    fn every_setting_can_be_what_it_starts_as() {
-        for setting in ALL.iter() {
-            assert_eq!(setting.kind.read(&setting.hawk).as_ref(), Ok(&setting.hawk), "{}", setting.id);
-            assert_eq!(ALL.iter().filter(|other| other.id == setting.id).count(), 1, "{}", setting.id);
-        }
-    }
-
-    #[test]
-    fn values_are_checked_and_said_in_words() {
-        let days = Kind::number(0, 100, "days", Some("For ever"));
-        assert_eq!(days.read(" 007 "), Ok("7".into()));
-        assert!(days.read("101").is_err() && days.read("-1").is_err() && days.read("").is_err());
-        assert_eq!(["0", "1", "2"].map(|value| days.shown(value)), ["For ever", "1 day", "2 days"]);
-        assert_eq!(Kind::Switch.read("1"), Ok(ON.into()));
-        assert!(Kind::Switch.read("maybe").is_err());
-        assert_eq!(Kind::Networks.read("10.0.0.0/8,192.0.2.7"), Ok("10.0.0.0/8, 192.0.2.7".into()));
-        assert!(Kind::Networks.read("10.0.0.1/8").is_err());
-        assert!(Kind::Networks.read(&vec!["192.0.2.7"; MAX_NETWORKS + 1].join(",")).is_err());
+    fn a_browser_is_trusted_for_as_long_as_can_be() {
+        let days = ALL.iter().find(|setting| setting.id == TRUSTED_BROWSERS).unwrap();
+        assert_eq!(days.hawk, crate::trusted_devices::MAX_DAYS.to_string());
     }
 
     #[tokio::test]
@@ -739,6 +422,25 @@ mod tests {
         assert_eq!((settings.now().number(ACTIVITY), settings.now().number(BACKUPS)), (30, 7));
         let wrong = Settings::load(&db, |name| (name == "HAWK_DENY_NETWORKS").then(|| "home".to_owned())).await;
         assert!(wrong.err().unwrap().starts_with("HAWK_DENY_NETWORKS: "));
+    }
+
+    #[tokio::test]
+    async fn a_relay_starts_as_it_was_set_up() {
+        let db = Db::open_in_memory();
+        let load = async |all: &[(&str, &str)]| Settings::load(&db, |name| all.iter().find(|one| one.0 == name).map(|one| one.1.to_owned())).await;
+        let settings = load(&[("HAWK_START", "public"), ("HAWK_SETTINGS", "limits.views=5; limits.results=1"), ("HAWK_RESULTS_MB", "2")]).await.unwrap();
+        let now = settings.now();
+        assert_eq!((now.get(JOINING_WHO), now.number("limits.views"), now.number("limits.results")), ("approved", 5, 2));
+        // Nobody changed them: that's what they are here.
+        assert!(!all(&settings, |_| true).iter().any(|one| one.changed));
+        for wrong in [("HAWK_START", "secret"), ("HAWK_SETTINGS", "limits.cats=3"), ("HAWK_START", "custom")] {
+            assert!(load(&[wrong]).await.err().unwrap().starts_with("HAWK_S"), "{wrong:?}");
+        }
+        // Once people use it, another Hawk's settings don't keep it from starting.
+        db.call(|conn| conn.execute_batch("INSERT INTO users (email, password_hash, created_at) VALUES ('a@example.com', 'x', 0)")).await.unwrap();
+        let settings = load(&[("HAWK_START", "custom"), ("HAWK_SETTINGS", "limits.cats=3; limits.views=5")]).await.unwrap();
+        assert_eq!((settings.now().number("limits.views"), settings.now().get(JOINING_WHO)), (5, "invited"));
+        assert!(load(&[("HAWK_SETTINGS", "limits.views=lots")]).await.is_err());
     }
 
     #[tokio::test]
@@ -778,9 +480,9 @@ mod tests {
                     change(state, Actor::Operator { user: &user, client }, None, [(id, None)].into()).await
                 }
             };
-            let part = setting.part.permission().id();
+            let part = permission(setting.part).id();
             assert!(change_it(by(part), setting.id.clone()).await.is_ok(), "{}", setting.id);
-            let others: Vec<_> = Part::ALL.iter().map(|one| one.permission().id()).filter(|id| *id != part).collect();
+            let others: Vec<_> = Part::ALL.iter().map(|one| permission(*one).id()).filter(|id| *id != part).collect();
             assert!(matches!(change_it(by(&others.join(",")), setting.id.clone()).await, Err(ApiError::Forbidden)), "{}", setting.id);
         }
     }

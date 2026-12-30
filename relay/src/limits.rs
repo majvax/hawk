@@ -24,10 +24,9 @@ use crate::error::ApiError;
 use crate::relay_groups::{self, Permission};
 use crate::settings::{self, Now, SettingView, Settings};
 
-pub const MACHINES: &str = "limits.machines";
-pub const VIEWS: &str = "limits.views";
-pub const BANDWIDTH: &str = "limits.bandwidth";
-pub const RESULTS: &str = "limits.results";
+pub use hawk_client::relay_settings::{
+    LIMIT_BANDWIDTH as BANDWIDTH, LIMIT_MACHINES as MACHINES, LIMIT_RESULTS as RESULTS, LIMIT_VIEWS as VIEWS,
+};
 
 /// By a limit's id, as in the settings.
 pub type Own = BTreeMap<String, String>;
