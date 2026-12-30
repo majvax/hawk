@@ -58,6 +58,7 @@ struct Example {
     std::optional<std::vector<std::int64_t>>    proposals;  // those that wait, by number
     std::optional<std::string>                  owner;      // whose it is
     std::optional<std::string>                  offered;    // to whom it's held out
+    std::optional<std::map<std::string, std::int64_t>> keys;  // how many machines each key added
 };
 
 struct Examples {
@@ -171,6 +172,15 @@ std::string problem(const std::vector<hawk::service::SignedStatement>& base, con
     if (example.owner.has_value() && (fleet->owner != *example.owner || offered != example.offered)) {
         return "it's somebody else's";
     }
+    if (example.keys.has_value()) {
+        std::map<std::string, std::int64_t> used;
+        for (const auto& [id, key] : fleet->keys) {
+            used.emplace(id, key.used);
+        }
+        if (used != *example.keys) {
+            return "the keys added other numbers of machines";
+        }
+    }
     for (const auto& [one, two, are] : example.both) {
         const auto both = permissions(one).both(permissions(two)).to_string();
         if (both != are || permissions(two).both(permissions(one)).to_string() != are) {
@@ -188,7 +198,7 @@ struct glz::meta<Example> {
     static constexpr auto value =
         object("name", &T::name, "new", &T::fresh, "changes", &T::changes, "refused", &T::refused, "may", &T::may, "settings",
                &T::settings, "gains", &T::gains, "both", &T::both, "proposals",
-               &T::proposals, "owner", &T::owner, "offered", &T::offered, "says", glz::skip{});
+               &T::proposals, "owner", &T::owner, "offered", &T::offered, "keys", &T::keys, "says", glz::skip{});
 };
 
 int main() {

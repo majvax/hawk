@@ -42,6 +42,8 @@ interface Case {
   // Whose it is then, and to whom it's held out.
   owner?: string;
   offered?: string;
+  // How many machines each enrolment key added.
+  keys?: Record<string, number>;
   // The proposals that wait, by which of the steps they are.
   proposals?: number[];
   // Who may agree to one, or drop it, and who may not. When the owner may agree
@@ -55,7 +57,7 @@ const HOUR = 3600;
 
 // --- The company ------------------------------------------------------------
 
-const NAMES = ["kim", "nia", "pat", "lou", "tom", "ana", "eve", "machine"] as const;
+const NAMES = ["kim", "nia", "pat", "lou", "tom", "ana", "eve", "machine", "file", "another"] as const;
 const keys = new Map<string, { privateKey: CryptoKey; publicKey: string }>();
 for (const name of NAMES) {
   const pair = await generateSigningKey();
@@ -129,6 +131,10 @@ const LOOSER = settings("paris", "+shell.enabled=true");
 // To their next owner. `stays` is the group its owner is in after that.
 const offer = (name: string, stays = ""): Fields => ({ ...person(name), stays });
 const taken = (name: string, time = NOW): Step => [name, "take-over", {}, { raw: { time: String(time) } }];
+
+// What's in a setup file for many machines, and a machine that uses it.
+const file = (into: string, more: Fields = {}): Fields => ({ id: "k1", name: "New laptops", key: key("file"), into, machines: "2", until: String(NOW + DAY), ...more });
+const joins = (id: string, into: string, time = NOW): Step => ["file", "add-machine", { id, key: key("machine"), into }, { raw: { time: String(time) } }];
 
 const CASES: Case[] = [
   // What people may do.
@@ -730,6 +736,40 @@ const CASES: Case[] = [
     proposals: [4],
   },
 
+  // Enrolment keys.
+  {
+    name: "a machine adds itself with a key",
+    steps: [["pat", "add-key", file("north")], joins("m5", "north"), joins("m6", "north", NOW + DAY - 1)],
+    may: [{ who: "pat", place: "machine:m6", time: NOW + DAY, has: ["screen.watch"] }, { who: "file", place: "machine:m5", lacks: ["screen.watch"] }],
+    keys: { k1: 2 },
+  },
+  { name: "as many as it's for", steps: [["pat", "add-key", file("north")], joins("m5", "north"), joins("m6", "north"), joins("m7", "north")], refused: "not allowed", keys: { k1: 2 } },
+  { name: "those that are gone again count", steps: [["pat", "add-key", file("north", { machines: "1" })], joins("m5", "north"), ["pat", "remove-machine", { id: "m5" }], joins("m5", "north")], refused: "not allowed" },
+  { name: "until its last day", steps: [["pat", "add-key", file("north")], joins("m5", "north", NOW + DAY)], refused: "not allowed" },
+  { name: "where it says", steps: [["pat", "add-key", file("paris")], joins("m5", "lyon")], refused: "not allowed" },
+  { name: "and not in a fleet inside it", steps: [["pat", "add-key", file("paris")], joins("m5", "north")], refused: "not allowed" },
+  { name: "a key nobody made adds none", steps: [joins("m5", "north")], refused: "not allowed" },
+  { name: "it's for where one may add machines", steps: [["pat", "add-key", file("lille")]], refused: "not allowed" },
+  { name: "whoever may add them there can stop it", steps: [["pat", "add-key", file("paris")], joins("m5", "paris"), ["lou", "remove-key", { id: "k1" }]], keys: {}, may: [{ who: "pat", place: "machine:m5", has: ["screen.watch"] }] },
+  { name: "somebody from another site can't", steps: [["kim", "add-key", file("lille")], ["pat", "remove-key", { id: "k1" }]], refused: "not allowed", keys: { k1: 0 } },
+  { name: "a stopped one adds none", steps: [["pat", "add-key", file("paris")], ["pat", "remove-key", { id: "k1" }], joins("m5", "paris")], refused: "not allowed" },
+  { name: "nor one whose maker may no longer", steps: [["kim", "put", put("paris-it", "tom")], ["tom", "add-key", file("paris")], joins("m5", "paris"), ["kim", "take", { group: "paris-it", person: key("tom") }], joins("m6", "paris")], refused: "not allowed", keys: { k1: 1 } },
+  { name: "or whose maker only could for a day", steps: [forADay, ["tom", "add-key", file("paris", { until: String(NOW + 2 * DAY) })], joins("m5", "paris", NOW + DAY)], refused: "not allowed" },
+  { name: "it takes out none", steps: [["pat", "add-key", file("paris")], ["file", "remove-machine", { id: "m1" }]], refused: "not allowed" },
+  { name: "makes no other", steps: [["pat", "add-key", file("paris")], ["file", "add-key", file("paris", { id: "k2", key: key("another") })]], refused: "not allowed" },
+  { name: "and stops none", steps: [["pat", "add-key", file("paris")], ["file", "remove-key", { id: "k1" }]], refused: "not allowed" },
+  { name: "nor is it somebody else who agrees", steps: [SECOND, ["pat", "add-key", file("paris")], propose("kim", "settings", LOOSER), say("file", "agree", 3)], refused: "not allowed" },
+  { name: "making one takes nobody else", steps: [SECOND, ["pat", "add-key", file("paris", { machines: "500" })], joins("m5", "paris")], keys: { k1: 1 } },
+  { name: "two at once", steps: [["pat", "add-key", file("paris")], ["kim", "add-key", file("lille", { id: "k2", key: key("another") })], joins("m5", "paris")], keys: { k1: 1, k2: 0 } },
+  { name: "the same key twice", steps: [["pat", "add-key", file("paris")], ["kim", "add-key", file("lille", { id: "k2" })]], refused: "unfit" },
+  { name: "or by the same id", steps: [["pat", "add-key", file("paris")], ["kim", "add-key", file("lille", { key: key("another") })]], refused: "unfit" },
+  { name: "a key for a fleet that isn't there", steps: [["kim", "add-key", file("nice")]], refused: "unfit" },
+  { name: "it goes with its fleet", steps: [["kim", "add-fleet", { id: "nice", name: "Nice", parent: "top" }], ["kim", "add-key", file("nice")], ["kim", "remove-fleet", { id: "nice" }], ["kim", "add-fleet", { id: "nice", name: "Nice", parent: "top" }], joins("m5", "nice")], refused: "not allowed", keys: {} },
+  { name: "one that's over already", steps: [["kim", "add-key", file("paris", { until: String(NOW) })]], refused: "unfit" },
+  { name: "one for no machines", steps: [["kim", "add-key", file("paris", { machines: "0" })]], refused: "malformed" },
+  { name: "or without an end", steps: [["kim", "add-key", file("paris", { until: "-" })]], refused: "malformed" },
+  { name: "stopping one that isn't there", steps: [["kim", "remove-key", { id: "k1" }]], refused: "unfit" },
+
   // The first change.
   { name: "a fleet of one's own", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }]], may: [{ who: "eve", place: "fleet:top", has: ["*"] }, { who: "kim", place: "fleet:top", lacks: ["screen.watch"] }] },
   { name: "that doesn't start at one", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }, { raw: { number: "2" } }]], refused: "order" },
@@ -765,7 +805,7 @@ async function signAll(steps: Step[], after: Signed[]): Promise<Signed[]> {
 
 const base = await signAll(BASE, []);
 const cases = [];
-for (const { name, steps, refused = null, may = [], settings: held = [], gains = [], both = [], proposals = null, owner = null, offered = null, says = [], new: fresh = false } of CASES) {
+for (const { name, steps, refused = null, may = [], settings: held = [], gains = [], both = [], proposals = null, owner = null, offered = null, keys: used = null, says = [], new: fresh = false } of CASES) {
   cases.push({
     name,
     new: fresh,
@@ -780,6 +820,7 @@ for (const { name, steps, refused = null, may = [], settings: held = [], gains =
     proposals: proposals?.map((step) => BASE.length + step) ?? null,
     owner: owner === null ? null : key(owner),
     offered: offered === null ? null : key(offered),
+    keys: used,
     says: says.map(({ proposal, time = NOW, agree = [], drop = [], neither = [], alone = null }) => ({
       proposal: BASE.length + proposal, time, agree: agree.map(key), drop: drop.map(key), neither: neither.map(key), alone,
     })),

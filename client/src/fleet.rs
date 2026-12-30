@@ -364,6 +364,25 @@ impl Offer {
     }
 }
 
+/// An enrolment key: whoever has its private half, in a setup file, adds
+/// machines with it, and can do nothing else. Each machine signs for itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Key {
+    pub name: String,
+    /// Its public half (base64).
+    pub key: String,
+    /// The fleet it adds them to: that one, and none inside.
+    pub into: String,
+    /// Who made it: their public key (base64). It works for as long as they may
+    /// add machines there themselves.
+    pub by: String,
+    /// How many it's for, and how many it added.
+    pub machines: u64,
+    pub used: u64,
+    /// Unix seconds.
+    pub until: i64,
+}
+
 /// What people can do on a machine by one state of its fleet that they
 /// couldn't by another.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -401,6 +420,8 @@ pub struct Fleet {
     pub proposals: BTreeMap<u64, Proposal>,
     /// It has the same owner until somebody takes it.
     pub offer: Option<Offer>,
+    /// By id.
+    pub keys: BTreeMap<String, Key>,
 }
 
 impl Fleet {
@@ -428,6 +449,7 @@ impl Fleet {
             second: None,
             proposals: BTreeMap::new(),
             offer: None,
+            keys: BTreeMap::new(),
         })
     }
 
@@ -605,6 +627,7 @@ impl Fleet {
             second: None,
             proposals: BTreeMap::new(),
             offer: None,
+            keys: BTreeMap::new(),
         }
     }
 
@@ -660,6 +683,18 @@ impl Fleet {
             Place::Fleet(id) => self.fleets.contains_key(id),
             Place::Machine(id) => self.machines.contains_key(id),
         }
+    }
+
+    /// Whether a key still adds machines at `time`.
+    pub fn works(&self, key: &Key, time: i64) -> bool {
+        let into = Place::Fleet(key.into.clone());
+        time < key.until && key.used < key.machines && self.permissions(&key.by, &into, time).has("machines.add")
+    }
+
+    /// The one with this public half (base64), if it still does, with its id.
+    pub fn working_key(&self, public: &str, time: i64) -> Option<(&str, &Key)> {
+        let (id, key) = self.keys.iter().find(|(_, key)| key.key == public)?;
+        self.works(key, time).then_some((id.as_str(), key))
     }
 
     /// Whether `by` could only propose this at `time`.
@@ -866,6 +901,7 @@ impl Fleet {
                 let place = Place::Fleet(id.clone());
                 self.needs(change, "fleets.remove", &place)?;
                 self.forget(&place);
+                self.keys.retain(|_, key| key.into != id);
                 self.fleets.remove(&id);
             }
             "settings" => {
@@ -926,8 +962,35 @@ impl Fleet {
                 if self.machines.contains_key(&id) || !self.fleets.contains_key(&fleet) {
                     return Err(Refused::Unfit);
                 }
-                self.needs(change, "machines.add", &Place::Fleet(fleet.clone()))?;
+                if self.needs(change, "machines.add", &Place::Fleet(fleet.clone())).is_err() {
+                    let with = self.working_key(change.by, change.time).filter(|(_, key)| key.into == fleet);
+                    let with = with.ok_or(Refused::NotAllowed)?.0.to_owned();
+                    self.keys.entry(with).and_modify(|key| key.used += 1);
+                }
                 self.machines.insert(id, Machine { key, fleet, own: None });
+            }
+            "add-key" => {
+                change.has_only(&["id", "name", "key", "into", "machines", "until"])?;
+                let (id, name) = (change.id("id")?, change.text("name")?);
+                let (key, into) = (change.key("key")?, change.id("into")?);
+                let machines = whole(change.get("machines")).and_then(|machines| u64::try_from(machines).ok());
+                let machines = machines.filter(|machines| *machines > 0).ok_or(Refused::Malformed)?;
+                let until = whole(change.get("until")).ok_or(Refused::Malformed)?;
+                if until <= change.time
+                    || !self.fleets.contains_key(&into)
+                    || self.keys.iter().any(|(other, had)| *other == id || had.key == key)
+                {
+                    return Err(Refused::Unfit);
+                }
+                self.needs(change, "machines.add", &Place::Fleet(into.clone()))?;
+                self.keys.insert(id, Key { name, key, into, by: change.by.into(), machines, used: 0, until });
+            }
+            "remove-key" => {
+                change.has_only(&["id"])?;
+                let id = change.id("id")?;
+                let into = self.keys.get(&id).ok_or(Refused::Unfit)?.into.clone();
+                self.needs(change, "machines.add", &Place::Fleet(into))?;
+                self.keys.remove(&id);
             }
             "move-machine" => {
                 change.has_only(&["id", "into"])?;
@@ -1363,6 +1426,8 @@ mod tests {
         /// Whose it is, and to whom it's held out.
         owner: Option<String>,
         offered: Option<String>,
+        /// How many machines each key added.
+        keys: Option<BTreeMap<String, u64>>,
         says: Vec<Says>,
     }
 
@@ -1412,7 +1477,7 @@ mod tests {
     #[test]
     fn everyone_reads_a_list_the_same_way() {
         let Examples { base, cases } = serde_json::from_str(include_str!("../tests/fleet.json")).unwrap();
-        for Case { name, new, changes, refused, may, settings, gains, both, proposals, owner, offered, says } in cases {
+        for Case { name, new, changes, refused, may, settings, gains, both, proposals, owner, offered, keys, says } in cases {
             let list = if new { changes } else { [base.clone(), changes].concat() };
             let (fleet, why) = Fleet::read(&list);
             assert_eq!(why.map(|why| why.to_string()), refused, "{name}");
@@ -1440,6 +1505,10 @@ mod tests {
             if let Some(owner) = owner {
                 let fleet = fleet.as_ref().unwrap();
                 assert_eq!((&fleet.owner, fleet.offer.as_ref().map(|offer| offer.to.clone())), (&owner, offered), "{name}");
+            }
+            if let Some(keys) = keys {
+                let used: BTreeMap<_, _> = fleet.as_ref().unwrap().keys.iter().map(|(id, key)| (id.clone(), key.used)).collect();
+                assert_eq!(used, keys, "{name}");
             }
             for Says { proposal, time, agree, drop, neither, alone } in says {
                 let fleet = fleet.as_ref().unwrap();

@@ -188,6 +188,24 @@ export interface Offer {
   time: number;
 }
 
+// An enrolment key: whoever has its private half, in a setup file, adds machines
+// with it, and can do nothing else. Each machine signs for itself.
+export interface Key {
+  name: string;
+  // Its public half (base64).
+  key: string;
+  // The fleet it adds them to: that one, and none inside.
+  into: string;
+  // Who made it: their public key (base64). It works for as long as they may add
+  // machines there themselves.
+  by: string;
+  // How many it's for, and how many it added.
+  machines: number;
+  used: number;
+  // Unix seconds.
+  until: number;
+}
+
 export type Given = Pick<Group, "permissions" | "covers">;
 
 // A top fleet, as of its newest change.
@@ -201,6 +219,8 @@ export class Fleet {
   readonly proposals = new Map<number, Proposal>();
   // It has the same owner until somebody takes it.
   offer: Offer | null = null;
+  // By id.
+  readonly keys = new Map<string, Key>();
 
   private constructor(
     readonly id: string,
@@ -249,6 +269,7 @@ export class Fleet {
     for (const [number, proposal] of this.proposals) copy.proposals.set(number, proposal);
     copy.second = this.second;
     copy.offer = this.offer;
+    for (const [id, key] of this.keys) copy.keys.set(id, key);
     return copy;
   }
 
@@ -269,6 +290,11 @@ export class Fleet {
   // What `person` (their key, base64) may do there at `time`.
   permissions(person: string, place: Place, time: number): Permissions {
     return this.held(person, place, time, time);
+  }
+
+  // Whether a key still adds machines at `time`.
+  works({ by, into, machines, used, until }: Key, time: number): boolean {
+    return time < until && used < machines && this.permissions(by, `fleet:${into}`, time).has("machines.add");
   }
 
   // The next change, to sign as `by`. `now` is in unix seconds.
@@ -602,6 +628,7 @@ export class Fleet {
         unfit(id === this.id || used || !this.fleets.has(id));
         this.needs(change, "fleets.remove", `fleet:${id}`);
         this.forget(`fleet:${id}`);
+        for (const [key, { into }] of this.keys) if (into === id) this.keys.delete(key);
         this.fleets.delete(id);
         return;
       }
@@ -651,8 +678,32 @@ export class Fleet {
         change.hasOnly("id", "key", "into");
         const [id, key, fleet] = [change.id("id"), change.key("key"), change.id("into")];
         unfit(this.machines.has(id) || !this.fleets.has(fleet));
-        this.needs(change, "machines.add", `fleet:${fleet}`);
+        if (!this.permissions(change.by, `fleet:${fleet}`, change.time).has("machines.add")) {
+          const found = [...this.keys].find(([, { key: half }]) => half === change.by);
+          if (found === undefined || found[1].into !== fleet || !this.works(found[1], change.time)) throw new Refused("not allowed");
+          this.keys.set(found[0], { ...found[1], used: found[1].used + 1 });
+        }
         this.machines.set(id, { key, fleet, own: null });
+        return;
+      }
+      case "add-key": {
+        change.hasOnly("id", "name", "key", "into", "machines", "until");
+        const [id, name, key, into] = [change.id("id"), change.text("name"), change.key("key"), change.id("into")];
+        const [machines, until] = [whole(change.get("machines")), whole(change.get("until"))];
+        if (machines === null || machines === 0 || until === null) throw new Refused("malformed");
+        const taken = this.keys.has(id) || [...this.keys.values()].some(({ key: other }) => other === key);
+        unfit(until <= change.time || !this.fleets.has(into) || taken);
+        this.needs(change, "machines.add", `fleet:${into}`);
+        this.keys.set(id, { name, key, into, by: change.by, machines, used: 0, until });
+        return;
+      }
+      case "remove-key": {
+        change.hasOnly("id");
+        const id = change.id("id");
+        const key = this.keys.get(id);
+        if (key === undefined) throw new Refused("unfit");
+        this.needs(change, "machines.add", `fleet:${key.into}`);
+        this.keys.delete(id);
         return;
       }
       case "move-machine": {

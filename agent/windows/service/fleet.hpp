@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <set>
@@ -137,6 +138,18 @@ struct Fleet {
         std::int64_t time = 0;
     };
 
+    // An enrolment key: whoever has its private half, in a setup file, adds
+    // machines with it, and can do nothing else. Each machine signs for itself.
+    struct Key {
+        std::string  name;
+        std::string  key;   // its public half (base64)
+        std::string  into;  // the fleet it adds them to: that one, and none inside
+        std::string  by;    // who made it: it works for as long as they may add machines there themselves
+        std::int64_t machines = 0;  // how many it's for
+        std::int64_t used = 0;      // and how many it added
+        std::int64_t until = 0;     // unix seconds
+    };
+
     // A share that ends when they leave: its id, and the change that made it so.
     using Visit = std::pair<std::string, std::int64_t>;
 
@@ -154,6 +167,7 @@ struct Fleet {
     std::optional<SecondPerson>                 second;     // none while nothing takes a second person
     std::map<std::int64_t, Proposal>            proposals;  // by the number of the change that proposed it
     std::optional<Offer>                        offer;      // it has the same owner until somebody takes it
+    std::map<std::string, Key, std::less<>>     keys;       // by id
 
     // From its first change. That it's the right one is for the caller to know.
     [[nodiscard]] static std::expected<Fleet, Refused> start(const SignedStatement& first);
@@ -163,6 +177,13 @@ struct Fleet {
 
     // What `person` (their key, base64) may do at a place, at `when`.
     [[nodiscard]] Permissions permissions(std::string_view person, std::string_view place, std::int64_t when) const;
+
+    // The key with this public half (base64), if it still adds machines then.
+    [[nodiscard]] const Key* working_key(std::string_view key, std::int64_t when) const;
+
+    // The next change, to sign as `by`. `now` is in unix seconds.
+    [[nodiscard]] std::string next(std::string_view by, std::int64_t now, std::string_view kind,
+                                   std::initializer_list<std::pair<std::string_view, std::string_view>> with) const;
 
     // What gives it to them, for anyone but the owner, by id. Shares for one
     // visit are among them: nothing in the list says those are used up, so

@@ -655,6 +655,27 @@ bool Fleet::exists(std::string_view place) const {
     return place.starts_with("machine:") ? machines.contains(place.substr(8)) : fleets.contains(place.substr(6));
 }
 
+const Fleet::Key* Fleet::working_key(std::string_view key, std::int64_t when) const {
+    const auto found = std::ranges::find_if(keys | std::views::values, [&](const Key& one) { return one.key == key; });
+    if (found.base() == keys.end()) {
+        return nullptr;
+    }
+    const Key& one = *found;
+    const bool works = when < one.until && one.used < one.machines &&
+                       permissions(one.by, at_fleet(one.into), when).has("machines.add");
+    return works ? &one : nullptr;
+}
+
+std::string Fleet::next(std::string_view by, std::int64_t now, std::string_view kind,
+                        std::initializer_list<std::pair<std::string_view, std::string_view>> with) const {
+    auto text = std::format("{}\nfleet={}\nnumber={}\nprevious={}\nby={}\ntime={}\nchange={}", kContext, id, number + 1,
+                            head, by, std::max(now, time), kind);
+    for (const auto& [name, value] : with) {
+        text += std::format("\n{}={}", name, value);
+    }
+    return text;
+}
+
 bool Fleet::may(const FleetChange& change, std::string_view permission, std::string_view place) const {
     return permissions(change.get("by"), place, change.time).has(permission);
 }
@@ -884,6 +905,7 @@ Fleet::Taken Fleet::make(const FleetChange& change, bool agreed) {
             return not_allowed;
         }
         forget(at_fleet(inner));
+        std::erase_if(keys, [&](const auto& entry) { return entry.second.into == inner; });
         fleets.erase(inner);
         return {};
     }
@@ -971,9 +993,53 @@ Fleet::Taken Fleet::make(const FleetChange& change, bool agreed) {
             return unfit;
         }
         if (!may(change, "machines.add", at_fleet(into))) {
-            return not_allowed;
+            const auto* with = working_key(change.get("by"), change.time);
+            if (with == nullptr || with->into != into) {
+                return not_allowed;
+            }
+            for (auto& key : keys | std::views::values) {
+                key.used += key.key == with->key ? 1 : 0;
+            }
         }
         machines.emplace(change.get("id"), Machine{.key = change.get("key"), .fleet = into});
+        return {};
+    }
+    if (kind == "add-key") {
+        const auto many = whole(change.get("machines"));
+        const auto until = whole(change.get("until"));
+        if (!change.has_only({"id", "name", "key", "into", "machines", "until"}) || !change.ids({"id", "into"}) ||
+            !change.text("name") || !change.key("key") || many.value_or(0) == 0 || !until.has_value()) {
+            return malformed;
+        }
+        const auto key = change.get("key");
+        const auto into = change.get("into");
+        if (*until <= change.time || !fleets.contains(into) || keys.contains(change.get("id")) ||
+            std::ranges::any_of(keys | std::views::values, [&](const Key& other) { return other.key == key; })) {
+            return unfit;
+        }
+        if (!may(change, "machines.add", at_fleet(into))) {
+            return not_allowed;
+        }
+        keys.emplace(change.get("id"), Key{.name = change.get("name"),
+                                           .key = key,
+                                           .into = into,
+                                           .by = change.get("by"),
+                                           .machines = *many,
+                                           .until = *until});
+        return {};
+    }
+    if (kind == "remove-key") {
+        if (!change.has_only({"id"}) || !change.ids({"id"})) {
+            return malformed;
+        }
+        const auto key = keys.find(change.get("id"));
+        if (key == keys.end()) {
+            return unfit;
+        }
+        if (!may(change, "machines.add", at_fleet(key->second.into))) {
+            return not_allowed;
+        }
+        keys.erase(key);
         return {};
     }
     if (kind == "move-machine") {
