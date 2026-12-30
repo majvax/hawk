@@ -254,6 +254,13 @@ class _AdminPageState extends State<AdminPage> with Asking {
     );
   }
 
+  Future<void> _limits(int id, String email) => ask<void>(
+    context,
+    title: 'What $email can take up',
+    body: RelaySettingsSections(client: client, user: id, onChanged: () => unawaited(_changed())),
+    actions: [HawkButton('Done', onPressed: () => Navigator.pop(context))],
+  );
+
   Item _user(Json user) {
     bool on(String name) => user[name] == true;
     final id = user['id']! as int;
@@ -276,17 +283,23 @@ class _AdminPageState extends State<AdminPage> with Asking {
       ),
       details: 'joined ${formatTime(user['createdAt']! as int)}  two-factor ${on('mfa') ? 'on' : 'off'}',
       // Someone who may do more is out of reach.
-      action: mine || on('above')
+      action: on('above')
           ? null
           : Wrap(
               spacing: 8,
               runSpacing: 4,
               children: [
-                if (on('mfa') && _may('accounts.two-factor'))
+                if (_may('accounts.limits'))
+                  HawkButton(
+                    on('limits') ? 'Own limits' : 'Limits',
+                    small: true,
+                    onPressed: busy ? null : () => _limits(id, user['email']! as String),
+                  ),
+                if (!mine && on('mfa') && _may('accounts.two-factor'))
                   sure('Reset two-factor', 'Reset it', () => _do('POST', '$_users/$id/reset-mfa')),
-                if (on('networks') && _may('accounts.networks'))
+                if (!mine && on('networks') && _may('accounts.networks'))
                   sure('Clear networks', 'Allow everywhere', () => _do('DELETE', '$_users/$id/networks')),
-                if (!_may('accounts.disable'))
+                if (mine || !_may('accounts.disable'))
                   const SizedBox.shrink()
                 else if (on('disabled'))
                   HawkButton(

@@ -52,6 +52,7 @@ const _labels = {
   'user_enabled': (Category.account, 'Account enabled'),
   'invite_created': (Category.account, 'Invite created'),
   'invite_revoked': (Category.account, 'Invite revoked'),
+  'account_limits_changed': (Category.account, 'Limits of an account changed'),
   'relay_setting_changed': (Category.account, 'Relay setting changed'),
   'relay_group_created': (Category.account, 'Relay group made'),
   'relay_group_changed': (Category.account, 'Relay group changed'),

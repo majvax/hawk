@@ -1332,7 +1332,7 @@ void main() {
         'GET /api/session': user(admin: true),
         'GET $users': [
           person(1, 'you', {'operator': true, 'mfa': true}),
-          person(2, 'friend', {'mfa': true, 'networks': true}),
+          person(2, 'friend', {'mfa': true, 'networks': true, 'limits': true}),
           person(3, 'new', {'emailVerified': false}),
           person(4, 'former', {'disabled': true}),
         ],
@@ -1417,6 +1417,37 @@ void main() {
       await press(tester, 'REFUSE');
       await press(tester, 'REFUSE THEM');
       expectSent(client, ('DELETE /api/admin/asking/7', null));
+
+      Json limit(String id, String label, String value, String start, {bool own = false}) => {
+        ...setting(id, 'Limits', label, value, {
+          'type': 'number',
+          'least': 0,
+          'most': 100,
+          'unit': 'machines',
+          'zero': 'No limit',
+        }),
+        'start': start,
+        'changed': own,
+      };
+      client.answers['GET $users/2/limits'] = [
+        limit('limits.machines', 'Machines', '10', '10 machines'),
+        limit('limits.views', 'Machines open at once', '5', '3 machines', own: true),
+      ];
+      expect(find.text('LIMITS'), findsNWidgets(3));
+      await press(tester, 'OWN LIMITS');
+      expect(find.text('What friend@example.com can take up'), findsOneWidget);
+      expect(find.textContaining('Everyone\'s: 3 machines'), findsOneWidget);
+      await picture(tester, 'admin-limits-$name');
+      final field = find.descendant(of: find.byType(HawkDialog), matching: find.byType(TextField)).first;
+      await tester.enterText(field, '20');
+      await tester.pumpAndSettle();
+      await press(tester, 'SAVE');
+      expectSent(client, ('PUT $users/2/limits', {'limits.machines': '20'}));
+      await press(tester, 'SAME AS EVERYONE');
+      await press(tester, 'SET IT BACK');
+      expectSent(client, ('PUT $users/2/limits', {'limits.views': null}));
+      await tester.tap(find.descendant(of: find.byType(HawkDialog), matching: find.text('DONE')));
+      await tester.pumpAndSettle();
 
       await press(tester, 'Two-factor for every account');
       expectSent(client, ('PUT $settings', {'security.two-factor': 'on'}));
