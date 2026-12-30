@@ -17,6 +17,7 @@ use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
 use tokio::sync::mpsc;
 use tracing::{Instrument, Span, debug, error, info, warn};
 
+use crate::limits::{self, Line};
 use crate::AppState;
 use crate::access::Address;
 use crate::api;
@@ -101,6 +102,8 @@ impl Claim {
 enum Refusal {
     Malformed,
     Unknown,
+    /// Its owner has as many machines as they may (crate::limits).
+    Full,
     Server(rusqlite::Error),
 }
 
@@ -255,6 +258,7 @@ async fn authenticate_device(
         }
         Claim::Enroll { code_hash, public_key, key_storage, binding } => {
             let public_id = uuid::Uuid::new_v4().to_string();
+            let (limits, limited) = (Arc::clone(&state.limits), state.settings.now());
             let enrolled = state
                 .db
                 .call(move |conn| {
@@ -267,9 +271,10 @@ async fn authenticate_device(
                         binding: &binding,
                         features: features.as_deref(),
                     };
-                    db::enroll_machine(conn, &machine, now)
+                    limits.enroll(conn, &limited, &machine, now)
                 })
                 .await?
+                .ok_or(Refusal::Full)?
                 // The code was used by another connection while this one signed.
                 .ok_or(Refusal::Unknown)?;
             let (machine, owner) = enrolled;
@@ -291,6 +296,11 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr, add
         Err(Refusal::Unknown) => {
             warn!("relay: rejected a device: unknown machine, bad enrollment code, or failed key proof");
             let _ = sink.send(close(1008, "unknown machine")).await;
+            return;
+        }
+        Err(Refusal::Full) => {
+            warn!("relay: rejected a new machine: its owner has as many as they may");
+            let _ = sink.send(close(1008, "too many machines")).await;
             return;
         }
         Err(Refusal::Server(error)) => {
@@ -613,11 +623,10 @@ pub async fn dashboard_socket(
     };
     // What starts and ends for them may be the next to.
     state.shares_changed.notify_one();
-    let registry = state.registry;
     let client = Client::from(&api::session_origin(peer, &headers));
     let request = Span::current();
     ws.protocols([auth::SOCKET_PROTOCOL])
-        .on_upgrade(move |socket| handle_dashboard(socket, registry, current, client, machines).instrument(request))
+        .on_upgrade(move |socket| handle_dashboard(socket, state, current, client, machines).instrument(request))
 }
 
 /// True when there's no Origin (not a browser) or it names the host the
@@ -631,13 +640,15 @@ fn same_origin(headers: &HeaderMap) -> bool {
 
 async fn handle_dashboard(
     socket: WebSocket,
-    registry: Arc<Registry>,
+    state: AppState,
     current: CurrentUser,
     client: Client,
     machines: Vec<db::MachineRow>,
 ) {
     let (mut sink, mut stream) = socket.split();
 
+    let (registry, user_id) = (Arc::clone(&state.registry), current.user.id);
+    let line = Line::new(&state, user_id);
     let (events, mut event_rx) = mpsc::unbounded_channel::<Outbound>();
     let (frames, mut frame_rx) = mpsc::channel::<Bytes>(VIEWER_FRAME_QUEUE);
     let (bulk, mut bulk_rx) = mpsc::channel::<DashboardEvent>(VIEWER_BULK_QUEUE);
@@ -645,7 +656,7 @@ async fn handle_dashboard(
         events: events.clone(),
         frames,
         bulk,
-        user_id: current.user.id,
+        user_id,
         session_id: current.session_id,
         email: current.user.email,
         step_up: StepUp { mfa: current.account.mfa, at: current.step_up_at },
@@ -653,6 +664,7 @@ async fn handle_dashboard(
     };
     let dashboard_id = registry.add_dashboard(handle, machines);
 
+    let out = line.clone();
     let writer = tokio::spawn(async move {
         loop {
             let message = tokio::select! {
@@ -672,15 +684,11 @@ async fn handle_dashboard(
                         break;
                     }
                 },
-                Some(frame) = frame_rx.recv() => Message::Binary(frame),
-                // Last: file data and shell output fill whatever the
-                // picture leaves.
-                Some(bulk) = bulk_rx.recv() => match serde_json::to_string(&bulk) {
-                    Ok(json) => Message::Text(json.into()),
-                    Err(_) => continue,
-                },
+                // These wait while the account is over its bandwidth.
+                Some(message) = next_paced(&out, &mut frame_rx, &mut bulk_rx) => message,
                 else => break,
             };
+            out.sent(message_len(&message));
             METRICS.sent(Peer::Dashboard, message_len(&message));
             if sink.send(message).await.is_err() {
                 break;
@@ -712,9 +720,11 @@ async fn handle_dashboard(
             _ => continue, // dashboards only send JSON control messages
         };
         METRICS.received(Peer::Dashboard, text.len());
+        line.sent(text.len());
         match serde_json::from_str::<DashboardCommand>(&text) {
             Ok(DashboardCommand::StartView { device_id, join, numbers }) => {
-                if join.decode().is_none() || !registry.start_view(dashboard_id, &device_id, join, numbers) {
+                let most = state.limits.of(&state.settings.now(), user_id, limits::VIEWS);
+                if join.decode().is_none() || !registry.start_view_within(dashboard_id, &device_id, join, numbers, most) {
                     let _ = events.send(Outbound::Event(Box::new(DashboardEvent::CaptureEnded { device_id })));
                 }
             }
@@ -754,6 +764,8 @@ async fn handle_dashboard(
                 // Budgeted by size: a chunk of an upload is ~87 KB, a list
                 // or an ack a few hundred bytes.
                 if sealed.len() <= MAX_SEALED_FILE_LEN && file_budget.take_n(sealed.len() as f64) {
+                    // Nothing more is read meanwhile, so the browser waits too.
+                    line.open().await;
                     registry.file(dashboard_id, &device_id, sealed);
                 }
             }
@@ -841,6 +853,28 @@ async fn handle_dashboard(
 
     registry.remove_dashboard(dashboard_id);
     writer.abort();
+}
+
+/// The next thing to send that can wait: the picture and sound first, then
+/// file data and shell output, which fill whatever those leave. Nothing is lost
+/// if it's given up on.
+async fn next_paced(
+    line: &Line,
+    frames: &mut mpsc::Receiver<Bytes>,
+    bulk: &mut mpsc::Receiver<DashboardEvent>,
+) -> Option<Message> {
+    line.open().await;
+    loop {
+        return tokio::select! {
+            biased;
+            Some(frame) = frames.recv() => Some(Message::Binary(frame)),
+            Some(bulk) = bulk.recv() => match serde_json::to_string(&bulk) {
+                Ok(json) => Some(Message::Text(json.into())),
+                Err(_) => continue,
+            },
+            else => None,
+        };
+    }
 }
 
 /// Token bucket on one kind of message from one connection; anything above

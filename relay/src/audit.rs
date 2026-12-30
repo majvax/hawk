@@ -77,6 +77,8 @@ pub enum Kind {
     InviteRevoked,
     /// One of the relay's own (crate::settings).
     RelaySettingChanged,
+    /// One account's, by somebody who runs the relay (crate::limits).
+    AccountLimitsChanged,
     /// Of those who run the relay (crate::relay_groups).
     RelayGroupCreated,
     RelayGroupChanged,
@@ -141,7 +143,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 63] = [
+    pub const ALL: [Self; 64] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -160,6 +162,7 @@ impl Kind {
         Self::InviteCreated,
         Self::InviteRevoked,
         Self::RelaySettingChanged,
+        Self::AccountLimitsChanged,
         Self::RelayGroupCreated,
         Self::RelayGroupChanged,
         Self::RelayGroupRemoved,
@@ -227,6 +230,7 @@ impl Kind {
             Self::InviteCreated => "invite_created",
             Self::InviteRevoked => "invite_revoked",
             Self::RelaySettingChanged => "relay_setting_changed",
+            Self::AccountLimitsChanged => "account_limits_changed",
             Self::RelayGroupCreated => "relay_group_created",
             Self::RelayGroupChanged => "relay_group_changed",
             Self::RelayGroupRemoved => "relay_group_removed",
@@ -967,6 +971,7 @@ pub(crate) mod tests {
             alerts: Arc::new(crate::machine_alerts::Teller::new(None).unwrap()),
             door: Arc::default(),
             fleets: crate::fleets::Fleets::default(),
+            limits: Arc::default(),
             settings: Arc::new(crate::settings::Settings::of(&[("limits.results", "0")])),
         };
         (state, events)

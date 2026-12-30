@@ -469,6 +469,15 @@ const MIGRATIONS: &[&str] = &["
     ALTER TABLE users ADD COLUMN joining TEXT;
     -- What they say about themselves, until they're answered.
     ALTER TABLE users ADD COLUMN joining_note TEXT;
+", "
+    -- What an account may take up when it isn't what everyone may (limits.rs),
+    -- by the setting's id.
+    CREATE TABLE account_limits (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        setting TEXT    NOT NULL,
+        value   TEXT    NOT NULL,
+        PRIMARY KEY (user_id, setting)
+    ) WITHOUT ROWID;
 "];
 
 #[derive(Clone)]
@@ -1902,6 +1911,18 @@ pub fn enrollment_code_owner(
         |row| Ok(EnrollmentOwner { owner_id: row.get(0)?, fleet: row.get(1)?, fleet_binding: row.get(2)? }),
     )
     .optional()
+}
+
+/// Whose fleet it is, and how many machines are in it: also those its list
+/// doesn't have yet.
+pub fn fleet_size(conn: &Connection, fleet: &str) -> rusqlite::Result<Option<(i64, u32)>> {
+    let sql = "SELECT owner_key, (SELECT COUNT(*) FROM machines WHERE fleet_id = f.id) FROM fleets f WHERE id = ?1";
+    let found: Option<(String, u32)> = conn.query_row(sql, [fleet], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+    let Some((key, machines)) = found else { return Ok(None) };
+    let owner = conn
+        .query_row("SELECT id FROM users WHERE public_key = ?1", [BASE64.decode(key).unwrap_or_default()], |row| row.get(0))
+        .optional()?;
+    Ok(owner.map(|owner| (owner, machines)))
 }
 
 pub struct NewMachine<'a> {

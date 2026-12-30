@@ -11,11 +11,14 @@
 //! Reading them does nothing on any machine, so it needs no fresh second
 //! factor.
 
+use std::sync::Arc;
+
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::{Value, json};
 use tracing::{error, info, warn};
@@ -83,16 +86,21 @@ impl Sent<'_> {
 
 /// Whether the machine is done with it: it's kept, or never will be.
 pub async fn on_result(state: &AppState, machine_id: &str, sent: &Sent<'_>) -> bool {
-    let most = state.settings.now().results_bytes();
-    if most == 0 {
-        return true;
-    }
     let Some((to, copy)) = sent.read() else {
         warn!(%machine_id, "relay: a machine sent a copy of a script's results that isn't one");
         return true;
     };
     let (fleets, machine) = (state.fleets.clone(), machine_id.to_owned());
-    match state.db.call(move |conn| db::keep_script_result(conn, &fleets, &machine, &to, &copy, most, auth::now())).await {
+    let (limits, now, key) = (Arc::clone(&state.limits), state.settings.now(), sent.to.to_owned());
+    let keep = move |conn: &Connection| {
+        let account = db::users_with_keys(conn, [key.as_str()])?.into_values().next();
+        let most = account.map_or(0, |account| limits.results_bytes(&now, account));
+        if most == 0 {
+            return Ok(true);
+        }
+        db::keep_script_result(conn, &fleets, &machine, &to, &copy, most, auth::now())
+    };
+    match state.db.call(keep).await {
         Ok(true) => true,
         Ok(false) => {
             info!(%machine_id, "relay: a script's results are for an account without access to its machine");
@@ -117,7 +125,7 @@ pub struct ResultView {
 
 /// Not found when none are kept here, as on a relay from before them.
 pub async fn list(State(state): State<AppState>, current: CurrentUser) -> Result<Json<Vec<ResultView>>, ApiError> {
-    if state.settings.now().results_bytes() == 0 {
+    if state.limits.results_bytes(&state.settings.now(), current.user.id) == 0 {
         return Err(ApiError::NotFound);
     }
     let (fleets, user_id) = (state.fleets.clone(), current.user.id);

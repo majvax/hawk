@@ -278,6 +278,16 @@ struct Inner {
 }
 
 impl Inner {
+    /// How many machines the account has open, in all its dashboards, but for
+    /// that one. Not those it only has the numbers of.
+    fn views_of(&self, user: i64, but: (DashboardId, &str)) -> usize {
+        let theirs = |id: &DashboardId| self.dashboards.get(id).is_some_and(|dashboard| dashboard.handle.user_id == user);
+        let views = self.devices.iter().flat_map(|(machine, device)| {
+            device.viewers.iter().filter(|(_, viewer)| !viewer.numbers).map(move |(id, _)| (*id, machine.as_str()))
+        });
+        views.filter(|view| *view != but && theirs(&view.0)).count()
+    }
+
     fn view(&self, row: &MachineRow) -> MachineView {
         let device = self.devices.get(&row.public_id);
         MachineView {
@@ -721,17 +731,38 @@ impl Registry {
         }
     }
 
+    #[cfg(test)]
+    pub fn start_view(&self, dashboard_id: DashboardId, machine_id: &str, join: SignedView, numbers: bool) -> bool {
+        self.start_view_within(dashboard_id, machine_id, join, numbers, 0)
+    }
+
     /// The first viewer makes the machine start capturing; later viewers just
     /// attach to the stream. Either way the machine is handed the viewer's
     /// signed join request, and only streams to it once it has checked that
     /// against its fleet's list (see [`Registry::answer`]). Returns false if the
-    /// machine is offline or this dashboard has no access to it.
-    pub fn start_view(&self, dashboard_id: DashboardId, machine_id: &str, join: SignedView, numbers: bool) -> bool {
+    /// machine is offline or this dashboard has no access to it. An account
+    /// that has `most` machines open already (0 for no limit) is told so.
+    pub fn start_view_within(
+        &self,
+        dashboard_id: DashboardId,
+        machine_id: &str,
+        join: SignedView,
+        numbers: bool,
+        most: u32,
+    ) -> bool {
         let mut inner = self.lock();
         let Some(dashboard) = inner.dashboards.get(&dashboard_id) else { return false };
         let Some(row) = dashboard.access.get(machine_id) else { return false };
         if !row.may(|may| if numbers { may.has_health() || may.has_shells() } else { !may.is_empty() }) {
             return false;
+        }
+        if !numbers && most > 0 && inner.views_of(dashboard.handle.user_id, (dashboard_id, machine_id)) >= most as usize {
+            let reason = format!(
+                "your account has {most} machine{} open, the most this relay allows at once. Close one first",
+                if most == 1 { "" } else { "s" }
+            );
+            dashboard.handle.send(DashboardEvent::ViewRejected { device_id: machine_id.to_owned(), reason });
+            return true;
         }
         let video = !numbers && row.has_permission(may::WATCH) && row.has(feature::SCREEN);
         let context = ViewContext::new(dashboard.handle.user_id, &dashboard.handle.client, row);
@@ -1534,6 +1565,46 @@ mod tests {
             client: Client::default(),
         };
         (handle, events_rx)
+    }
+
+    /// By account, in all its dashboards; the same view again, the numbers
+    /// alone and other people's don't count.
+    #[test]
+    fn an_account_opens_only_so_many_machines_at_once() {
+        let registry = Registry::default();
+        let rows = || ["m1", "m2", "m3"].map(|id| MachineRow { public_id: id.to_owned(), ..row(DEV) }).to_vec();
+        let mut devices = Vec::new();
+        for id in ["m1", "m2", "m3"] {
+            let (outbound, device) = mpsc::unbounded_channel();
+            registry.add_device(id, 1, DeviceInfo::default(), outbound);
+            devices.push(device);
+        }
+        let open = |user| {
+            let (handle, events) = handle(user);
+            (registry.add_dashboard(handle, rows()), events)
+        };
+        let ((one, _one), (two, mut told), (other, mut others)) = (open(2), open(2), open(3));
+        let refused = |events: &mut mpsc::UnboundedReceiver<Outbound>| {
+            let events = std::iter::from_fn(|| events.try_recv().ok()).collect::<Vec<_>>();
+            events.iter().any(|event| {
+                matches!(event, Outbound::Event(event) if matches!(&**event, DashboardEvent::ViewRejected { reason, .. } if reason.contains("2 machines open")))
+            })
+        };
+        let start = |dashboard, machine, numbers| assert!(registry.start_view_within(dashboard, machine, join(), numbers, 2));
+        start(one, "m1", false);
+        start(one, "m3", true);
+        start(two, "m2", false);
+        assert!(!refused(&mut told));
+        start(two, "m2", false);
+        start(two, "m3", true);
+        assert!(!refused(&mut told));
+        start(two, "m3", false);
+        assert!(refused(&mut told));
+        start(other, "m3", false);
+        assert!(!refused(&mut others));
+        registry.stop_view(one, "m1");
+        start(two, "m3", false);
+        assert!(!refused(&mut told));
     }
 
     fn join() -> SignedView {

@@ -1848,6 +1848,7 @@ mod tests {
             alerts: Arc::new(crate::machine_alerts::Teller::new(None).unwrap()),
             fleets: crate::fleets::Fleets::default(),
             door: Arc::default(),
+            limits: Arc::default(),
             settings: Arc::new(crate::settings::Settings::of(&[("limits.results", "0")])),
         };
         (state, events)

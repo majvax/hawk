@@ -28,6 +28,7 @@ use crate::auth::{self, Operator};
 use crate::client_ip::Network;
 use crate::db::{self, Db};
 use crate::error::ApiError;
+use crate::limits::{self, RESULTS};
 use crate::relay_groups::Permission;
 use crate::trusted_devices;
 
@@ -40,7 +41,6 @@ const DASHBOARD: &str = "security.dashboard-networks";
 /// What those who run the relay see (crate::sight).
 pub const SEE_MACHINES: &str = "operators.machines";
 pub const SEE_ACTIONS: &str = "operators.actions";
-const RESULTS: &str = "limits.results";
 pub const PRIVATE_ALERTS: &str = "alerts.private";
 pub const ACTIVITY: &str = "keeping.activity";
 pub const BACKUP_HOURS: &str = "keeping.backup-hours";
@@ -114,7 +114,8 @@ impl Kind {
                 options.iter().find(|(one, _)| one == value).map_or(value, |(_, name)| name).to_owned()
             }
             Self::Number { zero: Some(zero), .. } if value == "0" => zero.clone(),
-            Self::Number { unit, .. } if value == "1" => format!("1 {}", unit.strip_suffix('s').unwrap_or(unit)),
+            // Not "1 Mbit/".
+            Self::Number { unit, .. } if value == "1" && !unit.contains('/') => format!("1 {}", unit.strip_suffix('s').unwrap_or(unit)),
             Self::Number { unit, .. } => format!("{value} {unit}"),
             Self::Networks if value.is_empty() => "None".to_owned(),
             Self::Networks => value.to_owned(),
@@ -173,7 +174,10 @@ impl Part {
                  server can find out who connects to what, and when. Screens, files and what's typed can't be read \
                  there either way."
             }
-            Self::Limits => "What each account can take up.",
+            Self::Limits => {
+                "What each account can take up. One can be given its own, under Users. A lower limit takes nothing \
+                 away: nothing is added until there's room."
+            }
             Self::Alerts => "Where this relay may send them.",
             Self::Keeping => "What's kept, and how long.",
         }
@@ -292,10 +296,38 @@ static ALL: LazyLock<Vec<Setting>> = LazyLock::new(|| {
             None,
         ),
         one(
+            limits::MACHINES,
+            Part::Limits,
+            "Machines",
+            "In an account's fleet, whoever adds them. 0 for no limit.",
+            Kind::number(0, 100_000, "machines", Some("No limit")),
+            "0",
+            None,
+        ),
+        one(
+            limits::VIEWS,
+            Part::Limits,
+            "Machines open at once",
+            "By one account, in all its tabs and apps. Numbers alone, as on the analytics page, don't count. 0 for no limit.",
+            Kind::number(0, 10_000, "machines", Some("No limit")),
+            "0",
+            None,
+        ),
+        one(
+            limits::BANDWIDTH,
+            Part::Limits,
+            "Bandwidth",
+            "What an account sends and gets through this relay, all its views and files together. A picture on Auto \
+             settles to it. 0 for no limit.",
+            Kind::number(0, 100_000, "Mbit/s", Some("No limit")),
+            "0",
+            None,
+        ),
+        one(
             RESULTS,
             Part::Limits,
             "Room for scripts' results",
-            "For each account. The oldest make way.",
+            "The oldest make way. 0 keeps none.",
             Kind::number(0, 1_000_000, "MB", Some("Keeps none")),
             "64",
             Some("HAWK_RESULTS_MB"),
@@ -372,11 +404,6 @@ impl Now {
 
     pub fn number(&self, id: &str) -> u32 {
         self.get(id).parse().unwrap_or(0)
-    }
-
-    /// The room each account has for scripts' results; 0 for none.
-    pub fn results_bytes(&self) -> i64 {
-        i64::from(self.number(RESULTS)) * 1024 * 1024
     }
 
     /// What setup is told: only what's stricter than Hawk's own.
@@ -522,6 +549,50 @@ pub async fn change(state: &AppState, actor: Actor<'_>, address: Option<Address>
         state.registry.close_refused(&after.access);
     }
     Ok(())
+}
+
+// ---- an account's own limits (crate::limits) ---------------------------------
+
+/// Those there are, as they are for an account with these of its own: `start`
+/// is everyone's.
+pub fn limits(now: &Now, own: &Values) -> Vec<SettingView> {
+    let limits = ALL.iter().filter(|setting| setting.part == Part::Limits);
+    limits
+        .map(|setting| {
+            let relays = now.get(&setting.id);
+            let value = own.get(&setting.id).map_or(relays, String::as_str);
+            SettingView {
+                id: setting.id.clone(),
+                part: setting.part.name().to_owned(),
+                label: setting.label.to_owned(),
+                hint: setting.hint.to_owned(),
+                kind: setting.kind.clone(),
+                value: value.to_owned(),
+                shown: setting.kind.shown(value),
+                start: setting.kind.shown(relays),
+                changed: own.contains_key(&setting.id),
+                may: true,
+            }
+        })
+        .collect()
+}
+
+/// A limit for one account; without a value, it's everyone's.
+pub struct ReadLimit {
+    pub id: String,
+    pub value: Option<String>,
+    pub label: &'static str,
+    /// For people.
+    pub shown: Option<String>,
+}
+
+pub fn read_limit(id: &str, value: Option<String>) -> Result<ReadLimit, ApiError> {
+    let setting = ALL.iter().find(|setting| setting.part == Part::Limits && setting.id == id);
+    let setting = setting.ok_or_else(|| ApiError::bad_request(format!("there's no limit {id:?}")))?;
+    let read = |value: String| setting.kind.read(&value).map_err(|error| ApiError::bad_request(format!("{}: {error}", setting.label)));
+    let value = value.map(read).transpose()?;
+    let shown = value.as_deref().map(|value| setting.kind.shown(value));
+    Ok(ReadLimit { id: setting.id.clone(), value, label: setting.label, shown })
 }
 
 // ---- for the pages and the terminal ------------------------------------------

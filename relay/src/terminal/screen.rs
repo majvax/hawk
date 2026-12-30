@@ -70,10 +70,12 @@ enum Popup {
     /// The groups by number, and whether the account is in each: a number
     /// asks to change that.
     Groups { email: String, groups: Vec<(String, bool)> },
+    /// What an account can take up, by number, to change.
+    Limits { email: String, limits: Vec<SettingView> },
     /// A setting's values by number.
     Choose { id: String, label: String, options: Vec<(String, String)>, value: String },
-    /// A setting's value, typed.
-    Type { id: String, label: String, hint: String, text: String },
+    /// A setting's value, typed; or an account's own limit.
+    Type { email: Option<String>, id: String, label: String, hint: String, text: String },
     /// Gone at any key.
     Message { title: &'static str, text: String },
 }
@@ -203,6 +205,12 @@ impl Screen {
 
     fn done(&mut self, request: &Request, answer: Result<serde_json::Value, String>, now: i64) {
         self.busy = None;
+        if let (Request::Limits { email }, Ok(value)) = (request, &answer)
+            && let Ok(limits) = serde_json::from_value(value.clone())
+        {
+            self.popup = Some(Popup::Limits { email: email.clone(), limits });
+            return;
+        }
         let title = match request {
             _ if answer.is_err() => "That didn't work",
             Request::Invite => "Invite",
@@ -279,15 +287,33 @@ impl Screen {
             return if key.code == KeyCode::Char('c') { Effect::Quit } else { Effect::None };
         }
         match self.popup.take() {
-            Some(Popup::Type { id, label, hint, mut text }) => {
+            Some(Popup::Type { email, id, label, hint, mut text }) => {
                 match key.code {
-                    KeyCode::Enter => return self.set(id, Some(text)),
+                    KeyCode::Enter => {
+                        let Some(email) = email else { return self.set(id, Some(text)) };
+                        // With nothing typed, it's what everyone may.
+                        let value = Some(text).filter(|text| !text.trim().is_empty());
+                        return self.act(Action::Ask(Request::Limit { email, limit: id, value }));
+                    }
                     KeyCode::Esc => return Effect::None,
                     KeyCode::Backspace => _ = text.pop(),
                     KeyCode::Char(character) if text.len() < LONGEST_VALUE => text.push(character),
                     _ => {}
                 }
-                self.popup = Some(Popup::Type { id, label, hint, text });
+                self.popup = Some(Popup::Type { email, id, label, hint, text });
+                return Effect::None;
+            }
+            Some(Popup::Limits { email, limits }) => {
+                let KeyCode::Char(digit @ '1'..='9') = key.code else { return Effect::None };
+                let Some(SettingView { id, label, kind, value, changed, start, .. }) =
+                    limits.into_iter().nth(digit as usize - '1' as usize)
+                else {
+                    return Effect::None;
+                };
+                let Kind::Number { least, most, unit, .. } = kind else { return Effect::None };
+                let hint = format!("{least} to {most} {unit}. Empty for everyone's: {start}.");
+                let text = if changed { value } else { String::new() };
+                self.popup = Some(Popup::Type { label: format!("{label}, for {email}"), email: Some(email), id, hint, text });
                 return Effect::None;
             }
             Some(Popup::Choose { id, options, .. }) => {
@@ -347,9 +373,9 @@ impl Screen {
                     }
                     Kind::Choice { options } => Popup::Choose { id, label, options, value },
                     Kind::Number { least, most, unit, .. } => {
-                        Popup::Type { id, label, hint: format!("{least} to {most} {unit}. {hint}"), text: value }
+                        Popup::Type { email: None, id, label, hint: format!("{least} to {most} {unit}. {hint}"), text: value }
                     }
-                    Kind::Networks => Popup::Type { id, label, hint: format!("{hint} With commas between them."), text: value },
+                    Kind::Networks => Popup::Type { email: None, id, label, hint: format!("{hint} With commas between them."), text: value },
                 });
                 Effect::None
             }
@@ -368,6 +394,10 @@ impl Screen {
                     format!("Refuse {email}? What they entered is deleted. They can ask again.")
                 };
                 self.confirm(question, Action::Ask(Request::Answer { email, approve }))
+            }
+            KeyCode::Char('l') if self.tab == Tab::Users => {
+                let Some(email) = self.chosen_user().map(|user| user.email.clone()) else { return Effect::None };
+                self.act(Action::Ask(Request::Limits { email }))
             }
             KeyCode::Char('g') if self.tab == Tab::Users => {
                 let Some(email) = self.chosen_user().map(|user| user.email.clone()) else { return Effect::None };
@@ -568,7 +598,7 @@ impl Screen {
         let mut hints = vec![("←→", "tab"), ("i", "invite"), ("b", "back up"), ("u", "update")];
         if self.tab == Tab::Users {
             let disabled = self.chosen_user().is_some_and(|user| user.disabled);
-            hints.extend([("d", if disabled { "enable" } else { "disable" }), ("t", "reset two-factor"), ("g", "groups")]);
+            hints.extend([("d", if disabled { "enable" } else { "disable" }), ("t", "reset two-factor"), ("g", "groups"), ("l", "limits")]);
         }
         if self.tab == Tab::Asking && !self.asking.is_empty() {
             hints.extend([("a", "approve"), ("x", "refuse")]);
@@ -597,6 +627,14 @@ impl Screen {
                 // More than there are keys for: hawk-relay add-to-group.
                 listed = format!("{email}\n\n{}", groups.iter().take(9).enumerate().map(line).collect::<String>());
                 ("Groups", &listed, "a number to put in or take out   any other key to close")
+            }
+            Some(Popup::Limits { email, limits }) => {
+                let line = |(at, limit): (usize, &SettingView)| {
+                    let own = if limit.changed { "  (its own)" } else { "" };
+                    format!("{} {}: {}{own}\n", at + 1, limit.label, limit.shown)
+                };
+                listed = format!("{email}\n\n{}", limits.iter().enumerate().map(line).collect::<String>());
+                ("Limits", &listed, "a number to change   any other key to close")
             }
             Some(Popup::Choose { label, options, value, .. }) => {
                 let line = |(at, (one, name)): (usize, &(String, String))| {
@@ -788,7 +826,7 @@ mod tests {
     }
 
     fn user(email: &str, disabled: bool) -> serde_json::Value {
-        json!({ "email": email, "groups": [], "disabled": disabled, "twoFactor": true, "limitedNetworks": false,
+        json!({ "email": email, "groups": [], "disabled": disabled, "twoFactor": true, "limitedNetworks": false, "ownLimits": false,
                 "createdAt": NOW, "machines": 1, "machinesOnline": 0 })
     }
 
@@ -803,6 +841,27 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         terminal.draw(|frame| screen.draw(frame, NOW)).unwrap();
         terminal.backend().to_string()
+    }
+
+    #[test]
+    fn an_accounts_limits_are_listed_and_typed() {
+        let mut screen = Screen::new();
+        press(&mut screen, KeyCode::Char('2'));
+        screen.refreshed(Ok(vec![(Request::Users, json!([user("bob@example.com", false)]))]));
+        let ask = Request::Limits { email: "bob@example.com".into() };
+        press(&mut screen, KeyCode::Down);
+        assert_eq!(press(&mut screen, KeyCode::Char('l')), Effect::Do(Action::Ask(ask.clone())));
+        let own = [(crate::limits::VIEWS.to_owned(), "5".to_owned())].into();
+        let limits = crate::settings::limits(&crate::settings::Settings::of(&[]).now(), &own);
+        screen.done(&ask, Ok(serde_json::to_value(limits).unwrap()), NOW);
+        let shown = drawn(&mut screen, 100, 16);
+        for expected in ["1 Machines: No limit", "2 Machines open at once: 5 machines  (its own)", "3 Bandwidth: No limit"] {
+            assert!(shown.contains(expected), "{expected:?} in\n{shown}");
+        }
+        press(&mut screen, KeyCode::Char('2'));
+        press(&mut screen, KeyCode::Backspace);
+        let limit = |value| Request::Limit { email: "bob@example.com".into(), limit: crate::limits::VIEWS.into(), value };
+        assert_eq!(press(&mut screen, KeyCode::Enter), Effect::Do(Action::Ask(limit(None))));
     }
 
     #[test]
