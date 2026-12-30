@@ -127,6 +127,14 @@ fn what(conn: &Connection, fleet: &Fleet, proposal: &Proposal) -> rusqlite::Resu
             let machine = db::machine_name(conn, get("id"))?.unwrap_or_default();
             format!("move {machine} to {}, whose settings let people do more", fleet_name(get("into")))
         }
+        "own" => {
+            let name = match Place::parse(get("place")) {
+                Some(Place::Machine(id)) => db::machine_name(conn, &id)?.unwrap_or_default(),
+                Some(Place::Fleet(id)) => fleet_name(&id).to_owned(),
+                None => String::new(),
+            };
+            format!("let more groups from above reach {name}")
+        }
         "group" => format!("let the group {} do more", get("name")),
         "put" => {
             let group = fleet.groups.get(get("group")).map(|group| &group.kind);
