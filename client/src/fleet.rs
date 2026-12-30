@@ -131,6 +131,13 @@ impl Permissions {
     /// What both have.
     #[must_use]
     pub fn and(&self, other: &Self) -> Self {
+        // The owner's are all there are.
+        if self.0.contains(OWNERS) {
+            return other.clone();
+        }
+        if other.0.contains(OWNERS) {
+            return self.clone();
+        }
         let pairs = self.iter().flat_map(|one| other.iter().map(move |two| (one, two)));
         Self(pairs.filter_map(|(one, two)| in_both(one, two)).collect())
     }
@@ -165,6 +172,14 @@ impl fmt::Display for Permissions {
             write!(f, "{}{permission}", if index > 0 { "," } else { "" })?;
         }
         Ok(())
+    }
+}
+
+/// What somebody is given, by these as they're written: "gets screen.watch".
+pub fn given(permissions: &str) -> String {
+    match Permissions::read(permissions) {
+        Some(all) if all.0.contains(OWNERS) => "owns the fleet, and may do everything".to_owned(),
+        _ => format!("gets {}", permissions.replace(',', ", ")),
     }
 }
 
@@ -330,6 +345,25 @@ pub struct Proposal {
     pub fields: BTreeMap<String, String>,
 }
 
+/// The whole fleet, held out to who may be its next owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// Their public key (base64).
+    pub to: String,
+    pub address: String,
+    /// The group that's made for the owner then, with every permission. None if
+    /// they keep nothing.
+    pub stays: Option<String>,
+    pub time: i64,
+}
+
+impl Offer {
+    /// When it can't be taken any more.
+    pub fn ends(&self) -> i64 {
+        self.time + LASTS
+    }
+}
+
 /// What people can do on a machine by one state of its fleet that they
 /// couldn't by another.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -365,6 +399,8 @@ pub struct Fleet {
     pub second: Option<SecondPerson>,
     /// Those that wait for one, by the number of the change that proposed it.
     pub proposals: BTreeMap<u64, Proposal>,
+    /// It has the same owner until somebody takes it.
+    pub offer: Option<Offer>,
 }
 
 impl Fleet {
@@ -391,6 +427,7 @@ impl Fleet {
             groups: BTreeMap::new(),
             second: None,
             proposals: BTreeMap::new(),
+            offer: None,
         })
     }
 
@@ -567,6 +604,7 @@ impl Fleet {
             groups: groups.map(|(id, group)| (id.clone(), group.clone())).collect(),
             second: None,
             proposals: BTreeMap::new(),
+            offer: None,
         }
     }
 
@@ -575,8 +613,16 @@ impl Fleet {
     pub fn gains(&self, before: &Self, machine: &str) -> Gains {
         let place = Place::Machine(machine.to_owned());
         let mut gains = Gains::default();
+        // A new owner has everything at once, and the one before had it all.
+        if self.owner != before.owner {
+            let had = before.held(&self.owner, &place, self.time, None);
+            let all = Permissions::everything();
+            let new = Permissions(all.iter().filter(|new| !had.has(new)).map(str::to_owned).collect());
+            gains.people.insert(self.owner_address.clone(), new);
+        }
+        let owners = [&self.owner, &before.owner];
         for (id, group) in self.groups.iter().filter(|(id, group)| self.reaches(id, &group.covers, &place)) {
-            for (person, member) in group.people.iter().filter(|(person, _)| **person != self.owner) {
+            for (person, member) in group.people.iter().filter(|(person, _)| !owners.contains(person)) {
                 let had: Permissions = before
                     .groups
                     .iter()
@@ -762,6 +808,18 @@ impl Fleet {
         let owns = self.fleets.values_mut().map(|inner| &mut inner.own);
         for kept in owns.chain(self.machines.values_mut().map(|machine| &mut machine.own)).flatten() {
             kept.remove(group);
+        }
+    }
+
+    /// They're in no group any more, and what was shared with them is over.
+    fn leave(&mut self, person: &str) {
+        let with_them = |group: &Group| matches!(group.kind, Kind::Share { .. }) && group.people.contains_key(person);
+        let shares: Vec<_> = self.groups.iter().filter(|(_, group)| with_them(group)).map(|(id, _)| id.clone()).collect();
+        for id in shares {
+            self.end(&id);
+        }
+        for group in self.groups.values_mut() {
+            group.people.remove(person);
         }
     }
 
@@ -1004,6 +1062,57 @@ impl Fleet {
                     self.proposals.clear();
                 }
             }
+            "offer" => {
+                change.has_only(&["person", "address", "stays"])?;
+                let (to, address) = (change.key("person")?, change.text("address")?);
+                let stays = if change.get("stays").is_empty() { None } else { Some(change.id("stays")?) };
+                if to == self.owner || stays.as_ref().is_some_and(|id| self.groups.contains_key(id)) {
+                    return Err(Refused::Unfit);
+                }
+                // Nobody else holds it out, but whoever may do everything can
+                // be the second person, or stop it.
+                if change.by != self.owner {
+                    if !agreed {
+                        return Err(Refused::NotAllowed);
+                    }
+                    self.needs(change, "*", &Place::Fleet(self.id.clone()))?;
+                }
+                alone(asks)?;
+                self.offer = Some(Offer { to, address, stays, time: change.time });
+            }
+            "end-offer" => {
+                change.has_only(&[])?;
+                if self.offer.as_ref().ok_or(Refused::Unfit)?.to != change.by {
+                    self.needs(change, "*", &Place::Fleet(self.id.clone()))?;
+                }
+                self.offer = None;
+            }
+            "take-over" => {
+                change.has_only(&[])?;
+                let Offer { to, address, stays, .. } =
+                    self.offer.clone().filter(|offer| change.time < offer.ends()).ok_or(Refused::Unfit)?;
+                if to != change.by {
+                    return Err(Refused::NotAllowed);
+                }
+                if stays.as_ref().is_some_and(|id| self.groups.contains_key(id)) {
+                    return Err(Refused::Unfit);
+                }
+                self.offer = None;
+                self.leave(&to);
+                self.leave(&self.owner.clone());
+                let before = std::mem::replace(&mut self.owner, to);
+                let was = Member { address: std::mem::replace(&mut self.owner_address, address), from: None, until: None };
+                self.proposals.retain(|_, proposal| proposal.by != before);
+                if let Some(id) = stays {
+                    let group = Group {
+                        kind: Kind::Group { name: "Administrators".into() },
+                        permissions: Permissions(["*", "*@any", "*@system"].map(str::to_owned).into()),
+                        covers: [Place::Fleet(self.id.clone())].into(),
+                        people: [(before, was)].into(),
+                    };
+                    self.groups.insert(id, group);
+                }
+            }
             "create" | "propose" | "agree" | "drop" => return Err(Refused::Unfit),
             _ => return Err(Refused::Unknown),
         }
@@ -1029,6 +1138,7 @@ enum Subject<'a> {
     /// Someone in a group.
     Member(&'a str, &'a str),
     SecondPerson,
+    Owner,
     Else,
 }
 
@@ -1041,6 +1151,7 @@ impl<'a> Subject<'a> {
             "group" | "remove-group" | "share" => Self::Group(get("id")),
             "put" | "take" => Self::Member(get("group"), get("person")),
             "second-person" => Self::SecondPerson,
+            "offer" | "end-offer" | "take-over" => Self::Owner,
             _ => Self::Else,
         }
     }
@@ -1249,6 +1360,9 @@ mod tests {
         both: Vec<Both>,
         /// Those that wait, by number.
         proposals: Option<Vec<u64>>,
+        /// Whose it is, and to whom it's held out.
+        owner: Option<String>,
+        offered: Option<String>,
         says: Vec<Says>,
     }
 
@@ -1298,7 +1412,7 @@ mod tests {
     #[test]
     fn everyone_reads_a_list_the_same_way() {
         let Examples { base, cases } = serde_json::from_str(include_str!("../tests/fleet.json")).unwrap();
-        for Case { name, new, changes, refused, may, settings, gains, both, proposals, says } in cases {
+        for Case { name, new, changes, refused, may, settings, gains, both, proposals, owner, offered, says } in cases {
             let list = if new { changes } else { [base.clone(), changes].concat() };
             let (fleet, why) = Fleet::read(&list);
             assert_eq!(why.map(|why| why.to_string()), refused, "{name}");
@@ -1322,6 +1436,10 @@ mod tests {
             }
             if let Some(proposals) = proposals {
                 assert_eq!(fleet.as_ref().unwrap().proposals.keys().copied().collect::<Vec<_>>(), proposals, "{name}");
+            }
+            if let Some(owner) = owner {
+                let fleet = fleet.as_ref().unwrap();
+                assert_eq!((&fleet.owner, fleet.offer.as_ref().map(|offer| offer.to.clone())), (&owner, offered), "{name}");
             }
             for Says { proposal, time, agree, drop, neither, alone } in says {
                 let fleet = fleet.as_ref().unwrap();

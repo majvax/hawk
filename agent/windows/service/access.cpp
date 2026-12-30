@@ -256,13 +256,19 @@ void Access::take(const std::vector<SignedStatement>& changes, const Each& each,
     }
     std::vector<SignedStatement> fresh;
     const auto                   count = before_.size();
+    const auto                   newest = notes_.newest;
     for (const auto& change : changes) {
-        auto before = notes_.joined ? std::optional(fleet_->about(machine_)) : std::nullopt;
+        auto       before = notes_.joined ? std::optional(fleet_->about(machine_)) : std::nullopt;
+        const auto owner = fleet_->owner;
         if (const auto taken = fleet_->add(change); !taken.has_value()) {
             spdlog::warn("access: passing over a change to this machine's fleet: {}", why(taken.error()));
             continue;
         }
         fresh.push_back(change);
+        if (fleet_->owner != owner) {
+            // Whoever had it can't hold up everyone from here on.
+            notes_.newest = std::min(notes_.newest, fleet_->number);
+        }
         if (before.has_value()) {
             const auto gains = fleet_->gains(*before, machine_);
             const auto fields = parse_statement(change.statement, "hawk-fleet-v1");
@@ -290,7 +296,7 @@ void Access::take(const std::vector<SignedStatement>& changes, const Each& each,
         return;
     }
     // First that they wait, or they wouldn't after a restart.
-    if (before_.size() != count) {
+    if (before_.size() != count || notes_.newest != newest) {
         save_notes();
     }
     // They count all the same: some may take something away. What isn't kept
@@ -434,10 +440,6 @@ Access::Verdict Access::standing(const std::string& person, const std::vector<Ad
     if (listed == fleet_->machines.end() || listed->second.key != key_) {
         return unexpected(kNotInFleet);
     }
-    if (person == fleet_->owner) {
-        return Admission{
-            .key = person, .owner = true, .permissions = Permissions::everything(), .visits = {}, .once = false};
-    }
     auto now_has = by(*fleet_, person, here_by, now);
     if (now_has.ways == 0) {
         return unexpected(kNoAccess);
@@ -455,8 +457,10 @@ Access::Verdict Access::standing(const std::string& person, const std::vector<Ad
     if (now_has.permissions.empty()) {
         return unexpected(terms_.access == Takes::here ? kNotAccepted : kTooNew);
     }
+    // A new one is somebody new here, for as long as that waits.
+    const bool owner = person == fleet_->owner && now_has.permissions == Permissions::everything();
     return Admission{.key = person,
-                     .owner = false,
+                     .owner = owner,
                      .permissions = std::move(now_has.permissions),
                      .visits = std::move(now_has.visits),
                      .once = once};
@@ -470,6 +474,11 @@ Access::By Access::by(const Fleet& fleet, const std::string& person, const std::
                !std::ranges::contains(here_by, visit);
     };
     By by;
+    if (person == fleet.owner) {
+        by.permissions = Permissions::everything();
+        by.ways = 1;
+        return by;
+    }
     for (const auto* entry : fleet.through(person, std::format("machine:{}", machine_), now)) {
         const auto& [id, group] = *entry;
         if (group.once.has_value()) {

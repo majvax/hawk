@@ -56,6 +56,8 @@ struct Example {
     std::vector<New>                            gains;
     std::vector<Both>                           both;
     std::optional<std::vector<std::int64_t>>    proposals;  // those that wait, by number
+    std::optional<std::string>                  owner;      // whose it is
+    std::optional<std::string>                  offered;    // to whom it's held out
 };
 
 struct Examples {
@@ -165,6 +167,10 @@ std::string problem(const std::vector<hawk::service::SignedStatement>& base, con
         !std::ranges::equal(fleet->proposals, *example.proposals, {}, [](const auto& entry) { return entry.first; })) {
         return "other proposals wait: " + std::to_string(fleet->proposals.size());
     }
+    const auto offered = fleet->offer.has_value() ? std::optional(fleet->offer->to) : std::nullopt;
+    if (example.owner.has_value() && (fleet->owner != *example.owner || offered != example.offered)) {
+        return "it's somebody else's";
+    }
     for (const auto& [one, two, are] : example.both) {
         const auto both = permissions(one).both(permissions(two)).to_string();
         if (both != are || permissions(two).both(permissions(one)).to_string() != are) {
@@ -182,7 +188,7 @@ struct glz::meta<Example> {
     static constexpr auto value =
         object("name", &T::name, "new", &T::fresh, "changes", &T::changes, "refused", &T::refused, "may", &T::may, "settings",
                &T::settings, "gains", &T::gains, "both", &T::both, "proposals",
-               &T::proposals, "says", glz::skip{});
+               &T::proposals, "owner", &T::owner, "offered", &T::offered, "says", glz::skip{});
 };
 
 int main() {

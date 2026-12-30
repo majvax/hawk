@@ -258,7 +258,7 @@ fn waiting(paths: &Paths, accept: bool) -> Result<(), String> {
     for waiting in &notes.waiting {
         println!("From {}:", waiting.by);
         for (person, permissions) in &waiting.people {
-            println!("  {person} gets {}", permissions.replace(',', ", "));
+            println!("  {person} {}", hawk_client::fleet::given(permissions));
         }
         if !waiting.settings.is_empty() {
             println!("  Turned on: {}", waiting.settings.replace(['+'], "").replace(',', ", "));

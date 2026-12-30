@@ -172,9 +172,14 @@ impl Access {
 
     fn take_one(&mut self, change: &Signed, now: i64) -> bool {
         let before = self.notes.joined.then(|| self.fleet.about(&self.machine));
+        let owner = self.fleet.owner.clone();
         if let Err(why) = self.fleet.add(change) {
             tracing::warn!("passing over a change to this machine's fleet: {why}");
             return false;
+        }
+        if self.fleet.owner != owner {
+            // Whoever had it can't hold up everyone from here on.
+            self.notes.newest = self.notes.newest.min(self.fleet.number);
         }
         let Some(before) = before else { return true };
         let Gains { people, settings } = self.fleet.gains(&before, &self.machine);
@@ -286,11 +291,6 @@ impl Access {
         if self.fleet.machines.get(&self.machine).is_none_or(|listed| listed.key != self.key) {
             return Err(NOT_IN_FLEET);
         }
-        let key = person.to_owned();
-        if person == self.fleet.owner {
-            let permissions = Permissions::everything();
-            return Ok(Admission { key, owner: true, permissions, visits: Vec::new(), once: false });
-        }
         let used: BTreeSet<Visit> = self
             .notes
             .visits
@@ -311,12 +311,17 @@ impl Access {
         if permissions.is_empty() {
             return Err(if self.terms.access == Takes::Here { NOT_ACCEPTED } else { TOO_NEW });
         }
-        Ok(Admission { key, owner: false, permissions, visits, once })
+        // A new one is somebody new here, for as long as that waits.
+        let owner = person == self.fleet.owner && permissions == Permissions::everything();
+        Ok(Admission { key: person.to_owned(), owner, permissions, visits, once })
     }
 
     /// What someone has by `fleet`, the shares among it that end with this
     /// visit, and whether that's all of it.
     fn by(&self, fleet: &Fleet, person: &str, now: i64, used: &BTreeSet<Visit>) -> Option<(Permissions, Vec<Visit>, bool)> {
+        if person == fleet.owner {
+            return Some((Permissions::everything(), Vec::new(), false));
+        }
         let place = Place::Machine(self.machine.clone());
         let through: Vec<_> = fleet.through(person, &place, now, used).map(|(id, group, _)| (id, group)).collect();
         let visit = |(id, group): &(&str, &Group)| match group.kind {
@@ -612,6 +617,48 @@ pub mod tests {
         // Nor does it wait any more once the machine is told not to.
         home.access.go_by(AT_ONCE);
         assert!(home.access.settle(None, NOW) && home.access.who(&key(&other), NOW).is_ok());
+    }
+
+    /// By someone other than the owner.
+    fn by(home: &mut Home, who: &Identity, kind: &str) {
+        let fleet = Fleet::read(&home.changes).0.unwrap();
+        home.changes.push(who.sign(fleet.next(&key(who), NOW - 1000, kind, &[])));
+        assert_eq!(home.access.take(home.changes[home.changes.len() - 1..].to_vec(), NOW).len(), 1);
+    }
+
+    #[test]
+    fn a_new_owner_is_somebody_new() {
+        let mut home = waiting(Takes::Later, Takes::Here);
+        let (next, before) = (Identity::generate(), key(&home.owner));
+        let person = key(&next);
+        let offer = [("person", person.as_str()), ("address", "n@example.com"), ("stays", "were")];
+        home.share(&next, "screen.watch", &[]);
+        assert!(home.access.settle(None, NOW + 100));
+        home.change("offer", &offer);
+        assert!(!home.access.who(&person, NOW).unwrap().may("screen.control"), "it's only held out");
+        by(&mut home, &next, "take-over");
+        // Until then they have what they had, and nobody less than that.
+        let who = home.access.who(&person, NOW + 99).unwrap();
+        assert!(!who.owner && who.may("screen.watch") && !who.may("screen.control"));
+        assert_eq!(home.access.notes.waiting[0].people["n@example.com"], "*,*@*");
+        let was = home.access.who(&before, NOW).unwrap();
+        assert!(!was.owner && was.may("screen.control") && was.may_as("terminal.open", &As::User));
+        assert!(was.may_as("terminal.open", &As::System));
+        let who = home.access.who(&person, NOW + 100).unwrap();
+        assert!(who.owner && who.may_as("terminal.open", &As::System));
+    }
+
+    #[test]
+    fn whoever_had_it_holds_nobody_up() {
+        let mut home = Home::new();
+        let (next, before) = (Identity::generate(), key(&home.owner));
+        home.change("offer", &[("person", &key(&next)), ("address", "n@example.com"), ("stays", "")]);
+        assert_eq!(home.access.admit(&before, 1_000_000, NOW), (Err(CATCHING_UP), true));
+        by(&mut home, &next, "take-over");
+        assert!(home.admit(&next).unwrap().owner);
+        assert_eq!(home.access.admit(&before, 1_000_000, NOW), (Err(CATCHING_UP), false));
+        assert_eq!(home.access.who(&before, NOW), Err(NO_ACCESS));
+        assert!(home.admit(&next).is_ok());
     }
 
     #[test]

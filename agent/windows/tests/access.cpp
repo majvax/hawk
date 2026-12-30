@@ -221,6 +221,41 @@ void what_waits() {
     check(home.access.waiting().size() == 1 && home.access.waiting()[0].until == kNow - 1000 + 100, "by the fleet's own time then");
 }
 
+// Hands the fleet to `next`, who takes it.
+void hand_over(Home& home, const Account& next, const std::string& stays) {
+    check(home.change("offer", {{"person", next.name}, {"address", "n@example.com"}, {"stays", stays}}), "it's held out");
+    home.changes.push_back(home.sign("take-over", {}, &next));
+    home.access.take({home.changes.back()}, {}, kNow);
+}
+
+void a_new_owner() {
+    Home    home;
+    Account next;
+    home.access.go_by({.access = Takes::later, .looser = Takes::here, .wait = 100});
+    home.share(next, "screen.watch");
+    home.access.settle(kNow + 100);
+    hand_over(home, next, "were");
+    const auto soon = home.access.who(next.name, kNow + 99);
+    check(soon.has_value() && !soon->owner && soon->may(may::watch) && !soon->may(may::control),
+          "a new owner is somebody new, with what they had");
+    const auto was = home.access.who(home.owner.name, kNow);
+    check(was.has_value() && !was->owner && was->may(may::control) && was->may_as(may::terminal, hawk::service::As::system()),
+          "whoever had it stays, as was said");
+    const auto then = home.access.who(next.name, kNow + 100);
+    check(then.has_value() && then->owner && then->may_as(may::terminal, hawk::service::As::system()), "then it's theirs");
+}
+
+void whoever_had_it(const fs::path& folder) {
+    Home    home(folder);
+    Account next;
+    check(refuses(home.access.admit(home.owner.name, 1'000'000, kNow), "newest changes"), "an owner says what there is");
+    hand_over(home, next, "");
+    check(home.access.admit(next.name, 0, kNow).has_value() && refuses(home.access.who(home.owner.name, kNow), "don't have access"),
+          "and holds nobody up once it isn't theirs");
+    Access again(folder, true);
+    check(again.open("m1", home.machine.name).has_value() && again.who(next.name, kNow).has_value(), "nor after a restart");
+}
+
 void a_visit_that_waits() {
     Home    home;
     Account guest;
@@ -306,6 +341,8 @@ int main() {
     one_visit(place / "visit");
     what_is_kept(place / "kept");
     what_waits();
+    a_new_owner();
+    whoever_had_it(place / "owner");
     a_visit_that_waits();
     after_a_restart(place / "waits");
     someone_accepts(place / "accepts");

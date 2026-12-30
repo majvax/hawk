@@ -39,6 +39,9 @@ interface Case {
   gains?: { machine: string; last: number; people?: Record<string, string>; settings?: string }[];
   // What two lists of permissions have in common.
   both?: { one: string; two: string; are: string }[];
+  // Whose it is then, and to whom it's held out.
+  owner?: string;
+  offered?: string;
   // The proposals that wait, by which of the steps they are.
   proposals?: number[];
   // Who may agree to one, or drop it, and who may not. When the owner may agree
@@ -122,6 +125,10 @@ const propose = (by: string, what: string, fields: Fields, time = NOW): Step => 
 // About the step with that number, counted from one.
 const say = (by: string, change: "agree" | "drop", step: number, time = NOW): Step => [by, change, { proposal: String(BASE.length + step) }, { raw: { time: String(time) } }];
 const LOOSER = settings("paris", "+shell.enabled=true");
+
+// To their next owner. `stays` is the group its owner is in after that.
+const offer = (name: string, stays = ""): Fields => ({ ...person(name), stays });
+const taken = (name: string, time = NOW): Step => [name, "take-over", {}, { raw: { time: String(time) } }];
 
 const CASES: Case[] = [
   // What people may do.
@@ -655,6 +662,74 @@ const CASES: Case[] = [
   { name: "a second person agrees to that", steps: [SECOND, ["kim", "own", own("machine:m1", "")], propose("kim", "own", own("machine:m1", null)), say("nia", "agree", 3)], may: [{ who: "pat", place: "machine:m1", has: ["screen.watch"] }], proposals: [] },
   { name: "and it's overtaken when that changes", steps: [["kim", "group", group("g1", "screen.watch", "fleet:paris")], ["kim", "put", put("g1", "eve")], SECOND, ["kim", "own", own("machine:m1", "")], propose("kim", "own", own("machine:m1", null)), ["kim", "own", own("machine:m1", "g1")]], proposals: [] },
 
+  // Handing it over.
+  { name: "a fleet that's held out has the same owner", steps: [["kim", "offer", offer("ana")]], owner: "kim", offered: "ana", may: [{ who: "ana", place: "machine:m1", lacks: ["screen.watch"] }, { who: "kim", place: "machine:m1", has: ["*"] }] },
+  {
+    name: "until they take it",
+    steps: [["kim", "offer", offer("ana")], taken("ana")],
+    owner: "ana",
+    may: [{ who: "ana", place: "machine:m4", has: ["*", "terminal.open@system"] }, { who: "kim", place: "machine:m4", lacks: ["screen.watch"] }, { who: "pat", place: "machine:m1", has: ["screen.watch"] }],
+  },
+  {
+    name: "whoever had it may stay, with everything",
+    steps: [["kim", "offer", offer("ana", "were")], taken("ana")],
+    owner: "ana",
+    may: [{ who: "kim", place: "machine:m4", has: ["*", "terminal.open@any", "terminal.open@system"] }],
+  },
+  { name: "and be taken out like anybody", steps: [["kim", "offer", offer("ana", "were")], taken("ana"), ["ana", "take", { group: "were", person: key("kim") }]], owner: "ana", may: [{ who: "kim", place: "machine:m1", lacks: ["screen.watch"] }] },
+  { name: "they keep nothing else they were in", steps: [["kim", "put", put("paris-it", "kim")], ["kim", "offer", offer("ana")], taken("ana")], may: [{ who: "kim", place: "machine:m1", lacks: ["screen.watch"] }] },
+  { name: "nor does the new owner, who hands it on", steps: [["kim", "offer", offer("nia")], taken("nia"), ["nia", "offer", offer("ana")], taken("ana")], owner: "ana", may: [{ who: "nia", place: "machine:m1", lacks: ["screen.watch"] }] },
+  { name: "nor what was shared with them", steps: [watcher, ["kim", "offer", offer("ana")], taken("ana"), ["ana", "offer", offer("kim")], taken("kim")], owner: "kim", may: [{ who: "ana", place: "machine:m1", lacks: ["screen.watch"] }] },
+  { name: "it's only for who it was held out to", steps: [["kim", "offer", offer("ana")], taken("eve")], refused: "not allowed", owner: "kim", offered: "ana" },
+  { name: "not for its owner to keep", steps: [["kim", "offer", offer("ana")], taken("kim")], refused: "not allowed" },
+  { name: "nor for anyone, if it wasn't", steps: [taken("ana")], refused: "unfit" },
+  { name: "the last one it was held out to", steps: [["kim", "offer", offer("ana")], ["kim", "offer", offer("eve")], taken("ana")], refused: "not allowed", offered: "eve", owner: "kim" },
+  { name: "nobody else holds it out, whatever they may do", steps: [["nia", "offer", offer("ana")]], refused: "not allowed" },
+  { name: "nor to its owner", steps: [["kim", "offer", offer("kim")]], refused: "unfit" },
+  { name: "nor staying in a group that's there", steps: [["kim", "offer", offer("ana", "paris-it")]], refused: "unfit" },
+  { name: "or was made since", steps: [["kim", "offer", offer("ana", "g1")], ["pat", "group", group("g1", "screen.watch", "fleet:paris")], taken("ana")], refused: "unfit", owner: "kim", offered: "ana" },
+  { name: "nor in one that isn't an id", steps: [["kim", "offer", offer("ana", "a group")]], refused: "malformed" },
+  { name: "what's held out can be taken back", steps: [["kim", "offer", offer("ana")], ["kim", "end-offer", {}], taken("ana")], refused: "unfit", owner: "kim" },
+  { name: "turned down", steps: [["kim", "offer", offer("ana")], ["ana", "end-offer", {}]], owner: "kim" },
+  { name: "or stopped by whoever may do everything", steps: [["kim", "offer", offer("ana")], ["nia", "end-offer", {}]], owner: "kim" },
+  { name: "not by others", steps: [["kim", "offer", offer("ana")], ["pat", "end-offer", {}]], refused: "not allowed", owner: "kim", offered: "ana" },
+  { name: "nor if it isn't held out", steps: [["kim", "end-offer", {}]], refused: "unfit" },
+  { name: "it's held out for thirty days", steps: [["kim", "offer", offer("ana")], taken("ana", NOW + 30 * DAY - 1)], owner: "ana" },
+  { name: "and no longer", steps: [["kim", "offer", offer("ana")], taken("ana", NOW + 30 * DAY)], refused: "unfit" },
+  { name: "whoever had it changes nothing after that", steps: [["kim", "offer", offer("ana")], taken("ana"), ["kim", "add-fleet", { id: "f9", name: "Mine", parent: "top" }]], refused: "not allowed" },
+  { name: "nor takes it back", steps: [["kim", "offer", offer("ana", "were")], taken("ana"), ["kim", "offer", offer("kim")]], refused: "not allowed" },
+  { name: "taking it says nothing more", steps: [["kim", "offer", offer("ana")], ["ana", "take-over", { stays: "" }]], refused: "malformed" },
+  {
+    name: "to a machine, a new owner is somebody new",
+    steps: [["kim", "offer", offer("ana", "were")], taken("ana")],
+    gains: [{ machine: "m1", last: 1, people: { "ana@example.com": "*,*@*" } }, { machine: "m1", last: 2, people: { "ana@example.com": "*,*@*" } }],
+  },
+  { name: "but for what they had already", steps: [["kim", "offer", offer("nia")], taken("nia")], gains: [{ machine: "m1", last: 1, people: { "nia@example.com": "*@*" } }] },
+  { name: "holding it out is nothing new to one", steps: [["kim", "offer", offer("ana")]], gains: [{ machine: "m1", last: 1 }] },
+  { name: "it takes a second person too", steps: [SECOND, ["kim", "offer", offer("ana")]], refused: "second person" },
+  {
+    name: "whoever may do everything",
+    steps: [SECOND, propose("kim", "offer", offer("ana")), say("nia", "agree", 2), taken("ana")],
+    owner: "ana",
+    proposals: [],
+  },
+  { name: "who can propose none themselves", steps: [SECOND, propose("nia", "offer", offer("ana"))], refused: "not allowed" },
+  {
+    name: "and nobody less",
+    steps: [SECOND, propose("kim", "offer", offer("ana"))],
+    owner: "kim",
+    proposals: [2],
+    says: [{ proposal: 2, agree: ["nia"], drop: ["kim", "nia"], neither: ["pat", "ana"], alone: NOW + 2 * HOUR }],
+  },
+  { name: "or the owner alone, later", steps: [SECOND, propose("kim", "offer", offer("ana")), say("kim", "agree", 2, NOW + 2 * HOUR)], owner: "kim", offered: "ana" },
+  { name: "one that's held out ends what was proposed of another", steps: [SECOND, propose("kim", "offer", offer("ana")), propose("kim", "offer", offer("eve")), say("nia", "agree", 2)], owner: "kim", offered: "ana", proposals: [] },
+  {
+    name: "what whoever had it proposed goes with them",
+    steps: [["kim", "offer", offer("ana", "were")], SECOND, propose("kim", "settings", LOOSER), propose("nia", "settings", settings("lyon", "+shell.enabled=true")), taken("ana")],
+    owner: "ana",
+    proposals: [4],
+  },
+
   // The first change.
   { name: "a fleet of one's own", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }]], may: [{ who: "eve", place: "fleet:top", has: ["*"] }, { who: "kim", place: "fleet:top", lacks: ["screen.watch"] }] },
   { name: "that doesn't start at one", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }, { raw: { number: "2" } }]], refused: "order" },
@@ -690,7 +765,7 @@ async function signAll(steps: Step[], after: Signed[]): Promise<Signed[]> {
 
 const base = await signAll(BASE, []);
 const cases = [];
-for (const { name, steps, refused = null, may = [], settings: held = [], gains = [], both = [], proposals = null, says = [], new: fresh = false } of CASES) {
+for (const { name, steps, refused = null, may = [], settings: held = [], gains = [], both = [], proposals = null, owner = null, offered = null, says = [], new: fresh = false } of CASES) {
   cases.push({
     name,
     new: fresh,
@@ -703,6 +778,8 @@ for (const { name, steps, refused = null, may = [], settings: held = [], gains =
     })),
     both,
     proposals: proposals?.map((step) => BASE.length + step) ?? null,
+    owner: owner === null ? null : key(owner),
+    offered: offered === null ? null : key(offered),
     says: says.map(({ proposal, time = NOW, agree = [], drop = [], neither = [], alone = null }) => ({
       proposal: BASE.length + proposal, time, agree: agree.map(key), drop: drop.map(key), neither: neither.map(key), alone,
     })),
