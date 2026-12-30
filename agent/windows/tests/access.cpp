@@ -5,15 +5,20 @@
 
 #include "service/access.hpp"
 #include "service/may.hpp"
+#include "service/setup_key.hpp"
 
 #include <windows.h>
 
+#include <glaze/glaze.hpp>
+
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -328,6 +333,79 @@ void someone_accepts(const fs::path& folder) {
     check(home.access.settle(kNow) && home.access.who(other.name, kNow).has_value(), "or not, once it's told not to wait");
 }
 
+// Written by whoever has the file, and read on this PC.
+std::string setup_key(const hawk::service::SignedStatement& first, const Account& key) {
+    const auto url = [](std::span<const std::byte> bytes) {
+        std::string text = hawk::crypto::base64_encode(bytes);
+        while (text.ends_with('=')) {
+            text.pop_back();
+        }
+        std::ranges::replace(text, '+', '-');
+        std::ranges::replace(text, '/', '_');
+        return text;
+    };
+    return std::format("hawk-key-1.home.{}.{}", url(hawk::crypto::sha256(hawk::crypto::as_bytes(first.statement))),
+                       url(key.save()));
+}
+
+struct Example {
+    std::string text;
+    std::string fleet;
+    std::string first;
+    std::string key;
+};
+
+void a_setup_file_for_many() {
+    using hawk::service::SetupKey;
+    Example           example;
+    std::ifstream     file(HAWK_SETUP_KEY, std::ios::binary);
+    const std::string json{std::istreambuf_iterator<char>(file), {}};
+    const auto        unread = glz::read_json(example, json);
+    const auto        shared = SetupKey::parse(example.text);
+    check(!unread && shared.has_value() && shared->fleet() == example.fleet && shared->public_key() == example.key &&
+              shared->is_for({.statement = example.first, .signature = {}}),
+          "the key in a setup file is read as everywhere else");
+    const std::string message = "hello";
+    const auto        signature = shared.has_value() ? hawk::crypto::base64_decode(shared->sign(hawk::crypto::as_bytes(message))) : std::nullopt;
+    const auto        its_key = hawk::crypto::base64_decode(example.key);
+    check(signature.has_value() && its_key.has_value() &&
+              hawk::crypto::ecdsa_verify(*its_key, hawk::crypto::as_bytes(message), *signature),
+          "and signs");
+    bool none = true;
+    for (std::size_t length = 0; length < example.text.size(); ++length) {
+        none = none && !SetupKey::parse(std::string_view(example.text).substr(0, length)).has_value();
+    }
+    auto swapped = example.text;
+    swapped[swapped.size() - 2] = swapped[swapped.size() - 2] == 'A' ? 'B' : 'A';
+    check(none && !SetupKey::parse(example.text + ".x").has_value() && !SetupKey::parse(swapped).has_value() &&
+              !SetupKey::is("7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J"),
+          "a damaged one isn't");
+
+    Home       home;
+    Account    held;
+    Account    pc;
+    const auto key = SetupKey::parse(setup_key(home.changes.front(), held));
+    check(key.has_value() && key->public_key() == held.name, "one made here is read too");
+    if (!key.has_value()) {
+        return;
+    }
+    const auto says = [](const auto& joined, std::string_view what) { return !joined.has_value() && joined.error().contains(what); };
+    check(says(key->join(home.changes, "m2", pc.name, kNow), "adds no more"), "it adds nothing before it's in the list");
+    home.change("add-key", {{"id", "k1"}, {"name", "Desks"}, {"key", held.name}, {"into", "home"}, {"machines", "1"}, {"until", "1900000000"}});
+    // This PC's clock, or the relay's, may be behind the list's.
+    const auto joined = key->join(home.changes, "m2", pc.name, 10);
+    check(joined.has_value(), "then this PC adds itself");
+    if (joined.has_value()) {
+        home.changes.push_back(*joined);
+        home.access.take({*joined}, {}, kNow);
+        check(home.access.number() == 4, "and the others take it");
+        check(says(key->join(home.changes, "m3", pc.name, kNow), "adds no more"), "and once it was used up it adds none");
+    }
+    const Home other;
+    check(says(key->join(other.changes, "m2", pc.name, kNow), "isn't trusted") && says(key->join({}, "m2", pc.name, kNow), "isn't trusted"),
+          "another fleet by that name isn't it");
+}
+
 }  // namespace
 
 int main() {
@@ -346,6 +424,7 @@ int main() {
     a_visit_that_waits();
     after_a_restart(place / "waits");
     someone_accepts(place / "accepts");
+    a_setup_file_for_many();
     std::error_code ignored;
     fs::remove_all(place, ignored);
     std::printf("%d failed\n", failures);
