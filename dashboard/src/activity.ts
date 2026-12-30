@@ -111,6 +111,7 @@ const LABELS: Record<string, [Exclude<Category, "all">, string]> = {
   fleet_created: ["machines", "Fleet created"],
   fleet_renamed: ["machines", "Fleet renamed"],
   fleet_settings_changed: ["machines", "Fleet settings changed"],
+  own_permissions_changed: ["machines", "Permissions from above changed"],
   fleet_removed: ["machines", "Fleet removed"],
   group_created: ["machines", "Group created"],
   group_changed: ["machines", "Group changed"],

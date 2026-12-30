@@ -236,7 +236,7 @@ describe("enrolling", () => {
     expect(await checkEnrollment(kim.identity, machine, true)).toBe("added");
     expect(prompts).toBe(1);
     const { fleet } = await lists.ownList(kim.identity);
-    expect(fleet.machines.get("m1")).toEqual({ key: key.key, fleet: fleet.id });
+    expect(fleet.machines.get("m1")).toEqual({ key: key.key, fleet: fleet.id, own: null });
     // The code is no use any more.
     expect(await checkEnrollment(kim.identity, machine, true)).toBe("unknown");
   });
@@ -251,7 +251,7 @@ describe("enrolling", () => {
     const added = machineOf({ id: "m2", publicKey: key.key, enrollCodeHash: await codeHash(code), enrollBinding });
     expect(await checkEnrollment(kim.identity, added, true)).toBe("added");
     const { fleet } = await lists.readList(kim.identity, top);
-    expect(fleet.machines.get("m2")).toEqual({ key: key.key, fleet: "paris" });
+    expect(fleet.machines.get("m2")).toEqual({ key: key.key, fleet: "paris", own: null });
   });
 });
 

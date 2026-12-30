@@ -39,6 +39,7 @@ export type Permission =
   | "access.share"
   | "access.people"
   | "access.groups"
+  | "access.own"
   | "machines.add"
   | "machines.move"
   | "machines.remove"
@@ -178,6 +179,13 @@ export const SECTIONS: Section[] = [
         id: "access.groups",
         label: "Change groups",
         hint: "Make them, what they may do and what they cover",
+        needs: "access.see",
+        wide: true,
+      },
+      {
+        id: "access.own",
+        label: "Own permissions only",
+        hint: "Say which groups from above reach a machine or a fleet inside. Only groups with nothing more than they have",
         needs: "access.see",
         wide: true,
       },

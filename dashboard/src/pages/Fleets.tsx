@@ -11,7 +11,10 @@ import {
   type Node,
   counted,
   coversText,
+  keptOutOf,
+  listed,
   machinesIn,
+  machinesOf,
   mostAt,
   pathOf,
   peopleAt,
@@ -41,6 +44,7 @@ import {
   recipient,
 } from "./People.js";
 import { FleetSettings } from "./FleetSettings.js";
+import { OwnPermissions } from "./OwnPermissions.js";
 import { PermissionPicker } from "./PermissionPicker.js";
 import { Proposals, ProposedNote, SecondPersonRule, TakesAnother } from "./Proposals.js";
 import { Waiting } from "./Waiting.js";
@@ -404,7 +408,7 @@ function FleetPane({ id, onEnroll, ...shown }: Shown & { id: string; onEnroll: (
         )}
 
         <Proposals fleet={fleet} me={me} busy={busy} machineName={(id) => machineName(machines, id)} onChange={onChange} />
-        <Waiting machines={machinesIn(fleet, new Set([place])).flatMap((id) => machines.get(id) ?? [])} />
+        <Waiting machines={machinesIn(fleet, id).flatMap((id) => machines.get(id) ?? [])} />
 
         <div className="block">
           <div className="block-head">
@@ -494,6 +498,8 @@ function FleetPane({ id, onEnroll, ...shown }: Shown & { id: string; onEnroll: (
               </div>
             </div>
 
+            <OwnPermissions fleet={fleet} place={place} name={name} me={me} busy={busy} onChange={onChange} />
+
             <div className="block">
               <div className="block-head">
                 <span className="label">People</span>
@@ -563,7 +569,7 @@ function WhatCan({
       ? fleet.ownerAddress
       : ([...fleet.groups.values()].map(({ people }) => people.get(person)?.address).find((one) => one !== undefined) ?? "");
   const all = reasons(fleet, person, at, now);
-  const inside = machinesIn(fleet, new Set<Place>([`fleet:${fleetId}`]))
+  const inside = machinesIn(fleet, fleetId)
     .map((id) => ({ id, name: machineName(machines, id) }))
     .sort((a, b) => a.name.localeCompare(b.name));
   return (
@@ -637,9 +643,13 @@ function GroupPane({ id, covers: first, ...shown }: Shown & { id: string | null;
     name.trim() !== group.name ||
     !same(permissions, group.permissions.list()) ||
     !same(chosen, group.covers);
-  const mayChange = group === undefined || fleet.gives(me, "access.groups", [group], now, null);
-  const allowed = fleet.gives(me, "access.groups", [group, given], now, null);
-  const reached = machinesIn(fleet, chosen).length;
+  const mayChange = group === undefined || fleet.gives(me, "access.groups", id, [group], now, null);
+  const allowed = fleet.gives(me, "access.groups", id, [group, given], now, null);
+  const reached = machinesOf(fleet, id, chosen).length;
+  const shut = keptOutOf(fleet, id, chosen).map((place) => {
+    const at = place.slice(place.indexOf(":") + 1);
+    return place.startsWith("fleet:") ? (fleet.fleets.get(at)?.name ?? "") : machineName(machines, at);
+  });
   const count = group?.people.size ?? 0;
   const who = count === 0 ? "whoever is put in it" : counted(count, "person", "people");
 
@@ -712,7 +722,13 @@ function GroupPane({ id, covers: first, ...shown }: Shown & { id: string | null;
             </label>
             <div className="field">
               <span className="label faint">Covers</span>
-              <Covers {...shown} value={chosen} onPick={setCovers} />
+              <Covers {...shown} id={id} value={chosen} onPick={setCovers} />
+              {shut.length > 0 && (
+                <span className="field-hint">
+                  It doesn't reach {shut.length > 3 ? `${shut.length} places` : listed(shut.sort((a, b) => a.localeCompare(b)))} in there, with
+                  only permissions of {shut.length === 1 ? "its" : "their"} own.
+                </span>
+              )}
             </div>
             <PermissionPicker
               value={permissions}
@@ -757,14 +773,15 @@ function Covers({
   fleet,
   me,
   machines,
+  id: group,
   value,
   onPick,
-}: Shown & { value: ReadonlySet<Place>; onPick: (next: Place[]) => void }): JSX.Element {
+}: Shown & { id: string | null; value: ReadonlySet<Place>; onPick: (next: Place[]) => void }): JSX.Element {
   const [text, setText] = useState("");
   const toggle = (place: Place, on: boolean): void =>
     onPick(on ? [...value, place] : [...value].filter((other) => other !== place));
   // In a fleet above that's ticked: it goes with that.
-  const within = (place: Place): boolean => !value.has(place) && fleet.reaches(value, place);
+  const within = (place: Place): boolean => !value.has(place) && fleet.reaches(group, value, place);
   const allowed = (place: Place): boolean => value.has(place) || holds({ fleet, me }, place, "access.groups");
   const row = (place: Place, name: string, depth: number, hint: string): JSX.Element => (
     <label key={place} className={allowed(place) ? "check" : "check off"} style={{ paddingLeft: depth * 18 }}>
@@ -816,9 +833,9 @@ function GroupPeople({ fleet, me, machines, busy, onChange, id, group }: Shown &
   const [problem, setProblem] = useState<string | null>(null);
   const [keyChange, setKeyChange] = useState<KeyChangedError["change"] | null>(null);
   const now = unixSeconds();
-  const may = fleet.gives(me, "access.people", [group], now, now);
+  const may = fleet.gives(me, "access.people", id, [group], now, now);
   const people = [...group.people].sort(([, a], [, b]) => a.address.localeCompare(b.address));
-  const reached = machinesIn(fleet, group.covers).length;
+  const reached = machinesOf(fleet, id, group.covers).length;
 
   const reset = (): void => {
     setEditing(null);
@@ -848,7 +865,7 @@ function GroupPeople({ fleet, me, machines, busy, onChange, id, group }: Shown &
     setProblem(null);
     try {
       const { from, until } = limitsOf(term, unixSeconds());
-      if (!fleet.gives(me, "access.people", [group], unixSeconds(), until)) {
+      if (!fleet.gives(me, "access.people", id, [group], unixSeconds(), until)) {
         throw new Error("they can't be in it for longer than you have all this yourself");
       }
       const { person, address } =

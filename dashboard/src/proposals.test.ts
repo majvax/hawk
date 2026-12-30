@@ -43,6 +43,9 @@ test("a proposal says what it comes to", async () => {
     "Change the group “IT”, for M1. This lets 1 person watch the screen on 1 machine.",
   );
   expect(told("move-machine", { id: "m1", into: "paris" }).text).toBe("Move M1 to Paris, whose settings let people do more.");
+  expect(told("own", { place: "machine:m1", on: "0", kept: "" }).text).toBe("Let groups from above reach M1, which has only permissions of its own.");
+  fleet.fleets.set("paris", { ...fleet.fleets.get("paris")!, own: new Set() });
+  expect(told("own", { place: "fleet:paris", on: "1", kept: "all" }).text).toBe("Let IT reach Paris, which has only permissions of its own.");
   expect(told("second-person", { machines: "-", hours: "-" }).text).toContain("One person is enough");
 });
 
