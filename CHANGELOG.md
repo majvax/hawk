@@ -82,6 +82,9 @@ Each release's section becomes its release notes (see
   `activity` follow the settings. **After updating, turn them on if you used Admin → Activity
   to follow machines.** In the native app too. See
   [What operators see](/docs/relay#what-operators-see).
+- **Know what those who run a relay see.** Making an account and adding a machine now say
+  what they're shown of you and your machines, and what they aren't. In the native app too.
+  See [What operators see](/docs/relay#what-operators-see).
 - **Setup asks what your relay is for.** Private, public or managed fills in its settings,
   which you can keep or go through, and custom asks for each. For scripts and Docker too.
   New relays now also back up their database every day. See
