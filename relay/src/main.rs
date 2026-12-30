@@ -10,6 +10,7 @@ mod audit;
 mod auth;
 mod backup;
 mod client_ip;
+mod company;
 mod db;
 mod dns;
 mod error;
@@ -223,31 +224,6 @@ impl Config {
             backup_dir: backup::folder(std::env::var("HAWK_BACKUP_DIR").ok().as_deref()),
         })
     }
-}
-
-/// With no accounts yet, prints a one-time admin invite to the log. Only
-/// someone who can read the server's output can claim the instance, so
-/// there's no window where a stranger could register first.
-async fn bootstrap_admin(db: &Db, base_url: &str) -> Result<(), String> {
-    let token = auth::random_token();
-    let hash = auth::token_hash(&token);
-    let now = auth::now();
-    let expires_at = now + auth::INVITE_TTL.whole_seconds();
-    let created = db
-        .call(move |conn| {
-            if db::user_count(conn)? > 0 {
-                return Ok(false);
-            }
-            db::delete_pending_admin_invites(conn)?;
-            db::create_invite(conn, &hash, None, true, now, expires_at)?;
-            Ok(true)
-        })
-        .await
-        .map_err(|error| error.to_string())?;
-    if created {
-        warn!("no accounts yet. Create the admin account at: {base_url}/invite/{token}");
-    }
-    Ok(())
 }
 
 /// Hourly: drop expired sessions and invites, audit events past their
@@ -510,8 +486,8 @@ async fn run() -> Result<(), String> {
 
     let scheme = if tls.is_some() { "https" } else { "http" };
     let base_url = config.public_url.clone().unwrap_or_else(|| format!("{scheme}://{}", config.addr));
-    bootstrap_admin(&db, &base_url).await?;
     let mailer = Mailer::from_env(&base_url)?;
+    company::invite_first(&db, mailer.as_ref(), &base_url, |name| std::env::var(name).ok()).await?;
     if mailer.is_some() && config.public_url.is_none() {
         warn!("PUBLIC_URL is not set: links in emails point at {base_url}");
     }
@@ -688,6 +664,7 @@ async fn run() -> Result<(), String> {
         .route("/api/admin/asking/{id}", post(joining::approve).delete(joining::refuse))
         .route("/api/admin/invites", get(api::list_invites).post(api::create_invite))
         .route("/api/admin/invites/{id}", delete(api::delete_invite))
+        .route("/api/company", get(company::get).delete(company::done))
         .route("/api/fleets", get(fleets::list).post(fleets::create))
         .route("/api/fleets/{id}/changes", get(fleets::read).post(fleets::change))
         .route("/api/machines/enroll", post(machines::create_enrollment_code))

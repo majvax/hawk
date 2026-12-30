@@ -7,6 +7,7 @@ use serde_json::json;
 
 use crate::account::Identity;
 use crate::api::{Api, ApiError};
+use crate::company::Company;
 use crate::crypto::{random, to_base64};
 use crate::enrollment::Code;
 use crate::fleet::{self, Fleet, Group, Kind, Permissions, Place, Refused};
@@ -92,14 +93,49 @@ pub async fn read(api: &Api, id: &str, known: Option<List>, seen: u64) -> Result
 
 /// This account's own, made if there's none yet. `now` is in unix seconds.
 pub async fn own(api: &Api, identity: &Identity, email: &str, now: i64) -> Result<List, FleetError> {
+    own_or_new(api, identity, email, email, now).await
+}
+
+/// One that's made is called `name`.
+async fn own_or_new(api: &Api, identity: &Identity, email: &str, name: &str, now: i64) -> Result<List, FleetError> {
     let key = to_base64(identity.public_key());
     if let Some(mine) = all(api).await?.iter().find(|entry| entry.mine) {
         let list = read(api, &mine.id, None, 0).await?;
         return if list.fleet.owner == key { Ok(list) } else { Err(FleetError::Bad(Refused::NotAllowed)) };
     }
-    let first = identity.sign(fleet::create(&new_id(), &key, email, email, now));
+    let first = identity.sign(fleet::create(&new_id(), &key, email, name, now));
     api.submit(reqwest::Method::POST, "/api/fleets", &first).await?;
     List::read(&[first])
+}
+
+/// The company this account still has to make the fleet of, if the relay was
+/// set up for one.
+pub async fn company(api: &Api) -> Result<Option<Company>, ApiError> {
+    api.get("/api/company").await
+}
+
+/// Makes the company's fleet, which is this account's own, with one inside for
+/// each site. What's there already stays, so it can be done again after it
+/// stopped halfway.
+pub async fn set_up(api: &Api, identity: &Identity, email: &str, company: &Company, now: i64) -> Result<List, FleetError> {
+    let mut list = own_or_new(api, identity, email, &company.name, now).await?;
+    let top = list.fleet.id.clone();
+    if list.fleet.fleets.get(&top).is_some_and(|fleet| fleet.name != company.name) {
+        change(api, identity, &mut list, now, "rename-fleet", &[("id", &top), ("name", &company.name)]).await?;
+    }
+    for site in &company.sites {
+        let is_it = |inner: &fleet::Inner| inner.parent.as_ref() == Some(&top) && inner.name == *site;
+        if !list.fleet.fleets.values().any(is_it) {
+            change(api, identity, &mut list, now, "add-fleet", &[("id", &new_id()), ("name", site), ("parent", &top)]).await?;
+        }
+    }
+    forget_company(api).await?;
+    Ok(list)
+}
+
+/// There's nothing left to make, or they'd rather not.
+pub async fn forget_company(api: &Api) -> Result<(), ApiError> {
+    api.submit(reqwest::Method::DELETE, "/api/company", &json!({})).await
 }
 
 /// Whether a change counts now, or once somebody else agrees to it.

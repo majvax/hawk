@@ -123,6 +123,22 @@ impl Mailer {
         self.send(to, &Letter::new("Confirm your email address", parts, foot));
     }
 
+    /// To whoever a new relay is for.
+    pub fn send_first_invite(&self, to: &str, company: Option<&str>, token: &str) {
+        let server = self.server();
+        let whose = company.map(|name| format!(" of {name}")).unwrap_or_default();
+        let mut parts = vec![
+            Part::Text(format!("A Hawk relay{whose} was set up on {server}, and you're the first to run it.")),
+            Part::Button("Create your account", format!("{}/invite/{token}", self.base_url)),
+        ];
+        if company.is_some() {
+            parts.push(Part::Text("You then make the company's fleet, which its machines go in.".to_owned()));
+        }
+        parts.push(Part::Text("The link works once, for 7 days, and only with this address.".to_owned()));
+        let foot = "Didn't expect it? Ask whoever looks after your servers, or ignore this email.".to_owned();
+        self.send(to, &Letter::new("Your Hawk relay is ready", parts, foot));
+    }
+
     /// Someone asked for an account with an address that has one.
     pub fn send_taken(&self, to: &str) {
         let parts = vec![

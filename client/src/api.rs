@@ -153,11 +153,14 @@ pub fn invite_token(link: &str) -> Result<&str, ApiError> {
     valid.then_some(token).ok_or(ApiError::NotAnInvite)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Invite {
     /// It's for the account that manages the relay.
     pub grants_admin: bool,
+    /// The only address it works for, if there's one.
+    #[serde(default)]
+    pub email: Option<String>,
 }
 
 /// Who can have an account on a relay.

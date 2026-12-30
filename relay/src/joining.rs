@@ -263,7 +263,7 @@ pub async fn refuse(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::net::SocketAddr;
     use std::sync::Arc;
 
@@ -312,7 +312,7 @@ mod tests {
     }
 
     /// The answer, and whether a session came with it.
-    async fn sign_up(state: &AppState, address: &str, email: &str, more: Value) -> Result<(Value, bool), ApiError> {
+    pub async fn sign_up(state: &AppState, address: &str, email: &str, more: Value) -> Result<(Value, bool), ApiError> {
         let mut point = vec![4];
         point.extend([7; 64]);
         let mut body = json!({

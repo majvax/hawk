@@ -15,6 +15,7 @@
 //! - [`may`]: the permissions there are.
 //! - [`recommended`]: what a machine should allow until somebody wants more.
 //! - [`relay_settings`]: what a relay can be set to, and [`network`] its addresses.
+//! - [`company`]: what a new relay is told of the company it's for.
 //! - [`session`]: one encrypted view of a machine.
 //! - [`socket`]: the live connection, and [`view`] what to do with it.
 //! - [`saved`]: scripts the relay keeps for the account, sealed.
@@ -27,6 +28,7 @@ pub mod account;
 pub mod alerts;
 pub mod api;
 pub mod client;
+pub mod company;
 pub mod crypto;
 pub mod enrollment;
 pub mod fleet;

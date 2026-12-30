@@ -56,6 +56,10 @@ impl Drop for Relay {
 
 impl Relay {
     fn start() -> Self {
+        Self::start_with(&[])
+    }
+
+    fn start_with(settings: &[(&str, &str)]) -> Self {
         let binary = std::env::var("HAWK_RELAY_BIN").expect("set HAWK_RELAY_BIN to a built hawk-relay");
         // Cargo runs tests in the package's folder, but people give paths
         // from the workspace's.
@@ -83,6 +87,7 @@ impl Relay {
             .env("TLS_CERT_PATH", &cert)
             .env("TLS_KEY_PATH", &key)
             .env("NO_COLOR", "1")
+            .envs(settings.iter().copied())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
@@ -702,6 +707,41 @@ async fn the_relay_takes_what_who_may_signs() {
         }
     }
     assert!(fleets::read(&theirs, &list.fleet.id, None, 0).await.is_err());
+}
+
+/// What a company's relay was told at its install, made by its first
+/// administrator's device.
+#[tokio::test]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn the_first_administrator_makes_the_companys_fleet() {
+    let relay = Relay::start_with(&[
+        ("HAWK_COMPANY", "Example, Inc."),
+        ("HAWK_SITES", "Paris, Lyon"),
+        ("HAWK_FIRST_ADMIN", EMAIL),
+        ("HAWK_START", "managed"),
+        // Without a second factor to set up first.
+        ("HAWK_SETTINGS", "security.two-factor=off"),
+    ]);
+    let api = relay.api(Some(relay.pin));
+    let invite = api.invite(&relay.invite).await.unwrap();
+    assert_eq!((invite.grants_admin, invite.email.as_deref()), (true, Some(EMAIL)));
+    let other = api.sign_up(Some(&relay.invite), "kim@example.com", PASSWORD, None).await;
+    assert!(matches!(other, Err(ApiError::Refused { status: 400, .. })));
+    let me = sign_up(&relay, &api).await;
+    let company = fleets::company(&api).await.unwrap().unwrap();
+    assert_eq!((&*company.name, &*company.sites), ("Example, Inc.", &["Paris".to_owned(), "Lyon".to_owned()][..]));
+
+    // Begun before, and stopped halfway: they had a fleet, with one of them.
+    let mut list = fleets::own(&api, &me.identity, EMAIL, now()).await.unwrap();
+    let top = list.fleet.id.clone();
+    let paris = [("id", "paris"), ("name", "Paris"), ("parent", &*top)];
+    fleets::change(&api, &me.identity, &mut list, now(), "add-fleet", &paris).await.unwrap();
+    let list = fleets::set_up(&api, &me.identity, EMAIL, &company, now()).await.unwrap();
+    let mut inside: Vec<_> = list.fleet.fleets.values().filter(|one| one.parent.is_some()).map(|one| &*one.name).collect();
+    inside.sort_unstable();
+    assert_eq!((&*list.fleet.id, &*list.fleet.fleets[&top].name, inside), (&*top, "Example, Inc.", vec!["Lyon", "Paris"]));
+    assert_eq!(fleets::read(&api, &top, None, 0).await.unwrap(), list);
+    assert_eq!(fleets::company(&api).await.unwrap(), None);
 }
 
 /// Without an invite, on a relay where people ask and are approved.
