@@ -478,7 +478,14 @@ export function SignupPage({
   const [waits, setWaits] = useState<Waits | null>(null);
 
   useEffect(() => {
-    if (token !== null) getInvite(token).then(setInvite, () => setInvite("invalid"));
+    if (token === null) return;
+    getInvite(token).then(
+      (found) => {
+        setInvite(found);
+        setEmail(found.email ?? "");
+      },
+      () => setInvite("invalid"),
+    );
   }, [token]);
 
   // Somebody has to approve it.
@@ -545,6 +552,7 @@ export function SignupPage({
   }
 
   const grantsAdmin = invite !== null && invite.grantsAdmin;
+  const theirs = invite?.email != null;
   return (
     <AuthFrame
       title={grantsAdmin ? "Create the admin account" : asks ? "Ask for an account" : "Create your account"}
@@ -561,8 +569,10 @@ export function SignupPage({
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           required
-          autoFocus
+          readOnly={theirs}
+          autoFocus={!theirs}
         />
+        {theirs && <span className="field-hint">The invite is for this address.</span>}
       </label>
       <label className="field">
         <span className="label">Password</span>
@@ -574,6 +584,7 @@ export function SignupPage({
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required
+          autoFocus={theirs}
         />
         <span className="field-hint">At least {MIN_PASSWORD_LENGTH} characters.</span>
       </label>

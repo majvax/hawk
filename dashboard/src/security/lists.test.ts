@@ -65,6 +65,7 @@ async function relay(url: string, init: RequestInit): Promise<Response> {
     kept.set(fleet.id, [body as unknown as Signed]);
     return Response.json({ id: fleet.id, number: 1, mine: true, used: [] });
   }
+  if (pathname === "/api/company") return new Response(null, { status: 204 });
   if (pathname === "/api/machines/enroll") return Response.json({ expiresAt: "2030-01-01T00:00:00Z", relayPin: null });
   const id = /^\/api\/fleets\/([^/]+)\/changes$/.exec(pathname)?.[1];
   const changes = kept.get(id ?? "");
@@ -252,6 +253,37 @@ describe("enrolling", () => {
     expect(await checkEnrollment(kim.identity, added, true)).toBe("added");
     const { fleet } = await lists.readList(kim.identity, top);
     expect(fleet.machines.get("m2")).toEqual({ key: key.key, fleet: "paris", own: null });
+  });
+});
+
+describe("a company's fleet", () => {
+  const company = { name: "Example, Inc.", sites: ["Paris", "Lyon"] };
+  const inside = async (identity: Awaited<ReturnType<typeof someone>>["identity"]) => {
+    const { fleet } = await lists.ownList(identity);
+    const [top, ...sites] = [...fleet.fleets.values()].sort((a, b) => Number(a.parent !== null) - Number(b.parent !== null));
+    expect(sites.every(({ parent }) => parent === fleet.id)).toBe(true);
+    return [top!.name, ...sites.map(({ name }) => name)];
+  };
+
+  test("has its name and one inside for each site, and is then forgotten", async () => {
+    const kim = await someone("kim@example.com");
+    caller = kim.key;
+    await lists.setUpCompany(kim.identity, company);
+    expect(await inside(kim.identity)).toEqual(["Example, Inc.", "Paris", "Lyon"]);
+    expect(asked.at(-3)).toBe("DELETE /api/company");
+  });
+
+  test("goes on from where it stopped", async () => {
+    const kim = await someone("kim@example.com");
+    caller = kim.key;
+    const { fleet } = await lists.ownList(kim.identity);
+    await lists.change(kim.identity, fleet.id, "add-fleet", [["id", "lyon"], ["name", "Lyon"], ["parent", fleet.id]]);
+    steppedUp = false;
+    await expect(lists.setUpCompany(kim.identity, company)).rejects.toThrow();
+    expect(asked).not.toContain("DELETE /api/company");
+    steppedUp = true;
+    await lists.setUpCompany(kim.identity, company);
+    expect(await inside(kim.identity)).toEqual(["Example, Inc.", "Lyon", "Paris"]);
   });
 });
 

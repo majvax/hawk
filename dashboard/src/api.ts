@@ -5,6 +5,7 @@
 
 import type { Joining, Waits } from "./joining.js";
 import { type ActivityFilter, type ActivityPage, activityQuery } from "./activity.js";
+import type { Company } from "./company.js";
 import type { AlertWays, OfflineRule, WayKind } from "./analytics/machineAlerts.js";
 import { type Said, stricter } from "./recommended.js";
 import type { RelayPermission } from "./relayGroups.js";
@@ -42,6 +43,7 @@ export interface AdminUserRow {
 export interface InviteInfo {
   grantsAdmin: boolean;
   expiresAt: number;
+  email: string | null; // the only address it works for
 }
 
 export interface PendingInvite {
@@ -478,6 +480,9 @@ const fleetPath = (id: string) => `/api/fleets/${encodeURIComponent(id)}/changes
 // This account's own, and those it has access to something in (lists.ts).
 export const fleets = () => request<FleetEntry[]>("GET", "/api/fleets");
 export const createFleet = (first: SignedStatement) => request<FleetEntry>("POST", "/api/fleets", first);
+// The company this account still has to make the fleet of.
+export const getCompany = () => request<Company | null>("GET", "/api/company");
+export const forgetCompany = () => request<void>("DELETE", "/api/company");
 export const fleetChanges = (id: string, after: number) =>
   request<SignedStatement[]>("GET", `${fleetPath(id)}?after=${after}`);
 export const changeFleet = (id: string, change: SignedStatement, ask: boolean) =>

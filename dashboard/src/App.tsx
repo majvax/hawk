@@ -4,6 +4,7 @@ import { type User, getSession, resendVerification } from "./api.js";
 import { type Identity, currentIdentity, logOut } from "./security/keys.js";
 import { AdminPage } from "./pages/Admin.js";
 import { LoginPage, RelayPage, SignupPage, UnlockPage, VerifyEmailPage } from "./pages/Auth.js";
+import { CompanyBanner } from "./pages/CompanySetup.js";
 import { FleetsPage } from "./pages/Fleets.js";
 import { MachinesPage, formatBitrate } from "./pages/Machines.js";
 import { ScriptsPage } from "./pages/Scripts.js";
@@ -157,6 +158,8 @@ function Console({
   onAccountChanged: () => void;
 }): JSX.Element {
   const [tab, setTab] = useState<Tab>("machines");
+  // How often a company's was made from here: the page of them starts over.
+  const [made, setMade] = useState(0);
   // Said plainly when the relay and this dashboard don't speak the same
   // protocol, instead of failing in odd ways later.
   const [mismatch, setMismatch] = useState<string | null>(null);
@@ -259,6 +262,13 @@ function Console({
             </button>
           </div>
         )}
+        <CompanyBanner
+          identity={identity}
+          onMade={() => {
+            setMade((before) => before + 1);
+            setTab("fleets");
+          }}
+        />
         <SignInBanner signIns={signIns} onSettings={() => setTab("settings")} />
         {!user.emailVerified && <VerifyBanner email={user.email} />}
       </div>
@@ -270,7 +280,7 @@ function Console({
       </main>
       {/* So does a group that's half made. */}
       <main className="view fixed" hidden={tab !== "fleets"}>
-        <FleetsPage machines={dashboard.machines} identity={identity} visible={tab === "fleets"} />
+        <FleetsPage key={made} machines={dashboard.machines} identity={identity} visible={tab === "fleets"} />
       </main>
       {/* And a script that's half written. */}
       <main className="view" hidden={tab !== "scripts"}>
