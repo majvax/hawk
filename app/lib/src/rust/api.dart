@@ -73,11 +73,14 @@ abstract class Client implements RustOpaqueInterface {
   });
 
   /// Whether the invite link can still be used; its relay is this client's.
-  /// True when it's for the account that manages the relay.
-  Future<bool> checkInvite({required String link});
+  Future<Invite> checkInvite({required String link});
 
   /// Another account's folder from here on.
   void chooseFiles({required String account});
+
+  /// The company this account still has to make the fleet of, if the relay
+  /// was set up for one.
+  Future<Company?> company();
 
   /// `pin` is the relay's key, for one with a self-signed certificate.
   static Client create({required String relay, String? pin}) =>
@@ -114,6 +117,9 @@ abstract class Client implements RustOpaqueInterface {
 
   /// Those this account is in.
   Future<Fleets> fleets();
+
+  /// They'd rather not.
+  Future<void> forgetCompany();
 
   /// For this machine alone.
   HandedKey handKey({required String machine});
@@ -303,6 +309,10 @@ abstract class Client implements RustOpaqueInterface {
   /// Has the machine watch its own numbers by these rules, as JSON. Only its
   /// owner's. Answered with [`AppEvent::Metrics`], as asking for them is.
   void setAlerts({required String rules});
+
+  /// Makes its fleet, with one inside for each site. `email` is this
+  /// account's address.
+  Future<void> setUpCompany({required String email, required Company company});
 
   /// Gives someone access to a machine, in place of the share with the same
   /// id if there is one.
@@ -546,6 +556,28 @@ sealed class AppEvent with _$AppEvent {
     required String reason,
     required bool over,
   }) = AppEvent_SignedOut;
+}
+
+/// The one a relay was set up for.
+class Company {
+  /// Its fleet's.
+  final String name;
+
+  /// Each a fleet inside it.
+  final List<String> sites;
+
+  const Company({required this.name, required this.sites});
+
+  @override
+  int get hashCode => name.hashCode ^ sites.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Company &&
+          runtimeType == other.runtimeType &&
+          name == other.name &&
+          sites == other.sites;
 }
 
 /// What a new machine is added with.
@@ -867,6 +899,28 @@ class InnerFleet {
           parent == other.parent &&
           settings == other.settings &&
           own == other.own;
+}
+
+/// An invite that can still be used.
+class Invite {
+  /// It's for the account that manages the relay.
+  final bool grantsAdmin;
+
+  /// The only address it works for, if there's one.
+  final String? email;
+
+  const Invite({required this.grantsAdmin, this.email});
+
+  @override
+  int get hashCode => grantsAdmin.hashCode ^ email.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Invite &&
+          runtimeType == other.runtimeType &&
+          grantsAdmin == other.grantsAdmin &&
+          email == other.email;
 }
 
 /// What a relay says to whoever has no account yet.

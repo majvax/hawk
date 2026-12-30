@@ -75,6 +75,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool dco_decode_bool(dynamic raw);
 
   @protected
+  Company dco_decode_box_autoadd_company(dynamic raw);
+
+  @protected
   double dco_decode_box_autoadd_f_64(dynamic raw);
 
   @protected
@@ -114,6 +117,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Waits dco_decode_box_autoadd_waits(dynamic raw);
 
   @protected
+  Company dco_decode_company(dynamic raw);
+
+  @protected
   Enrollment dco_decode_enrollment(dynamic raw);
 
   @protected
@@ -145,6 +151,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   InnerFleet dco_decode_inner_fleet(dynamic raw);
+
+  @protected
+  Invite dco_decode_invite(dynamic raw);
 
   @protected
   Joining dco_decode_joining(dynamic raw);
@@ -255,6 +264,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
+
+  @protected
+  Company? dco_decode_opt_box_autoadd_company(dynamic raw);
 
   @protected
   double? dco_decode_opt_box_autoadd_f_64(dynamic raw);
@@ -423,6 +435,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
+  Company sse_decode_box_autoadd_company(SseDeserializer deserializer);
+
+  @protected
   double sse_decode_box_autoadd_f_64(SseDeserializer deserializer);
 
   @protected
@@ -466,6 +481,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Waits sse_decode_box_autoadd_waits(SseDeserializer deserializer);
 
   @protected
+  Company sse_decode_company(SseDeserializer deserializer);
+
+  @protected
   Enrollment sse_decode_enrollment(SseDeserializer deserializer);
 
   @protected
@@ -497,6 +515,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   InnerFleet sse_decode_inner_fleet(SseDeserializer deserializer);
+
+  @protected
+  Invite sse_decode_invite(SseDeserializer deserializer);
 
   @protected
   Joining sse_decode_joining(SseDeserializer deserializer);
@@ -621,6 +642,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
+
+  @protected
+  Company? sse_decode_opt_box_autoadd_company(SseDeserializer deserializer);
 
   @protected
   double? sse_decode_opt_box_autoadd_f_64(SseDeserializer deserializer);
@@ -814,6 +838,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
+  void sse_encode_box_autoadd_company(Company self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_f_64(double self, SseSerializer serializer);
 
   @protected
@@ -874,6 +901,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_box_autoadd_waits(Waits self, SseSerializer serializer);
 
   @protected
+  void sse_encode_company(Company self, SseSerializer serializer);
+
+  @protected
   void sse_encode_enrollment(Enrollment self, SseSerializer serializer);
 
   @protected
@@ -905,6 +935,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_inner_fleet(InnerFleet self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_invite(Invite self, SseSerializer serializer);
 
   @protected
   void sse_encode_joining(Joining self, SseSerializer serializer);
@@ -1061,6 +1094,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_opt_box_autoadd_company(
+    Company? self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_opt_box_autoadd_f_64(double? self, SseSerializer serializer);

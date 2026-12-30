@@ -214,7 +214,16 @@ void main() {
     expect(find.text('Create the admin account'), findsOneWidget);
     expect(find.textContaining('Nobody can recover'), findsOneWidget);
     await press(tester, 'BACK');
-    client.invitesAdmin = false;
+    client
+      ..invitesAdmin = false
+      ..invited = 'kim@example.com';
+    await press(tester, 'CONTINUE');
+    await press(tester, 'GO ON');
+    // Only the password and once more.
+    expect(find.text('The invite is for kim@example.com.'), findsOneWidget);
+    expect(find.byType(EditableText), findsNWidgets(2));
+    await press(tester, 'BACK');
+    client.invited = null;
     await press(tester, 'CONTINUE');
     await press(tester, 'GO ON');
     expect(find.text('Create your account'), findsOneWidget);
@@ -2182,6 +2191,40 @@ void main() {
       await press(tester, 'TAKE THE OFFER BACK');
       expect(client.changes.removeLast(), 'end-offer ');
     }, variant: TargetPlatformVariant.only(platform));
+
+    testWidgets('the company a relay is for gets its fleet, on a $name', (tester) async {
+      sized(tester, size);
+      final client = FakeClient()
+        ..answers['GET /api/session'] = user()
+        ..relayFor = const Company(name: 'Example, Inc.', sites: ['Paris', 'Lyon', 'Lille', 'Nice', 'Metz']);
+      await tester.pumpWidget(
+        HawkApp(
+          home: MachinesPage(client: client, account: 'you@example.com'),
+        ),
+      );
+      client.show(const []);
+      await tester.pumpAndSettle();
+      final banner = find.textContaining('This relay is for Example, Inc.: ');
+      expect(
+        find.textContaining('make its fleet, with Paris, Lyon, Lille and 2 more inside, for its machines.'),
+        findsOneWidget,
+      );
+      await picture(tester, 'company-$name');
+      client.changeError = const RelayError(message: 'no way through', stepUp: false);
+      await press(tester, 'MAKE IT');
+      expect(find.textContaining('(no way through)'), findsOneWidget);
+      client
+        ..changeError = null
+        ..lists = [company()];
+      await press(tester, 'MAKE IT');
+      expect(
+        client.changes.single,
+        'make the fleet of Example, Inc. for you@example.com, with Paris, Lyon, Lille, Nice, Metz',
+      );
+      // Its page is open, and has it.
+      expect(banner, findsNothing);
+      expect(find.text('Example Ltd'), findsWidgets);
+    });
 
     testWidgets('whoever it is offered to takes it or not, on a $name', (tester) async {
       kept = Kept(FakeVault()..locked = true);

@@ -707,6 +707,22 @@ pub enum WhoCanJoin {
     Anyone,
 }
 
+/// An invite that can still be used.
+pub struct Invite {
+    /// It's for the account that manages the relay.
+    pub grants_admin: bool,
+    /// The only address it works for, if there's one.
+    pub email: Option<String>,
+}
+
+/// The one a relay was set up for.
+pub struct Company {
+    /// Its fleet's.
+    pub name: String,
+    /// Each a fleet inside it.
+    pub sites: Vec<String>,
+}
+
 /// What a relay says to whoever has no account yet.
 pub struct Joining {
     pub who: WhoCanJoin,
@@ -849,13 +865,13 @@ impl Client {
     }
 
     /// Whether the invite link can still be used; its relay is this client's.
-    /// True when it's for the account that manages the relay.
-    pub async fn check_invite(&self, link: String) -> Result<bool> {
+    pub async fn check_invite(&self, link: String) -> Result<Invite> {
         let token = invite_token(&link)?;
         if let Some(reason) = view::incompatible(self.api.compatibility().await?) {
             return Err(anyhow!(reason));
         }
-        Ok(self.api.invite(token).await?.grants_admin)
+        let hawk_client::api::Invite { grants_admin, email } = self.api.invite(token).await?;
+        Ok(Invite { grants_admin, email })
     }
 
     /// Whether people can make an account on this relay without an invite, and
@@ -1239,6 +1255,27 @@ impl Client {
     /// Makes this account's own, if there's none yet. `email` is its address.
     pub async fn start_fleet(&self, email: String) -> Result<(), RelayError> {
         self.own_list(&email).await.map(drop)
+    }
+
+    /// The company this account still has to make the fleet of, if the relay
+    /// was set up for one.
+    pub async fn company(&self) -> Result<Option<Company>, RelayError> {
+        let company = fleets::company(&self.api).await?;
+        Ok(company.map(|company| Company { name: company.name, sites: company.sites }))
+    }
+
+    /// Makes its fleet, with one inside for each site. `email` is this
+    /// account's address.
+    pub async fn set_up_company(&self, email: String, company: Company) -> Result<(), RelayError> {
+        let company = hawk_client::company::Company { name: company.name, sites: company.sites };
+        let list = fleets::set_up(&self.api, &self.identity()?, &email, &company, unix_seconds()).await?;
+        self.learn(&list);
+        Ok(())
+    }
+
+    /// They'd rather not.
+    pub async fn forget_company(&self) -> Result<(), RelayError> {
+        Ok(fleets::forget_company(&self.api).await?)
     }
 
     /// Signs a change to a fleet, by the names client/src/fleet.rs has for

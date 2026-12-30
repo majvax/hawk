@@ -26,6 +26,12 @@ String counted(int count, String what, [String? many]) => '$count ${count == 1 ?
 String listed(List<String> all) =>
     all.length < 2 ? all.join() : '${all.sublist(0, all.length - 1).join(', ')} and ${all.last}';
 
+/// What a company's fleet will have in it. Never "and 1 more": there'd have
+/// been room for its name. As in dashboard/src/company.ts.
+String withSites(List<String> sites) => sites.isEmpty
+    ? ''
+    : ', with ${listed(sites.length <= 4 ? sites : [...sites.take(3), '${sites.length - 3} more'])} inside';
+
 int _byName(String a, String b) => a.toLowerCase().compareTo(b.toLowerCase());
 
 /// Whether someone who's in it is now.

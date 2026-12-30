@@ -96,6 +96,9 @@ class _MachinesPageState extends State<MachinesPage> {
 
   /// On the Fleets page.
   Open? _openFleet;
+
+  /// How often a company's was made from here: the page starts over.
+  int _made = 0;
   HistoryRange _range = HistoryRange.last1h;
 
   /// From any page: a script goes on, and its results come in.
@@ -423,6 +426,7 @@ class _MachinesPageState extends State<MachinesPage> {
       _ when setup => RequiredTwoFactor(client: widget.client, email: widget.account, onDone: _nowHasTwoFactor),
       _ when _page == _Page.admin && admin => AdminPage(client: widget.client, me: _account!, onAccountChanged: _meet),
       _ when _page == _Page.fleets => FleetsPage(
+        key: ValueKey(_made),
         client: widget.client,
         account: widget.account,
         machines: _machines,
@@ -487,7 +491,17 @@ class _MachinesPageState extends State<MachinesPage> {
             builder: (context, connected, _) => Column(
               children: [
                 _topBar(wide: wide, nav: !setup),
-                if (!setup) Banners(client: widget.client, account: _account, onSettings: () => _go(_Page.settings)),
+                if (!setup)
+                  Banners(
+                    client: widget.client,
+                    account: _account,
+                    onSettings: () => _go(_Page.settings),
+                    onCompany: () => setState(() {
+                      _made++;
+                      _openFleet = null;
+                      _page = _Page.fleets;
+                    }),
+                  ),
                 Expanded(
                   child: ColoredBox(color: Hawk.base, child: body),
                 ),
