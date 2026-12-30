@@ -50,6 +50,28 @@ terminal … on 2 machines.* If you have two-factor on, it can ask for a fresh c
   [wait before new access counts](/docs/machine-config#new-access), or have it accepted there;
   the fleet's page then lists it under **Waiting**.
 
+## Own permissions only
+
+Some machines aren't for everyone above: a director's laptop, or an office that looks after
+itself. Open the fleet, or the machine's **Sharing** tab, and tick **Own permissions only**
+under **Permissions from above**. Groups that cover what it's in then don't reach it any
+more, nor do groups you make later.
+
+![Paris with only permissions of its own: Night shift is ticked and still reaches it, and National IT won't](images/own-permissions.png)
+
+- **Tick the groups that should still reach it.** Before you save, a sentence says who
+  won't any more.
+- **What's given there stays:** groups that cover that fleet or machine itself, and shares.
+- **The owner of the top fleet always reaches it**, and can always undo it.
+- **Its [settings](#settings) still come from above.** Only who may use it changes.
+- **A machine that's moved keeps this**, wherever it goes.
+
+It takes **Own permissions only** on the fleet above it. To keep a group out, or let it in
+again, you also need everything that group may do, where it comes from. So Paris can keep its own
+technicians out of a laptop, and not those of the whole company: their ticks can't be
+changed. Whoever is kept out can't change a group that still gets in either, or put
+themselves in it.
+
 ## Settings
 
 A fleet's **Settings** are for every machine in it, those added later included. Turn
@@ -92,7 +114,8 @@ From then on, these take a second person:
 - **Settings that let people do more**, on any fleet, and moving a machine to a fleet
   with such settings.
 - **Giving access** to that many machines or more: putting someone in a group, sharing, or
-  letting a group do more or reach farther.
+  letting a group do more or reach farther, also by ending
+  [own permissions only](#own-permissions-only).
 - **Giving a say in who has access:** *Share one machine*, *Put people in groups*,
   *Change groups* and *Loosen settings*, on however few machines.
 - **Turning this off**, or making it weaker.
@@ -135,6 +158,7 @@ These ticks, under **The fleet**, let people do what only the owner could:
 | **Share one machine** | With one person at a time |
 | **Put people in groups** | And take them out |
 | **Change groups** | Make them, change what they may do and cover, and remove them |
+| **Own permissions only** | Say which groups from above reach a machine or a fleet inside |
 | **Add machines** | With a code of their own |
 | **Move machines** | It takes this in both fleets |
 | **Remove machines** | |
@@ -159,4 +183,5 @@ The **Administrators** set has all of these.
   administrator on one of the machines can read the rest.
   [It will be split later](https://github.com/majvax/hawk/issues/115).
 - **The [activity log](/docs/accounts#activity)** has every change: who made a group, who
-  put whom in it, which machine was moved where, and what settings were changed.
+  put whom in it, which machine was moved where, what settings were changed, and which
+  groups from above were kept out.
