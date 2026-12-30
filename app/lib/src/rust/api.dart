@@ -824,16 +824,25 @@ class InnerFleet {
   /// don't say otherwise; by name, `shell.enabled`.
   final List<FleetSetting> settings;
 
+  /// With only permissions of its own, the groups from above that still reach
+  /// it, by id. None while they all do.
+  final List<String>? own;
+
   const InnerFleet({
     required this.id,
     required this.name,
     this.parent,
     this.settings = const [],
+    this.own,
   });
 
   @override
   int get hashCode =>
-      id.hashCode ^ name.hashCode ^ parent.hashCode ^ settings.hashCode;
+      id.hashCode ^
+      name.hashCode ^
+      parent.hashCode ^
+      settings.hashCode ^
+      own.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -843,7 +852,8 @@ class InnerFleet {
           id == other.id &&
           name == other.name &&
           parent == other.parent &&
-          settings == other.settings;
+          settings == other.settings &&
+          own == other.own;
 }
 
 /// What a relay says to whoever has no account yet.
@@ -905,10 +915,13 @@ class ListedMachine {
   final String id;
   final String fleet;
 
-  const ListedMachine({required this.id, required this.fleet});
+  /// As a fleet's.
+  final List<String>? own;
+
+  const ListedMachine({required this.id, required this.fleet, this.own});
 
   @override
-  int get hashCode => id.hashCode ^ fleet.hashCode;
+  int get hashCode => id.hashCode ^ fleet.hashCode ^ own.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -916,7 +929,8 @@ class ListedMachine {
       other is ListedMachine &&
           runtimeType == other.runtimeType &&
           id == other.id &&
-          fleet == other.fleet;
+          fleet == other.fleet &&
+          own == other.own;
 }
 
 @freezed

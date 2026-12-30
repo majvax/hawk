@@ -131,6 +131,13 @@ const sections = [
         needs: 'access.see',
         wide: true,
       ),
+      Tick(
+        'access.own',
+        'Own permissions only',
+        hint: 'Say which groups from above reach a machine or a fleet inside. Only groups with nothing more than they have',
+        needs: 'access.see',
+        wide: true,
+      ),
       Tick('machines.add', 'Add machines', wide: true),
       Tick('machines.move', 'Move machines', hint: 'Between fleets, with this on both sides', wide: true),
       Tick('machines.remove', 'Remove machines'),

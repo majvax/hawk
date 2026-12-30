@@ -432,6 +432,9 @@ pub struct InnerFleet {
     /// don't say otherwise; by name, `shell.enabled`.
     #[frb(default = "const []")]
     pub settings: Vec<FleetSetting>,
+    /// With only permissions of its own, the groups from above that still reach
+    /// it, by id. None while they all do.
+    pub own: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -446,6 +449,8 @@ pub struct FleetSetting {
 pub struct ListedMachine {
     pub id: String,
     pub fleet: String,
+    /// As a fleet's.
+    pub own: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -479,6 +484,7 @@ pub struct Fleets {
 fn fleet_shown(fleet: &hawk_client::fleet::Fleet, me: &str) -> Fleet {
     let now = unix_seconds();
     let whole = |number: u64| i64::try_from(number).unwrap_or(i64::MAX);
+    let kept = |own: &hawk_client::fleet::Own| own.as_ref().map(|kept| kept.iter().cloned().collect());
     let proposals = fleet.proposals.iter().filter(|(_, proposal)| now < proposal.ends()).map(|(number, proposal)| Proposal {
         number: whole(*number),
         by: proposal.by.clone(),
@@ -521,9 +527,13 @@ fn fleet_shown(fleet: &hawk_client::fleet::Fleet, me: &str) -> Fleet {
                 looser: setting.looser,
             })
             .collect(),
+        own: kept(&inner.own),
     });
-    let machines =
-        fleet.machines.iter().map(|(id, machine)| ListedMachine { id: id.clone(), fleet: machine.fleet.clone() });
+    let machines = fleet.machines.iter().map(|(id, machine)| ListedMachine {
+        id: id.clone(),
+        fleet: machine.fleet.clone(),
+        own: kept(&machine.own),
+    });
     Fleet {
         id: fleet.id.clone(),
         owner: fleet.owner.clone(),

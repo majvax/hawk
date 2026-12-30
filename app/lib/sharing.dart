@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'controls.dart';
 import 'groups.dart';
 import 'main.dart';
+import 'own_permissions.dart';
 import 'people.dart';
 import 'permission_picker.dart';
 import 'permissions.dart';
@@ -123,6 +124,9 @@ class _SharingPanelState extends State<SharingPanel> {
     }
   }
 
+  Future<Made?> _change(String kind, List<(String, String)> fields) =>
+      _run(() => _client.changeFleet(fleet: _fleet, kind: kind, fields: fields));
+
   Future<Made?> _give(Share share) =>
       _run(() => _client.share(fleet: _fleet, machine: widget.machine.id, share: share));
 
@@ -184,7 +188,7 @@ class _SharingPanelState extends State<SharingPanel> {
     final editing = _editing;
     if (_list case final fleet?) {
       final before = editing == null ? null : fleet.group(editing.id)?.given;
-      if (!fleet.gives('access.share', [
+      if (!fleet.gives('access.share', editing?.id, [
         before,
         (permissions: _permissions, covers: [_place]),
       ], limits.until)) {
@@ -249,7 +253,7 @@ class _SharingPanelState extends State<SharingPanel> {
   String get _place => 'machine:${widget.machine.id}';
 
   bool _mayChange(Share share) =>
-      _list?.gives('access.share', [_list?.group(share.id)?.given], unixSeconds()) ?? widget.machine.mine;
+      _list?.gives('access.share', share.id, [_list?.group(share.id)?.given], unixSeconds()) ?? widget.machine.mine;
 
   // --- Layout ----------------------------------------------------------------
 
@@ -280,8 +284,8 @@ class _SharingPanelState extends State<SharingPanel> {
             fleet,
             busy: _busy,
             nameOfMachine: (_) => widget.machine.name,
-            only: (proposal) => proposal.kind == 'share' && proposal.fields['machine'] == widget.machine.id,
-            onChange: (kind, fields) => _run(() => _client.changeFleet(fleet: _fleet, kind: kind, fields: fields)),
+            only: (proposal) => proposal.fields['machine'] == widget.machine.id || proposal.fields['place'] == _place,
+            onChange: _change,
           ),
         WaitingBlock([widget.machine], one: true),
         Block(
@@ -297,6 +301,15 @@ class _SharingPanelState extends State<SharingPanel> {
           ],
         ),
         if (_list?.reaching(_place) case final groups? when groups.isNotEmpty) _groups(groups),
+        if (_list case final fleet? when widget.machine.may('access.see'))
+          OwnPermissionsBlock(
+            fleet,
+            client: _client,
+            place: _place,
+            name: widget.machine.name,
+            busy: _busy,
+            onChange: _change,
+          ),
         if (widget.machine.may('access.share')) _form(),
       ],
     );

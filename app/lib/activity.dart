@@ -74,6 +74,7 @@ const _labels = {
   'fleet_created': (Category.machines, 'Fleet created'),
   'fleet_renamed': (Category.machines, 'Fleet renamed'),
   'fleet_settings_changed': (Category.machines, 'Fleet settings changed'),
+  'own_permissions_changed': (Category.machines, 'Permissions from above changed'),
   'fleet_removed': (Category.machines, 'Fleet removed'),
   'group_created': (Category.machines, 'Group created'),
   'group_changed': (Category.machines, 'Group changed'),

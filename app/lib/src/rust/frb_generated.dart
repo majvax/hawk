@@ -3845,13 +3845,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   InnerFleet dco_decode_inner_fleet(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 4)
-      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    if (arr.length != 5)
+      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
     return InnerFleet(
       id: dco_decode_String(arr[0]),
       name: dco_decode_String(arr[1]),
       parent: dco_decode_opt_String(arr[2]),
       settings: dco_decode_list_fleet_setting(arr[3]),
+      own: dco_decode_opt_list_String(arr[4]),
     );
   }
 
@@ -4036,11 +4037,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ListedMachine dco_decode_listed_machine(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return ListedMachine(
       id: dco_decode_String(arr[0]),
       fleet: dco_decode_String(arr[1]),
+      own: dco_decode_opt_list_String(arr[2]),
     );
   }
 
@@ -5025,11 +5027,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_name = sse_decode_String(deserializer);
     var var_parent = sse_decode_opt_String(deserializer);
     var var_settings = sse_decode_list_fleet_setting(deserializer);
+    var var_own = sse_decode_opt_list_String(deserializer);
     return InnerFleet(
       id: var_id,
       name: var_name,
       parent: var_parent,
       settings: var_settings,
+      own: var_own,
     );
   }
 
@@ -5357,7 +5361,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
     var var_fleet = sse_decode_String(deserializer);
-    return ListedMachine(id: var_id, fleet: var_fleet);
+    var var_own = sse_decode_opt_list_String(deserializer);
+    return ListedMachine(id: var_id, fleet: var_fleet, own: var_own);
   }
 
   @protected
@@ -6461,6 +6466,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.name, serializer);
     sse_encode_opt_String(self.parent, serializer);
     sse_encode_list_fleet_setting(self.settings, serializer);
+    sse_encode_opt_list_String(self.own, serializer);
   }
 
   @protected
@@ -6747,6 +6753,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_String(self.id, serializer);
     sse_encode_String(self.fleet, serializer);
+    sse_encode_opt_list_String(self.own, serializer);
   }
 
   @protected

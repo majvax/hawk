@@ -8,6 +8,7 @@ import 'package:hawk/alerts.dart';
 import 'package:hawk/chart.dart';
 import 'package:hawk/controls.dart';
 import 'package:hawk/fleet_settings_block.dart';
+import 'package:hawk/groups.dart' show Tree;
 import 'package:hawk/kept.dart';
 import 'package:hawk/machine_alerts.dart';
 import 'package:hawk/machines_page.dart';
@@ -2046,6 +2047,76 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
     }, variant: TargetPlatformVariant.only(platform));
   }
+
+  for (final (name, size, platform) in [
+    ('desktop', desktop, TargetPlatform.linux),
+    ('phone', phone, TargetPlatform.android),
+  ]) {
+    testWidgets('only permissions of its own, on a $name', (tester) async {
+      kept = Kept(FakeVault()..locked = true);
+      final client = await open(tester, size, few);
+      client.lists = [company()];
+      Future<void> tick(String group) async {
+        final check = find.widgetWithText(Check, group);
+        await tester.ensureVisible(check);
+        await tester.pumpAndSettle();
+        await tester.tap(check);
+        await tester.pumpAndSettle();
+      }
+
+      await press(tester, 'FLEETS');
+      expect(find.text('Own permissions only'), findsNothing, reason: 'nothing is above it');
+      await press(tester, 'Paris');
+      expect(find.text('THESE STILL REACH IT'), findsNothing);
+      await press(tester, 'Own permissions only');
+      // Paris IT is its own; the one from above is kept out, unless it's ticked.
+      expect(find.text('National IT won\'t reach Paris any more.'), findsOneWidget);
+      await tester.ensureVisible(find.text('PERMISSIONS FROM ABOVE'));
+      await tester.pumpAndSettle();
+      await picture(tester, 'own-permissions-$name');
+      await press(tester, 'SAVE');
+      expect(client.changes.removeLast(), 'own place=fleet:paris on=1 kept=');
+      await press(tester, 'Own permissions only');
+      await tick('National IT');
+      expect(find.textContaining('won\'t reach Paris'), findsNothing);
+      await press(tester, 'SAVE');
+      expect(client.changes.removeLast(), 'own place=fleet:paris on=1 kept=national');
+
+      // On one of its machines, both come from above.
+      if (size == phone) {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
+      await press(tester, 'MACHINES');
+      await press(tester, 'Living room PC');
+      // Further along than a phone shows.
+      if (size == phone) await press(tester, 'ALERTS');
+      await press(tester, 'SHARING');
+      await press(tester, 'Own permissions only');
+      await tick('Paris IT');
+      expect(find.text('National IT won\'t reach Living room PC any more.'), findsOneWidget);
+      await press(tester, 'SAVE');
+      expect(client.changes.removeLast(), 'own place=machine:Living room PC on=1 kept=it');
+      await tester.pump(const Duration(seconds: 5));
+    }, variant: TargetPlatformVariant.only(platform));
+  }
+
+  testWidgets('who may not say so sees that groups are kept out', (tester) async {
+    final client = await open(tester, desktop, few);
+    client.lists = [company(me: 'key of ana')];
+    await press(tester, 'FLEETS');
+    await press(tester, 'Paris');
+    expect(find.text('Own permissions only'), findsNothing);
+    client.lists = [
+      company(me: 'key of ana').withOwn('fleet:lyon', ['national']),
+    ];
+    await press(tester, 'MACHINES');
+    await press(tester, 'FLEETS');
+    await press(tester, 'Lyon');
+    expect(find.text('Own permissions only'), findsOneWidget);
+    await press(tester, 'Own permissions only');
+    expect(find.text('SAVE'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('what\'s new and waits is said, on the fleet and the machine', (tester) async {
     kept = Kept(FakeVault()..locked = true);
