@@ -6,10 +6,13 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use lettre::message::Mailbox;
-use lettre::message::header::ContentType;
+use lettre::message::{Mailbox, MultiPart};
 use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use tracing::{info, warn};
+
+use letter::{Letter, Part};
+
+mod letter;
 
 pub const VERIFICATION_TTL: time::Duration = time::Duration::hours(24);
 
@@ -66,25 +69,25 @@ impl Mailer {
 
     /// Sends in the background: a slow or broken mail server never holds up
     /// a request, and a failure is logged, not shown.
-    fn send(&self, to: &str, subject: &str, body: String) {
+    fn send(&self, to: &str, letter: &Letter) {
         #[cfg(test)]
-        return self.sent.lock().unwrap().push((to.to_owned(), subject.to_owned(), body));
+        return self.sent.lock().unwrap().push((to.to_owned(), letter.title.clone(), letter.text()));
         #[cfg(not(test))]
-        self.send_now(to, subject, body);
+        self.send_now(to, letter);
+    }
+
+    fn message(&self, to: &str, letter: &Letter) -> Result<Message, String> {
+        Message::builder()
+            .from(self.from.clone())
+            .to(to.parse::<Mailbox>().map_err(|error| error.to_string())?)
+            .subject(&letter.title)
+            .multipart(MultiPart::alternative_plain_html(letter.text(), letter.html()))
+            .map_err(|error| error.to_string())
     }
 
     #[cfg_attr(test, allow(dead_code))]
-    fn send_now(&self, to: &str, subject: &str, body: String) {
-        let message = to.parse::<Mailbox>().map_err(|error| error.to_string()).and_then(|to| {
-            Message::builder()
-                .from(self.from.clone())
-                .to(to)
-                .subject(subject)
-                .header(ContentType::TEXT_PLAIN)
-                .body(body)
-                .map_err(|error| error.to_string())
-        });
-        let message = match message {
+    fn send_now(&self, to: &str, letter: &Letter) {
+        let message = match self.message(to, letter) {
             Ok(message) => message,
             Err(error) => {
                 warn!(%error, "mail: couldn't build message");
@@ -92,7 +95,7 @@ impl Mailer {
             }
         };
         let transport = self.transport.clone();
-        let subject = subject.to_owned();
+        let subject = letter.title.clone();
         tokio::spawn(async move {
             if let Err(error) = transport.send(message).await {
                 warn!(%error, %subject, "mail: sending failed");
@@ -100,53 +103,66 @@ impl Mailer {
         });
     }
 
+    /// Without `https://`, as people say it.
+    fn server(&self) -> &str {
+        self.base_url.split_once("://").map_or(&*self.base_url, |(_, server)| server).trim_end_matches('/')
+    }
+
+    fn dashboard(&self) -> String {
+        format!("{}/dashboard", self.base_url.trim_end_matches('/'))
+    }
+
     pub fn send_verification(&self, to: &str, token: &str) {
-        let link = format!("{}/verify/{token}", self.base_url);
-        self.send(
-            to,
-            "Confirm your email address",
-            format!(
-                "Someone created a Hawk account at {base} with this address.\n\n\
-                 If it was you, open this link within 24 hours to confirm it:\n\n{link}\n\n\
-                 If it wasn't, ignore this email: nothing is done with the account until it's confirmed.\n",
-                base = self.base_url
-            ),
-        );
+        let server = self.server();
+        let parts = vec![
+            Part::Text(format!("Someone made a Hawk account on {server} with this address. If it was you, confirm it.")),
+            Part::Button("Confirm my address", format!("{}/verify/{token}", self.base_url)),
+            Part::Text("The link works for 24 hours.".to_owned()),
+        ];
+        let foot = "Wasn't you? Ignore this email: nothing is done with the account until it's confirmed.".to_owned();
+        self.send(to, &Letter::new("Confirm your email address", parts, foot));
     }
 
     /// Someone asked for an account with an address that has one.
     pub fn send_taken(&self, to: &str) {
-        let body = format!(
-            "Someone asked for a Hawk account at {base} with this address. It already has one, or has already \
-             asked for one.\n\nIf it was you, sign in instead. If it wasn't, there's nothing to do: they \
-             weren't told, and nothing changed.\n",
-            base = self.base_url
-        );
-        self.send(to, "You already have a Hawk account", body);
+        let parts = vec![
+            Part::Text(format!(
+                "Someone asked for a Hawk account on {} with this address. It already has one, or has already asked \
+                 for one.",
+                self.server()
+            )),
+            Part::Text("If it was you, sign in instead.".to_owned()),
+        ];
+        let foot = "Wasn't you? There's nothing to do: they weren't told, and nothing changed.".to_owned();
+        self.send(to, &Letter::new("You already have a Hawk account", parts, foot));
     }
 
     /// To those who can approve. Not who: what a stranger typed isn't put in
     /// an email.
     pub fn send_asked(&self, to: &str) {
-        let body = format!(
-            "Someone waits for you to approve their Hawk account at {base}.\n\n\
-             See the Admin tab, under Asking to join. You're told at most once an hour.\n",
-            base = self.base_url
-        );
-        self.send(to, "Someone asks to join your Hawk relay", body);
+        let parts = vec![
+            Part::Text(format!("Someone waits for you to approve their account on {}.", self.server())),
+            Part::Button("Open the dashboard", self.dashboard()),
+            Part::Text("They're in the Admin tab, under Asking to join.".to_owned()),
+        ];
+        let foot = "You get this because you may approve accounts there, at most once an hour.".to_owned();
+        self.send(to, &Letter::new("Someone asks to join your Hawk relay", parts, foot));
     }
 
     pub fn send_answer(&self, to: &str, approved: bool) {
-        let base = &self.base_url;
-        let (subject, body) = if approved {
-            ("Your Hawk account is ready", format!("Your account at {base} was approved: you can sign in now.\n"))
+        let server = self.server();
+        let foot = format!("You get this because you asked for an account on {server}.");
+        let letter = if approved {
+            let parts = vec![
+                Part::Text(format!("Your account on {server} was approved. You can sign in now.")),
+                Part::Button("Sign in", self.dashboard()),
+            ];
+            Letter::new("Your Hawk account is ready", parts, foot)
         } else {
-            (
-                "Your Hawk account wasn't approved",
-                format!("Whoever runs {base} didn't approve your account, and what you entered is deleted.\n"),
-            )
+            let text = format!("Whoever runs {server} didn't approve your account. What you entered is deleted.");
+            Letter::new("Your Hawk account wasn't approved", vec![Part::Text(text)], foot)
         };
-        self.send(to, subject, body);
+        self.send(to, &letter);
     }
 
     /// Tells the account holder that something about their sign-in changed,
@@ -154,33 +170,26 @@ impl Mailer {
     /// go unnoticed. No links: a
     /// notice never asks the reader to act through it.
     pub fn send_notice(&self, to: &str, what: &str) {
-        self.send(
-            to,
-            "Security notice for your Hawk account",
-            format!(
-                "{what}\n\nAccount: {to}\nServer: {base}\n\n\
-                 If this was you, there's nothing to do. If it wasn't, sign in, check your sessions and \
-                 second factors in Settings, and change your password; or ask the relay's admin for help.\n",
-                base = self.base_url
+        let parts = vec![
+            Part::Text(what.to_owned()),
+            Part::Facts(vec![("Account", to.to_owned()), ("Server", self.server().to_owned())]),
+            Part::Text("If this was you, there's nothing to do.".to_owned()),
+            Part::Text(
+                "If it wasn't, sign in, check your sessions and second factors in Settings, and change your password. \
+                 Or ask whoever runs the relay for help."
+                    .to_owned(),
             ),
-        );
+        ];
+        let foot = "Hawk never puts a link in a security notice. Open the dashboard yourself.".to_owned();
+        self.send(to, &Letter::new("Security notice for your Hawk account", parts, foot));
     }
 
     /// An alert about a machine. Waits for how it went, which the account can
     /// see.
     pub async fn send_alert(&self, to: &str, what: &str, at: &str) -> Result<(), String> {
-        let body = format!(
-            "{what}\n\nWhen: {at}\nServer: {base}\n\n\
-             You asked for this in your Hawk account, under Alerts.\n",
-            base = self.base_url
-        );
-        let message = Message::builder()
-            .from(self.from.clone())
-            .to(to.parse::<Mailbox>().map_err(|error| error.to_string())?)
-            .subject(what)
-            .header(ContentType::TEXT_PLAIN)
-            .body(body)
-            .map_err(|error| error.to_string())?;
+        let facts = Part::Facts(vec![("When", at.to_owned()), ("Server", self.server().to_owned())]);
+        let foot = "You asked for this in your Hawk account, under Alerts.".to_owned();
+        let message = self.message(to, &Letter::new(what, vec![facts], foot))?;
         // What a mail server says is for the log: it may name the account
         // the server sends with.
         self.transport.send(message).await.map(drop).map_err(|error| {
@@ -222,6 +231,19 @@ impl ResendLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_message_has_both_and_a_notice_no_link() {
+        let mailer = Mailer::that_keeps_them();
+        mailer.send_notice("kim@example.com", "The password of your account was changed.");
+        let (_, _, text) = mailer.sent.lock().unwrap().pop().unwrap();
+        assert!(text.contains("Server: relay.example.com") && !text.contains("://"), "{text}");
+        let letter = Letter::new("Title", vec![Part::Text("Text".into())], "Foot".into());
+        let message = String::from_utf8(mailer.message("kim@example.com", &letter).unwrap().formatted()).unwrap();
+        assert!(message.contains("multipart/alternative"));
+        // The last is the one clients prefer.
+        assert!(message.find("text/plain").unwrap() < message.find("text/html").unwrap());
+    }
 
     #[test]
     fn resends_are_spaced_out() {

@@ -68,6 +68,9 @@ Each release's section becomes its release notes (see
   address before signing in**, except those who run the relay; turn it off there if you'd
   rather not. Update the relay and the app together. See
   [Letting people join](/docs/accounts#letting-people-join).
+- **Emails that look like Hawk.** With a button to click, in light and dark, and as plain
+  text for those who prefer it. Nothing in them is loaded from anywhere, so opening one
+  tells nobody.
 - **Limits for each account.** Under **Admin → Limits**, say how many machines an account
   may have, how many it may open at once, and how much bandwidth it gets. None has a limit
   until you set one, and one account can be given its own. In the native app and the

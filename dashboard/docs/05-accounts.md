@@ -190,6 +190,8 @@ If the relay has a mail server (see
 [Running the relay](/docs/relay#email)), new accounts get a link to
 confirm their address. It works for 24 hours, in any browser.
 
+![The email with the link: Confirm your email address, with a button](images/confirm-mail.png)
+
 **The account can't sign in until its address is confirmed.** Signing in with
 the right password sends the link again, at most once a minute. Accounts nobody
 invited are deleted if the link isn't opened in time.
@@ -204,7 +206,8 @@ The relay also emails you when your sign-in settings change: a passkey or
 an authenticator added or removed, new recovery codes, a sign-in with a
 recovery code, a password change, or a reset by the admin; and when
 someone signs in [from somewhere new](#sign-ins-from-somewhere-new). If you didn't
-make the change, change your password and check your sessions.
+make the change, change your password and check your sessions. A security notice never has a
+link in it: open the dashboard yourself.
 
 ## Sessions
 
