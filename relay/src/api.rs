@@ -372,6 +372,8 @@ pub async fn logout(
 pub struct InviteInfo {
     grants_admin: bool,
     expires_at: i64,
+    /// The only address it works for, if there's one.
+    email: Option<String>,
 }
 
 /// Lets the signup page tell a dead link apart from a live one before the
@@ -380,7 +382,7 @@ pub async fn invite_info(State(state): State<AppState>, Path(token): Path<String
     let hash = auth::token_hash(&token);
     let now = auth::now();
     let invite = state.db.call(move |conn| db::find_invite(conn, &hash, now)).await?.ok_or(ApiError::NotFound)?;
-    Ok(Json(InviteInfo { grants_admin: invite.grants_admin, expires_at: invite.expires_at }))
+    Ok(Json(InviteInfo { grants_admin: invite.grants_admin, expires_at: invite.expires_at, email: invite.email }))
 }
 
 #[derive(Deserialize)]
@@ -456,6 +458,7 @@ pub async fn signup(
         Err(SignupError::InvalidInvite) => {
             return Err(ApiError::bad_request("this invite link is invalid or has expired"));
         }
+        Err(SignupError::NotTheirs) => return Err(ApiError::bad_request("this invite is for another address")),
         Err(SignupError::Full) => {
             return Err(ApiError::Refused("too many people wait for an answer already: try again later".into()));
         }

@@ -477,7 +477,13 @@ const MIGRATIONS: &[&str] = &["
         value   TEXT    NOT NULL,
         PRIMARY KEY (user_id, setting)
     ) WITHOUT ROWID;
-", FLEETS_OWNED];
+", FLEETS_OWNED, "
+    -- The first account's (company.rs): whom it's for, if that's said, whether
+    -- they were sent it, and the company they've still to make the fleet of.
+    ALTER TABLE invites ADD COLUMN email TEXT;
+    ALTER TABLE invites ADD COLUMN mailed INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE invites ADD COLUMN company TEXT;             -- JSON
+"];
 
 /// Somebody may own more than one top fleet, once another is handed over to
 /// them. SQLite can only drop that rule with the table, which would take all
@@ -623,10 +629,14 @@ pub struct InviteRow {
     pub grants_admin: bool,
     pub created_at: i64,
     pub expires_at: i64,
+    /// The only address it works for, if it's not for any.
+    pub email: Option<String>,
 }
 
 pub enum SignupError {
     InvalidInvite,
+    /// The invite is for another address.
+    NotTheirs,
     EmailTaken,
     /// Too many wait for an answer.
     Full,
@@ -1145,7 +1155,7 @@ pub fn create_invite(
 /// An unused, unexpired invite.
 pub fn find_invite(conn: &Connection, token_hash: &[u8], now: i64) -> rusqlite::Result<Option<InviteRow>> {
     conn.query_row(
-        "SELECT id, grants_admin, created_at, expires_at FROM invites
+        "SELECT id, grants_admin, created_at, expires_at, email FROM invites
           WHERE token_hash = ?1 AND used_by IS NULL AND expires_at > ?2",
         params![token_hash, now],
         invite_from_row,
@@ -1155,7 +1165,7 @@ pub fn find_invite(conn: &Connection, token_hash: &[u8], now: i64) -> rusqlite::
 
 pub fn list_pending_invites(conn: &Connection, now: i64) -> rusqlite::Result<Vec<InviteRow>> {
     let mut statement = conn.prepare(
-        "SELECT id, grants_admin, created_at, expires_at FROM invites
+        "SELECT id, grants_admin, created_at, expires_at, email FROM invites
           WHERE used_by IS NULL AND expires_at > ?1 ORDER BY created_at DESC",
     )?;
     statement.query_map([now], invite_from_row)?.collect()
@@ -1165,14 +1175,20 @@ pub fn delete_pending_invite(conn: &Connection, invite_id: i64) -> rusqlite::Res
     Ok(conn.execute("DELETE FROM invites WHERE id = ?1 AND used_by IS NULL", [invite_id])? > 0)
 }
 
-/// Removes unused admin invites, so only the newest bootstrap link works.
+/// The others for the first account, once there is one.
 pub fn delete_pending_admin_invites(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM invites WHERE grants_admin = 1 AND used_by IS NULL", [])?;
     Ok(())
 }
 
 fn invite_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<InviteRow> {
-    Ok(InviteRow { id: row.get(0)?, grants_admin: row.get(1)?, created_at: row.get(2)?, expires_at: row.get(3)? })
+    Ok(InviteRow {
+        id: row.get(0)?,
+        grants_admin: row.get(1)?,
+        created_at: row.get(2)?,
+        expires_at: row.get(3)?,
+        email: row.get(4)?,
+    })
 }
 
 fn insert_user(
@@ -1315,11 +1331,17 @@ pub fn redeem_invite(
 ) -> Result<User, SignupError> {
     let tx = conn.unchecked_transaction()?;
     let invite = find_invite(&tx, token_hash, now)?.ok_or(SignupError::InvalidInvite)?;
+    if invite.email.as_ref().is_some_and(|theirs| theirs != email) {
+        return Err(SignupError::NotTheirs);
+    }
     let user_id = insert_user(&tx, email, credentials, email_verified, now)?;
     if invite.grants_admin {
         relay_groups::give_everything(&tx, user_id)?;
     }
     tx.execute("UPDATE invites SET used_by = ?1, used_at = ?2 WHERE id = ?3", params![user_id, now, invite.id])?;
+    if invite.grants_admin {
+        delete_pending_admin_invites(&tx)?;
+    }
     tx.commit()?;
     let powers = if invite.grants_admin { Powers::EVERYTHING } else { Powers::default() };
     Ok(User { id: user_id, email: email.to_owned(), powers })
