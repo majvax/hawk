@@ -77,10 +77,13 @@ class FakeClient implements Client {
   /// Whether invites are for the relay's first account.
   bool invitesAdmin = false;
 
+  /// The only address they're for.
+  String? invited;
+
   @override
-  Future<bool> checkInvite({required String link}) async {
+  Future<Invite> checkInvite({required String link}) async {
     if (!link.endsWith('/invite/good')) throw 'this invite link has expired or was already used';
-    return invitesAdmin;
+    return Invite(grantsAdmin: invitesAdmin, email: invited);
   }
 
   @override
@@ -281,6 +284,21 @@ class FakeClient implements Client {
 
   @override
   Future<void> startFleet({required String email}) => _change('start a fleet for $email');
+
+  /// The one it's set up for.
+  Company? relayFor;
+
+  @override
+  Future<Company?> company() async => relayFor;
+
+  @override
+  Future<void> setUpCompany({required String email, required Company company}) async {
+    await _change('make the fleet of ${company.name} for $email, with ${company.sites.join(', ')}');
+    relayFor = null;
+  }
+
+  @override
+  Future<void> forgetCompany() async => relayFor = null;
 
   @override
   Future<Made> changeFleet({

@@ -4,19 +4,31 @@ import 'package:material_ui/material_ui.dart';
 
 import 'account.dart';
 import 'format.dart';
+import 'groups.dart';
+import 'main.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
 import 'widgets.dart';
 
 /// What the account's owner should see to, whatever they came for: a sign-in
-/// from somewhere new (as in dashboard/src/pages/SignIns.tsx), and an address
-/// to confirm.
+/// from somewhere new (as in dashboard/src/pages/SignIns.tsx), an address to
+/// confirm, and the fleet of the company the relay was set up for
+/// (CompanySetup.tsx there).
 class Banners extends StatefulWidget {
-  const Banners({super.key, required this.client, required this.account, required this.onSettings});
+  const Banners({
+    super.key,
+    required this.client,
+    required this.account,
+    required this.onSettings,
+    required this.onCompany,
+  });
 
   final Client client;
   final Account? account;
   final VoidCallback onSettings;
+
+  /// Its fleet is made.
+  final VoidCallback onCompany;
 
   @override
   State<Banners> createState() => _BannersState();
@@ -30,6 +42,9 @@ class _BannersState extends State<Banners> with Asking {
   Json? _alert;
   bool _signedOut = false;
   bool _sentAgain = false;
+  Company? _company;
+  String? _companyError;
+  bool _making = false;
 
   @override
   Client get client => widget.client;
@@ -38,6 +53,7 @@ class _BannersState extends State<Banners> with Asking {
   void initState() {
     super.initState();
     unawaited(_look());
+    unawaited(_lookForCompany());
     _lifecycle = AppLifecycleListener(onResume: _look);
     _timer = Timer.periodic(const Duration(minutes: 5), (_) => _look());
   }
@@ -59,6 +75,38 @@ class _BannersState extends State<Banners> with Asking {
     }
   }
 
+  Future<void> _lookForCompany() async {
+    try {
+      final company = await client.company();
+      if (mounted) setState(() => _company = company);
+    } catch (_) {
+      // Asked again the next time.
+    }
+  }
+
+  Future<void> _settle(Future<void> Function() act, {VoidCallback? then}) async {
+    setState(() {
+      _making = true;
+      _companyError = null;
+    });
+    try {
+      if (await confirmed(context, client, () async {
+            await act();
+            return true;
+          }) ==
+          null) {
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _company = null);
+      then?.call();
+    } catch (error) {
+      if (mounted) setState(() => _companyError = describe(error));
+    } finally {
+      if (mounted) setState(() => _making = false);
+    }
+  }
+
   Future<void> _answer({required bool mine}) async {
     if (await sending('POST', '$_path/${_alert!['id']}', {'mine': mine}) && mounted) {
       setState(() => _signedOut = !mine);
@@ -74,6 +122,30 @@ class _BannersState extends State<Banners> with Asking {
   @override
   Widget build(BuildContext context) => Column(
     children: [
+      if ((_company, widget.account) case (final company?, Account(:final email)))
+        Notice(
+          'This relay is for ${company.name}: make its fleet${withSites(company.sites)}, for its machines. '
+          'It\'s yours until you hand it over.${_companyError == null ? '' : ' ($_companyError)'}',
+          actions: [
+            HawkButton(
+              _making ? 'One moment…' : 'Make it',
+              small: true,
+              look: Look.primary,
+              onPressed: _making
+                  ? null
+                  : () => _settle(
+                      () => client.setUpCompany(email: email, company: company),
+                      then: widget.onCompany,
+                    ),
+            ),
+            HawkButton(
+              'I\'d rather not',
+              small: true,
+              look: Look.ghost,
+              onPressed: _making ? null : () => _settle(client.forgetCompany),
+            ),
+          ],
+        ),
       if (_signedOut)
         Notice(
           'Everything else is signed out. Whoever it was knows your password: change it now, and check your second '

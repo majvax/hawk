@@ -49,6 +49,9 @@ class _SignInPageState extends State<SignInPage> {
   /// The invite is for the relay's first account.
   bool _admin = false;
 
+  /// The only address the invite works for.
+  String? _theirs;
+
   /// Making an account with an invite, or without one.
   bool _invited = true;
 
@@ -113,7 +116,10 @@ class _SignInPageState extends State<SignInPage> {
     // An invite link starts with its relay's address.
     final client = await _connect(_invite.text);
     if (client == null) return;
-    _admin = await client.checkInvite(link: _invite.text);
+    final Invite(:grantsAdmin, :email) = await client.checkInvite(link: _invite.text);
+    _admin = grantsAdmin;
+    _theirs = email;
+    if (email != null) _email.text = email;
     _sees = (await client.joining()).operators;
     _invited = true;
     _asks = false;
@@ -129,6 +135,7 @@ class _SignInPageState extends State<SignInPage> {
       throw 'accounts on this relay are by invitation only: ask whoever runs it for an invite link';
     }
     _admin = false;
+    _theirs = null;
     _invited = false;
     _asks = who == WhoCanJoin.approved;
     _sees = operators;
@@ -384,10 +391,20 @@ class _SignInPageState extends State<SignInPage> {
       'Nobody can recover a forgotten password: it unlocks the key your screen is encrypted with.',
       style: Theme.of(context).textTheme.bodySmall,
     ),
-    _field(_email, 'Email', keyboard: TextInputType.emailAddress, autofill: AutofillHints.newUsername, autofocus: true),
+    if (_theirs case final email?)
+      Text('The invite is for $email.')
+    else
+      _field(
+        _email,
+        'Email',
+        keyboard: TextInputType.emailAddress,
+        autofill: AutofillHints.newUsername,
+        autofocus: true,
+      ),
     _field(
       _password,
       'Password, at least $shortestPassword characters',
+      autofocus: _theirs != null,
       autofill: AutofillHints.newPassword,
       secret: true,
     ),
