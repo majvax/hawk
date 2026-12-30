@@ -15,6 +15,7 @@
 #include "process_control.hpp"
 #include "quality.hpp"
 #include "sas.hpp"
+#include "setup_key.hpp"
 #include "updater.hpp"
 #include "websocket/websocket.hpp"
 
@@ -67,6 +68,8 @@ constexpr std::uint32_t kProtocolVersion = 13;
 constexpr std::chrono::seconds kRejectedRetryDelay{30};
 // RFC 6455 "policy violation": the relay's answer to an unknown machine.
 constexpr std::uint16_t kPolicyViolationCode = 1008;
+// And "internal error": what it was asked may be done or not.
+constexpr std::uint16_t kServerErrorCode = 1011;
 constexpr std::wstring_view kServiceName = L"HawkAgent";
 
 namespace crypto = hawk::crypto;
@@ -77,14 +80,17 @@ constexpr std::string_view kMachineAuthContext{"hawk-machine-auth-v1\0", 21};
 
 // Opens every connection. An enrolled machine sends `machine`; a new one
 // sends the hash of its enrollment code (never the code, which keys the
-// bindings), `public_key`, `key_storage` and `binding`. Unset members are
-// left out of the JSON.
+// bindings), `public_key`, `key_storage` and `binding`. One with an enrolment
+// key sends its public half and the `fleet` it's for, instead of the code's
+// hash and the binding. Unset members are left out of the JSON.
 struct HelloMessage {
     std::string                type = "hello";
     std::string                machine_id;  // the hostname, shown to the owner
     std::optional<std::string> machine;
     std::int64_t               fleet_number = 0;  // the newest change to its fleet that it knows
     std::optional<std::string> enroll_code_hash;
+    std::optional<std::string> enroll_key;  // base64
+    std::optional<std::string> fleet;
     std::optional<std::string> public_key;  // base64 uncompressed P-256 point
     std::optional<std::string> key_storage;  // "tpm" or "software"
     std::optional<std::string> binding;      // base64 HMAC of public_key under the code
@@ -173,6 +179,15 @@ struct AudioDevicesReply {
 struct ProofMessage {
     std::string type = "proof";
     std::string signature;  // base64 r || s
+    // The same by the enrolment key, with one.
+    std::optional<std::string> key_signature;
+};
+
+// The change that adds this PC to its fleet, signed with the enrolment key.
+struct JoinMessage {
+    std::string type = "join";
+    std::string statement;
+    std::string signature;
 };
 
 // Where scripts for this PC can be left while it's off (waiting.hpp).
@@ -190,9 +205,10 @@ struct MailboxMessage {
 struct RelayCommand {
     std::string                                  type;
     std::string                                  nonce;          // challenge, ping
-    std::string                                  machine_id;     // enrolled
+    std::string                                  machine_id;     // enrolled, join
     svc::SignedStatement                         fleet;          // enrolled: the first change to its fleet
     std::string                                  binding;        // enrolled: base64 HMAC of that under the code
+    std::int64_t                                 time = 0;       // join: the relay's, unix seconds
     std::uint64_t                                viewer = 0;     // viewer_join, viewer_left, input, clipboard*, file, shell, metrics, audio_*, config_*, quality, sas, end_process, ping
     std::string                                  statement;      // viewer_join, waiting_script
     std::string                                  signature;      // viewer_join, waiting_script
@@ -212,7 +228,7 @@ struct glz::meta<HelloMessage> {
     using T                     = HelloMessage;
     static constexpr auto value =
         object("type", &T::type, "machine_id", &T::machine_id, "machine", &T::machine, "fleet_number",
-               &T::fleet_number, "enroll_code_hash", &T::enroll_code_hash, "public_key", &T::public_key, "key_storage", &T::key_storage, "binding",
+               &T::fleet_number, "enroll_code_hash", &T::enroll_code_hash, "enroll_key", &T::enroll_key, "fleet", &T::fleet, "public_key", &T::public_key, "key_storage", &T::key_storage, "binding",
                &T::binding, "version", &T::version, "protocol", &T::protocol, "sleep", &T::sleep,
                "hibernate", &T::hibernate, "scripts", &T::scripts);
 };
@@ -272,7 +288,7 @@ struct glz::meta<RelayCommand> {
     using T                     = RelayCommand;
     static constexpr auto value =
         object("type", &T::type, "nonce", &T::nonce, "machine_id", &T::machine_id, "fleet", &T::fleet,
-               "binding", &T::binding, "viewer", &T::viewer, "statement", &T::statement, "signature",
+               "binding", &T::binding, "time", &T::time, "viewer", &T::viewer, "statement", &T::statement, "signature",
                &T::signature, "sealed", &T::sealed, "changes", &T::changes, "more", &T::more, "audio",
                &T::audio, "bitrate", &T::bitrate, "run", &T::run, "by", &T::by);
 };
@@ -367,11 +383,23 @@ void WriteStatus(std::string_view state, std::string_view detail = {}) {
 // over the stored identity (that's how a machine is re-enrolled): it gets a
 // brand-new key under a fresh name, so a rejected code never disturbs the
 // key the machine already has.
+//
+// An enrolment key can be used on a PC again. One that's in its fleet already
+// connects as it is, and only if the relay doesn't have it any more it's
+// enrolled anew.
 struct Session {
     svc::MachineKey            key;
     std::wstring               key_name;
     std::optional<std::string> machine_id;   // set when already enrolled
     std::optional<std::string> enroll_code;  // set while enrolling
+    // Instead of a code, and until it's known that this PC is in the fleet.
+    std::optional<svc::SetupKey> setup_key;
+    // While it adds itself with that: the fleet's list so far, and what the
+    // relay calls this PC, once it was sent the change that adds it.
+    std::vector<svc::SignedStatement> list;
+    std::string                       joined_as;
+
+    [[nodiscard]] bool enrolling() const { return !machine_id.has_value(); }
 };
 
 enum class SessionProblem : std::uint8_t {
@@ -379,8 +407,24 @@ enum class SessionProblem : std::uint8_t {
     failed,        // logged already
 };
 
-[[nodiscard]] std::expected<Session, SessionProblem> PrepareSession() {
-    if (auto code = svc::load_enroll_code(); code.has_value()) {
+// `gone` if the relay doesn't have the machine this PC was.
+[[nodiscard]] std::expected<Session, SessionProblem> PrepareSession(const svc::Access& access, bool gone) {
+    auto                         code = svc::load_enroll_code();
+    std::optional<svc::SetupKey> setup_key;
+    if (code.has_value() && svc::SetupKey::is(*code)) {
+        setup_key = svc::SetupKey::parse(*code);
+        if (!setup_key.has_value()) {
+            svc::delete_enroll_code();
+            WriteStatus("rejected", "the setup file is damaged");
+            spdlog::error("relay: the setup file's key is damaged; make a new one in the dashboard");
+            return std::unexpected(SessionProblem::failed);
+        }
+        const auto first = access.first();
+        if (!gone && first.has_value() && setup_key->is_for(*first) && svc::load_machine_identity().has_value()) {
+            code.reset();
+        }
+    }
+    if (code.has_value()) {
         std::wstring name = svc::new_machine_key_name();
         auto         key = svc::MachineKey::create(name);
         if (!key.has_value()) {
@@ -391,7 +435,10 @@ enum class SessionProblem : std::uint8_t {
         return Session{.key = std::move(*key),
                        .key_name = std::move(name),
                        .machine_id = std::nullopt,
-                       .enroll_code = std::move(code)};
+                       .enroll_code = setup_key.has_value() ? std::nullopt : std::move(code),
+                       .setup_key = std::move(setup_key),
+                       .list = {},
+                       .joined_as = {}};
     }
     if (auto identity = svc::load_machine_identity(); identity.has_value()) {
         auto key = svc::MachineKey::open(identity->key_name);
@@ -403,7 +450,10 @@ enum class SessionProblem : std::uint8_t {
         return Session{.key = std::move(*key),
                        .key_name = std::move(identity->key_name),
                        .machine_id = std::move(identity->machine_id),
-                       .enroll_code = std::nullopt};
+                       .enroll_code = std::nullopt,
+                       .setup_key = std::move(setup_key),
+                       .list = {},
+                       .joined_as = {}};
     }
     return std::unexpected(SessionProblem::not_enrolled);
 }
@@ -413,7 +463,7 @@ enum class SessionProblem : std::uint8_t {
 // released first: the TPM provider won't delete a key that's still open.
 // Returns whether it was an enrollment attempt.
 bool DiscardFailedEnrollment(std::expected<Session, SessionProblem>& session) {
-    if (!session.has_value() || !session->enroll_code.has_value()) {
+    if (!session.has_value() || !session->enrolling()) {
         return false;
     }
     const std::wstring key_name = session->key_name;
@@ -435,6 +485,8 @@ bool DiscardFailedEnrollment(std::expected<Session, SessionProblem>& session) {
         .machine = session.machine_id,
         .fleet_number = session.machine_id.has_value() ? access.number() : 0,
         .enroll_code_hash = std::nullopt,
+        .enroll_key = std::nullopt,
+        .fleet = std::nullopt,
         .public_key = std::nullopt,
         .key_storage = std::nullopt,
         .binding = std::nullopt,
@@ -442,17 +494,22 @@ bool DiscardFailedEnrollment(std::expected<Session, SessionProblem>& session) {
         .hibernate = states.hibernate,
         .scripts = scripts ? svc::script_languages() : std::vector<std::string>{},
     };
-    if (session.enroll_code.has_value()) {
+    if (session.enrolling()) {
         auto public_key = session.key.public_key();
         if (!public_key.has_value()) {
             spdlog::error("relay: exporting the public key failed: {}", public_key.error());
             return {};
         }
-        const auto binding = svc::enroll_binding(*session.enroll_code, "hawk-enroll-machine-v1", *public_key);
-        hello.enroll_code_hash = svc::enroll_code_hash(*session.enroll_code);
         hello.public_key = crypto::base64_encode(*public_key);
         hello.key_storage = std::string(session.key.storage());
-        hello.binding = crypto::base64_encode(binding);
+        if (session.setup_key.has_value()) {
+            hello.enroll_key = session.setup_key->public_key();
+            hello.fleet = session.setup_key->fleet();
+        } else if (session.enroll_code.has_value()) {
+            const auto binding = svc::enroll_binding(*session.enroll_code, "hawk-enroll-machine-v1", *public_key);
+            hello.enroll_code_hash = svc::enroll_code_hash(*session.enroll_code);
+            hello.binding = crypto::base64_encode(binding);
+        }
     }
     if (auto json = glz::write_json(hello); json.has_value()) {
         return *json;
@@ -487,7 +544,11 @@ bool DiscardFailedEnrollment(std::expected<Session, SessionProblem>& session) {
         spdlog::error("relay: signing the challenge failed: {}", signature.error());
         return {};
     }
-    if (auto json = glz::write_json(ProofMessage{.signature = crypto::base64_encode(*signature)}); json.has_value()) {
+    ProofMessage proof{.signature = crypto::base64_encode(*signature), .key_signature = std::nullopt};
+    if (session.enrolling() && session.setup_key.has_value()) {
+        proof.key_signature = session.setup_key->sign(message);
+    }
+    if (auto json = glz::write_json(proof); json.has_value()) {
         return *json;
     }
     return {};
@@ -509,22 +570,12 @@ void ForwardInput(svc::CaptureHost& capture, const ipc::InputPacket& packet) {
     return public_key.has_value() ? crypto::base64_encode(*public_key) : std::string{};
 }
 
-// The relay accepted this connection's enrollment: check the first change to
-// the fleet against the enrollment code, keep it, then make the new key and
-// machine id this PC's identity and retire what it had before. Returns false
-// if the fleet doesn't check out, leaving everything as it was.
-bool CompleteEnrollment(Session& session, svc::Access& access, const RelayCommand& command) {
-    const auto& machine_id = command.machine_id;
-    const auto  binding = crypto::base64_decode(command.binding);
-    const auto  first = crypto::sha256(crypto::as_bytes(command.fleet.statement));
-    if (!session.enroll_code.has_value() || !binding.has_value() ||
-        !crypto::equal(svc::enroll_binding(*session.enroll_code, "hawk-enroll-fleet-v1", first), *binding)) {
-        // Whoever answered doesn't know the code: not the owner who made it.
-        spdlog::error("relay: the fleet the relay named doesn't match the enrollment code; refusing to enroll. "
-                      "Remove the machine in the dashboard and enroll it again with a new code");
-        return false;
-    }
-    if (const auto kept = access.enroll(machine_id, PublicKeyText(session.key), command.fleet); !kept.has_value()) {
+// Makes this session's key and `machine_id` this PC's identity, in the fleet
+// that starts with `first`, and retires what it had before. Returns false,
+// with everything as it was, if that can't be kept.
+bool BecomeMachine(Session& session, svc::Access& access, const std::string& machine_id,
+                   const svc::SignedStatement& first) {
+    if (const auto kept = access.enroll(machine_id, PublicKeyText(session.key), first); !kept.has_value()) {
         spdlog::error("relay: {}; enroll this machine again", kept.error());
         return false;
     }
@@ -535,7 +586,6 @@ bool CompleteEnrollment(Session& session, svc::Access& access, const RelayComman
                       machine_id);
         return false;
     }
-    svc::delete_enroll_code();
     if (previous.has_value() && previous->key_name != session.key_name) {
         if (auto destroyed = svc::MachineKey::destroy(previous->key_name); !destroyed.has_value()) {
             spdlog::warn("relay: couldn't delete the previous machine key: {}", destroyed.error());
@@ -543,8 +593,54 @@ bool CompleteEnrollment(Session& session, svc::Access& access, const RelayComman
     }
     session.machine_id = machine_id;
     session.enroll_code.reset();
-    spdlog::info("relay: enrolled as machine {} ({} key)", machine_id, session.key.storage());
     return true;
+}
+
+// Whether the relay's word is about the fleet that this PC was to be added to:
+// the code vouches for its first change, and an enrolment key says which it is.
+[[nodiscard]] bool IsRightFleet(const Session& session, const RelayCommand& command) {
+    if (session.setup_key.has_value()) {
+        return session.setup_key->is_for(command.fleet) && !session.joined_as.empty() &&
+               command.machine_id == session.joined_as;
+    }
+    const auto binding = crypto::base64_decode(command.binding);
+    const auto first = crypto::sha256(crypto::as_bytes(command.fleet.statement));
+    return session.enroll_code.has_value() && binding.has_value() &&
+           crypto::equal(svc::enroll_binding(*session.enroll_code, "hawk-enroll-fleet-v1", first), *binding);
+}
+
+// The relay accepted this connection's enrollment. Returns false if the fleet
+// doesn't check out, leaving everything as it was.
+bool CompleteEnrollment(Session& session, svc::Access& access, const RelayCommand& command) {
+    if (!session.enrolling() || !IsRightFleet(session, command)) {
+        // Whoever answered doesn't know the code: not the owner who made it.
+        spdlog::error("relay: the fleet the relay named doesn't match the enrollment code; refusing to enroll. "
+                      "Remove the machine in the dashboard and enroll it again with a new code");
+        return false;
+    }
+    if (!BecomeMachine(session, access, command.machine_id, command.fleet)) {
+        return false;
+    }
+    svc::delete_enroll_code();
+    session.setup_key.reset();
+    session.list.clear();
+    spdlog::info("relay: enrolled as machine {} ({} key)", command.machine_id, session.key.storage());
+    return true;
+}
+
+// The relay asks for the change that adds this PC to its fleet, whose list it
+// sent. Returns why there's none.
+[[nodiscard]] std::expected<std::string, std::string> BuildJoinMessage(Session& session, const RelayCommand& command) {
+    const auto change = session.setup_key->join(session.list, command.machine_id, PublicKeyText(session.key), command.time);
+    if (!change.has_value()) {
+        return std::unexpected(change.error());
+    }
+    auto json = glz::write_json(JoinMessage{.statement = change->statement, .signature = change->signature});
+    if (!json.has_value()) {
+        return std::unexpected(std::string("it couldn't be written"));
+    }
+    session.joined_as = command.machine_id;
+    return *json;
 }
 
 // What hawk-capture encodes the picture at.
@@ -1075,6 +1171,19 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         } else {
             WriteStatus("rejected", "the fleet didn't match the enrollment code");
         }
+    } else if (hub == nullptr && session.setup_key.has_value() && command.type == "fleet_changes") {
+        session.list.insert(session.list.end(), command.changes.begin(), command.changes.end());
+    } else if (hub == nullptr && session.setup_key.has_value() && command.type == "join") {
+        const auto answer = BuildJoinMessage(session, command);
+        if (!answer.has_value()) {
+            // It won't be right the next time either.
+            svc::delete_enroll_code();
+            WriteStatus("rejected", answer.error());
+            spdlog::error("relay: {}", answer.error());
+            client.close();
+        } else if (auto sent = client.send_text(*answer); !sent.has_value()) {
+            spdlog::warn("relay: failed to answer the relay: {}", net::to_string(sent.error()));
+        }
     } else if (command.type == "install_update") {
         // The relay says who may, and hawk-setup checks the release's
         // signature whoever asked.
@@ -1227,6 +1336,12 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         // The first thing a relay says once it knows this PC.
         if (command.more) {
             return;
+        }
+        if (session.setup_key.has_value()) {
+            svc::delete_enroll_code();
+            session.setup_key.reset();
+            WriteStatus("connected", session.machine_id.value_or(""));
+            spdlog::info("relay: this PC is in the setup file's fleet already");
         }
         known = true;
         Settle(connection);
@@ -1432,8 +1547,11 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
 
     bool warned_not_enrolled = false;
     bool warned_unpinned = false;
+    // The relay doesn't have the machine this PC was, and there's an enrolment
+    // key to add it with.
+    bool gone = false;
     while (!stop_token.stop_requested()) {
-        auto session = PrepareSession();
+        auto session = PrepareSession(access, std::exchange(gone, false));
         if (!session.has_value()) {
             if (session.error() == SessionProblem::not_enrolled && !warned_not_enrolled) {
                 WriteStatus("not_enrolled");
@@ -1513,7 +1631,8 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
                                                        .config = config,
                                                        .updater = updater};
         OpenViewerHub(connection);
-        if (session->machine_id.has_value()) {
+        // With a setup file for a fleet it's in, once the relay said so.
+        if (session->machine_id.has_value() && !session->setup_key.has_value()) {
             WriteStatus("connected", *session->machine_id);
         }
         if (auto available = updater.available(); available.has_value()) {
@@ -1558,15 +1677,27 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
         active_client.store(nullptr);
         client.close();
 
+        const bool with_key = session->setup_key.has_value();
+        if (with_key && session->enrolling() && !session->joined_as.empty() &&
+            (!close_code.has_value() || close_code == kServerErrorCode)) {
+            // It may have been added, and the answer lost. The next try starts
+            // with asking whether it was.
+            static_cast<void>(BecomeMachine(*session, access, session->joined_as, session->list.front()));
+        }
+        gone = with_key && !session->enrolling() && close_code == kPolicyViolationCode;
         // An enrollment that didn't go through leaves no key behind.
         const bool enrollment_failed = DiscardFailedEnrollment(session);
 
-        if (close_code == kPolicyViolationCode && enrollment_failed) {
+        if (gone) {
+            spdlog::info("relay: this PC was taken out of its fleet; adding it again");
+        } else if (close_code == kPolicyViolationCode && enrollment_failed) {
             // A wrong or expired code never becomes right; stop retrying it.
             svc::delete_enroll_code();
-            WriteStatus("rejected", "the enrollment code was wrong, expired or already used");
-            spdlog::error("relay: the enrollment code was rejected (wrong, expired or already used). Create a new "
-                          "one in the dashboard and run hawk-setup again with it");
+            const auto why = with_key ? "the setup file is over, was stopped or has added as many machines as it's for, "
+                                        "or the relay takes no more"
+                                      : "the enrollment code was wrong, expired or already used";
+            WriteStatus("rejected", why);
+            spdlog::error("relay: refused: {}. Make a new one in the dashboard and run hawk-setup again with it", why);
             SleepUnlessStopped(stop_token, kRejectedRetryDelay);
         } else if (close_code == kPolicyViolationCode) {
             WriteStatus("refused", "removed, owner disabled, or the key proof failed");
@@ -1576,7 +1707,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
             SleepUnlessStopped(stop_token, kRejectedRetryDelay);
         } else if (!connection.settled) {
             spdlog::info("relay: what this machine allows changed; connecting again");
-        } else if (!close_code.has_value()) {
+        } else if (!close_code.has_value() || enrollment_failed) {
             SleepUnlessStopped(stop_token, kReconnectDelay);
         }
     }

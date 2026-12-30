@@ -52,6 +52,16 @@ public:
                 .signature = crypto::base64_encode(std::as_bytes(std::span(signature)))};
     }
 
+    // X || Y || d: the private key as well.
+    [[nodiscard]] crypto::Bytes save() const {
+        crypto::Bytes blob(sizeof(BCRYPT_ECCKEY_BLOB) + 96);
+        ULONG         size = 0;
+        BCryptExportKey(key_, nullptr, BCRYPT_ECCPRIVATE_BLOB, reinterpret_cast<PUCHAR>(blob.data()),
+                        static_cast<ULONG>(blob.size()), &size, 0);
+        blob.erase(blob.begin(), blob.begin() + sizeof(BCRYPT_ECCKEY_BLOB));
+        return blob;
+    }
+
     std::string name;  // the public key, base64
 
 private:

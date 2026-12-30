@@ -75,6 +75,10 @@ public:
     [[nodiscard]] std::expected<void, std::string> enroll(const std::string& machine, const std::string& key,
                                                           const SignedStatement& first);
 
+    // The first change that's kept, of whichever machine this was; none if it
+    // can't be read.
+    [[nodiscard]] std::optional<SignedStatement> first() const;
+
     // Of the newest change that's here; 0 without a list.
     [[nodiscard]] std::int64_t number() const;
 

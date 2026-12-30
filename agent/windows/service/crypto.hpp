@@ -10,8 +10,7 @@
 #include <vector>
 
 // The primitives end-to-end encryption is built from, over Windows CNG
-// (bcrypt): SHA-256, HMAC, HKDF, AES-256-GCM, ECDSA P-256 verification and
-// ECDH P-256. Keys and signatures use the same encodings as the browser's
+// (bcrypt): SHA-256, HMAC, HKDF, AES-256-GCM, ECDSA P-256 and ECDH P-256. Keys and signatures use the same encodings as the browser's
 // WebCrypto and the relay: uncompressed points (0x04 || X || Y) and r || s.
 //
 // Like the rest of the service's interfaces, no Windows type crosses this
@@ -48,6 +47,29 @@ void random(std::span<std::byte> out);
 // ECDSA P-256 over SHA-256(message), signature as r || s.
 [[nodiscard]] bool ecdsa_verify(std::span<const std::byte> public_key, std::span<const std::byte> message,
                                 std::span<const std::byte> signature);
+
+// An ECDSA P-256 key pair that isn't this machine's own (machine_key.hpp): what
+// a setup file for many machines has.
+class SigningKey {
+public:
+    // From X || Y || d. nullopt unless the two halves belong together.
+    [[nodiscard]] static std::optional<SigningKey> restore(std::span<const std::byte> saved);
+
+    SigningKey(SigningKey&&) noexcept;
+    SigningKey& operator=(SigningKey&&) noexcept;
+    SigningKey(const SigningKey&) = delete;
+    SigningKey& operator=(const SigningKey&) = delete;
+    ~SigningKey();
+
+    [[nodiscard]] const Bytes& public_key() const noexcept;
+    // Of SHA-256(message), as r || s.
+    [[nodiscard]] std::optional<Bytes> sign(std::span<const std::byte> message) const;
+
+private:
+    struct Impl;
+    explicit SigningKey(std::unique_ptr<Impl> impl);
+    std::unique_ptr<Impl> impl_;
+};
 
 // SHA-256 over data that arrives in pieces, such as a file read in chunks.
 class Sha256Stream {

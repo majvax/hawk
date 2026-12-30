@@ -118,6 +118,32 @@ std::optional<KeyHandle> import_public_key(const Provider& provider, ULONG magic
     return KeyHandle(handle);
 }
 
+// The same for a pair that was kept, X || Y || d.
+std::optional<KeyHandle> import_key_pair(const Provider& provider, ULONG magic, std::span<const std::byte> saved) {
+    if (provider.get() == nullptr || saved.size() != 3 * kCoordinateSize) {
+        return std::nullopt;
+    }
+    const BCRYPT_ECCKEY_BLOB header{.dwMagic = magic, .cbKey = kCoordinateSize};
+    Bytes                    blob(sizeof(header));
+    std::memcpy(blob.data(), &header, sizeof(header));
+    blob.insert(blob.end(), saved.begin(), saved.end());
+    BCRYPT_KEY_HANDLE handle = nullptr;
+    if (!BCRYPT_SUCCESS(BCryptImportKeyPair(provider.get(), nullptr, BCRYPT_ECCPRIVATE_BLOB, &handle,
+                                            reinterpret_cast<PUCHAR>(blob.data()), static_cast<ULONG>(blob.size()),
+                                            0))) {
+        return std::nullopt;
+    }
+    return KeyHandle(handle);
+}
+
+// Its public half, as a point.
+Bytes point_of(std::span<const std::byte> saved) {
+    Bytes      point{std::byte{0x04}};
+    const auto both = saved.first(2 * kCoordinateSize);
+    point.insert(point.end(), both.begin(), both.end());
+    return point;
+}
+
 }  // namespace
 
 Bytes as_bytes(std::string_view text) {
@@ -294,6 +320,53 @@ bool ecdsa_verify(std::span<const std::byte> public_key, std::span<const std::by
                                                 static_cast<ULONG>(signature.size()), 0));
 }
 
+// --- SigningKey -----------------------------------------------------------------
+
+struct SigningKey::Impl {
+    KeyHandle key;
+    Bytes     public_key;
+};
+
+SigningKey::SigningKey(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
+SigningKey::SigningKey(SigningKey&&) noexcept = default;
+SigningKey& SigningKey::operator=(SigningKey&&) noexcept = default;
+SigningKey::~SigningKey() = default;
+
+std::optional<SigningKey> SigningKey::restore(std::span<const std::byte> saved) {
+    auto key = import_key_pair(ecdsa_provider(), BCRYPT_ECDSA_PRIVATE_P256_MAGIC, saved);
+    if (!key.has_value()) {
+        return std::nullopt;
+    }
+    auto impl = std::make_unique<Impl>();
+    impl->key = std::move(*key);
+    impl->public_key = point_of(saved);
+    SigningKey made(std::move(impl));
+    // Not every Windows looks whether the halves belong together.
+    const Bytes tried = as_bytes("hawk");
+    const auto  signature = made.sign(tried);
+    if (!signature.has_value() || !ecdsa_verify(made.public_key(), tried, *signature)) {
+        return std::nullopt;
+    }
+    return made;
+}
+
+const Bytes& SigningKey::public_key() const noexcept {
+    return impl_->public_key;
+}
+
+std::optional<Bytes> SigningKey::sign(std::span<const std::byte> message) const {
+    const auto digest = sha256(message);
+    Bytes      signature(2 * kCoordinateSize);
+    ULONG      size = 0;
+    if (!BCRYPT_SUCCESS(BCryptSignHash(impl_->key.handle, nullptr, mutable_bytes(digest),
+                                       static_cast<ULONG>(digest.size()), reinterpret_cast<PUCHAR>(signature.data()),
+                                       static_cast<ULONG>(signature.size()), &size, 0)) ||
+        size != signature.size()) {
+        return std::nullopt;
+    }
+    return signature;
+}
+
 // --- AesGcm ---------------------------------------------------------------------
 
 struct AesGcm::Impl {
@@ -407,24 +480,13 @@ std::optional<ExchangeKey> ExchangeKey::generate() {
 }
 
 std::optional<ExchangeKey> ExchangeKey::restore(std::span<const std::byte> saved) {
-    if (ecdh_provider().get() == nullptr || saved.size() != 3 * kCoordinateSize) {
-        return std::nullopt;
-    }
-    const BCRYPT_ECCKEY_BLOB header{.dwMagic = BCRYPT_ECDH_PRIVATE_P256_MAGIC, .cbKey = kCoordinateSize};
-    Bytes                    blob(sizeof(header));
-    std::memcpy(blob.data(), &header, sizeof(header));
-    blob.insert(blob.end(), saved.begin(), saved.end());
-    BCRYPT_KEY_HANDLE handle = nullptr;
-    if (!BCRYPT_SUCCESS(BCryptImportKeyPair(ecdh_provider().get(), nullptr, BCRYPT_ECCPRIVATE_BLOB, &handle,
-                                            reinterpret_cast<PUCHAR>(blob.data()), static_cast<ULONG>(blob.size()),
-                                            0))) {
+    auto key = import_key_pair(ecdh_provider(), BCRYPT_ECDH_PRIVATE_P256_MAGIC, saved);
+    if (!key.has_value()) {
         return std::nullopt;
     }
     auto impl = std::make_unique<Impl>();
-    impl->key = KeyHandle(handle);
-    impl->public_key.push_back(std::byte{0x04});
-    const auto point = saved.first(2 * kCoordinateSize);
-    impl->public_key.insert(impl->public_key.end(), point.begin(), point.end());
+    impl->key = std::move(*key);
+    impl->public_key = point_of(saved);
     return ExchangeKey(std::move(impl));
 }
 

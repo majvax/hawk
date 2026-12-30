@@ -257,6 +257,16 @@ mod tests {
         assert_eq!(key.join(&[], "m1", &machine, 1000), Err(NotJoined::Another));
     }
 
+    /// As the dashboard and the Windows agent read it.
+    #[test]
+    fn a_key_is_the_same_everywhere() {
+        let example: serde_json::Value = serde_json::from_str(include_str!("../tests/setup-key.json")).unwrap();
+        let text = |name: &str| example[name].as_str().unwrap();
+        let key = Key::parse(text("text")).unwrap();
+        assert_eq!((key.fleet.as_str(), key.public().as_str(), key.to_string().as_str()), (text("fleet"), text("key"), text("text")));
+        assert!(key.is_for(&Signed { statement: text("first").into(), signature: String::new() }));
+    }
+
     #[test]
     fn a_damaged_key_is_none() {
         let first = Identity::generate().sign("x".into());

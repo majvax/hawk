@@ -109,6 +109,16 @@ std::expected<std::optional<std::string>, std::string> Access::read(const wchar_
                 : std::nullopt;
 }
 
+std::optional<SignedStatement> Access::first() const {
+    const auto      kept = read(kFleet);
+    SignedStatement change;
+    if (!kept.has_value() || !kept->has_value() || !(*kept)->contains('\n') ||
+        glz::read_json(change, std::string_view(**kept).substr(0, (*kept)->find('\n')))) {
+        return std::nullopt;
+    }
+    return change;
+}
+
 std::expected<void, std::string> Access::open(const std::string& machine, const std::string& key) {
     const std::lock_guard lock(mutex_);
     if (fleet_.has_value() && machine_ == machine && key_ == key) {

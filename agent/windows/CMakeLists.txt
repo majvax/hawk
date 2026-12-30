@@ -75,6 +75,7 @@ add_executable(hawk-agent
     service/folder.cpp
     service/inventory.cpp
     service/scripts.cpp
+    service/setup_key.cpp
     service/shell.cpp
     service/updater.cpp
     service/waiting.cpp
@@ -215,9 +216,12 @@ add_executable(hawk-access-test EXCLUDE_FROM_ALL
     service/access.cpp
     service/crypto.cpp
     service/fleet.cpp
+    service/setup_key.cpp
 )
 target_include_directories(hawk-access-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(hawk-access-test PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+# A setup file's key, as the Rust and the dashboard's code have it.
+target_compile_definitions(hawk-access-test PRIVATE HAWK_SETUP_KEY="${CMAKE_CURRENT_SOURCE_DIR}/../../client/tests/setup-key.json")
 target_link_libraries(hawk-access-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 bcrypt crypt32 wtsapi32)
 target_set_warning(hawk-access-test OFF)
 
