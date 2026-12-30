@@ -17,6 +17,10 @@ mod probe;
 #[cfg_attr(not(windows), allow(dead_code))]
 #[path = "../../client/src/recommended.rs"]
 mod recommended;
+/// What's in the dashboard's setup file.
+#[allow(dead_code)]
+#[path = "../../client/src/setup_file.rs"]
+mod setup_contents;
 #[cfg(unix)]
 #[path = "../../client/src/company.rs"]
 mod company;
@@ -132,8 +136,9 @@ enum InstallPart {
         /// One-time enrollment code from the dashboard (Machines > Add machine).
         #[arg(long)]
         code: Option<String>,
-        /// The file the dashboard saves with the code, instead of --relay,
-        /// --pin and --code.
+        /// The file the dashboard saves, instead of --relay, --pin and --code. One for
+        /// many machines can be used on each of them, and again: a PC that's in the
+        /// fleet already stays in it.
         #[arg(long, value_name = "FILE", conflicts_with_all = ["relay", "pins", "code"])]
         setup_file: Option<PathBuf>,
         /// What the machine may do about updates on its own.
@@ -490,17 +495,17 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
     match part {
         #[cfg(windows)]
         InstallPart::Agent { relay, pins, code, setup_file, updates, files, shell, system, screens, clipboard, loosen_from_afar, new_access, wait, unsigned_from, source } => {
-            let (relay, pins, code) = match setup_file {
-                None => (relay, pins, code),
+            let (relay, pins, code, at_first) = match setup_file {
+                None => (relay, pins, code, recommended::Said::new()),
                 Some(path) => {
                     let file = setup_file::SetupFile::read(&path)?;
                     if file.expired(setup_file::now()) {
                         return Err(format!(
-                            "the code in {} has expired: make a new one in the dashboard (Machines > Add machine)",
+                            "{} has expired: make a new one in the dashboard (Machines > Add machine)",
                             path.display()
                         ));
                     }
-                    (Some(file.relay), file.pin.into_iter().collect(), Some(file.code))
+                    (Some(file.relay), file.pin.into_iter().collect(), Some(file.code), file.settings)
                 }
             };
             let chosen = [
@@ -519,6 +524,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     pins,
                     code,
                     settings: chosen.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?.to_owned()))).collect(),
+                    at_first,
                     overrides: source.overrides(),
                     unsigned_from,
                     wait: std::time::Duration::from_secs(wait),

@@ -1,7 +1,7 @@
 //! The file the dashboard saves under *Add machine*: the relay, its pin and
-//! the one-time code, so nobody has to copy them by hand. It's made in the
-//! owner's browser, because the code must never reach the relay, and it sits
-//! beside hawk-setup rather than inside it, so a signed exe stays signed.
+//! the one-time code or the key for many machines, so nobody has to copy them
+//! by hand (client/src/setup_file.rs). It sits beside hawk-setup rather than
+//! inside it, so a signed exe stays signed.
 //!
 //! Any web page can put a file in Downloads, and whoever made the code
 //! controls the PC that uses it. So a file that was only found is an offer:
@@ -10,24 +10,11 @@
 use std::io::Read;
 use std::path::Path;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::probe::{self, RelayAddress};
-
-const FORMAT: u32 = 1;
-/// Far more than one needs.
-const MAX_SIZE: u64 = 4096;
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Contents {
-    hawk_setup: u32,
-    relay: String,
-    pin: Option<String>,
-    code: String,
-    /// Unix seconds.
-    expires_at: i64,
-}
+use crate::recommended::{self, Said};
+use crate::setup_contents::{Contents, MAX_SIZE, is_key};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SetupFile {
@@ -35,12 +22,17 @@ pub struct SetupFile {
     pub pin: Option<String>,
     pub code: String,
     pub expires_at: i64,
+    /// It's for many machines.
+    pub many: bool,
+    /// What a new machine allows, by the names the config has.
+    pub settings: Said,
 }
 
 /// The setup files in a folder.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Found {
-    /// Those whose code can still work, one for each relay.
+    /// Those that can still work: for each relay, one with a code and one for
+    /// many machines.
     pub usable: Vec<SetupFile>,
     /// There are some, but every code has expired.
     pub expired: bool,
@@ -55,24 +47,17 @@ impl SetupFile {
     }
 
     fn parse(text: &str) -> Result<Self, String> {
-        let not_one = || "isn't a setup file from Hawk's dashboard".to_owned();
-        if text.len() as u64 > MAX_SIZE {
-            return Err(not_one());
-        }
-        let contents: Contents = serde_json::from_str(text).map_err(|_| not_one())?;
-        if contents.hawk_setup != FORMAT {
-            return Err("was made by a newer dashboard: download the latest hawk-setup".into());
-        }
+        let contents = Contents::parse(text)?;
         // As the installer reads it, so what's shown is what's connected to.
         let relay = RelayAddress::parse(&contents.relay)?.display();
         if contents.pin.as_deref().is_some_and(|pin| !probe::valid_pin(pin)) {
             return Err("has a damaged relay pin: make a new one".into());
         }
-        let code = contents.code.trim().to_uppercase();
-        if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-            return Err("has a damaged code: make a new one".into());
+        if let Some((key, value)) = contents.settings.iter().find(|(key, value)| !recommended::can_be(key, value)) {
+            return Err(format!("says {key} is {value}, which this hawk-setup doesn't know: download the latest"));
         }
-        Ok(Self { relay, pin: contents.pin, code, expires_at: contents.expires_at })
+        let Contents { pin, code, expires_at, settings, .. } = contents;
+        Ok(Self { relay, pin, many: is_key(&code), code, expires_at, settings })
     }
 
     pub fn expired(&self, now: i64) -> bool {
@@ -102,13 +87,14 @@ pub fn find(folder: &Path, now: i64) -> Found {
             continue;
         }
         // Add machine pressed twice: the later code is the one still shown.
-        match found.usable.iter_mut().find(|other| other.relay == file.relay && other.pin == file.pin) {
+        let same = |other: &&mut SetupFile| other.relay == file.relay && other.pin == file.pin && other.many == file.many;
+        match found.usable.iter_mut().find(same) {
             Some(other) if other.expires_at < file.expires_at => *other = file,
             Some(_) => {}
             None => found.usable.push(file),
         }
     }
-    found.usable.sort_by(|a, b| a.relay.cmp(&b.relay).then_with(|| a.pin.cmp(&b.pin)));
+    found.usable.sort_by(|a, b| a.relay.cmp(&b.relay).then_with(|| a.pin.cmp(&b.pin)).then(a.many.cmp(&b.many)));
     found.expired &= found.usable.is_empty();
     found
 }
@@ -132,6 +118,27 @@ mod tests {
   "expiresAt": 1800000000
 }
 "#;
+
+    /// And one for many machines.
+    const FOR_MANY: &str = r#"{
+  "hawkSetup": 1,
+  "relay": "relay.example.com",
+  "pin": null,
+  "code": "hawk-key-1.f1.a-b_c.Dd",
+  "expiresAt": 1800000000,
+  "settings": {
+    "remote.loosen": "auto"
+  }
+}
+"#;
+
+    #[test]
+    fn reads_one_for_many_machines() {
+        let read = SetupFile::parse(FOR_MANY).unwrap();
+        assert!(read.many && read.code == "hawk-key-1.f1.a-b_c.Dd" && read.settings["remote.loosen"] == "auto");
+        assert!(SetupFile::parse(&FOR_MANY.replace("auto", "always")).unwrap_err().contains("remote.loosen is always"));
+        assert!(!SetupFile::parse(FROM_DASHBOARD).unwrap().many);
+    }
 
     fn file(relay: &str, expires_at: i64) -> String {
         format!(r#"{{"hawkSetup":1,"relay":"{relay}","pin":null,"code":"AB-{expires_at}","expiresAt":{expires_at}}}"#)
@@ -171,12 +178,13 @@ mod tests {
         write("hawk-setup-a.example (1).json", &file("a.example", 200));
         write("hawk-setup-a.example (2).json", &file("a.example", 300));
         write("hawk-setup-b.example.json", &file("b.example", 200));
+        write("hawk-setup-b.example (1).json", &FOR_MANY.replace("relay.example.com", "b.example"));
         write("hawk-setup-broken.json", "{");
         write("other.json", &file("c.example", 200));
         let found = find(&folder, 100);
         std::fs::remove_dir_all(&folder).unwrap();
         let relays: Vec<_> = found.usable.iter().map(|file| (file.relay.as_str(), file.expires_at)).collect();
-        assert_eq!(relays, [("a.example", 300), ("b.example", 200)]);
+        assert_eq!(relays, [("a.example", 300), ("b.example", 200), ("b.example", 1_800_000_000)]);
         assert!(!found.expired);
     }
 }

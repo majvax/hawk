@@ -57,6 +57,9 @@ interface SetupFile {
   pin: string | null;
   code: string;
   expires_at: number;
+  many: boolean;
+  // What a new PC allows, by the names the config has.
+  settings: Said;
 }
 
 type LineKind = "step" | "detail" | "ok" | "warn";
@@ -156,7 +159,9 @@ export function Setup(): JSX.Element {
             invoke("install_agent", { form }),
             form.code === ""
               ? "The agent is installed and running."
-              : "This PC is enrolled. Open your dashboard and check the machine's key there.",
+              : form.code.startsWith("hawk-key-")
+                ? "This PC is in the fleet, and running."
+                : "This PC is enrolled. Open your dashboard and check the machine's key there.",
           )
         }
       />
@@ -336,12 +341,13 @@ function Home({
               </p>
               {files.usable.map((file) => (
                 <button
-                  key={`${file.relay} ${file.pin ?? ""}`}
+                  key={`${file.relay} ${file.pin ?? ""} ${file.many}`}
                   type="button"
                   className="btn btn-primary btn-block"
                   onClick={() => onSetUp(file)}
                 >
                   Set up with <span className="mono setup-relay">{file.relay}</span>
+                  {file.many && files.usable.some((other) => other.relay === file.relay && !other.many) && " (for many)"}
                 </button>
               ))}
             </>
@@ -489,27 +495,47 @@ function MachineForm({
   };
 
   const { installed } = status.agent;
+  const byFile = from?.settings ?? {};
+  const hasFile = Object.keys(byFile).length > 0;
   const ready = checks !== null && checks.every((item) => item.ok);
   const more = looser(form.settings, byRelay);
 
   if (step === "recommended") {
-    const settings = recommended(byRelay);
+    const settings = { ...recommended(byRelay), ...byFile };
     return (
       <Panel title="What this PC allows">
         <p className="prose">
-          Hawk recommends starting with little. You can allow more later, at this PC. Your own access to its screen, mouse
-          and keyboard works either way.
+          {hasFile
+            ? "This is what the setup file says, and otherwise what Hawk recommends. Whoever's fleet this PC goes in can see and control it either way."
+            : "Hawk recommends starting with little. You can allow more later, at this PC. Your own access to its screen, mouse and keyboard works either way."}
         </p>
         <dl className="setup-facts wide">
           {CHOICES.filter(({ key }) => key !== "shell.system").map(({ key, label }) => (
             <Fact key={key} label={label}>
-              {nameOf(key, settings[key] ?? "")} {byRelay[key] !== undefined && <Tag title="This relay recommends it">Your relay</Tag>}
+              {nameOf(key, settings[key] ?? "")} {byFile[key] !== undefined ? (
+                <Tag title="The setup file says so">Setup file</Tag>
+              ) : (
+                byRelay[key] !== undefined && <Tag title="This relay recommends it">Your relay</Tag>
+              )}
             </Fact>
           ))}
         </dl>
-        <button type="button" className="btn btn-primary btn-block" onClick={() => onInstall({ ...form, settings })}>
-          Install as recommended
-        </button>
+        {looser(settings, byRelay).length === 0 ? (
+          <button type="button" className="btn btn-primary btn-block" onClick={() => onInstall({ ...form, settings })}>
+            {hasFile ? "Install like this" : "Install as recommended"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-primary btn-block"
+            onClick={() => {
+              set({ settings });
+              setStep("last");
+            }}
+          >
+            Next
+          </button>
+        )}
         <button
           type="button"
           className="btn btn-block"
@@ -634,7 +660,7 @@ function MachineForm({
           placeholder={status.agent.installed ? "only to enroll again" : "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"}
           spellCheck={false}
           value={form.code}
-          onChange={(e) => set({ code: e.target.value.toUpperCase() })}
+          onChange={(e) => set({ code: e.target.value.startsWith("hawk-") ? e.target.value : e.target.value.toUpperCase() })}
           required={!status.agent.installed}
         />
       </label>

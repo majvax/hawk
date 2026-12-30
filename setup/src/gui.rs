@@ -93,6 +93,8 @@ fn install_agent(app: AppHandle, form: AgentForm) -> Result<(), String> {
             pins,
             code: Some(form.code).filter(|code| !code.trim().is_empty()),
             settings: form.settings,
+            // The window shows what the setup file says, and has it in those.
+            at_first: Said::new(),
             overrides: Overrides::default(),
             unsigned_from: None,
             wait: std::time::Duration::from_secs(90),
