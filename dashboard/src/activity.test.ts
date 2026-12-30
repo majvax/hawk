@@ -64,7 +64,7 @@ describe("activity", () => {
     expect(activityQuery({})).toBe("");
     expect(activityQuery({ machine: "a b", before: 40, limit: 50 })).toBe("?machine=a+b&before=40&limit=50");
     expect(activityQuery({ category: "machines", since: 10.7, user: 3 })).toBe(
-      "?user=3&kind=machine_enrolled%2Cmachine_renamed%2Cmachine_removed%2Cmachine_moved%2Cfleet_created%2Cfleet_renamed%2Cfleet_settings_changed%2Cown_permissions_changed%2Cfleet_removed%2Cgroup_created%2Cgroup_changed%2Cgroup_removed%2Cgroup_joined%2Cgroup_left%2Cchange_proposed%2Cchange_agreed%2Cproposal_dropped%2Csecond_person_changed%2Cshare_granted%2Cshare_revoked&since=10",
+      "?user=3&kind=machine_enrolled%2Cmachine_renamed%2Cmachine_removed%2Cmachine_moved%2Cfleet_created%2Cfleet_renamed%2Cfleet_settings_changed%2Cown_permissions_changed%2Cfleet_offered%2Coffer_ended%2Cfleet_taken_over%2Cfleet_removed%2Cgroup_created%2Cgroup_changed%2Cgroup_removed%2Cgroup_joined%2Cgroup_left%2Cchange_proposed%2Cchange_agreed%2Cproposal_dropped%2Csecond_person_changed%2Cshare_granted%2Cshare_revoked&since=10",
     );
   });
 

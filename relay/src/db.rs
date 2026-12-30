@@ -478,7 +478,21 @@ const MIGRATIONS: &[&str] = &["
         value   TEXT    NOT NULL,
         PRIMARY KEY (user_id, setting)
     ) WITHOUT ROWID;
-"];
+", FLEETS_OWNED];
+
+/// Somebody may own more than one top fleet, once another is handed over to
+/// them. SQLite can only drop that rule with the table, which would take all
+/// that's in a fleet along: see [`migrate`].
+const FLEETS_OWNED: &str = "
+    CREATE TABLE fleets_owned (
+        id        TEXT PRIMARY KEY,
+        owner_key TEXT NOT NULL          -- base64
+    );
+    INSERT INTO fleets_owned (id, owner_key) SELECT id, owner_key FROM fleets;
+    DROP TABLE fleets;
+    ALTER TABLE fleets_owned RENAME TO fleets;
+    CREATE INDEX fleets_owner_key ON fleets (owner_key);
+";
 
 #[derive(Clone)]
 pub struct Db {
@@ -542,10 +556,19 @@ fn check_not_newer(conn: &Connection) -> Result<(), String> {
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     let applied: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     for (version, migration) in (1_i64..).zip(MIGRATIONS).skip(usize::try_from(applied).unwrap_or(0)) {
+        let replaces = *migration == FLEETS_OWNED;
+        let enforced: bool = conn.pragma_query_value(None, "foreign_keys", |row| row.get(0))?;
+        // It can't be changed within one.
+        if replaces {
+            conn.pragma_update(None, "foreign_keys", false)?;
+        }
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(migration)?;
         tx.pragma_update(None, "user_version", version)?;
         tx.commit()?;
+        if replaces {
+            conn.pragma_update(None, "foreign_keys", enforced)?;
+        }
     }
     Ok(())
 }
@@ -1913,16 +1936,34 @@ pub fn enrollment_code_owner(
     .optional()
 }
 
-/// Whose fleet it is, and how many machines are in it: also those its list
-/// doesn't have yet.
+/// How many machines are in the fleets of whoever has this key (base64), and
+/// in `with` as if it were theirs: also those that no list has yet.
+pub fn machines_owned(conn: &Connection, key: &str, with: &str) -> rusqlite::Result<u32> {
+    let sql = "SELECT COUNT(*) FROM machines m JOIN fleets f ON f.id = m.fleet_id WHERE f.owner_key = ?1 OR f.id = ?2";
+    conn.query_row(sql, [key, with], |row| row.get(0))
+}
+
+/// Whose fleet it is, and how many machines are in all of theirs.
 pub fn fleet_size(conn: &Connection, fleet: &str) -> rusqlite::Result<Option<(i64, u32)>> {
-    let sql = "SELECT owner_key, (SELECT COUNT(*) FROM machines WHERE fleet_id = f.id) FROM fleets f WHERE id = ?1";
-    let found: Option<(String, u32)> = conn.query_row(sql, [fleet], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
-    let Some((key, machines)) = found else { return Ok(None) };
+    let find = "SELECT owner_key FROM fleets WHERE id = ?1";
+    let Some(key) = conn.query_row(find, [fleet], |row| row.get::<_, String>(0)).optional()? else { return Ok(None) };
+    let machines = machines_owned(conn, &key, fleet)?;
     let owner = conn
         .query_row("SELECT id FROM users WHERE public_key = ?1", [BASE64.decode(key).unwrap_or_default()], |row| row.get(0))
         .optional()?;
     Ok(owner.map(|owner| (owner, machines)))
+}
+
+/// All that's in a fleet is this account's (their key, base64) from now on, and
+/// nobody adds machines with codes from before.
+pub fn hand_over(conn: &Connection, fleet: &str, owner: &str) -> rusqlite::Result<()> {
+    let owner = BASE64.decode(owner).unwrap_or_default();
+    conn.execute(
+        "UPDATE machines SET owner_id = COALESCE((SELECT id FROM users WHERE public_key = ?2), owner_id) WHERE fleet_id = ?1",
+        params![fleet, owner],
+    )?;
+    conn.execute("DELETE FROM enrollment_codes WHERE fleet_id = ?1", [fleet])?;
+    Ok(())
 }
 
 pub struct NewMachine<'a> {
@@ -2834,6 +2875,37 @@ mod tests {
         };
         assert_eq!((count("users"), count("machines"), count("audit_events")), (2, 0, 1));
         assert!(conn.prepare("SELECT 1 FROM machine_shares").is_err());
+    }
+
+    /// What's in a fleet is still there once someone can own two.
+    #[test]
+    fn fleets_owned_migration_keeps_what_is_in_them() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
+        let before = MIGRATIONS.iter().position(|migration| *migration == FLEETS_OWNED).unwrap();
+        for migration in &MIGRATIONS[..before] {
+            conn.execute_batch(migration).unwrap();
+        }
+        conn.pragma_update(None, "user_version", i64::try_from(before).unwrap()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO users (id, email, password_hash, created_at) VALUES (1, 'a@example.com', '', 0);
+             INSERT INTO fleets (id, owner_key) VALUES ('f1', 'a');
+             INSERT INTO fleet_changes (fleet_id, number, statement, signature) VALUES ('f1', 1, '', '');
+             INSERT INTO fleet_people (person, fleet_id) VALUES ('a', 'f1');
+             INSERT INTO machines (public_id, owner_id, name, hostname, key_fingerprint, created_at, fleet_id)
+                 VALUES ('m1', 1, 'PC', 'pc', '', 0, 'f1');",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let count = |table: &str| -> i64 {
+            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0)).unwrap()
+        };
+        assert_eq!(["fleets", "fleet_changes", "fleet_people", "machines"].map(count), [1, 1, 1, 1]);
+        conn.execute("INSERT INTO fleets (id, owner_key) VALUES ('f2', 'a')", []).unwrap();
+        // They still belong to it.
+        assert!(conn.execute("INSERT INTO fleet_people (person, fleet_id) VALUES ('a', 'f3')", []).is_err());
+        conn.execute("DELETE FROM fleets WHERE id = 'f1'", []).unwrap();
+        assert_eq!(["fleets", "fleet_changes", "fleet_people", "machines"].map(count), [1, 0, 0, 0]);
     }
 
     /// Whoever was an admin still runs the relay, and nobody else does.

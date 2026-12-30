@@ -111,6 +111,39 @@ pub fn proposed(conn: &Connection, fleet: &Fleet, by: &str) -> rusqlite::Result<
     }))
 }
 
+/// What to tell of the change that made `before` into `after`, if it's about
+/// whose it is: whoever it's held out to, and those who could stop that, or
+/// could have.
+pub fn handed_over(conn: &Connection, before: &Fleet, after: &Fleet) -> rusqlite::Result<Vec<Notice>> {
+    let top = Place::Fleet(after.id.clone());
+    let name = crate::fleets::top_name(after);
+    let notice = |text, to| Notice { machine: String::new(), name: name.to_owned(), text, to };
+    let mut in_charge = who_may(conn, before, &top, &["*"])?;
+    let (was, now) = (&before.owner_address, &after.owner_address);
+    if before.owner != after.owner {
+        in_charge.extend(who_may(conn, after, &top, &["*"])?);
+        let text = format!("{now} owns the fleet {name} now, and {was} doesn't any more.");
+        return Ok(vec![notice(text, in_charge)]);
+    }
+    let Some(offer) = after.offer.as_ref().filter(|offer| before.offer.as_ref() != Some(offer)) else { return Ok(Vec::new()) };
+    let next: BTreeSet<i64> = db::users_with_keys(conn, [offer.to.as_str()])?.into_values().collect();
+    in_charge.retain(|user| !next.contains(user));
+    let machines = after.machines.len();
+    let machines = if machines == 1 { "1 machine".to_owned() } else { format!("{machines} machines") };
+    let ends = at(offer.ends());
+    Ok(vec![
+        notice(format!("{was} offers you the fleet {name}, with {machines}. Take it over under Fleets, until {ends}, or turn it down."), next),
+        notice(
+            format!(
+                "{was} offered the fleet {name} to {}, who may be its owner once they take it. If that's wrong, stop \
+                 it under Fleets.",
+                offer.address
+            ),
+            in_charge,
+        ),
+    ])
+}
+
 /// "put ana@example.com in Paris IT".
 fn what(conn: &Connection, fleet: &Fleet, proposal: &Proposal) -> rusqlite::Result<String> {
     let get = |name: &str| proposal.fields.get(name).map_or("", String::as_str);
@@ -141,6 +174,7 @@ fn what(conn: &Connection, fleet: &Fleet, proposal: &Proposal) -> rusqlite::Resu
             let name = if let Some(Kind::Group { name }) = group { name.as_str() } else { "a group" };
             format!("put {} in {name}", get("address"))
         }
+        "offer" => format!("hand the fleet {} over to {}", fleet_name(&fleet.id), get("address")),
         "share" => format!("share {} with {}", db::machine_name(conn, get("machine"))?.unwrap_or_default(), get("address")),
         _ => "change which changes take a second person".to_owned(),
     })
@@ -172,7 +206,7 @@ pub async fn on_waiting(state: &AppState, machine_id: &str, connection: u64, wai
                 notices.push(Notice {
                     machine: machine.clone(),
                     name: name.clone(),
-                    text: waits(change),
+                    text: waits(change, &fleet.owner_address),
                     to: who_may(conn, &fleet, &place, &[may::PEOPLE, may::GROUPS, may::SHARE])?,
                 });
             }
@@ -185,9 +219,11 @@ pub async fn on_waiting(state: &AppState, machine_id: &str, connection: u64, wai
     }
 }
 
-fn waits(change: &WaitingChange) -> String {
+fn waits(change: &WaitingChange, owner: &str) -> String {
     let WaitingChange { until, by, people, settings, .. } = change;
     let what = match people.as_slice() {
+        // Whoever owns it already has everything.
+        [one] if one == by && by == owner => "took the fleet over".to_owned(),
         [] => format!("turned on {}", Settings::parse(settings).map(|settings| names(&settings)).unwrap_or_default()),
         [one] => format!("gave {one} access, or more of it"),
         [first, more @ ..] => format!("gave {first} and {} others access, or more of it", more.len()),
@@ -196,7 +232,8 @@ fn waits(change: &WaitingChange) -> String {
         Some(until) => format!("from {}", at(*until)),
         None => "once someone at the machine accepts it".to_owned(),
     };
-    format!("{by} {what}. It counts {when}. If that's wrong, take it back before.")
+    let undo = if people.contains(by) && by == owner { "" } else { " If that's wrong, take it back before." };
+    format!("{by} {what}. It counts {when}.{undo}")
 }
 
 /// In the background: whoever made the change needn't wait for it.
@@ -251,12 +288,15 @@ mod tests {
     #[test]
     fn it_says_who_and_when() {
         assert_eq!(
-            waits(&waiting(&["ana@example.com"], Some(1_800_000_000))),
+            waits(&waiting(&["ana@example.com"], Some(1_800_000_000)), "kim@example.com"),
             "kim@example.com gave ana@example.com access, or more of it. It counts from 15 January, 08:00 UTC. If that's \
              wrong, take it back before."
         );
-        let some = waits(&waiting(&["ana@example.com", "sam@example.com", "tom@example.com"], None));
+        assert!(waits(&waiting(&["kim@example.com"], None), "kim@example.com").starts_with(
+            "kim@example.com took the fleet over. It counts once someone at the machine accepts it."
+        ));
+        let some = waits(&waiting(&["ana@example.com", "sam@example.com", "tom@example.com"], None), "kim@example.com");
         assert!(some.contains("ana@example.com and 2 others access") && some.contains("once someone at the machine accepts it"));
-        assert!(waits(&waiting(&[], None)).starts_with("kim@example.com turned on terminals."));
+        assert!(waits(&waiting(&[], None), "kim@example.com").starts_with("kim@example.com turned on terminals."));
     }
 }
