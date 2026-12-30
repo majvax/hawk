@@ -72,8 +72,29 @@ impl Limits {
             Ok(())
         } else {
             Err(format!(
-                "this fleet has {machines} machines, and this relay allows an account {most}: remove one first, or \
-                 ask whoever runs the relay for more"
+                "this fleet's owner has {machines} machines, and this relay allows an account {most}: remove one \
+                 first, or ask whoever runs the relay for more"
+            ))
+        })
+    }
+
+    /// Whether all of a fleet's machines fit with those that `user` has, whose
+    /// key this is (base64), for them to take it over. Or what to say.
+    pub fn room_for_fleet(
+        &self,
+        conn: &Connection,
+        now: &Now,
+        (user, key): (i64, &str),
+        fleet: &str,
+    ) -> rusqlite::Result<Result<(), String>> {
+        let most = self.of(now, user, MACHINES);
+        let machines = db::machines_owned(conn, key, fleet)?;
+        Ok(if most == 0 || machines <= most {
+            Ok(())
+        } else {
+            Err(format!(
+                "with this fleet you'd have {machines} machines, and this relay allows an account {most}: ask \
+                 whoever runs the relay for more"
             ))
         })
     }

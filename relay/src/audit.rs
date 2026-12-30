@@ -117,6 +117,12 @@ pub enum Kind {
     FleetSettingsChanged,
     /// Which groups from above reach a fleet or a machine: all, or only some.
     OwnPermissionsChanged,
+    /// To whoever may be its next owner.
+    FleetOffered,
+    /// Taken back, or turned down.
+    OfferEnded,
+    /// By its new owner, from the one before.
+    FleetTakenOver,
     GroupCreated,
     /// Its name, what it may do or what it covers.
     GroupChanged,
@@ -145,7 +151,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 65] = [
+    pub const ALL: [Self; 68] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -189,6 +195,9 @@ impl Kind {
         Self::FleetRemoved,
         Self::FleetSettingsChanged,
         Self::OwnPermissionsChanged,
+        Self::FleetOffered,
+        Self::OfferEnded,
+        Self::FleetTakenOver,
         Self::GroupCreated,
         Self::GroupChanged,
         Self::GroupRemoved,
@@ -258,6 +267,9 @@ impl Kind {
             Self::FleetRemoved => "fleet_removed",
             Self::FleetSettingsChanged => "fleet_settings_changed",
             Self::OwnPermissionsChanged => "own_permissions_changed",
+            Self::FleetOffered => "fleet_offered",
+            Self::OfferEnded => "offer_ended",
+            Self::FleetTakenOver => "fleet_taken_over",
             Self::GroupCreated => "group_created",
             Self::GroupChanged => "group_changed",
             Self::GroupRemoved => "group_removed",

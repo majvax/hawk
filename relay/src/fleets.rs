@@ -43,6 +43,8 @@ pub enum Problem {
     Missing,
     /// It's signed by somebody else than whoever sends it.
     NotTheirs,
+    /// They'd have more machines than an account may.
+    NoRoom(String),
     /// They have a fleet already.
     Another,
     Ahead,
@@ -57,6 +59,7 @@ impl From<Problem> for ApiError {
         match problem {
             Problem::Missing => Self::NotFound,
             Problem::NotTheirs => Self::bad_request("it isn't signed with your account's key"),
+            Problem::NoRoom(why) => Self::Conflict(why),
             Problem::Another => Self::Conflict("you have a fleet already".into()),
             Problem::Ahead => Self::bad_request("this device's clock is ahead: set it right and try again"),
             Problem::Behind => Self::bad_request("this device's clock is behind: set it right and try again"),
@@ -283,10 +286,12 @@ fn used(conn: &Connection, id: &str) -> rusqlite::Result<BTreeSet<(String, u64)>
         .collect()
 }
 
-/// The keys of everyone it's about, its owner's too.
+/// The keys of everyone it's about, its owner's too, and of who may be the
+/// next.
 pub fn people(fleet: &Fleet) -> BTreeSet<&str> {
     let members = fleet.groups.values().flat_map(|group| group.people.keys());
-    members.chain([&fleet.owner]).map(String::as_str).collect()
+    let next = fleet.offer.as_ref().map(|offer| &offer.to);
+    members.chain([&fleet.owner]).chain(next).map(String::as_str).collect()
 }
 
 /// `change` is what made `fleet` what it is.
@@ -295,6 +300,7 @@ fn keep(conn: &Connection, fleet: &Fleet, change: &Signed) -> rusqlite::Result<(
         "INSERT INTO fleet_changes (fleet_id, number, statement, signature) VALUES (?1, ?2, ?3, ?4)",
         params![fleet.id, sql(fleet.number), change.statement, change.signature],
     )?;
+    conn.execute("UPDATE fleets SET owner_key = ?2 WHERE id = ?1 AND owner_key <> ?2", params![fleet.id, fleet.owner])?;
     let known: BTreeSet<String> = conn
         .prepare_cached("SELECT person FROM fleet_people WHERE fleet_id = ?1")?
         .query_map([&fleet.id], |row| row.get(0))?
@@ -435,21 +441,31 @@ pub async fn change(
 ) -> Result<StatusCode, ApiError> {
     let sender = sender(&state, &current).await?;
     let (fleets, signed, by_email) = (state.fleets.clone(), change.clone(), sender.email.clone());
+    let (limits, limited, user_id) = (state.limits.clone(), state.settings.now(), current.user.id);
+    let takes_over = hawk_client::statement::parse(&change.statement, "hawk-fleet-v1")
+        .is_some_and(|fields| fields.get("change") == Some(&"take-over"));
     let done = state
         .db
         .call(move |conn| {
             let before = fleets.get(conn, &id)?;
+            if takes_over && let Err(full) = limits.room_for_fleet(conn, &limited, (user_id, &sender.key), &id)? {
+                return Ok(Err(Problem::NoRoom(full)));
+            }
             let after = match fleets.add(conn, &sender, &id, &signed, auth::now())? {
                 Ok(after) => after,
                 Err(problem) => return Ok(Err(problem)),
             };
             let gone = db::follow_fleet(conn, &id, &after.owner, |machine| after.machines.contains_key(machine))?;
             let before = before.unwrap_or_else(|| Arc::clone(&after));
+            if before.owner != after.owner {
+                db::hand_over(conn, &id, &after.owner)?;
+            }
             let users = db::users_with_keys(conn, people(&before).union(&people(&after)).copied())?;
             let mut events = events(conn, &before, &after, &users)?;
             events.extend(proposal_events(conn, &before, &after, &signed, &users)?);
             let mut notices = fleet_notices::loosened(conn, &before, &after, &by_email)?;
             notices.extend(fleet_notices::proposed(conn, &after, &by_email)?);
+            notices.extend(fleet_notices::handed_over(conn, &before, &after)?);
             Ok(Ok(Done { before, after, gone, users, events, notices }))
         })
         .await??;
@@ -533,7 +549,27 @@ fn events(
         }
     }
     fleet_events(conn, before, after, users, &mut events)?;
+    events.extend(owner_event(before, after, users));
     Ok(events)
+}
+
+/// That it's held out, isn't any more, or was taken: with whoever that's for,
+/// and in the end with who had it.
+fn owner_event(before: &Fleet, after: &Fleet, users: &HashMap<String, i64>) -> Option<Event> {
+    let (kind, other) = match (&before.offer, &after.offer) {
+        _ if before.owner != after.owner => (Audited::FleetTakenOver, &before.owner),
+        (was, Some(offer)) if was.as_ref() != Some(offer) => (Audited::FleetOffered, &offer.to),
+        (Some(offer), None) => (Audited::OfferEnded, &offer.to),
+        _ => return None,
+    };
+    let owner = users.get(&after.owner).copied().unwrap_or_default();
+    let mut event = Event::new(kind).in_fleet_of(owner).details(Details::name(top_name(after)));
+    event.subject_id = users.get(other).copied();
+    Some(event)
+}
+
+pub fn top_name(fleet: &Fleet) -> &str {
+    fleet.fleets.get(&fleet.id).map_or("", |top| &top.name)
 }
 
 /// And for what takes a second person, by the change that was made.
@@ -567,7 +603,7 @@ fn proposal_events(
             None => None,
         };
         let details = Details {
-            name: get("name").or(group).or(place).or_else(fleet),
+            name: get("name").or(group).or(place).or_else(fleet).or_else(|| Some(top_name(before).to_owned())),
             settings: get("settings"),
             permissions: get("permissions"),
             ..Details::default()
@@ -1013,6 +1049,65 @@ pub(crate) mod tests {
             home.change(conn, "put", &put);
             assert_eq!(log("remove-group", &[("id", "it")]), said("group_removed", "Paris IT", None, None));
             assert!(sees(2).is_empty() && ids_for(conn, &ana.key).unwrap().is_empty());
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_fleet_goes_to_whoever_takes_it() {
+        with_db(|conn, _| {
+            let home = Home::new(conn, &["m1", "m2"]);
+            let [kim, ana, sam] = &home.people;
+            let users: HashMap<_, _> = (1..).zip(&home.people).map(|(id, person)| (person.sender.key.clone(), id)).collect();
+            let fleet = || home.fleets.get(conn, "home").unwrap().unwrap();
+            // What it adds to the log, and who is told what.
+            let make = |who: &Person, kind, fields: &[(&str, &str)]| {
+                let before = fleet();
+                let change = who.next(&before, NOW, kind, fields);
+                home.fleets.add(conn, &who.sender, "home", &change, NOW).unwrap().map(|after| {
+                    if before.owner != after.owner {
+                        db::hand_over(conn, "home", &after.owner).unwrap();
+                    }
+                    let events = events(conn, &before, &after, &users).unwrap().into_iter();
+                    let events: Vec<_> = events.map(|event| (event.kind, event.subject_id, event.owner_id)).collect();
+                    (events, format!("{:?}", fleet_notices::handed_over(conn, &before, &after).unwrap()))
+                })
+            };
+            let offer = |to: &Person, stays| {
+                make(kim, "offer", &[("person", &to.sender.key), ("address", &to.sender.email), ("stays", stays)])
+            };
+            let sees = |user| db::accessible_machines(conn, &home.fleets, user, 0).unwrap().len();
+            // Ana has one of her own already.
+            home.fleets.create(conn, &ana.sender, &ana.first("anas", NOW), NOW).unwrap().unwrap();
+
+            let (events, told) = offer(ana, "were").unwrap();
+            assert_eq!(events, [(Audited::FleetOffered, Some(2), Some(1))]);
+            assert!(told.contains("offers you the fleet Home, with 2 machines") && told.contains("to: {2}"), "{told}");
+            assert!(told.contains("offered the fleet Home to ana@example.com") && told.contains("to: {1}"), "{told}");
+            // They can read it, and that's all.
+            assert_eq!(ids_for(conn, &ana.sender.key).unwrap(), ["anas", "home"]);
+            assert_eq!((sees(1), sees(2)), (2, 0));
+            assert_eq!(make(sam, "take-over", &[]), Err(Problem::Missing));
+            assert_eq!(make(ana, "end-offer", &[]).unwrap().0, [(Audited::OfferEnded, Some(2), Some(1))]);
+            assert_eq!(ids_for(conn, &ana.sender.key).unwrap(), ["anas"]);
+
+            offer(ana, "were").unwrap();
+            db::create_enrollment_code(conn, &[7; 32], 1, ("home", &[7; 32]), 0, i64::MAX).unwrap();
+            assert_eq!(db::machines_owned(conn, &ana.sender.key, "home").unwrap(), 2);
+            let (events, told) = make(ana, "take-over", &[]).unwrap();
+            assert!(events.contains(&(Audited::FleetTakenOver, Some(1), Some(2))), "{events:?}");
+            assert!(told.contains("ana@example.com owns the fleet Home now, and kim@example.com doesn't"), "{told}");
+            assert!(told.contains("to: {1, 2}"), "{told}");
+            assert_eq!((sees(1), sees(2)), (2, 2));
+            let machine = db::machine_for_user(conn, &home.fleets, "m1", 1, 0).unwrap().unwrap();
+            assert_eq!((machine.owner_id, machine.owner_email.as_str()), (2, "ana@example.com"));
+            assert!(machine.access.is_some_and(|access| !access.owner && access.through == "Administrators"));
+            assert_eq!(db::fleet_size(conn, "anas").unwrap(), Some((2, 2)), "they count together");
+            assert!(db::enrollment_code_owner(conn, &[7; 32], 0).unwrap().is_none(), "a code from before is over");
+            // Kim can have one of their own again.
+            home.fleets.create(conn, &kim.sender, &kim.first("again", NOW), NOW).unwrap().unwrap();
+            // As it is after a restart.
+            assert_eq!(Fleets::default().get(conn, "home").unwrap().unwrap(), fleet());
         })
         .await;
     }
