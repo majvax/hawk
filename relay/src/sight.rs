@@ -24,10 +24,16 @@ pub struct Sight {
 }
 
 impl Sight {
+    /// What the settings show to those who may see it all.
+    pub fn at_most(now: &Now) -> Self {
+        Self { actions: now.on(SEE_ACTIONS), machines: now.on(SEE_MACHINES) }
+    }
+
     pub fn of(powers: Powers, now: &Now) -> Self {
+        let most = Self::at_most(now);
         Self {
-            actions: now.on(SEE_ACTIONS) && powers.may(Permission::ActivityActions),
-            machines: now.on(SEE_MACHINES) && powers.may(Permission::ActivityMachines),
+            actions: most.actions && powers.may(Permission::ActivityActions),
+            machines: most.machines && powers.may(Permission::ActivityMachines),
         }
     }
 

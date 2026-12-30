@@ -21,6 +21,7 @@ use crate::db::{self, AskingRow, User};
 use crate::error::ApiError;
 use crate::relay_groups::{self, Permission};
 use crate::settings::{JOINING_CONFIRMED, JOINING_WHO, Now};
+use crate::sight::Sight;
 
 const HOUR: Duration = Duration::from_secs(60 * 60);
 /// Accounts asked for from one address, in an hour.
@@ -217,11 +218,15 @@ pub struct JoiningView {
     who: Who,
     /// A link is sent, to be opened first.
     confirm: bool,
+    /// What those who run the relay are shown of people's machines: whoever
+    /// joins or adds one is told.
+    operators: Sight,
 }
 
 /// For the sign-in page, so it's public.
 pub async fn get(State(state): State<AppState>) -> Json<JoiningView> {
-    Json(JoiningView { who: Who::of(&state.settings.now()), confirm: confirms(&state) })
+    let now = state.settings.now();
+    Json(JoiningView { who: Who::of(&now), confirm: confirms(&state), operators: Sight::at_most(&now) })
 }
 
 #[derive(Serialize)]
@@ -377,6 +382,22 @@ mod tests {
         let (admin, session) =
             sign_up(&state, "203.0.113.9", "lee@example.com", json!({ "token": "admins" })).await.unwrap();
         assert!(admin["relay"] == json!(["*"]) && session);
+    }
+
+    #[tokio::test]
+    async fn says_before_joining_what_operators_are_shown() {
+        for (settings, machines, actions) in [
+            (&[][..], false, false),
+            (&[(crate::settings::SEE_MACHINES, "on")][..], true, false),
+            (&[(crate::settings::SEE_MACHINES, "on"), (crate::settings::SEE_ACTIONS, "on")][..], true, true),
+        ] {
+            let (state, _events) = relay(settings, true).await;
+            let Json(view) = get(State(state)).await;
+            let expected = json!({
+                "who": "invited", "confirm": true, "operators": { "machines": machines, "actions": actions },
+            });
+            assert_eq!(serde_json::to_value(view).unwrap(), expected);
+        }
     }
 
     /// A stranger can't take a relay that has no administrator yet.

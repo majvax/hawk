@@ -171,6 +171,23 @@ pub enum Who {
     Anyone,
 }
 
+/// What a relay says to whoever has no account yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct Joining {
+    pub who: Who,
+    pub operators: OperatorsSee,
+}
+
+/// What those who run the relay are shown of people's machines. Whoever has
+/// the server could find out the rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct OperatorsSee {
+    /// Their names, and which are online.
+    pub machines: bool,
+    /// What's done on them.
+    pub actions: bool,
+}
+
 /// What still has to happen before a new account can sign in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct Waits {
@@ -472,12 +489,8 @@ impl Api {
         })
     }
 
-    pub async fn who_can_join(&self) -> Result<Who, ApiError> {
-        #[derive(Deserialize)]
-        struct Joining {
-            who: Who,
-        }
-        Ok(self.get::<Joining>("/api/joining").await?.who)
+    pub async fn joining(&self) -> Result<Joining, ApiError> {
+        self.get("/api/joining").await
     }
 
     /// Creates an account: the one an invite link is for, `invite` being the
