@@ -15,8 +15,8 @@ chmod +x hawk-setup-*-linux-x64
 ./hawk-setup-*-linux-x64 install relay
 ```
 
-It asks for the address, the certificate, [the web pages](#web-pages), mail
-and updates, and checks each
+It asks [what the relay is for](#what-it-s-for), the address, the certificate,
+[the web pages](#web-pages), mail, updates and the relay's settings, and checks each
 answer against this server: whether the name leads here, the port is free,
 the certificate and key belong together, the mail server answers. **Esc**
 goes back to change an answer, and nothing is installed before the last
@@ -53,6 +53,8 @@ Either way it checks the release's signature, then:
 | `--frontend` | The pages to install: `dashboard`, `website`, `dashboard,website` or `none`. See [Web pages](#web-pages). |
 | `--smtp-url`, `--mail-from` | Mail, see [Email](#email). |
 | `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
+| `--start` | What a new relay is [for](#what-it-s-for): `private` (default), `public`, `managed` or `custom`. |
+| `--set` | One of its [settings](#settings), such as `--set limits.machines=25`. Repeat for several. |
 
 Settings end up in `/etc/hawk/relay.env`; change them there and
 `systemctl restart hawk-relay`. Run `hawk-setup status` to see what's
@@ -67,6 +69,53 @@ relay that was running is started again as it was.
 A self-signed certificate is fine for machines, which pin its key, but
 browsers warn about it and the desktop app refuses it: give the relay a
 domain and a real certificate if people will use either.
+
+### What it's for
+
+The first question fills in the relay's [settings](#settings), so nobody has to know them all:
+
+| | Private | Public | Managed |
+|---|---|---|---|
+| For | You, and people you invite | Anyone who asks | A company's machines, looked after by a team |
+| Who can join | Only who's invited | Anyone, once approved | Only who's invited |
+| Two-factor | Up to each | Every account | Every account |
+| Operators see machines, and what's done on them | No | No | [Yes](#what-operators-see) |
+| Machines for each account | No limit | 10 | No limit |
+| Machines open at once | No limit | 3 | No limit |
+| Bandwidth for each account | No limit | 50 Mbit/s | No limit |
+| Room for scripts' results | 64 MB | 16 MB | 256 MB |
+| Alerts to the relay's own network | No | No | Yes |
+| Activity kept | 90 days | 90 days | 365 days |
+| Backups | Daily, 7 kept | Daily, 7 kept | Daily, 30 kept |
+
+Before the install, setup shows what was filled in. Keep it, or go through every setting:
+
+```text
+  ✓ What it's for  managed
+  ✓ Address        relay.example.com
+  ▸ Settings
+      Limits, 5 of 7
+        Machines                                ◂ No limit ▸
+        Machines open at once                   No limit
+        Bandwidth                               No limit
+        Room for scripts' results               256 MB
+```
+
+- **Custom** fills nothing in. Every setting has to be answered, with what the other three
+  have shown below it. In a script, `--start custom` stops and lists those that are missing.
+- **It's only a start.** The relay doesn't remember which one it was, and every setting can be
+  changed at any time, under **Admin** or with `hawk-relay set`. **Undo** there goes back to
+  what was chosen here.
+- None of them lets the relay, or who runs it, [open a machine](/docs/accounts#who-runs-the-relay).
+- A relay that's already there isn't asked again. With `--start` or `--set`, what its settings
+  start as changes, and those somebody changed since stay.
+
+```sh
+./hawk-setup-*-linux-x64 install relay --public-url https://relay.example.com --tls letsencrypt \
+  --start public --set limits.machines=25 --set keeping.activity=30
+```
+
+In a container, use [`HAWK_START` and `HAWK_SETTINGS`](#run-it-in-a-container).
 
 ## Web pages
 
@@ -162,6 +211,22 @@ link to create the admin account is in `docker compose logs relay`.
 | Commands | `docker compose exec relay hawk-relay status`, and [the others](#manage-it-from-the-terminal). |
 | Health check | `hawk-relay healthcheck`, which asks the relay for `/healthz`. |
 
+`HAWK_START` says [what the relay is for](#what-it-s-for), and `HAWK_SETTINGS` gives single
+[settings](#settings), one on each line:
+
+```yaml
+environment:
+  PUBLIC_URL: https://relay.example.com
+  HAWK_START: public
+  HAWK_SETTINGS: |
+    limits.machines=25
+    keeping.activity=30
+```
+
+They say what each setting starts as. One that somebody changes under **Admin** stays as they
+made it. With `HAWK_START: custom`, a new relay doesn't start until `HAWK_SETTINGS` has every
+setting; the log lists those that are missing.
+
 Every [environment variable](#environment-variables) works as usual;
 `HOST`, `PORT`, `FRONTEND_DIST`, `WEBSITE_DIST`, `HAWK_DB_PATH` and the TLS paths are set
 to the paths above. Files you mount (the TLS key, a bind-mounted data
@@ -178,6 +243,8 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `TLS_CERT_PATH` | `certs/dev-cert.pem` | TLS certificate (PEM). |
 | `TLS_KEY_PATH` | `certs/dev-key.pem` | TLS private key (PEM). |
 | `HAWK_ACME`, `HAWK_ACME_EMAIL`, `HAWK_ACME_DNS`, `HAWK_ACME_DIRECTORY`, `HAWK_ACME_CA_FILE` | off | A certificate from Let's Encrypt, instead of those files. See [Certificates](/docs/certificates#built-in). |
+| `HAWK_START` | `private` | What the relay is [for](#what-it-s-for): `private`, `public`, `managed` or `custom`. It fills in the [settings](#settings), until somebody changes them. |
+| `HAWK_SETTINGS` | none | Single [settings](#settings), over what `HAWK_START` has: `limits.machines=25; keeping.activity=30`, or one on each line. `hawk-relay settings` lists their names. A variable of a setting's own counts over this. |
 | `HAWK_DB_PATH` | `data/hawk.db` | The SQLite database. |
 | `HAWK_SECRET_KEY_PATH` | `secret.key` beside the database | The key two-factor secrets are encrypted with. |
 | `HAWK_SMTP_URL` | none | Mail server, to send verification links and security notices. See [Email](#email). |
@@ -224,7 +291,8 @@ and a change counts at once, with no restart:
 | **Keeping** | How long activity is kept, how often there's a [backup](#backups), and how many are kept |
 
 - Each part takes a permission of its own: see [Who runs the relay](/docs/accounts#who-runs-the-relay).
-- **The variables above marked as settings say what each one starts as.** Once somebody changes
+- **What each one starts as** comes from [what the relay is for](#what-it-s-for), `HAWK_SETTINGS`
+  and the variables above marked as settings. Once somebody changes
   one here, that counts instead, whatever the variable says. **Undo** goes back to it.
 - Keeping less deletes what's over it, so that's asked twice.
 - Every change is in the activity log.
@@ -275,7 +343,8 @@ what's on a screen, in a file or typed.
 | **Bandwidth** | What an account sends and gets through the relay, in Mbit/s: all its views, sound and files together |
 | **Room for scripts' results** | How many [copies](/docs/using#when-a-machine-is-off) are kept. The oldest make way, and `0` keeps none |
 
-The first three start with no limit, which is also what `0` means.
+The first three start with no limit, except on a [public](#what-it-s-for) relay. `0` means no
+limit too.
 
 - **Views and bandwidth count for whoever watches**, not for the machine's owner. Nobody uses
   up somebody else's.
@@ -519,7 +588,8 @@ refuses it until you update the pin on it.
 
 ### Scheduled backups
 
-Set `HAWK_BACKUP_DIR` and the relay backs the database up there itself,
+`hawk-setup` turns them on for a new relay, in `/var/lib/hawk/scheduled-backups`. Otherwise,
+set `HAWK_BACKUP_DIR` and the relay backs the database up there itself,
 every 24 hours, keeping the newest 7. Both numbers are [settings](#settings), under
 **Admin → Keeping**. Each is a consistent copy taken while the relay
 runs (SQLite's `VACUUM INTO`, which doesn't hold up sign-ins or views),

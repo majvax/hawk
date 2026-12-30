@@ -82,6 +82,10 @@ Each release's section becomes its release notes (see
   `activity` follow the settings. **After updating, turn them on if you used Admin → Activity
   to follow machines.** In the native app too. See
   [What operators see](/docs/relay#what-operators-see).
+- **Setup asks what your relay is for.** Private, public or managed fills in its settings,
+  which you can keep or go through, and custom asks for each. For scripts and Docker too.
+  New relays now also back up their database every day. See
+  [What it's for](/docs/relay#what-it-s-for).
 - **The relay's settings, without a restart.** Under **Admin**: which addresses may connect, how
   long activity is kept, how often there's a backup and how many are kept, room for scripts'
   results, and alerts to the relay's own network, beside two-factor and what new machines are

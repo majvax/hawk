@@ -18,6 +18,11 @@ services:
       # - "127.0.0.1:9100:9100"
     environment:
       PUBLIC_URL: https://relay.example.com
+      # What it's for, which fills in its settings: "private" (the default),
+      # "public", "managed" or "custom". Then single settings, one on each line.
+      # HAWK_START: public
+      # HAWK_SETTINGS: |
+      #   limits.machines=25
       # A certificate from Let's Encrypt, renewed by itself. Port 443 has to
       # be open to the internet. See dashboard/docs/12-certificates.md.
       # HAWK_ACME: "on"
