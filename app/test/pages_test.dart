@@ -29,13 +29,14 @@ import 'fake_client.dart';
 
 /// Example Ltd with Paris and Lyon: Paris IT is in Paris, with Kim, and
 /// National IT everywhere, with Ana.
-Fleet company({String me = 'my key', SecondPerson? rule, List<Proposal> proposals = const []}) => Fleet(
+Fleet company({String me = 'my key', SecondPerson? rule, List<Proposal> proposals = const [], Offer? offer}) => Fleet(
   id: 'home',
   owner: 'my key',
   ownerAddress: me == 'my key' ? 'you@example.com' : 'owner@example.com',
   me: me,
   secondPerson: rule,
   proposals: proposals,
+  offer: offer,
   fleets: const [
     InnerFleet(id: 'home', name: 'Example Ltd'),
     InnerFleet(id: 'paris', name: 'Paris', parent: 'home'),
@@ -2148,6 +2149,68 @@ void main() {
     ('desktop', desktop, TargetPlatform.linux),
     ('phone', phone, TargetPlatform.android),
   ]) {
+    testWidgets('a fleet is handed over, on a $name', (tester) async {
+      kept = Kept(FakeVault()..locked = true);
+      final client = await open(tester, size, few);
+      client
+        ..lists = [company(rule: const SecondPerson(machines: 10, hours: 24))]
+        ..answers['POST /api/users/lookup'] = {'email': 'lee@example.com', 'publicKey': 'key of lee'};
+      await press(tester, 'FLEETS');
+      await press(tester, 'Example Ltd');
+      await press(tester, 'HAND IT OVER…');
+      await tester.enterText(field('name@example.com'), 'lee@example.com');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('with 3 machines, and you can\'t reach it any more.'), findsOneWidget);
+      expect(find.textContaining('This takes a second person'), findsOneWidget);
+      await press(tester, 'Stay as an administrator');
+      expect(
+        find.textContaining('and you stay as an administrator, until the new owner says otherwise.'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.text('CANCEL'));
+      await tester.pumpAndSettle();
+      await picture(tester, 'hand-over-$name');
+      await press(tester, 'OFFER IT');
+      expect(client.changes.removeLast(), 'offer person=key of lee address=lee@example.com stays=new 1');
+
+      Offer offer(String to) => Offer(to: to, address: 'lee@example.com', stays: false, until: 4000000000);
+      client.lists = [company(offer: offer('key of lee'))];
+      await tester.pump(const Duration(seconds: 30));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Offered to lee@example.com, who can take it over until 2096-'), findsOneWidget);
+      expect(find.text('OFFERED TO YOU'), findsNothing);
+      await press(tester, 'TAKE THE OFFER BACK');
+      expect(client.changes.removeLast(), 'end-offer ');
+    }, variant: TargetPlatformVariant.only(platform));
+
+    testWidgets('whoever it is offered to takes it or not, on a $name', (tester) async {
+      kept = Kept(FakeVault()..locked = true);
+      final client = await open(tester, size, few);
+      const offer = Offer(to: 'key of lee', address: 'lee@example.com', stays: true, until: 4000000000);
+      // In none of its groups yet.
+      client.lists = [company(me: 'key of lee', offer: offer)];
+      await press(tester, 'FLEETS');
+      expect(find.text('OFFERED TO YOU'), findsOneWidget);
+      expect(
+        find.textContaining('the fleet Example Ltd, with 3 machines, 2 fleets inside and 2 people who have access.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Then owner@example.com stays as an administrator, until you say'), findsOneWidget);
+      await picture(tester, 'offered-$name');
+      await press(tester, 'NO THANKS');
+      expect(client.changes.removeLast(), 'end-offer ');
+      await press(tester, 'TAKE IT OVER');
+      expect(client.changes, isEmpty, reason: 'it asks first');
+      // Whoever offers it isn't who they were.
+      await tryKeeping(kept.ownerSeen(client.relay(), 'owner@example.com', 'another key'));
+      await press(tester, 'CONFIRM: IT\'S YOURS THEN');
+      expect(client.changes, isEmpty);
+      await press(tester, 'THEY CONFIRMED THE NEW ONE');
+      await press(tester, 'TAKE IT OVER');
+      await press(tester, 'CONFIRM: IT\'S YOURS THEN');
+      expect(client.changes.removeLast(), 'take-over ');
+    }, variant: TargetPlatformVariant.only(platform));
+
     testWidgets('large changes are proposed, agreed to and dropped, on a $name', (tester) async {
       kept = Kept(FakeVault()..locked = true);
       final client = await open(tester, size, few);

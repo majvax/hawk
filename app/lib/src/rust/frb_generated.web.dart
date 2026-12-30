@@ -90,6 +90,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LocalFile dco_decode_box_autoadd_local_file(dynamic raw);
 
   @protected
+  Offer dco_decode_box_autoadd_offer(dynamic raw);
+
+  @protected
   Placed dco_decode_box_autoadd_placed(dynamic raw);
 
   @protected
@@ -242,6 +245,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MouseButton dco_decode_mouse_button(dynamic raw);
 
   @protected
+  Offer dco_decode_offer(dynamic raw);
+
+  @protected
   OfferedAccount dco_decode_offered_account(dynamic raw);
 
   @protected
@@ -255,6 +261,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  Offer? dco_decode_opt_box_autoadd_offer(dynamic raw);
 
   @protected
   Placed? dco_decode_opt_box_autoadd_placed(dynamic raw);
@@ -429,6 +438,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   LocalFile sse_decode_box_autoadd_local_file(SseDeserializer deserializer);
 
   @protected
+  Offer sse_decode_box_autoadd_offer(SseDeserializer deserializer);
+
+  @protected
   Placed sse_decode_box_autoadd_placed(SseDeserializer deserializer);
 
   @protected
@@ -599,6 +611,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   MouseButton sse_decode_mouse_button(SseDeserializer deserializer);
 
   @protected
+  Offer sse_decode_offer(SseDeserializer deserializer);
+
+  @protected
   OfferedAccount sse_decode_offered_account(SseDeserializer deserializer);
 
   @protected
@@ -612,6 +627,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  Offer? sse_decode_opt_box_autoadd_offer(SseDeserializer deserializer);
 
   @protected
   Placed? sse_decode_opt_box_autoadd_placed(SseDeserializer deserializer);
@@ -823,6 +841,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_box_autoadd_offer(Offer self, SseSerializer serializer);
+
+  @protected
   void sse_encode_box_autoadd_placed(Placed self, SseSerializer serializer);
 
   @protected
@@ -1027,6 +1048,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_mouse_button(MouseButton self, SseSerializer serializer);
 
   @protected
+  void sse_encode_offer(Offer self, SseSerializer serializer);
+
+  @protected
   void sse_encode_offered_account(
     OfferedAccount self,
     SseSerializer serializer,
@@ -1046,6 +1070,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     PlatformInt64? self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_opt_box_autoadd_offer(Offer? self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_box_autoadd_placed(

@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `change`, `chord`, `files`, `fleet_shown`, `identity`, `input`, `learn`, `list`, `lock`, `metrics_header`, `own_list`, `settings`, `to_give`, `unix_seconds`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -563,12 +563,17 @@ class Enrollment {
   /// What tells the machine so.
   final String fleetBinding;
 
+  /// The top fleet's name, if this account has several and nobody said which
+  /// it's for.
+  final String? fleetName;
+
   const Enrollment({
     required this.code,
     required this.hash,
     required this.fleet,
     required this.into,
     required this.fleetBinding,
+    this.fleetName,
   });
 
   @override
@@ -577,7 +582,8 @@ class Enrollment {
       hash.hashCode ^
       fleet.hashCode ^
       into.hashCode ^
-      fleetBinding.hashCode;
+      fleetBinding.hashCode ^
+      fleetName.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -588,7 +594,8 @@ class Enrollment {
           hash == other.hash &&
           fleet == other.fleet &&
           into == other.into &&
-          fleetBinding == other.fleetBinding;
+          fleetBinding == other.fleetBinding &&
+          fleetName == other.fleetName;
 }
 
 class FilesNow {
@@ -669,6 +676,9 @@ class Fleet {
   /// Those that aren't over, the oldest first.
   final List<Proposal> proposals;
 
+  /// None if it isn't held out, or no more.
+  final Offer? offer;
+
   const Fleet({
     required this.id,
     required this.owner,
@@ -679,6 +689,7 @@ class Fleet {
     required this.groups,
     this.secondPerson,
     this.proposals = const [],
+    this.offer,
   });
 
   @override
@@ -691,7 +702,8 @@ class Fleet {
       machines.hashCode ^
       groups.hashCode ^
       secondPerson.hashCode ^
-      proposals.hashCode;
+      proposals.hashCode ^
+      offer.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -706,7 +718,8 @@ class Fleet {
           machines == other.machines &&
           groups == other.groups &&
           secondPerson == other.secondPerson &&
-          proposals == other.proposals;
+          proposals == other.proposals &&
+          offer == other.offer;
 }
 
 class FleetSetting {
@@ -1203,6 +1216,38 @@ class Member {
 }
 
 enum MouseButton { left, right, middle }
+
+/// A top fleet, held out to who may be its next owner.
+class Offer {
+  /// Their key.
+  final String to;
+  final String address;
+
+  /// Whether its owner is an administrator after that.
+  final bool stays;
+  final PlatformInt64 until;
+
+  const Offer({
+    required this.to,
+    required this.address,
+    required this.stays,
+    required this.until,
+  });
+
+  @override
+  int get hashCode =>
+      to.hashCode ^ address.hashCode ^ stays.hashCode ^ until.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Offer &&
+          runtimeType == other.runtimeType &&
+          to == other.to &&
+          address == other.address &&
+          stays == other.stays &&
+          until == other.until;
+}
 
 /// One of the machine's accounts.
 class OfferedAccount {
