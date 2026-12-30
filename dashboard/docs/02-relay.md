@@ -329,6 +329,10 @@ of two settings is turned on:
 - [`hawk-relay`](#manage-it-from-the-terminal) goes by them as well: its `machines` and
   `activity` say when something is left out. How many machines there are is always shown.
 - Turning one on or off is in the activity log, like any setting.
+- **People are told.** Whoever makes an account, or adds a machine, reads what those who run
+  this relay see. Those already here aren't told when it changes, so tell them yourself.
+
+![Asking for an account on a relay that shows both: what those who run it see, above the button](images/told-what-operators-see.png)
 
 **It's a courtesy, not a lock.** Whoever has the server can read its database, and find out
 who connects to which machine and when. What nobody can read there, whatever the settings, is

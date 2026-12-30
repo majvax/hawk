@@ -398,7 +398,8 @@ them, not an account.
 
 **What operators don't see is a courtesy.** Whoever hosts a relay can find out who
 connects to what and when. The settings page says so. Root's commands follow these two
-settings as well, so they mean one thing, and turning one on is in the log.
+settings as well, so they mean one thing, and turning one on is in the log. Whoever makes an
+account or adds a machine is told what operators see, and that it's a courtesy.
 
 ### Four things no setting changes
 
