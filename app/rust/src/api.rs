@@ -356,6 +356,9 @@ pub struct Enrollment {
     pub into: String,
     /// What tells the machine so.
     pub fleet_binding: String,
+    /// The top fleet's name, if this account has several and nobody said which
+    /// it's for.
+    pub fleet_name: Option<String>,
 }
 
 /// One top fleet, as its list has it (client/src/fleet.rs). Keys are base64,
@@ -378,6 +381,19 @@ pub struct Fleet {
     /// Those that aren't over, the oldest first.
     #[frb(default = "const []")]
     pub proposals: Vec<Proposal>,
+    /// None if it isn't held out, or no more.
+    pub offer: Option<Offer>,
+}
+
+/// A top fleet, held out to who may be its next owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offer {
+    /// Their key.
+    pub to: String,
+    pub address: String,
+    /// Whether its owner is an administrator after that.
+    pub stays: bool,
+    pub until: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -546,6 +562,12 @@ fn fleet_shown(fleet: &hawk_client::fleet::Fleet, me: &str) -> Fleet {
             .second
             .map(|second| SecondPerson { machines: whole(second.machines), hours: second.hours }),
         proposals: proposals.collect(),
+        offer: fleet.offer.as_ref().filter(|offer| now < offer.ends()).map(|offer| Offer {
+            to: offer.to.clone(),
+            address: offer.address.clone(),
+            stays: offer.stays.is_some(),
+            until: offer.ends(),
+        }),
     }
 }
 
@@ -1192,10 +1214,13 @@ impl Client {
             Some(fleet) => self.list(fleet).await?,
             None => self.own_list(&email).await?,
         };
+        // Another was handed over to them.
+        let several = fleet.is_none() && fleets::all(&self.api).await?.iter().filter(|entry| entry.mine).count() > 1;
+        let fleet_name = if several { list.fleet.fleets.get(&list.fleet.id).map(|top| top.name.clone()) } else { None };
         let code = Code::generate();
         let fleet_binding = code.fleet_binding(&list.first.statement);
         let into = into.unwrap_or_else(|| list.fleet.id.clone());
-        Ok(Enrollment { code: code.to_string(), hash: code.hash(), fleet: list.fleet.id, into, fleet_binding })
+        Ok(Enrollment { code: code.to_string(), hash: code.hash(), fleet: list.fleet.id, into, fleet_binding, fleet_name })
     }
 
     /// Those this account is in.

@@ -319,7 +319,7 @@ class _MachinesPageState extends State<MachinesPage> {
       if (answer case {'expiresAt': final int expiresAt, 'relayPin': final String? pin} when mounted) {
         setState(() {
           _code = (code: made.code, hash: made.hash, expiresAt: expiresAt, pin: pin);
-          _into = name;
+          _into = name ?? made.fleetName;
           _selected = null;
           _page = _Page.machines;
           _added = null;

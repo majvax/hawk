@@ -30,19 +30,24 @@ class KeyChanged {
 
 /// Their address and key, if the key is the one kept for them.
 Future<({String address, String key})> personBy(Client client, String email) async {
-  final relay = client.relay();
   final person = await client.send('POST', '/api/users/lookup', {'email': email}) as Json;
   final (address, key) = (person['email']! as String, person['publicKey'] as String?);
   if (key == null) {
     throw 'That account hasn\'t set up its key yet. Ask them to sign in once, then try again.';
   }
+  await asFirstSeen(client, address, key);
+  return (address: address, key: key);
+}
+
+/// Throws [KeyChanged] if that isn't the key kept for them.
+Future<void> asFirstSeen(Client client, String address, String key) async {
+  final relay = client.relay();
   if (kept.owners(relay)[address] == null) {
     // This may find an earlier key, in a keyring that was locked until now.
     await tryKeeping(kept.ownerSeen(relay, address, key));
     if (kept.owners(relay)[address] == key) client.trust(email: address, key: key);
   }
   if (kept.owners(relay)[address] != key) throw KeyChanged(address, key);
-  return (address: address, key: key);
 }
 
 /// Both keys, to compare with them.

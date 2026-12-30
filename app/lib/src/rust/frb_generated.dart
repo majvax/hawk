@@ -3679,6 +3679,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Offer dco_decode_box_autoadd_offer(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_offer(raw);
+  }
+
+  @protected
   Placed dco_decode_box_autoadd_placed(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dco_decode_placed(raw);
@@ -3724,14 +3730,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Enrollment dco_decode_enrollment(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return Enrollment(
       code: dco_decode_String(arr[0]),
       hash: dco_decode_String(arr[1]),
       fleet: dco_decode_String(arr[2]),
       into: dco_decode_String(arr[3]),
       fleetBinding: dco_decode_String(arr[4]),
+      fleetName: dco_decode_opt_String(arr[5]),
     );
   }
 
@@ -3762,8 +3769,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Fleet dco_decode_fleet(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return Fleet(
       id: dco_decode_String(arr[0]),
       owner: dco_decode_String(arr[1]),
@@ -3774,6 +3781,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       groups: dco_decode_list_group(arr[6]),
       secondPerson: dco_decode_opt_box_autoadd_second_person(arr[7]),
       proposals: dco_decode_list_proposal(arr[8]),
+      offer: dco_decode_opt_box_autoadd_offer(arr[9]),
     );
   }
 
@@ -4134,6 +4142,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Offer dco_decode_offer(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return Offer(
+      to: dco_decode_String(arr[0]),
+      address: dco_decode_String(arr[1]),
+      stays: dco_decode_bool(arr[2]),
+      until: dco_decode_i_64(arr[3]),
+    );
+  }
+
+  @protected
   OfferedAccount dco_decode_offered_account(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -4173,6 +4195,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_i_64(raw);
+  }
+
+  @protected
+  Offer? dco_decode_opt_box_autoadd_offer(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_offer(raw);
   }
 
   @protected
@@ -4850,6 +4878,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Offer sse_decode_box_autoadd_offer(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_offer(deserializer));
+  }
+
+  @protected
   Placed sse_decode_box_autoadd_placed(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_placed(deserializer));
@@ -4903,12 +4937,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fleet = sse_decode_String(deserializer);
     var var_into = sse_decode_String(deserializer);
     var var_fleetBinding = sse_decode_String(deserializer);
+    var var_fleetName = sse_decode_opt_String(deserializer);
     return Enrollment(
       code: var_code,
       hash: var_hash,
       fleet: var_fleet,
       into: var_into,
       fleetBinding: var_fleetBinding,
+      fleetName: var_fleetName,
     );
   }
 
@@ -4953,6 +4989,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_proposals = sse_decode_list_proposal(deserializer);
+    var var_offer = sse_decode_opt_box_autoadd_offer(deserializer);
     return Fleet(
       id: var_id,
       owner: var_owner,
@@ -4963,6 +5000,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       groups: var_groups,
       secondPerson: var_secondPerson,
       proposals: var_proposals,
+      offer: var_offer,
     );
   }
 
@@ -5495,6 +5533,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  Offer sse_decode_offer(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_to = sse_decode_String(deserializer);
+    var var_address = sse_decode_String(deserializer);
+    var var_stays = sse_decode_bool(deserializer);
+    var var_until = sse_decode_i_64(deserializer);
+    return Offer(
+      to: var_to,
+      address: var_address,
+      stays: var_stays,
+      until: var_until,
+    );
+  }
+
+  @protected
   OfferedAccount sse_decode_offered_account(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_id = sse_decode_String(deserializer);
@@ -5538,6 +5591,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_box_autoadd_i_64(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  Offer? sse_decode_opt_box_autoadd_offer(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_offer(deserializer));
     } else {
       return null;
     }
@@ -6323,6 +6387,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_offer(Offer self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_offer(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_placed(Placed self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_placed(self, serializer);
@@ -6381,6 +6451,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.fleet, serializer);
     sse_encode_String(self.into, serializer);
     sse_encode_String(self.fleetBinding, serializer);
+    sse_encode_opt_String(self.fleetName, serializer);
   }
 
   @protected
@@ -6413,6 +6484,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_group(self.groups, serializer);
     sse_encode_opt_box_autoadd_second_person(self.secondPerson, serializer);
     sse_encode_list_proposal(self.proposals, serializer);
+    sse_encode_opt_box_autoadd_offer(self.offer, serializer);
   }
 
   @protected
@@ -6834,6 +6906,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_offer(Offer self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.to, serializer);
+    sse_encode_String(self.address, serializer);
+    sse_encode_bool(self.stays, serializer);
+    sse_encode_i_64(self.until, serializer);
+  }
+
+  @protected
   void sse_encode_offered_account(
     OfferedAccount self,
     SseSerializer serializer,
@@ -6880,6 +6961,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_box_autoadd_i_64(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_offer(Offer? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_offer(self, serializer);
     }
   }
 

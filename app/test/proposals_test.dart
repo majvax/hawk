@@ -47,6 +47,15 @@ void main() {
       told('own', {'place': 'machine:linux-box', 'on': '0', 'kept': ''}),
       'Let groups from above reach the linux-box, which has only permissions of its own.',
     );
+    expect(
+      told('offer', {'address': 'lee@example.com', 'stays': ''}),
+      'Hand Example Ltd over to lee@example.com, with 3 machines. Once they take it, you@example.com can\'t reach it any '
+      'more.',
+    );
+    expect(
+      told('offer', {'address': 'lee@example.com', 'stays': 'x'}),
+      endsWith('until the new owner says otherwise.'),
+    );
     expect(told('second-person', {'machines': '-', 'hours': '-'}), contains('One person is enough'));
     expect(
       told('second-person', {'machines': '10', 'hours': '72'}),

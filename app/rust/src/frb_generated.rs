@@ -4938,12 +4938,14 @@ impl SseDecode for crate::api::Enrollment {
         let mut var_fleet = <String>::sse_decode(deserializer);
         let mut var_into = <String>::sse_decode(deserializer);
         let mut var_fleetBinding = <String>::sse_decode(deserializer);
+        let mut var_fleetName = <Option<String>>::sse_decode(deserializer);
         return crate::api::Enrollment {
             code: var_code,
             hash: var_hash,
             fleet: var_fleet,
             into: var_into,
             fleet_binding: var_fleetBinding,
+            fleet_name: var_fleetName,
         };
     }
 }
@@ -4989,6 +4991,7 @@ impl SseDecode for crate::api::Fleet {
         let mut var_groups = <Vec<crate::api::Group>>::sse_decode(deserializer);
         let mut var_secondPerson = <Option<crate::api::SecondPerson>>::sse_decode(deserializer);
         let mut var_proposals = <Vec<crate::api::Proposal>>::sse_decode(deserializer);
+        let mut var_offer = <Option<crate::api::Offer>>::sse_decode(deserializer);
         return crate::api::Fleet {
             id: var_id,
             owner: var_owner,
@@ -4999,6 +5002,7 @@ impl SseDecode for crate::api::Fleet {
             groups: var_groups,
             second_person: var_secondPerson,
             proposals: var_proposals,
+            offer: var_offer,
         };
     }
 }
@@ -5556,6 +5560,22 @@ impl SseDecode for crate::api::MouseButton {
     }
 }
 
+impl SseDecode for crate::api::Offer {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_to = <String>::sse_decode(deserializer);
+        let mut var_address = <String>::sse_decode(deserializer);
+        let mut var_stays = <bool>::sse_decode(deserializer);
+        let mut var_until = <i64>::sse_decode(deserializer);
+        return crate::api::Offer {
+            to: var_to,
+            address: var_address,
+            stays: var_stays,
+            until: var_until,
+        };
+    }
+}
+
 impl SseDecode for crate::api::OfferedAccount {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -5607,6 +5627,17 @@ impl SseDecode for Option<i64> {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         if (<bool>::sse_decode(deserializer)) {
             return Some(<i64>::sse_decode(deserializer));
+        } else {
+            return None;
+        }
+    }
+}
+
+impl SseDecode for Option<crate::api::Offer> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        if (<bool>::sse_decode(deserializer)) {
+            return Some(<crate::api::Offer>::sse_decode(deserializer));
         } else {
             return None;
         }
@@ -6467,6 +6498,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Enrollment {
             self.fleet.into_into_dart().into_dart(),
             self.into.into_into_dart().into_dart(),
             self.fleet_binding.into_into_dart().into_dart(),
+            self.fleet_name.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6511,6 +6543,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::Fleet {
             self.groups.into_into_dart().into_dart(),
             self.second_person.into_into_dart().into_dart(),
             self.proposals.into_into_dart().into_dart(),
+            self.offer.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6782,6 +6815,24 @@ impl flutter_rust_bridge::IntoDart for crate::api::MouseButton {
 impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::MouseButton {}
 impl flutter_rust_bridge::IntoIntoDart<crate::api::MouseButton> for crate::api::MouseButton {
     fn into_into_dart(self) -> crate::api::MouseButton {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::Offer {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.to.into_into_dart().into_dart(),
+            self.address.into_into_dart().into_dart(),
+            self.stays.into_into_dart().into_dart(),
+            self.until.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive for crate::api::Offer {}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::Offer> for crate::api::Offer {
+    fn into_into_dart(self) -> crate::api::Offer {
         self
     }
 }
@@ -7498,6 +7549,7 @@ impl SseEncode for crate::api::Enrollment {
         <String>::sse_encode(self.fleet, serializer);
         <String>::sse_encode(self.into, serializer);
         <String>::sse_encode(self.fleet_binding, serializer);
+        <Option<String>>::sse_encode(self.fleet_name, serializer);
     }
 }
 
@@ -7533,6 +7585,7 @@ impl SseEncode for crate::api::Fleet {
         <Vec<crate::api::Group>>::sse_encode(self.groups, serializer);
         <Option<crate::api::SecondPerson>>::sse_encode(self.second_person, serializer);
         <Vec<crate::api::Proposal>>::sse_encode(self.proposals, serializer);
+        <Option<crate::api::Offer>>::sse_encode(self.offer, serializer);
     }
 }
 
@@ -7961,6 +8014,16 @@ impl SseEncode for crate::api::MouseButton {
     }
 }
 
+impl SseEncode for crate::api::Offer {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.to, serializer);
+        <String>::sse_encode(self.address, serializer);
+        <bool>::sse_encode(self.stays, serializer);
+        <i64>::sse_encode(self.until, serializer);
+    }
+}
+
 impl SseEncode for crate::api::OfferedAccount {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -8003,6 +8066,16 @@ impl SseEncode for Option<i64> {
         <bool>::sse_encode(self.is_some(), serializer);
         if let Some(value) = self {
             <i64>::sse_encode(value, serializer);
+        }
+    }
+}
+
+impl SseEncode for Option<crate::api::Offer> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.is_some(), serializer);
+        if let Some(value) = self {
+            <crate::api::Offer>::sse_encode(value, serializer);
         }
     }
 }

@@ -6,6 +6,7 @@ import 'controls.dart';
 import 'fleet_settings.dart';
 import 'format.dart';
 import 'groups.dart';
+import 'hand_over.dart';
 import 'people.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
@@ -67,6 +68,9 @@ String proposalText(Fleet fleet, Proposal proposal, String Function(String machi
       if (group == null) return 'Put someone in a group that\'s gone.';
       return 'Put ${get('address')} in “${group.name}”. '
           '${said(get('address'), group.permissions, fleet.machinesOf(group.id, group.covers).length)} ${limits()}';
+    case 'offer':
+      return 'Hand ${fleet.nameOf(fleet.id)} over to ${get('address')}, with ${counted(fleet.machines.length, 'machine')}. '
+          'Once they take it, ${keepsText(fleet.ownerAddress, stays: get('stays').isNotEmpty)}.';
     case 'share':
       return 'Share ${nameOfMachine(get('machine'))} with ${get('address')}. '
           '${said(get('address'), all('permissions'), 1)} ${limits()}';

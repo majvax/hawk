@@ -6,6 +6,7 @@ import 'controls.dart';
 import 'fleet_settings.dart';
 import 'fleet_settings_block.dart';
 import 'groups.dart';
+import 'hand_over.dart';
 import 'main.dart';
 import 'own_permissions.dart';
 import 'people.dart';
@@ -195,10 +196,26 @@ class _FleetsPageState extends State<FleetsPage> {
         : ListView(padding: EdgeInsets.zero, children: [..._notes(shown), ..._list(shown, null)]);
   }
 
-  /// What went wrong, and what to do when there's none.
+  Future<Made?> _change(Fleet fleet, String kind, List<(String, String)> fields) =>
+      _run(() => widget.client.changeFleet(fleet: fleet.id, kind: kind, fields: fields));
+
+  /// What went wrong, what's offered, and what to do when there's none.
   List<Widget> _notes(List<({Fleet fleet, List<Node> nodes})> shown) => [
     if (_error case final error?) Padding(padding: const EdgeInsets.all(14), child: ErrorNote(error)),
     if (_proposed) const Padding(padding: EdgeInsets.all(14), child: Said('$proposedText here.')),
+    for (final fleet in _fleets ?? const <Fleet>[])
+      if (fleet.offer?.to == fleet.me)
+        OfferedBlock(
+          fleet,
+          key: ValueKey('offer of ${fleet.id}'),
+          client: widget.client,
+          busy: _busy,
+          onChange: (kind, fields) async {
+            final made = await _change(fleet, kind, fields);
+            if (made != null && kind == 'take-over') _open(fleet, OpenKind.fleet, fleet.id);
+            return made;
+          },
+        ),
     if (_fleets == null && _error == null)
       const Padding(
         padding: EdgeInsets.all(14),
@@ -235,8 +252,7 @@ class _FleetsPageState extends State<FleetsPage> {
   Widget _page((Fleet, OpenKind, String)? current, List<({Fleet fleet, List<Node> nodes})> shown) {
     if (current == null) return ListView(padding: EdgeInsets.zero, children: _notes(shown));
     final (fleet, kind, id) = current;
-    Future<Made?> change(String kind, List<(String, String)> fields) =>
-        _run(() => widget.client.changeFleet(fleet: fleet.id, kind: kind, fields: fields));
+    Future<Made?> change(String kind, List<(String, String)> fields) => _change(fleet, kind, fields);
     void open(OpenKind kind, String id) => _open(fleet, kind, id);
     return ListView(
       key: ValueKey((kind, id)),
@@ -578,8 +594,10 @@ class _FleetPaneState extends State<_FleetPane> {
                 busy: busy,
                 onSave: (settings) => widget.onChange('settings', [('id', id), ('settings', writeSettings(settings))]),
               ),
-              if (parent == null)
+              if (parent == null) ...[
                 SecondPersonBlock(fleet, client: widget.client, busy: busy, onChange: widget.onChange),
+                HandOverBlock(fleet, client: widget.client, busy: busy, onChange: widget.onChange),
+              ],
             ],
           ),
         ),
