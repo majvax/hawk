@@ -342,7 +342,7 @@ what's on a screen, in a file or typed.
 
 | Setting | What it limits |
 |---|---|
-| **Machines** | How many are in an account's [fleet](/docs/fleets), whoever adds them |
+| **Machines** | How many are in the [fleets](/docs/fleets) an account owns, whoever adds them |
 | **Machines open at once** | By one account, in all its tabs and apps together. Showing a machine's numbers alone, as the analytics page does, doesn't count |
 | **Bandwidth** | What an account sends and gets through the relay, in Mbit/s: all its views, sound and files together |
 | **Room for scripts' results** | How many [copies](/docs/using#when-a-machine-is-off) are kept. The oldest make way, and `0` keeps none |

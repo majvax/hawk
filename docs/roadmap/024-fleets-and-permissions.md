@@ -495,12 +495,19 @@ covers=fleet:paris
 
 - **Own permissions only** is `change=own`, with the `place`, whether it's `on`, and the
   groups `kept`.
+- **Handing a fleet over** takes two people: `change=offer` by the owner, with the `person`,
+  their `address`, and in `stays` the group that's made for the owner then, or nothing;
+  and `change=take-over` by that person, within 30 days. `change=end-offer` is for either
+  of them, or anyone with every permission on the top fleet. Both leave every group they
+  were in, and what the one before proposed is dropped. It keeps its id and its first change,
+  which is what machines pin. To a machine that waits with what's new, the new owner is
+  somebody new.
 - **A second person** is in it as well: `change=second-person` sets the rule,
   `change=propose` holds the change that `what` names with its own lines, and
   `change=agree` and `change=drop` name the proposal by its number. So machines
   refuse a large change by one person whatever the relay says. The wait counts from
   the proposal's `time`; the relay refuses one that's behind its clock too.
-- The first one creates the fleet and names the owner's key.
+- The first one creates the fleet and names its first owner's key.
 - Whoever reads the list goes through it from the start, and ignores it from the
   first change its author wasn't allowed to make at that point. So a change made by
   an administrator who left since is still good, and a new one from them isn't.
