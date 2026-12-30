@@ -2,14 +2,21 @@ import type { EnrollmentCode } from "./api.js";
 
 // What hawk-setup needs to add a machine, as a file it finds beside itself
 // (setup/src/setup_file.rs reads it). Made here and not by the relay,
-// which must never see the code.
-export function setupFile(enrollment: EnrollmentCode, relay: string): { name: string; text: string } {
+// which must never see the code, or the key for many machines
+// (security/setupKey.ts). `settings` are what a new machine allows, by the
+// names its config has.
+export function setupFile(
+  enrollment: EnrollmentCode,
+  relay: string,
+  settings?: Record<string, string>,
+): { name: string; text: string } {
   const contents = {
     hawkSetup: 1,
     relay,
     pin: enrollment.relayPin,
     code: enrollment.code,
     expiresAt: enrollment.expiresAt,
+    ...(settings !== undefined && { settings }),
   };
   return {
     // hawk-setup looks for this name. A port's colon can't be in one.

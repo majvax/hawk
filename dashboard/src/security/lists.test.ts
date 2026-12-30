@@ -256,6 +256,22 @@ describe("enrolling", () => {
   });
 });
 
+test("a setup file's key is in the list by its public half alone", async () => {
+  const kim = await someone("kim@example.com");
+  caller = kim.key;
+  const { fleet, first } = await lists.ownList(kim.identity);
+  const until = lists.unixSeconds() + 3600;
+  const { text, made } = await lists.addKey(kim.identity, { fleet: fleet.id, into: fleet.id }, { name: "Desks", machines: 500, until });
+  expect([made, text.startsWith(`hawk-key-1.${fleet.id}.`)]).toEqual(["made", true]);
+  const list = await lists.readList(kim.identity, fleet.id);
+  const key = [...list.fleet.keys.values()][0]!;
+  expect(key).toMatchObject({ name: "Desks", into: fleet.id, by: kim.key, machines: 500, used: 0, until });
+  expect(list.first).toEqual(first);
+  const inFile = Buffer.from(text.split(".").at(-1)!, "base64url");
+  expect(Buffer.from(key.key, "base64").subarray(1)).toEqual(inFile.subarray(0, 64));
+  expect(JSON.stringify([...kept.values()])).not.toContain(inFile.subarray(64).toString("base64").slice(0, 40));
+});
+
 describe("a company's fleet", () => {
   const company = { name: "Example, Inc.", sites: ["Paris", "Lyon"] };
   const inside = async (identity: Awaited<ReturnType<typeof someone>>["identity"]) => {

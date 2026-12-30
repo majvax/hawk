@@ -89,10 +89,12 @@ export function MachinesPage({
   dashboard,
   identity,
   visible,
+  onFleets,
 }: {
   dashboard: Dashboard;
   identity: Identity;
   visible: boolean;
+  onFleets: () => void;
 }): JSX.Element {
   const { machines, status, viewingId, startView, stopView } = dashboard;
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -215,7 +217,15 @@ export function MachinesPage({
           </div>
         )}
         {enrollment !== null && (
-          <Enrollment enrollment={enrollment} into={enrollment.name} onDone={() => setEnrollment(null)} />
+          <Enrollment
+            enrollment={enrollment}
+            into={enrollment.name}
+            onMany={() => {
+              setEnrollment(null);
+              onFleets();
+            }}
+            onDone={() => setEnrollment(null)}
+          />
         )}
 
         {selected === null ? (
@@ -519,9 +529,12 @@ function MachineStrip({
 export function Enrollment({
   enrollment,
   into,
+  onMany,
   onDone,
 }: {
   enrollment: EnrollmentCode;
+  // To where one file for many machines is made.
+  onMany?: () => void;
   // The fleet it goes in, by name.
   into?: string;
   onDone: () => void;
@@ -537,6 +550,15 @@ export function Enrollment({
           Done
         </button>
       </div>
+      {onMany !== undefined && (
+        <p className="field-hint">
+          Adding many? One setup file does for all of them:{" "}
+          <button type="button" className="link" onClick={onMany}>
+            make it under Fleets
+          </button>
+          .
+        </p>
+      )}
       <ol className="steps">
         <li>
           <span>
