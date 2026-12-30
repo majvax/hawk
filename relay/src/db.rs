@@ -18,7 +18,6 @@ use crate::fleets::{Access, Fleets};
 use crate::relay_groups::{self, POWERS_SQL, Powers, powers_from};
 use crate::saved_scripts::{self, Saved};
 use crate::script_results;
-use crate::settings;
 use crate::waiting_scripts;
 use crate::sign_in_alerts::{self, AlertView, News, Place};
 use crate::trusted_devices::{self, DeviceView};
@@ -955,8 +954,6 @@ pub struct AccountFlags {
     /// At least one second factor registered.
     pub mfa: bool,
     pub email_verified: bool,
-    /// The admin requires a second factor on every account.
-    pub mfa_required: bool,
     /// At least one of the second factors is a passkey.
     pub passkeys: bool,
 }
@@ -964,15 +961,13 @@ pub struct AccountFlags {
 const ACCOUNT_FLAGS_SQL: &str = "
     EXISTS (SELECT 1 FROM mfa_factors f WHERE f.user_id = u.id),
     u.email_verified_at IS NOT NULL,
-    EXISTS (SELECT 1 FROM settings WHERE key = 'security.two-factor' AND value = 'on'),
     EXISTS (SELECT 1 FROM mfa_factors f WHERE f.user_id = u.id AND f.kind = 'passkey')";
 
 fn account_flags_from(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<AccountFlags> {
     Ok(AccountFlags {
         mfa: row.get(first)?,
         email_verified: row.get(first + 1)?,
-        mfa_required: row.get(first + 2)?,
-        passkeys: row.get(first + 3)?,
+        passkeys: row.get(first + 2)?,
     })
 }
 
@@ -1680,15 +1675,6 @@ pub fn set_setting(conn: &Connection, key: &str, value: &str) -> rusqlite::Resul
 
 // ---- trusted devices ------------------------------------------------------
 
-/// How long a browser stays trusted, in days; 0 when the admin turned it off.
-pub fn trusted_device_days(conn: &Connection) -> rusqlite::Result<i64> {
-    let value: Option<String> = conn
-        .query_row("SELECT value FROM settings WHERE key = ?1", [settings::TRUSTED_BROWSERS], |row| row.get(0))
-        .optional()?;
-    // One that doesn't parse trusts nothing.
-    Ok(value.map_or(trusted_devices::MAX_DAYS, |days| days.parse().unwrap_or(0)).clamp(0, trusted_devices::MAX_DAYS))
-}
-
 /// Shortens browsers already trusted to match; a longer time is only for
 /// new ones.
 pub fn shorten_trusted_devices(tx: &Connection, days: i64, now: i64) -> rusqlite::Result<()> {
@@ -1698,7 +1684,8 @@ pub fn shorten_trusted_devices(tx: &Connection, days: i64, now: i64) -> rusqlite
 }
 
 /// Trusts a browser from now on, in place of what it held before
-/// (`replaces`). Its id and when that ends, or None when that's turned off.
+/// (`replaces`), for that many days. Its id and when that ends, or None when
+/// that's turned off.
 /// Past the limit, the one used longest ago is forgotten.
 pub fn trust_device(
     conn: &Connection,
@@ -1706,13 +1693,13 @@ pub fn trust_device(
     token_hash: &[u8],
     replaces: Option<&[u8]>,
     origin: &SessionOrigin,
+    days: i64,
     now: i64,
 ) -> rusqlite::Result<Option<(i64, i64)>> {
-    let tx = conn.unchecked_transaction()?;
-    let days = trusted_device_days(&tx)?;
     if days == 0 {
         return Ok(None);
     }
+    let tx = conn.unchecked_transaction()?;
     tx.execute("DELETE FROM trusted_devices WHERE token_hash = ?1", [replaces])?;
     let expires_at = now + days * 24 * 3600;
     tx.execute(
@@ -2683,6 +2670,7 @@ pub fn prune_audit_events(conn: &Connection, before: i64, limit: i64) -> rusqlit
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings;
     use crate::fleets::tests::{CONTROL, DEV, Home, VIEW};
 
     /// A database a newer relay migrated is refused, not written into.
@@ -2959,7 +2947,6 @@ mod tests {
             (settings::TWO_FACTOR, settings::ON),
         ];
         assert_eq!(kept, expected.map(|(key, value)| (key.to_owned(), value.to_owned())));
-        assert_eq!(trusted_device_days(&conn).unwrap(), 7);
         let kind: String = conn.query_row("SELECT kind FROM audit_events", [], |row| row.get(0)).unwrap();
         assert_eq!(kind, "relay_setting_changed");
     }
@@ -3040,7 +3027,7 @@ mod tests {
 
         migrate(&conn).unwrap();
         let flags = account_flags(&conn, 1).unwrap();
-        assert!(flags.email_verified && !flags.mfa && !flags.mfa_required);
+        assert!(flags.email_verified && !flags.mfa);
 
         let factor = NewTotp { label: "phone", secret: b"sealed", counter: 10 };
         add_totp_factor(&conn, 1, &factor, &[b"hash".to_vec()], 0, 100).unwrap();
@@ -3051,8 +3038,6 @@ mod tests {
         assert!(use_recovery_code(&conn, 1, b"hash", 102).unwrap());
         assert!(!use_recovery_code(&conn, 1, b"hash", 103).unwrap());
 
-        set_setting(&conn, settings::TWO_FACTOR, settings::ON).unwrap();
-        assert!(account_flags(&conn, 1).unwrap().mfa_required);
         assert!(delete_factor(&conn, 1, id, 0).unwrap());
         assert_eq!(unused_recovery_codes(&conn, 1).unwrap(), 0);
     }

@@ -266,6 +266,7 @@ mod tests {
             session_id: current.session_id,
             step_up_at: current.step_up_at,
             account: current.account,
+            mfa_required: current.mfa_required,
         }
     }
 

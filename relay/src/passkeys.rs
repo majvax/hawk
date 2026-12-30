@@ -1916,7 +1916,10 @@ mod tests {
     #[tokio::test]
     async fn register_step_up_and_sign_in() {
         let (state, mut events) = test_state();
-        state.db.call(|conn| db::set_setting(conn, crate::settings::TWO_FACTOR, crate::settings::ON)).await.unwrap();
+        // Said at the install, and nobody changed it since.
+        let managed = |name: &str| (name == "HAWK_START").then(|| "managed".to_owned());
+        let settings = crate::settings::Settings::load(&state.db, managed).await.unwrap();
+        let state = AppState { settings: std::sync::Arc::new(settings), ..state };
         let current = user(&state, 1).await;
         assert!(current.must_set_up_mfa());
         let mut authenticator = SoftKey::new();

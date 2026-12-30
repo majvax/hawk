@@ -27,6 +27,7 @@ use crate::db::{self, AccountFlags, User};
 use crate::error::ApiError;
 use crate::logs;
 use crate::relay_groups::Permission;
+use crate::settings::TWO_FACTOR;
 
 pub const SESSION_COOKIE: &str = "hawk_session";
 pub const SESSION_TTL: time::Duration = time::Duration::days(30);
@@ -188,6 +189,8 @@ pub struct CurrentUser {
     /// When this session last proved a second factor.
     pub step_up_at: Option<i64>,
     pub account: AccountFlags,
+    /// This relay requires a second factor on every account.
+    pub mfa_required: bool,
 }
 
 impl CurrentUser {
@@ -200,7 +203,7 @@ impl CurrentUser {
     /// Whether the admin's policy confines this session to setting up a
     /// second factor.
     pub fn must_set_up_mfa(&self) -> bool {
-        self.account.mfa_required && !self.account.mfa
+        self.mfa_required && !self.account.mfa
     }
 }
 
@@ -252,7 +255,13 @@ async fn load_session(parts: &Parts, state: &AppState) -> Result<CurrentUser, Ap
         account_networks::record_refusal(state, session.user.id, address, &client, refusal);
         return Err(ApiError::Unauthorized);
     }
-    Ok(CurrentUser { user: session.user, session_id: session.id, step_up_at: session.step_up_at, account: session.account })
+    Ok(CurrentUser {
+        user: session.user,
+        session_id: session.id,
+        step_up_at: session.step_up_at,
+        account: session.account,
+        mfa_required: state.settings.now().on(TWO_FACTOR),
+    })
 }
 
 impl FromRequestParts<AppState> for CurrentUser {

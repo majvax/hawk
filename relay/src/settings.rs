@@ -516,7 +516,8 @@ mod tests {
                 user: User { id: 1, email: "a@example.com".into(), powers: Powers::EVERYTHING },
                 session_id: 1,
                 step_up_at: Some(auth::now()),
-                account: AccountFlags { mfa, email_verified: true, mfa_required: false, passkeys: false },
+                account: AccountFlags { mfa, email_verified: true, passkeys: false },
+            mfa_required: false,
             };
             set(State(state.clone()), at("192.0.2.7"), Client::default(), Operator(current), Json(changes(&[(TWO_FACTOR, Some(ON))])))
         };

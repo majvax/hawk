@@ -1081,7 +1081,8 @@ mod tests {
             user: crate::db::User { id, email: "you@example.com".into(), powers: Default::default() },
             session_id: 1,
             step_up_at: None,
-            account: crate::db::AccountFlags { mfa: false, email_verified: true, mfa_required: false, passkeys: false },
+            account: crate::db::AccountFlags { mfa: false, email_verified: true, passkeys: false },
+            mfa_required: false,
         }
     }
 
