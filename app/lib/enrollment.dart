@@ -21,11 +21,13 @@ String relayHost(Client client) => client.relay().replaceFirst(RegExp('^https?:/
 /// (setup/src/setup_file.rs reads it). As in dashboard/src/setupFile.ts:
 /// change them together.
 ({String name, String text}) setupFile(NewCode code, String relay) => (
-  // hawk-setup looks for this name. A port's colon can't be in one.
-  name: 'hawk-setup-${relay.replaceAll(RegExp('[^A-Za-z0-9.-]+'), '-')}.json',
+  name: setupFileName(relay),
   text:
       '${const JsonEncoder.withIndent('  ').convert({'hawkSetup': 1, 'relay': relay, 'pin': code.pin, 'code': code.code, 'expiresAt': code.expiresAt})}\n',
 );
+
+/// What hawk-setup looks for. A port's colon can't be in one.
+String setupFileName(String relay) => 'hawk-setup-${relay.replaceAll(RegExp('[^A-Za-z0-9.-]+'), '-')}.json';
 
 String installCommand(NewCode code, String relay, {String program = 'hawk-setup install agent'}) =>
     '$program --relay $relay${code.pin == null ? '' : ' --pin ${code.pin}'} --code ${code.code}';

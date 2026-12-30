@@ -13,11 +13,12 @@ use hawk_client::client::{Client as Connection, Settings};
 use hawk_client::crypto::{fingerprint, from_base64, to_base64};
 use hawk_client::enrollment::Code;
 use hawk_client::fleet::{Kind, Permissions};
-use hawk_client::fleets::{self, FleetError, List};
+use hawk_client::fleets::{self, FleetError, KeyTerms, List};
 use hawk_client::protocol::{self, Command, InputEvent};
 use hawk_client::results::{Handed, Key, Part};
 use hawk_client::saved;
 use hawk_client::session::Request;
+use hawk_client::setup_file::Contents;
 use hawk_client::statement;
 use hawk_client::tls::Pin;
 use hawk_client::trust;
@@ -383,6 +384,34 @@ pub struct Fleet {
     pub proposals: Vec<Proposal>,
     /// None if it isn't held out, or no more.
     pub offer: Option<Offer>,
+    /// What machines add themselves with: a setup file's.
+    #[frb(default = "const []")]
+    pub keys: Vec<FleetKey>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FleetKey {
+    pub id: String,
+    pub name: String,
+    /// The fleet they go in.
+    pub into: String,
+    /// Who made it: their key, and their address.
+    pub by: String,
+    pub by_address: String,
+    /// For how many it is, and how many it added.
+    pub machines: i64,
+    pub used: i64,
+    pub until: i64,
+    /// Whether it still adds any.
+    pub works: bool,
+}
+
+/// A setup file for many machines, just made.
+#[derive(Clone)]
+pub struct SetupFile {
+    /// What's in it. It has the key: never for the relay.
+    pub text: String,
+    pub made: Made,
 }
 
 /// A top fleet, held out to who may be its next owner.
@@ -511,6 +540,21 @@ fn fleet_shown(fleet: &hawk_client::fleet::Fleet, me: &str) -> Fleet {
         may_drop: fleet.may_drop(*number, me, now),
         alone_from: fleet.alone_from(*number),
     });
+    let address = |person: &String| {
+        let member = || fleet.groups.values().find_map(|group| Some(group.people.get(person)?.address.clone()));
+        if *person == fleet.owner { Some(fleet.owner_address.clone()) } else { member() }
+    };
+    let keys = fleet.keys.iter().map(|(id, key)| FleetKey {
+        id: id.clone(),
+        name: key.name.clone(),
+        into: key.into.clone(),
+        by: key.by.clone(),
+        by_address: address(&key.by).unwrap_or_else(|| "somebody who isn't in it any more".to_owned()),
+        machines: whole(key.machines),
+        used: whole(key.used),
+        until: key.until,
+        works: fleet.works(key, now),
+    });
     let group = |(id, group): (&String, &hawk_client::fleet::Group)| Group {
         id: id.clone(),
         name: match &group.kind {
@@ -568,6 +612,7 @@ fn fleet_shown(fleet: &hawk_client::fleet::Fleet, me: &str) -> Fleet {
             stays: offer.stays.is_some(),
             until: offer.ends(),
         }),
+        keys: keys.collect(),
     }
 }
 
@@ -1237,6 +1282,29 @@ impl Client {
         let fleet_binding = code.fleet_binding(&list.first.statement);
         let into = into.unwrap_or_else(|| list.fleet.id.clone());
         Ok(Enrollment { code: code.to_string(), hash: code.hash(), fleet: list.fleet.id, into, fleet_binding, fleet_name })
+    }
+
+    /// Makes a setup file that adds up to `machines` to the fleet `into`, in the
+    /// top one `fleet`, until then. `loosen` is a new machine's `remote.loosen`,
+    /// and `relay` the address as hawk-setup takes it.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn new_setup_file(
+        &self,
+        fleet: String,
+        into: String,
+        name: String,
+        machines: i64,
+        until: i64,
+        loosen: String,
+        relay: String,
+    ) -> Result<SetupFile, RelayError> {
+        let mut list = self.list(&fleet).await?;
+        let pin = fleets::relay_pin(&self.api, &list).await?;
+        let terms = KeyTerms { name, into, machines: machines.unsigned_abs(), until };
+        let (key, made) = fleets::add_key(&self.api, &self.identity()?, &mut list, unix_seconds(), &terms).await?;
+        self.learn(&list);
+        let settings = [("remote.loosen".to_owned(), loosen)].into();
+        Ok(SetupFile { text: Contents::new(relay, pin, key.to_string(), until, settings).text(), made: made.into() })
     }
 
     /// Those this account is in.

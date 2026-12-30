@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `change`, `chord`, `files`, `fleet_shown`, `identity`, `input`, `learn`, `list`, `lock`, `metrics_header`, `own_list`, `settings`, `to_give`, `unix_seconds`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -174,6 +174,19 @@ abstract class Client implements RustOpaqueInterface {
 
   /// For a new fleet, group or [`Share`].
   String newId();
+
+  /// Makes a setup file that adds up to `machines` to the fleet `into`, in the
+  /// top one `fleet`, until then. `loosen` is a new machine's `remote.loosen`,
+  /// and `relay` the address as hawk-setup takes it.
+  Future<SetupFile> newSetupFile({
+    required String fleet,
+    required String into,
+    required String name,
+    required PlatformInt64 machines,
+    required PlatformInt64 until,
+    required String loosen,
+    required String relay,
+  });
 
   /// This account's own, for others to compare.
   String ownFingerprint();
@@ -711,6 +724,9 @@ class Fleet {
   /// None if it isn't held out, or no more.
   final Offer? offer;
 
+  /// What machines add themselves with: a setup file's.
+  final List<FleetKey> keys;
+
   const Fleet({
     required this.id,
     required this.owner,
@@ -722,6 +738,7 @@ class Fleet {
     this.secondPerson,
     this.proposals = const [],
     this.offer,
+    this.keys = const [],
   });
 
   @override
@@ -735,7 +752,8 @@ class Fleet {
       groups.hashCode ^
       secondPerson.hashCode ^
       proposals.hashCode ^
-      offer.hashCode;
+      offer.hashCode ^
+      keys.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -751,7 +769,67 @@ class Fleet {
           groups == other.groups &&
           secondPerson == other.secondPerson &&
           proposals == other.proposals &&
-          offer == other.offer;
+          offer == other.offer &&
+          keys == other.keys;
+}
+
+class FleetKey {
+  final String id;
+  final String name;
+
+  /// The fleet they go in.
+  final String into;
+
+  /// Who made it: their key, and their address.
+  final String by;
+  final String byAddress;
+
+  /// For how many it is, and how many it added.
+  final PlatformInt64 machines;
+  final PlatformInt64 used;
+  final PlatformInt64 until;
+
+  /// Whether it still adds any.
+  final bool works;
+
+  const FleetKey({
+    required this.id,
+    required this.name,
+    required this.into,
+    required this.by,
+    required this.byAddress,
+    required this.machines,
+    required this.used,
+    required this.until,
+    required this.works,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      name.hashCode ^
+      into.hashCode ^
+      by.hashCode ^
+      byAddress.hashCode ^
+      machines.hashCode ^
+      used.hashCode ^
+      until.hashCode ^
+      works.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FleetKey &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          into == other.into &&
+          by == other.by &&
+          byAddress == other.byAddress &&
+          machines == other.machines &&
+          used == other.used &&
+          until == other.until &&
+          works == other.works;
 }
 
 class FleetSetting {
@@ -1639,6 +1717,26 @@ class SecondPerson {
           runtimeType == other.runtimeType &&
           machines == other.machines &&
           hours == other.hours;
+}
+
+/// A setup file for many machines, just made.
+class SetupFile {
+  /// What's in it. It has the key: never for the relay.
+  final String text;
+  final Made made;
+
+  const SetupFile({required this.text, required this.made});
+
+  @override
+  int get hashCode => text.hashCode ^ made.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SetupFile &&
+          runtimeType == other.runtimeType &&
+          text == other.text &&
+          made == other.made;
 }
 
 /// One person's access to one machine. Times are Unix seconds.

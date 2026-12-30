@@ -283,6 +283,20 @@ class FakeClient implements Client {
   Future<Fleets> fleets() async => Fleets(all: lists, problem: listProblem);
 
   @override
+  Future<SetupFile> newSetupFile({
+    required String fleet,
+    required String into,
+    required String name,
+    required int machines,
+    required int until,
+    required String loosen,
+    required String relay,
+  }) async {
+    await _change('a setup file "$name" for $machines in $into on $relay, loosened $loosen');
+    return SetupFile(text: 'the file', made: large('add-key') ? Made.proposed : Made.now);
+  }
+
+  @override
   Future<void> startFleet({required String email}) => _change('start a fleet for $email');
 
   /// The one it's set up for.

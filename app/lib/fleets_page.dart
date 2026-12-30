@@ -14,6 +14,7 @@ import 'permission_picker.dart';
 import 'permissions.dart';
 import 'proposals.dart';
 import 'relay.dart';
+import 'setup_files.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'waiting.dart';
@@ -271,6 +272,7 @@ class _FleetsPageState extends State<FleetsPage> {
             onOpen: open,
             onBack: widget.wide ? null : () => widget.onOpen(null),
             onAdd: () => widget.onAdd(fleet: fleet.id, into: id, name: fleet.nameOf(id)),
+            onChanged: _load,
           )
         else
           _GroupPane(
@@ -461,6 +463,7 @@ class _FleetPane extends StatefulWidget {
     required this.onOpen,
     required this.onBack,
     required this.onAdd,
+    required this.onChanged,
   });
 
   final Client client;
@@ -472,6 +475,9 @@ class _FleetPane extends StatefulWidget {
   final void Function(OpenKind kind, String id) onOpen;
   final VoidCallback? onBack;
   final VoidCallback onAdd;
+
+  /// Reads the lists again.
+  final Future<void> Function() onChanged;
 
   @override
   State<_FleetPane> createState() => _FleetPaneState();
@@ -574,6 +580,16 @@ class _FleetPaneState extends State<_FleetPane> {
                   for (final machine in own) _machine(machine),
                 ],
               ),
+              if (fleet.may(_here, 'machines.add'))
+                SetupFilesBlock(
+                  fleet,
+                  key: ValueKey('files $id'),
+                  id: id,
+                  client: widget.client,
+                  busy: busy,
+                  onChange: widget.onChange,
+                  onChanged: widget.onChanged,
+                ),
               if (fleet.may(_here, 'access.see')) ...[
                 _groups(),
                 OwnPermissionsBlock(

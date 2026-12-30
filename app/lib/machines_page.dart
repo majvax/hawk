@@ -528,6 +528,12 @@ class _MachinesPageState extends State<MachinesPage> {
       _code = null;
       _selected = _added;
     }),
+    onMany: _page == _Page.fleets
+        ? null
+        : () => setState(() {
+            _code = null;
+            _page = _Page.fleets;
+          }),
     onDone: () => setState(() => _code = null),
   );
 

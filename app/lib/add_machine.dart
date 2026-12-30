@@ -21,6 +21,7 @@ class AddMachine extends StatefulWidget {
     required this.added,
     required this.check,
     required this.onOpen,
+    required this.onMany,
     required this.onDone,
   });
 
@@ -34,6 +35,9 @@ class AddMachine extends StatefulWidget {
   final Machine? added;
   final KeyCheck? check;
   final VoidCallback onOpen;
+
+  /// To where one file for many machines is made. Null from there.
+  final VoidCallback? onMany;
   final VoidCallback onDone;
 
   @override
@@ -85,6 +89,16 @@ class _AddMachineState extends State<AddMachine> {
           if (widget.added case final added?)
             ..._arrived(added)
           else ...[
+            if (widget.onMany case final onMany?)
+              Wrap(
+                spacing: 10,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Prose('Adding many? One setup file does for all of them.'),
+                  HawkButton('Make it under Fleets', small: true, onPressed: onMany),
+                ],
+              ),
             _step(1, [
               Prose(
                 'Enrollment code. It works once and expires at ${formatTime(code.expiresAt)}. It won\'t be shown again.',
