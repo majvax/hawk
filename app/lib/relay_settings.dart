@@ -10,7 +10,7 @@ import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-const _path = '/api/admin/settings';
+const _settings = '/api/admin/settings';
 
 /// One of the relay's settings (relay/src/settings.rs), as it tells it. The
 /// relay says what there is, what each can be and what it's called.
@@ -49,6 +49,9 @@ class RelaySetting {
   /// Of a number: "days".
   String get unit => _kind['unit'] as String? ?? '';
 
+  /// Of a number: what 0 means, "No limit".
+  String get zero => _kind['zero'] as String? ?? 'none';
+
   /// Whether a number can be that.
   bool takes(String text) {
     if (type != 'number') return true;
@@ -75,9 +78,12 @@ String withAddress(String list, String address) => {
 /// What the relay is set to, a section for each part, as in
 /// dashboard/src/pages/RelaySettings.tsx: change them together.
 class RelaySettingsSections extends StatefulWidget {
-  const RelaySettingsSections({super.key, required this.client, required this.onChanged});
+  const RelaySettingsSections({super.key, required this.client, required this.onChanged, this.user});
 
   final Client client;
+
+  /// For one account's limits, everyone's being what they start as.
+  final int? user;
 
   /// One of them can change what else is on the page.
   final VoidCallback onChanged;
@@ -88,6 +94,9 @@ class RelaySettingsSections extends StatefulWidget {
 
 class _RelaySettingsSectionsState extends State<RelaySettingsSections> with Asking {
   Json? _all;
+
+  bool get _own => widget.user != null;
+  String get _path => _own ? '/api/admin/users/${widget.user}/limits' : _settings;
   final _typed = <String, TextEditingController>{};
 
   @override
@@ -110,7 +119,9 @@ class _RelaySettingsSectionsState extends State<RelaySettingsSections> with Aski
   Future<void> _load() async {
     try {
       final answer = await client.get(_path);
-      if (mounted && answer is Json) setState(() => _all = answer);
+      if (!mounted) return;
+      // An account's are a plain list.
+      setState(() => _all = answer is List ? {'settings': answer} : answer as Json?);
     } catch (failure) {
       if (mounted) setState(() => error = describe(failure));
     }
@@ -123,12 +134,12 @@ class _RelaySettingsSectionsState extends State<RelaySettingsSections> with Aski
     await _load();
     if (!mounted) return;
     widget.onChanged();
-    for (final now in _settings) {
+    for (final now in _now) {
       if (now.id == setting.id) _typed[now.id]?.text = now.value;
     }
   }
 
-  List<RelaySetting> get _settings => [
+  List<RelaySetting> get _now => [
     for (final one in (_all?['settings'] as List? ?? const []).cast<Json>()) RelaySetting(one),
   ];
 
@@ -139,12 +150,14 @@ class _RelaySettingsSectionsState extends State<RelaySettingsSections> with Aski
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (error case final error?) Padding(padding: const EdgeInsets.all(14), child: ErrorNote(error)),
+        if (_own)
+          for (final setting in _now) Padding(padding: const EdgeInsets.only(bottom: 16), child: _setting(setting)),
         for (final part in parts)
           Section(
             part['name']! as String,
             about: part['about']! as String,
             children: [
-              for (final setting in _settings)
+              for (final setting in _now)
                 if (setting.part == part['name']) _setting(setting),
             ],
           ),
@@ -179,17 +192,20 @@ class _RelaySettingsSectionsState extends State<RelaySettingsSections> with Aski
           ),
           _ => _field(setting, open: open),
         },
-        if (setting.hint.isNotEmpty) Text(setting.hint, style: _small),
+        if (setting.hint.isNotEmpty && !_own) Text(setting.hint, style: _small),
         if (setting.changed)
           Wrap(
             spacing: 8,
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text('Changed here. Before: ${setting.start}.', style: _small),
+              Text(
+                _own ? 'Its own. Everyone\'s: ${setting.start}.' : 'Changed here. Before: ${setting.start}.',
+                style: _small,
+              ),
               if (setting.may)
                 ConfirmButton(
-                  'Undo',
+                  _own ? 'Same as everyone' : 'Undo',
                   key: ValueKey(('undo', setting.id)),
                   confirm: 'Set it back',
                   small: true,
@@ -223,7 +239,7 @@ class _RelaySettingsSectionsState extends State<RelaySettingsSections> with Aski
           keyboard: number ? TextInputType.number : TextInputType.text,
           onChanged: (_) => setState(() {}),
         ),
-        if (number) Text('In ${setting.unit}.', style: _small),
+        if (number) Text('In ${setting.unit}.${_own ? ' 0: ${setting.zero.toLowerCase()}.' : ''}', style: _small),
         Wrap(
           spacing: 8,
           runSpacing: 8,
