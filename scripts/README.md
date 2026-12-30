@@ -1,7 +1,8 @@
 # Scripts
 
 `bump-version.py` sets the version everywhere, and `release/` holds the
-release tooling (see [Releasing](../docs/009-releasing.md)).
+release tooling (see [Releasing](../docs/009-releasing.md)); its
+`test-release.sh` builds one to [try on a server](../docs/011-testing-an-install.md).
 
 The PowerShell scripts below are the developer's way to run a build from
 `bin\` as the Windows agent. Installs from a release use `hawk-setup` instead

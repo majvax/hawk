@@ -17,3 +17,4 @@ its own.
 | [008-dashboard-hosting.md](008-dashboard-hosting.md) | Served by the relay, or hosted elsewhere |
 | [009-releasing.md](009-releasing.md) | Versions, signing, publishing |
 | [010-roadmap.md](010-roadmap.md) | What's built, planned and being considered, with a page per feature |
+| [011-testing-an-install.md](011-testing-an-install.md) | Installing what isn't released yet on a real server, and what to check |

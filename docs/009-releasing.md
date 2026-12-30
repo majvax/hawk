@@ -11,5 +11,8 @@ drafted as a prerelease. `release.yml` only runs on tags, so a pull request
 doesn't exercise it: try a change to it with a prerelease tag, which only
 leaves a draft.
 
+To try an install before there's a release, see
+[Testing an install](011-testing-an-install.md).
+
 How an install checks what it downloads is described in
 [updater/](../updater/README.md).
