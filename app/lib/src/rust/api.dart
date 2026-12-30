@@ -124,6 +124,10 @@ abstract class Client implements RustOpaqueInterface {
   /// False for http://, which the app should warn about.
   bool isEncrypted();
 
+  /// Whether people can make an account on this relay without an invite, and
+  /// what those who run it will see.
+  Future<Joining> joining();
+
   /// Leaves one on the relay for a machine that's off, until then (unix
   /// seconds): one of those [`Client::waiting_scripts`] said takes some.
   Future<void> leaveScript({
@@ -377,9 +381,6 @@ abstract class Client implements RustOpaqueInterface {
   /// Whether to have the numbers of every machine that's online and shares
   /// them, beside those of the open view.
   void watchNumbers({required bool wanted});
-
-  /// Whether people can make an account on this relay without an invite.
-  Future<WhoCanJoin> whoCanJoin();
 
   /// Writes a whole file, over one that's there.
   Future<void> writeFile({required LocalFile to, required String text});
@@ -845,6 +846,25 @@ class InnerFleet {
           settings == other.settings;
 }
 
+/// What a relay says to whoever has no account yet.
+class Joining {
+  final WhoCanJoin who;
+  final OperatorsSee operators;
+
+  const Joining({required this.who, required this.operators});
+
+  @override
+  int get hashCode => who.hashCode ^ operators.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Joining &&
+          runtimeType == other.runtimeType &&
+          who == other.who &&
+          operators == other.operators;
+}
+
 /// What to leave for a machine that's off, but for its id.
 class LeftScript {
   final String name;
@@ -1189,6 +1209,28 @@ class OfferedAccount {
           runtimeType == other.runtimeType &&
           id == other.id &&
           name == other.name;
+}
+
+/// What those who run the relay are shown of people's machines.
+class OperatorsSee {
+  /// Their names, and which are online.
+  final bool machines;
+
+  /// What's done on them.
+  final bool actions;
+
+  const OperatorsSee({required this.machines, required this.actions});
+
+  @override
+  int get hashCode => machines.hashCode ^ actions.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is OperatorsSee &&
+          runtimeType == other.runtimeType &&
+          machines == other.machines &&
+          actions == other.actions;
 }
 
 /// One of a machine's displays: where it sits on the desktop, in pixels.

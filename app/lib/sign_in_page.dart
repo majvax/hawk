@@ -55,6 +55,9 @@ class _SignInPageState extends State<SignInPage> {
   /// Somebody has to approve the account.
   bool _asks = false;
   Waits? _waits;
+
+  /// What those who run the relay will see.
+  OperatorsSee? _sees;
   bool _busy = false;
   late String? _message = widget.message;
 
@@ -111,6 +114,7 @@ class _SignInPageState extends State<SignInPage> {
     final client = await _connect(_invite.text);
     if (client == null) return;
     _admin = await client.checkInvite(link: _invite.text);
+    _sees = (await client.joining()).operators;
     _invited = true;
     _asks = false;
     _go(_Step.account, client);
@@ -120,13 +124,14 @@ class _SignInPageState extends State<SignInPage> {
     if (_relay.text.trim().isEmpty) throw 'enter the relay\'s address first';
     final client = await _connect(_relay.text);
     if (client == null) return;
-    final who = await client.whoCanJoin();
+    final Joining(:who, :operators) = await client.joining();
     if (who == WhoCanJoin.invited) {
       throw 'accounts on this relay are by invitation only: ask whoever runs it for an invite link';
     }
     _admin = false;
     _invited = false;
     _asks = who == WhoCanJoin.approved;
+    _sees = operators;
     _go(_Step.account, client);
   }
 
@@ -388,6 +393,7 @@ class _SignInPageState extends State<SignInPage> {
     ),
     _field(_again, 'Password again', autofill: AutofillHints.newPassword, secret: true, last: !_asks),
     if (_asks) _field(_note, 'Who you are, for whoever approves it', hint: 'optional: Kim, from work', last: true),
+    if (_sees case final sees? when !_admin) OperatorsSeeNote(sees),
   ];
 
   Widget _field(

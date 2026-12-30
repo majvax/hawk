@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'controls.dart';
 import 'enrollment.dart';
 import 'format.dart';
+import 'joining.dart';
 import 'local_files.dart';
 import 'main.dart';
 import 'src/rust/api.dart';
@@ -42,6 +43,7 @@ class AddMachine extends StatefulWidget {
 class _AddMachineState extends State<AddMachine> {
   String? _error;
   bool _saved = false;
+  late final Future<Joining> _joining = widget.client.joining();
 
   Future<void> _save() async {
     setState(() => _error = null);
@@ -135,6 +137,13 @@ class _AddMachineState extends State<AddMachine> {
                 ],
               ),
             ]),
+            FutureBuilder(
+              future: _joining,
+              builder: (context, joining) => switch (joining.data) {
+                final said? => OperatorsSeeNote(said.operators, adding: true),
+                null => const SizedBox.shrink(),
+              },
+            ),
           ],
         ],
       ),

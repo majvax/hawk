@@ -144,6 +144,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InnerFleet dco_decode_inner_fleet(dynamic raw);
 
   @protected
+  Joining dco_decode_joining(dynamic raw);
+
+  @protected
   LeftScript dco_decode_left_script(dynamic raw);
 
   @protected
@@ -240,6 +243,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OfferedAccount dco_decode_offered_account(dynamic raw);
+
+  @protected
+  OperatorsSee dco_decode_operators_see(dynamic raw);
 
   @protected
   String? dco_decode_opt_String(dynamic raw);
@@ -481,6 +487,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   InnerFleet sse_decode_inner_fleet(SseDeserializer deserializer);
 
   @protected
+  Joining sse_decode_joining(SseDeserializer deserializer);
+
+  @protected
   LeftScript sse_decode_left_script(SseDeserializer deserializer);
 
   @protected
@@ -591,6 +600,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   OfferedAccount sse_decode_offered_account(SseDeserializer deserializer);
+
+  @protected
+  OperatorsSee sse_decode_operators_see(SseDeserializer deserializer);
 
   @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
@@ -874,6 +886,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_inner_fleet(InnerFleet self, SseSerializer serializer);
 
   @protected
+  void sse_encode_joining(Joining self, SseSerializer serializer);
+
+  @protected
   void sse_encode_left_script(LeftScript self, SseSerializer serializer);
 
   @protected
@@ -1016,6 +1031,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     OfferedAccount self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_operators_see(OperatorsSee self, SseSerializer serializer);
 
   @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
