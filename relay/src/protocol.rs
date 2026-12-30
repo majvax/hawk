@@ -105,7 +105,10 @@ pub struct Display {
 ///   enrolled with;
 /// - a new machine sends the hash of a one-time enrollment code plus the
 ///   public half of a key it just created, and signs with that key to
-///   prove it holds it.
+///   prove it holds it;
+/// - one with an enrolment key names that (`enroll_key`) and its `fleet`, and
+///   signs the challenge with it as well. It's then sent the fleet's list and a
+///   `join`, and answers with the change that adds it, signed with that key.
 ///
 /// After that it answers viewers' join requests. Those answers are for the
 /// viewer's browser, which checks the machine's signature on them; the
@@ -126,6 +129,12 @@ pub enum DeviceMessage {
         /// itself never leaves the machine: it keys the bindings below.
         #[serde(default)]
         enroll_code_hash: Option<String>,
+        /// The public half (base64) of an enrolment key, and the id of the top
+        /// fleet that has it.
+        #[serde(default)]
+        enroll_key: Option<String>,
+        #[serde(default)]
+        fleet: Option<String>,
         /// Base64 uncompressed P-256 point; enrollment only.
         #[serde(default)]
         public_key: Option<String>,
@@ -202,7 +211,13 @@ pub enum DeviceMessage {
         /// Base64 ECDSA P-256 signature, r||s, over
         /// [`machine_auth_message`] for the challenge.
         signature: String,
+        /// The same by the enrolment key, from who has one.
+        #[serde(default)]
+        key_signature: Option<String>,
     },
+    /// The change that adds the machine to its fleet, signed with the enrolment
+    /// key: the answer to a `join`.
+    Join { statement: String, signature: String },
     /// The machine accepted a viewer: its signed half of the key exchange,
     /// and the stream key wrapped for that viewer alone. `clipboard` is what
     /// the machine's config lets this viewer do with its clipboard ("off",
@@ -294,11 +309,22 @@ pub enum DeviceMessage {
 pub enum DeviceCommand {
     /// Base64 32 random bytes, fresh per connection.
     Challenge { nonce: String },
+    /// To a machine with an enrolment key, after all of its fleet's list in
+    /// `fleet_changes`: what it's called here, and the relay's time (unix
+    /// seconds) for the change it signs. Again, after what's new, when something
+    /// else came first.
+    Join { machine_id: String, time: i64 },
     /// The enrollment went through; `machine_id` is what to send as
     /// `machine` in future hellos. `fleet` is the first change of its fleet's
     /// list and `binding` the HMAC of that under the enrollment code, which
-    /// the machine checks before it pins the fleet.
-    Enrolled { machine_id: String, fleet: hawk_client::statement::Signed, binding: String },
+    /// the machine checks before it pins the fleet. There's none for an
+    /// enrolment key, whose setup file says what that change is.
+    Enrolled {
+        machine_id: String,
+        fleet: hawk_client::statement::Signed,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        binding: Option<String>,
+    },
     /// `audio`: this relay passes the machine's sound on, so it may send
     /// it. A machine never sends it to a relay that didn't say so, whose
     /// dashboards would take it for video.

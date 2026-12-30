@@ -97,12 +97,16 @@ impl Identity {
     /// What the account keeps on the relay for itself is sealed with this
     /// ([`crate::saved`]). It comes from the private key's value alone: the
     /// rest of the PKCS#8 differs between browsers.
+    pub(crate) fn store_key(&self) -> AesKey {
+        AesKey::new(&hkdf(self.private(), &[], "hawk-account-store-v1"))
+    }
+
+    /// The private key's value alone: 32 bytes.
     ///
     /// # Panics
     /// Never: the key was read from the same bytes.
-    pub(crate) fn store_key(&self) -> AesKey {
-        let private = private_value(&self.pkcs8).expect("it was read when this was made");
-        AesKey::new(&hkdf(private, &[], "hawk-account-store-v1"))
+    pub(crate) fn private(&self) -> &[u8] {
+        private_value(&self.pkcs8).expect("it was read when this was made")
     }
 
     /// The private key, for the OS keychain and nowhere else.

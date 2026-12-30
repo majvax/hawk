@@ -10,8 +10,8 @@ use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
 use hawk_client::account::Identity;
 use hawk_client::crypto::{AesKey, counter_nonce, from_base64, hkdf, sha256, to_base64};
-use hawk_client::enrollment::Code;
-use hawk_client::statement;
+use hawk_client::enrollment::{Code, Key};
+use hawk_client::statement::{self, Signed};
 use ring::agreement::{ECDH_P256, EphemeralPrivateKey, UnparsedPublicKey, agree_ephemeral};
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
@@ -43,17 +43,7 @@ impl FakeMachine {
     /// `relay` is its https:// or http:// address, and `code` a registered
     /// enrollment code.
     pub async fn enroll(relay: &str, tls: rustls::ClientConfig, code: &Code, hostname: &str) -> Self {
-        let url = format!("{}/v1/ws", relay.replacen("http", "ws", 1));
-        let connector = Connector::Rustls(Arc::new(tls));
-        let (socket, _) = connect_async_tls_with_config(url, None, true, Some(connector)).await.unwrap();
-        let mut machine = Self {
-            socket,
-            key: Identity::generate(),
-            id: String::new(),
-            stream_key: hawk_client::crypto::random(),
-            shells: false,
-            frames: 0,
-        };
+        let mut machine = Self::connect(relay, tls).await;
         let public = machine.key.public_key().to_vec();
         machine
             .say(json!({
@@ -69,6 +59,67 @@ impl FakeMachine {
         assert!(code.is_for(enrolled["fleet"]["statement"].as_str().unwrap(), enrolled["binding"].as_str().unwrap()));
         machine.id = enrolled["machine_id"].as_str().unwrap().to_owned();
         machine
+    }
+
+    /// Adds itself with an enrolment key. None if the relay hangs up. `proves`
+    /// is the key it signs the challenge with.
+    pub async fn join(
+        relay: &str,
+        tls: rustls::ClientConfig,
+        (key, proves): (&Key, &Key),
+        hostname: &str,
+    ) -> Option<Self> {
+        let mut machine = Self::connect(relay, tls).await;
+        let public = machine.public_key();
+        machine
+            .say(json!({
+                "type": "hello", "machine_id": hostname, "enroll_key": key.public(), "fleet": key.fleet,
+                "public_key": public, "key_storage": "software", "protocol": 13, "sleep": true, "hibernate": true,
+            }))
+            .await;
+        let (mut nonce, mut list) = (Vec::new(), Vec::<Signed>::new());
+        loop {
+            let message = machine.next().await?;
+            match message["type"].as_str().unwrap() {
+                "challenge" => {
+                    nonce = from_base64(message["nonce"].as_str().unwrap()).unwrap();
+                    let challenge = [b"hawk-machine-auth-v1\0".as_slice(), &nonce].concat();
+                    let (proof, with) = (machine.sign_bytes(&challenge), proves.sign_bytes(&challenge));
+                    machine.say(json!({ "type": "proof", "signature": proof, "key_signature": with })).await;
+                }
+                "fleet_changes" => {
+                    list.extend(serde_json::from_value::<Vec<Signed>>(message["changes"].clone()).unwrap());
+                }
+                "join" => {
+                    let id = message["machine_id"].as_str().unwrap();
+                    let change = key.join(&list, id, &public, message["time"].as_i64().unwrap()).unwrap();
+                    machine
+                        .say(json!({ "type": "join", "statement": change.statement, "signature": change.signature }))
+                        .await;
+                }
+                "enrolled" => {
+                    assert!(!nonce.is_empty() && message["binding"].is_null());
+                    assert_eq!(message["fleet"]["statement"], list[0].statement);
+                    machine.id = message["machine_id"].as_str().unwrap().to_owned();
+                    return Some(machine);
+                }
+                other => panic!("a {other} while joining"),
+            }
+        }
+    }
+
+    async fn connect(relay: &str, tls: rustls::ClientConfig) -> Self {
+        let url = format!("{}/v1/ws", relay.replacen("http", "ws", 1));
+        let connector = Connector::Rustls(Arc::new(tls));
+        let (socket, _) = connect_async_tls_with_config(url, None, true, Some(connector)).await.unwrap();
+        Self {
+            socket,
+            key: Identity::generate(),
+            id: String::new(),
+            stream_key: hawk_client::crypto::random(),
+            shells: false,
+            frames: 0,
+        }
     }
 
     pub fn public_key(&self) -> String {

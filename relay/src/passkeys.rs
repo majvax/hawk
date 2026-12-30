@@ -1847,6 +1847,7 @@ mod tests {
             account_refusals: Arc::default(),
             alerts: Arc::new(crate::machine_alerts::Teller::new(None).unwrap()),
             fleets: crate::fleets::Fleets::default(),
+            turns: crate::setup_keys::Turns::default(),
             door: Arc::default(),
             limits: Arc::default(),
             settings: Arc::new(crate::settings::Settings::of(&[("limits.results", "0")])),

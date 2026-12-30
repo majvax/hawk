@@ -37,6 +37,7 @@ mod routes;
 mod saved_scripts;
 mod script_results;
 mod settings;
+mod setup_keys;
 mod sight;
 mod sign_in_alerts;
 mod sms;
@@ -85,6 +86,8 @@ pub struct AppState {
     pub registry: Arc<Registry>,
     pub db: Db,
     pub fleets: fleets::Fleets,
+    /// Of machines that add themselves to one at the same time.
+    pub turns: setup_keys::Turns,
     pub limiter: Arc<LoginLimiter>,
     /// Session cookies get the Secure flag whenever we serve TLS.
     pub secure_cookies: bool,
@@ -543,6 +546,7 @@ async fn run() -> Result<(), String> {
         account_refusals: Arc::default(),
         alerts: Arc::new(machine_alerts::Teller::from_env()?),
         fleets: fleets::Fleets::default(),
+        turns: setup_keys::Turns::default(),
         door: Arc::default(),
         limits: Arc::new(limits),
         settings: Arc::new(settings),
@@ -667,6 +671,7 @@ async fn run() -> Result<(), String> {
         .route("/api/company", get(company::get).delete(company::done))
         .route("/api/fleets", get(fleets::list).post(fleets::create))
         .route("/api/fleets/{id}/changes", get(fleets::read).post(fleets::change))
+        .route("/api/fleets/{id}/setup", get(setup_keys::setup))
         .route("/api/machines/enroll", post(machines::create_enrollment_code))
         .route("/api/machines/{id}", delete(machines::remove).patch(machines::rename))
         .route("/api/machines/{id}/tags", put(machines::tag))

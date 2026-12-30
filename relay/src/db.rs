@@ -1926,7 +1926,8 @@ pub fn create_enrollment_code(
 pub struct EnrollmentOwner {
     pub owner_id: i64,
     pub fleet: String,
-    pub fleet_binding: Vec<u8>,
+    /// None for one that came with an enrolment key.
+    pub fleet_binding: Option<Vec<u8>>,
 }
 
 /// The owner of a usable enrollment code: unknown, used, expired codes and
@@ -1976,13 +1977,14 @@ pub fn hand_over(conn: &Connection, fleet: &str, owner: &str) -> rusqlite::Resul
 }
 
 pub struct NewMachine<'a> {
-    pub code_hash: &'a [u8],
+    /// The code it came with, and its key MACed with that. None if it's in its
+    /// fleet's list by itself.
+    pub code_hash: Option<&'a [u8]>,
+    pub binding: Option<&'a [u8]>,
     pub public_id: &'a str,
     pub hostname: &'a str,
     pub public_key: &'a [u8],
     pub key_storage: &'a str,
-    /// The machine's key, MACed with the enrollment code.
-    pub binding: &'a [u8],
     pub features: Option<&'a str>,
 }
 
@@ -1995,17 +1997,31 @@ pub fn enroll_machine(
     now: i64,
 ) -> rusqlite::Result<Option<(MachineAuth, EnrollmentOwner)>> {
     let tx = conn.unchecked_transaction()?;
-    let Some(owner) = enrollment_code_owner(&tx, machine.code_hash, now)? else { return Ok(None) };
-    tx.execute("DELETE FROM enrollment_codes WHERE code_hash = ?1", [machine.code_hash])?;
+    let Some(code_hash) = machine.code_hash else { return Ok(None) };
+    let Some(owner) = enrollment_code_owner(&tx, code_hash, now)? else { return Ok(None) };
+    tx.execute("DELETE FROM enrollment_codes WHERE code_hash = ?1", [code_hash])?;
+    insert_machine(&tx, machine, owner.owner_id, &owner.fleet, now)?;
+    tx.commit()?;
+    Ok(Some((MachineAuth { public_id: machine.public_id.to_owned(), owner_id: owner.owner_id }, owner)))
+}
+
+/// Of this account, in this top fleet.
+pub fn insert_machine(
+    conn: &Connection,
+    machine: &NewMachine<'_>,
+    owner_id: i64,
+    fleet: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
     let fingerprint = crate::auth::token_hash_bytes(machine.public_key);
-    tx.execute(
+    conn.execute(
         "INSERT INTO machines
              (public_id, owner_id, name, hostname, key_fingerprint, public_key, key_storage, created_at, last_seen_at,
               enroll_code_hash, enroll_binding, features, fleet_id)
          VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?7, ?8, ?9, ?10, ?11)",
         params![
             machine.public_id,
-            owner.owner_id,
+            owner_id,
             machine.hostname,
             fingerprint,
             machine.public_key,
@@ -2014,11 +2030,10 @@ pub fn enroll_machine(
             machine.code_hash,
             machine.binding,
             machine.features,
-            owner.fleet
+            fleet
         ],
     )?;
-    tx.commit()?;
-    Ok(Some((MachineAuth { public_id: machine.public_id.to_owned(), owner_id: owner.owner_id }, owner)))
+    Ok(())
 }
 
 /// The machines of a fleet that its list now has, or hasn't any more: what

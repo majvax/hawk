@@ -29,6 +29,10 @@ pub fn from_base64(text: &str) -> Result<Vec<u8>, CryptoError> {
     STANDARD.decode(text).map_err(|_| CryptoError)
 }
 
+pub fn from_base64_url(text: &str) -> Result<Vec<u8>, CryptoError> {
+    URL_SAFE_NO_PAD.decode(text).map_err(|_| CryptoError)
+}
+
 pub fn to_base64_url(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }

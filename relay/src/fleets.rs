@@ -18,6 +18,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
+use crate::api;
 use crate::audit::{Client, Details, Event, Kind as Audited};
 use crate::auth::{self, CurrentUser, SteppedUp};
 use crate::db;
@@ -98,6 +99,15 @@ pub struct Sender {
     pub email: String,
 }
 
+/// A machine that adds itself.
+pub struct Joining<'a> {
+    /// The enrolment key's public half (base64).
+    pub with: &'a str,
+    /// What the relay calls the machine, and its key (base64).
+    pub id: &'a str,
+    pub key: &'a str,
+}
+
 type Kept = rusqlite::Result<Result<Arc<Fleet>, Problem>>;
 
 impl Fleets {
@@ -165,6 +175,45 @@ impl Fleets {
             return Ok(Err(Problem::Behind));
         }
         let tx = conn.unchecked_transaction()?;
+        keep(&tx, &fleet, change)?;
+        tx.commit()?;
+        Ok(Ok(self.remember(fleet)))
+    }
+
+    /// The same for a machine that adds itself. `insert` puts it among the
+    /// relay's machines, in the same transaction.
+    pub fn join(
+        &self,
+        conn: &Connection,
+        joining: &Joining,
+        id: &str,
+        change: &Signed,
+        now: i64,
+        insert: impl FnOnce() -> rusqlite::Result<()>,
+    ) -> Kept {
+        let Some(fleet) = self.get(conn, id)? else { return Ok(Err(Problem::Missing)) };
+        if fleet.number >= MAX_CHANGES {
+            return Ok(Err(Problem::Full));
+        }
+        let fields = hawk_client::statement::parse(&change.statement, "hawk-fleet-v1").unwrap_or_default();
+        let wanted = [("change", "add-machine"), ("by", joining.with), ("id", joining.id), ("key", joining.key)];
+        if wanted.iter().any(|(name, value)| fields.get(name) != Some(value)) {
+            return Ok(Err(Problem::NotTheirs));
+        }
+        let mut fleet = Fleet::clone(&fleet);
+        if let Err(why) = fleet.add(change) {
+            return Ok(Err(Problem::Refused(why)));
+        }
+        // Whoever has the key signs whatever time they like, so one that's over
+        // could go on.
+        if fleet.time > now + AHEAD {
+            return Ok(Err(Problem::Ahead));
+        }
+        if fleet.time < now - AHEAD {
+            return Ok(Err(Problem::Behind));
+        }
+        let tx = conn.unchecked_transaction()?;
+        insert()?;
         keep(&tx, &fleet, change)?;
         tx.commit()?;
         Ok(Ok(self.remember(fleet)))
@@ -442,8 +491,11 @@ pub async fn change(
     let sender = sender(&state, &current).await?;
     let (fleets, signed, by_email) = (state.fleets.clone(), change.clone(), sender.email.clone());
     let (limits, limited, user_id) = (state.limits.clone(), state.settings.now(), current.user.id);
-    let takes_over = hawk_client::statement::parse(&change.statement, "hawk-fleet-v1")
-        .is_some_and(|fields| fields.get("change") == Some(&"take-over"));
+    let fields = hawk_client::statement::parse(&change.statement, "hawk-fleet-v1").unwrap_or_default();
+    let takes_over = fields.get("change") == Some(&"take-over");
+    if fields.get("change") == Some(&"add-key") && !api::email_verified(&state, current.account) {
+        return Err(ApiError::Conflict("confirm your email address first: check your inbox".into()));
+    }
     let done = state
         .db
         .call(move |conn| {
@@ -469,39 +521,53 @@ pub async fn change(
             Ok(Ok(Done { before, after, gone, users, events, notices }))
         })
         .await??;
+    tell(&state, done, &change, current.user.id, &client).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
 
-    let by = current.user.id;
+/// Has the machines and everyone it's about go by the fleet's newest change,
+/// which is this account's, and writes down what's different.
+pub async fn tell(state: &AppState, done: Done, change: &Signed, by: i64, client: &Client) -> rusqlite::Result<()> {
     let owner_id = done.users.get(&done.after.owner).copied();
     let owner = owner_id.unwrap_or(by);
     // The machines first: whoever has something new by it may ask them at
     // once. Those taken out too, which nobody else would tell.
     let taken_out = done.before.machines.keys().filter(|machine| !done.after.machines.contains_key(*machine));
-    state.registry.fleet_changed(done.after.machines.keys().chain(taken_out), &change, owner_id);
+    state.registry.fleet_changed(done.after.machines.keys().chain(taken_out), change, owner_id);
     for (machine, name) in &done.gone {
         state.registry.remove_machine(machine);
         let removed = Event::new(Audited::MachineRemoved).by(by).on(machine, Some(name.clone()), owner);
-        state.audit.record(removed.client(&client));
+        state.audit.record(removed.client(client));
     }
     for user in done.users.values() {
-        refresh(&state, *user).await?;
+        refresh(state, *user).await?;
     }
     for event in done.events {
-        state.audit.record(event.by(by).client(&client));
+        state.audit.record(event.by(by).client(client));
     }
-    fleet_notices::tell(&state, done.notices).await;
+    fleet_notices::tell(state, done.notices).await;
     state.shares_changed.notify_one();
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
-struct Done {
-    before: Arc<Fleet>,
-    after: Arc<Fleet>,
+pub struct Done {
+    pub before: Arc<Fleet>,
+    pub after: Arc<Fleet>,
     /// Machines that aren't in it any more, with their names.
-    gone: Vec<(String, String)>,
+    pub gone: Vec<(String, String)>,
     /// Those it's about, or was, by key.
-    users: HashMap<String, i64>,
-    events: Vec<Event>,
-    notices: Vec<Notice>,
+    pub users: HashMap<String, i64>,
+    pub events: Vec<Event>,
+    pub notices: Vec<Notice>,
+}
+
+/// A machine added itself with the key called `key`.
+pub fn enrolled_with(machine: &str, name: &str, key: &str, owner: i64) -> Event {
+    Event::new(Audited::MachineEnrolled).on(machine, Some(name.to_owned()), owner).details(Details::name(key))
+}
+
+pub fn to_base64(bytes: &[u8]) -> String {
+    BASE64.encode(bytes)
 }
 
 /// What the log says is different: shares, and what [`fleet_events`] adds.
@@ -683,6 +749,13 @@ fn fleet_events(
             let details = Details { value: Some(own_text(&fleet.own, after)), ..Details::name(&fleet.name) };
             events.push(named(Audited::OwnPermissionsChanged, &fleet.name).details(details));
         }
+    }
+    for (_, key) in after.keys.iter().filter(|(id, _)| !before.keys.contains_key(*id)) {
+        let details = Details { expires_at: Some(key.until), value: Some(key.machines.to_string()), ..Details::name(&key.name) };
+        events.push(named(Audited::EnrollmentKeyMade, &key.name).details(details));
+    }
+    for (_, key) in before.keys.iter().filter(|(id, _)| !after.keys.contains_key(*id)) {
+        events.push(named(Audited::EnrollmentKeyStopped, &key.name));
     }
     let fleets_gone = before.fleets.iter().filter(|(id, _)| !after.fleets.contains_key(*id));
     events.extend(fleets_gone.map(|(_, fleet)| named(Audited::FleetRemoved, &fleet.name)));

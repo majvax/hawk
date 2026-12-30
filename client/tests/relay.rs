@@ -17,7 +17,7 @@ use hawk_client::api::{Api, ApiError, Compatibility, LogIn, OperatorsSee, RelayA
 use hawk_client::account::Identity;
 use hawk_client::client::{Client, News, Numbers, Settings};
 use hawk_client::crypto::{AesKey, counter_nonce, from_base64, to_base64};
-use hawk_client::enrollment::Code;
+use hawk_client::enrollment::{Code, Key};
 use hawk_client::fleet::{Fleet, Permissions};
 use hawk_client::fleets::{self, FleetError, List, Made};
 use hawk_client::protocol::{Command, Event, InputEvent, Machine};
@@ -707,6 +707,73 @@ async fn the_relay_takes_what_who_may_signs() {
         }
     }
     assert!(fleets::read(&theirs, &list.fleet.id, None, 0).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn machines_add_themselves_with_one_file() {
+    let relay = Relay::start_with(&[("HAWK_SETTINGS", "limits.machines=42")]);
+    let api = relay.api(Some(relay.pin));
+    let me = sign_up(&relay, &api).await.identity;
+    let mut list = fleets::own(&api, &me, EMAIL, now()).await.unwrap();
+    assert_eq!(fleets::relay_pin(&api, &list).await.unwrap(), Some(relay.pin.to_string()));
+    let place = fleets::new_id();
+    let top = list.fleet.id.clone();
+    let inner = [("id", place.as_str()), ("name", "Classroom"), ("parent", &top)];
+    fleets::change(&api, &me, &mut list, now(), "add-fleet", &inner).await.unwrap();
+    let mut terms = fleets::KeyTerms { name: "Laptops".into(), into: place.clone(), machines: 30, until: now() + 3600 };
+    let key = fleets::add_key(&api, &me, &mut list, now(), &terms).await.unwrap();
+
+    // All at once.
+    let join = |key: &Key, proves: &Key, name: String| {
+        let (address, tls, texts) = (relay.address.clone(), relay.tls(), [key.to_string(), proves.to_string()]);
+        async move {
+            let [key, proves] = texts.map(|text| Key::parse(&text).unwrap());
+            FakeMachine::join(&address, tls, (&key, &proves), &name).await
+        }
+    };
+    let joining: Vec<_> = (0..30).map(|number| tokio::spawn(join(&key, &key, format!("PC-{number}")))).collect();
+    let mut machines = Vec::new();
+    for machine in joining {
+        machines.push(tokio::time::timeout(Duration::from_secs(60), machine).await.unwrap().unwrap().unwrap());
+    }
+    list = fleets::read(&api, &top, None, 0).await.unwrap();
+    assert_eq!(list.fleet.machines.len(), 30);
+    for machine in &machines {
+        let there = &list.fleet.machines[&machine.id];
+        assert_eq!((&there.key, &there.fleet), (&machine.public_key(), &place));
+    }
+    // It's as many as it was for.
+    assert!(join(&key, &key, "ONE-MORE".into()).await.is_none());
+    let (_sender, mut receiver) = socket::connect(&api).await.unwrap();
+    let Event::Snapshot { machines: shown, .. } = next_event(&mut receiver).await else { panic!("no snapshot first") };
+    assert!(shown.len() == 30 && shown.iter().all(|machine| machine.fleet.as_ref() == Some(&top)));
+    trust::check(&me, &shown[0], &list.fleet, Some(me.public_key())).unwrap();
+
+    // Another key of the same fleet, which has to be held and not only known.
+    terms = fleets::KeyTerms { name: "Desks".into(), into: top.clone(), machines: 30, ..terms };
+    let second = fleets::add_key(&api, &me, &mut list, now(), &terms).await.unwrap();
+    assert!(join(&second, &key, "KNOWS".into()).await.is_none());
+    let one = join(&second, &second, "DESK".into()).await.unwrap();
+    // Removed, it comes back with the same file.
+    list = fleets::read(&api, &top, None, 0).await.unwrap();
+    fleets::change(&api, &me, &mut list, now(), "remove-machine", &[("id", &one.id)]).await.unwrap();
+    assert!(join(&second, &second, "DESK".into()).await.is_some());
+    // Not past what the relay lets them have, and not once it's stopped.
+    for number in 0..11 {
+        assert!(join(&second, &second, format!("DESK-{number}")).await.is_some());
+    }
+    assert!(join(&second, &second, "TOO-MANY".into()).await.is_none());
+    list = fleets::read(&api, &top, None, 0).await.unwrap();
+    let (id, _) = list.fleet.keys.iter().find(|(_, key)| key.name == "Desks").unwrap();
+    let id = id.clone();
+    fleets::change(&api, &me, &mut list, now(), "remove-machine", &[("id", &machines[0].id)]).await.unwrap();
+    fleets::change(&api, &me, &mut list, now(), "remove-key", &[("id", &id)]).await.unwrap();
+    assert!(join(&second, &second, "STOPPED".into()).await.is_none());
+
+    let events: Value = api.get("/api/audit").await.unwrap();
+    let kinds = events.to_string();
+    assert!(kinds.contains("enrollment_key_made") && kinds.contains("enrollment_key_stopped") && kinds.contains("Desks"));
 }
 
 /// What a company's relay was told at its install, made by its first

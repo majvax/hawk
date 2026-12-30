@@ -30,6 +30,7 @@ use crate::error::ApiError;
 use crate::fleet_notices;
 use crate::fleets;
 use crate::script_results;
+use crate::setup_keys::{self, Newcomer};
 use crate::waiting_scripts;
 use crate::metrics::{METRICS, Peer};
 use crate::protocol::{
@@ -41,6 +42,7 @@ use crate::protocol::{
 };
 use crate::registry::{
     Answer, DashboardHandle, DeviceInfo, DeviceOutbound, Outbound, RESTART_GRACE, Registry, StepUp, StreamDisplays, StreamQuality,
+    in_parts,
 };
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -70,6 +72,8 @@ pub async fn device_socket(
 
 /// Signing happens in the machine's TPM, which can take a moment.
 const PROOF_TIMEOUT: Duration = Duration::from_secs(10);
+/// For a machine to go through all of a fleet's list, on a slow line.
+const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How often a connected machine is pinged, and how long one may then stay
 /// silent. A machine that goes to sleep or loses its network says nothing, and a
@@ -88,12 +92,16 @@ type DeviceStream = futures_util::stream::SplitStream<WebSocket>;
 enum Claim {
     Existing { public_id: String, owner_id: i64, public_key: Vec<u8> },
     Enroll { code_hash: Vec<u8>, public_key: Vec<u8>, key_storage: String, binding: Vec<u8> },
+    /// With the enrolment key `with` (base64) of the fleet with that id.
+    Join { fleet: String, with: String, public_key: Vec<u8>, key_storage: String },
 }
 
 impl Claim {
     fn public_key(&self) -> &[u8] {
         match self {
-            Self::Existing { public_key, .. } | Self::Enroll { public_key, .. } => public_key,
+            Self::Existing { public_key, .. } | Self::Enroll { public_key, .. } | Self::Join { public_key, .. } => {
+                public_key
+            }
         }
     }
 }
@@ -104,6 +112,8 @@ enum Refusal {
     Unknown,
     /// Its owner has as many machines as they may (crate::limits).
     Full,
+    /// Too many add themselves at once.
+    Busy,
     Server(rusqlite::Error),
 }
 
@@ -117,33 +127,41 @@ impl From<rusqlite::Error> for Refusal {
 struct HelloClaim {
     machine: Option<String>,
     enroll_code_hash: Option<String>,
+    enroll_key: Option<String>,
+    fleet: Option<String>,
     public_key: Option<String>,
     key_storage: Option<String>,
     binding: Option<String>,
 }
 
 async fn resolve_claim(state: &AppState, hello: HelloClaim) -> Result<Claim, Refusal> {
-    let HelloClaim { machine, enroll_code_hash, public_key, key_storage, binding } = hello;
+    let HelloClaim { machine, enroll_code_hash, enroll_key, fleet, public_key, key_storage, binding } = hello;
     if let Some(public_id) = machine {
         let lookup = public_id.clone();
         let key = state.db.call(move |conn| db::machine_key(conn, &lookup)).await?.ok_or(Refusal::Unknown)?;
         return Ok(Claim::Existing { public_id, owner_id: key.owner_id, public_key: key.public_key });
     }
 
-    let (Some(code_hash), Some(public_key), Some(key_storage), Some(binding)) =
-        (enroll_code_hash, public_key, key_storage, binding)
-    else {
-        return Err(Refusal::Malformed);
-    };
+    let (Some(public_key), Some(key_storage)) = (public_key, key_storage) else { return Err(Refusal::Malformed) };
     let public_key = BASE64.decode(public_key).map_err(|_| Refusal::Malformed)?;
-    if !e2e::is_public_key(&public_key) {
+    if !e2e::is_public_key(&public_key) || (key_storage != "tpm" && key_storage != "software") {
         return Err(Refusal::Malformed);
     }
+    if let Some((with, fleet)) = enroll_key.zip(fleet) {
+        let (fleets, key, id, now) = (state.fleets.clone(), with.clone(), fleet.clone(), auth::now());
+        let works = move |conn: &rusqlite::Connection| match fleets.get(conn, &id)? {
+            Some(fleet) => setup_keys::works(conn, &fleet, &key, now),
+            None => Ok(false),
+        };
+        return if state.db.call(works).await? {
+            Ok(Claim::Join { fleet, with, public_key, key_storage })
+        } else {
+            Err(Refusal::Unknown)
+        };
+    }
+    let (Some(code_hash), Some(binding)) = (enroll_code_hash, binding) else { return Err(Refusal::Malformed) };
     let binding = BASE64.decode(binding).map_err(|_| Refusal::Malformed)?;
     if binding.len() != BINDING_LEN {
-        return Err(Refusal::Malformed);
-    }
-    if key_storage != "tpm" && key_storage != "software" {
         return Err(Refusal::Malformed);
     }
     let code_hash = BASE64.decode(code_hash).map_err(|_| Refusal::Malformed)?;
@@ -194,6 +212,66 @@ async fn send_command(sink: &mut DeviceSink, command: &DeviceCommand) -> bool {
     }
 }
 
+/// Sends a machine its fleet's changes after the first `known`, and has it sign
+/// the one that adds it. Gives back that, and the newest it was sent.
+async fn ask_to_join(
+    state: &AppState,
+    (sink, stream): (&mut DeviceSink, &mut DeviceStream),
+    new: &Newcomer,
+    known: u64,
+    limit: Duration,
+) -> Result<(hawk_client::statement::Signed, u64), Refusal> {
+    let id = new.fleet.clone();
+    let changes = state.db.call(move |conn| fleets::changes(conn, &id, known)).await?;
+    for part in in_parts(&changes) {
+        if !send_command(sink, &part).await {
+            return Err(Refusal::Malformed);
+        }
+    }
+    if !send_command(sink, &DeviceCommand::Join { machine_id: new.id.clone(), time: auth::now() }).await {
+        return Err(Refusal::Malformed);
+    }
+    match next_device_message(stream, limit).await {
+        Some(DeviceMessage::Join { statement, signature }) => {
+            Ok((hawk_client::statement::Signed { statement, signature }, known + changes.len() as u64))
+        }
+        _ => Err(Refusal::Malformed),
+    }
+}
+
+/// Has a machine add itself. By the time it signed for the first time it went
+/// through the whole list, which nobody should wait for: only then it takes its
+/// turn, and signs again if somebody else had it.
+async fn join(
+    state: &AppState,
+    sink: &mut DeviceSink,
+    stream: &mut DeviceStream,
+    new: Newcomer,
+    client: &Client,
+) -> Result<MachineAuth, Refusal> {
+    let new = Arc::new(new);
+    let (mut change, mut known) = ask_to_join(state, (sink, stream), &new, 0, LIST_TIMEOUT).await?;
+    let mut turn = state.turns.take(&new.fleet);
+    for _ in 0..setup_keys::TRIES {
+        if turn.is_some() {
+            match setup_keys::add(state, &new, change, client).await? {
+                Ok(machine) => return Ok(machine),
+                Err(setup_keys::Refused::Full) => return Err(Refusal::Full),
+                Err(setup_keys::Refused::No(why)) => {
+                    warn!(?why, "relay: a machine couldn't add itself");
+                    return Err(Refusal::Unknown);
+                }
+                // Somebody changed the fleet meanwhile.
+                Err(setup_keys::Refused::Again) => {}
+            }
+        } else {
+            turn = Some(state.turns.wait(&new.fleet).await.ok_or(Refusal::Busy)?);
+        }
+        (change, known) = ask_to_join(state, (sink, stream), &new, known, PROOF_TIMEOUT).await?;
+    }
+    Err(Refusal::Busy)
+}
+
 /// Runs hello -> challenge -> proof. Returns the authenticated machine, who
 /// it was enrolled for if this connection enrolled it, and what it said
 /// about itself.
@@ -201,12 +279,15 @@ async fn authenticate_device(
     state: &AppState,
     sink: &mut DeviceSink,
     stream: &mut DeviceStream,
+    client: &Client,
 ) -> Result<(MachineAuth, Option<EnrollmentOwner>, DeviceInfo), Refusal> {
     let Some(DeviceMessage::Hello {
         machine_id: hostname,
         machine,
         fleet_number,
         enroll_code_hash,
+        enroll_key,
+        fleet,
         public_key,
         key_storage,
         binding,
@@ -233,20 +314,29 @@ async fn authenticate_device(
     let info = DeviceInfo { version, protocol: protocol.unwrap_or(0), sleep, hibernate, scripts, fleet_number, address: Address(None) };
     let features = features.map(|features| features_text(&features));
     let claim =
-        resolve_claim(state, HelloClaim { machine, enroll_code_hash, public_key, key_storage, binding }).await?;
+        resolve_claim(state, HelloClaim { machine, enroll_code_hash, enroll_key, fleet, public_key, key_storage, binding })
+            .await?;
 
     let mut nonce = [0u8; 32];
     getrandom::fill(&mut nonce).expect("OS random number generator unavailable");
     if !send_command(sink, &DeviceCommand::Challenge { nonce: BASE64.encode(nonce) }).await {
         return Err(Refusal::Malformed);
     }
-    let Some(DeviceMessage::Proof { signature }) = next_device_message(stream, PROOF_TIMEOUT).await else {
+    let Some(DeviceMessage::Proof { signature, key_signature }) = next_device_message(stream, PROOF_TIMEOUT).await else {
         return Err(Refusal::Malformed);
     };
     let signature = BASE64.decode(signature).map_err(|_| Refusal::Malformed)?;
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, claim.public_key())
         .verify(&machine_auth_message(&nonce), &signature)
         .map_err(|_| Refusal::Unknown)?;
+    // Whoever only knows a key's public half isn't sent the fleet's list.
+    if let Claim::Join { with, .. } = &claim {
+        let signature = BASE64.decode(key_signature.unwrap_or_default()).map_err(|_| Refusal::Malformed)?;
+        let with = BASE64.decode(with).map_err(|_| Refusal::Malformed)?;
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, with)
+            .verify(&machine_auth_message(&nonce), &signature)
+            .map_err(|_| Refusal::Unknown)?;
+    }
 
     let now = auth::now();
     match claim {
@@ -263,12 +353,12 @@ async fn authenticate_device(
                 .db
                 .call(move |conn| {
                     let machine = db::NewMachine {
-                        code_hash: &code_hash,
+                        code_hash: Some(&code_hash),
                         public_id: &public_id,
                         hostname: &hostname,
                         public_key: &public_key,
                         key_storage: &key_storage,
-                        binding: &binding,
+                        binding: Some(&binding),
                         features: features.as_deref(),
                     };
                     limits.enroll(conn, &limited, &machine, now)
@@ -280,13 +370,23 @@ async fn authenticate_device(
             let (machine, owner) = enrolled;
             Ok((machine, Some(owner), info))
         }
+        Claim::Join { fleet, with, public_key, key_storage } => {
+            let id = uuid::Uuid::new_v4().to_string();
+            let new = Newcomer { fleet: fleet.clone(), with, id, hostname, public_key, key_storage, features };
+            let machine = join(state, sink, stream, new, client).await?;
+            let owner = EnrollmentOwner { owner_id: machine.owner_id, fleet, fleet_binding: None };
+            Ok((machine, Some(owner), info))
+        }
     }
 }
 
 async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr, address: Address) {
     let (mut sink, mut stream) = socket.split();
 
-    let (machine, enrolled, info) = match authenticate_device(&state, &mut sink, &mut stream).await {
+    // What it does is from its own address.
+    let client = Client { ip: Some(peer.ip().to_canonical().to_string()), user_agent: None };
+
+    let (machine, enrolled, info) = match authenticate_device(&state, &mut sink, &mut stream, &client).await {
         Ok(result) => result,
         Err(Refusal::Malformed) => {
             warn!("relay: device sent a malformed or incomplete handshake, closing");
@@ -301,6 +401,11 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr, add
         Err(Refusal::Full) => {
             warn!("relay: rejected a new machine: its owner has as many as they may");
             let _ = sink.send(close(1008, "too many machines")).await;
+            return;
+        }
+        Err(Refusal::Busy) => {
+            warn!("relay: too many machines add themselves at once: one has to come back");
+            let _ = sink.send(close(1013, "try again later")).await;
             return;
         }
         Err(Refusal::Server(error)) => {
@@ -325,24 +430,25 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr, add
         let enrolled = DeviceCommand::Enrolled {
             machine_id: machine_id.clone(),
             fleet: first,
-            binding: BASE64.encode(&owner.fleet_binding),
+            binding: owner.fleet_binding.as_ref().map(|binding| BASE64.encode(binding)),
         };
         if !send_command(&mut sink, &enrolled).await {
             return;
         }
-        // The owner's doing, from the machine's address.
-        let client = Client { ip: Some(peer.ip().to_canonical().to_string()), user_agent: None };
-        let id = machine_id.clone();
-        let name = state.db.call(move |conn| db::machine_name(conn, &id)).await.ok().flatten();
-        state.audit.record(
-            audit::Event::new(Kind::MachineEnrolled)
-                .by(machine.owner_id)
-                .on(&machine_id, name, machine.owner_id)
-                .client(&client),
-        );
-        // The new machine shows up on its owner's open dashboards.
-        if let Err(error) = fleets::refresh(&state, machine.owner_id).await {
-            error!(%error, "relay: showing a newly enrolled machine failed");
+        // One that added itself is in the log, and shown, already.
+        if owner.fleet_binding.is_some() {
+            let id = machine_id.clone();
+            let name = state.db.call(move |conn| db::machine_name(conn, &id)).await.ok().flatten();
+            state.audit.record(
+                audit::Event::new(Kind::MachineEnrolled)
+                    .by(machine.owner_id)
+                    .on(&machine_id, name, machine.owner_id)
+                    .client(&client),
+            );
+            // The new machine shows up on its owner's open dashboards.
+            if let Err(error) = fleets::refresh(&state, machine.owner_id).await {
+                error!(%error, "relay: showing a newly enrolled machine failed");
+            }
         }
     }
 

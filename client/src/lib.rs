@@ -41,6 +41,7 @@ pub mod relay_settings;
 pub mod results;
 pub mod saved;
 pub mod session;
+pub mod setup_file;
 pub mod socket;
 pub mod statement;
 pub mod tls;
