@@ -272,7 +272,7 @@ pub async fn list_factors(
             })
             .collect(),
         recovery_codes_left,
-        required: current.account.mfa_required,
+        required: current.mfa_required,
     }))
 }
 
@@ -402,7 +402,7 @@ pub async fn remove_factor(
 ) -> Result<StatusCode, ApiError> {
     let user_id = current.user.id;
     let keep = current.session_id;
-    let required = current.account.mfa_required;
+    let required = current.mfa_required;
     let outcome = state
         .db
         .call(move |conn| {

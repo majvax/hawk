@@ -40,6 +40,7 @@ use crate::mail;
 use crate::mfa::{self, Answer, Proof};
 use crate::passkeys::Ceremony;
 use crate::relay_groups::Permission;
+use crate::settings::TWO_FACTOR;
 use crate::sign_in_alerts::{self, News};
 use crate::trusted_devices;
 
@@ -72,7 +73,7 @@ impl UserView {
             relay: user.powers.names(),
             mfa: account.mfa,
             email_verified: email_verified(state, account),
-            mfa_setup_required: account.mfa_required && !account.mfa,
+            mfa_setup_required: state.settings.now().on(TWO_FACTOR) && !account.mfa,
             passkeys: account.passkeys,
             passkey_rp_id: state.passkeys.rp_id().map(str::to_owned),
         }

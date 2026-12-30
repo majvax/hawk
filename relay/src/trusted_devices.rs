@@ -33,6 +33,7 @@ use crate::audit::{Client, Details, Event, Kind};
 use crate::auth::{self, CurrentUser};
 use crate::db::{self, SessionOrigin};
 use crate::error::ApiError;
+use crate::settings::TRUSTED_BROWSERS;
 use crate::sign_in_alerts::Place;
 
 /// The longest a browser can be trusted, and how long it is unless the
@@ -55,12 +56,17 @@ pub struct DeviceView {
     pub current: bool,
 }
 
+/// How long a browser stays trusted; 0 when that's off.
+fn days(state: &AppState) -> i64 {
+    i64::from(state.settings.now().number(TRUSTED_BROWSERS)).min(MAX_DAYS)
+}
+
 /// For how many days the browser signing in can be trusted, if at all.
 pub async fn offered(state: &AppState, headers: &HeaderMap) -> Result<Option<i64>, ApiError> {
     if state.allowed_origins.of_request(headers).is_some() {
         return Ok(None);
     }
-    let days = state.db.call(db::trusted_device_days).await?;
+    let days = days(state);
     Ok((days > 0).then_some(days))
 }
 
@@ -89,11 +95,11 @@ pub async fn trust(
     let hash = auth::token_hash(&token);
     // A browser holds one token, so the one before is of no more use.
     let replaces = jar.get(auth::DEVICE_COOKIE).map(|cookie| auth::token_hash(cookie.value()));
-    let (from, now) = (origin.clone(), auth::now());
+    let (from, days, now) = (origin.clone(), days(state), auth::now());
     let expires_at = state
         .db
         .call(move |conn| {
-            let Some((id, expires_at)) = db::trust_device(conn, user_id, &hash, replaces.as_deref(), &from, now)? else {
+            let Some((id, expires_at)) = db::trust_device(conn, user_id, &hash, replaces.as_deref(), &from, days, now)? else {
                 return Ok(None);
             };
             db::set_session_device(conn, &session_hash, id)?;
@@ -453,6 +459,23 @@ mod tests {
         assert_eq!(browsers[1].devices(&state).await.len(), usize::try_from(MAX_DEVICES).unwrap());
         assert!(!Browser { device: old, ..Browser::new(1) }.trusted(&state).await);
         assert!(browsers[2].trusted(&state).await);
+    }
+
+    /// What was said at the install counts, as long as nobody changed it.
+    #[tokio::test]
+    async fn how_long_goes_by_what_setup_was_told() {
+        for (said, offered) in [("7", json!(7)), ("0", Value::Null)] {
+            let (state, _events) = state().await;
+            let env = |name: &str| (name == "HAWK_SETTINGS").then(|| format!("{TRUSTED_BROWSERS}={said}"));
+            let settings = crate::settings::Settings::load(&state.db, env).await.unwrap();
+            let state = AppState { settings: std::sync::Arc::new(settings), ..state };
+            let mut browser = Browser::new(1);
+            assert_eq!(browser.password(&state).await["rememberDays"], offered);
+            browser.sign_in(&state, 0, true).await;
+            let left = state.db.call(|conn| db::list_trusted_devices(conn, 1, 0, 0)).await.unwrap();
+            let days: Vec<_> = left.iter().map(|one| (one.expires_at - one.created_at) / (24 * 3600)).collect();
+            assert_eq!(days, if said == "0" { vec![] } else { vec![7] });
+        }
     }
 
     #[tokio::test]

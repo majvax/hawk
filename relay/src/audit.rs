@@ -1044,7 +1044,8 @@ pub(crate) mod tests {
             user: db::User { id: user_id, email: format!("user{user_id}@example.com"), powers },
             session_id: user_id,
             step_up_at: None,
-            account: AccountFlags { mfa: false, email_verified: true, mfa_required: false, passkeys: false },
+            account: AccountFlags { mfa: false, email_verified: true, passkeys: false },
+            mfa_required: false,
         }
     }
 
