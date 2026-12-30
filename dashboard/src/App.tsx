@@ -276,7 +276,7 @@ function Console({
       {/* The machines page stays mounted so switching tabs doesn't drop a
           live view. */}
       <main className="view fixed" hidden={tab !== "machines"}>
-        <MachinesPage dashboard={dashboard} identity={identity} visible={tab === "machines"} />
+        <MachinesPage dashboard={dashboard} identity={identity} visible={tab === "machines"} onFleets={() => setTab("fleets")} />
       </main>
       {/* So does a group that's half made. */}
       <main className="view fixed" hidden={tab !== "fleets"}>

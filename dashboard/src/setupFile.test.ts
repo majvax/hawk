@@ -23,6 +23,21 @@ test("writes what hawk-setup reads", () => {
   });
 });
 
+test("and for many machines", () => {
+  const key = { code: "hawk-key-1.f1.a-b_c.Dd", expiresAt: 1800000000, relayPin: null };
+  expect(setupFile(key, "relay.example.com", { "remote.loosen": "auto" }).text).toBe(`{
+  "hawkSetup": 1,
+  "relay": "relay.example.com",
+  "pin": null,
+  "code": "hawk-key-1.f1.a-b_c.Dd",
+  "expiresAt": 1800000000,
+  "settings": {
+    "remote.loosen": "auto"
+  }
+}
+`);
+});
+
 test("an IPv6 relay still makes a file name", () => {
   expect(setupFile(enrollment, "[2001:db8::1]:8443").name).toBe("hawk-setup--2001-db8-1-8443.json");
 });

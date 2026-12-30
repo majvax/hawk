@@ -7,6 +7,7 @@ import { randomBytes, sign, toBase64 } from "./crypto.js";
 import { Fleet, type Refusal, Refused, createFleet } from "./fleet.js";
 import type { Identity } from "./keys.js";
 import { newestChange, rememberChange } from "./keystore.js";
+import { makeSetupKey } from "./setupKey.js";
 
 // How often a change is made again because somebody else's came first.
 const TRIES = 5;
@@ -246,6 +247,26 @@ export async function addMachine(identity: Identity, machine: Machine, { fleet, 
     ],
     ask,
   );
+}
+
+// Makes a key that machines add themselves with. What this gives back is the
+// only place its text is.
+export async function addKey(
+  identity: Identity,
+  { fleet, into }: Into,
+  terms: { name: string; machines: number; until: number },
+): Promise<{ text: string; made: Made }> {
+  const { first } = await readList(identity, fleet);
+  const { text, publicKey } = await makeSetupKey(fleet, first);
+  const made = await change(identity, fleet, "add-key", [
+    ["id", newId()],
+    ["name", terms.name],
+    ["key", publicKey],
+    ["into", into],
+    ["machines", String(terms.machines)],
+    ["until", String(terms.until)],
+  ]);
+  return { text, made };
 }
 
 export async function removeMachine(identity: Identity, machine: Machine): Promise<void> {

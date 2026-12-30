@@ -488,6 +488,11 @@ export const fleetChanges = (id: string, after: number) =>
 export const changeFleet = (id: string, change: SignedStatement, ask: boolean) =>
   request<void>("POST", fleetPath(id), change, ask);
 
+// What a setup file has besides its key. Refused to whoever can't add machines
+// there.
+export const fleetSetup = (id: string) =>
+  request<Pick<EnrollmentCode, "relayPin">>("GET", `/api/fleets/${encodeURIComponent(id)}/setup`);
+
 export const registerEnrollmentCode = (codeHash: string, fleet: string, into: string, fleetBinding: string) =>
   request<Omit<EnrollmentCode, "code">>("POST", "/api/machines/enroll", { codeHash, fleet, into, fleetBinding });
 export const renameMachine = (id: string, name: string) => request<void>("PATCH", machinePath(id), { name });

@@ -49,6 +49,7 @@ import { HandOver, Offered } from "./HandOver.js";
 import { OwnPermissions } from "./OwnPermissions.js";
 import { PermissionPicker } from "./PermissionPicker.js";
 import { Proposals, ProposedNote, SecondPersonRule, TakesAnother } from "./Proposals.js";
+import { SetupFiles } from "./SetupFiles.js";
 import { Waiting } from "./Waiting.js";
 
 const ALL_FIT = (): boolean => true;
@@ -69,6 +70,12 @@ interface Shown {
   busy: boolean;
   onChange: Change;
   onOpen: (kind: Open["kind"], id: string) => void;
+}
+
+// To make changes that are more than one.
+interface Signing {
+  identity: Identity;
+  onChanged: () => Promise<void>;
 }
 
 const holds = ({ fleet, me }: Pick<Shown, "fleet" | "me">, place: Place, permission: string): boolean =>
@@ -189,7 +196,7 @@ export function FleetsPage({
           const code = await createEnrollment(identity, { fleet: fleet.id, into: id });
           setEnrollment({ code, into: fleet.fleets.get(id)?.name ?? "" });
         });
-      return <FleetPane key={id} {...props} id={id} onEnroll={() => void enroll()} />;
+      return <FleetPane key={id} {...props} id={id} identity={identity} onChanged={refresh} onEnroll={() => void enroll()} />;
     }
     return kind === "group" ? (
       <GroupPane key={id} {...props} id={id} covers={[]} />
@@ -329,7 +336,13 @@ function TopFleet({
 
 // --- A fleet ----------------------------------------------------------------------
 
-function FleetPane({ id, onEnroll, ...shown }: Shown & { id: string; onEnroll: () => void }): JSX.Element {
+function FleetPane({
+  id,
+  identity,
+  onChanged,
+  onEnroll,
+  ...shown
+}: Shown & Signing & { id: string; onEnroll: () => void }): JSX.Element {
   const { fleet, me, machines, busy, onChange, onOpen } = shown;
   const place: Place = `fleet:${id}`;
   const { name, parent } = fleet.fleets.get(id) ?? { name: "", parent: null };
@@ -475,6 +488,10 @@ function FleetPane({ id, onEnroll, ...shown }: Shown & { id: string; onEnroll: (
             </table>
           </div>
         </div>
+
+        {may("machines.add") && (
+          <SetupFiles fleet={fleet} id={id} identity={identity} me={me} busy={busy} onChanged={onChanged} />
+        )}
 
         {may("access.see") && (
           <>

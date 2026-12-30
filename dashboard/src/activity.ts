@@ -108,6 +108,8 @@ const LABELS: Record<string, [Exclude<Category, "all">, string]> = {
   machine_renamed: ["machines", "Machine renamed"],
   machine_removed: ["machines", "Machine removed"],
   machine_moved: ["machines", "Machine moved"],
+  enrollment_key_made: ["machines", "Setup file for many machines made"],
+  enrollment_key_stopped: ["machines", "Setup file for many machines stopped"],
   fleet_created: ["machines", "Fleet created"],
   fleet_renamed: ["machines", "Fleet renamed"],
   fleet_settings_changed: ["machines", "Fleet settings changed"],
@@ -233,7 +235,7 @@ export function describeDetails(event: ActivityEvent): string {
   }
   if (details.settings !== undefined) parts.push(settingsText(details.settings));
   if (details.singleView === true) parts.push("one visit");
-  if (details.value !== undefined) parts.push(details.value);
+  if (details.value !== undefined) parts.push(event.kind === "enrollment_key_made" ? `up to ${details.value} machines` : details.value);
   return parts.join(" · ");
 }
 
