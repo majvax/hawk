@@ -194,7 +194,7 @@ These ticks, under **The fleet**, let people do what only the owner could:
 | **Put people in groups** | And take them out |
 | **Change groups** | Make them, change what they may do and cover, and remove them |
 | **Own permissions only** | Say which groups from above reach a machine or a fleet inside |
-| **Add machines** | With a code of their own |
+| **Add machines** | With a code of their own, or a [setup file for many](/docs/machine#many-machines) |
 | **Move machines** | It takes this in both fleets |
 | **Remove machines** | |
 | **Create fleets inside** | And rename them |

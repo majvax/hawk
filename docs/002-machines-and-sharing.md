@@ -19,6 +19,9 @@ machines are in it and who may do what there (see
   has proven it holds the private key. The device that made the code then checks
   the machine's key with it and signs the machine into the fleet. Until then nobody
   can use it, the owner included.
+- **Enrolling many:** a fleet can have an enrolment key, in a setup file. Each machine
+  signs itself into the list with it, without a code (see
+  [Adding many machines](roadmap/024-fleets-and-permissions.md#adding-many-machines)).
 - **Connecting:** hello, then the relay sends a fresh 32-byte challenge and
   the machine signs it (`hawk-machine-auth-v1\0 || nonce`, verified with
   `ring`). An unknown or removed machine, a failed proof, a spent or expired
