@@ -1043,7 +1043,7 @@ mod tests {
     }
 
     fn fleet(name: &str, settings: &str) -> Inner {
-        Inner { name: name.into(), parent: None, settings: Settings::parse(settings).unwrap() }
+        Inner { name: name.into(), parent: None, settings: Settings::parse(settings).unwrap(), own: None }
     }
 
     const AUTO: &str = "[[remote]]\nloosen = \"auto\"\n";

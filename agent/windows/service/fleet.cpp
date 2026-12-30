@@ -168,6 +168,10 @@ std::optional<std::string> in_both(std::string_view one, std::string_view two) {
                                                     : std::nullopt;
 }
 
+bool keeps_out(const Fleet::Own& own, std::string_view group) {
+    return own.has_value() && !own->contains(group);
+}
+
 bool lasts_as_long_as(const Fleet::Member& one, const Fleet::Member& other) {
     return (!one.from.has_value() || (other.from.has_value() && *one.from <= *other.from)) &&
            (!one.until.has_value() || (other.until.has_value() && *one.until >= *other.until));
@@ -178,6 +182,9 @@ bool lasts_as_long_as(const Fleet::Member& one, const Fleet::Member& other) {
 std::vector<std::string> subjects(std::string_view kind, const auto& get) {
     if (kind == "settings") {
         return {std::format("settings {}", get("id"))};
+    }
+    if (kind == "own") {
+        return {std::format("own {}", get("place"))};
     }
     if (kind == "move-machine" || kind == "remove-machine") {
         return {std::format("machine {}", get("id"))};
@@ -470,14 +477,15 @@ std::vector<const std::pair<const std::string, Fleet::Group>*> Fleet::holding(st
         }
         const auto& [address, from, end] = member->second;
         const bool lasts = !end.has_value() || (when < *end && until.has_value() && *until <= *end);
-        if (lasts && (!from.has_value() || *from <= when) && reaches(group.covers, place)) {
+        if (lasts && (!from.has_value() || *from <= when) && reaches(entry.first, group.covers, place)) {
             found.push_back(&entry);
         }
     }
     return found;
 }
 
-bool Fleet::reaches(const Places& covers, std::string_view place) const {
+// Whether a group that covers this gets there.
+bool Fleet::reaches(std::string_view group, const Places& covers, std::string_view place) const {
     std::optional<std::string> inside;
     if (place.starts_with("machine:")) {
         const auto machine = machines.find(place.substr(8));
@@ -486,6 +494,9 @@ bool Fleet::reaches(const Places& covers, std::string_view place) const {
         }
         if (covers.contains(place)) {
             return true;
+        }
+        if (keeps_out(machine->second.own, group)) {
+            return false;
         }
         inside = machine->second.fleet;
     } else if (place.starts_with("fleet:")) {
@@ -499,9 +510,44 @@ bool Fleet::reaches(const Places& covers, std::string_view place) const {
         if (covers.contains(at_fleet(*inside))) {
             return true;
         }
+        if (keeps_out(fleet->second.own, group)) {
+            return false;
+        }
         inside = fleet->second.parent;
     }
     return false;
+}
+
+// Where a group that covers this gives something that doesn't come from above:
+// what it covers, and what lets it in though it has only permissions of its
+// own. Whoever changes it needs a say in each: else those who are kept out
+// would let themselves into it.
+Fleet::Places Fleet::felt(std::string_view group, const Places& covers) const {
+    Places     felt = covers;
+    const auto look = [&](const Own& own, std::string place) {
+        if (own.has_value() && own->contains(group) && reaches(group, covers, place)) {
+            felt.insert(std::move(place));
+        }
+    };
+    for (const auto& [inner, fleet] : fleets) {
+        look(fleet.own, at_fleet(inner));
+    }
+    for (const auto& [machine, listed] : machines) {
+        look(listed.own, at_machine(machine));
+    }
+    return felt;
+}
+
+std::optional<std::pair<Fleet::Own, std::string>> Fleet::own(std::string_view place) const {
+    if (place.starts_with("machine:")) {
+        const auto machine = machines.find(place.substr(8));
+        return machine == machines.end() ? std::nullopt
+                                         : std::optional(std::pair(machine->second.own, machine->second.fleet));
+    }
+    const auto fleet = fleets.find(place.substr(6));
+    return fleet == fleets.end() || !fleet->second.parent.has_value()
+               ? std::nullopt
+               : std::optional(std::pair(fleet->second.own, *fleet->second.parent));
 }
 
 std::vector<const std::pair<const std::string, Fleet::Inner>*> Fleet::upwards(std::string_view fleet) const {
@@ -542,7 +588,9 @@ Fleet Fleet::about(std::string_view machine) const {
         }
     }
     std::ranges::copy_if(groups, std::inserter(about.groups, about.groups.end()),
-                         [&, place = at_machine(machine)](const auto& entry) { return reaches(entry.second.covers, place); });
+                         [&, place = at_machine(machine)](const auto& entry) {
+                             return reaches(entry.first, entry.second.covers, place);
+                         });
     return about;
 }
 
@@ -550,7 +598,7 @@ Fleet::Gains Fleet::gains(const Fleet& before, std::string_view machine) const {
     const auto place = at_machine(machine);
     Gains      gains;
     for (const auto& [group_id, group] : groups) {
-        if (!reaches(group.covers, place)) {
+        if (!reaches(group_id, group.covers, place)) {
             continue;
         }
         for (const auto& [person, member] : group.people) {
@@ -563,7 +611,7 @@ Fleet::Gains Fleet::gains(const Fleet& before, std::string_view machine) const {
                 const bool same = !old.once.has_value() || (old_id == group_id && old.once == group.once);
                 const auto then = old.people.find(person);
                 if (same && then != old.people.end() && lasts_as_long_as(then->second, member) &&
-                    before.reaches(old.covers, place)) {
+                    before.reaches(old_id, old.covers, place)) {
                     had.add(old.permissions);
                 }
             }
@@ -599,10 +647,10 @@ bool Fleet::may(const FleetChange& change, std::string_view permission, std::str
 
 // Whoever gives access, or takes it, has all that it is, everywhere it
 // reaches. Given, it doesn't outlast theirs.
-bool Fleet::may_give(const FleetChange& change, std::string_view permission, std::initializer_list<const Group*> given,
-                     std::optional<std::int64_t> until) const {
+bool Fleet::may_give(const FleetChange& change, std::string_view permission, std::string_view id,
+                     std::initializer_list<const Group*> given, std::optional<std::int64_t> until) const {
     for (const auto* group : given) {
-        for (const auto& place : group != nullptr ? group->covers : Places{}) {
+        for (const auto& place : group != nullptr ? felt(id, group->covers) : Places{}) {
             const auto has = held(change.get("by"), place, change.time, until);
             if (!has.has(permission) || !std::ranges::all_of(given, [&](const Group* other) {
                     return other == nullptr || has.includes(other->permissions);
@@ -616,12 +664,35 @@ bool Fleet::may_give(const FleetChange& change, std::string_view permission, std
 
 // Before it's gone: groups let go of it, and end if that was all they had.
 void Fleet::forget(const std::string& place) {
-    std::erase_if(groups, [&](auto& entry) { return entry.second.covers.erase(place) > 0 && entry.second.covers.empty(); });
+    std::vector<std::string> ended;
+    for (auto& [group, given] : groups) {
+        if (given.covers.erase(place) > 0 && given.covers.empty()) {
+            ended.push_back(group);
+        }
+    }
+    std::ranges::for_each(ended, [&](const auto& group) { end(group); });
+}
+
+// Nowhere lets it in any more either: another by that id isn't it.
+void Fleet::end(const std::string& group) {
+    groups.erase(group);
+    const auto let_go = [&](Own& own) {
+        if (own.has_value()) {
+            own->erase(group);
+        }
+    };
+    for (auto& inner : fleets | std::views::values) {
+        let_go(inner.own);
+    }
+    for (auto& machine : machines | std::views::values) {
+        let_go(machine.own);
+    }
 }
 
 // Whether giving these permissions there takes a second person, counting only
-// machines that `known` doesn't reach.
-bool Fleet::is_large(const Permissions& given, const Places& covers, const Places* known) const {
+// machines that `known` doesn't reach, or that it didn't `before`.
+bool Fleet::is_large(const Permissions& given, std::string_view group, const Places& covers, const Places* known,
+                     const Fleet* before) const {
     if (!second.has_value()) {
         return false;
     }
@@ -630,20 +701,21 @@ bool Fleet::is_large(const Permissions& given, const Places& covers, const Place
     }
     const auto count = std::ranges::count_if(machines | std::views::keys, [&](const std::string& machine) {
         const auto place = at_machine(machine);
-        return reaches(covers, place) && (known == nullptr || !reaches(*known, place));
+        return reaches(group, covers, place) && (known == nullptr || !reaches(group, *known, place)) &&
+               (before == nullptr || !before->reaches(group, covers, place));
     });
     return count >= second->machines;
 }
 
 // The same for a group that was `before`, for those in it.
-bool Fleet::grows(const Group& before, const Group& after) const {
+bool Fleet::grows(std::string_view group, const Group& before, const Group& after) const {
     const auto more = after.permissions.beyond(before.permissions);
     const bool farther =
-        std::ranges::any_of(after.covers, [&](const auto& place) { return !reaches(before.covers, place); });
+        std::ranges::any_of(after.covers, [&](const auto& place) { return !reaches(group, before.covers, place); });
     if (before.people.empty() || (more.empty() && !farther)) {
         return false;
     }
-    return is_large(farther ? after.permissions : more, after.covers, more.empty() ? &before.covers : nullptr);
+    return is_large(farther ? after.permissions : more, group, after.covers, more.empty() ? &before.covers : nullptr);
 }
 
 // Keeps a change that somebody else has to agree to. It's one that its author
@@ -810,6 +882,61 @@ Fleet::Taken Fleet::make(const FleetChange& change, bool agreed) {
         fleet->second.settings = std::move(*settings);
         return {};
     }
+    if (kind == "own") {
+        const auto place = change.get("place");
+        const auto on = change.get("on");
+        auto       kept = list(field(change.fields, "kept"), is_id);
+        if (!change.has_only({"place", "on", "kept"}) || !is_place(place) || !kept.has_value() ||
+            !(on == "1" || (on == "0" && kept->empty()))) {
+            return malformed;
+        }
+        const Own  now = on == "1" ? Own(std::move(*kept)) : std::nullopt;
+        const auto then = own(place);
+        if (!then.has_value() || then->first == now ||
+            (now.has_value() && !std::ranges::all_of(*now, [&](const std::string& group) {
+                 const auto found = groups.find(group);
+                 return found != groups.end() && found->second.name.has_value();
+             }))) {
+            return unfit;
+        }
+        const auto& above = then->second;
+        if (!may(change, "access.own", at_fleet(above))) {
+            return not_allowed;
+        }
+        auto after = *this;
+        if (place.starts_with("machine:")) {
+            after.machines.find(place.substr(8))->second.own = now;
+        } else {
+            after.fleets.find(place.substr(6))->second.own = now;
+        }
+        // Whoever keeps a group out, or lets it in, could do so where it comes
+        // from: a site can't keep out those over it.
+        bool large = false;
+        for (const auto& [group, given] : groups) {
+            const bool in = after.reaches(group, given.covers, place);
+            if (in == reaches(group, given.covers, place)) {
+                continue;
+            }
+            const auto until = in ? std::nullopt : std::optional(change.time);
+            for (const auto* from : upwards(above)) {
+                if (!given.covers.contains(at_fleet(from->first))) {
+                    continue;
+                }
+                const auto has = held(change.get("by"), at_fleet(from->first), change.time, until);
+                if (!has.has("access.own") || !has.includes(given.permissions)) {
+                    return not_allowed;
+                }
+            }
+            large = large || (in && !given.people.empty() &&
+                              after.is_large(given.permissions, group, given.covers, nullptr, this));
+        }
+        if (large && asks) {
+            return second_person;
+        }
+        fleets = std::move(after.fleets);
+        machines = std::move(after.machines);
+        return {};
+    }
     if (kind == "add-machine") {
         if (!change.has_only({"id", "key", "into"}) || !change.ids({"id", "into"}) || !change.key("key")) {
             return malformed;
@@ -839,9 +966,11 @@ Fleet::Taken Fleet::make(const FleetChange& change, bool agreed) {
         // there.
         const auto has = permissions(change.get("by"), there, change.time);
         if (!may(change, "machines.move", here) || !has.has("machines.move") ||
-            !std::ranges::all_of(groups | std::views::values, [&](const Group& group) {
-                const bool is_new = reaches(group.covers, there) && !reaches(group.covers, here);
-                return !is_new || has.includes(group.permissions);
+            !std::ranges::all_of(groups, [&](const auto& entry) {
+                const auto& [group, given] = entry;
+                const bool is_new = !keeps_out(machine->second.own, group) && reaches(group, given.covers, there) &&
+                                    !reaches(group, given.covers, here);
+                return !is_new || has.includes(given.permissions);
             })) {
             return not_allowed;
         }
@@ -889,10 +1018,10 @@ Fleet::Taken Fleet::make(const FleetChange& change, bool agreed) {
                     .permissions = std::move(*permissions),
                     .covers = std::move(*covers),
                     .people = before != nullptr ? before->people : decltype(before->people){}};
-        if (!may_give(change, "access.groups", {before, &after}, std::nullopt)) {
+        if (!may_give(change, "access.groups", change.get("id"), {before, &after}, std::nullopt)) {
             return not_allowed;
         }
-        if (asks && before != nullptr && grows(*before, after)) {
+        if (asks && before != nullptr && grows(change.get("id"), *before, after)) {
             return second_person;
         }
         groups.insert_or_assign(change.get("id"), std::move(after));
@@ -907,10 +1036,10 @@ Fleet::Taken Fleet::make(const FleetChange& change, bool agreed) {
             return unfit;
         }
         const auto* needed = group->second.name.has_value() ? "access.groups" : "access.share";
-        if (!may_give(change, needed, {&group->second}, change.time)) {
+        if (!may_give(change, needed, group->first, {&group->second}, change.time)) {
             return not_allowed;
         }
-        groups.erase(group);
+        end(change.get("id"));
         return {};
     }
     if (kind == "put") {
@@ -923,12 +1052,12 @@ Fleet::Taken Fleet::make(const FleetChange& change, bool agreed) {
         if (group == groups.end() || !group->second.name.has_value()) {
             return unfit;
         }
-        if (!may_give(change, "access.people", {&group->second}, member->until)) {
+        if (!may_give(change, "access.people", group->first, {&group->second}, member->until)) {
             return not_allowed;
         }
         const auto had = group->second.people.find(change.get("person"));
         const bool more = had == group->second.people.end() || !lasts_as_long_as(had->second, *member);
-        if (asks && more && is_large(group->second.permissions, group->second.covers)) {
+        if (asks && more && is_large(group->second.permissions, group->first, group->second.covers)) {
             return second_person;
         }
         group->second.people.insert_or_assign(change.get("person"), std::move(*member));
@@ -943,7 +1072,7 @@ Fleet::Taken Fleet::make(const FleetChange& change, bool agreed) {
         if (group == groups.end() || !group->second.name.has_value() || !group->second.people.contains(person)) {
             return unfit;
         }
-        if (!may_give(change, "access.people", {&group->second}, change.time)) {
+        if (!may_give(change, "access.people", group->first, {&group->second}, change.time)) {
             return not_allowed;
         }
         group->second.people.erase(person);
@@ -970,7 +1099,7 @@ Fleet::Taken Fleet::make(const FleetChange& change, bool agreed) {
                          .permissions = std::move(*permissions),
                          .covers = {at_machine(change.get("machine"))},
                          .people = {{change.get("person"), std::move(*member)}}};
-        if (!may_give(change, "access.share", {before, &after}, until)) {
+        if (!may_give(change, "access.share", change.get("id"), {before, &after}, until)) {
             return not_allowed;
         }
         const auto had = [&] {
@@ -980,7 +1109,7 @@ Fleet::Taken Fleet::make(const FleetChange& change, bool agreed) {
                    before->permissions.includes(after.permissions) && then != before->people.end() &&
                    lasts_as_long_as(then->second, now);
         };
-        if (asks && (before == nullptr || !had()) && is_large(after.permissions, after.covers)) {
+        if (asks && (before == nullptr || !had()) && is_large(after.permissions, change.get("id"), after.covers)) {
             return second_person;
         }
         groups.insert_or_assign(change.get("id"), std::move(after));

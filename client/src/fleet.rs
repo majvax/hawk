@@ -254,6 +254,16 @@ pub struct Inner {
     /// For the machines in it, and in the fleets inside that don't say
     /// otherwise.
     pub settings: Settings,
+    pub own: Own,
+}
+
+/// Whether somewhere has only permissions of its own: then groups that cover
+/// what's above it reach no further, but for these, by id. None while they all
+/// do. The owner always does.
+pub type Own = Option<BTreeSet<String>>;
+
+fn keeps_out(own: &Own, group: &str) -> bool {
+    own.as_ref().is_some_and(|kept| !kept.contains(group))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,6 +271,7 @@ pub struct Machine {
     /// Its public key (base64), which whoever added it vouches for.
     pub key: String,
     pub fleet: String,
+    pub own: Own,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,7 +386,7 @@ impl Fleet {
             number: 1,
             head: change.hash(),
             time: change.time,
-            fleets: [(change.fleet.to_owned(), Inner { name, parent: None, settings: Settings::default() })].into(),
+            fleets: [(change.fleet.to_owned(), Inner { name, parent: None, settings: Settings::default(), own: None })].into(),
             machines: BTreeMap::new(),
             groups: BTreeMap::new(),
             second: None,
@@ -462,19 +473,24 @@ impl Fleet {
         self.groups.iter().filter_map(move |(id, group)| {
             let member = group.people.get(person)?;
             let lasts = member.until.is_none_or(|end| time < end && until.is_some_and(|until| until <= end));
-            let holds = lasts && member.from.is_none_or(|from| from <= time) && self.reaches(&group.covers, place);
+            let holds = lasts && member.from.is_none_or(|from| from <= time) && self.reaches(id, &group.covers, place);
             holds.then_some((id.as_str(), group, member))
         })
     }
 
-    fn reaches(&self, covers: &BTreeSet<Place>, place: &Place) -> bool {
+    /// Whether a group that covers this gets there.
+    fn reaches(&self, group: &str, covers: &BTreeSet<Place>, place: &Place) -> bool {
         let mut fleet = match place {
             Place::Fleet(id) => Some(id),
             Place::Machine(id) => {
+                let Some(machine) = self.machines.get(id) else { return false };
                 if covers.contains(place) {
-                    return self.machines.contains_key(id);
+                    return true;
                 }
-                self.machines.get(id).map(|machine| &machine.fleet)
+                if keeps_out(&machine.own, group) {
+                    return false;
+                }
+                Some(&machine.fleet)
             }
         };
         while let Some(id) = fleet {
@@ -482,9 +498,37 @@ impl Fleet {
             if covers.contains(&Place::Fleet(id.clone())) {
                 return true;
             }
+            if keeps_out(&inner.own, group) {
+                return false;
+            }
             fleet = inner.parent.as_ref();
         }
         false
+    }
+
+    /// Everywhere, each with what it says of those from above.
+    fn owns(&self) -> impl Iterator<Item = (Place, &Own)> {
+        let fleets = self.fleets.iter().map(|(id, inner)| (Place::Fleet(id.clone()), &inner.own));
+        fleets.chain(self.machines.iter().map(|(id, machine)| (Place::Machine(id.clone()), &machine.own)))
+    }
+
+    /// Where a group that covers this gives something that doesn't come from
+    /// above: what it covers, and what lets it in though it has only
+    /// permissions of its own. Whoever changes it needs a say in each: else
+    /// those who are kept out would let themselves into it.
+    fn felt(&self, group: &str, covers: &BTreeSet<Place>) -> BTreeSet<Place> {
+        let lets_in = |own: &Own| own.as_ref().is_some_and(|kept| kept.contains(group));
+        let inside = self.owns().filter(|(place, own)| lets_in(own) && self.reaches(group, covers, place));
+        inside.map(|(place, _)| place).chain(covers.iter().cloned()).collect()
+    }
+
+    /// What a place says of those from above, and where that is; none for the
+    /// top fleet, or if it isn't there.
+    fn own(&self, place: &Place) -> Option<(&Own, &str)> {
+        match place {
+            Place::Fleet(id) => self.fleets.get(id).and_then(|inner| Some((&inner.own, inner.parent.as_deref()?))),
+            Place::Machine(id) => self.machines.get(id).map(|machine| (&machine.own, machine.fleet.as_str())),
+        }
     }
 
     /// `fleet` and those it's in, up to the top one, each with its id.
@@ -510,7 +554,7 @@ impl Fleet {
         let place = Place::Machine(machine.to_owned());
         let listed = self.machines.get_key_value(machine);
         let above = listed.into_iter().flat_map(|(_, machine)| self.upwards(&machine.fleet));
-        let groups = self.groups.iter().filter(|(_, group)| self.reaches(&group.covers, &place));
+        let groups = self.groups.iter().filter(|(id, group)| self.reaches(id, &group.covers, &place));
         Self {
             id: self.id.clone(),
             owner: self.owner.clone(),
@@ -531,7 +575,7 @@ impl Fleet {
     pub fn gains(&self, before: &Self, machine: &str) -> Gains {
         let place = Place::Machine(machine.to_owned());
         let mut gains = Gains::default();
-        for (id, group) in self.groups.iter().filter(|(_, group)| self.reaches(&group.covers, &place)) {
+        for (id, group) in self.groups.iter().filter(|(id, group)| self.reaches(id, &group.covers, &place)) {
             for (person, member) in group.people.iter().filter(|(person, _)| **person != self.owner) {
                 let had: Permissions = before
                     .groups
@@ -542,7 +586,7 @@ impl Fleet {
                         _ => true,
                     })
                     .filter(|(_, old)| old.people.get(person).is_some_and(|had| had.lasts_as_long_as(member)))
-                    .filter(|(_, old)| before.reaches(&old.covers, &place))
+                    .filter(|(old_id, old)| before.reaches(old_id, &old.covers, &place))
                     .map(|(_, old)| &old.permissions)
                     .collect();
                 let new: BTreeSet<_> = group.permissions.iter().filter(|new| !had.has(new)).map(str::to_owned).collect();
@@ -611,17 +655,17 @@ impl Fleet {
     }
 
     /// The same for a group that was `before`, for those in it.
-    fn grows(&self, before: Option<&Group>, permissions: &Permissions, covers: &BTreeSet<Place>) -> bool {
+    fn grows(&self, id: &str, before: Option<&Group>, permissions: &Permissions, covers: &BTreeSet<Place>) -> bool {
         let Some(before) = before.filter(|group| !group.people.is_empty()) else { return false };
         let new = Permissions(permissions.iter().filter(|new| !before.permissions.has(new)).map(str::to_owned).collect());
-        let is_new = |place: &Place| !self.reaches(&before.covers, place);
+        let is_new = |place: &Place| !self.reaches(id, &before.covers, place);
         let farther = covers.iter().any(is_new);
         if new.0.is_empty() && !farther {
             return false;
         }
         let given = if farther { permissions } else { &new };
         let all = !new.0.is_empty();
-        self.is_large(given, || self.count(|machine| self.reaches(covers, machine) && (all || is_new(machine))))
+        self.is_large(given, || self.count(|machine| self.reaches(id, covers, machine) && (all || is_new(machine))))
     }
 
     /// Keeps a change that somebody else has to agree to. It's one that its
@@ -687,12 +731,13 @@ impl Fleet {
         &self,
         change: &Change,
         permission: &str,
+        id: &str,
         groups: impl IntoIterator<Item = (&'a Permissions, &'a BTreeSet<Place>)>,
         until: Option<i64>,
     ) -> Result<(), Refused> {
         let groups: Vec<_> = groups.into_iter().collect();
-        for place in groups.iter().flat_map(|(_, covers)| *covers) {
-            let held = self.held(change.by, place, change.time, until);
+        for place in groups.iter().flat_map(|(_, covers)| self.felt(id, covers)) {
+            let held = self.held(change.by, &place, change.time, until);
             if !held.has(permission) || !groups.iter().all(|(given, _)| held.includes(given)) {
                 return Err(Refused::NotAllowed);
             }
@@ -702,7 +747,32 @@ impl Fleet {
 
     /// Before it's gone: groups let go of it, and end if that was all they had.
     fn forget(&mut self, place: &Place) {
-        self.groups.retain(|_, group| !group.covers.remove(place) || !group.covers.is_empty());
+        let let_go = |(id, group): (&String, &mut Group)| {
+            (group.covers.remove(place) && group.covers.is_empty()).then(|| id.clone())
+        };
+        let ended: Vec<_> = self.groups.iter_mut().filter_map(let_go).collect();
+        for id in ended {
+            self.end(&id);
+        }
+    }
+
+    /// Nowhere lets it in any more either: another by that id isn't it.
+    fn end(&mut self, group: &str) {
+        self.groups.remove(group);
+        let owns = self.fleets.values_mut().map(|inner| &mut inner.own);
+        for kept in owns.chain(self.machines.values_mut().map(|machine| &mut machine.own)).flatten() {
+            kept.remove(group);
+        }
+    }
+
+    /// With this said there of those from above.
+    fn with_own(&self, place: &Place, own: Own) -> Self {
+        let mut after = self.clone();
+        match place {
+            Place::Fleet(id) => _ = after.fleets.entry(id.clone()).and_modify(|inner| inner.own = own),
+            Place::Machine(id) => _ = after.machines.entry(id.clone()).and_modify(|machine| machine.own = own),
+        }
+        after
     }
 
     /// `agreed` when a second person did; otherwise a change that takes one is
@@ -718,7 +788,7 @@ impl Fleet {
                     return Err(Refused::Unfit);
                 }
                 self.needs(change, "fleets.create", &Place::Fleet(parent.clone()))?;
-                self.fleets.insert(id, Inner { name, parent: Some(parent), settings: Settings::default() });
+                self.fleets.insert(id, Inner { name, parent: Some(parent), settings: Settings::default(), own: None });
             }
             "rename-fleet" => {
                 change.has_only(&["id", "name"])?;
@@ -753,6 +823,45 @@ impl Fleet {
                 }
                 self.fleets.entry(id).and_modify(|fleet| fleet.settings = settings);
             }
+            "own" => {
+                change.has_only(&["place", "on", "kept"])?;
+                let place = Place::parse(change.get("place")).ok_or(Refused::Malformed)?;
+                let kept = list(change.get("kept"), |id| is_id(id).then(|| id.to_owned())).ok_or(Refused::Malformed)?;
+                let own = match change.get("on") {
+                    "0" if kept.is_empty() => None,
+                    "1" => Some(kept),
+                    _ => return Err(Refused::Malformed),
+                };
+                let (before, above) = self.own(&place).ok_or(Refused::Unfit)?;
+                if *before == own || !own.iter().flatten().all(|id| self.group(id).is_ok()) {
+                    return Err(Refused::Unfit);
+                }
+                self.needs(change, "access.own", &Place::Fleet(above.to_owned()))?;
+                // Whoever keeps a group out, or lets it in, could do so where
+                // it comes from: a site can't keep out those over it.
+                let after = self.with_own(&place, own);
+                let mut large = false;
+                for (id, group) in &self.groups {
+                    let (then, now) = (self.reaches(id, &group.covers, &place), after.reaches(id, &group.covers, &place));
+                    if then == now {
+                        continue;
+                    }
+                    let until = if now { None } else { Some(change.time) };
+                    let from = self.upwards(above).map(|(id, _)| Place::Fleet(id.to_owned()));
+                    for from in from.filter(|from| group.covers.contains(from)) {
+                        let held = self.held(change.by, &from, change.time, until);
+                        if !held.has("access.own") || !held.includes(&group.permissions) {
+                            return Err(Refused::NotAllowed);
+                        }
+                    }
+                    let is_new = |machine: &Place| {
+                        after.reaches(id, &group.covers, machine) && !self.reaches(id, &group.covers, machine)
+                    };
+                    large |= now && !group.people.is_empty() && self.is_large(&group.permissions, || self.count(is_new));
+                }
+                alone(large)?;
+                *self = after;
+            }
             "add-machine" => {
                 change.has_only(&["id", "key", "into"])?;
                 let (id, key, fleet) = (change.id("id")?, change.key("key")?, change.id("into")?);
@@ -760,12 +869,12 @@ impl Fleet {
                     return Err(Refused::Unfit);
                 }
                 self.needs(change, "machines.add", &Place::Fleet(fleet.clone()))?;
-                self.machines.insert(id, Machine { key, fleet });
+                self.machines.insert(id, Machine { key, fleet, own: None });
             }
             "move-machine" => {
                 change.has_only(&["id", "into"])?;
                 let (id, fleet) = (change.id("id")?, change.id("into")?);
-                let from = &self.machines.get(&id).ok_or(Refused::Unfit)?.fleet;
+                let Machine { fleet: from, own, .. } = self.machines.get(&id).ok_or(Refused::Unfit)?;
                 if *from == fleet || !self.fleets.contains_key(&fleet) {
                     return Err(Refused::Unfit);
                 }
@@ -775,8 +884,12 @@ impl Fleet {
                 // Those it's new to get no more from this than whoever moves
                 // it has there.
                 let held = self.permissions(change.by, &there, change.time);
-                let new = |group: &&Group| self.reaches(&group.covers, &there) && !self.reaches(&group.covers, &here);
-                if !self.groups.values().filter(new).all(|group| held.includes(&group.permissions)) {
+                let new = |(id, group): &(&String, &Group)| {
+                    !keeps_out(own, id)
+                        && self.reaches(id, &group.covers, &there)
+                        && !self.reaches(id, &group.covers, &here)
+                };
+                if !self.groups.iter().filter(new).all(|(_, group)| held.includes(&group.permissions)) {
                     return Err(Refused::NotAllowed);
                 }
                 if self.settings(&fleet).loosens(&self.settings(from)) {
@@ -809,8 +922,8 @@ impl Fleet {
                     return Err(Refused::Unfit);
                 }
                 let both = before.map(|group| (&group.permissions, &group.covers));
-                self.may_give(change, "access.groups", both.into_iter().chain([(&permissions, &covers)]), None)?;
-                alone(self.grows(before, &permissions, &covers))?;
+                self.may_give(change, "access.groups", &id, both.into_iter().chain([(&permissions, &covers)]), None)?;
+                alone(self.grows(&id, before, &permissions, &covers))?;
                 let people = before.map(|group| group.people.clone()).unwrap_or_default();
                 self.groups.insert(id, Group { kind: Kind::Group { name }, permissions, covers, people });
             }
@@ -822,16 +935,16 @@ impl Fleet {
                     Kind::Group { .. } => "access.groups",
                     Kind::Share { .. } => "access.share",
                 };
-                self.may_give(change, needed, [(&group.permissions, &group.covers)], Some(change.time))?;
-                self.groups.remove(&id);
+                self.may_give(change, needed, &id, [(&group.permissions, &group.covers)], Some(change.time))?;
+                self.end(&id);
             }
             "put" => {
                 change.has_only(&["group", "person", "address", "from", "until"])?;
                 let (id, person, member) = (change.id("group")?, change.key("person")?, change.member()?);
                 let group = self.group(&id)?;
-                self.may_give(change, "access.people", [(&group.permissions, &group.covers)], member.until)?;
+                self.may_give(change, "access.people", &id, [(&group.permissions, &group.covers)], member.until)?;
                 if !group.people.get(&person).is_some_and(|had| had.lasts_as_long_as(&member)) {
-                    let machines = || self.count(|machine| self.reaches(&group.covers, machine));
+                    let machines = || self.count(|machine| self.reaches(&id, &group.covers, machine));
                     alone(self.is_large(&group.permissions, machines))?;
                 }
                 self.groups.entry(id).and_modify(|group| _ = group.people.insert(person, member));
@@ -843,7 +956,7 @@ impl Fleet {
                 if !group.people.contains_key(&person) {
                     return Err(Refused::Unfit);
                 }
-                self.may_give(change, "access.people", [(&group.permissions, &group.covers)], Some(change.time))?;
+                self.may_give(change, "access.people", &id, [(&group.permissions, &group.covers)], Some(change.time))?;
                 self.groups.entry(id).and_modify(|group| _ = group.people.remove(&person));
             }
             "share" => {
@@ -865,7 +978,7 @@ impl Fleet {
                 let covers = [Place::Machine(machine)].into();
                 let both = before.map(|group| (&group.permissions, &group.covers));
                 let both = both.into_iter().chain([(&permissions, &covers)]);
-                self.may_give(change, "access.share", both, member.until)?;
+                self.may_give(change, "access.share", &id, both, member.until)?;
                 let had = before.is_some_and(|share| {
                     let as_long = share.people.get(&person).is_some_and(|had| had.lasts_as_long_as(&member));
                     let lasts = matches!(share.kind, Kind::Share { once: None });
@@ -910,6 +1023,7 @@ impl Fleet {
 #[derive(Debug, PartialEq, Eq)]
 enum Subject<'a> {
     Settings(&'a str),
+    Own(&'a str),
     Machine(&'a str),
     Group(&'a str),
     /// Someone in a group.
@@ -922,6 +1036,7 @@ impl<'a> Subject<'a> {
     fn of(kind: &str, get: impl Fn(&str) -> &'a str) -> Self {
         match kind {
             "settings" => Self::Settings(get("id")),
+            "own" => Self::Own(get("place")),
             "move-machine" | "remove-machine" => Self::Machine(get("id")),
             "group" | "remove-group" | "share" => Self::Group(get("id")),
             "put" | "take" => Self::Member(get("group"), get("person")),

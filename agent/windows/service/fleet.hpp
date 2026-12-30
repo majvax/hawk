@@ -82,16 +82,23 @@ struct Fleet {
     // `fleet:ID`, with all that's in it, or `machine:ID`.
     using Places = std::set<std::string, std::less<>>;
 
+    // Whether somewhere has only permissions of its own: then groups that cover
+    // what's above it reach no further, but for these, by id. None while they
+    // all do. The owner always does.
+    using Own = std::optional<std::set<std::string, std::less<>>>;
+
     struct Inner {
         std::string                name;
         std::optional<std::string> parent;  // none for the top one
         // For the machines in it, and in the fleets inside that don't say
         // otherwise.
         FleetSettings              settings{};
+        Own                        own{};
     };
     struct Machine {
         std::string key;  // its public key (base64), which whoever added it vouches for
         std::string fleet;
+        Own         own{};
     };
     struct Member {
         std::string                 address;
@@ -185,14 +192,19 @@ private:
         std::string_view person, std::string_view place, std::int64_t when, std::optional<std::int64_t> until) const;
     [[nodiscard]] Permissions held(std::string_view person, std::string_view place, std::int64_t when,
                                    std::optional<std::int64_t> until) const;
-    [[nodiscard]] bool        reaches(const Places& covers, std::string_view place) const;
+    [[nodiscard]] bool        reaches(std::string_view group, const Places& covers, std::string_view place) const;
+    [[nodiscard]] Places      felt(std::string_view group, const Places& covers) const;
+    // None for the top fleet, or if it isn't there. And which fleet it's in.
+    [[nodiscard]] std::optional<std::pair<Own, std::string>> own(std::string_view place) const;
+    void                      end(const std::string& group);
     [[nodiscard]] bool        exists(std::string_view place) const;
     [[nodiscard]] bool        may(const FleetChange& change, std::string_view permission, std::string_view place) const;
-    [[nodiscard]] bool        may_give(const FleetChange& change, std::string_view permission,
+    [[nodiscard]] bool        may_give(const FleetChange& change, std::string_view permission, std::string_view group,
                                        std::initializer_list<const Group*> given, std::optional<std::int64_t> until) const;
     void                      forget(const std::string& place);
-    [[nodiscard]] bool        is_large(const Permissions& given, const Places& covers, const Places* known = nullptr) const;
-    [[nodiscard]] bool        grows(const Group& before, const Group& after) const;
+    [[nodiscard]] bool        is_large(const Permissions& given, std::string_view group, const Places& covers,
+                                       const Places* known = nullptr, const Fleet* before = nullptr) const;
+    [[nodiscard]] bool        grows(std::string_view group, const Group& before, const Group& after) const;
     [[nodiscard]] Taken       propose(const FleetChange& change);
     [[nodiscard]] Taken       agree(const FleetChange& change);
     [[nodiscard]] Taken       drop(const FleetChange& change);

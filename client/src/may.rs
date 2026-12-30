@@ -62,6 +62,8 @@ pub const SHARE: &str = "access.share";
 /// Put people in groups, and take them out.
 pub const PEOPLE: &str = "access.people";
 pub const GROUPS: &str = "access.groups";
+/// For what's inside: whether groups from above reach it.
+pub const OWN: &str = "access.own";
 pub const MACHINES_ADD: &str = "machines.add";
 /// On both sides.
 pub const MACHINES_MOVE: &str = "machines.move";
@@ -71,7 +73,7 @@ pub const FLEETS_CREATE: &str = "fleets.create";
 pub const FLEETS_REMOVE: &str = "fleets.remove";
 
 /// Each with whether it's as an account.
-pub const ALL: [(&str, bool); 44] = [
+pub const ALL: [(&str, bool); 45] = [
     (WATCH, false),
     (SOUND, false),
     (CONTROL, false),
@@ -111,6 +113,7 @@ pub const ALL: [(&str, bool); 44] = [
     (SHARE, false),
     (PEOPLE, false),
     (GROUPS, false),
+    (OWN, false),
     (MACHINES_ADD, false),
     (MACHINES_MOVE, false),
     (MACHINES_REMOVE, false),
