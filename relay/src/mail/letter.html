@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>{title}</title>
+<style>
+  @media (prefers-color-scheme: dark) {
+    .page { background: #08090a !important; }
+    .card { background: #0f1113 !important; border-color: #24282c !important; }
+    .line { border-color: #24282c !important; }
+    .strong { color: #f1f3f5 !important; }
+    .text { color: #c3c9d1 !important; }
+    .faint { color: #8b929c !important; }
+    .button { background: #00d5df !important; }
+    .button a { color: #08090a !important; }
+  }
+</style>
+</head>
+<body class="page" style="margin:0;padding:0;background:#f1f3f5;">
+<div style="display:none;max-height:0;overflow:hidden;">{preview}</div>
+<table role="presentation" class="page" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f3f5;">
+<tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;font-family:'IBM Plex Sans',-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<tr><td class="strong" style="padding:0 4px 14px;font-size:14px;font-weight:700;letter-spacing:4px;color:#08090a;"><span style="display:inline-block;width:9px;height:9px;margin-right:10px;background:#00d5df;"></span>HAWK</td></tr>
+<tr><td class="card" style="padding:28px 28px 12px;background:#ffffff;border:1px solid #d9dde2;">
+<h1 class="strong" style="margin:0 0 14px;font-size:21px;line-height:28px;font-weight:600;color:#08090a;">{title}</h1>
+{body}
+</td></tr>
+<tr><td class="faint" style="padding:16px 4px 0;font-size:12px;line-height:18px;color:#6b7280;">{foot}</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
