@@ -33,6 +33,7 @@ use crate::audit::{Details, Kind};
 use crate::backup;
 use crate::error::ApiError;
 use crate::joining::{self, AskingView};
+use crate::limits;
 use crate::relay_groups::Powers;
 use crate::settings::{self, SettingView};
 use crate::sight::{self, MachineLine, Sight};
@@ -61,12 +62,16 @@ Manage the relay running on this computer, as root or as its own user:
   settings                      what this relay is set to
   set <setting> <value>         change one: set keeping.activity 365
   unset <setting>               back to what it was before anybody changed it
+  limits <email>                what an account can take up
+  limit <email> <limit> <value> give it its own: limit kim@example.com limits.views 5,
+                                or `relay` for the same as everyone
   reset-two-factor <email>      for someone who lost their second factor and recovery codes
   clear-networks <email>        lift an account's limits on where it can be used from
   backup                        back up the database now
   update [--check]              install the newest release (or only look for one)
 
-  --json                        status, users, asking, groups, settings, machines, activity, invite, backup: for scripts
+  --json                        status, users, limits, asking, groups, settings, machines, activity, invite, backup: for
+                                scripts
   --socket <path>               the relay's admin socket, when it isn't found by itself
 
   --version                     the version
@@ -103,6 +108,10 @@ enum Request {
     Answer { email: String, approve: bool },
     SetDisabled { email: String, disabled: bool },
     ResetTwoFactor { email: String },
+    /// What an account can take up (crate::limits).
+    Limits { email: String },
+    /// None for what everyone may.
+    Limit { email: String, limit: String, value: Option<String> },
     Groups,
     SetMember { email: String, group: String, member: bool },
     Settings,
@@ -178,6 +187,8 @@ struct UserLine {
     disabled: bool,
     two_factor: bool,
     limited_networks: bool,
+    /// Limits of its own on what it can take up.
+    own_limits: bool,
     created_at: i64,
     machines: usize,
     /// None when the settings don't show which are online.
@@ -394,6 +405,16 @@ async fn answer(relay: &Relay, request: Request) -> Answer {
                 info!(user_id = user, disabled, "account changed from the terminal");
                 to_value(())
             }
+            Request::Limits { email } => {
+                let user = account(&relay.state, &email).await?;
+                to_value(limits::view(&relay.state, user).await?)
+            }
+            Request::Limit { email, limit, value } => {
+                let user = account(&relay.state, &email).await?;
+                limits::change(&relay.state, Actor::Terminal, user, [(limit.clone(), value)].into()).await?;
+                info!(user_id = user, limit, "an account's limit changed from the terminal");
+                to_value(limits::view(&relay.state, user).await?.into_iter().find(|one| one.id == limit))
+            }
             Request::ResetTwoFactor { email } => {
                 let user = account(&relay.state, &email).await?;
                 admin::reset_mfa(&relay.state, Actor::Terminal, user).await?;
@@ -519,6 +540,7 @@ async fn users(state: &AppState) -> Result<Vec<UserLine>, ApiError> {
             disabled: row.disabled,
             two_factor: row.mfa,
             limited_networks: row.networks,
+            own_limits: !state.limits.own(row.user.id).is_empty(),
             created_at: row.created_at,
         })
         .collect())
@@ -580,6 +602,8 @@ fn parse(args: &[String]) -> Option<Result<Invocation, String>> {
     let (command, rest) = args.split_first()?;
     // What has to come with it.
     let names: &[&str] = match command.as_str() {
+        "limits" => &["email"],
+        "limit" => &["email", "limit", "value"],
         "add-to-group" | "take-out" => &["email", "group"],
         "approve" | "refuse" | "disable" | "enable" | "reset-two-factor" => &["email"],
         "set" => &["setting", "value"],
@@ -626,6 +650,10 @@ fn parse(args: &[String]) -> Option<Result<Invocation, String>> {
             "backup" => Request::Backup,
             "disable" => Request::SetDisabled { email: next(), disabled: true },
             "enable" => Request::SetDisabled { email: next(), disabled: false },
+            "limits" => Request::Limits { email: next() },
+            "limit" => {
+                Request::Limit { email: next(), limit: next(), value: Some(next()).filter(|value| value != "relay") }
+            }
             "reset-two-factor" => Request::ResetTwoFactor { email: next() },
             "manage" => return Ok(Invocation { task: Task::Manage, json, socket }),
             _ => return Ok(Invocation { task: Task::Update { check }, json, socket }),
@@ -774,6 +802,11 @@ fn describe(request: &Request, value: serde_json::Value, now: i64) -> serde_json
         Request::Answer { email, approve: false } => format!("{email} was refused, and what they entered is deleted"),
         Request::SetDisabled { email, disabled: true } => format!("{email} is signed out and can't sign in"),
         Request::SetDisabled { email, disabled: false } => format!("{email} can sign in again"),
+        Request::Limits { .. } => describe_limits(&from_value::<Vec<SettingView>>(value)?),
+        Request::Limit { email, .. } => {
+            let now: SettingView = from_value(value)?;
+            format!("{} for {email}: {}{}", now.label, now.shown, if now.changed { "" } else { ", as everyone's" })
+        }
         Request::ResetTwoFactor { email } => {
             format!("{email} has no second factor any more, and is signed out: their password is enough to sign in")
         }
@@ -904,6 +937,7 @@ impl UserLine {
             (self.disabled, "disabled"),
             (!self.two_factor, "no two-factor"),
             (self.limited_networks, "limited networks"),
+            (self.own_limits, "own limits"),
         ];
         let notes = notes.iter().filter(|(is, _)| *is).map(|(_, note)| *note);
         self.groups.iter().map(String::as_str).chain(notes).collect::<Vec<_>>().join(", ")
@@ -928,6 +962,14 @@ fn describe_settings(settings: &[SettingView]) -> String {
         [setting.id.clone(), format!("{}: {}", setting.part, setting.label), setting.shown.clone(), start]
     };
     table(["SETTING", "WHAT IT IS", "NOW", ""], settings.iter().map(row))
+}
+
+fn describe_limits(limits: &[SettingView]) -> String {
+    let row = |limit: &SettingView| {
+        let everyones = if limit.changed { format!("everyone's is {}", limit.start) } else { String::new() };
+        [limit.id.clone(), limit.label.clone(), limit.shown.clone(), everyones]
+    };
+    table(["LIMIT", "WHAT IT IS", "NOW", ""], limits.iter().map(row))
 }
 
 impl AskingView {
@@ -1296,6 +1338,46 @@ mod tests {
         let request = |line: &str| parse(&args(line)).unwrap().map(|invocation| invocation.task);
         assert_eq!(request("take-out bob@example.com Friends"), Ok(Task::Ask(set("Friends", false))));
         assert!(request("add-to-group bob@example.com").unwrap_err().contains("<email> <group>"));
+    }
+
+    #[tokio::test]
+    async fn an_account_gets_limits_of_its_own() {
+        let (relay, mut events) = relay().await;
+        let limit = |value: Option<&str>| Request::Limit {
+            email: "bob@example.com".into(),
+            limit: limits::VIEWS.into(),
+            value: value.map(str::to_owned),
+        };
+        let done = ok(answer(&relay, limit(Some("5"))).await);
+        assert_eq!(describe(&limit(None), done, 0).unwrap(), "Machines open at once for bob@example.com: 5 machines");
+        let event = events.try_recv().unwrap();
+        assert_eq!((event.kind, event.subject_id), (Kind::AccountLimitsChanged, Some(2)));
+        assert_eq!(event.details.value.as_deref(), Some("5 machines"));
+        let shown = Request::Limits { email: "bob@example.com".into() };
+        let shown = describe(&shown, ok(answer(&relay, shown.clone()).await), 0).unwrap();
+        let line = shown.lines().find(|line| line.starts_with(limits::VIEWS)).unwrap();
+        assert!(line.contains("5 machines") && line.contains("everyone's is No limit"), "{line}");
+        assert!(describe_users(&users(&relay.state).await.unwrap()).contains("own limits"));
+        let done = ok(answer(&relay, limit(None)).await);
+        assert!(describe(&limit(None), done, 0).unwrap().ends_with("No limit, as everyone's"));
+        assert!(error(answer(&relay, limit(Some("lots"))).await).contains("isn't a number"));
+
+        let request = |line: &str| parse(&args(line)).unwrap().map(|invocation| invocation.task);
+        assert_eq!(request("limit bob@example.com limits.views 5"), Ok(Task::Ask(limit(Some("5")))));
+        assert_eq!(request("limit bob@example.com limits.views relay"), Ok(Task::Ask(limit(None))));
+        assert!(request("limit bob@example.com").unwrap_err().contains("<email> <limit> <value>"));
+    }
+
+    /// Each command in the help is one there is.
+    #[test]
+    fn the_help_names_only_commands_there_are() {
+        for line in USAGE.lines().filter_map(|line| line.strip_prefix("  ")) {
+            let Some(command) = line.split_whitespace().next().filter(|_| !line.starts_with([' ', '-'])) else { continue };
+            // These are main's.
+            if !matches!(command, "clear-networks" | "healthcheck") {
+                assert!(parse(&[command.to_owned()]).is_some(), "{command}");
+            }
+        }
     }
 
     #[tokio::test]

@@ -902,6 +902,8 @@ pub struct AdminUserView {
     email_verified: bool,
     /// The account limits where it can be used from.
     networks: bool,
+    /// It may take up something else than everyone (crate::limits).
+    limits: bool,
 }
 
 pub async fn list_users(State(state): State<AppState>, operator: Operator) -> Result<Json<Vec<AdminUserView>>, ApiError> {
@@ -920,6 +922,7 @@ pub async fn list_users(State(state): State<AppState>, operator: Operator) -> Re
                 created_at: row.created_at,
                 mfa: row.mfa,
                 networks: row.networks,
+                limits: !state.limits.own(row.user.id).is_empty(),
                 email_verified: row.email_verified || state.mailer.is_none(),
             })
             .collect(),

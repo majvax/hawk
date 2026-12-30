@@ -68,6 +68,7 @@ permissions! {
     AccountsDisable = "accounts.disable", "Accounts", "Disable and enable them", Some(Self::AccountsSee);
     AccountsMfa = "accounts.two-factor", "Accounts", "Reset their two-factor", Some(Self::AccountsSee);
     AccountsNetworks = "accounts.networks", "Accounts", "Lift their limits on addresses", Some(Self::AccountsSee);
+    AccountsLimits = "accounts.limits", "Accounts", "Give an account limits of its own", Some(Self::AccountsSee);
     ActivitySee = "activity.see", "Activity", "See sign-ins, and what's done on the relay itself", None;
     ActivityActions = "activity.actions", "Activity", "See what's done on machines, if the settings show it", Some(Self::ActivitySee);
     ActivityMachines = "activity.machines", "Activity", "See names of machines and which are online, if the settings show them", None;

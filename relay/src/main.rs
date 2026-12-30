@@ -18,6 +18,7 @@ mod fleets;
 mod frontend;
 mod healthcheck;
 mod joining;
+mod limits;
 mod logs;
 mod machine_alerts;
 mod machines;
@@ -115,6 +116,8 @@ pub struct AppState {
     pub alerts: Arc<machine_alerts::Teller>,
     /// Against too many asking for accounts.
     pub door: Arc<joining::Door>,
+    /// What an account may take up, where it isn't what everyone may.
+    pub limits: Arc<limits::Limits>,
     /// What those who run it can change while it runs.
     pub settings: Arc<Settings>,
 }
@@ -261,10 +264,17 @@ fn spawn_cleanup(state: AppState) {
             if let Err(error) = audit::prune(&state.db, state.settings.now().number(settings::ACTIVITY), now).await {
                 error!(%error, "pruning the audit log failed");
             }
-            if joining::confirms(&state)
-                && let Err(error) = state.db.call(move |conn| db::drop_unconfirmed(conn, now)).await
-            {
-                error!(%error, "dropping accounts nobody confirmed failed");
+            if joining::confirms(&state) {
+                match state.db.call(move |conn| db::drop_unconfirmed(conn, now)).await {
+                    Ok(0) => {}
+                    // Theirs mustn't be the next account's.
+                    Ok(_) => {
+                        if let Err(error) = state.limits.load(&state.db).await {
+                            error!(%error, "reading the accounts' limits failed");
+                        }
+                    }
+                    Err(error) => error!(%error, "dropping accounts nobody confirmed failed"),
+                }
             }
             state.limiter.prune();
             state.door.prune();
@@ -475,6 +485,8 @@ async fn main() -> Result<(), String> {
     info!("database at {}", config.db_path.display());
 
     let settings = Settings::load(&db, |name| std::env::var(name).ok()).await?;
+    let limits = limits::Limits::default();
+    limits.load(&db).await.map_err(|error| error.to_string())?;
     let access = &settings.now().access;
     if !access.is_empty() {
         info!(
@@ -545,6 +557,7 @@ async fn main() -> Result<(), String> {
         alerts: Arc::new(machine_alerts::Teller::from_env()?),
         fleets: fleets::Fleets::default(),
         door: Arc::default(),
+        limits: Arc::new(limits),
         settings: Arc::new(settings),
     };
     spawn_cleanup(state.clone());
@@ -659,6 +672,7 @@ async fn main() -> Result<(), String> {
         .route("/api/admin/groups/{id}/people", post(relay_groups::add_person))
         .route("/api/admin/groups/{id}/people/{user}", delete(relay_groups::remove_person))
         .route("/api/admin/settings", get(settings::get).put(settings::set))
+        .route("/api/admin/users/{id}/limits", get(limits::get).put(limits::set))
         .route("/api/admin/asking", get(joining::list))
         .route("/api/admin/asking/{id}", post(joining::approve).delete(joining::refuse))
         .route("/api/admin/invites", get(api::list_invites).post(api::create_invite))

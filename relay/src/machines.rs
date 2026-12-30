@@ -83,6 +83,9 @@ pub async fn create_enrollment_code(
     if !is_theirs {
         return Err(ApiError::NotFound);
     }
+    let (limits, limited, into) = (state.limits.clone(), state.settings.now(), fleet.clone());
+    let room = state.db.call(move |conn| limits.room_for_machine(conn, &limited, &into)).await?;
+    room.map_err(ApiError::Conflict)?;
     let expires_at = now + auth::ENROLLMENT_TTL.whole_seconds();
     state.db.call(move |conn| db::create_enrollment_code(conn, &hash, owner_id, (&fleet, &binding), now, expires_at)).await?;
     Ok(Json(EnrollmentCode { expires_at, relay_pin: state.relay_pin.clone() }))
@@ -260,6 +263,7 @@ pub fn spawn_single_view_watch(state: AppState, mut ended: mpsc::UnboundedReceiv
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::limits;
     use crate::audit::tests::{current, test_state};
     use crate::fleets::tests::Home;
 
@@ -290,6 +294,60 @@ mod tests {
         assert_eq!((code(1, "home").await, code(1, "gone").await), (true, false));
         assert_eq!((code(2, "paris").await, code(2, "lyon").await, code(2, "home").await), (true, false, false));
         assert!(!code(3, "paris").await);
+    }
+
+    /// They count for whose fleet it is, whoever adds them.
+    #[tokio::test]
+    async fn no_code_for_more_machines_than_an_account_may_have() {
+        let (mut state, _events) = test_state();
+        let home = state.db.call(|conn| Ok(Home::new(conn, &["m1", "m2"])));
+        state.fleets = home.await.unwrap().fleets;
+        let code = async |state: &AppState| {
+            let hash = BASE64.encode(auth::token_hash(&auth::random_token()));
+            let (fleet, into) = ("home".to_owned(), "home".to_owned());
+            let body = EnrollmentRequest { code_hash: hash.clone(), fleet, into, fleet_binding: hash };
+            create_enrollment_code(State(state.clone()), SteppedUp(current(1, false)), Json(body)).await
+        };
+        // Two codes made while there's room for one: the second machine is late.
+        state.settings = std::sync::Arc::new(crate::settings::Settings::of(&[(limits::MACHINES, "3")]));
+        let codes = [[1_u8; 32], [2; 32]];
+        for hash in codes {
+            let (fleet, into) = ("home".to_owned(), "home".to_owned());
+            let body = EnrollmentRequest { code_hash: BASE64.encode(hash), fleet, into, fleet_binding: BASE64.encode(hash) };
+            let _ = create_enrollment_code(State(state.clone()), SteppedUp(current(1, false)), Json(body)).await.unwrap();
+        }
+        let (limits, now) = (state.limits.clone(), state.settings.now());
+        let enrolled = state.db.call(move |conn| {
+            let enroll = |hash: &[u8; 32]| {
+                let id = format!("late-{}", hash[0]);
+                let machine = db::NewMachine {
+                    code_hash: hash,
+                    public_id: &id,
+                    hostname: &id,
+                    public_key: hash,
+                    key_storage: "software",
+                    binding: hash,
+                    features: None,
+                };
+                limits.enroll(conn, &now, &machine, auth::now()).unwrap().is_some_and(|enrolled| enrolled.is_some())
+            };
+            let enrolled = codes.each_ref().map(enroll);
+            conn.execute("DELETE FROM machines WHERE public_id = 'late-1'", [])?;
+            // The code is still good, once there's room.
+            Ok((enrolled, enroll(&codes[1]), conn.execute("DELETE FROM machines WHERE public_id = 'late-2'", [])?))
+        });
+        assert_eq!(enrolled.await.unwrap(), ([true, false], true, 1));
+
+        for (most, fits) in [("0", true), ("3", true), ("2", false), ("1", false)] {
+            state.settings = std::sync::Arc::new(crate::settings::Settings::of(&[(limits::MACHINES, most)]));
+            assert_eq!(code(&state).await.is_ok(), fits, "{most}");
+        }
+        let refused = code(&state).await;
+        assert!(matches!(refused, Err(ApiError::Conflict(why)) if why.contains("has 2 machines") && why.contains("allows an account 1")));
+        // Unless this one may.
+        let own = [(limits::MACHINES.to_owned(), Some("5".to_owned()))].into();
+        limits::change(&state, crate::admin::Actor::Terminal, 1, own).await.unwrap();
+        assert!(code(&state).await.is_ok());
     }
 
     #[test]
