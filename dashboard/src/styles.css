@@ -2263,6 +2263,27 @@ select {
   right: -12px;
 }
 
+/* Above the button that makes an account, and below the steps to add a machine. */
+.operators-see {
+  display: grid;
+  gap: 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--fg-2);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.operators-see ul {
+  margin: 0;
+  padding-left: 16px;
+}
+
+.operators-see p {
+  max-width: 68ch;
+  margin: 0;
+}
+
 .auth-foot {
   padding-top: 12px;
   border-top: 1px solid var(--line);

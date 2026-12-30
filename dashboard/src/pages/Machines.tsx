@@ -35,6 +35,7 @@ import type { SparkStore } from "../analytics/sparkline.js";
 import type { Said } from "../recommended.js";
 import { ActivityTable } from "./Activity.js";
 import { AlertBadge, AlertToasts, AlertsDialog } from "./Alerts.js";
+import { OperatorsSeeMachine } from "./OperatorsSee.js";
 import { MachineAlertsPanel } from "./MachineAlerts.js";
 import { AnalyticsPanel, type ProcessEnding, ProcessesPanel, Sparkline } from "./AnalyticsPanel.js";
 import { ANSWER_TIMEOUT_MS, ConfigPanel } from "./ConfigPanel.js";
@@ -594,6 +595,7 @@ export function Enrollment({
           <span />
         </li>
       </ol>
+      <OperatorsSeeMachine />
     </div>
   );
 }

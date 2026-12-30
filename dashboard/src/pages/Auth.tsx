@@ -2,6 +2,7 @@ import { type FormEvent, type JSX, type ReactNode, useEffect, useState } from "r
 
 import { ApiError, type InviteInfo, type User, getInvite, getJoining, verifyEmail } from "../api.js";
 import { type Joining, type Waits, offer, whatNext } from "../joining.js";
+import { OperatorsSeeNote } from "./OperatorsSee.js";
 import { type Entered, type Identity, type LoginStep, logIn, logOut, signUp, unlock } from "../security/keys.js";
 import {
   STANDALONE,
@@ -31,11 +32,12 @@ function signInError(error: unknown): string {
   return disabled ? "this account is disabled" : errorMessage(error);
 }
 
-// Who can join this relay; null until it says.
-function useJoining(): Joining | null {
-  const [joining, setJoining] = useState<Joining | null>(null);
+// Who can join this relay, and what those who run it see. Null until it says,
+// "unknown" if it can't.
+function useJoining(): Joining | "unknown" | null {
+  const [joining, setJoining] = useState<Joining | "unknown" | null>(null);
   useEffect(() => {
-    getJoining().then(setJoining, () => setJoining({ who: "invited", confirm: false }));
+    getJoining().then(setJoining, () => setJoining("unknown"));
   }, []);
   return joining;
 }
@@ -92,7 +94,7 @@ export function LoginPage({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const joining = useJoining();
-  const join = joining === null ? null : offer(joining);
+  const join = joining === null || joining === "unknown" ? null : offer(joining);
   // Set once the password was right and a second factor is still needed.
   const [second, setSecond] = useState<SecondFactor | null>(null);
 
@@ -464,7 +466,8 @@ export function SignupPage({
   onSignup: (entered: Entered) => void;
   onLeave: () => void;
 }): JSX.Element {
-  const joining = useJoining();
+  const said = useJoining();
+  const joining = said === "unknown" ? null : said;
   const [invite, setInvite] = useState<InviteInfo | "invalid" | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -513,7 +516,7 @@ export function SignupPage({
       </AuthFrame>
     );
   }
-  if (token === null && joining?.who === "invited") {
+  if (token === null && (said === "unknown" || joining?.who === "invited")) {
     return (
       <AuthFrame title="By invitation only">
         <p className="prose">This relay doesn't let people join by themselves. Ask whoever runs it for an invite link.</p>
@@ -598,6 +601,7 @@ export function SignupPage({
           <span className="field-hint">For whoever approves it.</span>
         </label>
       )}
+      {!grantsAdmin && joining !== null && <OperatorsSeeNote sees={joining.operators} />}
       {error !== null && <Alert>{error}</Alert>}
       <button type="submit" className="btn btn-primary btn-block" disabled={busy}>
         {busy ? "One moment…" : asks ? "Ask for it" : "Create account"}
