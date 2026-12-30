@@ -24,6 +24,7 @@ import {
   treeOf,
 } from "../groups.js";
 import { SETS, summary } from "../permissions.js";
+import { offerOf } from "../proposals.js";
 import type { Machine } from "../protocol.js";
 import { toBase64 } from "../security/crypto.js";
 import { createEnrollment } from "../security/e2e.js";
@@ -44,6 +45,7 @@ import {
   recipient,
 } from "./People.js";
 import { FleetSettings } from "./FleetSettings.js";
+import { HandOver, Offered } from "./HandOver.js";
 import { OwnPermissions } from "./OwnPermissions.js";
 import { PermissionPicker } from "./PermissionPicker.js";
 import { Proposals, ProposedNote, SecondPersonRule, TakesAnother } from "./Proposals.js";
@@ -160,6 +162,16 @@ export function FleetsPage({
     setOpen(next);
   };
 
+  const make = (fleet: Fleet): Change => async (kind, fields) => {
+    let made: Made | null = null;
+    await run(async () => {
+      made = await change(identity, fleet.id, kind, fields);
+      setProposed(made === "proposed");
+    });
+    return made;
+  };
+  const offered = (fleets ?? []).filter((fleet) => offerOf(fleet, unixSeconds())?.to === me);
+
   const pane = ((): JSX.Element | null => {
     if (current === null) return null;
     const { fleet, kind, id } = current;
@@ -168,14 +180,7 @@ export function FleetsPage({
       me,
       machines,
       busy,
-      onChange: async (kind, fields) => {
-        let made: Made | null = null;
-        await run(async () => {
-          made = await change(identity, fleet.id, kind, fields);
-          setProposed(made === "proposed");
-        });
-        return made;
-      },
+      onChange: make(fleet),
       onOpen: (kind, id) => select({ top: fleet.id, kind, id }),
     };
     if (kind === "fleet") {
@@ -227,6 +232,18 @@ export function FleetsPage({
         {enrollment !== null && (
           <Enrollment enrollment={enrollment.code} into={enrollment.into} onDone={() => setEnrollment(null)} />
         )}
+        {offered.map((fleet) => (
+          <Offered
+            key={fleet.id}
+            fleet={fleet}
+            busy={busy}
+            onChange={async (kind, fields) => {
+              const made = await make(fleet)(kind, fields);
+              if (made !== null && kind === "take-over") select({ top: fleet.id, kind: "fleet", id: fleet.id });
+              return made;
+            }}
+          />
+        ))}
         {fleets === null && error === null && (
           <div className="empty" aria-busy>
             Reading the lists…
@@ -542,6 +559,7 @@ function FleetPane({ id, onEnroll, ...shown }: Shown & { id: string; onEnroll: (
           onSave={(settings) => onChange("settings", [["id", id], ["settings", settings]])}
         />
         {parent === null && <SecondPersonRule fleet={fleet} me={me} mayChange={may("*")} busy={busy} onChange={onChange} />}
+        {parent === null && <HandOver fleet={fleet} me={me} busy={busy} onChange={onChange} />}
       </div>
     </>
   );

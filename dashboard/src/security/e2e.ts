@@ -89,9 +89,11 @@ export const fleetBinding = async (code: string, first: SignedStatement): Promis
   toBase64(await binding(code, "hawk-enroll-fleet-v1", await sha256(utf8(first.statement))));
 
 // Makes a one-time enrollment code and registers its hash, with the top fleet
-// bound to it, on the relay. Without `at` it's for this account's own.
-export async function createEnrollment(identity: Identity, at?: Into): Promise<EnrollmentCode> {
-  const { fleet, first } = at === undefined ? await ownList(identity) : await readList(identity, at.fleet);
+// bound to it, on the relay. Without `at` it's for this account's own: `name`
+// says which, if they have several.
+export async function createEnrollment(identity: Identity, at?: Into): Promise<EnrollmentCode & { name?: string }> {
+  const own = at === undefined ? await ownList(identity) : null;
+  const { fleet, first } = own ?? (await readList(identity, at!.fleet));
   const into = at?.into ?? fleet.id;
   // 256 is a multiple of 32, so masking keeps every symbol equally likely.
   const symbols = Array.from(randomBytes(CODE_LENGTH), (byte) => ALPHABET[byte & 31]).join("");
@@ -99,7 +101,8 @@ export async function createEnrollment(identity: Identity, at?: Into): Promise<E
   const hash = await codeHash(code);
   await savePendingEnrollment(hash, code, { fleet: fleet.id, into });
   const registered = await api.registerEnrollmentCode(hash, fleet.id, into, await fleetBinding(code, first));
-  return { code, ...registered };
+  const name = own?.several === true ? fleet.fleets.get(fleet.id)?.name : undefined;
+  return { code, ...registered, ...(name !== undefined && { name }) };
 }
 
 // "confirm": it's the right machine, and adding it takes a fresh second

@@ -94,21 +94,22 @@ export function readList(identity: Identity, id: string): Promise<List> {
   return entry.reading;
 }
 
-// This account's own, made if there's none yet.
-export async function ownList(identity: Identity): Promise<List> {
+// This account's own, made if there's none yet. The first of `several`, once
+// they've taken another over.
+export async function ownList(identity: Identity): Promise<List & { several: boolean }> {
   const key = toBase64(identity.publicKey);
   for (let tries = 0; ; tries++) {
-    const mine = (await api.fleets()).find((fleet) => fleet.mine);
-    if (mine !== undefined) {
-      const list = await readList(identity, mine.id);
+    const mine = (await api.fleets()).filter((fleet) => fleet.mine);
+    if (mine[0] !== undefined) {
+      const list = await readList(identity, mine[0].id);
       if (list.fleet.owner !== key) throw new BadList("not allowed");
-      return list;
+      return { ...list, several: mine.length > 1 };
     }
     const id = newId();
     const first = await signed(identity, createFleet(id, key, identity.email, identity.email, unixSeconds()));
     try {
       await api.createFleet(first);
-      return await readList(identity, id);
+      return { ...(await readList(identity, id)), several: false };
     } catch (error) {
       // Another device or tab made it at the same moment.
       if (!(error instanceof api.ApiError && error.status === 409) || tries > 0) throw error;
