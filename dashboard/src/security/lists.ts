@@ -1,6 +1,7 @@
 // The lists of changes (fleet.ts) of the fleets this account is in: read from
 // the relay, and added to. client/src/fleets.rs does the same.
 import * as api from "../api.js";
+import type { Company } from "../company.js";
 import type { Machine } from "../protocol.js";
 import { randomBytes, sign, toBase64 } from "./crypto.js";
 import { Fleet, type Refusal, Refused, createFleet } from "./fleet.js";
@@ -95,8 +96,8 @@ export function readList(identity: Identity, id: string): Promise<List> {
 }
 
 // This account's own, made if there's none yet. The first of `several`, once
-// they've taken another over.
-export async function ownList(identity: Identity): Promise<List & { several: boolean }> {
+// they've taken another over. One that's made is called `name`.
+export async function ownList(identity: Identity, name = identity.email): Promise<List & { several: boolean }> {
   const key = toBase64(identity.publicKey);
   for (let tries = 0; ; tries++) {
     const mine = (await api.fleets()).filter((fleet) => fleet.mine);
@@ -106,7 +107,7 @@ export async function ownList(identity: Identity): Promise<List & { several: boo
       return { ...list, several: mine.length > 1 };
     }
     const id = newId();
-    const first = await signed(identity, createFleet(id, key, identity.email, identity.email, unixSeconds()));
+    const first = await signed(identity, createFleet(id, key, identity.email, name, unixSeconds()));
     try {
       await api.createFleet(first);
       return { ...(await readList(identity, id)), several: false };
@@ -162,6 +163,20 @@ export async function change(
     list = await readList(identity, id);
     if (refused !== null && list.fleet.number === before) throw new Error(`This can't be changed: ${REFUSED[refused]}.`);
   }
+}
+
+// Makes the company's fleet, which is this account's own, with one inside for
+// each site. What's there already stays, so it can be done again after it
+// stopped halfway.
+export async function setUpCompany(identity: Identity, { name, sites }: Company): Promise<void> {
+  const { fleet } = await ownList(identity, name);
+  const top = fleet.id;
+  if (fleet.fleets.get(top)?.name !== name) await change(identity, top, "rename-fleet", [["id", top], ["name", name]]);
+  const inside = new Set([...fleet.fleets.values()].filter(({ parent }) => parent === top).map((inner) => inner.name));
+  for (const site of sites) {
+    if (!inside.has(site)) await change(identity, top, "add-fleet", [["id", newId()], ["name", site], ["parent", top]]);
+  }
+  await api.forgetCompany();
 }
 
 // One person's access to one machine.
