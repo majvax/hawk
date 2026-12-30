@@ -332,7 +332,7 @@ async fn computers_add_themselves_with_one_file() {
     let mut list = fleets::own(&api, &me, EMAIL, now()).await.unwrap();
     let (into, until) = (list.fleet.id.clone(), now() + 3600);
     let terms = fleets::KeyTerms { name: "Desks".into(), into, machines: 3, until };
-    let key = fleets::add_key(&api, &me, &mut list, now(), &terms).await.unwrap();
+    let (key, _) = fleets::add_key(&api, &me, &mut list, now(), &terms).await.unwrap();
     let settings = [("remote.loosen", "auto"), ("files.enabled", "true")].map(|(key, value)| (key.into(), value.into()));
     let file = world.folder.join("hawk-setup.json");
     let contents = Contents::new(world.address.clone(), None, key.to_string(), until, settings.into());

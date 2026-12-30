@@ -71,6 +71,8 @@ const _labels = {
   'machine_renamed': (Category.machines, 'Machine renamed'),
   'machine_removed': (Category.machines, 'Machine removed'),
   'machine_moved': (Category.machines, 'Machine moved'),
+  'enrollment_key_made': (Category.machines, 'Setup file for many machines made'),
+  'enrollment_key_stopped': (Category.machines, 'Setup file for many machines stopped'),
   'fleet_created': (Category.machines, 'Fleet created'),
   'fleet_renamed': (Category.machines, 'Fleet renamed'),
   'fleet_settings_changed': (Category.machines, 'Fleet settings changed'),
@@ -173,7 +175,9 @@ class Happening {
     }
     if (details['settings'] case final String settings) parts.add(settingsText(settings));
     if (on('singleView')) parts.add('one visit');
-    if (details['value'] case final String value) parts.add(value);
+    if (details['value'] case final String value) {
+      parts.add(kind == 'enrollment_key_made' ? 'up to $value machines' : value);
+    }
     return parts.join(' · ');
   }
 }

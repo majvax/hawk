@@ -130,6 +130,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Fleet dco_decode_fleet(dynamic raw);
 
   @protected
+  FleetKey dco_decode_fleet_key(dynamic raw);
+
+  @protected
   FleetSetting dco_decode_fleet_setting(dynamic raw);
 
   @protected
@@ -164,6 +167,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Fleet> dco_decode_list_fleet(dynamic raw);
+
+  @protected
+  List<FleetKey> dco_decode_list_fleet_key(dynamic raw);
 
   @protected
   List<FleetSetting> dco_decode_list_fleet_setting(dynamic raw);
@@ -336,6 +342,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SecondPerson dco_decode_second_person(dynamic raw);
 
   @protected
+  SetupFile dco_decode_setup_file(dynamic raw);
+
+  @protected
   Share dco_decode_share(dynamic raw);
 
   @protected
@@ -494,6 +503,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Fleet sse_decode_fleet(SseDeserializer deserializer);
 
   @protected
+  FleetKey sse_decode_fleet_key(SseDeserializer deserializer);
+
+  @protected
   FleetSetting sse_decode_fleet_setting(SseDeserializer deserializer);
 
   @protected
@@ -528,6 +540,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<Fleet> sse_decode_list_fleet(SseDeserializer deserializer);
+
+  @protected
+  List<FleetKey> sse_decode_list_fleet_key(SseDeserializer deserializer);
 
   @protected
   List<FleetSetting> sse_decode_list_fleet_setting(
@@ -728,6 +743,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SecondPerson sse_decode_second_person(SseDeserializer deserializer);
 
   @protected
+  SetupFile sse_decode_setup_file(SseDeserializer deserializer);
+
+  @protected
   Share sse_decode_share(SseDeserializer deserializer);
 
   @protected
@@ -914,6 +932,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_fleet(Fleet self, SseSerializer serializer);
 
   @protected
+  void sse_encode_fleet_key(FleetKey self, SseSerializer serializer);
+
+  @protected
   void sse_encode_fleet_setting(FleetSetting self, SseSerializer serializer);
 
   @protected
@@ -948,6 +969,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_fleet(List<Fleet> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_fleet_key(List<FleetKey> self, SseSerializer serializer);
 
   @protected
   void sse_encode_list_fleet_setting(
@@ -1194,6 +1218,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_second_person(SecondPerson self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_setup_file(SetupFile self, SseSerializer serializer);
 
   @protected
   void sse_encode_share(Share self, SseSerializer serializer);

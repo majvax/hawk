@@ -722,7 +722,7 @@ async fn machines_add_themselves_with_one_file() {
     let inner = [("id", place.as_str()), ("name", "Classroom"), ("parent", &top)];
     fleets::change(&api, &me, &mut list, now(), "add-fleet", &inner).await.unwrap();
     let mut terms = fleets::KeyTerms { name: "Laptops".into(), into: place.clone(), machines: 30, until: now() + 3600 };
-    let key = fleets::add_key(&api, &me, &mut list, now(), &terms).await.unwrap();
+    let (key, _) = fleets::add_key(&api, &me, &mut list, now(), &terms).await.unwrap();
 
     // All at once.
     let join = |key: &Key, proves: &Key, name: String| {
@@ -752,7 +752,7 @@ async fn machines_add_themselves_with_one_file() {
 
     // Another key of the same fleet, which has to be held and not only known.
     terms = fleets::KeyTerms { name: "Desks".into(), into: top.clone(), machines: 30, ..terms };
-    let second = fleets::add_key(&api, &me, &mut list, now(), &terms).await.unwrap();
+    let (second, _) = fleets::add_key(&api, &me, &mut list, now(), &terms).await.unwrap();
     assert!(join(&second, &key, "KNOWS".into()).await.is_none());
     let one = join(&second, &second, "DESK".into()).await.unwrap();
     // Removed, it comes back with the same file.

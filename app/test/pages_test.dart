@@ -29,7 +29,13 @@ import 'fake_client.dart';
 
 /// Example Ltd with Paris and Lyon: Paris IT is in Paris, with Kim, and
 /// National IT everywhere, with Ana.
-Fleet company({String me = 'my key', SecondPerson? rule, List<Proposal> proposals = const [], Offer? offer}) => Fleet(
+Fleet company({
+  String me = 'my key',
+  SecondPerson? rule,
+  List<Proposal> proposals = const [],
+  Offer? offer,
+  List<FleetKey> keys = const [],
+}) => Fleet(
   id: 'home',
   owner: 'my key',
   ownerAddress: me == 'my key' ? 'you@example.com' : 'owner@example.com',
@@ -37,6 +43,7 @@ Fleet company({String me = 'my key', SecondPerson? rule, List<Proposal> proposal
   secondPerson: rule,
   proposals: proposals,
   offer: offer,
+  keys: keys,
   fleets: const [
     InnerFleet(id: 'home', name: 'Example Ltd'),
     InnerFleet(id: 'paris', name: 'Paris', parent: 'home'),
@@ -1948,6 +1955,73 @@ void main() {
     ('desktop', desktop, TargetPlatform.linux),
     ('phone', phone, TargetPlatform.android),
   ]) {
+    testWidgets('a setup file for many machines, on a $name', (tester) async {
+      kept = Kept(FakeVault()..locked = true);
+      final files = localFiles = FakeLocalFiles();
+      addTearDown(() => localFiles = SystemFiles());
+      final client = await open(tester, size, few);
+      final until = DateTime.now().millisecondsSinceEpoch ~/ 1000 + 20 * 24 * 3600;
+      FleetKey key(String id, String name, {int used = 12, bool works = true, String by = 'my key'}) => FleetKey(
+        id: id,
+        name: name,
+        into: 'paris',
+        by: by,
+        byAddress: 'kim@example.com',
+        machines: 500,
+        used: used,
+        until: until,
+        works: works,
+      );
+      client.lists = [
+        company(
+          keys: [
+            key('k1', 'Laptops, January'),
+            key('k2', 'Classroom', used: 500, works: false, by: 'key of kim'),
+          ],
+        ),
+      ];
+      await press(tester, 'FLEETS');
+      await press(tester, 'Paris');
+      Future<void> reveal(Finder what) async {
+        await tester.ensureVisible(what);
+        await tester.pumpAndSettle();
+      }
+
+      expect(find.textContaining('12 of 500 machines, until'), findsOneWidget);
+      expect(find.textContaining('by kim@example.com'), findsOneWidget);
+      expect(find.text('USED UP'), findsOneWidget);
+      await reveal(find.text('STOP'));
+      await press(tester, 'STOP');
+      await press(tester, 'STOP LAPTOPS, JANUARY?');
+      expect(client.changes.removeLast(), 'remove-key id=k1');
+
+      await reveal(find.text('NEW FILE'));
+      await press(tester, 'NEW FILE');
+      await tester.enterText(field('Laptops, January'), ' Desks ');
+      await tester.enterText(field('500'), '80');
+      await tester.pumpAndSettle();
+      // Not without saying whether they can be loosened later.
+      await reveal(find.text('MAKE THE FILE'));
+      await press(tester, 'MAKE THE FILE');
+      expect(client.changes, isEmpty);
+      await reveal(find.text('A day later'));
+      await press(tester, 'A day later');
+      expect(find.textContaining('it counts a day later'), findsOneWidget);
+      await picture(tester, 'setup-file-$name');
+      await reveal(find.text('MAKE THE FILE'));
+      await press(tester, 'MAKE THE FILE');
+      expect(client.changes.removeLast(), startsWith('a setup file "Desks" for 80 in paris on '));
+      expect(find.textContaining('--setup-file hawk-setup-'), findsNWidgets(2));
+      await reveal(find.text('SAVE THE SETUP FILE'));
+      await press(tester, 'SAVE THE SETUP FILE');
+      expect(find.text('SAVED'), findsOneWidget);
+      expect(files.saved, ['hawk-setup-relay.example.com.json']);
+      await picture(tester, 'setup-file-made-$name');
+      await reveal(find.text('DONE'));
+      await press(tester, 'DONE');
+      expect(find.textContaining('--setup-file'), findsNothing);
+    });
+
     testWidgets('fleets, groups and what someone can do, on a $name', (tester) async {
       final onPhone = size == phone;
       // By the test's own clock, as for sharing.

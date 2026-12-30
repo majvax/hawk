@@ -222,14 +222,14 @@ pub struct KeyTerms {
 }
 
 /// Makes a key that machines add themselves with. It's only ever in what this
-/// gives back.
+/// gives back, with whether it counts now.
 pub async fn add_key(
     api: &Api,
     identity: &Identity,
     list: &mut List,
     now: i64,
     terms: &KeyTerms,
-) -> Result<Key, FleetError> {
+) -> Result<(Key, Made), FleetError> {
     let key = Key::generate(&list.fleet.id, &list.first);
     let fields = [
         ("id", new_id()),
@@ -240,8 +240,8 @@ pub async fn add_key(
         ("until", terms.until.to_string()),
     ];
     let fields: Vec<_> = fields.iter().map(|(name, value)| (*name, value.as_str())).collect();
-    change(api, identity, list, now, "add-key", &fields).await?;
-    Ok(key)
+    let made = change(api, identity, list, now, "add-key", &fields).await?;
+    Ok((key, made))
 }
 
 /// Puts a machine in the fleet `into` that was just enrolled with `code`.
