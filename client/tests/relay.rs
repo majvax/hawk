@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hawk_client::alerts::{Alerts, Heard};
-use hawk_client::api::{Api, ApiError, Compatibility, LogIn, RelayAddress, SignUp, SignedIn, Waits, Who};
+use hawk_client::api::{Api, ApiError, Compatibility, LogIn, OperatorsSee, RelayAddress, SignUp, SignedIn, Waits, Who};
 use hawk_client::account::Identity;
 use hawk_client::client::{Client, News, Numbers, Settings};
 use hawk_client::crypto::{AesKey, counter_nonce, from_base64, to_base64};
@@ -713,11 +713,14 @@ async fn whoever_is_approved_can_sign_in() {
     sign_up(&relay, &api).await;
     let theirs = relay.api(Some(relay.pin));
     let ask = async || theirs.sign_up(None, "kim@example.com", PASSWORD, Some("Kim, from work")).await;
-    assert_eq!(theirs.who_can_join().await.unwrap(), Who::Invited);
+    let joining = theirs.joining().await.unwrap();
+    assert_eq!((joining.who, joining.operators), (Who::Invited, OperatorsSee { machines: false, actions: false }));
     assert!(matches!(ask().await, Err(ApiError::Refused { status: 403, .. })));
 
     api.submit(Method::PUT, "/api/admin/settings", &json!({ "joining.who": "approved" })).await.unwrap();
-    assert_eq!(theirs.who_can_join().await.unwrap(), Who::Approved);
+    api.submit(Method::PUT, "/api/admin/settings", &json!({ "operators.machines": "on" })).await.unwrap();
+    let joining = theirs.joining().await.unwrap();
+    assert_eq!((joining.who, joining.operators), (Who::Approved, OperatorsSee { machines: true, actions: false }));
     let Ok(SignUp::Waits(waits)) = ask().await else { panic!("in at once") };
     assert_eq!(waits, Waits { confirm: false, approval: true });
     assert!(theirs.token().is_none());
