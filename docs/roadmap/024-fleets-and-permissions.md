@@ -436,17 +436,22 @@ If it could, whoever broke into it could open them all.
 1. *What's it for?* Private, public, managed or custom, and what each fills in.
 2. Every setting, a page at a time, filled in. Enter keeps it. *Keep the rest* skips
    to the end. With custom nothing is filled in, and none can be skipped.
-3. Managed: the company's name, its sites, and the first administrator's email.
+3. Managed and custom: the company's name, its sites, and the first administrator's
+   email. Each can be left for later.
 4. A page with everything chosen, then the install.
-5. An invite link for the first person. When they sign in, their device creates and
-   signs the fleet and its sites.
+5. An invite link for the first person, by email too if there's a mail server. When they
+   sign in and say so, their device creates and signs the fleet and its sites.
 
 Every answer is also an option of `hawk-setup install relay`, for scripts.
 
-Built: 1, 2 and 4 (`setup/src/wizard.rs`), and for Docker `HAWK_START` and `HAWK_SETTINGS`.
-The answers are written as what each setting starts as, so *Undo* goes back to them, and
-nothing says which start it was. The company's name and sites come with handing a fleet
-over, since a person's device has to sign them.
+Built (`setup/src/wizard.rs`), and for Docker `HAWK_START`, `HAWK_SETTINGS`,
+`HAWK_COMPANY`, `HAWK_SITES` and `HAWK_FIRST_ADMIN`. The answers are written as what each
+setting starts as, so *Undo* goes back to them, and nothing says which start it was.
+
+The company goes with the first account's invite (`relay/src/company.rs`), and stays with
+that account until its fleet is made or refused. Only that account is told. With an email
+address the invite works for no other, so a forwarded link or one read in the log is no use
+to anyone else. Not built: who can create a top fleet, and where new machines go.
 
 ### Changing access
 

@@ -23,6 +23,11 @@ services:
       # HAWK_START: public
       # HAWK_SETTINGS: |
       #   limits.machines=25
+      # For a company: its fleet, which the first administrator makes with one
+      # click, and whom the first account is for.
+      # HAWK_COMPANY: Example Ltd
+      # HAWK_SITES: Paris, Lyon
+      # HAWK_FIRST_ADMIN: kim@example.com
       # A certificate from Let's Encrypt, renewed by itself. Port 443 has to
       # be open to the internet. See dashboard/docs/12-certificates.md.
       # HAWK_ACME: "on"

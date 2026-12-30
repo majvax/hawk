@@ -66,7 +66,8 @@ It asks everything on a full screen, checks each answer, and installs nothing
 before the last step. **Esc** goes back. To skip the questions:
 
 ```sh
-./hawk-test/try --public-url https://relay.example.com --tls letsencrypt --start managed
+./hawk-test/try --public-url https://relay.example.com --tls letsencrypt --start managed \
+  --company "Example Ltd" --sites "Paris, Lyon" --first-admin you@example.com
 ```
 
 It ends with the **pin** and a **link to create the first account**, which
@@ -89,6 +90,9 @@ Open the link, make the account, and turn on two-factor. Then invite a second
 one from **Admin**, with another address, in a private window.
 
 - [ ] The confirmation email arrives, and isn't in the spam folder
+- [ ] As **Managed** or **Public**, nothing works before two-factor is on
+- [ ] With a company, the first account's invite arrives by email and refuses
+      another address, and **Make it** makes the fleet with its sites
 - [ ] As **Managed**, the second person is told what those who run the relay
       see, before they make the account
 - [ ] As **Public**, somebody without an invite can ask, and gets in only once
