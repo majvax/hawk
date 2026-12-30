@@ -219,7 +219,7 @@ and a change counts at once, with no restart:
 | **Security** | [Two-factor for every account](/docs/accounts#requiring-it-for-everyone), how long a browser is trusted, and [which addresses may connect](#limit-who-can-connect) |
 | **New machines** | [What setup recommends](#recommend-settings-for-new-machines) |
 | **What operators see** | [Names of machines and which are online, and what's done on them](#what-operators-see) |
-| **Limits** | How much room each account has for scripts' results |
+| **Limits** | [What each account can take up](#limits-for-each-account): machines, how many are open at once, bandwidth, room for scripts' results |
 | **Alerts** | Whether they may go to addresses in the relay's own network |
 | **Keeping** | How long activity is kept, how often there's a [backup](#backups), and how many are kept |
 
@@ -265,6 +265,38 @@ of two settings is turned on:
 **It's a courtesy, not a lock.** Whoever has the server can read its database, and find out
 who connects to which machine and when. What nobody can read there, whatever the settings, is
 what's on a screen, in a file or typed.
+
+### Limits for each account
+
+| Setting | What it limits |
+|---|---|
+| **Machines** | How many are in an account's [fleet](/docs/fleets), whoever adds them |
+| **Machines open at once** | By one account, in all its tabs and apps together. Showing a machine's numbers alone, as the analytics page does, doesn't count |
+| **Bandwidth** | What an account sends and gets through the relay, in Mbit/s: all its views, sound and files together |
+| **Room for scripts' results** | How many [copies](/docs/using#when-a-machine-is-off) are kept. The oldest make way, and `0` keeps none |
+
+The first three start with no limit, which is also what `0` means.
+
+- **Views and bandwidth count for whoever watches**, not for the machine's owner. Nobody uses
+  up somebody else's.
+- **Bandwidth works like a slower connection.** On *Auto*, the picture settles to it. With a
+  quality chosen by hand, it gets less smooth. Downloads take longer. Under about 3 Mbit/s a
+  screen is hard to work on.
+- **A lower limit takes nothing away.** Machines stay, and so do open views. Nothing is added
+  until there's room.
+- Whoever reaches one is told which it is.
+
+**One account can have its own.** Click **Limits** beside it under **Admin → Users**, or use
+the terminal. **Same as everyone** takes them away again. It takes
+[a permission](/docs/accounts#who-runs-the-relay), and each change is in the activity log.
+
+![An account's own limits, open under it in the Users section](images/account-limits.png)
+
+```sh
+sudo hawk-relay limits kim@example.com
+sudo hawk-relay limit kim@example.com limits.views 5
+sudo hawk-relay limit kim@example.com limits.views relay   # as everyone's again
+```
 
 ## TLS and the pin
 
@@ -350,6 +382,28 @@ Set both or neither: with only one, the relay refuses to start. Set
 `PUBLIC_URL` too, so links point at the right address. With neither set,
 nothing is sent and email addresses are taken as given.
 
+### With Gmail
+
+A personal Gmail account can send the relay's mail:
+
+1. Turn on [2-Step Verification](https://myaccount.google.com/security) for the Google
+   account, if it isn't.
+2. Make an [app password](https://myaccount.google.com/apppasswords) for Hawk. Google shows
+   16 letters, once.
+3. Give the relay both, with `%40` for the address's `@` and the letters without spaces:
+
+```sh
+HAWK_SMTP_URL='smtps://you%40gmail.com:abcdefghijklmnop@smtp.gmail.com:465'
+HAWK_MAIL_FROM='Hawk <you@gmail.com>'
+```
+
+Mail comes from that address, whatever `HAWK_MAIL_FROM` says, so an account made for this is
+better than your own. Google also limits how many mails go out in a day, which is plenty for
+a small relay. The app password opens the whole mailbox: keep the file it's in readable by
+root only, and remove the password in your Google account if it gets out.
+
+### When mail doesn't arrive
+
 Mail is sent in the background. If it doesn't arrive, look for
 `mail: sending failed` in the relay's log.
 
@@ -391,7 +445,7 @@ In Docker: `docker compose exec relay hawk-relay status`.
 **`hawk-relay manage`** puts all of it on one screen that keeps itself up to
 date: an overview, the users, the machines, what happened lately, the groups, the settings and those who ask to join. The keys are
 at the bottom: invite someone, approve someone, disable an account, reset someone's
-two-factor, put someone in a group, back up, update. It asks before it changes anything.
+two-factor, put someone in a group, change an account's limits, back up, update. It asks before it changes anything.
 
 | Command | What it does |
 |---|---|
@@ -408,13 +462,15 @@ two-factor, put someone in a group, back up, update. It asks before it changes a
 | `asking` | Those who [asked for an account](/docs/accounts#letting-people-join) and wait for an answer. |
 | `approve <email>`, `refuse <email>` | Lets one of them in, or not, which deletes what they entered. |
 | `disable <email>`, `enable <email>` | Signs someone out and keeps them out, or lets them back in. Not the last one who may do everything. |
+| `limits <email>` | What an account [can take up](#limits-for-each-account). |
+| `limit <email> <limit> <value>` | Gives it a limit of its own, such as `limits.machines 20`. The value `relay` makes it everyone's again. |
 | `reset-two-factor <email>` | For someone who lost their second factor and their recovery codes. It works on an administrator's account too. |
 | `clear-networks <email>` | Lifts an account's [limits on where it can be used from](/docs/accounts#limit-where-your-account-works). |
 | `backup` | Backs up the database now, into the [backups' folder](#scheduled-backups). It counts as one of those kept. |
 | `update`, `update --check` | Installs the newest release, or only looks for one. For a relay installed by hawk-setup. |
 
-`status`, `users`, `asking`, `groups`, `settings`, `machines`, `activity`, `invite` and `backup` take
-`--json`, for scripts. A command that fails says why and exits with something other
+`status`, `users`, `limits`, `asking`, `groups`, `settings`, `machines`, `activity`, `invite` and `backup`
+take `--json`, for scripts. A command that fails says why and exits with something other
 than 0.
 
 These are the Admin tab's own actions: open dashboards close at once, and
