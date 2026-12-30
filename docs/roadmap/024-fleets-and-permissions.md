@@ -345,12 +345,12 @@ Built so far: the permissions for what an operator can already do, listed in
 Every setting can be changed at any time, whatever the relay started as. The first
 value is what the starting point fills in.
 
-Built so far (`relay/src/settings.rs`): who can join, confirmed emails, two-factor, addresses that may connect, what's
-recommended to whoever installs, what operators see, limits, alerts to private
+Built so far (`client/src/relay_settings.rs`, with what each start fills in, and
+`relay/src/settings.rs`): who can join, confirmed emails, two-factor, addresses that may
+connect, what's recommended to whoever installs, what operators see, limits, alerts to private
 addresses, and keeping. They're one table on the relay, which the dashboard, the app and the terminal
-draw, so each of the others is a line in it once what it decides is built. The limits all
-start with none until setup has the starting points below, and one account can be given its
-own (`relay/src/limits.rs`). A setting nobody
+draw, so each of the others is a line in it once what it decides is built. One
+account can be given limits of its own (`relay/src/limits.rs`). A setting nobody
 changed is what the relay's environment says, or else Hawk's own.
 
 | Setting | Private | Public | Managed |
@@ -378,7 +378,7 @@ changed is what the relay's environment says, or else Hawk's own.
 | What's done on machines | No | No | Yes |
 | **Limits** | | | |
 | Machines open at once, by each account | No limit | 3 | No limit |
-| Bandwidth for each account | No limit | Limited | No limit |
+| Bandwidth for each account | No limit | 50 Mbit/s | No limit |
 | Room for results | 64 MB | 16 MB | 256 MB |
 | Alerts to private addresses | No | No | Yes |
 | **Keeping** | | | |
@@ -431,6 +431,11 @@ If it could, whoever broke into it could open them all.
    signs the fleet and its sites.
 
 Every answer is also an option of `hawk-setup install relay`, for scripts.
+
+Built: 1, 2 and 4 (`setup/src/wizard.rs`), and for Docker `HAWK_START` and `HAWK_SETTINGS`.
+The answers are written as what each setting starts as, so *Undo* goes back to them, and
+nothing says which start it was. The company's name and sites come with handing a fleet
+over, since a person's device has to sign them.
 
 ### Changing access
 
