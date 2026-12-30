@@ -11,7 +11,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use hawk_client::fleet::{Fleet, Group, Kind, Permissions, Place, Refused};
+use hawk_client::fleet::{Fleet, Group, Kind, Own, Permissions, Place, Refused};
 use hawk_client::may;
 use hawk_client::statement::Signed;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -447,7 +447,7 @@ pub async fn change(
             let before = before.unwrap_or_else(|| Arc::clone(&after));
             let users = db::users_with_keys(conn, people(&before).union(&people(&after)).copied())?;
             let mut events = events(conn, &before, &after, &users)?;
-            events.extend(proposal_events(&before, &after, &signed, &users));
+            events.extend(proposal_events(conn, &before, &after, &signed, &users)?);
             let mut notices = fleet_notices::loosened(conn, &before, &after, &by_email)?;
             notices.extend(fleet_notices::proposed(conn, &after, &by_email)?);
             Ok(Ok(Done { before, after, gone, users, events, notices }))
@@ -537,7 +537,13 @@ fn events(
 }
 
 /// And for what takes a second person, by the change that was made.
-fn proposal_events(before: &Fleet, after: &Fleet, change: &Signed, users: &HashMap<String, i64>) -> Vec<Event> {
+fn proposal_events(
+    conn: &Connection,
+    before: &Fleet,
+    after: &Fleet,
+    change: &Signed,
+    users: &HashMap<String, i64>,
+) -> rusqlite::Result<Vec<Event>> {
     let owner = users.get(&after.owner).copied().unwrap_or_default();
     let mut events = Vec::new();
     let fields = hawk_client::statement::parse(&change.statement, "hawk-fleet-v1").unwrap_or_default();
@@ -555,8 +561,13 @@ fn proposal_events(before: &Fleet, after: &Fleet, change: &Signed, users: &HashM
             Kind::Share { .. } => None,
         });
         let fleet = || get("into").or(get("id")).and_then(|id| Some(before.fleets.get(&id)?.name.clone()));
+        let place = match get("place").and_then(|place| Place::parse(&place)) {
+            Some(Place::Fleet(id)) => before.fleets.get(&id).map(|fleet| fleet.name.clone()),
+            Some(Place::Machine(id)) => db::machine_name(conn, &id)?,
+            None => None,
+        };
         let details = Details {
-            name: get("name").or(group).or_else(fleet),
+            name: get("name").or(group).or(place).or_else(fleet),
             settings: get("settings"),
             permissions: get("permissions"),
             ..Details::default()
@@ -572,7 +583,30 @@ fn proposal_events(before: &Fleet, after: &Fleet, change: &Signed, users: &HashM
         });
         events.push(Event::new(Audited::SecondPersonChanged).in_fleet_of(owner).details(Details::name(&name)));
     }
-    events
+    Ok(events)
+}
+
+/// "only its own, and Technicians".
+fn own_text(own: &Own, fleet: &Fleet) -> String {
+    let name = |id: &String| match &fleet.groups.get(id)?.kind {
+        Kind::Group { name } => Some(name.as_str()),
+        Kind::Share { .. } => None,
+    };
+    match own {
+        None => "all from above".to_owned(),
+        Some(kept) if kept.is_empty() => "only its own".to_owned(),
+        Some(kept) => {
+            let mut names: Vec<_> = kept.iter().filter_map(name).collect();
+            names.sort_unstable();
+            format!("only its own, and {}", names.join(", "))
+        }
+    }
+}
+
+/// Whether that was changed, and not only that a group it kept is gone.
+fn is_other_own(before: &Own, after: &Own, fleet: &Fleet) -> bool {
+    let still = |own: &Own| own.as_ref().map(|kept| kept.iter().filter(|id| fleet.groups.contains_key(*id)).cloned().collect::<Vec<_>>());
+    still(before) != still(after)
 }
 
 /// The same for machines that moved, fleets inside, and groups with their people.
@@ -590,6 +624,11 @@ fn fleet_events(
             let into = after.fleets.get(&machine.fleet).map_or("", |fleet| &fleet.name);
             events.push(named(Audited::MachineMoved, into).on(id, db::machine_name(conn, id)?, owner));
         }
+        if before.machines.get(id).is_some_and(|was| is_other_own(&was.own, &machine.own, after)) {
+            let details = Details { value: Some(own_text(&machine.own, after)), ..Details::default() };
+            let event = Event::new(Audited::OwnPermissionsChanged).details(details);
+            events.push(event.on(id, db::machine_name(conn, id)?, owner));
+        }
     }
     for (id, fleet) in &after.fleets {
         let Some(was) = before.fleets.get(id) else {
@@ -603,6 +642,10 @@ fn fleet_events(
             let settings = Some(fleet.settings.to_string());
             let details = Details { settings, ..Details::name(&fleet.name) };
             events.push(named(Audited::FleetSettingsChanged, &fleet.name).details(details));
+        }
+        if is_other_own(&was.own, &fleet.own, after) {
+            let details = Details { value: Some(own_text(&fleet.own, after)), ..Details::name(&fleet.name) };
+            events.push(named(Audited::OwnPermissionsChanged, &fleet.name).details(details));
         }
     }
     let fleets_gone = before.fleets.iter().filter(|(id, _)| !after.fleets.contains_key(*id));
@@ -955,6 +998,16 @@ pub(crate) mod tests {
                 log("settings", &[("id", "paris"), ("settings", "+shell.enabled=true")]),
                 said("fleet_settings_changed", "Lyon", None, None)
             );
+            // Only permissions of its own.
+            let own = |on, kept| [("place", "machine:m1"), ("on", on), ("kept", kept)];
+            assert_eq!(log("own", &own("1", "")), said("own_permissions_changed", "", None, Some("m1")));
+            assert!(sees(2).is_empty());
+            assert_eq!(log("own", &own("1", "it")), said("own_permissions_changed", "", None, Some("m1")));
+            assert_eq!(sees(2), [("m1".to_owned(), "Paris IT".to_owned())]);
+            let fleet = [("place", "fleet:paris"), ("on", "1"), ("kept", "it")];
+            assert_eq!(log("own", &fleet), said("own_permissions_changed", "Lyon", None, None));
+            let now = home.fleets.get(conn, "home").unwrap().unwrap();
+            assert_eq!(own_text(&now.fleets["paris"].own, &now), "only its own, and Paris IT");
             assert_eq!(log("take", &[("group", "it"), ("person", &ana.key)]), said("group_left", "Paris IT", Some(2), None));
             assert!(sees(2).is_empty());
             home.change(conn, "put", &put);
@@ -983,7 +1036,7 @@ pub(crate) mod tests {
                 let change = who.next(&fleet(), time, kind, fields);
                 let before = fleet();
                 home.fleets.add(conn, &who.sender, "home", &change, now).unwrap().map(|after| {
-                    let events = proposal_events(&before, &after, &change, &users);
+                    let events = proposal_events(conn, &before, &after, &change, &users).unwrap();
                     let events: Vec<_> = events.into_iter().map(|event| (event.kind, event.subject_id)).collect();
                     (events, fleet_notices::proposed(conn, &after, &who.sender.email).unwrap())
                 })
