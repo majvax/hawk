@@ -731,6 +731,16 @@ impl Current {
         fill(start.unwrap_or(Start::Private), &base)
     }
 
+    /// Whom and what it's for: as told, and the rest as an earlier install was.
+    pub fn first(&self, company: Option<String>, sites: Option<String>, admin: Option<String>) -> Result<First, String> {
+        let or_before = |told: Option<String>, name| told.unwrap_or_else(|| self.setting(name).unwrap_or_default().to_owned());
+        First::read(
+            &or_before(company, company::NAME),
+            &or_before(sites, company::SITES),
+            &or_before(admin, company::FIRST_ADMIN),
+        )
+    }
+
     pub fn port(&self) -> Option<u16> {
         self.setting("PORT")?.parse().ok()
     }
@@ -1418,6 +1428,14 @@ pub fn summary() -> Summary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_isnt_said_of_the_company_stays() {
+        let before = Current::from_settings("1.0.0", "HAWK_COMPANY=Example\nHAWK_SITES=Paris, Lyon\nHAWK_FIRST_ADMIN=kim@example.com", "off");
+        let first = before.first(Some("Example Ltd".into()), None, Some(String::new())).unwrap();
+        assert_eq!(first, First::read("Example Ltd", "Paris, Lyon", "").unwrap());
+        assert!(Current::default().first(None, Some("Paris".into()), None).unwrap_err().contains("needs a name"));
+    }
 
     #[test]
     fn the_settings_line_says_what_is_special_and_is_read_back() {
