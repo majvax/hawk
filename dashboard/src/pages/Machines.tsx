@@ -97,7 +97,7 @@ export function MachinesPage({
   const { machines, status, viewingId, startView, stopView } = dashboard;
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<DetailTab>("screen");
-  const [enrollment, setEnrollment] = useState<EnrollmentCode | null>(null);
+  const [enrollment, setEnrollment] = useState<(EnrollmentCode & { name?: string }) | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The machine whose alert thresholds are being set.
   const [alertsFor, setAlertsFor] = useState<Machine | null>(null);
@@ -214,7 +214,9 @@ export function MachinesPage({
             <Alert>{error}</Alert>
           </div>
         )}
-        {enrollment !== null && <Enrollment enrollment={enrollment} onDone={() => setEnrollment(null)} />}
+        {enrollment !== null && (
+          <Enrollment enrollment={enrollment} into={enrollment.name} onDone={() => setEnrollment(null)} />
+        )}
 
         {selected === null ? (
           <FleetPage

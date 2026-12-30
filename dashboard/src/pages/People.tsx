@@ -29,17 +29,17 @@ export async function recipient(email: string): Promise<{ person: string; addres
   if (target.publicKey === null) {
     throw new Error("that account hasn't set up its key yet; ask them to log in once, then try again");
   }
-  const key = fromBase64(target.publicKey);
-  const pin = await checkContact(target.email, key);
-  if (pin.kind === "changed") {
-    throw new KeyChangedError({
-      email: target.email,
-      publicKey: target.publicKey,
-      pinned: await fingerprint(pin.pinned),
-      current: await fingerprint(key),
-    });
-  }
+  await asFirstSeen(target.email, target.publicKey);
   return { person: target.publicKey, address: target.email };
+}
+
+// Throws KeyChangedError if that isn't the key first seen for them.
+export async function asFirstSeen(email: string, publicKey: string): Promise<void> {
+  const key = fromBase64(publicKey);
+  const pin = await checkContact(email, key);
+  if (pin.kind === "changed") {
+    throw new KeyChangedError({ email, publicKey, pinned: await fingerprint(pin.pinned), current: await fingerprint(key) });
+  }
 }
 
 // Both keys, to compare with them. `onDone` once it's decided.

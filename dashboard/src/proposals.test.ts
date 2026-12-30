@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 
-import { addressOf, proposalText, proposalsFor, ruleText } from "./proposals.js";
+import { addressOf, offerOf, proposalText, proposalsFor, ruleText } from "./proposals.js";
 import { exportPublicKey, generateSigningKey, sign, toBase64 } from "./security/crypto.js";
 import { Fleet, createFleet } from "./security/fleet.js";
 
@@ -46,6 +46,12 @@ test("a proposal says what it comes to", async () => {
   expect(told("own", { place: "machine:m1", on: "0", kept: "" }).text).toBe("Let groups from above reach M1, which has only permissions of its own.");
   fleet.fleets.set("paris", { ...fleet.fleets.get("paris")!, own: new Set() });
   expect(told("own", { place: "fleet:paris", on: "1", kept: "all" }).text).toBe("Let IT reach Paris, which has only permissions of its own.");
+  expect(told("offer", { person: eve.key, address: "eve@example.com", stays: "" }).text).toBe(
+    "Hand Company over to eve@example.com, with 2 machines. Once they take it, kim@example.com can't reach it any more.",
+  );
+  expect(told("offer", { person: eve.key, address: "eve@example.com", stays: "were" }).text).toEndWith(
+    "kim@example.com stays as an administrator, until the new owner says otherwise.",
+  );
   expect(told("second-person", { machines: "-", hours: "-" }).text).toContain("One person is enough");
 });
 
@@ -67,4 +73,15 @@ test("who is shown a proposal, and whether a change takes one", async () => {
   const shown = (who: string, now = NOW) => proposalsFor(fleet, who, now).length;
   expect([shown(kim.key), shown(ana.key), shown(eve.key), shown(ana.key, NOW + 30 * 86_400)]).toEqual([1, 1, 0, 0]);
   expect([addressOf(fleet, kim.key), addressOf(fleet, ana.key)]).toEqual(["kim@example.com", "ana@example.com"]);
+});
+
+test("an offer is over after a while", async () => {
+  const { fleet, make, kim, ana, eve } = await company();
+  expect(offerOf(fleet, NOW)).toBeNull();
+  await make(kim, "propose", { what: "offer", person: eve.key, address: "eve@example.com", stays: "" });
+  expect(offerOf(fleet, NOW)).toBeNull();
+  await make(ana, "agree", { proposal: String(fleet.number) });
+  const offer = offerOf(fleet, NOW);
+  expect(offer).toMatchObject({ to: eve.key, stays: null });
+  expect(offerOf(fleet, fleet.ends(offer!))).toBeNull();
 });

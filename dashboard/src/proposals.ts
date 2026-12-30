@@ -2,7 +2,7 @@
 // what is said here. The rules are in security/fleet.ts.
 import { saidOf } from "./fleetSettings.js";
 import { comingTo, counted, coversText, listed, machinesOf, said } from "./groups.js";
-import { type Fleet, type Place, type Proposal, Permissions, type SecondPerson, readSettings } from "./security/fleet.js";
+import { type Fleet, type Offer, type Place, type Proposal, Permissions, type SecondPerson, readSettings } from "./security/fleet.js";
 
 type Name = (machine: string) => string;
 
@@ -49,6 +49,11 @@ export function proposalText(fleet: Fleet, { kind, fields }: Pick<Proposal, "kin
       const lets = said(get("address"), group.permissions, machinesOf(fleet, get("group"), group.covers).length);
       return { text: `Put ${get("address")} in “${group.name}”. ${lets}`, limits };
     }
+    case "offer": {
+      const machines = counted(fleet.machines.size, "machine");
+      const then = keepsText(fleet.ownerAddress, get("stays") !== "");
+      return only(`Hand ${fleet.fleets.get(fleet.id)?.name} over to ${get("address")}, with ${machines}. Once they take it, ${then}.`);
+    }
     case "share":
       return { text: `Share ${name(get("machine"))} with ${get("address")}. ${said(get("address"), given, 1)}`, limits };
     case "second-person": {
@@ -59,6 +64,16 @@ export function proposalText(fleet: Fleet, { kind, fields }: Pick<Proposal, "kin
       return only(kind);
   }
 }
+
+// What whoever had a fleet has left once it's taken over.
+export const keepsText = (who: string, stays: boolean, until = "the new owner says"): string =>
+  stays
+    ? `${who} ${who === "you" ? "stay" : "stays"} as an administrator, until ${until} otherwise`
+    : `${who} can't reach it any more`;
+
+// Null once it's over.
+export const offerOf = (fleet: Fleet, now: number): Offer | null =>
+  fleet.offer !== null && now < fleet.ends(fleet.offer) ? fleet.offer : null;
 
 export const hoursText = (hours: number): string => (hours % 24 === 0 ? counted(hours / 24, "day") : counted(hours, "hour"));
 
