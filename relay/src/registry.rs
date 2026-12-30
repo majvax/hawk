@@ -35,6 +35,14 @@ pub type DashboardId = u64;
 /// Changes to a fleet in one message to a machine: each can be 64 KB.
 const CHANGES_AT_ONCE: usize = 32;
 
+/// A fleet's changes as a machine is sent them. With nothing new there's one
+/// that says so: only then does it let anyone in.
+pub fn in_parts(changes: &[Signed]) -> impl Iterator<Item = DeviceCommand> {
+    let parts = changes.len().div_ceil(CHANGES_AT_ONCE).max(1);
+    let part = move |at: usize| changes.iter().skip(at * CHANGES_AT_ONCE).take(CHANGES_AT_ONCE).cloned().collect();
+    (0..parts).map(move |at| DeviceCommand::FleetChanges { changes: part(at), more: at + 1 < parts })
+}
+
 fn has_clipboard(may: &Permissions) -> bool {
     may.has(may::CLIPBOARD_READ) || may.has(may::CLIPBOARD_PASTE)
 }
@@ -1096,14 +1104,7 @@ impl Registry {
     pub fn send_changes(&self, machine_id: &str, connection: u64, changes: &[Signed]) {
         let inner = self.lock();
         let Some(device) = inner.devices.get(machine_id).filter(|device| device.connection == connection) else { return };
-        // Even with nothing new: only then does it let anyone in.
-        let mut parts = changes.chunks(CHANGES_AT_ONCE).peekable();
-        if parts.peek().is_none() {
-            device.send(DeviceCommand::FleetChanges { changes: Vec::new(), more: false });
-        }
-        while let Some(part) = parts.next() {
-            device.send(DeviceCommand::FleetChanges { changes: part.to_vec(), more: parts.peek().is_some() });
-        }
+        in_parts(changes).for_each(|part| device.send(part));
     }
 
     /// Only to the connection that sent it.

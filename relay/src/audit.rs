@@ -107,6 +107,9 @@ pub enum Kind {
     MachineRemoved,
     /// To another fleet of the same top one.
     MachineMoved,
+    /// For machines that add themselves with a setup file.
+    EnrollmentKeyMade,
+    EnrollmentKeyStopped,
     ShareGranted,
     ShareRevoked,
     // Fleets inside others, and groups.
@@ -151,7 +154,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 68] = [
+    pub const ALL: [Self; 70] = [
         Self::SignIn,
         Self::SignInFailed,
         Self::MfaFailed,
@@ -188,6 +191,8 @@ impl Kind {
         Self::MachineRenamed,
         Self::MachineRemoved,
         Self::MachineMoved,
+        Self::EnrollmentKeyMade,
+        Self::EnrollmentKeyStopped,
         Self::ShareGranted,
         Self::ShareRevoked,
         Self::FleetCreated,
@@ -262,6 +267,8 @@ impl Kind {
             Self::ShareGranted => "share_granted",
             Self::ShareRevoked => "share_revoked",
             Self::MachineMoved => "machine_moved",
+            Self::EnrollmentKeyMade => "enrollment_key_made",
+            Self::EnrollmentKeyStopped => "enrollment_key_stopped",
             Self::FleetCreated => "fleet_created",
             Self::FleetRenamed => "fleet_renamed",
             Self::FleetRemoved => "fleet_removed",
@@ -368,8 +375,8 @@ pub struct Details {
     /// The kind of second factor added, removed, or proved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub factor: Option<FactorKind>,
-    /// A machine's new name, an authenticator's label, a group's name, or the
-    /// fleet's a machine went to.
+    /// A machine's new name, an authenticator's label, a group's name, the
+    /// fleet's a machine went to, or the setup file's it came with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// A share's terms.
@@ -987,6 +994,7 @@ pub(crate) mod tests {
             alerts: Arc::new(crate::machine_alerts::Teller::new(None).unwrap()),
             door: Arc::default(),
             fleets: crate::fleets::Fleets::default(),
+            turns: crate::setup_keys::Turns::default(),
             limits: Arc::default(),
             settings: Arc::new(crate::settings::Settings::of(&[("limits.results", "0")])),
         };

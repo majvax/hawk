@@ -321,12 +321,12 @@ mod tests {
             let enroll = |hash: &[u8; 32]| {
                 let id = format!("late-{}", hash[0]);
                 let machine = db::NewMachine {
-                    code_hash: hash,
+                    code_hash: Some(hash),
                     public_id: &id,
                     hostname: &id,
                     public_key: hash,
                     key_storage: "software",
-                    binding: hash,
+                    binding: Some(hash),
                     features: None,
                 };
                 limits.enroll(conn, &now, &machine, auth::now()).unwrap().is_some_and(|enrolled| enrolled.is_some())

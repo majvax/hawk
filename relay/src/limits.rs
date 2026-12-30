@@ -108,7 +108,7 @@ impl Limits {
         machine: &NewMachine<'_>,
         at: i64,
     ) -> rusqlite::Result<Option<Option<(MachineAuth, EnrollmentOwner)>>> {
-        if let Some(owner) = db::enrollment_code_owner(conn, machine.code_hash, at)?
+        if let Some(owner) = db::enrollment_code_owner(conn, machine.code_hash.unwrap_or_default(), at)?
             && self.room_for_machine(conn, now, &owner.fleet)?.is_err()
         {
             return Ok(None);

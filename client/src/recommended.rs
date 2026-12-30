@@ -148,6 +148,11 @@ impl Choice {
     }
 }
 
+/// Whether there's such a setting with such a value.
+pub fn can_be(key: &str, value: &str) -> bool {
+    CHOICES.iter().any(|choice| choice.key == key && choice.place(value).is_some())
+}
+
 /// Of what a relay recommends, what counts.
 pub fn stricter(relay: &Said) -> Said {
     let counts = |choice: &&Choice| choice.recommended(relay) > choice.hawk();

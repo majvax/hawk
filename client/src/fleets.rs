@@ -9,7 +9,7 @@ use crate::account::Identity;
 use crate::api::{Api, ApiError};
 use crate::company::Company;
 use crate::crypto::{random, to_base64};
-use crate::enrollment::Code;
+use crate::enrollment::{Code, Key};
 use crate::fleet::{self, Fleet, Group, Kind, Permissions, Place, Refused};
 use crate::protocol::Machine;
 use crate::statement::Signed;
@@ -196,6 +196,52 @@ pub async fn register<T: DeserializeOwned>(api: &Api, list: &List, into: &str, c
     let binding = code.fleet_binding(&list.first.statement);
     let body = json!({ "codeHash": code.hash(), "fleet": list.fleet.id, "into": into, "fleetBinding": binding });
     api.post("/api/machines/enroll", &body).await
+}
+
+/// The relay's own TLS key, for a setup file: None without TLS. An error if
+/// this account can't add machines there now.
+pub async fn relay_pin(api: &Api, list: &List) -> Result<Option<String>, ApiError> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Answer {
+        relay_pin: Option<String>,
+    }
+    Ok(api.get::<Answer>(&format!("/api/fleets/{}/setup", list.fleet.id)).await?.relay_pin)
+}
+
+/// For whom an enrolment key is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyTerms {
+    /// For people: what it's used for.
+    pub name: String,
+    /// The fleet its machines go in: the list's top one or one inside.
+    pub into: String,
+    pub machines: u64,
+    /// Unix seconds.
+    pub until: i64,
+}
+
+/// Makes a key that machines add themselves with. It's only ever in what this
+/// gives back.
+pub async fn add_key(
+    api: &Api,
+    identity: &Identity,
+    list: &mut List,
+    now: i64,
+    terms: &KeyTerms,
+) -> Result<Key, FleetError> {
+    let key = Key::generate(&list.fleet.id, &list.first);
+    let fields = [
+        ("id", new_id()),
+        ("name", terms.name.clone()),
+        ("key", key.public()),
+        ("into", terms.into.clone()),
+        ("machines", terms.machines.to_string()),
+        ("until", terms.until.to_string()),
+    ];
+    let fields: Vec<_> = fields.iter().map(|(name, value)| (*name, value.as_str())).collect();
+    change(api, identity, list, now, "add-key", &fields).await?;
+    Ok(key)
 }
 
 /// Puts a machine in the fleet `into` that was just enrolled with `code`.
