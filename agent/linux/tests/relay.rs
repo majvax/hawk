@@ -26,6 +26,7 @@ use hawk_client::enrollment::Code;
 use hawk_client::results::{Handed, Key, Part};
 use hawk_client::protocol::{Answer, Command, Event, Machine};
 use hawk_client::session::{Frame, Message, Reply, Request};
+use hawk_client::setup_file::Contents;
 use hawk_client::socket::{self, Incoming, Receiver, Sender};
 use hawk_client::statement::Signed;
 use hawk_client::view::{Update, View};
@@ -321,6 +322,49 @@ async fn enrolled(desktop: Option<PathBuf>) -> (World, Api, Identity) {
     world.run_agent();
     add(&api, &me).await;
     (world, api, me)
+}
+
+/// The same file on every computer, and twice on one of them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn computers_add_themselves_with_one_file() {
+    let (world, api, me) = signed_up().await;
+    let mut list = fleets::own(&api, &me, EMAIL, now()).await.unwrap();
+    let (into, until) = (list.fleet.id.clone(), now() + 3600);
+    let terms = fleets::KeyTerms { name: "Desks".into(), into, machines: 3, until };
+    let key = fleets::add_key(&api, &me, &mut list, now(), &terms).await.unwrap();
+    let settings = [("remote.loosen", "auto"), ("files.enabled", "true")].map(|(key, value)| (key.into(), value.into()));
+    let file = world.folder.join("hawk-setup.json");
+    let contents = Contents::new(world.address.clone(), None, key.to_string(), until, settings.into());
+    std::fs::write(&file, contents.text()).unwrap();
+    let desk = |number: u32| {
+        let folder = world.folder.join(format!("desk-{number}"));
+        let mut agent = Process::new(env!("CARGO_BIN_EXE_hawk-agent"));
+        agent.args(["enroll", "--shell", "on", "--setup-file"]).arg(&file).arg("--state").arg(&folder);
+        (agent, folder)
+    };
+    let done = |agent: std::process::Output| {
+        assert!(agent.status.success(), "{}", String::from_utf8_lossy(&agent.stderr));
+        String::from_utf8(agent.stdout).unwrap()
+    };
+    let started: Vec<_> = (1..3).map(|number| desk(number).0.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()).collect();
+    for agent in started {
+        assert!(done(agent.wait_with_output().unwrap()).contains("Enrolled."));
+    }
+    let config = std::fs::read_to_string(desk(1).1.join("config.toml")).unwrap();
+    assert!(config.contains("loosen = \"auto\"") && config.contains("[[shell]]\nenabled = true"), "{config}");
+
+    assert!(done(desk(1).0.output().unwrap()).contains("in that fleet already"));
+    list = fleets::read(&api, &list.fleet.id, None, 0).await.unwrap();
+    assert_eq!((list.fleet.machines.len(), list.fleet.keys.values().next().unwrap().used), (2, 2));
+    // Somebody removed them, and one is set up again: that's the last.
+    for id in list.fleet.machines.clone().keys() {
+        fleets::change(&api, &me, &mut list, now(), "remove-machine", &[("id", id)]).await.unwrap();
+    }
+    assert!(done(desk(2).0.output().unwrap()).contains("Enrolled."));
+    let more = desk(1).0.output().unwrap();
+    assert!(!more.status.success() && String::from_utf8_lossy(&more.stderr).contains("as many machines as it's for"));
+    assert!(done(desk(2).0.output().unwrap()).contains("in that fleet already"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

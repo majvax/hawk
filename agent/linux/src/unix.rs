@@ -4,7 +4,9 @@ use std::process::ExitCode;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use hawk_client::api::{Api, RelayAddress};
 use hawk_client::crypto::fingerprint;
+use hawk_client::enrollment::Key;
 use hawk_client::recommended::{self, Said};
+use hawk_client::setup_file::{self, Contents};
 use hawk_client::tls::Pin;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -65,7 +67,7 @@ enum Command {
     Files,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 struct Setup {
     /// The relay's address, as the dashboard shows it
     #[arg(long)]
@@ -76,6 +78,10 @@ struct Setup {
     /// The one-time code from "Add machine". Not needed again
     #[arg(long, requires = "relay")]
     code: Option<String>,
+    /// A setup file from the dashboard, instead of --relay, --pin and --code. One for many
+    /// machines can be used on each of them, and again: what's in the fleet already stays as it is
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["relay", "pin", "code"])]
+    setup_file: Option<PathBuf>,
     /// Shells and scripts, for the owner and "terminal only" shares. Off on a new
     /// machine; left as it is otherwise
     #[arg(long)]
@@ -195,12 +201,37 @@ fn runtime() -> Result<tokio::runtime::Runtime, String> {
     tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|error| error.to_string())
 }
 
+/// What a setup file says, as if it had been typed.
+fn with_file(setup: &Setup) -> Result<(Setup, Said), String> {
+    let Some(path) = &setup.setup_file else { return Ok((setup.clone(), Said::new())) };
+    let failed = |why: String| format!("{} {why}", path.display());
+    let size = std::fs::metadata(path).map_err(|error| failed(format!("can't be read: {error}")))?.len();
+    let text = if size > setup_file::MAX_SIZE { Ok(String::new()) } else { std::fs::read_to_string(path) };
+    let Contents { relay, pin, code, settings, .. } =
+        Contents::parse(&text.map_err(|error| failed(format!("can't be read: {error}")))?).map_err(failed)?;
+    if let Some((key, value)) = settings.iter().find(|(key, value)| !recommended::can_be(key, value)) {
+        return Err(failed(format!("says {key} is {value}, which this version of Hawk doesn't know")));
+    }
+    Ok((Setup { relay: Some(relay), pin, code: Some(code), ..setup.clone() }, settings))
+}
+
+/// Whether this computer is one of the fleet's already, on this relay.
+fn is_in(folder: &Folder, relay: &RelayAddress, key: &Key) -> Result<bool, String> {
+    let Some(machine) = folder.machine()? else { return Ok(false) };
+    let same_relay = folder.config().load().relay().is_some_and(|had| had.machine_socket() == relay.machine_socket());
+    if !same_relay || !folder.changes()?.first().is_some_and(|first| key.is_for(first)) {
+        return Ok(false);
+    }
+    runtime()?.block_on(relay::is_known(relay, &machine, &features(false)))
+}
+
 /// Enrolls it if there's a code, and changes what was said in its config.
 fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
+    let (setup, by_file) = with_file(setup)?;
     let folder = Folder::open(paths)?;
     if setup.code.is_none() && folder.machine()?.is_none() {
         return Err("this computer isn't enrolled yet: get a code from \"Add machine\" in the dashboard, and add \
-                    --relay and --code"
+                    --relay and --code, or --setup-file"
             .to_owned());
     }
     let relay = setup.relay.as_deref().map(RelayAddress::parse).transpose().map_err(|error| error.to_string())?;
@@ -209,13 +240,30 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
     let file = folder.config();
     let by_relay = relay.as_ref().map(|relay| recommended_by(relay, pin)).unwrap_or_default();
     let mut settings = if file.is_new() { recommended::recommended(&by_relay) } else { Said::new() };
+    if file.is_new() {
+        settings.extend(by_file);
+    }
     settings.extend(setup.settings());
     let text = file.set_up(&Wanted { relay: relay.clone(), settings })?;
     if let (Some(relay), Some(code)) = (&relay, &setup.code) {
         // Whether there's a screen, it says once it runs.
-        let (machine, first) = runtime()?.block_on(relay::enroll(relay, pin, code, features(false)))?;
-        folder.enroll(&machine, &first)?;
-        println!("Enrolled. This machine's key fingerprint: {}", fingerprint(machine.key.public_key()));
+        let features = features(false);
+        let new = if !setup_file::is_key(code) {
+            Some(runtime()?.block_on(relay::enroll(relay, pin, code, features))?)
+        } else {
+            let key = Key::parse(code).ok_or("that setup file is damaged: make a new one")?;
+            if is_in(&folder, relay, &key)? {
+                None
+            } else {
+                Some(runtime()?.block_on(relay::join(relay, pin, &key, &features))?)
+            }
+        };
+        if let Some((machine, first)) = new {
+            folder.enroll(&machine, &first)?;
+            println!("Enrolled. This machine's key fingerprint: {}", fingerprint(machine.key.public_key()));
+        } else {
+            println!("This computer is in that fleet already.");
+        }
     }
     file.save(&text)?;
     let config = file.load();

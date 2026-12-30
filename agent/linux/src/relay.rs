@@ -10,7 +10,7 @@ use futures_util::{SinkExt, StreamExt};
 use hawk_client::account::Identity;
 use hawk_client::api::RelayAddress;
 use hawk_client::crypto::{fingerprint, from_base64, to_base64};
-use hawk_client::enrollment::Code;
+use hawk_client::enrollment::{Code, Key};
 use hawk_client::fleet::Fleet;
 use hawk_client::may;
 use hawk_client::statement::Signed;
@@ -42,6 +42,10 @@ use crate::waiting::{self, Left};
 const PROTOCOL: u32 = 13;
 
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(20);
+/// A computer waits for those that add themselves with the same setup file.
+const TURN_TIMEOUT: Duration = Duration::from_secs(150);
+/// How often it tries, when many do at once.
+const TRIES: u32 = 5;
 const PING_EVERY: Duration = Duration::from_secs(20);
 /// After this long without a word, not even an answer to a ping, the
 /// connection is dead whatever TCP says.
@@ -124,6 +128,17 @@ impl Link {
 
     /// Says hello and proves this machine holds `key`.
     async fn introduce(&mut self, key: &Identity, features: &[&str], hello: Value) -> Result<(), Ended> {
+        self.introduce_with(key, None, features, hello).await
+    }
+
+    /// And that whoever set it up had the enrolment key, if there's one.
+    async fn introduce_with(
+        &mut self,
+        key: &Identity,
+        with: Option<&Key>,
+        features: &[&str],
+        hello: Value,
+    ) -> Result<(), Ended> {
         let mut message = json!({
             "type": "hello", "machine_id": hostname(), "version": env!("CARGO_PKG_VERSION"),
             "protocol": PROTOCOL, "features": features,
@@ -138,8 +153,12 @@ impl Link {
             .filter(|nonce| nonce.len() == 32)
             .ok_or_else(|| Ended::Lost("the relay's challenge is malformed".to_owned()))?;
         // The context keeps it from ever being a signature of anything else.
-        let signature = key.sign_bytes(&[b"hawk-machine-auth-v1\0".as_slice(), &nonce].concat());
-        self.say(&json!({ "type": "proof", "signature": signature })).await
+        let challenge = [b"hawk-machine-auth-v1\0".as_slice(), &nonce].concat();
+        let mut proof = json!({ "type": "proof", "signature": key.sign_bytes(&challenge) });
+        if let Some(with) = with {
+            proof["key_signature"] = with.sign_bytes(&challenge).into();
+        }
+        self.say(&proof).await
     }
 
     async fn answer(&mut self) -> Result<Command, Ended> {
@@ -171,7 +190,7 @@ pub async fn enroll(
         link.introduce(&key, &features, hello).await?;
         loop {
             if let Command::Enrolled { machine_id, fleet, binding } = link.answer().await? {
-                return Ok((machine_id, fleet, binding));
+                return Ok((machine_id, fleet, binding.unwrap_or_default()));
             }
         }
     };
@@ -186,6 +205,106 @@ pub async fn enroll(
             .to_owned());
     }
     Ok((Machine { pin, id, key }, first))
+}
+
+/// Whether the relay still has this machine. An error if it can't say.
+pub async fn is_known(relay: &RelayAddress, machine: &Machine, features: &[&str]) -> Result<bool, String> {
+    let asking = async {
+        let mut link = Link::open(relay, machine.pin).await?;
+        link.introduce(&machine.key, features, json!({ "machine": machine.id })).await?;
+        link.answer().await
+    };
+    match asking.await {
+        Ok(_) => Ok(true),
+        Err(Ended::Refused) => Ok(false),
+        Err(Ended::Lost(why)) => Err(why),
+        Err(Ended::Changed) => Err("the connection ended".to_owned()),
+    }
+}
+
+/// Has this computer add itself with an enrolment key, as many others may be
+/// doing at the same time.
+pub async fn join(
+    relay: &RelayAddress,
+    pin: Option<Pin>,
+    with: &Key,
+    features: &[&str],
+) -> Result<(Machine, Signed), String> {
+    let mut machine = Machine { pin, id: String::new(), key: Identity::generate() };
+    let mut tries = 1;
+    loop {
+        let link = Link::open(relay, pin).await.map_err(|ended| match ended {
+            Ended::Lost(why) => why,
+            _ => "the relay refused the connection".to_owned(),
+        })?;
+        let mut asked = None;
+        let why = match join_over(link, &mut machine, with, features, &mut asked).await {
+            Ok(first) => return Ok((machine, first)),
+            Err(NotIn::For(why)) => return Err(why),
+            Err(NotIn::Yet(why)) => why,
+        };
+        // It may have been added, and the answer lost.
+        if let Some(first) = asked
+            && is_known(relay, &machine, features).await.unwrap_or_default()
+        {
+            return Ok((machine, first));
+        }
+        if tries == TRIES {
+            return Err(why);
+        }
+        tracing::warn!("{why}; trying again");
+        sleep(RETRY * tries + Duration::from_millis(u64::from(u16::from_le_bytes(hawk_client::crypto::random())) / 16)).await;
+        tries += 1;
+    }
+}
+
+enum NotIn {
+    /// Trying again won't help.
+    For(String),
+    Yet(String),
+}
+
+/// Gives the fleet's first change. `asked` gets that once the relay was asked.
+async fn join_over(
+    mut link: Link,
+    machine: &mut Machine,
+    with: &Key,
+    features: &[&str],
+    asked: &mut Option<Signed>,
+) -> Result<Signed, NotIn> {
+    let ended = |ended| match ended {
+        Ended::Refused => NotIn::For(
+            "the relay refused the setup file: it's over, it was stopped, it has added as many machines as it's for, \
+             or the relay takes no more machines"
+                .to_owned(),
+        ),
+        Ended::Lost(why) => NotIn::Yet(why),
+        Ended::Changed => NotIn::Yet("the connection ended".to_owned()),
+    };
+    let public = to_base64(machine.key.public_key());
+    let hello = json!({
+        "enroll_key": with.public(), "fleet": with.fleet, "public_key": public, "key_storage": "software",
+    });
+    link.introduce_with(&machine.key, Some(with), features, hello).await.map_err(ended)?;
+    let mut list = Vec::new();
+    loop {
+        let heard = timeout(TURN_TIMEOUT, link.hear()).await;
+        let heard = heard.unwrap_or_else(|_| Err(Ended::Lost("the relay didn't answer".to_owned())));
+        match heard.map_err(ended)? {
+            Command::FleetChanges { changes, .. } => list.extend(changes),
+            Command::Join { machine_id, time } => {
+                let change = with.join(&list, &machine_id, &public, time).map_err(|why| NotIn::For(why.to_string()))?;
+                machine.id = machine_id;
+                *asked = list.first().cloned();
+                let answer = json!({ "type": "join", "statement": change.statement, "signature": change.signature });
+                link.say(&answer).await.map_err(ended)?;
+            }
+            Command::Enrolled { machine_id, .. } if machine_id == machine.id => {
+                return asked.clone().ok_or_else(|| NotIn::Yet("the relay didn't ask to be told".to_owned()));
+            }
+            _ => {}
+        }
+    }
 }
 
 pub struct Agent {
@@ -794,7 +913,7 @@ impl Agent {
                 }
                 Ok(())
             }
-            Command::Challenge { .. } | Command::Enrolled { .. } | Command::Other(_) => Ok(()),
+            Command::Challenge { .. } | Command::Enrolled { .. } | Command::Join { .. } | Command::Other(_) => Ok(()),
         }
     }
 

@@ -395,7 +395,9 @@ fn reject(viewer: u64, reason: &str) -> Value {
 pub enum Command {
     Challenge { nonce: String },
     /// The first change of its fleet, and the code's word for it.
-    Enrolled { machine_id: String, fleet: Signed, binding: String },
+    Enrolled { machine_id: String, fleet: Signed, binding: Option<String> },
+    /// To one with an enrolment key: what it's called, and the relay's time.
+    Join { machine_id: String, time: i64 },
     ViewerJoin { viewer: u64, statement: String, signature: String },
     ViewerLeft { viewer: u64 },
     File { viewer: u64, sealed: String },
