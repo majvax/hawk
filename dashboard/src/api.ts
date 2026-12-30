@@ -8,7 +8,7 @@ import { type ActivityFilter, type ActivityPage, activityQuery } from "./activit
 import type { AlertWays, OfflineRule, WayKind } from "./analytics/machineAlerts.js";
 import { type Said, stricter } from "./recommended.js";
 import type { RelayPermission } from "./relayGroups.js";
-import type { RelaySettings } from "./relaySettings.js";
+import type { RelaySetting, RelaySettings } from "./relaySettings.js";
 import { apiUrl, relayPageUrl, sessionToken, setSessionToken } from "./relay.js";
 import type { CreationOptionsJson, RequestOptionsJson } from "./security/webauthn.js";
 
@@ -35,6 +35,7 @@ export interface AdminUserRow {
   createdAt: number; // unix seconds
   mfa: boolean;
   emailVerified: boolean;
+  limits: boolean; // some of its own
   networks: boolean; // limits where it can be used from
 }
 
@@ -374,6 +375,12 @@ export const createInvite = () => request<CreatedInvite>("POST", "/api/admin/inv
 export const deleteInvite = (id: number) => request<void>("DELETE", `/api/admin/invites/${id}`);
 export const resetUserMfa = (id: number) => request<void>("POST", `/api/admin/users/${id}/reset-mfa`);
 export const clearUserNetworks = (id: number) => request<void>("DELETE", `/api/admin/users/${id}/networks`);
+
+// What one account can take up: each limit as it is for it, `start` being
+// everyone's. Null puts one back to that.
+export const getAccountLimits = (id: number) => request<RelaySetting[]>("GET", `/api/admin/users/${id}/limits`);
+export const changeAccountLimits = (id: number, changes: Record<string, string | null>) =>
+  request<RelaySetting[]>("PUT", `/api/admin/users/${id}/limits`, changes);
 
 export const getRelaySettings = () => request<RelaySettings>("GET", "/api/admin/settings");
 // By their ids; null for what one is until somebody changes it.

@@ -4235,6 +4235,14 @@ a.btn {
   flex: 1 1 260px;
 }
 
+.account-limits {
+  align-items: start;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 16px;
+  padding: 8px 0;
+}
+
 .setting-changed {
   display: inline-flex;
   flex-wrap: wrap;

@@ -1,4 +1,4 @@
-import { type JSX, useCallback, useEffect, useState } from "react";
+import { Fragment, type JSX, useCallback, useEffect, useState } from "react";
 
 import {
   type AdminUserRow,
@@ -25,7 +25,7 @@ import {
 import { mayOnRelay } from "../relayGroups.js";
 import { ActivityTable } from "./Activity.js";
 import { RelayGroupsSection } from "./RelayGroups.js";
-import { RelaySettingsSections } from "./RelaySettings.js";
+import { AccountLimits, RelaySettingsSections } from "./RelaySettings.js";
 import { Alert, CodeBlock, ConfirmButton, Dot, Metric, Tag, errorMessage } from "../ui.js";
 
 // Running the relay: each part for those who may (relay/src/relay_groups.rs).
@@ -42,6 +42,8 @@ export function AdminPage({ me, onAccountChanged }: { me: User; onAccountChanged
   const [changes, setChanges] = useState(0);
   const [created, setCreated] = useState<CreatedInvite | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Whose limits are open.
+  const [limiting, setLimiting] = useState<number | null>(null);
 
   const refresh = useCallback(async (): Promise<void> => {
     try {
@@ -256,55 +258,74 @@ export function AdminPage({ me, onAccountChanged }: { me: User; onAccountChanged
                 </thead>
                 <tbody>
                   {users?.map((user) => (
-                    <tr key={user.id}>
-                      <td>
-                        <span className="cell">
-                          <span className="truncate">{user.email}</span>
-                          {user.id === me.id && <Tag>You</Tag>}
-                        </span>
-                      </td>
-                      <td className={user.operator ? undefined : "muted"}>{user.operator ? "Runs the relay" : "User"}</td>
-                      <td className="num muted">{formatTime(user.createdAt)}</td>
-                      <td className={user.mfa ? undefined : "muted"}>{user.mfa ? "On" : "Off"}</td>
-                      <td>
-                        <span className="cell">
-                          <Dot tone={user.disabled ? "err" : user.emailVerified ? "ok" : "warn"} />
-                          {user.disabled ? "Disabled" : user.emailVerified ? "Active" : "Email not confirmed"}
-                        </span>
-                      </td>
-                      <td className="actions">
-                        {user.id !== me.id && user.mfa && !user.above && may("accounts.two-factor") && (
-                          <ConfirmButton small confirmLabel="Reset it" onConfirm={() => void run(() => resetUserMfa(user.id))()}>
-                            Reset two-factor
-                          </ConfirmButton>
-                        )}
-                        {user.id !== me.id && user.networks && !user.above && may("accounts.networks") && (
-                          <ConfirmButton
-                            small
-                            confirmLabel="Allow everywhere"
-                            onConfirm={() => void run(() => clearUserNetworks(user.id))()}
-                          >
-                            Clear networks
-                          </ConfirmButton>
-                        )}
-                        {user.id !== me.id &&
-                          !user.above &&
-                          may("accounts.disable") &&
-                          (user.disabled ? (
-                            <button type="button" className="btn btn-sm" onClick={run(() => setUserDisabled(user.id, false))}>
-                              Enable
+                    <Fragment key={user.id}>
+                      <tr>
+                        <td>
+                          <span className="cell">
+                            <span className="truncate">{user.email}</span>
+                            {user.id === me.id && <Tag>You</Tag>}
+                          </span>
+                        </td>
+                        <td className={user.operator ? undefined : "muted"}>{user.operator ? "Runs the relay" : "User"}</td>
+                        <td className="num muted">{formatTime(user.createdAt)}</td>
+                        <td className={user.mfa ? undefined : "muted"}>{user.mfa ? "On" : "Off"}</td>
+                        <td>
+                          <span className="cell">
+                            <Dot tone={user.disabled ? "err" : user.emailVerified ? "ok" : "warn"} />
+                            {user.disabled ? "Disabled" : user.emailVerified ? "Active" : "Email not confirmed"}
+                          </span>
+                        </td>
+                        <td className="actions">
+                          {!user.above && may("accounts.limits") && (
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              aria-expanded={limiting === user.id}
+                              onClick={() => setLimiting(limiting === user.id ? null : user.id)}
+                            >
+                              {user.limits ? "Own limits" : "Limits"}
                             </button>
-                          ) : (
+                          )}
+                          {user.id !== me.id && user.mfa && !user.above && may("accounts.two-factor") && (
+                            <ConfirmButton small confirmLabel="Reset it" onConfirm={() => void run(() => resetUserMfa(user.id))()}>
+                              Reset two-factor
+                            </ConfirmButton>
+                          )}
+                          {user.id !== me.id && user.networks && !user.above && may("accounts.networks") && (
                             <ConfirmButton
                               small
-                              confirmLabel="Confirm"
-                              onConfirm={() => void run(() => setUserDisabled(user.id, true))()}
+                              confirmLabel="Allow everywhere"
+                              onConfirm={() => void run(() => clearUserNetworks(user.id))()}
                             >
-                              Disable
+                              Clear networks
                             </ConfirmButton>
-                          ))}
-                      </td>
-                    </tr>
+                          )}
+                          {user.id !== me.id &&
+                            !user.above &&
+                            may("accounts.disable") &&
+                            (user.disabled ? (
+                              <button type="button" className="btn btn-sm" onClick={run(() => setUserDisabled(user.id, false))}>
+                                Enable
+                              </button>
+                            ) : (
+                              <ConfirmButton
+                                small
+                                confirmLabel="Confirm"
+                                onConfirm={() => void run(() => setUserDisabled(user.id, true))()}
+                              >
+                                Disable
+                              </ConfirmButton>
+                            ))}
+                        </td>
+                      </tr>
+                      {limiting === user.id && (
+                        <tr>
+                          <td colSpan={6} aria-label={`Limits of ${user.email}`}>
+                            <AccountLimits user={user.id} run={run} />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>

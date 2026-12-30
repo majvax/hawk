@@ -1724,7 +1724,7 @@ function connectionStatus(security: ViewSecurity | null, online: boolean): strin
   if (!online) return "The machine is offline.";
   switch (security?.kind) {
     case "rejected":
-      return `The machine refused this connection: ${security.reason}`;
+      return `This connection was refused: ${security.reason}.`;
     case "untrusted":
       return "This machine's key couldn't be verified.";
     case "failed":
@@ -2171,7 +2171,7 @@ function securityProblem(security: ViewSecurity | null): { label: string; detail
     case "untrusted":
       return { label: "Not verified", detail: UNTRUSTED[security.reason] };
     case "rejected":
-      return { label: "Refused", detail: `The machine refused this view: ${security.reason}.` };
+      return { label: "Refused", detail: `This view was refused: ${security.reason}.` };
     case "failed":
       return { label: "Insecure answer", detail: `The machine's answer didn't check out (${security.message}).` };
     default:

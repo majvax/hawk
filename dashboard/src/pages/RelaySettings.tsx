@@ -1,6 +1,6 @@
 import { type FormEvent, type JSX, useCallback, useEffect, useState } from "react";
 
-import { changeRelaySettings, getRelaySettings } from "../api.js";
+import { changeAccountLimits, changeRelaySettings, getAccountLimits, getRelaySettings } from "../api.js";
 import { OFF, ON, type RelaySetting, type RelaySettings, deletes, withAddress } from "../relaySettings.js";
 import { ConfirmButton, Segmented } from "../ui.js";
 
@@ -50,12 +50,44 @@ export function RelaySettingsSections({
   );
 }
 
+// What one account can take up, where it isn't what everyone may.
+export function AccountLimits({
+  user,
+  run,
+}: {
+  user: number;
+  run: (action: () => Promise<unknown>) => () => Promise<void>;
+}): JSX.Element {
+  const [limits, setLimits] = useState<RelaySetting[] | null>(null);
+  useEffect(() => {
+    void run(async () => setLimits(await getAccountLimits(user)))();
+    // `run` is new on every render of the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
+  if (limits === null) return <p className="muted">Loading…</p>;
+  return (
+    <div className="account-limits">
+      {limits.map((limit) => (
+        <Setting
+          key={`${limit.id} ${limit.value} ${limit.changed}`}
+          setting={limit}
+          address={null}
+          own
+          onSet={(value) => void run(async () => setLimits(await changeAccountLimits(user, { [limit.id]: value })))()}
+        />
+      ))}
+    </div>
+  );
+}
+
 function Setting({
   setting,
   address,
+  own = false,
   onSet,
 }: {
   setting: RelaySetting;
+  own?: boolean; // one account's, `start` being everyone's
   address: string | null;
   // Null for what it was before anybody changed it.
   onSet: (value: string | null) => void;
@@ -82,13 +114,13 @@ function Setting({
       {(kind.type === "number" || kind.type === "networks") && (
         <Typed setting={setting} address={address} onSet={onSet} />
       )}
-      {hint !== "" && <span className="field-hint">{hint}</span>}
+      {hint !== "" && !own && <span className="field-hint">{hint}</span>}
       {changed && (
         <span className="field-hint setting-changed">
-          Changed here. Before: {start}.
+          {own ? `Its own. Everyone's: ${start}.` : `Changed here. Before: ${start}.`}
           {may && (
             <ConfirmButton small plain confirmLabel="Set it back" onConfirm={() => onSet(null)}>
-              Undo
+              {own ? "Same as everyone" : "Undo"}
             </ConfirmButton>
           )}
         </span>
@@ -129,7 +161,10 @@ function Typed({
             disabled={!may}
             onChange={(e) => setText(e.target.value)}
           />
-          <span className="muted">{kind.unit}</span>
+          <span className="muted">
+            {kind.unit}
+            {text.trim() === "0" && kind.zero !== null && ` · ${kind.zero.toLowerCase()}`}
+          </span>
         </>
       ) : (
         <input
