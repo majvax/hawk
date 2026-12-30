@@ -14,6 +14,7 @@
 //! - [`fleets`]: those lists, from the relay and back.
 //! - [`may`]: the permissions there are.
 //! - [`recommended`]: what a machine should allow until somebody wants more.
+//! - [`relay_settings`]: what a relay can be set to, and [`network`] its addresses.
 //! - [`session`]: one encrypted view of a machine.
 //! - [`socket`]: the live connection, and [`view`] what to do with it.
 //! - [`saved`]: scripts the relay keeps for the account, sealed.
@@ -31,8 +32,10 @@ pub mod enrollment;
 pub mod fleet;
 pub mod fleets;
 pub mod may;
+pub mod network;
 pub mod protocol;
 pub mod recommended;
+pub mod relay_settings;
 pub mod results;
 pub mod saved;
 pub mod session;

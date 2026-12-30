@@ -396,7 +396,18 @@ Managing a running relay from its terminal (status, users, invite and the rest) 
 available on this system: use the dashboard's Admin tab.";
 
 #[tokio::main]
-async fn main() -> Result<(), String> {
+async fn main() -> std::process::ExitCode {
+    match run().await {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        // As it reads: some have several lines.
+        Err(error) => {
+            eprintln!("Error: {error}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<(), String> {
     // The commands first: what they print is for whoever asked, without
     // the relay's log around it.
     #[cfg(unix)]
