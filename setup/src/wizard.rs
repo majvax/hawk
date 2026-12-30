@@ -1,6 +1,7 @@
 //! `hawk-setup install relay` without options: asks for the address, the
 //! certificate, mail and updates on one screen, and on a new relay what it's
-//! for and its settings. It checks each answer against this server, and then runs the same [`relay::install`] as the options do.
+//! for, its settings and the company. It checks each answer against this
+//! server, and then runs the same [`relay::install`] as the options do.
 //!
 //! [`Wizard`] holds the answers and decides what a key does, without
 //! touching a terminal; [`run`] is the loop around it. Checks look things up
@@ -22,6 +23,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Padding, Paragraph, Wrap};
 
+use crate::company::{FIRST_ADMIN, First, NAME, SITES};
 use crate::probe::RelayAddress;
 use crate::proxy;
 use crate::relay_settings::{self, ALL, Kind, Part, Setting, Start, Values};
@@ -44,6 +46,7 @@ pub struct Given {
     pub start: Option<Start>,
     /// Settings of the relay's.
     pub settings: Values,
+    pub first: Option<First>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,11 +82,13 @@ enum Step {
     Mail,
     Updates,
     Settings,
+    /// A company's name and sites, and who runs the relay first.
+    Company,
     Review,
 }
 
 impl Step {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::Start,
         Self::Address,
         Self::Certificate,
@@ -91,6 +96,7 @@ impl Step {
         Self::Mail,
         Self::Updates,
         Self::Settings,
+        Self::Company,
         Self::Review,
     ];
 
@@ -107,6 +113,7 @@ impl Step {
             Self::Mail => "Mail",
             Self::Updates => "Updates",
             Self::Settings => "Settings",
+            Self::Company => "Company",
             Self::Review => "Review and install",
         }
     }
@@ -127,10 +134,13 @@ enum Field {
     Key,
     SmtpUrl,
     MailFrom,
+    Company,
+    Sites,
+    FirstAdmin,
 }
 
 impl Field {
-    const COUNT: usize = 13;
+    const COUNT: usize = 16;
 
     fn label(self) -> &'static str {
         match self {
@@ -147,6 +157,9 @@ impl Field {
             Self::Key => "Key file",
             Self::SmtpUrl => "Mail server",
             Self::MailFrom => "Sent from",
+            Self::Company => "Company",
+            Self::Sites => "Sites",
+            Self::FirstAdmin => "First account for",
         }
     }
 
@@ -165,6 +178,9 @@ impl Field {
             Self::Key => "/path/to/privkey.pem",
             Self::SmtpUrl => "smtp://user:password@smtp.example.com:587?tls=required",
             Self::MailFrom => "Hawk <hawk@example.com>",
+            Self::Company => "Example Ltd. Empty: made later, in the dashboard",
+            Self::Sites => "Paris, Lyon. Or none",
+            Self::FirstAdmin => "kim@example.com. Empty: whoever has the link",
         }
     }
 }
@@ -278,6 +294,8 @@ struct Answers {
     updates: &'static str,
     /// What the relay's settings start as; none on one that's there.
     settings: Option<Values>,
+    /// None if it wasn't asked.
+    first: Option<First>,
 }
 
 impl Answers {
@@ -312,6 +330,8 @@ struct Wizard {
     /// Asked what it's for, and how it's set: a new relay.
     asks_settings: bool,
     start: Start,
+    /// Told about the company as an option: it's asked whatever the start is.
+    has_company: bool,
     /// What's typed or chosen for each setting; none for those still to answer.
     settings: Vec<Option<Text>>,
     /// From the command line: they count whatever the relay is for.
@@ -365,6 +385,7 @@ impl Wizard {
             updates: UPDATES[0],
             asks_settings,
             start: given.start.unwrap_or(Start::Private),
+            has_company: given.first.is_some(),
             settings: Vec::new(),
             given: match given.start {
                 None if given.settings.is_empty() => current.chosen(),
@@ -410,6 +431,14 @@ impl Wizard {
             wizard.set(Field::SmtpUrl, &url);
             wizard.set(Field::MailFrom, &from);
         }
+        let first = given.first.map(|first| first.variables());
+        for (name, field) in [(NAME, Field::Company), (SITES, Field::Sites), (FIRST_ADMIN, Field::FirstAdmin)] {
+            let value = match &first {
+                Some(first) => first.iter().find(|(one, _)| *one == name).map(|(_, value)| value.as_str()),
+                None => current.setting(name),
+            };
+            wizard.set(field, value.unwrap_or_default());
+        }
         let policy = given.policy.or_else(|| current.policy.clone());
         if let Some(known) = UPDATES.into_iter().find(|known| Some(*known) == policy.as_deref()) {
             wizard.updates = known;
@@ -421,8 +450,21 @@ impl Wizard {
 
     /// The steps there are: a relay that's there keeps its settings.
     fn steps(&self) -> Vec<Step> {
-        let asked = |step: &Step| self.asks_settings || !matches!(step, Step::Start | Step::Settings);
+        let asked = |step: &Step| match step {
+            Step::Start | Step::Settings => self.asks_settings,
+            Step::Company => self.asks_company(),
+            _ => true,
+        };
         Step::ALL.into_iter().filter(asked).collect()
+    }
+
+    /// Whoever starts from nothing is asked for it all.
+    fn asks_company(&self) -> bool {
+        self.has_company || self.asks_settings && matches!(self.start, Start::Managed | Start::Custom)
+    }
+
+    fn first(&self) -> Result<First, String> {
+        First::read(&self.value(Field::Company), &self.value(Field::Sites), &self.value(Field::FirstAdmin))
     }
 
     /// Every setting as the chosen start has it.
@@ -561,6 +603,7 @@ impl Wizard {
                 }
             }
             Step::Updates => items.extend(UPDATES.map(Item::Updates)),
+            Step::Company => items.extend([Field::Company, Field::Sites, Field::FirstAdmin].map(Item::Field)),
             Step::Review => {}
         }
         items
@@ -683,6 +726,7 @@ impl Wizard {
                     None
                 }
             }
+            Step::Company => self.first().err(),
             Step::Start | Step::Pages | Step::Mail | Step::Updates | Step::Settings | Step::Review => None,
         }
     }
@@ -730,6 +774,7 @@ impl Wizard {
                 };
                 ALL.iter().enumerate().filter_map(value).collect()
             }),
+            first: self.asks_company().then(|| self.first()).transpose()?,
         })
     }
 
@@ -1097,6 +1142,11 @@ impl Wizard {
                 0 => format!("as {} has them", self.start.id()),
                 changed => format!("as {} has them, but for {changed}", self.start.id()),
             },
+            Step::Company => match self.first().unwrap_or_default().company {
+                None => "made later".into(),
+                Some(company) if company.sites.is_empty() => company.name,
+                Some(company) => format!("{}, with {}", company.name, company.sites.join(", ")),
+            },
             Step::Review => String::new(),
         }
     }
@@ -1119,6 +1169,12 @@ impl Wizard {
                 lines.push("Without a mail server, nobody's address is checked.".into());
             }
         }
+        if self.asks_company() {
+            let First { company, admin } = self.first().unwrap_or_default();
+            let who = admin.unwrap_or_else(|| "whoever opens the link shown at the end".into());
+            let makes = if company.is_some() { ", and makes the company's fleet" } else { "" };
+            lines.push(format!("The first account is for {who}{makes}."));
+        }
         let port = self.address().map(|(address, typed)| listen_port(&address, typed, self.certificate));
         let port = port.unwrap_or_default();
         if self.certificate == Certificate::Proxy {
@@ -1137,7 +1193,11 @@ impl Wizard {
         if self.checking {
             return vec![Line::styled("Checking…", ACCENT)];
         }
-        let about = if self.step == Step::Settings { self.about_setting() } else { Vec::new() };
+        let about = match self.step {
+            Step::Settings => self.about_setting(),
+            Step::Company => ABOUT_COMPANY.map(|line| Line::styled(line, DIM)).into(),
+            _ => Vec::new(),
+        };
         let steps = if self.step == Step::Review { &Step::ALL[..] } else { &Step::ALL[self.step.index()..=self.step.index()] };
         let checks = steps
             .iter()
@@ -1158,6 +1218,12 @@ impl Wizard {
         about.into_iter().chain(checks).collect()
     }
 }
+
+const ABOUT_COMPANY: [&str; 2] = [
+    "The company is a fleet, with one inside for each site. The first administrator makes it when they sign in: this \
+     server can't, since people sign what's in a fleet.",
+    "Only their address can have the first account. With a mail server, they get the invite by email.",
+];
 
 const DIM: Style = Style::new().fg(Color::DarkGray);
 const ACCENT: Style = Style::new().fg(Color::Cyan);
@@ -1189,7 +1255,7 @@ fn check(step: Step, answers: &Answers) -> Vec<Check> {
         Step::Address => vec![check_name(&answers.address), check_first_port(answers)],
         Step::Certificate => check_certificate(answers),
         Step::Mail => answers.mail.as_ref().and_then(|(url, _)| check_mail(url)).into_iter().collect(),
-        Step::Start | Step::Pages | Step::Updates | Step::Settings | Step::Review => Vec::new(),
+        Step::Start | Step::Pages | Step::Updates | Step::Settings | Step::Company | Step::Review => Vec::new(),
     }
 }
 
@@ -1419,6 +1485,7 @@ fn install_options(answers: Answers, origins: Vec<String>, overrides: Overrides)
         mail: answers.mail.map_or(Mail::Off, |(url, from)| Mail::Server { url, from }),
         policy: Some(answers.updates.to_owned()),
         settings: answers.settings,
+        first: answers.first,
         frontend: Some(answers.pages),
         overrides,
     }
@@ -1470,7 +1537,7 @@ mod tests {
     use super::*;
 
     fn nothing_given() -> Given {
-        Given { port: None, tls: None, email: None, dns: None, cert: None, key: None, pages: None, mail: None, policy: None, start: None, settings: Values::new() }
+        Given { port: None, tls: None, email: None, dns: None, cert: None, key: None, pages: None, mail: None, policy: None, start: None, settings: Values::new(), first: None }
     }
 
     /// Private, and at the address.
@@ -1625,11 +1692,56 @@ mod tests {
             }
             press(&mut wizard, KeyCode::Enter);
         }
-        assert_eq!(wizard.step, Step::Review);
+        assert_eq!(wizard.step, Step::Company);
         let answered = settings(&wizard);
         assert_eq!(answered.len(), ALL.len());
         assert_eq!((&*answered["limits.views"], &*answered["security.denied-networks"]), ("7", ""));
         assert!(relay_settings::fill(Start::Custom, &answered).is_ok());
+    }
+
+    #[test]
+    fn a_company_says_its_name_sites_and_who_runs_it() {
+        let mut wizard = at_settings(Start::Managed);
+        press(&mut wizard, KeyCode::Enter);
+        assert_eq!(wizard.step, Step::Company);
+        // Enter goes to each that's empty.
+        for typed in ["Example, Inc.", "Paris, Lyon", "kim"] {
+            type_in(&mut wizard, typed);
+            assert_eq!(press(&mut wizard, KeyCode::Enter), Effect::None);
+        }
+        let shown = drawn(&wizard, 100, 30);
+        assert!(shown.contains("isn't an email address") && shown.contains("one inside for each site"), "{shown}");
+        type_in(&mut wizard, "@example.com");
+        next(&mut wizard);
+        let shown = drawn(&wizard, 100, 30);
+        for expected in ["Example, Inc., with Paris, Lyon", "The first account is for kim@example.com, and makes the company's fleet"] {
+            assert!(shown.contains(expected), "{expected:?} in\n{shown}");
+        }
+        let Effect::Install(answers) = press(&mut wizard, KeyCode::Enter) else { panic!() };
+        let first = install_options(*answers, Vec::new(), Overrides::default()).first.unwrap();
+        assert_eq!(first, First::read("Example, Inc.", "Paris, Lyon", "kim@example.com").unwrap());
+
+        // It can all be left for later, but sites are in something.
+        let mut wizard = at_settings(Start::Managed);
+        wizard.go(Step::Company);
+        wizard.focus_on(Item::Field(Field::FirstAdmin));
+        next(&mut wizard);
+        assert_eq!((wizard.step, wizard.answers().unwrap().first), (Step::Review, Some(First::default())));
+        assert!(drawn(&wizard, 100, 30).contains("made later"));
+        wizard.set(Field::Sites, "Paris");
+        wizard.go(Step::Company);
+        wizard.focus_on(Item::Field(Field::FirstAdmin));
+        press(&mut wizard, KeyCode::Enter);
+        assert!(drawn(&wizard, 100, 30).contains("needs a name"));
+
+        // Nobody else is asked, unless it's said as an option.
+        assert_eq!(at_settings(Start::Public).answers().unwrap().first, None);
+        let first = First::read("Example", "", "").unwrap();
+        let given = Given { first: Some(first.clone()), ..nothing_given() };
+        let mut wizard = Wizard::new(given, &Current::default(), false, None);
+        wizard.set(Field::Address, "relay.example.com");
+        assert!(wizard.steps().contains(&Step::Company));
+        assert_eq!(wizard.answers().unwrap().first, Some(first));
     }
 
     #[test]
@@ -1928,6 +2040,7 @@ mod tests {
             mail: None,
             updates: "off",
             settings: None,
+            first: None,
         };
         // Something has the address's port: maybe a proxy. But not to
         // serve on, nor for both.

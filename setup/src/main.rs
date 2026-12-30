@@ -18,6 +18,9 @@ mod probe;
 #[path = "../../client/src/recommended.rs"]
 mod recommended;
 #[cfg(unix)]
+#[path = "../../client/src/company.rs"]
+mod company;
+#[cfg(unix)]
 #[allow(dead_code)]
 #[path = "../../client/src/network.rs"]
 mod network;
@@ -231,6 +234,17 @@ enum InstallPart {
         /// more. `--start custom` lists them all.
         #[arg(long = "set", value_name = "SETTING=VALUE")]
         settings: Vec<String>,
+        /// The company a new relay is for. Whoever makes the first account then
+        /// makes its fleet, on their device.
+        #[arg(long, value_name = "NAME")]
+        company: Option<String>,
+        /// Its sites, each a fleet inside the company's: "Paris, Lyon".
+        #[arg(long, value_name = "NAMES", requires = "company")]
+        sites: Option<String>,
+        /// Whom the first account is for, by email. Only that address can have
+        /// it, and with a mail server they get the invite by email.
+        #[arg(long, value_name = "EMAIL")]
+        first_admin: Option<String>,
         #[command(flatten)]
         source: SourceArgs,
     },
@@ -530,8 +544,14 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
             frontend,
             start,
             settings,
+            company,
+            sites,
+            first_admin,
             source,
         } => {
+            let first = [company, sites, first_admin].map(Option::unwrap_or_default);
+            let first = company::First::read(&first[0], &first[1], &first[2])?;
+            let first = Some(first).filter(|first| *first != company::First::default());
             let given = relay_settings::read_list(&settings.join("\n")).map_err(|error| format!("--set: {error}"))?;
             let mail = smtp_url.zip(mail_from).map(|(url, from)| relay::Mail::Server { url, from });
             let policy = updates.map(|policy| policy.as_str().to_owned());
@@ -565,6 +585,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     policy,
                     start: start.map(StartChoice::start),
                     settings: given,
+                    first,
                 };
                 return wizard::run(given, origins, source.overrides(), report);
             };
@@ -596,6 +617,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     mail: mail.unwrap_or(relay::Mail::Keep),
                     policy,
                     settings,
+                    first,
                     frontend,
                     overrides: source.overrides(),
                 },

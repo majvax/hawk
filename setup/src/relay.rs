@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::company::{self, First};
 use crate::probe::{self, RelayAddress};
 use crate::proxy;
 use crate::release::{Overrides, Staging};
@@ -596,6 +597,9 @@ pub struct InstallOptions {
     pub policy: Option<String>,
     /// What a new relay's settings start as, all of them.
     pub settings: Option<Values>,
+    /// Whom a new relay's first account is for, and the company. None leaves
+    /// what an earlier install said.
+    pub first: Option<First>,
     /// None leaves it as it is, or the dashboard on a new relay.
     pub frontend: Option<Frontend>,
     pub overrides: Overrides,
@@ -787,6 +791,9 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     if options.settings.is_some() && Current::read().has_data {
         report.detail("Settings somebody changed on this relay since stay as they are");
     }
+    if options.first.is_some() && Current::read().has_data {
+        report.detail("The company and whom the first account is for only count while the relay has no account");
+    }
     report.ok(format!("Relay at {public_url}, listening on port {listen_port}"));
 
     report.step("Getting the release");
@@ -850,6 +857,11 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     match admin_invite() {
         Some(link) => {
             report.ok(format!("Create the admin account (link works once, for 7 days): {link}"));
+            let current = Current::read();
+            if let Some(admin) = current.setting(company::FIRST_ADMIN) {
+                let sent = if current.setting("HAWK_SMTP_URL").is_some() { ", who's sent it by email too" } else { "" };
+                report.detail(format!("It only works for {admin}{sent}"));
+            }
             if !frontend.dashboard {
                 report.detail("There's no dashboard on this relay: paste that link in the Hawk app");
             }
@@ -1018,6 +1030,11 @@ fn put_in_place(
         ("HAWK_ALLOWED_ORIGINS", origins.join(",")),
     ];
     let mut dropped = Vec::new();
+    if let Some(first) = &options.first {
+        for (name, value) in first.variables() {
+            if value.is_empty() { dropped.push(name) } else { ours.push((name, value)) }
+        }
+    }
     if let Some(settings) = &options.settings {
         ours.push(("HAWK_SETTINGS", settings_line(settings)));
         // Beside the copies updates make, which are fewer.
