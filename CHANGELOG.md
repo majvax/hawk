@@ -37,6 +37,12 @@ Each release's section becomes its release notes (see
   given to others, who can never give more than they have. In the native app too.
   **Update the relay and the app together:** older apps can't add machines to this relay.
   See [Fleets and groups](/docs/fleets).
+- **Own permissions only.** A machine or a fleet can stop taking permissions from above: a
+  director's laptop that the site's team shouldn't reach. Tick it on the fleet's page or in
+  the machine's **Sharing** tab, and choose which groups still get in. The owner always
+  does, and a site can't keep out those over it. In the native app too. **Update every
+  machine first:** an older one stops following its fleet's changes once this is used. See
+  [Own permissions only](/docs/fleets#own-permissions-only).
 - **Settings for a whole fleet.** Turn terminals on for an office, or files off everywhere,
   with one change on the fleet's page. Machines follow within seconds, without a
   restart, and so do changes in the Config tab. **What lets people do more can only be turned

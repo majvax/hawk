@@ -47,6 +47,16 @@ that permission in the fleet above it, so a site can't shut out those over it. T
 choose which groups from above still reach it, and the top fleet's owner can always
 undo it.
 
+- **For each group kept out or let in**, they also have all that it gives, in the fleets
+  above that it comes from. Letting one in needs that for good, keeping it out only now.
+- **Whoever is kept out can't get back in by a group that's still let in.** Changing one,
+  its people included, takes having what it gives in every such place, not only in what
+  it covers.
+- **Only permissions stop.** The fleet's settings still come from above.
+- **What's kept goes by the group.** Once it's removed, another by the same id isn't it.
+- Closing never takes a second person. Letting groups in does, by what they give and
+  how many machines they get to.
+
 ## Groups
 
 A group has a name, permissions, people, and what it covers: fleets, single
@@ -483,6 +493,8 @@ covers=fleet:paris
 - `time` never goes back from one change to the next. The relay refuses one that's
   ahead of its clock.
 
+- **Own permissions only** is `change=own`, with the `place`, whether it's `on`, and the
+  groups `kept`.
 - **A second person** is in it as well: `change=second-person` sets the rule,
   `change=propose` holds the change that `what` names with its own lines, and
   `change=agree` and `change=drop` name the proposal by its number. So machines
@@ -535,7 +547,7 @@ Each one is a pull request that works by itself.
    waiting and accepting; then the second person; then setup.
 6. **The relay's settings and its groups**, in the dashboard and the relay's TUI,
    and the starting points in setup.
-7. **Own permissions only**, and handing a fleet over.
+7. **Own permissions only**, then handing a fleet over.
 8. **Enrolment keys**, for many machines.
 9. **Any account, with its password**, on a domain too.
 
