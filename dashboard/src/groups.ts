@@ -3,7 +3,7 @@
 // so it's tested on its own.
 import { accountLabel } from "./accounts.js";
 import { type Section, type Whose, accountSections, accountsIn, sectionsFor } from "./permissions.js";
-import { type Fleet, type Group, type Member, Permissions, type Place } from "./security/fleet.js";
+import { type Fleet, type Group, type Member, type Own, Permissions, type Place } from "./security/fleet.js";
 
 export interface Node {
   id: string;
@@ -49,8 +49,43 @@ export const pathOf = (fleet: Fleet, id: string): string =>
     .map((id) => fleet.fleets.get(id)?.name ?? "")
     .join(" / ");
 
-export const machinesIn = (fleet: Fleet, covers: ReadonlySet<Place>): string[] =>
-  [...fleet.machines.keys()].filter((id) => fleet.reaches(covers, `machine:${id}`));
+// All that's in a fleet, with those inside it.
+export const machinesIn = (fleet: Fleet, id: string): string[] =>
+  [...fleet.machines].filter(([, machine]) => above(fleet, machine.fleet).includes(id)).map(([id]) => id);
+
+// What a group that covers this gets to; its id is null for one that's new.
+export const machinesOf = (fleet: Fleet, group: string | null, covers: ReadonlySet<Place>): string[] =>
+  [...fleet.machines.keys()].filter((id) => fleet.reaches(group, covers, `machine:${id}`));
+
+// The groups that cover what a place is in, by name, and would reach it by
+// that, whether they do or not. Those that cover the place itself always do.
+export function comingTo(fleet: Fleet, place: Place): { id: string; group: Group; from: string }[] {
+  const said = fleet.own(place);
+  if (said === null) return [];
+  return reaching(fleet, `fleet:${said.above}`)
+    .filter(({ group }) => !group.covers.has(place))
+    .map(({ id, group, from }) => ({ id, group, from: from ?? said.above }));
+}
+
+// Where a group that covers this would get to, if it weren't for a place that
+// has only permissions of its own.
+export function keptOutOf(fleet: Fleet, group: string | null, covers: ReadonlySet<Place>): Place[] {
+  const places: Place[] = [
+    ...[...fleet.fleets.keys()].map((id): Place => `fleet:${id}`),
+    ...[...fleet.machines.keys()].map((id): Place => `machine:${id}`),
+  ];
+  return places.filter((place) => {
+    const said = fleet.own(place);
+    return said !== null && fleet.reaches(group, covers, `fleet:${said.above}`) && !fleet.reaches(group, covers, place);
+  });
+}
+
+// What the list calls it (security/fleet.ts).
+export const ownFields = (place: Place, own: Own): [string, string][] => [
+  ["place", place],
+  ["on", own === null ? "0" : "1"],
+  ["kept", [...(own ?? [])].sort().join(",")],
+];
 
 export interface Reaching {
   id: string;
@@ -66,7 +101,7 @@ export function reaching(fleet: Fleet, place: Place): Reaching[] {
   const start = place.startsWith("machine:") ? fleet.machines.get(id)?.fleet : id;
   const places = start === undefined ? [] : above(fleet, start).reverse();
   for (const [id, group] of fleet.groups) {
-    if (group.name === null || !fleet.reaches(group.covers, place)) continue;
+    if (group.name === null || !fleet.reaches(id, group.covers, place)) continue;
     const from = group.covers.has(place) ? null : (places.find((above) => group.covers.has(`fleet:${above}`)) ?? null);
     all.push({ id, group, from });
   }
@@ -87,8 +122,8 @@ export function peopleAt(fleet: Fleet, place: Place, now: number): Person[] {
   const people = new Map<string, Person>([
     [fleet.owner, { key: fleet.owner, address: fleet.ownerAddress, through: ["Owner"] }],
   ]);
-  for (const group of fleet.groups.values()) {
-    if (!fleet.reaches(group.covers, place)) continue;
+  for (const [id, group] of fleet.groups) {
+    if (!fleet.reaches(id, group.covers, place)) continue;
     for (const [key, member] of group.people) {
       if (!current(member, now)) continue;
       const person = people.get(key) ?? { key, address: member.address, through: [] };
@@ -111,10 +146,11 @@ export interface Reason {
 // of a part that come from the same are together.
 export function reasons(fleet: Fleet, person: string, place: Place, now: number): Reason[] {
   if (person === fleet.owner) return [{ section: "Everything", labels: [], through: ["Owner"] }];
-  const groups = [...fleet.groups.values()].filter((group) => {
+  const reached = [...fleet.groups].filter(([id, group]) => {
     const member = group.people.get(person);
-    return member !== undefined && current(member, now) && fleet.reaches(group.covers, place);
+    return member !== undefined && current(member, now) && fleet.reaches(id, group.covers, place);
   });
+  const groups = reached.map(([, group]) => group);
   const names = [...new Set(groups.flatMap(({ permissions }) => accountsIn(permissions.list())))].sort();
   const wide = place.startsWith("fleet:");
   const sections: Section[] = [...sectionsFor(() => true, wide), ...accountSections(names, () => true)];
@@ -184,7 +220,7 @@ export function phrases(may: Permissions): string[] {
   return [
     ...[...does].map(([as, what]) => `${listed(what)} as ${as}`),
     ...(may.has("screen.control") ? ["use the mouse and keyboard"] : some("watch the screen", "screen.watch")),
-    ...some("give others access", "access.groups", "access.people", "access.share"),
+    ...some("give others access", "access.groups", "access.people", "access.share", "access.own"),
     ...some("add, move or remove machines", "machines.add", "machines.move", "machines.remove"),
     ...some("change the fleets inside", "fleets.create", "fleets.remove"),
     ...(may.has("config.loosen") ? ["change what the machines allow"] : some("change the config", "config.change")),

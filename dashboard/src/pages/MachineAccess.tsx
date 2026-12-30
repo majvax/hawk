@@ -43,6 +43,7 @@ import {
   limitsOf,
   recipient,
 } from "./People.js";
+import { OwnPermissions } from "./OwnPermissions.js";
 import { PermissionPicker } from "./PermissionPicker.js";
 import { Proposals, ProposedNote, TakesAnother } from "./Proposals.js";
 import { Waiting } from "./Waiting.js";
@@ -71,7 +72,7 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
   const most = machine.owner ? undefined : permissionsOf(machine);
   const groups = fleet === null ? [] : reaching(fleet, place);
   const mayChange = (share: Share): boolean =>
-    fleet?.gives(me, "access.share", [fleet.groups.get(share.id)], unixSeconds(), unixSeconds()) === true;
+    fleet?.gives(me, "access.share", share.id, [fleet.groups.get(share.id)], unixSeconds(), unixSeconds()) === true;
 
   const refresh = useCallback(async (): Promise<void> => {
     if (machine.fleet === null) return;
@@ -146,7 +147,7 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
       const before = editing ?? sharesOf(fleet, machine.id).find((share) => share.address === to.address);
       const id = before?.id ?? newId();
       const given = { permissions: new Permissions(new Set(permissions)), covers: new Set<Place>([place]) };
-      if (!fleet.gives(me, "access.share", [before && fleet.groups.get(before.id), given], unixSeconds(), limits.until)) {
+      if (!fleet.gives(me, "access.share", id, [before && fleet.groups.get(before.id), given], unixSeconds(), limits.until)) {
         throw new Error("that's more than you have here yourself, or for longer");
       }
       return share(identity, fleet, { id, machine: machine.id, ...to, ...limits, permissions, once });
@@ -159,6 +160,9 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
     const end = Math.max(given.until ?? 0, Math.floor(Date.now() / 1000));
     return run((fleet) => share(identity, fleet, { ...given, until: end + 3600 }));
   };
+
+  const changed = async (kind: string, fields: [string, string][]): Promise<Made | null> =>
+    (await run((fleet) => change(identity, fleet.id, kind, fields))) ? "made" : null;
 
   const now = Date.now() / 1000;
   // Whose key it is doesn't matter yet: the owner has no share.
@@ -196,8 +200,8 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
           me={me}
           busy={busy}
           machineName={() => machine.name}
-          only={({ kind, fields }) => kind === "share" && fields.get("machine") === machine.id}
-          onChange={async (kind, fields) => ((await run((fleet) => change(identity, fleet.id, kind, fields))) ? "made" : null)}
+          only={({ fields }) => fields.get("machine") === machine.id || fields.get("place") === place}
+          onChange={changed}
         />
       )}
       <Waiting machines={[machine]} one />
@@ -298,6 +302,10 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
           </div>
           <span className="field-hint">Change them under Fleets.</span>
         </div>
+      )}
+
+      {fleet !== null && may(machine, "access.see") && (
+        <OwnPermissions fleet={fleet} place={place} name={machine.name} me={me} busy={busy} onChange={changed} />
       )}
 
       <form ref={formRef} className="block" hidden={!sharing} onSubmit={(e) => void submitShare(e)}>

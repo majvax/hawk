@@ -1,7 +1,7 @@
 // Changes that wait for a second person, in words: whoever agrees to one signs
 // what is said here. The rules are in security/fleet.ts.
 import { saidOf } from "./fleetSettings.js";
-import { counted, coversText, machinesIn, said } from "./groups.js";
+import { comingTo, counted, coversText, listed, machinesOf, said } from "./groups.js";
 import { type Fleet, type Place, type Proposal, Permissions, type SecondPerson, readSettings } from "./security/fleet.js";
 
 type Name = (machine: string) => string;
@@ -27,16 +27,26 @@ export function proposalText(fleet: Fleet, { kind, fields }: Pick<Proposal, "kin
     }
     case "move-machine":
       return only(`Move ${name(get("id"))} to ${fleet.fleets.get(get("into"))?.name}, whose settings let people do more.`);
+    case "own": {
+      const place = get("place") as Place;
+      const after = fleet.withOwn(place, get("on") === "0" ? null : new Set(list("kept")));
+      const into = comingTo(fleet, place).filter(
+        ({ id, group: { covers } }) => after.reaches(id, covers, place) && !fleet.reaches(id, covers, place),
+      );
+      const id = place.slice(place.indexOf(":") + 1);
+      const where = place.startsWith("machine:") ? name(id) : fleet.fleets.get(id)?.name;
+      return only(`Let ${listed(into.map(({ group }) => group.name ?? "")) || "groups from above"} reach ${where}, which has only permissions of its own.`);
+    }
     case "group": {
       const covers = new Set(list("covers") as Place[]);
       const who = counted(fleet.groups.get(get("id"))?.people.size ?? 0, "person", "people");
       const where = coversText(fleet, covers, name);
-      return only(`Change the group “${get("name")}”, for ${where}. ${said(who, given, machinesIn(fleet, covers).length)}`);
+      return only(`Change the group “${get("name")}”, for ${where}. ${said(who, given, machinesOf(fleet, get("id"), covers).length)}`);
     }
     case "put": {
       const group = fleet.groups.get(get("group"));
       if (group === undefined) return only("Put someone in a group that's gone.");
-      const lets = said(get("address"), group.permissions, machinesIn(fleet, group.covers).length);
+      const lets = said(get("address"), group.permissions, machinesOf(fleet, get("group"), group.covers).length);
       return { text: `Put ${get("address")} in “${group.name}”. ${lets}`, limits };
     }
     case "share":
