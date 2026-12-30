@@ -84,7 +84,7 @@ the top, and keeps the original plan.
 | 014 | [On-machine indicator](roadmap/014-on-machine-indicator.md) | not built |
 | 022 | [Managing many machines](roadmap/022-managing-many-machines.md) | under way: overview, tags, alerts and inventory are built |
 | 023 | [Scripts on many machines](roadmap/023-scripts-on-many-machines.md) | built |
-| 024 | [Fleets, groups and permissions](roadmap/024-fleets-and-permissions.md) | under way: permissions, as whom, fleets, groups, settings for a fleet, waiting or accepting what's new, a second person, what setup recommends, the relay's own groups, its settings, what operators see, who can join, limits for each account, the starting points in setup, own permissions only, handing a fleet over and setting a relay up for a company are built |
+| 024 | [Fleets, groups and permissions](roadmap/024-fleets-and-permissions.md) | under way: permissions, as whom, fleets, groups, settings for a fleet, waiting or accepting what's new, a second person, what setup recommends, the relay's own groups, its settings, what operators see, who can join, limits for each account, the starting points in setup, own permissions only, handing a fleet over, setting a relay up for a company and enrolment keys are built |
 
 ## Ideas under consideration
 

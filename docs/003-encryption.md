@@ -21,6 +21,8 @@ fleet's list in `client/src/fleet.rs`, `dashboard/src/security/fleet.ts` and
   or app that made the code checks the machine's MAC, then signs the machine and its key
   into the list. From another one, the owner can compare the machine's
   fingerprint (logged by the agent as `machine key fingerprint`) instead.
+  With an enrolment key, nobody has to check: the machine signs itself in with the key in
+  its setup file, which also names the fleet's first change, so it can't be led into another.
 - **Trust:** viewers trust the machine's key because it's in the fleet's list. The owner
   trusts their own key; everyone else pins the owner's key the first time they see it.
   Everyone remembers the newest number they've seen, so a relay can't show them an

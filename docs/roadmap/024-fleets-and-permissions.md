@@ -327,6 +327,29 @@ Someone with *Add machines* signs it into the fleet's list, and each machine add
 itself with it. Whoever finds the file can add a machine of theirs, though not reach
 any: so it's counted, ends, and can be stopped at any time.
 
+How it's built:
+
+- **The key** is an ECDSA P-256 pair made on the maker's device. `add-key` puts its public
+  half in the list, with a name, a fleet, how many and until when. The private half is only
+  in the file, as `hawk-key-1.<fleet>.<hash of the fleet's first change>.<key>`, with the
+  relay's address and pin, and `remote.loosen` for the new machine's config.
+- **The machine signs its own `add-machine`** with that key, after it has checked that the
+  list starts with the change the file names. The rule in the three languages takes it only
+  while the key counts and whoever made it still has *Add machines* there. So the relay can't
+  add one by itself, nor send a machine to another fleet.
+- **One at a time for each fleet:** each change names the hash of the one before, so the
+  relay gives out turns, and a machine is told the newest change when it's its turn.
+- **Running it again** asks the relay whether the machine is in that fleet, so an answer
+  that got lost doesn't use the key twice.
+- What the machine allows is said **once, when the file is made**, with nothing chosen
+  beforehand: with *Never*, turning on terminals for 500 takes going to each.
+- A computer that had Hawk before **keeps what it allows**: the file's settings are only for
+  a new config.
+
+What it costs: whoever finds the file can add a machine of theirs, which then reads the
+list, names included ([#115](https://github.com/majvax/hawk/issues/115)), and could be sent
+scripts meant for the whole fleet. The dashboard and the app say so where it's made.
+
 ## Permissions on the relay
 
 Running the relay has groups too, apart from those of machines:

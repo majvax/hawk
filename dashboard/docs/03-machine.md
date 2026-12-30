@@ -93,7 +93,7 @@ hawk-setup install agent --relay relay.example.com --pin wqsPIpg8...xW0= --code 
 | `--relay` | The relay's address, as the dashboard shows it. |
 | `--pin` | The relay's TLS key pin. Repeat it to also accept the next key ahead of a change. Without one the machine checks only the certificate, which has to be from a CA it trusts. |
 | `--code` | The one-time code. Needed the first time, or to enroll again after removing the machine. |
-| `--setup-file` | The file the dashboard saves, instead of the three above. |
+| `--setup-file` | The file the dashboard saves, instead of the three above. One [for many machines](#many-machines) can also say what a new machine allows. |
 | `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
 | `--files` | `on` or `off`: file transfer into and out of one folder. Off on a new machine; left out, a repair keeps what's set. |
 | `--shell` | `on` or `off`: a shell for the owner and those they allow one. Off on a new machine; left out, a repair keeps what's set. |
@@ -125,6 +125,54 @@ or closed the tab), nobody can use it, you included, until you check its key you
 
 If the dashboard says the key doesn't match the code you made, don't
 trust it: remove the machine and enroll it again with a new code.
+
+## Many machines
+
+A code adds one machine. For a whole office, make **one setup file for all of them**, and
+send it out with whatever installs programs on your computers, or put it in their image.
+
+1. On the [Fleets](/docs/fleets) page, open the fleet they go in. Under **Setup files for
+   many machines**, press **New file**.
+2. Say what it's for, how many machines it may add at most, and for how long it works.
+3. Choose whether terminals, files and the rest can be turned on later **from the fleet's
+   settings**, for all of them. New machines start with them off. With *At once*, one change
+   does it for all. With *A day later*, there's a day to stop it. With *Never*, somebody has to
+   go to each computer, so think about it before you install 500.
+4. Press **Make the file**, then **Save the setup file**. It can't be shown again.
+
+![One setup file for up to 4 machines, just made: Save the setup file, and the commands for Windows and Linux](images/setup-file-many.png)
+
+On each computer, with the file in the same folder, as an administrator:
+
+```powershell
+hawk-setup install agent --setup-file hawk-setup-relay.example.com.json
+```
+
+```sh
+sudo ./hawk-agent install --setup-file hawk-setup-relay.example.com.json
+```
+
+It asks nothing, and there's nothing to approve: the machine is in the fleet a few seconds
+later, under the computer's name. Running it again on a machine that's in the fleet already
+adds nothing, so a deployment tool can repeat it. The [options](#from-a-terminal) still work,
+and count more than what's in the file. Running `hawk-setup.exe` beside it does the same
+with a window.
+
+- **Whoever has the file can add a machine to that fleet**, up to as many as you said. They
+  can't see or control the others with it. But every machine reads its fleet's list, with the
+  [names and people in it](/docs/fleets#good-to-know), and gets the scripts you send to the whole
+  fleet. So keep the file where only those who set up computers can read it, and take it out of
+  the image or folder once they're done.
+- **The list on the fleet's page** says how many machines each file added. **Stop** one as
+  soon as you don't need it: it adds no more, and the machines it added stay. If one is there
+  that isn't yours, remove it.
+- It stops by itself once it's used up or over, or if whoever made it may no longer *Add
+  machines* there.
+- It takes a confirmed email address, if your relay sends mail, and your relay's
+  [limit of machines](/docs/relay#limits-for-each-account) still counts.
+- **Make the image without enrolling it.** Put the program and the file in, and run the
+  command on each computer once it has its own name: copies of an enrolled machine would all
+  be the same one.
 
 ## Linux machines
 

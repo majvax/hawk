@@ -103,6 +103,14 @@ Each release's section becomes its release notes (see
 - **Know what those who run a relay see.** Making an account and adding a machine now say
   what they're shown of you and your machines, and what they aren't. In the native app too.
   See [What operators see](/docs/relay#what-operators-see).
+- **Add many machines with one setup file.** On a fleet's page, make a file for as many
+  machines as you say, until a day you choose, and send it out with whatever installs programs
+  on your computers. Each one adds itself, with nothing to type or approve, on Windows and
+  Linux. The page says how many it added, and stops it at any time. You choose there whether
+  terminals and files can be turned on later for all of them from the dashboard. In the native
+  app too. **Update the relay, the app and every machine first:** an older one stops following
+  its fleet's changes once there's such a file. See
+  [Many machines](/docs/machine#many-machines).
 - **Setup asks what your relay is for.** Private, public or managed fills in its settings,
   which you can keep or go through, and custom asks for each. For scripts and Docker too.
   New relays now also back up their database every day. See
