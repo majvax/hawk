@@ -300,9 +300,9 @@ and a change counts at once, with no restart:
 [In the terminal](#manage-it-from-the-terminal), as root on the relay's computer:
 
 ```sh
-sudo hawk-relay settings
-sudo hawk-relay set keeping.activity 365
-sudo hawk-relay unset keeping.activity
+sudo /opt/hawk/hawk-relay settings
+sudo /opt/hawk/hawk-relay set keeping.activity 365
+sudo /opt/hawk/hawk-relay unset keeping.activity
 ```
 
 What the relay needs to start stays in its variables: address, port, certificate, folders,
@@ -366,9 +366,9 @@ the terminal. **Same as everyone** takes them away again. It takes
 ![An account's own limits, open under it in the Users section](images/account-limits.png)
 
 ```sh
-sudo hawk-relay limits kim@example.com
-sudo hawk-relay limit kim@example.com limits.views 5
-sudo hawk-relay limit kim@example.com limits.views relay   # as everyone's again
+sudo /opt/hawk/hawk-relay limits kim@example.com
+sudo /opt/hawk/hawk-relay limit kim@example.com limits.views 5
+sudo /opt/hawk/hawk-relay limit kim@example.com limits.views relay   # as everyone's again
 ```
 
 ## TLS and the pin
@@ -837,4 +837,4 @@ address.
 Someone who's refused sees their own address on the page, and the admin finds
 it under **Admin → Activity** as "Address refused" (once an hour per address).
 You can't save a list that leaves out your own address. If yours changes and you're locked
-out, lift it on the relay's computer: `sudo hawk-relay unset security.dashboard-networks`.
+out, lift it on the relay's computer: `sudo /opt/hawk/hawk-relay unset security.dashboard-networks`.
