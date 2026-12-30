@@ -17,7 +17,8 @@ away.
 
 - **New fleet inside** makes one in the fleet that's open, as deep as you like.
 - **Add a machine** puts a new machine straight in the fleet that's open. With **Add
-  machine** on the Machines page, it goes in your top fleet.
+  machine** on the Machines page, it goes in your top fleet. If you own several, the page
+  says which.
 - **Move to…** moves a machine to another fleet. Who may use it changes at once, also for
   somebody connected: those let in by the old fleet are out, and those let in by the new
   one are in.
@@ -116,6 +117,7 @@ From then on, these take a second person:
 - **Giving access** to that many machines or more: putting someone in a group, sharing, or
   letting a group do more or reach farther, also by ending
   [own permissions only](#own-permissions-only).
+- **[Handing the fleet over](#hand-a-fleet-over)**, whatever its size.
 - **Giving a say in who has access:** *Share one machine*, *Put people in groups*,
   *Change groups* and *Loosen settings*, on however few machines.
 - **Turning this off**, or making it weaker.
@@ -136,6 +138,38 @@ Taking anything away never takes two.
 The machines check all this too, so the relay can't get around it. **Smaller changes still
 take one person**, also many of them one after another: with *From 10 machines*, someone can
 be let in on nine, one by one. The activity log has each of them.
+
+## Hand a fleet over
+
+Someone else can become the owner: whoever takes over your job, or the company you set
+the machines up for. On your top fleet's page, under **Owner**, press **Hand it over…**
+and enter the email of their account. They need to have signed in once.
+
+![Handing Example Ltd over to ana@example.com, staying as an administrator, with what that comes to](images/hand-over.png)
+
+**Nothing changes until they take it.** They're told, and find it on their Fleets page:
+
+![What Ana sees: who offers it, what's in it, Take it over and No thanks](images/fleet-offered.png)
+
+- **Until then you can take it back**, under **Owner**. An offer is over after 30 days.
+- **You keep nothing**, neither the machines nor what was shared with you, unless you tick
+  **Stay as an administrator**. Then you're in a group of that name, which can do everything
+  and which the new owner can change or remove.
+- **Everyone else keeps the access they have**, and the settings stay.
+- **They see the whole list before they decide**: its machines, its groups and who is in them.
+- **Its machines count as theirs** from then on, for the relay's
+  [limits](/docs/relay#limits-for-each-account) too. If that's more than they may have, it says
+  so, and it stays yours.
+- **Codes for new machines made before that stop working.** Make new ones.
+- **Machines can wait before they let the new owner in**, as with anybody
+  [new](/docs/machine-config#new-access). Until then the new owner has what they had there before.
+- What was done before stays in your [activity](/docs/accounts#activity), not theirs.
+- If the fleet asks for [a second person](#a-second-person), somebody else has to agree
+  before it's offered. Without one, whoever gets into your account could give the fleet
+  away. Everyone who can do everything in it is told, and can stop it until it's taken.
+
+Someone can own several top fleets that way. **Update every machine first:** an older one
+stops following its fleet's changes once it's offered.
 
 ## What can they do here?
 
@@ -183,5 +217,5 @@ The **Administrators** set has all of these.
   administrator on one of the machines can read the rest.
   [It will be split later](https://github.com/majvax/hawk/issues/115).
 - **The [activity log](/docs/accounts#activity)** has every change: who made a group, who
-  put whom in it, which machine was moved where, what settings were changed, and which
-  groups from above were kept out.
+  put whom in it, which machine was moved where, what settings were changed, which
+  groups from above were kept out, and who handed it over to whom.

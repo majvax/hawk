@@ -43,6 +43,12 @@ Each release's section becomes its release notes (see
   does, and a site can't keep out those over it. In the native app too. **Update every
   machine first:** an older one stops following its fleet's changes once this is used. See
   [Own permissions only](/docs/fleets#own-permissions-only).
+- **Hand a fleet over.** Its owner can offer it to another account, on the top fleet's page
+  under **Owner**. Nothing changes until they take it, and the offer can be taken back. You
+  keep nothing, or stay as an administrator if you tick it; everyone else keeps their
+  access. In the native app too. Update the relay, the app and **every machine first:** an
+  older one stops following its fleet's changes once it's offered. See
+  [Hand a fleet over](/docs/fleets#hand-a-fleet-over).
 - **Settings for a whole fleet.** Turn terminals on for an office, or files off everywhere,
   with one change on the fleet's page. Machines follow within seconds, without a
   restart, and so do changes in the Config tab. **What lets people do more can only be turned
