@@ -4,6 +4,13 @@
 export interface Joining {
   who: "invited" | "approved" | "anyone";
   confirm: boolean; // a link is sent, to be opened first
+  operators: OperatorsSee;
+}
+
+// What those who run the relay are shown of people's machines.
+export interface OperatorsSee {
+  machines: boolean; // their names, and which are online
+  actions: boolean; // what's done on them
 }
 
 export interface Waits {
@@ -27,4 +34,19 @@ export function whatNext({ confirm, approval }: Waits, email: string): string[] 
   }
   next.push("If you already had an account with this address, nothing changed: sign in instead.");
   return next;
+}
+
+// What those who run the relay see, for whoever joins it or is adding a
+// machine: what they're shown, and what they aren't.
+export function operatorsSee({ machines, actions }: OperatorsSee, adding: boolean): { shown: string[]; rest: string } {
+  const shown = [];
+  if (!adding) shown.push("Your email address, and when and from where you sign in");
+  if (machines) shown.push(adding ? "This machine's name, and when it's online" : "The names of your machines, and which are online");
+  else if (!adding) shown.push("How many machines you have");
+  if (actions) shown.push(`What's done on ${adding ? "it" : "your machines"}: who, when and from where`);
+  const names = adding ? "this machine's name" : "your machines' names";
+  const done = `what's done on ${adding ? "it" : "them"}`;
+  const hidden = [...(machines ? [] : [names]), ...(actions ? [] : [done])].join(" or ");
+  const courtesy = hidden === "" ? "" : `They aren't shown ${hidden}, but whoever has the server could find out. `;
+  return { shown, rest: `${courtesy}Nobody there can see what's on your screens, in your files or what you type.` };
 }
