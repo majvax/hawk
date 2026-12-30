@@ -13,7 +13,8 @@ few machines, use the **Fleets** page:
 
 You have a top fleet of your own, made with your first machine, or with **Start a
 fleet**. You're its **owner**: you may do everything in it, and nobody can take that
-away.
+away. On a relay set up [for a company](/docs/relay#for-a-company), the first administrator
+makes the company's instead, with its sites inside.
 
 - **New fleet inside** makes one in the fleet that's open, as deep as you like.
 - **Add a machine** puts a new machine straight in the fleet that's open. With **Add

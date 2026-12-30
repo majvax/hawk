@@ -43,6 +43,12 @@ Each release's section becomes its release notes (see
   does, and a site can't keep out those over it. In the native app too. **Update every
   machine first:** an older one stops following its fleet's changes once this is used. See
   [Own permissions only](/docs/fleets#own-permissions-only).
+- **Set a relay up for a company.** With *Managed* or *Custom*, setup asks for the company's
+  name, its sites and the first administrator's email. That person gets the invite, by
+  email too with a mail server, and nobody else can use it. Once they're in, one button
+  makes the company's fleet with a fleet for each site. In the native app too, as options
+  (`--company`, `--sites`, `--first-admin`), and as variables for containers. See
+  [For a company](/docs/relay#for-a-company).
 - **Hand a fleet over.** Its owner can offer it to another account, on the top fleet's page
   under **Owner**. Nothing changes until they take it, and the offer can be taken back. You
   keep nothing, or stay as an administrator if you tick it; everyone else keeps their

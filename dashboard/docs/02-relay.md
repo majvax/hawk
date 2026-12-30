@@ -55,6 +55,8 @@ Either way it checks the release's signature, then:
 | `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
 | `--start` | What a new relay is [for](#what-it-s-for): `private` (default), `public`, `managed` or `custom`. |
 | `--set` | One of its [settings](#settings), such as `--set limits.machines=25`. Repeat for several. |
+| `--company`, `--sites` | The [company](#for-a-company) a new relay is for, and its sites: `--sites "Paris, Lyon"`. |
+| `--first-admin` | Whom the first account is for, by email. Nobody else can have it. |
 
 Settings end up in `/etc/hawk/relay.env`; change them there and
 `systemctl restart hawk-relay`. Run `hawk-setup status` to see what's
@@ -116,6 +118,37 @@ Before the install, setup shows what was filled in. Keep it, or go through every
 ```
 
 In a container, use [`HAWK_START` and `HAWK_SETTINGS`](#run-it-in-a-container).
+
+### For a company
+
+With **Managed** or **Custom**, setup then asks three more things. Each can stay empty:
+
+```text
+  ▸ Company
+      Company            Example Ltd
+      Sites              Paris, Lyon, New York
+      First account for  kim@example.com
+```
+
+- **Company and sites** become a [fleet](/docs/fleets) with one inside for each site. The
+  relay can't make it, since people sign what's in a fleet. So it waits for the first
+  administrator: once they've signed in, **Make it** does all of it, on their device.
+- **First account for** is their email address. The invite then works for that address only,
+  and with a [mail server](#email) they get it by email. Left empty, the first account is
+  for whoever opens the link shown at the end.
+
+![The first administrator signed in: the relay is for Example Ltd, with a button that makes its fleet](images/company.png)
+
+The fleet belongs to whoever makes it. If you only install the relay, you can
+[hand it over](/docs/fleets#hand-a-fleet-over) later. If **Make it** stops halfway, press it
+again: it goes on from there.
+
+These only count while the relay has no account. In a script or a container:
+
+```sh
+./hawk-setup-*-linux-x64 install relay --public-url https://relay.example.com --tls letsencrypt \
+  --start managed --company "Example Ltd" --sites "Paris, Lyon" --first-admin kim@example.com
+```
 
 ## Web pages
 
@@ -245,6 +278,8 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `HAWK_ACME`, `HAWK_ACME_EMAIL`, `HAWK_ACME_DNS`, `HAWK_ACME_DIRECTORY`, `HAWK_ACME_CA_FILE` | off | A certificate from Let's Encrypt, instead of those files. See [Certificates](/docs/certificates#built-in). |
 | `HAWK_START` | `private` | What the relay is [for](#what-it-s-for): `private`, `public`, `managed` or `custom`. It fills in the [settings](#settings), until somebody changes them. |
 | `HAWK_SETTINGS` | none | Single [settings](#settings), over what `HAWK_START` has: `limits.machines=25; keeping.activity=30`, or one on each line. `hawk-relay settings` lists their names. A variable of a setting's own counts over this. |
+| `HAWK_COMPANY`, `HAWK_SITES` | none | The [company](#for-a-company) the relay is for, and its sites with commas between them. Only until there's an account. |
+| `HAWK_FIRST_ADMIN` | none | The email address of whom the first account is for. Nobody else can use its invite. |
 | `HAWK_DB_PATH` | `data/hawk.db` | The SQLite database. |
 | `HAWK_SECRET_KEY_PATH` | `secret.key` beside the database | The key two-factor secrets are encrypted with. |
 | `HAWK_SMTP_URL` | none | Mail server, to send verification links and security notices. See [Email](#email). |
