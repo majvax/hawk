@@ -73,18 +73,101 @@ extension Tree on Fleet {
 
   bool has(String place) => place.startsWith('machine:') ? fleetOf(_id(place)) != null : inner(_id(place)) != null;
 
-  /// Whether that's in what is covered.
-  bool reaches(Iterable<String> covers, String place) {
+  /// What a place is in; null for the top fleet, or if it isn't there.
+  String? aboveOf(String place) => place.startsWith('machine:') ? fleetOf(_id(place)) : inner(_id(place))?.parent;
+
+  /// With only permissions of its own, the groups from above that still reach
+  /// it, by id. Null while they all do.
+  List<String>? ownOf(String place) => place.startsWith('machine:')
+      ? machines.where((listed) => listed.id == _id(place)).firstOrNull?.own
+      : inner(_id(place))?.own;
+
+  /// With this said there of those from above.
+  Fleet withOwn(String place, List<String>? own) => Fleet(
+    id: id,
+    owner: owner,
+    ownerAddress: ownerAddress,
+    me: me,
+    fleets: [
+      for (final one in fleets)
+        if ('fleet:${one.id}' == place)
+          InnerFleet(id: one.id, name: one.name, parent: one.parent, settings: one.settings, own: own)
+        else
+          one,
+    ],
+    machines: [
+      for (final one in machines)
+        if ('machine:${one.id}' == place) ListedMachine(id: one.id, fleet: one.fleet, own: own) else one,
+    ],
+    groups: groups,
+    secondPerson: secondPerson,
+    proposals: proposals,
+  );
+
+  /// Whether a group that covers this gets there. Its id is null for one
+  /// that's new.
+  bool reaches(String? group, Iterable<String> covers, String place) {
     if (!has(place)) return false;
-    if (covers.contains(place)) return true;
-    final fleet = place.startsWith('machine:') ? fleetOf(_id(place))! : _id(place);
-    return above(fleet).any((id) => covers.contains('fleet:$id'));
+    for (String? at = place; at != null;) {
+      if (covers.contains(at)) return true;
+      if (ownOf(at) case final kept? when !kept.contains(group)) return false;
+      final above = aboveOf(at);
+      at = above == null ? null : 'fleet:$above';
+    }
+    return false;
   }
 
-  List<String> machinesIn(Iterable<String> covers) => [
-    for (final machine in machines)
-      if (reaches(covers, 'machine:${machine.id}')) machine.id,
+  /// Where a group that covers this gives something that doesn't come from
+  /// above: what it covers, and what lets it in though it has only permissions
+  /// of its own.
+  Iterable<String> _felt(String? group, Iterable<String> covers) => [
+    ...covers,
+    for (final place in _places)
+      if (ownOf(place) case final kept? when kept.contains(group) && reaches(group, covers, place)) place,
   ];
+
+  List<String> get _places => [
+    for (final fleet in fleets) 'fleet:${fleet.id}',
+    for (final machine in machines) 'machine:${machine.id}',
+  ];
+
+  /// All that's in a fleet, with those inside it.
+  List<String> machinesIn(String id) => [
+    for (final machine in machines)
+      if (above(machine.fleet).contains(id)) machine.id,
+  ];
+
+  /// What a group that covers this gets to; its id is null for one that's new.
+  List<String> machinesOf(String? group, Iterable<String> covers) => [
+    for (final machine in machines)
+      if (reaches(group, covers, 'machine:${machine.id}')) machine.id,
+  ];
+
+  /// The groups that cover what a place is in, by name, and would reach it by
+  /// that, whether they do or not. Those that cover the place itself always do.
+  List<({Group group, String from})> comingTo(String place) => [
+    if (aboveOf(place) case final above?)
+      for (final (:group, :from) in reaching('fleet:$above'))
+        if (!group.covers.contains(place)) (group: group, from: from ?? above),
+  ];
+
+  /// Where a group that covers this would get to, if it weren't for a place
+  /// that has only permissions of its own.
+  List<String> keptOutOf(String? group, Iterable<String> covers) => [
+    for (final place in _places)
+      if (aboveOf(place) case final above?)
+        if (reaches(group, covers, 'fleet:$above') && !reaches(group, covers, place)) place,
+  ];
+
+  /// Whether this account may keep a group out of what's in [above], or let it
+  /// in: it could do so where the group comes from.
+  bool mayKeepOut(Group group, String above, int? until) {
+    final now = unixSeconds();
+    return this.above(above).where((id) => group.covers.contains('fleet:$id')).every((id) {
+      final mine = held(me, 'fleet:$id', now, until);
+      return _has(mine, 'access.own') && group.permissions.every((each) => _has(mine, each));
+    });
+  }
 
   /// The groups that reach a place, by name; shares aren't among them.
   List<Reaching> reaching(String place) {
@@ -92,7 +175,7 @@ extension Tree on Fleet {
     final places = fleet == null ? const <String>[] : above(fleet).reversed;
     return [
       for (final group in groups)
-        if (group.name != null && reaches(group.covers, place))
+        if (group.name != null && reaches(group.id, group.covers, place))
           (
             group: group,
             from: group.covers.contains(place)
@@ -108,7 +191,7 @@ extension Tree on Fleet {
       owner: (key: owner, address: ownerAddress, through: ['Owner']),
     };
     for (final group in groups) {
-      if (!reaches(group.covers, place)) continue;
+      if (!reaches(group.id, group.covers, place)) continue;
       for (final member in group.people) {
         if (!_current(member, now)) continue;
         final person = people[member.person] ??= (key: member.person, address: member.address, through: []);
@@ -128,7 +211,8 @@ extension Tree on Fleet {
     }
     final theirs = [
       for (final group in groups)
-        if (reaches(group.covers, place) && group.people.any((one) => one.person == person && _current(one, now)))
+        if (reaches(group.id, group.covers, place) &&
+            group.people.any((one) => one.person == person && _current(one, now)))
           group,
     ];
     final names = accountsIn([for (final group in theirs) ...group.permissions]);
@@ -155,7 +239,7 @@ extension Tree on Fleet {
       ? const ['*', '*@*']
       : {
           for (final group in groups)
-            if (reaches(group.covers, place))
+            if (reaches(group.id, group.covers, place))
               for (final member in group.people)
                 if (member.person == person &&
                     _current(member, now) &&
@@ -171,11 +255,16 @@ extension Tree on Fleet {
 
   /// Whether this account may give what each of these is, or take it: it has
   /// all of that itself, everywhere it reaches. Given, it doesn't outlast its
-  /// own: null for good.
-  bool gives(String permission, List<({List<String> permissions, Iterable<String> covers})?> given, int? until) {
+  /// own: null for good. The group's id is null for one that's new.
+  bool gives(
+    String permission,
+    String? id,
+    List<({List<String> permissions, Iterable<String> covers})?> given,
+    int? until,
+  ) {
     final all = given.nonNulls;
     final now = unixSeconds();
-    return all.expand((one) => one.covers).every((place) {
+    return all.expand((one) => _felt(id, one.covers)).every((place) {
       final mine = held(me, place, now, until);
       return _has(mine, permission) && all.every((one) => one.permissions.every((each) => _has(mine, each)));
     });
@@ -222,6 +311,13 @@ extension Given on Group {
 
 int unixSeconds() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
+/// What the list calls it (client/src/fleet.rs).
+List<(String, String)> ownFields(String place, List<String>? own) => [
+  ('place', place),
+  ('on', own == null ? '0' : '1'),
+  ('kept', ([...?own]..sort()).join(',')),
+];
+
 /// What it comes to, in words, the most that can be done first.
 List<String> phrases(List<String> may) {
   final whose = ['system', 'any', 'user', for (final name in accountsIn(may)) 'account:$name'];
@@ -252,7 +348,7 @@ List<String> phrases(List<String> may) {
   return [
     for (final MapEntry(key: accounts, value: what) in does.entries) '${listed(what)} as $accounts',
     if (some(['screen.control'])) 'use the mouse and keyboard' else if (some(['screen.watch'])) 'watch the screen',
-    if (some(['access.groups', 'access.people', 'access.share'])) 'give others access',
+    if (some(['access.groups', 'access.people', 'access.share', 'access.own'])) 'give others access',
     if (some(['machines.add', 'machines.move', 'machines.remove'])) 'add, move or remove machines',
     if (some(['fleets.create', 'fleets.remove'])) 'change the fleets inside',
     if (some(['config.loosen'])) 'change what the machines allow' else if (some(['config.change'])) 'change the config',

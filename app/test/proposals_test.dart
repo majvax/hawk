@@ -43,6 +43,10 @@ void main() {
       told('move-machine', {'id': 'linux-box', 'into': 'lyon'}),
       'Move the linux-box to Lyon, whose settings let people do more.',
     );
+    expect(
+      told('own', {'place': 'machine:linux-box', 'on': '0', 'kept': ''}),
+      'Let groups from above reach the linux-box, which has only permissions of its own.',
+    );
     expect(told('second-person', {'machines': '-', 'hours': '-'}), contains('One person is enough'));
     expect(
       told('second-person', {'machines': '10', 'hours': '72'}),

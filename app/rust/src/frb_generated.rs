@@ -5080,11 +5080,13 @@ impl SseDecode for crate::api::InnerFleet {
         let mut var_name = <String>::sse_decode(deserializer);
         let mut var_parent = <Option<String>>::sse_decode(deserializer);
         let mut var_settings = <Vec<crate::api::FleetSetting>>::sse_decode(deserializer);
+        let mut var_own = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::api::InnerFleet {
             id: var_id,
             name: var_name,
             parent: var_parent,
             settings: var_settings,
+            own: var_own,
         };
     }
 }
@@ -5400,9 +5402,11 @@ impl SseDecode for crate::api::ListedMachine {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_id = <String>::sse_decode(deserializer);
         let mut var_fleet = <String>::sse_decode(deserializer);
+        let mut var_own = <Option<Vec<String>>>::sse_decode(deserializer);
         return crate::api::ListedMachine {
             id: var_id,
             fleet: var_fleet,
+            own: var_own,
         };
     }
 }
@@ -6593,6 +6597,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::InnerFleet {
             self.name.into_into_dart().into_dart(),
             self.parent.into_into_dart().into_dart(),
             self.settings.into_into_dart().into_dart(),
+            self.own.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6644,6 +6649,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::ListedMachine {
         [
             self.id.into_into_dart().into_dart(),
             self.fleet.into_into_dart().into_dart(),
+            self.own.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7587,6 +7593,7 @@ impl SseEncode for crate::api::InnerFleet {
         <String>::sse_encode(self.name, serializer);
         <Option<String>>::sse_encode(self.parent, serializer);
         <Vec<crate::api::FleetSetting>>::sse_encode(self.settings, serializer);
+        <Option<Vec<String>>>::sse_encode(self.own, serializer);
     }
 }
 
@@ -7844,6 +7851,7 @@ impl SseEncode for crate::api::ListedMachine {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <String>::sse_encode(self.id, serializer);
         <String>::sse_encode(self.fleet, serializer);
+        <Option<Vec<String>>>::sse_encode(self.own, serializer);
     }
 }
 

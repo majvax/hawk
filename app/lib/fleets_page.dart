@@ -7,6 +7,7 @@ import 'fleet_settings.dart';
 import 'fleet_settings_block.dart';
 import 'groups.dart';
 import 'main.dart';
+import 'own_permissions.dart';
 import 'people.dart';
 import 'permission_picker.dart';
 import 'permissions.dart';
@@ -516,7 +517,7 @@ class _FleetPaneState extends State<_FleetPane> {
         if (machine.fleet == id) machine.id,
     ]..sort((a, b) => _machineName(widget.machines, a).compareTo(_machineName(widget.machines, b)));
     final inside = fleet.fleets.any((inner) => inner.parent == id);
-    final all = fleet.machinesIn([_here]).length;
+    final all = fleet.machinesIn(id).length;
     final machines = {for (final machine in widget.machines) machine.id: machine};
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -548,9 +549,7 @@ class _FleetPaneState extends State<_FleetPane> {
                 nameOfMachine: (id) => _machineName(widget.machines, id),
                 onChange: widget.onChange,
               ),
-              WaitingBlock([
-                for (final id in fleet.machinesIn([_here])) ?machines[id],
-              ]),
+              WaitingBlock([for (final id in fleet.machinesIn(id)) ?machines[id]]),
               Block(
                 'Machines',
                 children: [
@@ -561,6 +560,14 @@ class _FleetPaneState extends State<_FleetPane> {
               ),
               if (fleet.may(_here, 'access.see')) ...[
                 _groups(),
+                OwnPermissionsBlock(
+                  fleet,
+                  client: widget.client,
+                  place: _here,
+                  name: name,
+                  busy: busy,
+                  onChange: widget.onChange,
+                ),
                 _people(),
                 if (_asking case final person?) _whatCan(person),
               ],
@@ -702,9 +709,8 @@ class _FleetPaneState extends State<_FleetPane> {
               for (final member in group.people)
                 if (member.person == person) member.address,
           ].firstOrNull;
-    final inside = [
-      for (final id in _fleet.machinesIn([_here])) (id: id, name: _machineName(widget.machines, id)),
-    ]..sort((a, b) => a.name.compareTo(b.name));
+    final inside = [for (final id in _fleet.machinesIn(widget.id)) (id: id, name: _machineName(widget.machines, id))]
+      ..sort((a, b) => a.name.compareTo(b.name));
     final all = _fleet.reasons(person, place, unixSeconds());
     return Block(
       key: _answer,
@@ -836,8 +842,11 @@ class _GroupPaneState extends State<_GroupPane> {
     final name = _name.text.trim();
     final changed =
         group == null || name != group.name || !same(_permissions, group.permissions) || !same(covers, group.covers);
-    final mayChange = group == null || _fleet.gives('access.groups', [group.given], null);
-    final allowed = _fleet.gives('access.groups', [group?.given, (permissions: _permissions, covers: covers)], null);
+    final mayChange = group == null || _fleet.gives('access.groups', group.id, [group.given], null);
+    final allowed = _fleet.gives('access.groups', group?.id, [
+      group?.given,
+      (permissions: _permissions, covers: covers),
+    ], null);
     final count = group?.people.length ?? 0;
     final who = count == 0 ? 'whoever is put in it' : counted(count, 'person', 'people');
     final complete = name.isNotEmpty && _permissions.isNotEmpty && covers.isNotEmpty;
@@ -885,7 +894,7 @@ class _GroupPaneState extends State<_GroupPane> {
                 Block(
                   'What it may do',
                   children: [
-                    Said(said(who, group.permissions, _fleet.machinesIn(group.covers).length)),
+                    Said(said(who, group.permissions, _fleet.machinesOf(group.id, group.covers).length)),
                     const Prose(
                       'You can\'t change it: that takes "Change groups", and all that it may do, everywhere it reaches.',
                     ),
@@ -907,6 +916,7 @@ class _GroupPaneState extends State<_GroupPane> {
                     ),
                     const Label('Covers'),
                     ..._coverFields(covers),
+                    ?_keptOut(covers),
                     PermissionPicker(
                       value: _permissions,
                       fits: _everything,
@@ -915,7 +925,7 @@ class _GroupPaneState extends State<_GroupPane> {
                       onChanged: (permissions) => setState(() => _permissions = permissions),
                     ),
                     if (_permissions.isNotEmpty && covers.isNotEmpty && changed)
-                      Said(said(who, _permissions, _fleet.machinesIn(covers).length)),
+                      Said(said(who, _permissions, _fleet.machinesOf(group?.id, covers).length)),
                     TakesAnother.change(
                       widget.client,
                       _fleet,
@@ -956,12 +966,25 @@ class _GroupPaneState extends State<_GroupPane> {
     );
   }
 
+  Widget? _keptOut(List<String> covers) {
+    final names = [
+      for (final place in _fleet.keptOutOf(widget.group?.id, covers))
+        if (place.substring(place.indexOf(':') + 1) case final id)
+          place.startsWith('fleet:') ? _fleet.nameOf(id) : _machineName(widget.machines, id),
+    ]..sort();
+    if (names.isEmpty) return null;
+    return Prose(
+      'It doesn\'t reach ${names.length > 3 ? '${names.length} places' : listed(names)} in there, with only permissions '
+      'of ${names.length == 1 ? 'its' : 'their'} own.',
+    );
+  }
+
   /// Fleets, each with all that's in it, and single machines.
   List<Widget> _coverFields(List<String> covers) {
     bool allowed(String place) => covers.contains(place) || _fleet.may(place, 'access.groups');
     Widget tick(String place, String name, {int depth = 0, String? hint}) {
       // In a fleet above that's ticked: it goes with that.
-      final within = !covers.contains(place) && _fleet.reaches(covers, place);
+      final within = !covers.contains(place) && _fleet.reaches(widget.group?.id, covers, place);
       return Padding(
         padding: EdgeInsets.only(left: depth * 18),
         child: Check(
@@ -1074,7 +1097,7 @@ class _GroupPeopleState extends State<_GroupPeople> {
     setState(() => _problem = null);
     try {
       final (:from, :until) = _term.limits;
-      if (!widget.fleet.gives('access.people', [group.given], until)) {
+      if (!widget.fleet.gives('access.people', group.id, [group.given], until)) {
         throw 'They can\'t be in it for longer than you have all this yourself.';
       }
       final (:address, :key) = editing == null
@@ -1114,7 +1137,7 @@ class _GroupPeopleState extends State<_GroupPeople> {
   @override
   Widget build(BuildContext context) {
     final (group, editing, now) = (widget.group, _editing, unixSeconds());
-    final may = widget.fleet.gives('access.people', [group.given], now);
+    final may = widget.fleet.gives('access.people', group.id, [group.given], now);
     final people = [...group.people]..sort((a, b) => a.address.compareTo(b.address));
     final email = _email.text.trim();
     return Column(
@@ -1191,7 +1214,8 @@ class _GroupPeopleState extends State<_GroupPeople> {
                   ),
                 ),
               TermFields(_term, onChanged: (term) => setState(() => _term = term)),
-              if (email.isNotEmpty) Said(said(email, group.permissions, widget.fleet.machinesIn(group.covers).length)),
+              if (email.isNotEmpty)
+                Said(said(email, group.permissions, widget.fleet.machinesOf(group.id, group.covers).length)),
               TakesAnother.change(widget.client, widget.fleet, 'put', _asked),
               Wrap(
                 spacing: 8,

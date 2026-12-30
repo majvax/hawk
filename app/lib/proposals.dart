@@ -46,16 +46,27 @@ String proposalText(Fleet fleet, Proposal proposal, String Function(String machi
       return '${fleet.nameOf(id)}: ${[for (final line in lines) line.text].join(' ')}';
     case 'move-machine':
       return 'Move ${nameOfMachine(get('id'))} to ${fleet.nameOf(get('into'))}, whose settings let people do more.';
+    case 'own':
+      final place = get('place');
+      final after = fleet.withOwn(place, get('on') == '0' ? null : all('kept'));
+      final into = [
+        for (final (:group, from: _) in fleet.comingTo(place))
+          if (after.reaches(group.id, group.covers, place) && !fleet.reaches(group.id, group.covers, place))
+            group.name!,
+      ];
+      final id = place.substring(place.indexOf(':') + 1);
+      return 'Let ${into.isEmpty ? 'groups from above' : listed(into)} reach '
+          '${place.startsWith('machine:') ? nameOfMachine(id) : fleet.nameOf(id)}, which has only permissions of its own.';
     case 'group':
       final covers = all('covers');
       final who = counted(fleet.group(get('id'))?.people.length ?? 0, 'person', 'people');
       return 'Change the group “${get('name')}”, for ${fleet.coversText(covers, nameOfMachine)}. '
-          '${said(who, all('permissions'), fleet.machinesIn(covers).length)}';
+          '${said(who, all('permissions'), fleet.machinesOf(get('id'), covers).length)}';
     case 'put':
       final group = fleet.group(get('group'));
       if (group == null) return 'Put someone in a group that\'s gone.';
       return 'Put ${get('address')} in “${group.name}”. '
-          '${said(get('address'), group.permissions, fleet.machinesIn(group.covers).length)} ${limits()}';
+          '${said(get('address'), group.permissions, fleet.machinesOf(group.id, group.covers).length)} ${limits()}';
     case 'share':
       return 'Share ${nameOfMachine(get('machine'))} with ${get('address')}. '
           '${said(get('address'), all('permissions'), 1)} ${limits()}';
