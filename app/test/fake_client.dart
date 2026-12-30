@@ -92,9 +92,10 @@ class FakeClient implements Client {
   /// What a new account waits for.
   Waits? waits;
   WhoCanJoin who = WhoCanJoin.invited;
+  OperatorsSee operators = const OperatorsSee(machines: false, actions: false);
 
   @override
-  Future<WhoCanJoin> whoCanJoin() async => who;
+  Future<Joining> joining() async => Joining(who: who, operators: operators);
 
   @override
   String? session() => 'the session';

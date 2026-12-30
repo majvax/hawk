@@ -675,6 +675,20 @@ pub enum WhoCanJoin {
     Anyone,
 }
 
+/// What a relay says to whoever has no account yet.
+pub struct Joining {
+    pub who: WhoCanJoin,
+    pub operators: OperatorsSee,
+}
+
+/// What those who run the relay are shown of people's machines.
+pub struct OperatorsSee {
+    /// Their names, and which are online.
+    pub machines: bool,
+    /// What's done on them.
+    pub actions: bool,
+}
+
 /// What still has to happen before a new account can sign in.
 pub struct Waits {
     /// Opening the link sent to its address.
@@ -812,15 +826,20 @@ impl Client {
         Ok(self.api.invite(token).await?.grants_admin)
     }
 
-    /// Whether people can make an account on this relay without an invite.
-    pub async fn who_can_join(&self) -> Result<WhoCanJoin> {
+    /// Whether people can make an account on this relay without an invite, and
+    /// what those who run it will see.
+    pub async fn joining(&self) -> Result<Joining> {
         if let Some(reason) = view::incompatible(self.api.compatibility().await?) {
             return Err(anyhow!(reason));
         }
-        Ok(match self.api.who_can_join().await? {
-            Who::Invited => WhoCanJoin::Invited,
-            Who::Approved => WhoCanJoin::Approved,
-            Who::Anyone => WhoCanJoin::Anyone,
+        let joining = self.api.joining().await?;
+        Ok(Joining {
+            who: match joining.who {
+                Who::Invited => WhoCanJoin::Invited,
+                Who::Approved => WhoCanJoin::Approved,
+                Who::Anyone => WhoCanJoin::Anyone,
+            },
+            operators: OperatorsSee { machines: joining.operators.machines, actions: joining.operators.actions },
         })
     }
 

@@ -149,8 +149,11 @@ void main() {
 
     client.who = WhoCanJoin.approved;
     client.waits = const Waits(confirm: true, approval: true);
+    client.operators = const OperatorsSee(machines: true, actions: false);
     await press(tester, 'JOIN WITHOUT ONE');
     expect(find.text('Ask for an account'), findsOneWidget);
+    expect(find.text('The names of your machines, and which are online'), findsOneWidget);
+    expect(find.textContaining('They aren\'t shown what\'s done on them, but'), findsOneWidget);
     await fill(0, 'kim@example.com');
     await fill(1, 'long enough now');
     await fill(2, 'long enough now');
@@ -1823,6 +1826,7 @@ void main() {
     ));
     expect(kept.code('the hash')?.code, '01234-56789-ABCDE-FGHJK-MNPQR');
     expect(find.text('Waiting for it'), findsOneWidget);
+    expect(find.textContaining('They aren\'t shown this machine\'s name or what\'s done on it'), findsOneWidget);
     // The commands, as hawk-setup and the Linux agent take them.
     expect(find.textContaining('hawk-setup install agent --relay relay.example.com --pin '), findsOneWidget);
     expect(find.textContaining('sudo ./hawk-agent install --relay relay.example.com --pin '), findsOneWidget);
