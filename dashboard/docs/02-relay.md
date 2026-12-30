@@ -382,9 +382,28 @@ Set both or neither: with only one, the relay refuses to start. Set
 `PUBLIC_URL` too, so links point at the right address. With neither set,
 nothing is sent and email addresses are taken as given.
 
+### With Resend
+
+If you have a domain, a service such as [Resend](https://resend.com) can send the mail from an
+address on it. Its free plan is enough for a small relay.
+
+1. In Resend, add a domain under **Domains**. A subdomain such as `hawk.example.com` leaves the
+   mail of the domain itself alone.
+2. Add the DNS records it shows where your domain's DNS is, and wait until it says *Verified*.
+3. Make a key under **API Keys**, with *Sending access* only and only for that domain.
+4. Give the relay the key. The user name is always `resend`:
+
+```sh
+HAWK_SMTP_URL='smtps://resend:re_yourkey@smtp.resend.com:465'
+HAWK_MAIL_FROM='Hawk <hawk@hawk.example.com>'
+```
+
+Whoever gets the key can send mail as that domain, but not read any. Other services that take
+SMTP work the same way, with their own server, user name and password.
+
 ### With Gmail
 
-A personal Gmail account can send the relay's mail:
+Without a domain, a personal Gmail account can send the relay's mail:
 
 1. Turn on [2-Step Verification](https://myaccount.google.com/security) for the Google
    account, if it isn't.
