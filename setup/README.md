@@ -26,6 +26,7 @@ dashboard (Markdown in [dashboard/docs](../dashboard/docs)).
 | `src/relay.rs` | The relay on Linux: systemd, TLS, firewall. |
 | `src/proxy.rs` | A relay behind nginx or Caddy: which one is there, and the settings to give it. |
 | `src/wizard.rs` | The questions `install relay` asks on a terminal, and the checks on the answers. |
+| `client/src/relay_settings.rs` | The relay's settings and what a relay for oneself, the public or a company starts with. Shared with the relay. |
 | `src/setup_file.rs` | The dashboard's setup file: the relay, pin and code. |
 | `src/app.rs` | The desktop app on Windows. |
 | `src/gui.rs` | The window (Windows, `gui` feature). |

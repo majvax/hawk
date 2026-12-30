@@ -17,6 +17,14 @@ mod probe;
 #[cfg_attr(not(windows), allow(dead_code))]
 #[path = "../../client/src/recommended.rs"]
 mod recommended;
+#[cfg(unix)]
+#[allow(dead_code)]
+#[path = "../../client/src/network.rs"]
+mod network;
+#[cfg(unix)]
+#[allow(dead_code)]
+#[path = "../../client/src/relay_settings.rs"]
+mod relay_settings;
 mod release;
 mod report;
 #[cfg_attr(not(all(windows, feature = "gui")), allow(dead_code))]
@@ -213,6 +221,16 @@ enum InstallPart {
         /// told, what's there now, or the dashboard.
         #[arg(long, value_name = "PAGES")]
         frontend: Option<String>,
+        /// What a new relay is for, which fills in its settings: `private` for you
+        /// and people you invite, `public` for anyone who asks, `managed` for a
+        /// company's machines, or `custom`, where each has to be given with --set.
+        /// Private unless told.
+        #[arg(long, value_enum)]
+        start: Option<StartChoice>,
+        /// One of a new relay's settings, such as `limits.machines=25`. Repeat for
+        /// more. `--start custom` lists them all.
+        #[arg(long = "set", value_name = "SETTING=VALUE")]
+        settings: Vec<String>,
         #[command(flatten)]
         source: SourceArgs,
     },
@@ -228,6 +246,26 @@ enum Part {
     Agent,
     Relay,
     App,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum StartChoice {
+    Private,
+    Public,
+    Managed,
+    Custom,
+}
+
+#[cfg(unix)]
+impl StartChoice {
+    fn start(self) -> relay_settings::Start {
+        match self {
+            Self::Private => relay_settings::Start::Private,
+            Self::Public => relay_settings::Start::Public,
+            Self::Managed => relay_settings::Start::Managed,
+            Self::Custom => relay_settings::Start::Custom,
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -490,8 +528,11 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
             mail_from,
             updates,
             frontend,
+            start,
+            settings,
             source,
         } => {
+            let given = relay_settings::read_list(&settings.join("\n")).map_err(|error| format!("--set: {error}"))?;
             let mail = smtp_url.zip(mail_from).map(|(url, from)| relay::Mail::Server { url, from });
             let policy = updates.map(|policy| policy.as_str().to_owned());
             let frontend = frontend.map(|pages| relay::Frontend::parse(&pages).map_err(|error| format!("--frontend: {error}")));
@@ -522,6 +563,8 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     pages: frontend,
                     mail,
                     policy,
+                    start: start.map(StartChoice::start),
+                    settings: given,
                 };
                 return wizard::run(given, origins, source.overrides(), report);
             };
@@ -539,6 +582,11 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                 Some(TlsChoice::Keep) => relay::Tls::Keep,
                 Some(TlsChoice::Proxy) => relay::Tls::Proxy,
             };
+            let current = relay::Current::read();
+            // One that's there keeps its own, unless told.
+            let is_told = start.is_some() || !given.is_empty();
+            let settings = (is_told || !current.has_data).then(|| current.fill(start.map(StartChoice::start), &given));
+            let settings = settings.transpose()?;
             relay::install(
                 relay::InstallOptions {
                     public_url,
@@ -547,6 +595,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     origins,
                     mail: mail.unwrap_or(relay::Mail::Keep),
                     policy,
+                    settings,
                     frontend,
                     overrides: source.overrides(),
                 },

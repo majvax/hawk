@@ -1,6 +1,6 @@
 //! `hawk-setup install relay` without options: asks for the address, the
-//! certificate, mail and updates on one screen, checks each answer against
-//! this server, and then runs the same [`relay::install`] as the options do.
+//! certificate, mail and updates on one screen, and on a new relay what it's
+//! for and its settings. It checks each answer against this server, and then runs the same [`relay::install`] as the options do.
 //!
 //! [`Wizard`] holds the answers and decides what a key does, without
 //! touching a terminal; [`run`] is the loop around it. Checks look things up
@@ -24,6 +24,7 @@ use ratatui::widgets::{Block, Padding, Paragraph, Wrap};
 
 use crate::probe::RelayAddress;
 use crate::proxy;
+use crate::relay_settings::{self, ALL, Kind, Part, Setting, Start, Values};
 use crate::relay::{self, Current, DnsFile, Firewall, Frontend, InstallOptions, Mail, NameCheck, Tls};
 use crate::release::Overrides;
 use crate::report::Report;
@@ -40,6 +41,9 @@ pub struct Given {
     pub pages: Option<Frontend>,
     pub mail: Option<Mail>,
     pub policy: Option<String>,
+    pub start: Option<Start>,
+    /// Settings of the relay's.
+    pub settings: Values,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,17 +71,28 @@ enum Provider {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
+    /// On a new relay only, as its settings.
+    Start,
     Address,
     Certificate,
     Pages,
     Mail,
     Updates,
+    Settings,
     Review,
 }
 
 impl Step {
-    const ALL: [Self; 6] =
-        [Self::Address, Self::Certificate, Self::Pages, Self::Mail, Self::Updates, Self::Review];
+    const ALL: [Self; 8] = [
+        Self::Start,
+        Self::Address,
+        Self::Certificate,
+        Self::Pages,
+        Self::Mail,
+        Self::Updates,
+        Self::Settings,
+        Self::Review,
+    ];
 
     fn index(self) -> usize {
         Self::ALL.iter().position(|step| *step == self).unwrap_or(0)
@@ -85,11 +100,13 @@ impl Step {
 
     fn name(self) -> &'static str {
         match self {
+            Self::Start => "What it's for",
             Self::Address => "Address",
             Self::Certificate => "Certificate",
             Self::Pages => "Web pages",
             Self::Mail => "Mail",
             Self::Updates => "Updates",
+            Self::Settings => "Settings",
             Self::Review => "Review and install",
         }
     }
@@ -199,6 +216,11 @@ impl Text {
 /// One line of a step that the arrows stop at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
+    Start(Start),
+    /// Whether to go through the settings, or keep them all.
+    Look(bool),
+    /// One of the relay's, by its place in [`ALL`].
+    Setting(usize),
     Certificate(Certificate),
     Provider(Provider),
     Pages(Frontend),
@@ -254,6 +276,8 @@ struct Answers {
     pages: Frontend,
     mail: Option<(String, String)>,
     updates: &'static str,
+    /// What the relay's settings start as; none on one that's there.
+    settings: Option<Values>,
 }
 
 impl Answers {
@@ -285,6 +309,16 @@ struct Wizard {
     pages: Frontend,
     mail: bool,
     updates: &'static str,
+    /// Asked what it's for, and how it's set: a new relay.
+    asks_settings: bool,
+    start: Start,
+    /// What's typed or chosen for each setting; none for those still to answer.
+    settings: Vec<Option<Text>>,
+    /// From the command line: they count whatever the relay is for.
+    given: Values,
+    look: bool,
+    /// Of the settings: which part, from 1. 0 shows what was filled in.
+    page: usize,
     /// There are DNS settings to keep.
     has_dns: bool,
     /// An installed relay's release: this is a reinstall.
@@ -313,8 +347,10 @@ impl Wizard {
             true => Certificate::Keep,
             false => Certificate::LetsEncrypt,
         });
+        // One that's there keeps its settings, unless told as an option.
+        let asks_settings = !current.has_data || given.start.is_some() || !given.settings.is_empty();
         let mut wizard = Self {
-            step: Step::Address,
+            step: if asks_settings { Step::Start } else { Step::Address },
             focus: 0,
             fields: Default::default(),
             certificate,
@@ -327,6 +363,15 @@ impl Wizard {
             pages: given.pages.unwrap_or_else(|| Frontend::of(current)),
             mail: false,
             updates: UPDATES[0],
+            asks_settings,
+            start: given.start.unwrap_or(Start::Private),
+            settings: Vec::new(),
+            given: match given.start {
+                None if given.settings.is_empty() => current.chosen(),
+                _ => given.settings,
+            },
+            look: false,
+            page: 0,
             installed: current.version.clone(),
             // Its own isn't files that could be kept.
             has_certificate: has_certificate && !current.is_automatic(),
@@ -369,7 +414,101 @@ impl Wizard {
         if let Some(known) = UPDATES.into_iter().find(|known| Some(*known) == policy.as_deref()) {
             wizard.updates = known;
         }
+        wizard.fill();
+        wizard.go(wizard.step);
         wizard
+    }
+
+    /// The steps there are: a relay that's there keeps its settings.
+    fn steps(&self) -> Vec<Step> {
+        let asked = |step: &Step| self.asks_settings || !matches!(step, Step::Start | Step::Settings);
+        Step::ALL.into_iter().filter(asked).collect()
+    }
+
+    /// Every setting as the chosen start has it.
+    fn fill(&mut self) {
+        let filled = ALL.iter().map(|setting| {
+            let given = self.given.get(&setting.id).map(String::as_str);
+            given.or(setting.at(self.start)).map(Text::new)
+        });
+        self.settings = filled.collect();
+    }
+
+    fn setting(&self, at: usize) -> Option<String> {
+        self.settings[at].as_ref().map(Text::value)
+    }
+
+    /// Those somebody made something else than the start has.
+    fn differs(&self, at: usize) -> bool {
+        let value = self.setting(at).and_then(|value| ALL[at].kind.read(&value).ok());
+        ALL[at].at(self.start).is_some_and(|start| value.as_deref() != Some(start))
+    }
+
+    fn first_page(&self) -> usize {
+        usize::from(self.start == Start::Custom)
+    }
+
+    /// A key on a setting; false if it's not for it.
+    fn setting_key(&mut self, at: usize, code: KeyCode) -> bool {
+        let values: Vec<&str> = match &ALL[at].kind {
+            Kind::Switch => vec![relay_settings::OFF, relay_settings::ON],
+            Kind::Choice { options } => options.iter().map(|(value, _)| value.as_str()).collect(),
+            Kind::Number { .. } | Kind::Networks => {
+                let typed = matches!(code, KeyCode::Char(_) | KeyCode::Backspace | KeyCode::Delete);
+                let moved = matches!(code, KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End);
+                if typed || moved && self.settings[at].is_some() {
+                    self.settings[at].get_or_insert_default().key(code);
+                }
+                return typed || moved;
+            }
+        };
+        let now = self.setting(at).and_then(|value| values.iter().position(|one| *one == value));
+        let next = match (code, now) {
+            (KeyCode::Left, None) => values.len() - 1,
+            (KeyCode::Left, Some(now)) => (now + values.len() - 1) % values.len(),
+            (KeyCode::Right | KeyCode::Char(' '), now) => now.map_or(0, |now| (now + 1) % values.len()),
+            _ => return false,
+        };
+        self.settings[at] = Some(Text::new(values[next]));
+        true
+    }
+
+    /// Enter among the settings: to the next that needs something, or the
+    /// next part, or past them.
+    fn enter_settings(&mut self, items: &[Item]) {
+        if self.page == 0 && !self.look {
+            return self.advance();
+        }
+        // Nothing typed is an answer too: no network.
+        if let Some(Item::Setting(at)) = items.get(self.focus)
+            && matches!(ALL[*at].kind, Kind::Networks)
+        {
+            self.settings[*at].get_or_insert_default();
+        }
+        let wrong = |item: &Item| {
+            let Item::Setting(at) = item else { return None };
+            let setting = &ALL[*at];
+            match self.setting(*at) {
+                Some(value) => setting.kind.read(&value).err().map(|error| format!("{}: {error}", setting.label)),
+                None => Some(match setting.kind {
+                    Kind::Number { .. } => format!("{}: type a number", setting.label),
+                    Kind::Networks => format!("{}: type them, or Enter for none", setting.label),
+                    Kind::Switch | Kind::Choice { .. } => format!("{}: choose with ← and →", setting.label),
+                }),
+            }
+        };
+        if let Some((focus, error)) = items.iter().enumerate().find_map(|(at, item)| Some((at, wrong(item)?))) {
+            // Getting to one that has no answer yet isn't a mistake.
+            if focus == self.focus {
+                self.checks[Step::Settings.index()] = vec![Check::stop(error)];
+            }
+            self.focus = focus;
+        } else if self.page < Part::ALL.len() {
+            self.page += 1;
+            self.focus = 0;
+        } else {
+            self.advance();
+        }
     }
 
     fn set(&mut self, field: Field, text: &str) {
@@ -386,6 +525,13 @@ impl Wizard {
     fn items(&self) -> Vec<Item> {
         let mut items = Vec::new();
         match self.step {
+            Step::Start => items.extend(Start::ALL.map(Item::Start)),
+            Step::Settings if self.page == 0 => items.extend([Item::Look(false), Item::Look(true)]),
+            Step::Settings => {
+                let part = Part::ALL[self.page - 1];
+                let of_it = ALL.iter().enumerate().filter(|(_, setting)| setting.part == part);
+                items.extend(of_it.map(|(at, _)| Item::Setting(at)));
+            }
             Step::Address => items.extend([Item::Field(Field::Address), Item::Field(Field::Port)]),
             Step::Certificate => {
                 let choices = [
@@ -471,7 +617,9 @@ impl Wizard {
             Item::Pages(pages) => pages == self.pages,
             Item::Mail(on) => on == self.mail,
             Item::Updates(policy) => policy == self.updates,
-            Item::Field(_) => false,
+            Item::Start(start) => start == self.start,
+            Item::Look(look) => look == self.look,
+            Item::Field(_) | Item::Setting(_) => false,
         }
     }
 
@@ -483,7 +631,14 @@ impl Wizard {
             Item::Pages(pages) => self.pages = pages,
             Item::Mail(on) => self.mail = on,
             Item::Updates(policy) => self.updates = policy,
-            Item::Field(_) => {}
+            Item::Start(start) => {
+                if start != self.start {
+                    self.start = start;
+                    self.fill();
+                }
+            }
+            Item::Look(look) => self.look = look,
+            Item::Field(_) | Item::Setting(_) => {}
         }
         self.focus = self.items().iter().position(|other| *other == item).unwrap_or(0);
     }
@@ -491,6 +646,7 @@ impl Wizard {
     fn go(&mut self, step: Step) {
         self.step = step;
         self.warned = false;
+        self.page = self.first_page();
         let items = self.items();
         self.focus = items.iter().position(|item| self.is_chosen(*item)).unwrap_or(0);
     }
@@ -527,7 +683,7 @@ impl Wizard {
                     None
                 }
             }
-            Step::Pages | Step::Mail | Step::Updates | Step::Review => None,
+            Step::Start | Step::Pages | Step::Mail | Step::Updates | Step::Settings | Step::Review => None,
         }
     }
 
@@ -567,6 +723,13 @@ impl Wizard {
             pages: self.pages,
             mail: self.mail.then(|| (self.value(Field::SmtpUrl), self.value(Field::MailFrom))),
             updates: self.updates,
+            settings: self.asks_settings.then(|| {
+                let value = |(at, setting): (usize, &Setting)| {
+                    let value = self.setting(at)?;
+                    Some((setting.id.clone(), setting.kind.read(&value).unwrap_or(value)))
+                };
+                ALL.iter().enumerate().filter_map(value).collect()
+            }),
         })
     }
 
@@ -587,8 +750,8 @@ impl Wizard {
     }
 
     fn advance(&mut self) {
-        if let Some(next) = Step::ALL.get(self.step.index() + 1) {
-            self.go(*next);
+        if let Some(next) = self.steps().into_iter().find(|step| step.index() > self.step.index()) {
+            self.go(next);
         }
     }
 
@@ -610,15 +773,27 @@ impl Wizard {
             Some(Item::Field(field)) => Some(*field),
             _ => None,
         };
+        let first = self.steps()[0];
         match key.code {
             KeyCode::Enter => return self.enter(&items),
-            KeyCode::Esc if self.step == Step::Address => self.quitting = true,
-            KeyCode::Esc => self.go(Step::ALL[self.step.index() - 1]),
+            KeyCode::Esc if self.step == first => self.quitting = true,
+            KeyCode::Esc if self.step == Step::Settings && self.page > self.first_page() => {
+                self.page -= 1;
+                self.focus = usize::from(self.page == 0 && self.look);
+            }
+            KeyCode::Esc => {
+                let before = self.steps().into_iter().rev().find(|step| step.index() < self.step.index());
+                self.go(before.unwrap_or(first));
+            }
             KeyCode::Up | KeyCode::BackTab if self.focus > 0 => self.focus_on(items[self.focus - 1]),
             KeyCode::Down | KeyCode::Tab if self.focus + 1 < items.len() => self.focus_on(items[self.focus + 1]),
             KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => {}
             code => {
-                if let Some(field) = field {
+                if let Some(Item::Setting(at)) = items.get(self.focus)
+                    && self.setting_key(*at, code)
+                {
+                    // It's what the key was for.
+                } else if let Some(field) = field {
                     self.fields[field as usize].key(code);
                 } else if code == KeyCode::Char('q') {
                     self.quitting = true;
@@ -626,7 +801,7 @@ impl Wizard {
             }
         }
         // Something may have changed: what the checks said no longer holds.
-        if self.step != Step::Review && !matches!(key.code, KeyCode::Esc) {
+        if self.step != Step::Review && !matches!(key.code, KeyCode::Esc | KeyCode::Enter) {
             self.checks[self.step.index()].clear();
             self.warned = false;
         }
@@ -642,7 +817,12 @@ impl Wizard {
             self.focus = focus;
             return Effect::None;
         }
-        if self.warned {
+        if self.step == Step::Settings {
+            self.checks[self.step.index()].clear();
+            self.enter_settings(items);
+            return Effect::None;
+        }
+        if self.warned || self.step == Step::Start {
             self.advance();
             return Effect::None;
         }
@@ -671,15 +851,18 @@ impl Wizard {
         };
         let keys = match self.step {
             _ if self.quitting => " Stop here? Nothing was installed.   y yes   any other key no ",
-            Step::Address if self.warned => " Enter go on anyway   ↑↓ change it   Esc quit ",
+            first if self.warned && first == self.steps()[0] => " Enter go on anyway   ↑↓ change it   Esc quit ",
             _ if self.warned => " Enter go on anyway   ↑↓ change it   Esc back ",
-            Step::Address => " ↑↓ choose   Enter next   Esc quit ",
+            first if first == self.steps()[0] => " ↑↓ choose   Enter next   Esc quit ",
+            Step::Settings if self.page > 0 => " ↑↓ which   ←→ or type to change   Enter next   Esc back ",
             Step::Review => " Enter install   Esc back ",
             _ => " ↑↓ choose   Enter next   Esc back ",
         };
+        let steps = self.steps();
+        let at = steps.iter().position(|step| *step == self.step).unwrap_or(0) + 1;
         let block = Block::bordered()
             .title(title)
-            .title_top(Line::from(format!(" {} of {} ", self.step.index() + 1, Step::ALL.len())).right_aligned())
+            .title_top(Line::from(format!(" {at} of {} ", steps.len())).right_aligned())
             .title_bottom(Line::styled(keys, if self.quitting || self.warned { ACCENT } else { DIM }))
             .border_style(DIM)
             .padding(Padding::horizontal(2));
@@ -688,15 +871,15 @@ impl Wizard {
         frame.render_widget(block, area);
 
         let mut lines = Vec::new();
-        let mut cursor = None;
-        for step in Step::ALL {
+        let (mut cursor, mut focused) = (None, 0);
+        for step in steps {
             if step == self.step {
                 lines.push(Line::styled(format!("▸ {}", step.name()), ACCENT.add_modifier(Modifier::BOLD)));
-                cursor = self.draw_step(&mut lines, inner.width);
+                (cursor, focused) = self.draw_step(&mut lines, inner.width);
             } else if step.index() < self.step.index() {
                 lines.push(Line::from(vec![
                     Span::styled("✓ ", Style::new().fg(Color::Green)),
-                    Span::raw(format!("{:<13}", step.name())),
+                    Span::raw(format!("{:<15}", step.name())),
                     Span::raw(self.answer(step)),
                 ]));
             } else {
@@ -708,7 +891,6 @@ impl Wizard {
         let needed = notes.iter().map(|note| rows(note.width(), inner.width)).sum::<u16>();
         let [body, bottom] = Layout::vertical([Constraint::Min(4), Constraint::Max(needed)]).areas(inner);
         // On a short terminal, what's being asked matters more than the start.
-        let focused = cursor.map_or(0, |(_, row)| row);
         let hidden = (focused + 2).saturating_sub(body.height);
         frame.render_widget(Paragraph::new(lines).scroll((hidden, 0)), body);
         frame.render_widget(Paragraph::new(notes).wrap(Wrap { trim: false }), bottom);
@@ -723,13 +905,28 @@ impl Wizard {
         }
     }
 
-    /// The step's lines, and where the cursor goes, from the top left.
-    fn draw_step(&self, lines: &mut Vec<Line<'static>>, width: u16) -> Option<(u16, u16)> {
+    /// The step's lines, and where the cursor goes, from the top left. Then
+    /// the row the arrows are on.
+    fn draw_step(&self, lines: &mut Vec<Line<'static>>, width: u16) -> (Option<(u16, u16)>, u16) {
         const INDENT: usize = 6;
         const LABEL: usize = 19;
-        let mut cursor = None;
+        let (mut cursor, mut row) = (None, 0);
+        if self.step == Step::Settings {
+            self.draw_settings_top(lines);
+        }
         for (index, item) in self.items().into_iter().enumerate() {
             let focused = index == self.focus;
+            if focused {
+                row = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+            }
+            if let Item::Setting(at) = item {
+                let (line, column) = self.draw_setting(at, focused, usize::from(width));
+                if focused {
+                    cursor = Some((column, row));
+                }
+                lines.push(line);
+                continue;
+            }
             let Item::Field(field) = item else {
                 let mark = if self.is_chosen(item) { "●" } else { "○" };
                 let style = if focused { ACCENT } else { Style::new() };
@@ -758,7 +955,6 @@ impl Wizard {
                 Span::raw(self.value(field))
             };
             if focused {
-                let row = u16::try_from(lines.len()).unwrap_or(u16::MAX);
                 cursor = Some((u16::try_from(INDENT + LABEL + text.cursor.min(room)).unwrap_or(u16::MAX), row));
             }
             lines.push(Line::from(vec![label, value]));
@@ -766,11 +962,77 @@ impl Wizard {
         if self.step == Step::Review {
             lines.extend(self.review().into_iter().map(|line| Line::raw(format!("    {line}"))));
         }
-        cursor
+        (cursor, row)
+    }
+
+    /// What's above the settings to change: the part they're of, or how they
+    /// were filled in.
+    fn draw_settings_top(&self, lines: &mut Vec<Line<'static>>) {
+        if let Some(part) = self.page.checked_sub(1).and_then(|at| Part::ALL.get(at)) {
+            lines.push(Line::styled(format!("    {}, {} of {}", part.name(), self.page, Part::ALL.len()), Modifier::BOLD));
+            return;
+        }
+        for (at, setting) in ALL.iter().enumerate().filter(|(at, setting)| setting.varies() || self.differs(*at)) {
+            let value = setting.kind.shown(&self.setting(at).unwrap_or_default());
+            let changed = if self.differs(at) { " (changed)" } else { "" };
+            lines.push(Line::raw(format!("    {:<42}{value}{changed}", setting.label)));
+        }
+        lines.push(Line::default());
+    }
+
+    /// A setting's line, and the cursor's column.
+    fn draw_setting(&self, at: usize, focused: bool, width: usize) -> (Line<'static>, u16) {
+        const LABEL: usize = 46;
+        let setting = &ALL[at];
+        let typed = matches!(setting.kind, Kind::Number { .. } | Kind::Networks);
+        let style = if focused { ACCENT } else { Style::new() };
+        let mut column = LABEL;
+        let value = match &self.settings[at] {
+            None => Span::styled(if focused { "?" } else { "still to answer" }, Style::new().fg(Color::Yellow)),
+            Some(text) if focused && typed => {
+                let room = width.saturating_sub(LABEL + 1).max(1);
+                column += text.cursor.min(room);
+                let from = text.cursor.saturating_sub(room);
+                Span::raw(text.typed.iter().skip(from).take(room).collect::<String>())
+            }
+            Some(text) => {
+                let shown = setting.kind.read(&text.value()).map_or_else(|_| text.value(), |value| setting.kind.shown(&value));
+                if focused { Span::styled(format!("◂ {shown} ▸"), ACCENT) } else { Span::raw(shown) }
+            }
+        };
+        let label = Span::styled(format!("{:6}{:<40}", "", setting.label), style);
+        (Line::from(vec![label, value]), u16::try_from(column).unwrap_or(u16::MAX))
+    }
+
+    /// About the setting the arrows are on, and what others start with.
+    fn about_setting(&self) -> Vec<Line<'static>> {
+        let Some(Item::Setting(at)) = self.items().get(self.focus).copied() else { return Vec::new() };
+        let setting = &ALL[at];
+        let mut said = setting.hint.to_owned();
+        if let Kind::Number { least, most, unit, .. } = &setting.kind {
+            said = format!("{said} From {least} to {most} {unit}.").trim().to_owned();
+        }
+        let mut lines = Vec::new();
+        if !said.is_empty() {
+            lines.push(Line::styled(said, DIM));
+        }
+        if self.start == Start::Custom || setting.varies() {
+            let has = |start: Start| Some(format!("{} {}", start.id(), setting.kind.shown(setting.at(start)?).to_lowercase()));
+            let all = Start::ALL.into_iter().filter_map(has).collect::<Vec<_>>().join("   ");
+            lines.push(Line::styled(format!("To begin with:  {all}"), DIM));
+        }
+        lines
     }
 
     fn describe(&self, item: Item) -> &'static str {
         match item {
+            Item::Start(Start::Private) => "Private: you, and people you invite",
+            Item::Start(Start::Public) => "Public: anyone can ask to join, with limits for each",
+            Item::Start(Start::Managed) => "Managed: a company's machines, looked after by a team",
+            Item::Start(Start::Custom) => "Custom: nothing is filled in, and you answer every setting",
+            Item::Look(false) => "Keep these",
+            Item::Look(true) => "Go through every setting",
+            Item::Setting(_) => "",
             Item::Certificate(Certificate::Keep) => "Keep the certificate that's there",
             Item::Certificate(Certificate::LetsEncrypt) => "Let's Encrypt, free and renewed for you",
             Item::Certificate(Certificate::Dns) => "Let's Encrypt through your DNS, if the internet can't reach the relay",
@@ -829,6 +1091,12 @@ impl Wizard {
             }
             Step::Mail => "none".into(),
             Step::Updates => self.describe(Item::Updates(self.updates)).to_lowercase(),
+            Step::Start => self.start.id().into(),
+            Step::Settings => match (0..ALL.len()).filter(|at| self.differs(*at)).count() {
+                _ if self.start == Start::Custom => "each as you answered".into(),
+                0 => format!("as {} has them", self.start.id()),
+                changed => format!("as {} has them, but for {changed}", self.start.id()),
+            },
             Step::Review => String::new(),
         }
     }
@@ -844,6 +1112,12 @@ impl Wizard {
                 }
             }
             None => lines.push("Installs in /opt/hawk, with its data in /var/lib/hawk.".into()),
+        }
+        if self.asks_settings {
+            lines.push("Every setting can be changed later, in the Admin tab or hawk-relay manage.".into());
+            if self.start != Start::Private && !self.mail {
+                lines.push("Without a mail server, nobody's address is checked.".into());
+            }
         }
         let port = self.address().map(|(address, typed)| listen_port(&address, typed, self.certificate));
         let port = port.unwrap_or_default();
@@ -863,8 +1137,9 @@ impl Wizard {
         if self.checking {
             return vec![Line::styled("Checking…", ACCENT)];
         }
+        let about = if self.step == Step::Settings { self.about_setting() } else { Vec::new() };
         let steps = if self.step == Step::Review { &Step::ALL[..] } else { &Step::ALL[self.step.index()..=self.step.index()] };
-        steps
+        let checks = steps
             .iter()
             .flat_map(|step| &self.checks[step.index()])
             // Settled in the next step: the relay goes behind it.
@@ -879,8 +1154,8 @@ impl Wizard {
                     Span::styled(format!("{mark}  "), Style::new().fg(color)),
                     Span::raw(check.text.clone()),
                 ])
-            })
-            .collect()
+            });
+        about.into_iter().chain(checks).collect()
     }
 }
 
@@ -914,7 +1189,7 @@ fn check(step: Step, answers: &Answers) -> Vec<Check> {
         Step::Address => vec![check_name(&answers.address), check_first_port(answers)],
         Step::Certificate => check_certificate(answers),
         Step::Mail => answers.mail.as_ref().and_then(|(url, _)| check_mail(url)).into_iter().collect(),
-        Step::Pages | Step::Updates | Step::Review => Vec::new(),
+        Step::Start | Step::Pages | Step::Updates | Step::Settings | Step::Review => Vec::new(),
     }
 }
 
@@ -1143,6 +1418,7 @@ fn install_options(answers: Answers, origins: Vec<String>, overrides: Overrides)
         origins,
         mail: answers.mail.map_or(Mail::Off, |(url, from)| Mail::Server { url, from }),
         policy: Some(answers.updates.to_owned()),
+        settings: answers.settings,
         frontend: Some(answers.pages),
         overrides,
     }
@@ -1194,11 +1470,14 @@ mod tests {
     use super::*;
 
     fn nothing_given() -> Given {
-        Given { port: None, tls: None, email: None, dns: None, cert: None, key: None, pages: None, mail: None, policy: None }
+        Given { port: None, tls: None, email: None, dns: None, cert: None, key: None, pages: None, mail: None, policy: None, start: None, settings: Values::new() }
     }
 
+    /// Private, and at the address.
     fn new() -> Wizard {
-        Wizard::new(nothing_given(), &Current::default(), false, None)
+        let mut wizard = Wizard::new(nothing_given(), &Current::default(), false, None);
+        assert_eq!((wizard.step, press(&mut wizard, KeyCode::Enter)), (Step::Start, Effect::None));
+        wizard
     }
 
     fn press(wizard: &mut Wizard, code: KeyCode) -> Effect {
@@ -1239,6 +1518,7 @@ mod tests {
         next(&mut wizard);
         next(&mut wizard);
         next(&mut wizard);
+        assert_eq!((wizard.step, press(&mut wizard, KeyCode::Enter)), (Step::Settings, Effect::None));
         assert_eq!(wizard.step, Step::Review);
         let Effect::Install(answers) = press(&mut wizard, KeyCode::Enter) else { panic!() };
         let options = install_options(*answers, Vec::new(), Overrides::default());
@@ -1251,6 +1531,129 @@ mod tests {
         assert_eq!(options.mail, Mail::Off);
         assert_eq!(options.policy.as_deref(), Some("notify"));
         assert_eq!(options.frontend, Some(Frontend::BOTH));
+    }
+
+    fn settings(wizard: &Wizard) -> Values {
+        wizard.answers().unwrap().settings.unwrap()
+    }
+
+    /// To the settings, with everything before them answered.
+    fn at_settings(start: Start) -> Wizard {
+        let mut wizard = Wizard::new(nothing_given(), &Current::default(), false, None);
+        wizard.focus_on(Item::Start(start));
+        wizard.set(Field::Address, "relay.example.com");
+        wizard.go(Step::Updates);
+        next(&mut wizard);
+        assert_eq!(wizard.step, Step::Settings);
+        wizard
+    }
+
+    #[test]
+    fn what_its_for_fills_in_the_settings() {
+        let mut wizard = Wizard::new(nothing_given(), &Current::default(), false, None);
+        for start in ["Private", "Public", "Managed", "Custom"] {
+            assert!(drawn(&wizard, 80, 24).contains(start));
+        }
+        press(&mut wizard, KeyCode::Down);
+        assert_eq!(wizard.start, Start::Public);
+        let mut wizard = at_settings(Start::Public);
+        let shown = drawn(&wizard, 80, 30);
+        for expected in ["Who can join", "Anyone, once approved", "10 machines", "50 Mbit/s", "● Keep these"] {
+            assert!(shown.contains(expected), "{expected:?} in\n{shown}");
+        }
+        assert!(drawn(&wizard, 80, 20).contains("● Keep these"), "on a small terminal too");
+        press(&mut wizard, KeyCode::Enter);
+        assert_eq!(wizard.step, Step::Review);
+        let shown = drawn(&wizard, 80, 30);
+        assert!(shown.contains("as public has them") && shown.contains("nobody's address is checked"), "{shown}");
+        assert_eq!(settings(&wizard), relay_settings::fill(Start::Public, &Values::new()).unwrap());
+    }
+
+    #[test]
+    fn each_setting_can_be_changed_on_its_page() {
+        let mut wizard = at_settings(Start::Public);
+        press(&mut wizard, KeyCode::Down);
+        press(&mut wizard, KeyCode::Enter);
+        assert!(drawn(&wizard, 80, 30).contains("Joining, 1 of 7"));
+        press(&mut wizard, KeyCode::Right);
+        assert_eq!(settings(&wizard)["joining.who"], "anyone");
+        press(&mut wizard, KeyCode::Right);
+        press(&mut wizard, KeyCode::Left);
+        while !drawn(&wizard, 80, 30).contains("Limits, 5 of 7") {
+            press(&mut wizard, KeyCode::Enter);
+        }
+        press(&mut wizard, KeyCode::Backspace);
+        press(&mut wizard, KeyCode::Backspace);
+        type_in(&mut wizard, "many");
+        press(&mut wizard, KeyCode::Enter);
+        let shown = drawn(&wizard, 80, 30);
+        assert!(shown.contains("isn't a number from 0 to 100000") && shown.contains("Limits, 5 of 7"), "{shown}");
+        for _ in 0..4 {
+            press(&mut wizard, KeyCode::Backspace);
+        }
+        type_in(&mut wizard, "25");
+        assert!(drawn(&wizard, 80, 30).contains("public 10 machines"));
+        for _ in 0..3 {
+            press(&mut wizard, KeyCode::Enter);
+        }
+        assert_eq!(wizard.step, Step::Review);
+        assert!(drawn(&wizard, 80, 30).contains("as public has them, but for 2"));
+        assert_eq!(settings(&wizard)["limits.machines"], "25");
+        // Back through them, and choosing again what it's for starts over.
+        press(&mut wizard, KeyCode::Esc);
+        assert!(drawn(&wizard, 80, 30).contains("25 machines (changed)"));
+        wizard.focus_on(Item::Start(Start::Managed));
+        assert_eq!(settings(&wizard)["limits.machines"], "0");
+    }
+
+    #[test]
+    fn custom_asks_for_every_one() {
+        let mut wizard = at_settings(Start::Custom);
+        assert_eq!((wizard.page, settings(&wizard).len()), (1, 0));
+        // Not past one without an answer.
+        press(&mut wizard, KeyCode::Enter);
+        let shown = drawn(&wizard, 90, 30);
+        assert!(shown.contains("choose with") && shown.contains("Joining, 1 of 7"), "{shown}");
+        assert!(shown.contains("still to answer") && shown.contains("To begin with:  private only who's invited"), "{shown}");
+        for _ in 0..ALL.len() * 2 {
+            let items = wizard.items();
+            let Some(Item::Setting(at)) = items.get(wizard.focus).copied() else { break };
+            match ALL[at].kind {
+                Kind::Number { .. } if wizard.settings[at].is_none() => type_in(&mut wizard, "7"),
+                Kind::Networks | Kind::Number { .. } => {}
+                Kind::Switch | Kind::Choice { .. } => assert_eq!(press(&mut wizard, KeyCode::Right), Effect::None),
+            }
+            press(&mut wizard, KeyCode::Enter);
+        }
+        assert_eq!(wizard.step, Step::Review);
+        let answered = settings(&wizard);
+        assert_eq!(answered.len(), ALL.len());
+        assert_eq!((&*answered["limits.views"], &*answered["security.denied-networks"]), ("7", ""));
+        assert!(relay_settings::fill(Start::Custom, &answered).is_ok());
+    }
+
+    #[test]
+    fn the_command_line_answers_some() {
+        let given = Values::from([("limits.machines".to_owned(), "25".to_owned())]);
+        let given = Given { start: Some(Start::Managed), settings: given, ..nothing_given() };
+        let mut wizard = Wizard::new(given, &Current::default(), false, None);
+        assert_eq!(wizard.start, Start::Managed);
+        wizard.focus_on(Item::Start(Start::Public));
+        wizard.set(Field::Address, "relay.example.com");
+        assert_eq!((&*settings(&wizard)["limits.machines"], &*settings(&wizard)["limits.views"]), ("25", "3"));
+    }
+
+    #[test]
+    fn a_relay_thats_there_keeps_its_settings() {
+        let current = Current::from_settings("1.0.0", "PORT=443\nPUBLIC_URL=https://relay.example.com", "auto");
+        let wizard = Wizard::new(nothing_given(), &current, true, None);
+        assert_eq!((wizard.step, wizard.steps().len()), (Step::Address, 6));
+        assert!(drawn(&wizard, 80, 24).contains("1 of 6"));
+        assert_eq!(wizard.answers().unwrap().settings, None);
+        // Told as an option, it isn't dropped without a word.
+        let given = Given { start: Some(Start::Public), ..nothing_given() };
+        let wizard = Wizard::new(given, &current, true, None);
+        assert_eq!((wizard.step, wizard.steps().len(), wizard.start), (Step::Start, 8, Start::Public));
     }
 
     #[test]
@@ -1383,6 +1786,7 @@ mod tests {
         next(&mut wizard);
         next(&mut wizard);
         next(&mut wizard);
+        press(&mut wizard, KeyCode::Enter);
         let text = drawn(&wizard, 100, 24);
         assert!(text.contains("Listens on port 8080 for the proxy") && !text.contains("nginx"), "{text}");
         let Effect::Install(answers) = press(&mut wizard, KeyCode::Enter) else { panic!() };
@@ -1523,6 +1927,7 @@ mod tests {
             pages: Frontend::DASHBOARD,
             mail: None,
             updates: "off",
+            settings: None,
         };
         // Something has the address's port: maybe a proxy. But not to
         // serve on, nor for both.
