@@ -195,6 +195,9 @@ std::vector<std::string> subjects(std::string_view kind, const auto& get) {
     if (kind == "put" || kind == "take") {
         return {std::format("member {} {}", get("group"), get("person")), std::format("group {}", get("group"))};
     }
+    if (kind == "offer" || kind == "end-offer" || kind == "take-over") {
+        return {"owner"};
+    }
     return kind == "second-person" ? std::vector{std::string(kind)} : std::vector<std::string>{};
 }
 
@@ -356,6 +359,13 @@ void Permissions::add(const Permissions& other) {
 }
 
 Permissions Permissions::both(const Permissions& other) const {
+    // The owner's are all there are.
+    if (*this == everything()) {
+        return other;
+    }
+    if (other == everything()) {
+        return *this;
+    }
     std::set<std::string, std::less<>> both;
     for (const auto& one : all_) {
         for (const auto& two : other.all_) {
@@ -597,12 +607,16 @@ Fleet Fleet::about(std::string_view machine) const {
 Fleet::Gains Fleet::gains(const Fleet& before, std::string_view machine) const {
     const auto place = at_machine(machine);
     Gains      gains;
+    // A new owner has everything at once, and the one before had it all.
+    if (owner != before.owner) {
+        gains.people.emplace(owner_address, Permissions::everything().beyond(before.held(owner, place, time, std::nullopt)));
+    }
     for (const auto& [group_id, group] : groups) {
         if (!reaches(group_id, group.covers, place)) {
             continue;
         }
         for (const auto& [person, member] : group.people) {
-            if (person == owner) {
+            if (person == owner || person == before.owner) {
                 continue;
             }
             Permissions had;
@@ -687,6 +701,17 @@ void Fleet::end(const std::string& group) {
     for (auto& machine : machines | std::views::values) {
         let_go(machine.own);
     }
+}
+
+// They're in no group any more, and what was shared with them is over.
+void Fleet::leave(const std::string& person) {
+    std::vector<std::string> shares;
+    for (auto& [share, group] : groups) {
+        if (group.people.erase(person) > 0 && !group.name.has_value()) {
+            shares.push_back(share);
+        }
+    }
+    std::ranges::for_each(shares, [&](const auto& share) { end(share); });
 }
 
 // Whether giving these permissions there takes a second person, counting only
@@ -1135,6 +1160,68 @@ Fleet::Taken Fleet::make(const FleetChange& change, bool agreed) {
             proposals.clear();
         } else {
             second = SecondPerson{.machines = *many, .hours = *wait};
+        }
+        return {};
+    }
+    if (kind == "offer") {
+        const auto stays = change.get("stays");
+        if (!change.has_only({"person", "address", "stays"}) || !change.key("person") || !change.text("address") ||
+            (!stays.empty() && !is_id(stays))) {
+            return malformed;
+        }
+        const auto to = change.get("person");
+        if (to == owner || groups.contains(stays)) {
+            return unfit;
+        }
+        // Nobody else holds it out, but whoever may do everything can be the
+        // second person, or stop it.
+        if (change.get("by") != owner && (!agreed || !may(change, "*", at_fleet(id)))) {
+            return not_allowed;
+        }
+        if (asks) {
+            return second_person;
+        }
+        offer = Offer{.to = to, .address = change.get("address"), .stays = stays, .time = change.time};
+        return {};
+    }
+    if (kind == "end-offer") {
+        if (!change.has_only({})) {
+            return malformed;
+        }
+        if (!offer.has_value()) {
+            return unfit;
+        }
+        if (change.get("by") != offer->to && !may(change, "*", at_fleet(id))) {
+            return not_allowed;
+        }
+        offer.reset();
+        return {};
+    }
+    if (kind == "take-over") {
+        if (!change.has_only({})) {
+            return malformed;
+        }
+        if (!offer.has_value() || change.time >= offer->time + kLasts) {
+            return unfit;
+        }
+        if (change.get("by") != offer->to) {
+            return not_allowed;
+        }
+        if (groups.contains(offer->stays)) {
+            return unfit;
+        }
+        const auto   taken = *std::exchange(offer, std::nullopt);
+        const auto   before = std::exchange(owner, taken.to);
+        const Member was{.address = std::exchange(owner_address, taken.address), .from = {}, .until = {}};
+        leave(owner);
+        leave(before);
+        std::erase_if(proposals, [&](const auto& entry) { return entry.second.by == before; });
+        if (!taken.stays.empty()) {
+            groups.emplace(taken.stays, Group{.name = "Administrators",
+                                              .once = {},
+                                              .permissions = Permissions({"*", "*@any", "*@system"}),
+                                              .covers = {at_fleet(id)},
+                                              .people = {{before, was}}});
         }
         return {};
     }

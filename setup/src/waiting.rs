@@ -38,13 +38,18 @@ pub struct Waiting {
 /// this many hours.
 pub fn read(notes: &str, accept: bool, hours: i64, now: i64) -> Result<Vec<Waiting>, String> {
     let Notes { waiting } = serde_json::from_str(notes).map_err(|error| format!("access.json: {error}"))?;
+    let given = |permissions: String| match permissions.split(',').any(|one| one == "*@*") {
+        true => "owns the fleet, and may do everything".to_owned(),
+        false => format!("gets {}", permissions.replace(',', ", ")),
+    };
     let shown = |Change { number, seen, by, people, settings }| {
+        let lets_nobody_in = people.is_empty();
         let mut lines: Vec<String> =
-            people.iter().map(|(person, permissions)| format!("{person} gets {}", permissions.replace(',', ", "))).collect();
+            people.into_iter().map(|(person, permissions)| format!("{person} {}", given(permissions))).collect();
         if !settings.is_empty() {
             lines.push(format!("Turned on: {}", settings.replace('+', "").replace(',', ", ")));
         }
-        let left = (people.is_empty() || !accept).then(|| (seen + hours * 3600 - now).max(0));
+        let left = (lets_nobody_in || !accept).then(|| (seen + hours * 3600 - now).max(0));
         Waiting { number, by, lines, left }
     };
     Ok(waiting.into_iter().map(shown).collect())
@@ -67,12 +72,14 @@ mod tests {
     fn it_reads_what_the_agent_keeps() {
         let notes = r#"{"visits":{},"newest":4,"joined":true,"waiting":[
             {"number":3,"seen":1000,"by":"kim@example.com","people":{"ana@example.com":"files.get@user,screen.watch"},"settings":""},
-            {"number":4,"seen":1000,"by":"kim@example.com","people":{},"settings":"+files.enabled=true,+shell.enabled=true"}]}"#;
+            {"number":4,"seen":1000,"by":"lou@example.com","people":{"lou@example.com":"*,*@*"},"settings":""},
+            {"number":5,"seen":1000,"by":"kim@example.com","people":{},"settings":"+files.enabled=true,+shell.enabled=true"}]}"#;
         let all = read(notes, true, 24, 1000 + 3660).unwrap();
         assert_eq!(all[0].lines, ["ana@example.com gets files.get@user, screen.watch"]);
         assert_eq!((all[0].number, all[0].when().as_str()), (3, "It waits until it's accepted here."));
-        assert_eq!(all[1].lines, ["Turned on: files.enabled=true, shell.enabled=true"]);
-        assert_eq!(all[1].when(), "It counts in 22 h 59 min.");
+        assert_eq!(all[1].lines, ["lou@example.com owns the fleet, and may do everything"]);
+        assert_eq!(all[2].lines, ["Turned on: files.enabled=true, shell.enabled=true"]);
+        assert_eq!(all[2].when(), "It counts in 22 h 59 min.");
         assert_eq!(read(notes, false, 24, i64::MAX / 2).unwrap()[0].left, Some(0));
         assert!(read("{}", true, 24, 0).unwrap().is_empty() && read("{", true, 24, 0).is_err());
     }

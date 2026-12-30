@@ -41,6 +41,7 @@ public:
     [[nodiscard]] bool includes(const Permissions& other) const;
     void               add(const Permissions& other);
     [[nodiscard]] bool empty() const { return all_.empty(); }
+    bool               operator==(const Permissions&) const = default;
     // What both have.
     [[nodiscard]] Permissions both(const Permissions& other) const;
     // Those that `other` hasn't.
@@ -128,6 +129,14 @@ struct Fleet {
         std::map<std::string, std::string, std::less<>> fields;  // what that kind of change needs
     };
 
+    // The whole fleet, held out to who may be its next owner.
+    struct Offer {
+        std::string  to;  // their public key (base64)
+        std::string  address;
+        std::string  stays;  // the group that's made for the owner then, with every permission; empty if there's none
+        std::int64_t time = 0;
+    };
+
     // A share that ends when they leave: its id, and the change that made it so.
     using Visit = std::pair<std::string, std::int64_t>;
 
@@ -144,6 +153,7 @@ struct Fleet {
     std::map<std::string, Group, std::less<>>   groups;
     std::optional<SecondPerson>                 second;     // none while nothing takes a second person
     std::map<std::int64_t, Proposal>            proposals;  // by the number of the change that proposed it
+    std::optional<Offer>                        offer;      // it has the same owner until somebody takes it
 
     // From its first change. That it's the right one is for the caller to know.
     [[nodiscard]] static std::expected<Fleet, Refused> start(const SignedStatement& first);
@@ -197,6 +207,7 @@ private:
     // None for the top fleet, or if it isn't there. And which fleet it's in.
     [[nodiscard]] std::optional<std::pair<Own, std::string>> own(std::string_view place) const;
     void                      end(const std::string& group);
+    void                      leave(const std::string& person);
     [[nodiscard]] bool        exists(std::string_view place) const;
     [[nodiscard]] bool        may(const FleetChange& change, std::string_view permission, std::string_view place) const;
     [[nodiscard]] bool        may_give(const FleetChange& change, std::string_view permission, std::string_view group,

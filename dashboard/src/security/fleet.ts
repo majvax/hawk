@@ -177,6 +177,17 @@ export interface Proposal {
   fields: ReadonlyMap<string, string>;
 }
 
+// The whole fleet, held out to who may be its next owner.
+export interface Offer {
+  // Their public key (base64).
+  to: string;
+  address: string;
+  // The group that's made for the owner then, with every permission. null if
+  // they keep nothing.
+  stays: string | null;
+  time: number;
+}
+
 export type Given = Pick<Group, "permissions" | "covers">;
 
 // A top fleet, as of its newest change.
@@ -188,12 +199,14 @@ export class Fleet {
   second: SecondPerson | null = null;
   // Those that wait for one, by the number of the change that proposed it.
   readonly proposals = new Map<number, Proposal>();
+  // It has the same owner until somebody takes it.
+  offer: Offer | null = null;
 
   private constructor(
     readonly id: string,
     // The owner's public key (base64).
-    readonly owner: string,
-    readonly ownerAddress: string,
+    public owner: string,
+    public ownerAddress: string,
     // Of the newest change, with its hash and its time (unix seconds).
     public number: number,
     public head: string,
@@ -235,6 +248,7 @@ export class Fleet {
     for (const [id, group] of this.groups) copy.groups.set(id, group);
     for (const [number, proposal] of this.proposals) copy.proposals.set(number, proposal);
     copy.second = this.second;
+    copy.offer = this.offer;
     return copy;
   }
 
@@ -398,9 +412,9 @@ export class Fleet {
     return proposal.time + this.second.hours * HOUR;
   }
 
-  // When it can't be agreed to any more.
-  ends(proposal: Proposal): number {
-    return proposal.time + LASTS;
+  // When it can't be agreed to, or taken, any more.
+  ends({ time }: Proposal | Offer): number {
+    return time + LASTS;
   }
 
   // Why a change wouldn't be taken, leaving this one as it is.
@@ -527,6 +541,15 @@ export class Fleet {
     }
   }
 
+  // They're in no group any more, and what was shared with them is over.
+  private leave(person: string): void {
+    for (const [id, group] of this.groups) {
+      if (!group.people.has(person)) continue;
+      if (group.name === null) this.end(id);
+      else this.groups.set(id, { ...group, people: new Map([...group.people].filter(([key]) => key !== person)) });
+    }
+  }
+
   // One that people are put in, and not a share.
   private group(id: string): Group {
     const group = this.groups.get(id);
@@ -537,7 +560,7 @@ export class Fleet {
   // `agreed` when a second person did; otherwise a change that takes one is
   // refused, if nothing else is wrong with it.
   private apply(change: Change, agreed: boolean): void {
-    this.make(change, (large) => {
+    this.make(change, agreed, (large) => {
       if (large && !agreed) throw new Refused("second person");
     });
     // A proposal about what is different now isn't what its author meant.
@@ -547,7 +570,7 @@ export class Fleet {
     }
   }
 
-  private make(change: Change, alone: (large: boolean) => void): void {
+  private make(change: Change, agreed: boolean, alone: (large: boolean) => void): void {
     const unfit = (when: boolean): void => {
       if (when) throw new Refused("unfit");
     };
@@ -734,6 +757,50 @@ export class Fleet {
         if (second === null) this.proposals.clear();
         return;
       }
+      case "offer": {
+        change.hasOnly("person", "address", "stays");
+        const [to, address] = [change.key("person"), change.text("address")];
+        const stays = change.get("stays") === "" ? null : change.id("stays");
+        unfit(to === this.owner || (stays !== null && this.groups.has(stays)));
+        // Nobody else holds it out, but whoever may do everything can be the
+        // second person, or stop it.
+        if (change.by !== this.owner) {
+          if (!agreed) throw new Refused("not allowed");
+          this.needs(change, "*", `fleet:${this.id}`);
+        }
+        alone(asks);
+        this.offer = { to, address, stays, time: change.time };
+        return;
+      }
+      case "end-offer":
+        change.hasOnly();
+        unfit(this.offer === null);
+        if (this.offer?.to !== change.by) this.needs(change, "*", `fleet:${this.id}`);
+        this.offer = null;
+        return;
+      case "take-over": {
+        change.hasOnly();
+        const offer = this.offer;
+        if (offer === null || change.time >= this.ends(offer)) throw new Refused("unfit");
+        const { to, address, stays } = offer;
+        if (to !== change.by) throw new Refused("not allowed");
+        unfit(stays !== null && this.groups.has(stays));
+        const [before, was] = [this.owner, { address: this.ownerAddress, from: null, until: null }];
+        this.leave(to);
+        this.leave(before);
+        for (const [number, { by }] of this.proposals) if (by === before) this.proposals.delete(number);
+        [this.offer, this.owner, this.ownerAddress] = [null, to, address];
+        if (stays !== null) {
+          this.groups.set(stays, {
+            name: "Administrators",
+            once: null,
+            permissions: new Permissions(new Set(["*", "*@any", "*@system"])),
+            covers: new Set<Place>([`fleet:${this.id}`]),
+            people: new Map([[before, was]]),
+          });
+        }
+        return;
+      }
       case "create":
       case "propose":
       case "agree":
@@ -765,6 +832,10 @@ function subjects(kind: string, get: (name: string) => string): string[] {
       return [`member ${get("group")} ${get("person")}`, `group ${get("group")}`];
     case "second-person":
       return [kind];
+    case "offer":
+    case "end-offer":
+    case "take-over":
+      return ["owner"];
     default:
       return [];
   }
