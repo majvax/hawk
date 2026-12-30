@@ -143,7 +143,7 @@ const MAX_PENDING_FRAMES = 30;
 export type ViewSecurity =
   | { kind: "securing" } // join sent, waiting for the machine's answer
   | { kind: "secured"; permissions: Permissions } // the machine answered and its signature checked out
-  | { kind: "rejected"; reason: string } // the machine refused this viewer
+  | { kind: "rejected"; reason: string } // by the machine, or by the relay's limits
   | { kind: "untrusted"; reason: Exclude<MachineTrust, { ok: true }>["reason"] }
   | { kind: "failed"; message: string }; // the answer didn't check out
 

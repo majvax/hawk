@@ -89,6 +89,7 @@ const LABELS: Record<string, [Exclude<Category, "all">, string]> = {
   user_enabled: ["account", "Account enabled"],
   invite_created: ["account", "Invite created"],
   invite_revoked: ["account", "Invite revoked"],
+  account_limits_changed: ["account", "Limits of an account changed"],
   relay_setting_changed: ["account", "Relay setting changed"],
   relay_group_created: ["account", "Relay group made"],
   relay_group_changed: ["account", "Relay group changed"],
