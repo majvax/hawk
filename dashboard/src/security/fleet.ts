@@ -124,13 +124,22 @@ export interface Inner {
   parent: string | null;
   // For the machines in it, and in the fleets inside that don't say otherwise.
   settings: Settings;
+  own: Own;
 }
 
 export interface FleetMachine {
   // Its public key (base64), which whoever added it vouches for.
   key: string;
   fleet: string;
+  own: Own;
 }
+
+// Whether somewhere has only permissions of its own: then groups that cover
+// what's above it reach no further, but for these, by id. null while they all
+// do. The owner always does.
+export type Own = ReadonlySet<string> | null;
+
+const keepsOut = (own: Own, group: string): boolean => own !== null && !own.has(group);
 
 export interface Member {
   address: string;
@@ -199,7 +208,7 @@ export class Fleet {
     change.hasOnly("name", "address");
     const [name, address] = [change.text("name"), change.text("address")];
     const fleet = new Fleet(change.fleet, change.by, address, 1, change.hash, change.time);
-    fleet.fleets.set(change.fleet, { name, parent: null, settings: new Map() });
+    fleet.fleets.set(change.fleet, { name, parent: null, settings: new Map(), own: null });
     return fleet;
   }
 
@@ -257,32 +266,80 @@ export class Fleet {
   private held(person: string, place: Place, time: number, until: number | null): Permissions {
     if (person === this.owner) return Permissions.everything;
     const held = new Set<string>();
-    for (const { people, permissions, covers } of this.groups.values()) {
+    for (const [id, { people, permissions, covers }] of this.groups) {
       const member = people.get(person);
       if (member === undefined || (member.from !== null && time < member.from)) continue;
       if (member.until !== null && (time >= member.until || until === null || until > member.until)) continue;
-      if (this.reaches(covers, place)) for (const permission of permissions.list()) held.add(permission);
+      if (this.reaches(id, covers, place)) for (const permission of permissions.list()) held.add(permission);
     }
     return new Permissions(held);
   }
 
-  // Whether that's in what is covered.
-  reaches(covers: ReadonlySet<Place>, place: Place): boolean {
+  // Whether a group that covers this gets there. null for one that's new.
+  reaches(group: string | null, covers: ReadonlySet<Place>, place: Place): boolean {
     const id = place.slice(place.indexOf(":") + 1);
     let fleet: string | null | undefined = id;
     if (place.startsWith("machine:")) {
       const machine = this.machines.get(id);
       if (machine === undefined) return false;
       if (covers.has(place)) return true;
+      if (keepsOut(machine.own, group ?? "")) return false;
       fleet = machine.fleet;
     }
     while (typeof fleet === "string") {
       const inner = this.fleets.get(fleet);
       if (inner === undefined) return false;
       if (covers.has(`fleet:${fleet}`)) return true;
+      if (keepsOut(inner.own, group ?? "")) return false;
       fleet = inner.parent;
     }
     return false;
+  }
+
+  // Where a group that covers this gives something that doesn't come from
+  // above: what it covers, and what lets it in though it has only permissions of
+  // its own. Whoever changes it needs a say in each: else those who are kept out
+  // would let themselves into it.
+  private felt(group: string | null, covers: ReadonlySet<Place>): Place[] {
+    const owns: [Place, Own][] = [
+      ...[...this.fleets].map(([id, { own }]): [Place, Own] => [`fleet:${id}`, own]),
+      ...[...this.machines].map(([id, { own }]): [Place, Own] => [`machine:${id}`, own]),
+    ];
+    const letsIn = ([place, own]: [Place, Own]): boolean =>
+      group !== null && own !== null && own.has(group) && this.reaches(group, covers, place);
+    return [...covers, ...owns.filter(letsIn).map(([place]) => place)];
+  }
+
+  // What a place says of those from above, and which fleet it's in. null for the
+  // top one, or if it isn't there.
+  own(place: Place): { own: Own; above: string } | null {
+    const id = place.slice(place.indexOf(":") + 1);
+    if (place.startsWith("machine:")) {
+      const machine = this.machines.get(id);
+      return machine === undefined ? null : { own: machine.own, above: machine.fleet };
+    }
+    const inner = this.fleets.get(id);
+    return inner === undefined || inner.parent === null ? null : { own: inner.own, above: inner.parent };
+  }
+
+  // With this said there of those from above.
+  withOwn(place: Place, own: Own): Fleet {
+    const [after, id] = [this.copy(), place.slice(place.indexOf(":") + 1)];
+    const [inner, machine] = [this.fleets.get(id), this.machines.get(id)];
+    if (place.startsWith("machine:")) {
+      if (machine !== undefined) after.machines.set(id, { ...machine, own });
+    } else if (inner !== undefined) after.fleets.set(id, { ...inner, own });
+    return after;
+  }
+
+  // Whether `by` may keep a group out of what's in `above`, or let it in: they
+  // could do so where it comes from, so a site can't keep out those over it.
+  mayKeepOut(by: string, { covers, permissions }: Given, above: string, time: number, until: number | null): boolean {
+    return this.upwards(above).every(({ id }) => {
+      if (!covers.has(`fleet:${id}`)) return true;
+      const held = this.held(by, `fleet:${id}`, time, until);
+      return held.has("access.own") && held.includes(permissions);
+    });
   }
 
   // `fleet` and those it's in, up to the top one.
@@ -404,15 +461,15 @@ export class Fleet {
   }
 
   // The same for a group that was `before`, for those in it.
-  private grows(before: Group | undefined, { permissions, covers }: Given): boolean {
+  private grows(id: string, before: Group | undefined, { permissions, covers }: Given): boolean {
     if (before === undefined || before.people.size === 0) return false;
     const more = new Permissions(new Set(permissions.list().filter((one) => !before.permissions.has(one))));
-    const isNew = (place: Place): boolean => !this.reaches(before.covers, place);
+    const isNew = (place: Place): boolean => !this.reaches(id, before.covers, place);
     const farther = [...covers].some(isNew);
     const all = more.list().length > 0;
     if (!all && !farther) return false;
     return this.isLarge(farther ? permissions : more, () =>
-      this.count((machine) => this.reaches(covers, machine) && (all || isNew(machine))),
+      this.count((machine) => this.reaches(id, covers, machine) && (all || isNew(machine))),
     );
   }
 
@@ -421,19 +478,33 @@ export class Fleet {
   }
 
   // Whether `by` may give access, or take it: they have all that it is,
-  // everywhere it reaches. Given, it doesn't outlast theirs: null for good.
-  gives(by: string, permission: string, groups: (Given | undefined)[], time: number, until: number | null): boolean {
+  // everywhere it reaches. Given, it doesn't outlast theirs: null for good. The
+  // group's id is null for one that's new.
+  gives(
+    by: string,
+    permission: string,
+    id: string | null,
+    groups: (Given | undefined)[],
+    time: number,
+    until: number | null,
+  ): boolean {
     const given = groups.filter((group) => group !== undefined);
     return given
-      .flatMap(({ covers }) => [...covers])
+      .flatMap(({ covers }) => this.felt(id, covers))
       .every((place) => {
         const held = this.held(by, place, time, until);
         return held.has(permission) && given.every(({ permissions }) => held.includes(permissions));
       });
   }
 
-  private mayGive(change: Change, permission: string, groups: (Given | undefined)[], until: number | null): void {
-    if (!this.gives(change.by, permission, groups, change.time, until)) throw new Refused("not allowed");
+  private mayGive(
+    change: Change,
+    permission: string,
+    id: string,
+    groups: (Given | undefined)[],
+    until: number | null,
+  ): void {
+    if (!this.gives(change.by, permission, id, groups, change.time, until)) throw new Refused("not allowed");
   }
 
   // Before it's gone: groups let go of it, and end if that was all they had.
@@ -441,8 +512,18 @@ export class Fleet {
     for (const [id, group] of this.groups) {
       if (!group.covers.has(place)) continue;
       const covers = new Set([...group.covers].filter((other) => other !== place));
-      if (covers.size === 0) this.groups.delete(id);
+      if (covers.size === 0) this.end(id);
       else this.groups.set(id, { ...group, covers });
+    }
+  }
+
+  // Nowhere lets it in any more either: another by that id isn't it.
+  private end(group: string): void {
+    this.groups.delete(group);
+    const without = (own: Own): Own => own && new Set([...own].filter((id) => id !== group));
+    for (const [id, inner] of this.fleets) if (inner.own?.has(group)) this.fleets.set(id, { ...inner, own: without(inner.own) });
+    for (const [id, machine] of this.machines) {
+      if (machine.own?.has(group)) this.machines.set(id, { ...machine, own: without(machine.own) });
     }
   }
 
@@ -477,7 +558,7 @@ export class Fleet {
         const [id, name, parent] = [change.id("id"), change.text("name"), change.id("parent")];
         unfit(this.fleets.has(id) || !this.fleets.has(parent));
         this.needs(change, "fleets.create", `fleet:${parent}`);
-        this.fleets.set(id, { name, parent, settings: new Map() });
+        this.fleets.set(id, { name, parent, settings: new Map(), own: null });
         return;
       }
       case "rename-fleet": {
@@ -515,12 +596,40 @@ export class Fleet {
         this.fleets.set(id, { ...fleet, settings });
         return;
       }
+      case "own": {
+        change.hasOnly("place", "on", "kept");
+        const [place] = change.list("place", isPlace);
+        const [on, kept] = [change.get("on"), new Set(change.list("kept", (id): id is string => isId(id)))];
+        if (place === undefined || place !== change.get("place") || !(on === "1" || (on === "0" && kept.size === 0))) {
+          throw new Refused("malformed");
+        }
+        const [before, own] = [this.own(place), on === "1" ? kept : null];
+        if (before === null || isSameOwn(before.own, own)) throw new Refused("unfit");
+        for (const id of kept) this.group(id);
+        this.needs(change, "access.own", `fleet:${before.above}`);
+        const after = this.withOwn(place, own);
+        let large = false;
+        for (const [id, group] of this.groups) {
+          const { covers, permissions, people } = group;
+          const now = after.reaches(id, covers, place);
+          if (now === this.reaches(id, covers, place)) continue;
+          if (!this.mayKeepOut(change.by, group, before.above, change.time, now ? null : change.time)) {
+            throw new Refused("not allowed");
+          }
+          const isNew = (machine: Place): boolean => after.reaches(id, covers, machine) && !this.reaches(id, covers, machine);
+          large ||= now && people.size > 0 && this.isLarge(permissions, () => this.count(isNew));
+        }
+        alone(large);
+        for (const [id, inner] of after.fleets) this.fleets.set(id, inner);
+        for (const [id, machine] of after.machines) this.machines.set(id, machine);
+        return;
+      }
       case "add-machine": {
         change.hasOnly("id", "key", "into");
         const [id, key, fleet] = [change.id("id"), change.key("key"), change.id("into")];
         unfit(this.machines.has(id) || !this.fleets.has(fleet));
         this.needs(change, "machines.add", `fleet:${fleet}`);
-        this.machines.set(id, { key, fleet });
+        this.machines.set(id, { key, fleet, own: null });
         return;
       }
       case "move-machine": {
@@ -534,8 +643,9 @@ export class Fleet {
         // Those it's new to get no more from this than whoever moves it has
         // there.
         const held = this.permissions(change.by, there, change.time);
-        for (const { covers, permissions } of this.groups.values()) {
-          const isNew = this.reaches(covers, there) && !this.reaches(covers, here);
+        for (const [group, { covers, permissions }] of this.groups) {
+          const isNew =
+            !keepsOut(machine.own, group) && this.reaches(group, covers, there) && !this.reaches(group, covers, here);
           if (isNew && !held.includes(permissions)) throw new Refused("not allowed");
         }
         if (loosens(this.settings(fleet), this.settings(machine.fleet))) {
@@ -560,8 +670,8 @@ export class Fleet {
         const covers = new Set(change.list("covers", isPlace));
         const before = this.groups.get(id);
         unfit(covers.size === 0 || ![...covers].every((place) => this.has(place)) || before?.name === null);
-        this.mayGive(change, "access.groups", [before, { permissions, covers }], null);
-        alone(this.grows(before, { permissions, covers }));
+        this.mayGive(change, "access.groups", id, [before, { permissions, covers }], null);
+        alone(this.grows(id, before, { permissions, covers }));
         this.groups.set(id, { name, once: null, permissions, covers, people: before?.people ?? new Map<string, Member>() });
         return;
       }
@@ -570,17 +680,17 @@ export class Fleet {
         const id = change.id("id");
         const group = this.groups.get(id);
         if (group === undefined) throw new Refused("unfit");
-        this.mayGive(change, group.name === null ? "access.share" : "access.groups", [group], change.time);
-        this.groups.delete(id);
+        this.mayGive(change, group.name === null ? "access.share" : "access.groups", id, [group], change.time);
+        this.end(id);
         return;
       }
       case "put": {
         change.hasOnly("group", "person", "address", "from", "until");
         const [id, person, member] = [change.id("group"), change.key("person"), change.member()];
         const group = this.group(id);
-        this.mayGive(change, "access.people", [group], member.until);
+        this.mayGive(change, "access.people", id, [group], member.until);
         if (!lastsAsLongAs(group.people.get(person), member)) {
-          alone(this.isLarge(group.permissions, () => this.count((machine) => this.reaches(group.covers, machine))));
+          alone(this.isLarge(group.permissions, () => this.count((machine) => this.reaches(id, group.covers, machine))));
         }
         this.groups.set(id, { ...group, people: new Map(group.people).set(person, member) });
         return;
@@ -590,7 +700,7 @@ export class Fleet {
         const [id, person] = [change.id("group"), change.key("person")];
         const group = this.group(id);
         unfit(!group.people.has(person));
-        this.mayGive(change, "access.people", [group], change.time);
+        this.mayGive(change, "access.people", id, [group], change.time);
         this.groups.set(id, { ...group, people: new Map([...group.people].filter(([key]) => key !== person)) });
         return;
       }
@@ -602,7 +712,7 @@ export class Fleet {
         const before = this.groups.get(id);
         unfit(this.machines.get(machine)?.key !== change.key("key") || (before !== undefined && before.name !== null));
         const covers = new Set<Place>([`machine:${machine}`]);
-        this.mayGive(change, "access.share", [before, { permissions, covers }], member.until);
+        this.mayGive(change, "access.share", id, [before, { permissions, covers }], member.until);
         const had =
           before !== undefined &&
           before.once === null &&
@@ -641,6 +751,8 @@ function subjects(kind: string, get: (name: string) => string): string[] {
   switch (kind) {
     case "settings":
       return [`settings ${get("id")}`];
+    case "own":
+      return [`own ${get("place")}`];
     case "move-machine":
     case "remove-machine":
       return [`machine ${get("id")}`];
@@ -656,6 +768,11 @@ function subjects(kind: string, get: (name: string) => string): string[] {
     default:
       return [];
   }
+}
+
+function isSameOwn(one: Own, other: Own): boolean {
+  if (one === null || other === null) return one === other;
+  return one.size === other.size && [...one].every((id) => other.has(id));
 }
 
 function lastsAsLongAs(had: Member | undefined, member: Member): boolean {

@@ -107,6 +107,10 @@ const CONFIG: Step[] = [
   ["kim", "put", put("tidy", "tom")],
   ["kim", "put", put("loose", "ana")],
 ];
+// Who still reaches it from above, by id; null for everyone again.
+const own = (place: string, kept: string | null): Fields => ({ place, on: kept === null ? "0" : "1", kept: kept ?? "" });
+// Ana may do that in Paris, with all that Pat has.
+const LEAD: Step[] = [["kim", "group", group("lead", `${SITE},access.own`, "fleet:paris")], ["kim", "put", put("lead", "ana")]];
 const watcher: Step = ["kim", "share", share("s1", "ana", "m1", "screen.watch")];
 // Tom may do what Pat does, for a day.
 const forADay: Step = ["kim", "put", put("paris-it", "tom", String(NOW + DAY))];
@@ -578,6 +582,78 @@ const CASES: Case[] = [
   { name: "a group that changed overtakes who's to be in it", steps: [SECOND, propose("kim", "put", put("paris-it", "eve")), propose("kim", "put", put("both", "eve")), ["kim", "group", group("paris-it", "screen.watch", "fleet:paris")]], proposals: [3] },
   { name: "two people wait for the same group", steps: [SECOND, propose("kim", "put", put("paris-it", "eve")), propose("kim", "put", put("paris-it", "tom")), say("nia", "agree", 2)], proposals: [3], may: [{ who: "eve", place: "machine:m1", has: ["screen.watch"] }, { who: "tom", place: "machine:m1", lacks: ["screen.watch"] }] },
   { name: "of two for the same person, one counts", steps: [SECOND, propose("kim", "put", put("paris-it", "eve")), propose("nia", "put", put("paris-it", "eve", String(NOW + DAY))), say("nia", "agree", 2)], proposals: [] },
+
+  // Only permissions of its own.
+  {
+    name: "a machine with only permissions of its own is out of reach from above",
+    steps: [["kim", "own", own("machine:m1", "")]],
+    may: [
+      { who: "pat", place: "machine:m1", lacks: ["screen.watch"] },
+      { who: "nia", place: "machine:m1", lacks: ["screen.watch"] },
+      { who: "kim", place: "machine:m1", has: ["*"] },
+      { who: "pat", place: "machine:m4", has: ["screen.watch"] },
+    ],
+  },
+  { name: "but for the groups it keeps", steps: [["kim", "own", own("machine:m1", "paris-it")]], may: [{ who: "pat", place: "machine:m1", has: ["screen.watch"] }, { who: "lou", place: "machine:m1", lacks: ["screen.watch"] }] },
+  {
+    name: "a fleet can as well, for all that's in it",
+    steps: [["kim", "own", own("fleet:paris", "")]],
+    may: [{ who: "nia", place: "machine:m4", lacks: ["screen.watch"] }, { who: "nia", place: "machine:m2", has: ["screen.watch"] }, { who: "pat", place: "machine:m4", has: ["screen.watch"] }],
+  },
+  { name: "what's given on the machine itself is its own", steps: [watcher, ["kim", "own", own("machine:m1", "")]], may: [{ who: "ana", place: "machine:m1", has: ["screen.watch"] }] },
+  { name: "undone, it's as before", steps: [["kim", "own", own("machine:m1", "")], ["kim", "own", own("machine:m1", null)]], may: [{ who: "pat", place: "machine:m1", has: ["screen.watch"] }] },
+  { name: "both have to let a group in", steps: [["kim", "own", own("fleet:north", "")], ["kim", "own", own("machine:m4", "national")]], may: [{ who: "nia", place: "machine:m4", lacks: ["screen.watch"] }] },
+  { name: "those over it can say so", steps: [["nia", "own", own("machine:m1", "national")]], may: [{ who: "nia", place: "machine:m1", has: ["screen.watch"] }, { who: "pat", place: "machine:m1", lacks: ["screen.watch"] }] },
+  { name: "it takes a permission", steps: [["pat", "own", own("machine:m1", "national,both,paris-it")]], refused: "not allowed" },
+  { name: "with it, a site keeps out its own people", steps: [...LEAD, ["ana", "own", own("machine:m1", "national,both,lead")]], may: [{ who: "pat", place: "machine:m1", lacks: ["screen.watch"] }, { who: "nia", place: "machine:m1", has: ["screen.watch"] }] },
+  { name: "not those over it", steps: [...LEAD, ["ana", "own", own("machine:m1", "both,lead")]], refused: "not allowed" },
+  { name: "nor those with more", steps: [...LEAD, ["ana", "own", own("machine:m1", "national,lead")]], refused: "not allowed" },
+  { name: "nor for all of the site", steps: [...LEAD, ["ana", "own", own("fleet:paris", "national")]], refused: "not allowed" },
+  { name: "nor does it let those over it in again", steps: [...LEAD, ["kim", "own", own("machine:m1", "lead")], ["ana", "own", own("machine:m1", "lead,national")]], refused: "not allowed" },
+  { name: "it lets its own people in again", steps: [...LEAD, ["kim", "own", own("machine:m1", "lead")], ["ana", "own", own("machine:m1", "lead,paris-it")]], may: [{ who: "pat", place: "machine:m1", has: ["screen.watch"] }] },
+  { name: "not when they're there for a day", steps: [...LEAD, ["kim", "put", put("lead", "tom", String(NOW + DAY))], ["kim", "own", own("machine:m1", "lead")], ["tom", "own", own("machine:m1", "lead,paris-it")]], refused: "not allowed" },
+  { name: "though they can keep them out", steps: [...LEAD, ["kim", "put", put("lead", "tom", String(NOW + DAY))], ["tom", "own", own("machine:m1", "national,both,lead")]], may: [{ who: "pat", place: "machine:m1", lacks: ["screen.watch"] }] },
+  { name: "nobody who's kept out joins a group that isn't", steps: [["kim", "own", own("machine:m1", "paris-it")], ["nia", "put", put("paris-it", "nia")]], refused: "not allowed" },
+  { name: "nor changes one", steps: [["kim", "own", own("machine:m1", "paris-it")], ["nia", "group", { id: "paris-it", name: "Paris IT", permissions: EVERYTHING, covers: "fleet:paris" }]], refused: "not allowed" },
+  { name: "nor makes one get there", steps: [["kim", "group", group("g1", "screen.watch", "fleet:lyon")], ["kim", "own", own("machine:m1", "g1")], ["nia", "group", group("g1", "screen.watch", "fleet:paris")]], refused: "not allowed" },
+  { name: "nor shares it, or gives it to a new one", steps: [["kim", "own", own("machine:m1", "")], ["nia", "group", group("g1", "screen.watch", "machine:m1")]], refused: "not allowed" },
+  { name: "nor moves it to where they'd reach it", steps: [["kim", "own", own("machine:m1", "")], ["nia", "move-machine", { id: "m1", into: "lyon" }]], refused: "not allowed" },
+  { name: "those who aren't kept out can still change the rest", steps: [["kim", "own", own("machine:m1", "paris-it")], ["nia", "put", put("both", "ana")], ["pat", "put", put("paris-it", "eve")]], may: [{ who: "eve", place: "machine:m1", has: ["screen.watch"] }, { who: "ana", place: "machine:m1", lacks: ["screen.watch"] }] },
+  {
+    name: "a machine that moves stays as closed as it was",
+    steps: [["kim", "group", group("movers", "machines.move", "machine:m1,fleet:lyon")], ["kim", "put", put("movers", "tom")], ["kim", "own", own("machine:m1", "")], ["tom", "move-machine", { id: "m1", into: "lyon" }]],
+    may: [{ who: "lou", place: "machine:m1", lacks: ["screen.watch"] }, { who: "tom", place: "machine:m1", has: ["machines.move"] }],
+  },
+  {
+    name: "another group with the same id isn't kept",
+    steps: [["kim", "own", own("machine:m1", "paris-it")], ["kim", "remove-group", { id: "paris-it" }], ["kim", "group", group("paris-it", SITE, "fleet:paris")], ["kim", "put", put("paris-it", "pat")]],
+    may: [{ who: "pat", place: "machine:m1", lacks: ["screen.watch"] }, { who: "pat", place: "machine:m4", has: ["screen.watch"] }],
+  },
+  {
+    name: "nor after all it covered is gone",
+    steps: [["kim", "group", group("g1", "screen.watch", "fleet:north")], ["kim", "own", own("machine:m1", "g1")], ["kim", "remove-machine", { id: "m4" }], ["kim", "remove-fleet", { id: "north" }], ["kim", "group", group("g1", "screen.watch", "fleet:paris")], ["kim", "put", put("g1", "ana")]],
+    may: [{ who: "ana", place: "machine:m1", lacks: ["screen.watch"] }],
+  },
+  { name: "its settings still come from above", steps: [["kim", "own", own("fleet:paris", "")], ["kim", "settings", settings("top", "files.enabled=false")]], settings: [{ fleet: "paris", are: "files.enabled=false" }] },
+  { name: "nothing is above the top fleet", steps: [["kim", "own", own("fleet:top", "")]], refused: "unfit" },
+  { name: "nor above what isn't there", steps: [["kim", "own", own("machine:m9", "")]], refused: "unfit" },
+  { name: "it keeps groups that are there", steps: [["kim", "own", own("machine:m1", "g9")]], refused: "unfit" },
+  { name: "and no share", steps: [watcher, ["kim", "own", own("machine:m1", "s1")]], refused: "unfit" },
+  { name: "saying what it is already is nothing", steps: [["kim", "own", own("machine:m1", "both,paris-it")], ["kim", "own", own("machine:m1", "paris-it,both")]], refused: "unfit" },
+  { name: "nor that it's open when it is", steps: [["kim", "own", own("machine:m1", null)]], refused: "unfit" },
+  { name: "open to all, but for some", steps: [["kim", "own", { place: "machine:m1", on: "0", kept: "paris-it" }]], refused: "malformed" },
+  { name: "neither open nor closed", steps: [["kim", "own", { place: "machine:m1", on: "2", kept: "" }]], refused: "malformed" },
+  { name: "of two places at once", steps: [["kim", "own", own("machine:m1,machine:m2", "")]], refused: "malformed" },
+  {
+    name: "letting people in again is new to a machine, and keeping them out isn't",
+    steps: [["kim", "own", own("machine:m1", "national,both")], ["kim", "own", own("machine:m1", "national,both,paris-it")]],
+    gains: [{ machine: "m1", last: 1, people: { "pat@example.com": sorted(SITE) } }, { machine: "m1", last: 2 }, { machine: "m4", last: 1 }],
+  },
+  { name: "letting in those who decide takes a second person", steps: [SECOND, ["kim", "own", own("machine:m1", "")], ["kim", "own", own("machine:m1", null)]], refused: "second person" },
+  { name: "or letting anyone in on many machines", steps: [["kim", "group", group("g1", "screen.watch", "fleet:top")], ["kim", "put", put("g1", "eve")], SECOND, ["kim", "own", own("fleet:paris", "national")], ["kim", "own", own("fleet:paris", "national,g1")]], refused: "second person" },
+  { name: "on a few, it doesn't", steps: [["kim", "group", group("g1", "screen.watch", "fleet:top")], ["kim", "put", put("g1", "eve")], SECOND, ["kim", "own", own("machine:m1", "national")], ["kim", "own", own("machine:m1", "national,g1")]], may: [{ who: "eve", place: "machine:m1", has: ["screen.watch"] }] },
+  { name: "a second person agrees to that", steps: [SECOND, ["kim", "own", own("machine:m1", "")], propose("kim", "own", own("machine:m1", null)), say("nia", "agree", 3)], may: [{ who: "pat", place: "machine:m1", has: ["screen.watch"] }], proposals: [] },
+  { name: "and it's overtaken when that changes", steps: [["kim", "group", group("g1", "screen.watch", "fleet:paris")], ["kim", "put", put("g1", "eve")], SECOND, ["kim", "own", own("machine:m1", "")], propose("kim", "own", own("machine:m1", null)), ["kim", "own", own("machine:m1", "g1")]], proposals: [] },
 
   // The first change.
   { name: "a fleet of one's own", new: true, steps: [["eve", "create", { name: "Eve's", address: "eve@example.com" }]], may: [{ who: "eve", place: "fleet:top", has: ["*"] }, { who: "kim", place: "fleet:top", lacks: ["screen.watch"] }] },
