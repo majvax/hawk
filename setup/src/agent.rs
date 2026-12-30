@@ -22,6 +22,7 @@ use crate::probe::{self, RelayAddress};
 use crate::recommended::{self, CHOICES, Said};
 use crate::release::{Overrides, Release, Staging};
 use crate::report::Report;
+use crate::setup_contents;
 use crate::waiting::{self, Waiting};
 use crate::windows;
 
@@ -682,6 +683,9 @@ pub struct InstallOptions {
     /// The rest stays as the config says, and on a new machine it's as
     /// recommended.
     pub settings: Said,
+    /// What the setup file says a new machine starts with, on top of what's
+    /// recommended. Nothing on one that was set up before.
+    pub at_first: Said,
     pub overrides: Overrides,
     /// Development builds only: install these binaries, unchecked.
     pub unsigned_from: Option<PathBuf>,
@@ -706,12 +710,12 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     if let Some(bad) = pins.iter().find(|pin| !probe::valid_pin(pin)) {
         return Err(format!("\"{bad}\" doesn't look like a relay pin (44 characters ending in '=')"));
     }
-    let code = options.code.as_deref().map(str::trim).filter(|code| !code.is_empty()).map(str::to_uppercase);
-    if let Some(code) = &code
-        && !code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-    {
-        return Err(format!("\"{code}\" doesn't look like an enrollment code"));
-    }
+    let code = match options.code.as_deref().map(str::trim).filter(|code| !code.is_empty()) {
+        None => None,
+        Some(code) => {
+            Some(setup_contents::clean(code).ok_or_else(|| format!("\"{code}\" doesn't look like an enrollment code"))?)
+        }
+    };
     for (key, value) in &options.settings {
         let choice = CHOICES.iter().find(|choice| choice.key == key).ok_or_else(|| format!("there's no setting {key}"))?;
         let mut values: Vec<_> = choice.values.iter().map(|value| value.value).collect();
@@ -771,6 +775,7 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     agent_config::set_update(&mut config, &update);
     if is_new {
         agent_config::choose(&mut config, &recommended::recommended(&by_relay));
+        agent_config::choose(&mut config, &options.at_first);
     }
     agent_config::choose(&mut config, &options.settings);
     write_atomically(&config_path(), &config.to_string())?;
@@ -801,7 +806,7 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     clean_leftovers_soon();
 
     report.step(if code.is_some() { "Enrolling" } else { "Connecting" });
-    watch(&version, code.is_some(), options.wait, report)
+    watch(&version, code.as_deref(), options.wait, report)
 }
 
 fn existing_pins() -> Vec<String> {
@@ -814,7 +819,8 @@ fn existing_pins() -> Vec<String> {
 
 /// Follows the service's status until it's connected (and enrolled, when
 /// a code was given), it fails for good, or `wait` runs out.
-fn watch(version: &str, enrolling: bool, wait: Duration, report: &Report) -> Result<(), String> {
+fn watch(version: &str, code: Option<&str>, wait: Duration, report: &Report) -> Result<(), String> {
+    let enrolling = code.is_some();
     let deadline = Instant::now() + wait;
     let mut last = String::new();
     while Instant::now() < deadline {
@@ -825,6 +831,10 @@ fn watch(version: &str, enrolling: bool, wait: Duration, report: &Report) -> Res
             match status.state.as_str() {
                 "enrolled" => {
                     report.ok("Enrolled. The machine is in your dashboard: open it there to check its key.");
+                    return Ok(());
+                }
+                "connected" if code.is_some_and(setup_contents::is_key) => {
+                    report.ok("Connected to the relay. This PC is in that fleet already, and stays in it.");
                     return Ok(());
                 }
                 "connected" if !enrolling => {
