@@ -49,7 +49,7 @@ Either way it checks the release's signature, then:
 |---|---|
 | `--public-url` | Where people and machines reach it. Its port is the one it listens on, unless `--port` says otherwise. |
 | `--port` | Listen here instead, behind a port forward. With `--tls proxy`, 8080 unless you say. |
-| `--origin` | Another origin allowed to use this relay: a separately hosted dashboard. The desktop app is always allowed. Repeat for several. |
+| `--origin` | Another origin allowed to use this relay: a separately hosted dashboard. Repeat for several. |
 | `--frontend` | The pages to install: `dashboard`, `website`, `dashboard,website` or `none`. See [Web pages](#web-pages). |
 | `--smtp-url`, `--mail-from` | Mail, see [Email](#email). |
 | `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
@@ -68,9 +68,9 @@ from the answers you gave, and keeps accounts, machines and the settings you
 added to `relay.env` yourself. If the new certificate can't be had, the
 relay that was running is started again as it was.
 
-A self-signed certificate is fine for machines, which pin its key, but
-browsers warn about it and the desktop app refuses it: give the relay a
-domain and a real certificate if people will use either.
+A self-signed certificate is fine for machines and for Hawk's app, which pin
+its key, but browsers warn about it: give the relay a domain and a real
+certificate if people will use one.
 
 ### What it's for
 
@@ -290,7 +290,7 @@ filesystem can be read-only (compose does that) with a tmpfs on `/tmp`.
 | `HAWK_FRONTEND` | `dashboard` | The pages to serve: `dashboard`, `website`, both with a comma, or `none`. See [Web pages](#web-pages). |
 | `FRONTEND_DIST` | `../dashboard/dist` | The built dashboard. |
 | `WEBSITE_DIST` | `../dashboard/dist-website` | The built website. |
-| `HAWK_ALLOWED_ORIGINS` | none | Other origins that may sign in to this relay, comma separated: the desktop app (`http://tauri.localhost,tauri://localhost`) and any separately hosted dashboard. They get bearer tokens instead of the cookie. |
+| `HAWK_ALLOWED_ORIGINS` | none | Other origins that may sign in to this relay, comma separated: any separately hosted dashboard. They get bearer tokens instead of the cookie. Hawk's app needs nothing here. |
 | `HAWK_TRUSTED_PROXIES` | none | Reverse proxies in front of the relay, as addresses or networks (`127.0.0.1, 10.0.0.0/24`), comma separated. See [Behind a reverse proxy](#behind-a-reverse-proxy). |
 | `HAWK_PROXY_HOPS` | `1` | How many of those proxies a request goes through, one after the other. |
 | `HAWK_DENY_NETWORKS` | none | Addresses or networks (IPv4 or IPv6) that can't use the relay at all, comma separated. See [Limit who can connect](#limit-who-can-connect). A [setting](#settings). |
@@ -459,9 +459,8 @@ the RP ID and the origins it accepts, or why they're off.
   doesn't offer passkeys; codes still work there.
 - **An IP address only** (no `PUBLIC_URL` with a domain): passkeys are off.
   Browsers don't allow them on an IP.
-- **The desktop app** never offers passkeys: its page lives at
-  `tauri.localhost` (or `tauri://localhost`), outside any relay's RP ID.
-  People who use the app need an authenticator app or recovery codes too.
+- **Hawk's app** doesn't offer passkeys yet. People who use it need an
+  authenticator app or recovery codes too.
 - **Development:** with the dashboard's dev server,
   `HAWK_WEBAUTHN_RP_ID=localhost HAWK_WEBAUTHN_ORIGINS=http://localhost:5173`.
 

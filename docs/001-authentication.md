@@ -183,9 +183,8 @@ relay: `dash.example.com` and `relay.example.com` with
 `HAWK_WEBAUTHN_RP_ID=example.com`. One on an unrelated domain can only
 have them if the RP ID is its domain instead (then the relay-served one
 can't). The dashboard checks its own host against the RP ID and doesn't
-offer passkeys where they can't work. That includes the desktop app,
-whose page is at `tauri.localhost` (Windows) or `tauri://localhost`: no
-relay's passkeys can be bound there, so the app only offers codes.
+offer passkeys where they can't work.
+Hawk's app doesn't do passkeys yet, so it only offers codes.
 Changing the RP ID orphans every passkey made under the old one, and
 turning passkeys off (or losing the domain) leaves them unusable: the
 relay warns at start when passkeys are off with some registered, and an

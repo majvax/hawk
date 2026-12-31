@@ -1,6 +1,8 @@
 # Native dashboard app
 
-*Status: built, except full keyboard capture and keys in the OS keychain.*
+*Status: built, then replaced. This is the plan of the first app, the dashboard
+in a Tauri window. The one there is now is [app/](../../app/README.md), in
+Flutter on a shared Rust client.*
 
 End-to-end encryption keeps the relay from reading the stream and from
 deciding who watches it, but in a browser the code doing the encrypting is

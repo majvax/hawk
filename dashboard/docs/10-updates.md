@@ -13,7 +13,7 @@ signed one, is never installed over a newer one.
 |---|---|---|
 | Agent, on Windows | `hawk-setup` (installed beside it) checks once a day, and installs when the policy says so or when you press **Update** in the dashboard. If the new agent doesn't come back up, it rolls back. | `[[update]]` in `C:\ProgramData\HawkAgent\config.toml` |
 | Relay and dashboard | A daily systemd timer runs `hawk-setup update relay`. The database is backed up before each update, and the previous version and database come back if the new relay doesn't answer `/healthz`. | `/etc/hawk/update.toml` |
-| Desktop app | The app checks when it starts. On Linux only the AppImage installs updates itself; installed from the `PKGBUILD`, the app says an update is out and pacman installs it (each release has a new `PKGBUILD`). | The app's **Settings → App updates** |
+| App | It looks when it starts, then once a day. On Windows and as an AppImage it installs updates itself, without an administrator. Installed from the `PKGBUILD`, it says an update is out and pacman installs it (each release has a new `PKGBUILD`). See [The app](#the-app). | The app's **Settings → App updates** |
 
 ## Policies
 
@@ -21,8 +21,8 @@ signed one, is never installed over a newer one.
   to …** in its owner's dashboard; the relay writes it to its log
   (`journalctl -u hawk-update`); the app shows a banner. Nothing installs
   until someone says so.
-- **`auto`**: look, and install. The app installs at start, before
-  anything is open, so it never restarts in the middle of a session.
+- **`auto`**: look, and install. The app fetches it as you work and installs
+  it when you close the app, so it never restarts in the middle of a session.
 - **`off`**: never look.
 
 On a machine:
@@ -45,6 +45,25 @@ channel = "stable"
 Or by hand, any time: `hawk-setup update agent` on a PC, `hawk-setup
 update relay` on the server, and `--check` to only look.
 
+## The app
+
+![The app says that a new version is out, with buttons to install it or read what's new. Below, its settings for updates](images/app-updates.png)
+
+**Install and restart** fetches the new version, checks it, closes the app and
+opens it again. **Later** hides the message until you next open the app.
+
+In **Settings → App updates**, under **When there's a new version**:
+
+| | |
+|---|---|
+| **Tell me** | It says so, and you choose when. This is how it starts. |
+| **Install it** | It's fetched as you work, and installed when you close the app. |
+| **Don't look** | Look by hand there, or never. |
+
+The app keeps you signed in through an update. On Windows it's installed for
+you alone, in `%LOCALAPPDATA%\Programs\Hawk`. An AppImage is replaced where it
+is, so keep it in a folder you can write to.
+
 ## Channels
 
 **stable** gets releases like `1.2.0`. **beta** also gets release
@@ -58,8 +77,8 @@ release workflow builds installs that follow the fork, with nothing to
 change but its own signing key.
 
 To point an existing install at another feed, set `manifest_url` and
-`public_key` next to `policy`. For the app, set **Release feed** and
-**Release key** in its settings. `manifest_url` is a URL with `{channel}`
+`public_key` next to `policy`. For the app, set **Another feed** in its
+settings: the address, and the key. `manifest_url` is a URL with `{channel}`
 in it, e.g.
 `https://github.com/you/hawk/releases/download/feed/hawk-{channel}.json`,
 and `public_key` is a minisign public key.
