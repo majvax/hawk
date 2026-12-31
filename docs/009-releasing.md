@@ -3,7 +3,26 @@
 `VERSION` is the one version for everything; `scripts/bump-version.py`
 copies it where it can't be read directly.
 
-`python scripts/bump-version.py 1.1.0`, commit, tag `v1.1.0`, push. CI (`.github/workflows/release.yml`) builds everything and leaves a draft release with the unsigned manifests. Then, on the machine holding the signing key, `python scripts/release/release-sign.py v1.1.0` signs the manifests, which list every file with its SHA-256, publishes the release, and moves the `feed` release to it. The signing key never touches CI: it ships code to every install. One-time setup: `minisign -G`, and put the public key (the second line of `minisign.pub`) in the repository variable `HAWK_UPDATE_PUBKEY`.
+`python scripts/bump-version.py 1.1.0`, commit, tag `v1.1.0`, push. CI (`.github/workflows/release.yml`) builds everything and leaves a draft release with the unsigned manifests. Then, on the machine holding the signing key, `python scripts/release/release-sign.py v1.1.0` signs the Android app, then the manifests, which list every file with its SHA-256, publishes the release, and moves the `feed` release to it. The signing key never touches CI: it ships code to every install. One-time setup: `minisign -G`, and put the public key (the second line of `minisign.pub`) in the repository variable `HAWK_UPDATE_PUBKEY`.
+
+The Android app has a key of its own, because Android only takes an update
+signed as the app that's there. CI signs it with a throwaway one, and
+`release-sign.py` with the real one, with `apksigner` from the Android SDK's
+build-tools. Make that key once, and keep a copy somewhere safe: without it,
+everyone has to uninstall the app before they can have a newer one.
+
+```sh
+keytool -genkeypair -keystore ~/.android/hawk-release.jks -alias hawk \
+    -keyalg RSA -keysize 4096 -validity 20000 -dname CN=Hawk
+```
+
+The first `release-sign.py` prints the key's fingerprint and how to put it in
+the repository variable `HAWK_ANDROID_CERT`; from then on it refuses any other
+key. `--without-android` makes a release without the app for Android.
+
+The version code that Android goes by comes from the version
+(`app/android/app/build.gradle.kts`), so a version is `1.2.3` or `1.2.3-rc.4`
+and nothing else.
 
 The release notes are the version's section in
 [CHANGELOG.md](../CHANGELOG.md). A version with a suffix (`1.1.0-rc.1`) is
