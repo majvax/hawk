@@ -15,6 +15,7 @@
 //! - `access`: who the owner lets in.
 //! - `hub`: the viewers here now, and the encryption with each.
 //! - `shells`, `pty`, `history`: the shells.
+//! - `sign_in`: an account's password, for who may use any they know that of.
 //! - `scripts`: what's sent to run here, and what came of it; `schedule`: when
 //!   those that run by themselves are due.
 //! - `waiting`: the scripts left for it while it was off.
@@ -57,6 +58,8 @@ mod scripts;
 mod service;
 #[cfg(target_os = "linux")]
 mod shells;
+#[cfg(target_os = "linux")]
+mod sign_in;
 #[cfg(target_os = "linux")]
 mod state;
 #[cfg(target_os = "linux")]

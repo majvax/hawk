@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use hawk_client::may;
 
 use crate::access::{Access, Admission};
+use crate::account::As;
 use crate::metrics::Target;
 
 pub const INPUT: &[u8] = b"hawk-input-v1";
@@ -303,6 +304,14 @@ impl Hub {
 
     pub fn admission(&self, viewer: u64) -> Option<&Admission> {
         self.viewers.get(&viewer).map(|viewer| &viewer.admission)
+    }
+
+    /// They gave the account's password. That's for as long as they're here.
+    pub fn signed_in(&mut self, viewer: u64, person: &str, account: &As) {
+        let viewer = self.viewers.get_mut(&viewer).filter(|viewer| viewer.admission.key == person);
+        if let (Some(viewer), As::Named(name)) = (viewer, account) {
+            viewer.admission.signed_in.insert(name.clone());
+        }
     }
 
     /// What someone who has this permission sealed as `kind`.

@@ -62,7 +62,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 
-use crate::access::{Access, Admission, as_account};
+use crate::access::{Access, Admission};
 use crate::account::{Account, Accounts, As, shown};
 use crate::config::Config;
 use crate::hub::Message;
@@ -495,8 +495,12 @@ impl Scripts {
             Ok(account) => account,
             Err(why) => return vec![error(viewer, &header.id, why)],
         };
+        // A password isn't kept, so there's none when its turn comes.
+        let needs_password = scheduled && self.refuses(&who.without_passwords(), &account).is_some();
         let refused = if who.once {
             Some("a share for one visit can't run scripts")
+        } else if needs_password && self.refuses(who, &account).is_none() {
+            Some("an account that takes its password can't have scripts scheduled")
         } else if let Some(why) = self.refuses(who, &account) {
             Some(why)
         } else if !LANGUAGES.contains(&header.language.as_str()) {
@@ -1058,7 +1062,7 @@ impl Scripts {
                 if *account == As::System && !self.system {
                     return Some((*serial, NOT_AS_ROOT));
                 }
-                Some((*serial, access.ended(terms, &as_account(may::SCRIPTS, account), now)?))
+                Some((*serial, access.ended(terms, may::SCRIPTS, account, now)?))
             })
             .collect();
         ended.into_iter().flat_map(|(serial, why)| self.stop(serial, Some(why))).collect()

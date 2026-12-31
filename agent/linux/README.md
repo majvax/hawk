@@ -20,6 +20,7 @@ What each share may do, and what's on by default, is the same on both.
 | `src/state.rs` | This machine's key and what it remembers, on disk. |
 | `src/config.rs` | What its owner allows (`config.toml`), and changing it from the dashboard. |
 | `src/access.rs` | Who the owner's signatures let in. |
+| `src/sign_in.rs` | An account's name and password, checked by `su`. As in `agent/windows/service/sign_in.cpp`: change them together. |
 | `src/hub.rs` | The viewers here now, and the encryption with each. |
 | `src/shells.rs`, `pty.rs`, `history.rs` | The shells. |
 | `src/scripts.rs` | Scripts sent to it, and what they printed. As in `agent/windows/service/scripts.cpp`: change them together. |
