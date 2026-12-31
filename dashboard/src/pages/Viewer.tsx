@@ -1,8 +1,7 @@
-// The machine's screen: the picture, the bar over it with what's done to the
-// stream and the machine, and the input that goes back.
-import { type DragEvent, type JSX, type ReactNode, useEffect, useRef, useState } from "react";
+// An open machine: one thin bar, and the screen under it with the input that
+// goes back. What's beside the screen, and its part of the bar, are given.
+import { type CSSProperties, type DragEvent, type JSX, type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 
-import { formatTime } from "../api.js";
 import { useRemoteInput } from "../input/useRemoteInput.js";
 import type { Modifier } from "../input/touchKeyboard.js";
 import { useTouchInput, useTouchKeyboard } from "../input/useTouchInput.js";
@@ -97,20 +96,28 @@ function keepFocus(event: { preventDefault: () => void }): void {
 
 export function Viewer({
   dashboard,
+  open,
   shown,
-  selected,
   viewing,
-  status,
-  onConnect,
+  back,
+  parts,
+  side,
+  hasSide,
+  onEnd,
 }: {
   dashboard: Dashboard;
-  shown: boolean;
-  selected: Machine | null;
+  open: boolean;
+  shown: boolean; // the screen is
   viewing: Machine | null;
-  status: Dashboard["status"];
-  onConnect: (machine: Machine) => void;
+  back: ReactNode; // the bar starts with it
+  parts: ReactNode; // what can be shown, in the bar
+  side: ReactNode; // beside the screen, or in its place
+  hasSide: boolean; // it shows
+  onEnd: () => void;
 }): JSX.Element {
   const {
+    status,
+    reconnectNow,
     canvasRef,
     picture,
     stats,
@@ -144,7 +151,7 @@ export function Viewer({
     clearSasResult,
   } = dashboard;
   const requestStepUp = useStepUp();
-  const stageRef = useRef<HTMLDivElement>(null);
+  const { width, separator, bodyRef } = useSplit();
   const [fullscreen, setFullscreen] = useState(false);
   const [keysLocked, setKeysLocked] = useState(false);
   const [clipPanel, setClipPanel] = useState<ClipboardPanel>(null);
@@ -158,10 +165,16 @@ export function Viewer({
   const [armed, setArmed] = useState<PowerAction | null>(null);
   const [powerNote, setPowerNote] = useState<string | null>(null);
   const [sasNote, setSasNote] = useState<string | null>(null);
+  const [visitNote, setVisitNote] = useState<string | null>(null);
+  // How to use what's just come up, each said once.
+  const [hint, setHint] = useState<Hint | null>(null);
+  const hintedRef = useRef(new Set<Hint>());
   // When the Ctrl+Alt+Del waiting for its answer was sent; 0 for none.
   const [sasWaiting, setSasWaiting] = useState(0);
 
-  const onScreen = shown && viewing !== null && selected?.id === viewing.id;
+  const onScreen = open && shown && viewing !== null;
+  // The machine answers, with its screen shown or not.
+  const linked = open && viewing !== null && viewing.online && status === "open" && security?.kind === "secured";
   // What the machine said this view may do. It checks again each time: this
   // only decides which buttons make sense to show.
   const can = (permission: Permission): boolean =>
@@ -181,11 +194,11 @@ export function Viewer({
     status === "open" &&
     can("screen.control") &&
     !elevated;
-  const secured = onScreen && viewing.online && status === "open" && security?.kind === "secured";
+  const secured = onScreen && linked;
   const canReadClipboard = secured && clipboard.access !== "off" && can("clipboard.read");
   const canPaste = secured && clipboard.access !== "off" && can("clipboard.paste");
   // Lock, sign out, restart, shut down: elevated, on a machine that does them.
-  const canPower = secured && viewing.power === true && POWER_ITEMS.some(({ action }) => can(POWER[action])) && elevated;
+  const canPower = linked && viewing.power === true && POWER_ITEMS.some(({ action }) => can(POWER[action])) && elevated;
   // The machine's output devices: choosing one takes a fresh factor, and
   // restarts the stream for a moment.
   const listsDevices = secured && viewing.audioDevices === true && can("screen.sound");
@@ -271,6 +284,12 @@ export function Viewer({
     setDropNote(null);
     setMoreMenu(false);
   }, [viewing?.id, canReadClipboard]);
+
+  // A share for one visit is over once they leave.
+  const oneVisit = viewing?.singleView === true;
+  useEffect(() => {
+    if (oneVisit) setVisitNote("This is your one visit: once you disconnect, the machine is no longer shared with you.");
+  }, [viewing?.id, oneVisit]);
 
   // Pings for the round trip only go out while the overlay is on screen.
   useEffect(() => {
@@ -516,11 +535,30 @@ export function Viewer({
   const touchShown = watching && (coarse || touch.touched);
   const keyboard = useTouchKeyboard(keyboardRef, canControl && touchShown, sendInput, viewing?.text === true);
   const controlling = input.active || keyboard.typing;
+  const nextHint: Hint | null = !watching
+    ? null
+    : touchShown
+      ? canControl
+        ? touchControl
+        : "zoom"
+      : !canControl
+        ? null
+        : input.active
+          ? keysLocked
+            ? "locked"
+            : "keys"
+          : "click";
+  useEffect(() => {
+    if (nextHint === null || hintedRef.current.has(nextHint)) return;
+    hintedRef.current.add(nextHint);
+    setHint(nextHint);
+  }, [nextHint]);
   const chooseTouchControl = (control: TouchControl): void => {
     setTouchControl(control);
     saveTouchControl(control);
   };
-  const releaseControl = (): void => {
+  const toggleControl = (): void => {
+    if (!controlling) return canvasRef.current?.focus({ preventScroll: true });
     keyboard.close();
     input.release();
   };
@@ -534,7 +572,7 @@ export function Viewer({
     if (!moreMenu) return;
     const onPointer = (event: PointerEvent): void => {
       const target = event.target as Element | null;
-      if (target?.closest(".stage-menu, [data-more-menu]") == null) {
+      if (target?.closest(".session-more") == null) {
         setMoreMenu(false);
         setArmed(null);
       }
@@ -545,7 +583,7 @@ export function Viewer({
 
   useEffect(() => {
     const onChange = (): void => {
-      const isFull = document.fullscreenElement === stageRef.current && stageRef.current !== null;
+      const isFull = document.fullscreenElement !== null;
       setFullscreen(isFull);
       if (!isFull) {
         keyboardLock()?.unlock?.();
@@ -556,10 +594,10 @@ export function Viewer({
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
 
-  // Leaving the screen (another machine, another tab) ends fullscreen too.
+  // Leaving the machine ends it too.
   useEffect(() => {
-    if (!onScreen && document.fullscreenElement !== null) void document.exitFullscreen().catch(() => {});
-  }, [onScreen]);
+    if (!open && document.fullscreenElement !== null) void document.exitFullscreen().catch(() => {});
+  }, [open]);
 
   const toggleFullscreen = async (): Promise<void> => {
     if (document.fullscreenElement !== null) {
@@ -567,7 +605,8 @@ export function Viewer({
       return;
     }
     try {
-      await stageRef.current?.requestFullscreen();
+      // The page, since the machine fills it: dialogs show over it too.
+      await document.documentElement.requestFullscreen();
     } catch {
       return;
     }
@@ -579,90 +618,45 @@ export function Viewer({
     } catch {
       setKeysLocked(false);
     }
-    canvasRef.current?.focus();
+    // Unless it may be the terminal they're typing in.
+    if (onScreen && !hasSide) canvasRef.current?.focus();
   };
 
-  const signal = signalFor({ onScreen, selected, viewing, status, picture, stats, decodeError, security, onConnect });
-  const name = selected?.name ?? "";
+  const signal = onScreen ? signalFor({ viewing, status, picture, stats, decodeError, security }) : null;
+  const name = viewing?.name ?? "";
+  const hasMore = onScreen || canPower;
+  const soundText = sound.blocked ? "Click for sound" : sound.muted ? "Sound off" : "Sound on";
+  const toggleSound = (): void => (sound.blocked ? unlockSound() : setMuted(!sound.muted));
+  const hasSound = onScreen && sound.supported && can("screen.sound");
 
-  return (
-    <div className="stage-wrap" hidden={!shown}>
-      {/* Any click on the stage lets the browser start the sound. */}
-      <div ref={stageRef} className={controlling ? "stage controlling" : "stage"} onPointerDown={unlockSound}>
-        <div className="stage-bar">
-          {/* What it is and how it's doing: clipped first when the bar runs
-              short, so the buttons on the right stay reachable. */}
-          <div className="stage-bar-info">
-            {onScreen ? (
-              <span className="live">
-                <Dot tone={stats?.receiving === false ? "warn" : "accent"} />
-                Live
-              </span>
-            ) : (
-              <span className="idle">
-                <Dot tone="idle" />
-                Idle
-              </span>
-            )}
-            <span className="v truncate">{name}</span>
-            {onScreen && stats !== null && <span>{String(stats.fps).padStart(2, " ")} fps</span>}
-            {onScreen && stats?.debug != null && <span>{stats.debug}</span>}
-            {secured && !can("screen.control") && <span>View only</span>}
-          </div>
-          {(controlLocked || othersLocked) && (
-            <button type="button" onClick={() => void requestStepUp().then((ok) => ok && dashboard.elevate())}>
-              {controlLocked ? "Confirm to control" : "Confirm it's you"}
-            </button>
-          )}
-          {canControl && (
-            <span className={controlling ? "control live" : "control"}>
-              {controlling
-                ? keysLocked
-                  ? "Input + keyboard lock"
-                  : "Input captured"
-                : touchShown
-                  ? "Tap to control"
-                  : "Click to control"}
-            </span>
-          )}
-          {controlling && (
-            <button type="button" onClick={releaseControl}>
-              Release
-            </button>
-          )}
-          {onScreen && sound.supported && can("screen.sound") && (
+  // Everything past the bar's few buttons.
+  const moreItems = (): JSX.Element | null =>
+    viewing === null ? null : (
+          <div className="stage-menu" role="menu">
             <button
               type="button"
-              aria-pressed={!sound.muted && !sound.blocked}
-              title={sound.blocked ? "Your browser holds sound back until you click" : undefined}
-              onClick={() => (sound.blocked ? unlockSound() : setMuted(!sound.muted))}
-            >
-              {sound.blocked ? "Click for sound" : sound.muted ? "Sound off" : "Sound on"}
-            </button>
-          )}
-          {onScreen && (
-            <button
-              type="button"
-              data-more-menu
-              aria-expanded={moreMenu}
+              role="menuitem"
+              className="only-narrow"
               onClick={() => {
-                setArmed(null);
-                // Fresh each time: devices come and go.
-                if (!moreMenu && listsDevices) requestAudioDevices();
-                setMoreMenu(!moreMenu);
+                setMoreMenu(false);
+                void toggleFullscreen();
               }}
             >
-              {clipboard.waiting ? "Getting…" : "More ▾"}
-            </button>
-          )}
-          {onScreen && (
-            <button type="button" onClick={() => void toggleFullscreen()}>
               {fullscreen ? "Exit full screen" : "Full screen"}
             </button>
-          )}
-        </div>
-        {onScreen && moreMenu && (
-          <div className="stage-menu" role="menu">
+            {hasSound && (
+              <button
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={!sound.muted && !sound.blocked}
+                className="only-narrow"
+                onClick={toggleSound}
+              >
+                {!sound.muted && !sound.blocked ? "✓ " : ""}Sound
+              </button>
+            )}
+            {onScreen && (
+              <>
             <div className="stage-menu-label">Stream</div>
             <button
               type="button"
@@ -693,6 +687,8 @@ export function Viewer({
               >
                 {sync ? "✓ " : ""}Sync to sound
               </button>
+            )}
+              </>
             )}
             {canChooseDisplay && displays !== null && (
               <>
@@ -770,7 +766,10 @@ export function Viewer({
             )}
             {clipboardMenu && (
               <>
-                <div className="stage-menu-label">Clipboard</div>
+                <div className="stage-menu-label">
+                  Clipboard
+                  {canReadClipboard && clipboard.access === "sync" && ": what's copied there comes to yours while this page is in front"}
+                </div>
                 {canPaste && (
                   <button
                     type="button"
@@ -828,7 +827,107 @@ export function Viewer({
                 </button>
               ))}
           </div>
+    );
+
+  return (
+    // Any click lets the browser start the sound.
+    <div
+      className={["session", controlling && "controlling"].filter(Boolean).join(" ")}
+      hidden={!open}
+      onPointerDown={unlockSound}
+    >
+      <div className="session-bar">
+        {back}
+        {/* How it's doing: it gives way first when the bar runs short. */}
+        <div className="session-info">
+          {status !== "open" ? (
+            <>
+              <span className="warn">Link down</span>
+              <button type="button" onClick={reconnectNow}>
+                Retry now
+              </button>
+            </>
+          ) : (
+            onScreen &&
+            stats !== null && (
+              <span className="session-numbers">
+                {stats.fps} fps
+                {stats.rttMs !== null && ` · ${Math.round(stats.rttMs)} ms`}
+                {stats.debug !== null && ` · ${stats.debug}`}
+              </span>
+            )
+          )}
+          {secured && !can("screen.control") && <span title="You can watch this screen but not send it input">View only</span>}
+          {oneVisit && (
+            <Tag tone="warn">One visit</Tag>
+          )}
+        </div>
+        {(controlLocked || othersLocked) && (
+          <button type="button" onClick={() => void requestStepUp().then((ok) => ok && dashboard.elevate())}>
+            {controlLocked ? "Take control" : "Confirm it's you"}
+          </button>
         )}
+        {canControl && (
+          <button
+            type="button"
+            className="session-control"
+            aria-pressed={controlling}
+            title={
+              controlling
+                ? "Your mouse and keyboard are on the machine. Press to take them back, or click outside its screen"
+                : "Use its mouse and keyboard, or click its screen"
+            }
+            // Pressed, it would take the keyboard from the screen by itself.
+            onMouseDown={keepFocus}
+            onClick={toggleControl}
+          >
+            Control
+          </button>
+        )}
+        {hasSound && (
+          <button
+            type="button"
+            className="only-wide"
+            aria-pressed={!sound.muted && !sound.blocked}
+            title={sound.blocked ? "Your browser holds sound back until you click" : undefined}
+            onClick={toggleSound}
+          >
+            {soundText}
+          </button>
+        )}
+        <div className="session-parts" role="group" aria-label="Show">
+          {parts}
+        </div>
+        {hasMore && (
+          <div className="session-more">
+            <button
+              type="button"
+              aria-expanded={moreMenu}
+              onClick={() => {
+                setArmed(null);
+                // Fresh each time: devices come and go.
+                if (!moreMenu && listsDevices) requestAudioDevices();
+                setMoreMenu(!moreMenu);
+              }}
+            >
+              {clipboard.waiting ? "Getting…" : "More ▾"}
+            </button>
+            {moreMenu && moreItems()}
+          </div>
+        )}
+        <button type="button" className="only-wide" onClick={() => void toggleFullscreen()}>
+          {fullscreen ? "Exit full screen" : "Full screen"}
+        </button>
+        <button type="button" className="session-end" onClick={onEnd}>
+          Disconnect
+        </button>
+      </div>
+      <div
+        ref={bodyRef}
+        className={["session-body", onScreen && hasSide && "both"].filter(Boolean).join(" ")}
+        style={{ "--side": width } as CSSProperties}
+      >
+        <div className={controlling ? "stage controlling" : "stage"} hidden={!shown}>
         <div
           ref={screenRef}
           className={["stage-screen", dropping && "dropping", watching && "touchable", touchShown && "touch"]
@@ -942,66 +1041,34 @@ export function Viewer({
           </div>
         )}
       </div>
-      {onScreen && (
-        <div className="stage-foot">
-          {viewing.singleView && (
-            <span>
-              <Tag tone="warn">One visit</Tag> Once you disconnect, this machine is no longer shared with you.
-            </span>
+        {hasSide && onScreen && separator}
+        {side}
+        <div className={touchShown ? "session-notes over-touch" : "session-notes"} role="status">
+          {hint !== null && hint === nextHint && (
+            <Note key={hint} onDone={() => setHint(null)}>
+              {HINTS[hint]}
+              {hint === "keys" && canSas && " Ctrl+Alt+End presses Ctrl+Alt+Del on the machine."}
+            </Note>
           )}
-          {secured && !can("screen.control") && <span>View only: you can watch this screen but not send it input.</span>}
-          {canControl && !controlling && !touchShown && (
-            <span>Click the screen to send it your mouse and keyboard.</span>
+          {(
+            [
+              [visitNote, setVisitNote],
+              [dropNote, setDropNote],
+              [powerNote, setPowerNote],
+              [sasNote, setSasNote],
+              [clipNote, setClipNote],
+            ] as const
+          ).map(
+            ([note, set], index) =>
+              note !== null && (
+                // What's said of the panel below stays as long as it does.
+                <Note key={`${index} ${note}`} stays={set === setClipNote && clipPanel !== null} onDone={() => set(null)}>
+                  {note}
+                </Note>
+              ),
           )}
-          {canControl && touchShown && (
-            <span>
-              {touchControl === "trackpad"
-                ? "Drag to move the pointer, tap to click, tap with two fingers to right-click, " +
-                  "hold then drag to drag, drag two fingers to scroll."
-                : "Tap to click, drag to drag, hold to right-click, drag two fingers to scroll."}{" "}
-              Pinch to zoom.
-            </span>
-          )}
-          {!canControl && touchShown && <span>Pinch to zoom.</span>}
-          {dropNote !== null ? (
-            <span>{dropNote}</span>
-          ) : (
-            canSendFiles && <span>Drop files on the screen to send them to the machine.</span>
-          )}
-          {canReadClipboard && clipboard.access === "sync" && (
-            <span>
-              {clipboard.images ? "Text and pictures" : "Text"} copied on the machine come to your clipboard while
-              this page has focus.
-            </span>
-          )}
-          {clipNote !== null && <span>{clipNote}</span>}
-          {powerNote !== null && <span>{powerNote}</span>}
-          {sasNote !== null && <span>{sasNote}</span>}
-          {input.active && !touchShown && (
-            <span>
-              The machine's own pointer isn't in the picture; yours stands in for it.{" "}
-              {keysLocked ? (
-                <>
-                  System shortcuts go to the machine too. Hold <kbd>Esc</kbd> to leave full screen.
-                </>
-              ) : (
-                <>
-                  <kbd>Ctrl+W</kbd> <kbd>Alt+Tab</kbd> and <kbd>Ctrl+Alt+Del</kbd> stay on this computer; full
-                  screen forwards most of them.
-                </>
-              )}
-              {canSas && (
-                <>
-                  {" "}
-                  <kbd>Ctrl+Alt+End</kbd> presses Ctrl+Alt+Del on the machine.
-                </>
-              )}
-            </span>
-          )}
-        </div>
-      )}
-      {onScreen && clipPanel !== null && (
-        <div className="clip-panel">
+          {onScreen && clipPanel !== null && (
+            <div className="clip-panel">
           {clipPanel.kind === "paste" ? (
             <>
               <textarea
@@ -1057,10 +1124,109 @@ export function Viewer({
               </div>
             </>
           )}
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
+}
+
+type Hint = "click" | "keys" | "locked" | "zoom" | TouchControl;
+
+const HINTS: Record<Hint, string> = {
+  click: "Click the screen to send it your mouse and keyboard.",
+  keys:
+    "Your pointer stands in for the machine's. Ctrl+W, Alt+Tab and Ctrl+Alt+Del stay on this computer; full screen " +
+    "sends most of them too.",
+  locked: "System shortcuts go to the machine too. Hold Esc to leave full screen.",
+  trackpad:
+    "Drag to move the pointer, tap to click, tap with two fingers to right-click, hold then drag to drag, drag two " +
+    "fingers to scroll. Pinch to zoom.",
+  direct: "Tap to click, drag to drag, hold to right-click, drag two fingers to scroll. Pinch to zoom.",
+  zoom: "Pinch to zoom.",
+};
+
+// Something said over the picture, for as long as it takes to read.
+function Note({
+  stays = false,
+  onDone,
+  children,
+}: {
+  stays?: boolean;
+  onDone: () => void;
+  children: ReactNode;
+}): JSX.Element {
+  const [held, setHeld] = useState(false);
+  const textRef = useRef<HTMLSpanElement>(null);
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+  useEffect(() => {
+    if (stays || held) return;
+    const length = textRef.current?.textContent?.length ?? 0;
+    const timer = window.setTimeout(() => doneRef.current(), Math.max(6_000, length * 80));
+    return () => window.clearTimeout(timer);
+  }, [stays, held]);
+  return (
+    <div className="session-note" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}>
+      <span ref={textRef}>{children}</span>
+      <button type="button" aria-label="Dismiss" onMouseDown={keepFocus} onClick={onDone}>
+        ×
+      </button>
+    </div>
+  );
+}
+
+const SPLIT_KEY = "hawk.session.side";
+const [LEAST, MOST] = [20, 75];
+
+// How much of the width what's beside the screen has, and the line between
+// them to drag. Remembered in this browser.
+function useSplit(): { width: string; separator: JSX.Element; bodyRef: RefObject<HTMLDivElement> } {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const [share, setShare] = useState(() => {
+    let kept = 0;
+    try {
+      kept = Number(window.localStorage.getItem(SPLIT_KEY));
+    } catch {
+      // As if there were none.
+    }
+    return kept >= LEAST && kept <= MOST ? kept : 42;
+  });
+  const set = useCallback((next: number): void => {
+    const settled = Math.round(Math.min(MOST, Math.max(LEAST, next)) * 10) / 10;
+    setShare(settled);
+    try {
+      window.localStorage.setItem(SPLIT_KEY, String(settled));
+    } catch {
+      // Not remembered, then.
+    }
+  }, []);
+  const separator = (
+    <div
+      className="session-split"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Drag to share the width"
+      aria-valuenow={Math.round(share)}
+      aria-valuemin={LEAST}
+      aria-valuemax={MOST}
+      tabIndex={0}
+      onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
+      onPointerMove={(event) => {
+        const body = bodyRef.current?.getBoundingClientRect();
+        if (body === undefined || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+        set(((body.right - event.clientX) / body.width) * 100);
+      }}
+      onKeyDown={(event) => {
+        const step = { ArrowLeft: 2, ArrowRight: -2 }[event.key];
+        if (step === undefined) return;
+        event.preventDefault();
+        set(share + step);
+      }}
+    />
+  );
+  return { width: `${share}%`, separator, bodyRef };
 }
 
 const BACKEND_LABEL = { webcodecs: "WebCodecs", mse: "MSE (fallback)" } as const;
@@ -1152,51 +1318,20 @@ function StatsOverlay({
 
 // What covers the screen when there's no live picture to show, if anything.
 function signalFor({
-  onScreen,
-  selected,
   viewing,
   status,
   picture,
   stats,
   decodeError,
   security,
-  onConnect,
 }: {
-  onScreen: boolean;
-  selected: Machine | null;
-  viewing: Machine | null;
+  viewing: Machine;
   status: Dashboard["status"];
   picture: Dashboard["picture"];
   stats: Dashboard["stats"];
   decodeError: Dashboard["decodeError"];
   security: ViewSecurity | null;
-  onConnect: (machine: Machine) => void;
 }): ReactNode {
-  if (selected === null) return null;
-
-  if (!onScreen) {
-    if (!selected.online && selected.restarting === true) {
-      return <Signal label="Restarting">{selected.name} is restarting, and can be connected to once it's back.</Signal>;
-    }
-    if (!selected.online) {
-      return (
-        <Signal label="Offline">
-          {selected.lastSeenAt === null
-            ? `${selected.name} hasn't connected yet.`
-            : `${selected.name} was last seen ${formatTime(selected.lastSeenAt)}.`}
-        </Signal>
-      );
-    }
-    return (
-      <Signal label="Not connected">
-        {viewing !== null ? `Connecting ends your view of ${viewing.name}.` : `Connect to see ${selected.name}'s screen.`}
-        <button type="button" className="btn btn-accent" onClick={() => onConnect(selected)}>
-          Connect
-        </button>
-      </Signal>
-    );
-  }
-
   const over = picture !== null;
   if (status !== "open") {
     return (
@@ -1205,14 +1340,14 @@ function signalFor({
       </Signal>
     );
   }
-  if (!selected.online) {
-    return selected.restarting === true ? (
+  if (!viewing.online) {
+    return viewing.restarting === true ? (
       <Signal label="Restarting" over={over} searching>
-        {selected.name} is restarting. The view resumes when it's back, at its sign-in screen.
+        {viewing.name} is restarting. The view resumes when it's back, at its sign-in screen.
       </Signal>
     ) : (
       <Signal label="Machine offline" over={over} searching>
-        {selected.name} went offline. The view resumes when it reconnects.
+        {viewing.name} went offline. The view resumes when it reconnects.
       </Signal>
     );
   }
@@ -1221,7 +1356,7 @@ function signalFor({
   if (security?.kind === "securing" && picture === null) {
     return (
       <Signal label="Securing" searching>
-        Exchanging keys with {selected.name}. The stream is encrypted end to end, so it starts once the machine
+        Exchanging keys with {viewing.name}. The stream is encrypted end to end, so it starts once the machine
         has checked your access.
       </Signal>
     );
@@ -1232,7 +1367,7 @@ function signalFor({
   if (picture === null) {
     return (
       <Signal label="Awaiting signal" searching>
-        Waiting for the first keyframe from {selected.name}.
+        Waiting for the first keyframe from {viewing.name}.
       </Signal>
     );
   }

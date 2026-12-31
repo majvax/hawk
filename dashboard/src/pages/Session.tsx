@@ -1,6 +1,6 @@
-// An open machine: its screen, with a terminal or its files beside it, or one
-// of those alone. Without the screen, the machine captures nothing.
-import { type JSX, type ReactNode, Suspense, lazy, useEffect } from "react";
+// An open machine: its screen, with a terminal, its files or its health beside
+// it, or one of those alone. Without the screen, the machine captures nothing.
+import { type JSX, type ReactNode, Suspense, lazy, useEffect, useState, useSyncExternalStore } from "react";
 
 import type { Account } from "../accounts.js";
 import { may, mayAs, mayOpenTerminals, mayUseFiles, mayWithPassword, takesPassword } from "../permissions.js";
@@ -8,6 +8,7 @@ import { type Machine, hasFeature } from "../protocol.js";
 import { Dot } from "../ui.js";
 import type { Dashboard } from "../useDashboard.js";
 import { NotConnected, StepUpNeeded, isSecured } from "./Connection.js";
+import { type Detail, Details, detailsOf } from "./Details.js";
 import { FilesPanel } from "./FilesPanel.js";
 import { Viewer } from "./Viewer.js";
 import { statusText, statusTone } from "./machineText.js";
@@ -16,10 +17,10 @@ import { statusText, statusTone } from "./machineText.js";
 // it's loaded the first time a terminal is shown.
 const ShellPanel = lazy(() => import("./ShellPanel.js").then((module) => ({ default: module.ShellPanel })));
 
-export type Tool = "terminal" | "files";
+export type Tool = "terminal" | "files" | "analytics";
 export type Part = "screen" | Tool;
 
-// What this account may open of a machine; first what Connect leads to.
+// What this account may open a machine for; first what Connect leads to.
 export function partsOf(machine: Machine): Part[] {
   if (machine.fleet === null) return [];
   const parts: Part[] = [];
@@ -29,7 +30,20 @@ export function partsOf(machine: Machine): Part[] {
   return parts;
 }
 
-const NAMES: Record<Part, string> = { screen: "Screen", terminal: "Terminal", files: "Files" };
+const NAMES: Record<Part, string> = { screen: "Screen", terminal: "Terminal", files: "Files", analytics: "Analytics" };
+
+// Where there's no room for two side by side.
+const NARROW = window.matchMedia("(max-width: 860px)");
+
+function useNarrow(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      NARROW.addEventListener("change", onChange);
+      return () => NARROW.removeEventListener("change", onChange);
+    },
+    () => NARROW.matches,
+  );
+}
 
 const FILES = ["files.see", "files.get", "files.send"] as const;
 
@@ -56,81 +70,112 @@ export function Session({
   onEnd: () => void;
   onConnect: (machine: Machine) => void;
 }): JSX.Element {
-  const parts = machine === null ? [] : partsOf(machine);
-  const screen = dashboard.screenShown && parts.includes("screen");
+  const parts: Part[] = machine === null ? [] : partsOf(machine);
+  if (machine !== null && detailsOf(machine).length > 0) parts.push("analytics");
+  const narrow = useNarrow();
+  const screen = dashboard.screenShown && parts.includes("screen") && !(narrow && tool !== null);
   const isOn = (part: Part): boolean => (part === "screen" ? screen : tool === part);
   const onlyOne = Number(screen) + Number(tool !== null) === 1;
 
   const toggle = (part: Part): void => {
     if (machine === null) return;
-    if (part === "screen") dashboard.startView(machine.id, screen ? "tools" : "screen");
-    else onTool(tool === part ? null : part);
+    const [showScreen, showTool] =
+      part === "screen"
+        ? [narrow || !screen, narrow ? null : tool]
+        : [!narrow && screen, !narrow && tool === part ? null : part];
+    // Something has to be open.
+    if (!showScreen && showTool === null) return;
+    if (showScreen !== dashboard.screenShown) dashboard.startView(machine.id, showScreen ? "screen" : "tools");
+    onTool(showTool);
   };
 
   return (
-    <div className="session" hidden={!shown || machine === null}>
-      {machine !== null && (
-        <div className="session-bar">
+    // Always here: the canvas the frames are drawn into lives in it.
+    <Viewer
+      dashboard={dashboard}
+      open={shown && machine !== null}
+      shown={screen}
+      viewing={machine}
+      onEnd={onEnd}
+      back={
+        machine !== null && (
           <button type="button" className="session-back" title="Its page. This stays open" onClick={onPage}>
             <span aria-hidden>‹</span>
             <Dot tone={machine.online ? "accent" : statusTone(machine)} title={statusText(machine)} />
             <b className="truncate">{machine.name}</b>
           </button>
-          <span className="session-space" />
-          {parts.map((part) => (
-            <button
-              key={part}
-              type="button"
-              aria-pressed={isOn(part)}
-              // Something has to be open.
-              disabled={isOn(part) && onlyOne}
-              onClick={() => toggle(part)}
-            >
-              {NAMES[part]}
-            </button>
-          ))}
-          <button type="button" className="session-end" onClick={onEnd}>
-            Disconnect
-          </button>
-        </div>
+        )
+      }
+      parts={parts.map((part) => (
+        <button
+          key={part}
+          type="button"
+          aria-pressed={isOn(part)}
+          title={isOn(part) && onlyOne ? "Something has to be open" : undefined}
+          onClick={() => toggle(part)}
+        >
+          {NAMES[part]}
+        </button>
+      ))}
+      side={
+        machine === null ? null : (
+          <Side dashboard={dashboard} machine={machine} tool={tool} shown={shown} onConnect={onConnect} />
+        )
+      }
+      hasSide={tool !== null}
+    />
+  );
+}
+
+function Side({
+  dashboard,
+  machine,
+  tool,
+  shown,
+  onConnect,
+}: {
+  dashboard: Dashboard;
+  machine: Machine;
+  tool: Tool | null;
+  shown: boolean;
+  onConnect: (machine: Machine) => void;
+}): JSX.Element {
+  const [chosen, setChosen] = useState<Detail>("analytics");
+  const details = detailsOf(machine);
+  const detail = details.includes(chosen) ? chosen : details[0];
+  return (
+    <div className="session-side" hidden={tool === null}>
+      {tool === "files" && (
+        <FilesTool dashboard={dashboard} machine={machine} onConnect={onConnect}>
+          {(connected) => (
+            <FilesPanel
+              files={dashboard.files}
+              actions={dashboard.fileActions}
+              connected={connected}
+              see={mayFilesAs(machine, "files.see", dashboard.files.account)}
+              get={mayFilesAs(machine, "files.get", dashboard.files.account)}
+              send={mayFilesAs(machine, "files.send", dashboard.files.account)}
+              any={FILES.some((name) => mayAs(machine, name, "any"))}
+              withPassword={FILES.some((name) => mayWithPassword(machine, name))}
+            />
+          )}
+        </FilesTool>
       )}
-      <div className={["session-body", screen && tool !== null && "both"].filter(Boolean).join(" ")}>
-        {/* Always here: the canvas the frames are drawn into lives in it. */}
-        <Viewer
+      {tool === "analytics" && shown && detail !== undefined && (
+        <Details
           dashboard={dashboard}
-          shown={shown && screen}
-          selected={machine}
-          viewing={machine}
-          status={dashboard.status}
-          onConnect={onConnect}
+          machine={machine}
+          detail={detail}
+          onDetail={setChosen}
+          onConnect={() => onConnect(machine)}
         />
-        {machine !== null && (
-          <div className="session-side" hidden={tool === null}>
-            {tool === "files" && (
-              <FilesTool dashboard={dashboard} machine={machine} onConnect={onConnect}>
-                {(connected) => (
-                  <FilesPanel
-                    files={dashboard.files}
-                    actions={dashboard.fileActions}
-                    connected={connected}
-                    see={mayFilesAs(machine, "files.see", dashboard.files.account)}
-                    get={mayFilesAs(machine, "files.get", dashboard.files.account)}
-                    send={mayFilesAs(machine, "files.send", dashboard.files.account)}
-                    any={FILES.some((name) => mayAs(machine, name, "any"))}
-                    withPassword={FILES.some((name) => mayWithPassword(machine, name))}
-                  />
-                )}
-              </FilesTool>
-            )}
-            <ShellTool dashboard={dashboard} machine={machine} shown={shown && tool === "terminal"} onConnect={onConnect} />
-          </div>
-        )}
-      </div>
+      )}
+      <ShellTool dashboard={dashboard} machine={machine} shown={shown && tool === "terminal"} onConnect={onConnect} />
     </div>
   );
 }
 
-// The Files tab: the panel once connected; transfers stay on show while the
+// The files: the panel once connected; transfers stay on show while the
 // view is down, so they can be seen waiting to resume.
 function FilesTool({
   dashboard,
@@ -147,7 +192,7 @@ function FilesTool({
   const watching = dashboard.viewingId === machine.id;
   const hasTransfers = watching && dashboard.files.transfers.length > 0;
 
-  // Fresh listing whenever the tab is opened on a live view.
+  // Fresh listing whenever they're opened on a live view.
   const { list } = dashboard.fileActions;
   useEffect(() => {
     if (connected) list();

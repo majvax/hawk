@@ -10,16 +10,15 @@ import { may } from "../permissions.js";
 import { type Feature, type Machine, hasFeature } from "../protocol.js";
 import type { Said } from "../recommended.js";
 import type { Identity } from "../security/keys.js";
-import { useStepUp } from "../security/stepUp.js";
 import { Dot, Segmented, Tag } from "../ui.js";
 import type { Dashboard } from "../useDashboard.js";
 import { ActivityTable } from "./Activity.js";
 import { AlertBadge } from "./Alerts.js";
-import { AnalyticsPanel, type ProcessEnding, ProcessesPanel, RANGE_SECONDS } from "./AnalyticsPanel.js";
+import { RANGE_SECONDS } from "./AnalyticsPanel.js";
 import { ANSWER_TIMEOUT_MS, ConfigPanel } from "./ConfigPanel.js";
 import { NotConnected, StepUpNeeded, isSecured } from "./Connection.js";
+import { type Detail, Details, detailsOf } from "./Details.js";
 import { COLUMNS, type Column, Plot, SLICES, fullness, laneOf, latestOf, percent } from "./Fleet.js";
-import { InventoryPanel } from "./InventoryPanel.js";
 import { KeyStorage, MachineSettings, SharingPanel } from "./MachineAccess.js";
 import { MachineAlertsPanel } from "./MachineAlerts.js";
 import { PowerMenu } from "./Power.js";
@@ -28,26 +27,9 @@ import { TagEditor } from "./Tags.js";
 import { accessName, accessTerms, statusText, statusTone } from "./machineText.js";
 
 type PageTab = "overview" | "access" | "settings" | "activity";
-type Detail = "analytics" | "processes" | "inventory";
 type SettingsPart = "machine" | "alerts" | "config";
 
-const DETAILS: Record<Detail, string> = {
-  analytics: "Analytics",
-  processes: "Processes",
-  inventory: "Hardware and programs",
-};
-
 const has = (machine: Machine, feature: Feature): boolean => hasFeature(machine, feature);
-
-// What there is to see of its health, for whoever looks.
-function detailsOf(machine: Machine): Detail[] {
-  if (!has(machine, "metrics")) return [];
-  const details: Detail[] = [];
-  if (may(machine, "health.numbers")) details.push("analytics");
-  if (may(machine, "health.processes")) details.push("processes");
-  if (may(machine, "health.hardware") || may(machine, "health.programs")) details.push("inventory");
-  return details;
-}
 
 function settingsOf(machine: Machine): [SettingsPart, string][] {
   const parts: [SettingsPart, string][] = [];
@@ -235,64 +217,22 @@ function Overview({
   onConnect: () => void;
 }): JSX.Element {
   const [detail, setDetail] = useState<Detail | null>(null);
-  const requestStepUp = useStepUp();
   const details = detailsOf(machine);
-  const { security, metrics, metricsActions } = dashboard;
-
-  // Ending a process: who may, on a machine that does, once the view is
-  // secured; the relay wants a step-up.
-  const ending: ProcessEnding | null =
-    dashboard.viewingId === machine.id &&
-    machine.endProcess === true &&
-    security?.kind === "secured" &&
-    security.permissions.hasAsAny("health.end")
-      ? {
-          elevated: dashboard.elevated,
-          onStepUp: () => void requestStepUp().then((ok) => ok && dashboard.elevate()),
-          onEnd: (row) => dashboard.endProcess({ pid: row.pid, started: row.started }),
-          result: dashboard.endProcessResult,
-          clearResult: dashboard.clearEndProcessResult,
-        }
-      : null;
 
   if (detail !== null && details.includes(detail)) {
     return (
-      <>
-        <div className="page-line">
+      <Details
+        dashboard={dashboard}
+        machine={machine}
+        detail={detail}
+        before={
           <button type="button" className="crumb" onClick={() => setDetail(null)}>
             <span aria-hidden>‹</span> Overview
           </button>
-          {details.length > 1 && (
-            <Segmented
-              small
-              label="More of it"
-              options={details.map((one) => [one, DETAILS[one]] as const)}
-              value={detail}
-              onChange={setDetail}
-            />
-          )}
-        </div>
-        <Health dashboard={dashboard} machine={machine} onConnect={onConnect}>
-          {detail === "analytics" ? (
-            <AnalyticsPanel
-              metrics={metrics}
-              actions={metricsActions}
-              sparks={dashboard.sparks.series(machine.id)}
-              history={may(machine, "health.history")}
-            />
-          ) : detail === "inventory" ? (
-            <InventoryPanel
-              machine={machine.name}
-              hardware={may(machine, "health.hardware")}
-              programs={may(machine, "health.programs")}
-              metrics={metrics}
-              actions={metricsActions}
-            />
-          ) : (
-            <ProcessesPanel metrics={metrics} actions={metricsActions} ending={ending} />
-          )}
-        </Health>
-      </>
+        }
+        onDetail={setDetail}
+        onConnect={onConnect}
+      />
     );
   }
 
@@ -548,33 +488,6 @@ function Settings({
       )}
       {part === "config" && <Config dashboard={dashboard} machine={machine} onConnect={onConnect} />}
     </>
-  );
-}
-
-// What the machine tells of its health: read-only, so no second factor is
-// asked for.
-function Health({
-  dashboard,
-  machine,
-  onConnect,
-  children,
-}: {
-  dashboard: Dashboard;
-  machine: Machine;
-  onConnect: () => void;
-  children: ReactNode;
-}): JSX.Element {
-  const secured = isSecured(dashboard, machine, dashboard.viewingId);
-  return (
-    <div className="tool-wrap">
-      {!secured && <NotConnected dashboard={dashboard} machine={machine} onConnect={onConnect} />}
-      {secured && !dashboard.metrics.enabled && (
-        <div className="empty">
-          This machine's config has its analytics off.
-        </div>
-      )}
-      {secured && dashboard.metrics.enabled && children}
-    </div>
   );
 }
 
