@@ -70,14 +70,26 @@ void main() {
     expect(updater.calls, ['look']);
   });
 
-  test('nothing is looked for if it is off, nor on a phone', () async {
+  test('a phone closes the app itself, and only when that is asked', () async {
+    choose(UpdatePolicy.auto);
+    updater.restarts = false;
+    await start();
+    expect(updates.ready, isTrue);
+    await close();
+    expect(updater.calls, ['look', 'fetch 1.1.0']);
+    await updates.install();
+    expect(updater.calls.skip(2), ['install and restart']);
+    // They said no, or it went wrong: it can be tried again.
+    expect((updates.ready, updates.busy), (true, false));
+    updater.fail('the phone\'s storage is full');
+    expect(updates.problem, 'the phone\'s storage is full');
+    await updates.install();
+    expect((updates.problem, updater.calls.last), (null, 'install and restart'));
+  });
+
+  test('nothing is looked for if it is off', () async {
     choose(UpdatePolicy.off);
     await start();
-    choose(UpdatePolicy.notify);
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    final phone = AppUpdates(updater, every: null)..start();
-    await pumpEventQueue();
-    phone.dispose();
     expect(updater.calls, isEmpty);
     // Until it's asked for.
     await updates.look();

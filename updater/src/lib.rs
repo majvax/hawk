@@ -319,7 +319,10 @@ fn hex(bytes: &[u8]) -> String {
 /// The artifact name for a component on the platform this was built for,
 /// e.g. `agent-windows-x64`.
 pub fn artifact_name(component: &str) -> String {
-    let os = if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" };
+    let os = match std::env::consts::OS {
+        os @ ("windows" | "macos" | "android") => os,
+        _ => "linux",
+    };
     let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
     format!("{component}-{os}-{arch}")
 }

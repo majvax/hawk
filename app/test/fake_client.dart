@@ -617,9 +617,15 @@ class FakeUpdater implements Updater {
   @override
   Future<void> fetch(UpdateFeed feed, String version) async => _said('fetch $version');
   @override
-  void install({required bool restart}) => _said(restart ? 'install and restart' : 'install');
+  bool restarts = true;
   @override
-  void open(String link) => _said('open $link');
+  Future<void> install({required bool restart}) async => _said(restart ? 'install and restart' : 'install');
+
+  late void Function(String problem) fail;
+  @override
+  void onFailed(void Function(String problem) told) => fail = told;
+  @override
+  Future<void> open(String link) async => _said('open $link');
   @override
   void quit() => calls.add('quit');
 }

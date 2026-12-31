@@ -76,7 +76,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const Divider(height: 1),
           const _AccentSection(),
-          if (AppUpdates.here) const UpdateSection(),
+          const UpdateSection(),
           Section(
             'Identity key',
             about:

@@ -4,6 +4,15 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+/** Android only goes by a number, which has to grow: 1.2.3-rc.4 is 1020304, and 1.2.3 itself 1020399. */
+fun codeOf(version: String): Int {
+    val parts = Regex("""(\d+)\.(\d+)\.(\d+)(?:-rc\.(\d+))?""").matchEntire(version)?.groupValues
+    val (major, minor, patch, candidate) =
+        requireNotNull(parts) { "$version isn't like 1.2.3 or 1.2.3-rc.4" }.drop(1).map { it.ifEmpty { "99" }.toInt() }
+    require(minor < 100 && patch < 100 && (candidate < 99 || "-" !in version)) { "$version has too large a number in it" }
+    return ((major * 100 + minor) * 100 + patch) * 100 + candidate
+}
+
 android {
     namespace = "io.github.majvax.hawk"
     compileSdk = flutter.compileSdkVersion
@@ -19,17 +28,14 @@ android {
         // Android 8, for its audio API (app/rust/src/sound/android.rs).
         minSdk = maxOf(26, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
-        versionCode = flutter.versionCode
+        versionCode = codeOf(flutter.versionName)
         versionName = flutter.versionName
     }
 
     buildTypes {
         release {
-            // The debug keys, while this is a prototype.
+            // To try on a phone. A release's is signed again, offline, with the
+            // key that every phone then knows it by (scripts/release/release-sign.py).
             signingConfig = signingConfigs.getByName("debug")
         }
     }

@@ -211,15 +211,23 @@ class _SignInPageState extends State<SignInPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Column(
-        children: [
-          const UpdateNotice(),
-          Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) => constraints.maxWidth >= Hawk.wide ? _sideBySide() : _stacked(),
+      body: ListenableBuilder(
+        listenable: updates,
+        builder: (context, _) => Column(
+          children: [
+            if (updates.told) const SafeArea(bottom: false, child: UpdateNotice()),
+            Expanded(
+              // Below that, nothing is under a phone's status bar any more.
+              child: MediaQuery.removePadding(
+                context: context,
+                removeTop: updates.told,
+                child: LayoutBuilder(
+                  builder: (context, constraints) => constraints.maxWidth >= Hawk.wide ? _sideBySide() : _stacked(),
+                ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
