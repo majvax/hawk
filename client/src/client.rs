@@ -14,7 +14,7 @@ use crate::api::{Api, Compatibility};
 use crate::crypto::random;
 use crate::fleet::Permissions;
 use crate::fleets::{self, FleetError, List};
-use crate::protocol::{Command, Event, Machine};
+use crate::protocol::{Command, Event, Machine, Wants};
 use crate::session::{Frame, Message, Request, SessionError};
 use crate::socket::{self, Incoming, Receiver, Sender, SocketError};
 use crate::trust::{self, TrustError, TrustedMachine};
@@ -120,7 +120,7 @@ pub enum ActError {
 type Act = Box<dyn FnOnce(&mut View) -> Result<Command, SessionError> + Send>;
 
 enum Ask {
-    Watch(Option<String>),
+    Watch(Option<(String, Wants)>),
     Act(Act, oneshot::Sender<Result<(), ActError>>),
     InstallUpdate(String),
     RetryNow,
@@ -162,7 +162,13 @@ impl Client {
     /// Views this machine instead of any other, now or once it's online.
     /// Again on the same one, it's another try after [`News::Refused`].
     pub fn watch(&self, machine: &str) {
-        self.ask(Ask::Watch(Some(machine.to_owned())));
+        self.open(machine, Wants::Screen);
+    }
+
+    /// For the machine that's open already, this turns its screen on or off
+    /// and the rest of the view goes on; one for its numbers starts over.
+    pub fn open(&self, machine: &str, wants: Wants) {
+        self.ask(Ask::Watch(Some((machine.to_owned(), wants))));
     }
 
     pub fn stop(&self) {
@@ -266,7 +272,7 @@ struct Connection {
     news: mpsc::Sender<News>,
     machines: Vec<Machine>,
     /// The machine to view, whether or not that's possible right now.
-    wanted: Option<String>,
+    wanted: Option<(String, Wants)>,
     view: Option<View>,
     /// What the wanted machine looked like when its view was turned down.
     refused: Option<Admission>,
@@ -488,8 +494,13 @@ impl Connection {
     async fn on_ask(&mut self, ask: Ask) -> Result<Vec<Command>, End> {
         match ask {
             Ask::Watch(machine) => {
-                if machine.is_some() && self.view.as_ref().map(View::machine_id) == machine.as_deref() {
-                    return Ok(Vec::new());
+                if let (Some(_), Some((open, had)), Some((id, wants))) = (&self.view, &self.wanted, &machine)
+                    && open == id
+                    && (had == wants || ![*had, *wants].contains(&Wants::Numbers))
+                {
+                    let command = (had != wants).then(|| Command::show_screen(id, *wants == Wants::Screen));
+                    self.wanted = machine;
+                    return Ok(command.into_iter().collect());
                 }
                 let mut commands: Vec<Command> = self.view.take().map(View::stop).into_iter().collect();
                 self.wanted = machine;
@@ -602,7 +613,8 @@ impl Connection {
 
     /// Starts the wanted view if it isn't up and could be.
     async fn resume(&mut self) -> Result<Option<Command>, End> {
-        let Some(wanted) = &self.wanted else { return Ok(None) };
+        let Some((wanted, wants)) = &self.wanted else { return Ok(None) };
+        let wants = *wants;
         let Some(machine) = self.machines.iter().find(|machine| machine.id == *wanted) else {
             self.wanted = None;
             self.view = None;
@@ -625,7 +637,7 @@ impl Connection {
         self.refused = None;
         // The relay turns a view of its numbers into this one.
         self.fleet.views.remove(&trusted.id);
-        let (view, join) = View::start(&self.identity, trusted);
+        let (view, join) = View::start(&self.identity, trusted, wants);
         self.view = Some(view);
         Ok(Some(join))
     }
@@ -699,7 +711,7 @@ impl Connection {
         if !std::mem::take(&mut self.fleet.unsettled) {
             return Ok(commands);
         }
-        let wanted = |machine: &Machine| self.fleet.wants(machine) && self.wanted.as_ref() != Some(&machine.id);
+        let wanted = |machine: &Machine| self.fleet.wants(machine) && self.wanted.as_ref().is_none_or(|(id, _)| *id != machine.id);
         let missing: Vec<Machine> = self
             .machines
             .iter()
@@ -722,7 +734,7 @@ impl Connection {
             match self.trusted(&machine).await? {
                 None => {}
                 Some(Ok(trusted)) => {
-                    let (view, join) = View::start_numbers(&self.identity, trusted);
+                    let (view, join) = View::start(&self.identity, trusted, Wants::Numbers);
                     self.fleet.views.insert(machine.id, view);
                     commands.push(join);
                 }
@@ -744,7 +756,7 @@ impl Connection {
     }
 
     async fn refuse(&mut self, reason: String) -> Result<(), End> {
-        self.refused = self.machines.iter().find(|machine| Some(&machine.id) == self.wanted.as_ref()).map(admission);
+        self.refused = self.machines.iter().find(|machine| self.wanted.as_ref().is_some_and(|(id, _)| *id == machine.id)).map(admission);
         self.tell(News::Refused(reason)).await
     }
 

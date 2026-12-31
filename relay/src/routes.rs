@@ -42,7 +42,7 @@ use crate::protocol::{
 };
 use crate::registry::{
     Answer, DashboardHandle, DeviceInfo, DeviceOutbound, Outbound, RESTART_GRACE, Registry, StepUp, StreamDisplays, StreamQuality,
-    in_parts,
+    Wants, in_parts,
 };
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -828,12 +828,18 @@ async fn handle_dashboard(
         METRICS.received(Peer::Dashboard, text.len());
         line.sent(text.len());
         match serde_json::from_str::<DashboardCommand>(&text) {
-            Ok(DashboardCommand::StartView { device_id, join, numbers }) => {
+            Ok(DashboardCommand::StartView { device_id, join, numbers, screen }) => {
                 let most = state.limits.of(&state.settings.now(), user_id, limits::VIEWS);
-                if join.decode().is_none() || !registry.start_view_within(dashboard_id, &device_id, join, numbers, most) {
+                let wants = match (numbers, screen) {
+                    (true, _) => Wants::Numbers,
+                    (false, true) => Wants::Screen,
+                    (false, false) => Wants::Tools,
+                };
+                if join.decode().is_none() || !registry.start_view_within(dashboard_id, &device_id, join, wants, most) {
                     let _ = events.send(Outbound::Event(Box::new(DashboardEvent::CaptureEnded { device_id })));
                 }
             }
+            Ok(DashboardCommand::ShowScreen { device_id, on }) => registry.show_screen(dashboard_id, &device_id, on),
             Ok(DashboardCommand::StopView { device_id }) => registry.stop_view(dashboard_id, &device_id),
             Ok(DashboardCommand::Elevate { device_id }) => registry.elevate(dashboard_id, &device_id),
             Ok(DashboardCommand::InstallUpdate { device_id }) => registry.install_update(dashboard_id, &device_id),

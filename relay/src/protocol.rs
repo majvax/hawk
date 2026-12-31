@@ -27,6 +27,10 @@ pub mod feature {
     pub const SAS: &str = "sas";
 }
 
+fn yes() -> bool {
+    true
+}
+
 /// The ones a machine listed that could be names.
 pub fn names(listed: &[String]) -> impl Iterator<Item = &str> {
     let named = |name: &&str| {
@@ -532,7 +536,13 @@ pub enum DashboardCommand {
         /// started for it and it isn't watching anyone.
         #[serde(default)]
         numbers: bool,
+        /// False to open the machine for the rest of it, a terminal say, with
+        /// nothing captured until [`DashboardCommand::ShowScreen`].
+        #[serde(default = "yes")]
+        screen: bool,
     },
+    /// Turns the picture of an open view on or off, and nothing else of it.
+    ShowScreen { device_id: String, on: bool },
     StopView { device_id: String },
     /// Asks for input, files and shells on the view of this machine, which
     /// takes a recently proved second factor; answered with an elevation.

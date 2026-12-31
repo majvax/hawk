@@ -105,8 +105,15 @@ class FakeClient implements Client {
   String? session() => 'the session';
 
   @override
-  void watch({required String machine, required bool screen}) =>
-      calls.add('watch $machine${screen ? '' : ' without its screen'}');
+  void watch({required String machine, required Wants wants}) => calls.add(switch (wants) {
+    Wants.screen => 'watch $machine',
+    Wants.tools => 'watch $machine without its screen',
+    Wants.numbers => 'look at $machine',
+  });
+
+  @override
+  void showScreen({required String machine, required bool shown}) =>
+      calls.add('${shown ? 'show' : 'hide'} the screen of $machine');
 
   /// The messages to the machine's shells, taken out as they're read.
   final shell = <(int, Map<String, Object?>, String)>[];

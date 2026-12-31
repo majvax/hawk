@@ -798,6 +798,10 @@ impl Agent {
             }
             Command::StartCapture {} => {
                 views.wanted = true;
+                // Again, for someone who only now turned the screen on.
+                if let Some(screen) = &views.screen {
+                    screen.keyframe();
+                }
                 Ok(())
             }
             Command::StopCapture {} => {

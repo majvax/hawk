@@ -2816,7 +2816,7 @@ void main() {
       final client = await open(tester, size, few);
       await press(tester, 'Living room PC');
       await press(tester, 'ANALYTICS');
-      expect(client.calls.last, 'watch Living room PC without its screen');
+      expect(client.calls.last, 'look at Living room PC');
       client.events.add(watching);
       await tester.pumpAndSettle();
       expect(client.calls, containsAllInOrder(['metrics 1', 'metrics 3 5m']));
@@ -2853,14 +2853,14 @@ void main() {
       await press(tester, 'CONNECT');
       expect(client.calls.where((call) => call == 'stop' || call.startsWith('watch')), [
         'stop',
-        isNot(contains('without')),
+        'watch Living room PC',
       ]);
       client.calls.clear();
       await tester.tap(find.byIcon(Icons.arrow_back).last);
       await tester.pumpAndSettle();
-      expect(client.calls.where((call) => call == 'stop' || call.startsWith('watch')), [
+      expect(client.calls.where((call) => call == 'stop' || call.startsWith('look')), [
         'stop',
-        'watch Living room PC without its screen',
+        'look at Living room PC',
       ]);
     }, variant: TargetPlatformVariant.only(platform));
 
@@ -3952,6 +3952,20 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     return (client, shell);
   }
+
+  testWidgets('a terminal alone has nothing captured until its screen is asked for', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('hawk/video'), (_) async => 1);
+    final client = await open(tester, desktop, [machine('Living room PC')]);
+    await press(tester, 'Living room PC');
+    await press(tester, 'TERMINAL');
+    expect(client.calls.where((call) => call.contains('screen')), ['watch Living room PC without its screen']);
+    client.calls.clear();
+    for (final pane in ['Screen', 'Terminal', 'Screen']) {
+      await tester.tap(find.byTooltip(pane));
+      await tester.pumpAndSettle();
+    }
+    expect(client.calls, ['show the screen of Living room PC']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('a terminal on a phone, with the keys it lacks', (tester) async {
     final (client, _) = await openTerminal(tester, phone, 'linux-box');

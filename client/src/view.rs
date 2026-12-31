@@ -8,7 +8,7 @@ use serde::Deserialize;
 
 use crate::account::Identity;
 use crate::fleet::Permissions;
-use crate::protocol::{Answer, Command, Display, Event, InputEvent, PowerAction};
+use crate::protocol::{Answer, Command, Display, Event, InputEvent, PowerAction, Wants};
 use crate::session::{Frame, Message, Reply, Request, SessionError, ViewSession};
 use crate::trust::TrustedMachine;
 
@@ -72,17 +72,10 @@ pub struct View {
 
 impl View {
     /// Also gives the command that asks the machine for it.
-    pub fn start(identity: &Identity, machine: TrustedMachine) -> (Self, Command) {
+    pub fn start(identity: &Identity, machine: TrustedMachine, wants: Wants) -> (Self, Command) {
         let session = ViewSession::start(identity, machine);
-        let command = Command::start_view(session.machine_id(), session.join().clone());
+        let command = Command::start_view(session.machine_id(), session.join().clone(), wants);
         (Self { session, waiting: VecDeque::new(), display: None }, command)
-    }
-
-    /// Only for how the machine is doing ([`Request::Metrics`]).
-    pub fn start_numbers(identity: &Identity, machine: TrustedMachine) -> (Self, Command) {
-        let (view, _) = Self::start(identity, machine);
-        let command = Command::start_numbers(view.machine_id(), view.session.join().clone());
-        (view, command)
     }
 
     pub fn machine_id(&self) -> &str {

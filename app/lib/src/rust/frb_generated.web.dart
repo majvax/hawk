@@ -404,6 +404,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Waits dco_decode_waits(dynamic raw);
 
   @protected
+  Wants dco_decode_wants(dynamic raw);
+
+  @protected
   WhoCanJoin dco_decode_who_can_join(dynamic raw);
 
   @protected
@@ -823,6 +826,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Waits sse_decode_waits(SseDeserializer deserializer);
+
+  @protected
+  Wants sse_decode_wants(SseDeserializer deserializer);
 
   @protected
   WhoCanJoin sse_decode_who_can_join(SseDeserializer deserializer);
@@ -1330,6 +1336,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_waits(Waits self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_wants(Wants self, SseSerializer serializer);
 
   @protected
   void sse_encode_who_can_join(WhoCanJoin self, SseSerializer serializer);

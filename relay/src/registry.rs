@@ -122,12 +122,22 @@ struct Dashboard {
     access: HashMap<String, MachineRow>,
 }
 
+/// What a view is opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wants {
+    /// The machine, with its screen if they may watch it.
+    Screen,
+    /// The machine without its screen, for now.
+    Tools,
+    /// Only its numbers and its config, or a script: that's not watching anyone.
+    Numbers,
+}
+
 struct Viewer {
     frames: mpsc::Sender<Bytes>,
     email: String,
-    // Whether this viewer watches the screen. One with a terminal and files
-    // only neither starts capture nor gets frames (which it couldn't decrypt
-    // anyway: the machine never gives it the stream key).
+    // Whether this viewer watches the screen. One that may not, or has only
+    // a terminal open, neither starts capture nor gets frames.
     video: bool,
     // Here for the machine's analytics or a script alone, like a page with
     // all the machines on it.
@@ -247,6 +257,13 @@ pub const RESTART_GRACE: i64 = 10 * 60;
 impl Device {
     fn send(&self, command: DeviceCommand) {
         let _ = self.outbound.send(DeviceOutbound::Command(command));
+    }
+
+    fn stop_unwatched(&mut self) {
+        if !self.viewers.values().any(|viewer| viewer.video) {
+            self.send(DeviceCommand::StopCapture);
+            self.stream = Stream::default();
+        }
     }
 }
 
@@ -392,9 +409,8 @@ impl Inner {
         let Some(device) = self.devices.get_mut(machine_id) else { return false };
         let Some(left) = device.viewers.remove(&dashboard) else { return false };
         device.send(DeviceCommand::ViewerLeft { viewer: dashboard });
-        if left.video && !device.viewers.values().any(|viewer| viewer.video) {
-            device.send(DeviceCommand::StopCapture);
-            device.stream = Stream::default();
+        if left.video {
+            device.stop_unwatched();
         }
         if let Some(event) = left.log.ended(auth::now()) {
             self.record(event);
@@ -741,7 +757,8 @@ impl Registry {
 
     #[cfg(test)]
     pub fn start_view(&self, dashboard_id: DashboardId, machine_id: &str, join: SignedView, numbers: bool) -> bool {
-        self.start_view_within(dashboard_id, machine_id, join, numbers, 0)
+        let wants = if numbers { Wants::Numbers } else { Wants::Screen };
+        self.start_view_within(dashboard_id, machine_id, join, wants, 0)
     }
 
     /// The first viewer makes the machine start capturing; later viewers just
@@ -755,13 +772,14 @@ impl Registry {
         dashboard_id: DashboardId,
         machine_id: &str,
         join: SignedView,
-        numbers: bool,
+        wants: Wants,
         most: u32,
     ) -> bool {
+        let numbers = wants == Wants::Numbers;
         let mut inner = self.lock();
         let Some(dashboard) = inner.dashboards.get(&dashboard_id) else { return false };
         let Some(row) = dashboard.access.get(machine_id) else { return false };
-        if !row.may(|may| if numbers { may.has_health() || may.has_shells() } else { !may.is_empty() }) {
+        if !row.may(|may| if numbers { may.has_health() || may.has_shells() || may.has(may::CONFIG_SEE) } else { !may.is_empty() }) {
             return false;
         }
         if !numbers && most > 0 && inner.views_of(dashboard.handle.user_id, (dashboard_id, machine_id)) >= most as usize {
@@ -772,7 +790,7 @@ impl Registry {
             dashboard.handle.send(DashboardEvent::ViewRejected { device_id: machine_id.to_owned(), reason });
             return true;
         }
-        let video = !numbers && row.has_permission(may::WATCH) && row.has(feature::SCREEN);
+        let video = wants == Wants::Screen && row.may_watch();
         let context = ViewContext::new(dashboard.handle.user_id, &dashboard.handle.client, row);
         // Owners looking at how their own machines do aren't news.
         let log = if numbers && row.is_owner() { ViewLog::quiet(context) } else { ViewLog::new(context) };
@@ -800,6 +818,7 @@ impl Registry {
             .viewers
             .entry(dashboard_id)
             .and_modify(|viewer| {
+                viewer.video |= video;
                 viewer.awaiting_keyframe = true;
                 if elevated && !viewer.elevated {
                     took_control = Some(viewer.log.elevated());
@@ -838,6 +857,30 @@ impl Registry {
             inner.publish(machine_id);
         }
         true
+    }
+
+    /// Turns the picture of this dashboard's view on or off; the rest of it,
+    /// its terminals too, goes on. Nobody watching any more stops capture.
+    pub fn show_screen(&self, dashboard_id: DashboardId, machine_id: &str, on: bool) {
+        let mut inner = self.lock();
+        let Some(dashboard) = inner.dashboards.get(&dashboard_id) else { return };
+        let may = dashboard.access.get(machine_id).is_some_and(MachineRow::may_watch);
+        let Some(device) = inner.devices.get_mut(machine_id) else { return };
+        let Some(viewer) = device.viewers.get_mut(&dashboard_id).filter(|viewer| !viewer.numbers) else { return };
+        if viewer.video == on || (on && !may) {
+            return;
+        }
+        viewer.video = on;
+        viewer.awaiting_keyframe = true;
+        if !on {
+            return device.stop_unwatched();
+        }
+        // Also when it captures already: this one waits for a keyframe.
+        device.send(DeviceCommand::StartCapture { audio: true });
+        let known = [device.stream.event(machine_id), device.stream.displays_event(machine_id)];
+        if let Some(dashboard) = inner.dashboards.get(&dashboard_id) {
+            known.into_iter().flatten().for_each(|event| dashboard.handle.send(event));
+        }
     }
 
     /// What a machine that's about to be added says it has, for the
@@ -1591,7 +1634,10 @@ mod tests {
                 matches!(event, Outbound::Event(event) if matches!(&**event, DashboardEvent::ViewRejected { reason, .. } if reason.contains("2 machines open")))
             })
         };
-        let start = |dashboard, machine, numbers| assert!(registry.start_view_within(dashboard, machine, join(), numbers, 2));
+        let start = |dashboard, machine, numbers| {
+            let wants = if numbers { Wants::Numbers } else { Wants::Tools };
+            assert!(registry.start_view_within(dashboard, machine, join(), wants, 2));
+        };
         start(one, "m1", false);
         start(one, "m3", true);
         start(two, "m2", false);
@@ -2706,11 +2752,13 @@ mod tests {
         assert!(next(&mut device_rx).is_none(), "nothing to stop");
     }
 
-    /// What scripts it runs is for those who may have a shell, and so is a
-    /// view for nothing else, with or without the machine's numbers.
+    /// What scripts it runs is for those who may have a shell. A view without
+    /// watching is for them too, and for those who see its numbers or config.
     #[test]
     fn scripts_go_where_shells_may() {
         for (role, may) in [(OWNER, true), (DEV, true), (CONTROL, false), (VIEW, false)] {
+            let opens = may || row(role).has_permission(may::CONFIG_SEE);
+            assert_eq!(opens, role != VIEW);
             let registry = Registry::default();
             let (handle, mut events) = handle(1);
             let dashboard = registry.add_dashboard(handle, vec![row(role)]);
@@ -2719,8 +2767,8 @@ mod tests {
             let connection =
                 registry.add_device(MACHINE, 1, DeviceInfo { scripts: scripts.clone(), ..DeviceInfo::default() }, outbound);
             assert_eq!(last_view(&mut events).unwrap().scripts, if may { scripts } else { Vec::new() });
-            assert_eq!(registry.start_view(dashboard, MACHINE, join(), true), may);
-            assert_eq!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerJoin { .. })), may);
+            assert_eq!(registry.start_view(dashboard, MACHINE, join(), true), opens);
+            assert_eq!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerJoin { .. })), opens);
             assert_eq!(registry.shell(dashboard, MACHINE, "sealed".to_owned()), may);
             registry.remove_device(MACHINE, connection, auth::now());
             assert!(last_view(&mut events).unwrap().scripts.is_empty());
@@ -2752,6 +2800,61 @@ mod tests {
         registry.stop_view(watcher, MACHINE);
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerLeft { .. })));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::StopCapture)));
+    }
+
+    /// A terminal on its own has nothing captured. The screen comes and goes
+    /// beside it, in the same view.
+    #[test]
+    fn a_view_shows_the_screen_only_when_asked() {
+        let registry = Registry::default();
+        let (handle, mut events) = handle(1);
+        let dashboard = registry.add_dashboard(handle, vec![row(OWNER)]);
+        let (outbound, mut device_rx) = mpsc::unbounded_channel();
+        registry.add_device(MACHINE, 1, DeviceInfo { protocol: CONFIG_PROTOCOL, ..DeviceInfo::default() }, outbound);
+        registry.show_screen(dashboard, MACHINE, true);
+        assert!(next(&mut device_rx).is_none(), "there's no view to show it in");
+
+        assert!(registry.start_view_within(dashboard, MACHINE, join(), Wants::Tools, 0));
+        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerJoin { .. })));
+        assert_eq!(last_view(&mut events).unwrap().viewers.unwrap().len(), 1, "it's open all the same");
+        assert!(registry.shell(dashboard, MACHINE, "sealed".to_owned()));
+        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::Shell { .. })));
+
+        for _ in 0..2 {
+            registry.show_screen(dashboard, MACHINE, true);
+            registry.show_screen(dashboard, MACHINE, true);
+            assert!(matches!(next(&mut device_rx), Some(DeviceCommand::StartCapture { audio: true })));
+            assert!(next(&mut device_rx).is_none(), "once is enough");
+            registry.show_screen(dashboard, MACHINE, false);
+            assert!(matches!(next(&mut device_rx), Some(DeviceCommand::StopCapture)));
+        }
+        registry.stop_view(dashboard, MACHINE);
+        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerLeft { .. })));
+        assert!(next(&mut device_rx).is_none(), "it had stopped already");
+    }
+
+    #[test]
+    fn hiding_the_screen_leaves_it_to_the_others() {
+        let (registry, watcher, mut device_rx, _events) = watching(CONTROL);
+        let (handle, _their_events) = handle(1);
+        let owner = registry.add_dashboard(handle, vec![row(OWNER)]);
+        assert!(registry.start_view_within(owner, MACHINE, join(), Wants::Tools, 0));
+        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerJoin { .. })));
+        // It captures already, but this one needs a keyframe.
+        registry.show_screen(owner, MACHINE, true);
+        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::StartCapture { .. })));
+        registry.show_screen(owner, MACHINE, false);
+        assert!(next(&mut device_rx).is_none());
+        registry.show_screen(watcher, MACHINE, false);
+        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::StopCapture)));
+
+        // Nor is it for those who may not watch.
+        let (guest, _guest_events) = self::handle(3);
+        let guest = registry.add_dashboard(guest, vec![MachineRow { owner_id: 1, ..row(DEV) }]);
+        assert!(registry.start_view_within(guest, MACHINE, join(), Wants::Tools, 0));
+        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerJoin { .. })));
+        registry.show_screen(guest, MACHINE, true);
+        assert!(next(&mut device_rx).is_none());
     }
 
     #[test]
@@ -2795,6 +2898,14 @@ mod tests {
         registry.stop_view(dashboard, MACHINE);
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerLeft { .. })));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::StopCapture)));
+
+        // Its config is seen the same way, without the numbers too.
+        let (reader, _reader_events) = self::handle(2);
+        let reader = registry.add_dashboard(reader, vec![row("config.see")]);
+        assert!(registry.start_view(reader, MACHINE, join(), true));
+        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ViewerJoin { .. })));
+        assert!(registry.config_get(reader, MACHINE, "sealed".into()));
+        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::ConfigGet { .. })));
 
         // Without the right to the numbers there's nothing to start.
         let (guest, _guest_events) = self::handle(2);

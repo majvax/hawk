@@ -24,7 +24,7 @@ use hawk_client::api::{Api, LogIn, RelayAddress};
 use hawk_client::crypto::{from_base64, sha256, to_base64};
 use hawk_client::enrollment::Code;
 use hawk_client::results::{Handed, Key, Part};
-use hawk_client::protocol::{Answer, Command, Event, Machine};
+use hawk_client::protocol::{Answer, Command, Event, Machine, Wants};
 use hawk_client::session::{Frame, Message, Reply, Request};
 use hawk_client::setup_file::Contents;
 use hawk_client::socket::{self, Incoming, Receiver, Sender};
@@ -159,7 +159,7 @@ impl Viewer {
         .await;
         let list = fleets::read(api, machine.fleet.as_ref().unwrap(), None, 0).await.unwrap();
         let pinned = Some(from_base64(&list.fleet.owner).unwrap());
-        let (view, join) = View::start(me, trust::check(me, &machine, &list.fleet, pinned.as_deref()).unwrap());
+        let (view, join) = View::start(me, trust::check(me, &machine, &list.fleet, pinned.as_deref()).unwrap(), Wants::Screen);
         sender.send(&join).await.unwrap();
         sender.send(&Command::elevate(&machine.id)).await.unwrap();
         let mut viewer = Self { sender, receiver, view, machine: machine.id.clone() };
