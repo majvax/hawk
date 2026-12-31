@@ -345,6 +345,16 @@ abstract class Client implements RustOpaqueInterface {
   /// Who that machine is shared with, by address.
   Future<List<Share>> shares({required String fleet, required String machine});
 
+  /// To one of the machine's accounts, with its password: for its files, or
+  /// else its shells. It counts until the view ends. Answered with
+  /// [`AppEvent::SignedIn`].
+  void signIn({
+    required bool files,
+    required String id,
+    required String account,
+    required String password,
+  });
+
   /// Makes the account the invite link is for, or one without a link where
   /// people can join. Signs in to it, or says what it waits for. `note` is
   /// for whoever approves it.
@@ -502,6 +512,14 @@ sealed class AppEvent with _$AppEvent {
     required String header,
     required Uint8List data,
   }) = AppEvent_Shell;
+
+  /// What came of [`Client::sign_in`]: the account by the name to ask for it
+  /// with, or what's wrong.
+  const factory AppEvent.signedIn({
+    required String id,
+    required String account,
+    String? problem,
+  }) = AppEvent_SignedIn;
 
   /// The machine's drop folder, and what's on its way there and back.
   const factory AppEvent.files({required FilesNow files}) = AppEvent_Files;

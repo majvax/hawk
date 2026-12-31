@@ -185,10 +185,12 @@ class Entry extends StatelessWidget {
     this.onChanged,
     this.onSubmitted,
     this.enabled = true,
+    this.secret = false,
   });
 
   final TextEditingController controller;
   final String label;
+  final bool secret;
   final String? hint;
   final TextInputType? keyboard;
   final ValueChanged<String>? onChanged;
@@ -203,6 +205,7 @@ class Entry extends StatelessWidget {
       child: TextField(
         controller: controller,
         enabled: enabled,
+        obscureText: secret,
         autocorrect: false,
         enableSuggestions: false,
         keyboardType: keyboard,

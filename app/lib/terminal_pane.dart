@@ -52,17 +52,41 @@ class _TerminalPaneState extends State<TerminalPane> {
     var choice = offered?.settle(Shells.picked(widget.machine), any: _shells.anyAccount);
     if (offered != null && choice != null) {
       final only = offered.shells.length == 1 && offered.shells.single.accounts.length == 1;
-      if (!only || _shells.anyAccount || offered.shells.single.bits.length > 1) {
+      if (!only || _shells.anyAccount || _shells.signIn != null || offered.shells.single.bits.length > 1) {
         choice = await showDialog<ShellChoice>(
           context: context,
-          builder: (_) => _ShellDialog(choices: offered, first: choice!, any: _shells.anyAccount),
+          builder: (_) =>
+              _ShellDialog(choices: offered, first: choice!, any: _shells.anyAccount, signIn: _shells.signIn),
         );
         if (choice == null) return;
-        Shells.pick(widget.machine, choice);
+        // One they signed in to is for this visit.
+        final next = offered.settle(choice, any: _shells.anyAccount);
+        if (next == choice) Shells.pick(widget.machine, choice);
       }
     }
     _show(_shells.open(choice));
   }
+
+  /// With nothing else to open: in the terminal's place.
+  Widget _signIn(SignIn signIn) => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        spacing: 16,
+        children: [
+          const Text(
+            'Sign in to one of the computer\'s accounts to open a shell as it.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Hawk.fg2),
+          ),
+          SignInEntry(
+            onSignIn: signIn,
+            onDone: (account) => _show(_shells.open((shell: 'default', account: account, bits: null))),
+          ),
+        ],
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -78,9 +102,12 @@ class _TerminalPaneState extends State<TerminalPane> {
           ?status,
           Expanded(
             child: active == null || active.state == ShellState.failed
-                ? Center(
-                    child: Text(active == null ? _emptyText() : '', style: const TextStyle(color: Hawk.fg2)),
-                  )
+                ? switch (_shells.signIn) {
+                    final signIn? when _shells.choices?.shells.isEmpty ?? false => _signIn(signIn),
+                    _ => Center(
+                      child: Text(active == null ? _emptyText() : '', style: const TextStyle(color: Hawk.fg2)),
+                    ),
+                  }
                 : _terminal(active),
           ),
           if (active != null && Hawk.isTouch(context)) _keys(active),
@@ -327,12 +354,13 @@ const _colors = TerminalTheme(
 
 /// Which shell to open, as whom: only what the machine offers.
 class _ShellDialog extends StatefulWidget {
-  const _ShellDialog({required this.choices, required this.first, required this.any});
+  const _ShellDialog({required this.choices, required this.first, required this.any, required this.signIn});
 
   final ShellChoices choices;
 
   /// They may name an account that isn't in the list.
   final bool any;
+  final SignIn? signIn;
   final ShellChoice first;
 
   @override
@@ -375,7 +403,7 @@ class _ShellDialogState extends State<_ShellDialog> {
             children: [
               for (final option in choices.shells)
                 _row(option.name, option.id == shell, (shell: option.id, account: account, bits: bits)),
-              if (option.accounts.length > 1 || widget.any || account != 'user') ...[
+              if (option.accounts.length > 1 || widget.any || widget.signIn != null || account != 'user') ...[
                 _heading('Run as'),
                 for (final one in [...option.accounts, if (!option.accounts.contains(account)) account])
                   _row(accountLabel(one, choices.accounts), one == account, (shell: shell, account: one, bits: bits)),
@@ -385,6 +413,14 @@ class _ShellDialogState extends State<_ShellDialog> {
                   padding: const EdgeInsets.only(top: 6),
                   child: AccountEntry(controller: _name, button: 'Use', onDone: _use),
                 ),
+              if (widget.signIn case final signIn?) ...[
+                _heading('Or another account, with its password'),
+                SignInEntry(
+                  onSignIn: signIn,
+                  button: 'Sign in and open',
+                  onDone: (account) => Navigator.pop(context, (shell: shell, account: account, bits: bits)),
+                ),
+              ],
               if (option.bits.length > 1) ...[
                 _heading('Architecture'),
                 for (final one in option.bits)

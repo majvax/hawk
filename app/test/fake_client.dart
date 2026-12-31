@@ -123,6 +123,13 @@ class FakeClient implements Client {
   @override
   void listFiles() => calls.add('list files');
 
+  /// What was given to sign in to the machine's accounts with.
+  final signIns = <({bool files, String id, String account, String password})>[];
+
+  @override
+  void signIn({required bool files, required String id, required String account, required String password}) =>
+      signIns.add((files: files, id: id, account: account, password: password));
+
   @override
   void chooseFiles({required String account}) => calls.add('files of $account');
 
@@ -552,7 +559,7 @@ Machine machine(
   hasShell: true,
   hasFiles: hasScreen,
   canShell: hasAsAny(_allowed(permissions, added), 'terminal.open'),
-  canUseFiles: hasScreen && has(_allowed(permissions, added), 'files.send@user'),
+  canUseFiles: hasScreen && hasAsAny(_allowed(permissions, added), 'files.send'),
   canPower: hasScreen && has(_allowed(permissions, added), 'power.lock'),
   canSleep: true,
   canHibernate: false,

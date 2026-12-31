@@ -3903,6 +3903,101 @@ void main() {
     await picture(tester, 'terminal-desktop');
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  for (final (name, size) in const [('phone', phone), ('desktop', desktop)]) {
+    testWidgets('an account is signed in to with its password, on a $name', (tester) async {
+      const permissions = ['terminal.open@password', 'files.see@password', 'files.get@password', 'files.send@password'];
+      final client = await open(tester, size, [machine('web-01', permissions: permissions)]);
+      if (find.text('TERMINAL').evaluate().isEmpty) {
+        await tester.tap(find.text('web-01').first);
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.text('TERMINAL').first);
+      await tester.pumpAndSettle();
+      client.events
+        ..add(const AppEvent.elevated(elevated: true))
+        ..add(
+          const AppEvent.watching(
+            permissions: permissions,
+            shell: true,
+            clipboard: false,
+            pictures: false,
+            files: true,
+            metrics: false,
+          ),
+        );
+      await tester.pump();
+      await tester.pump();
+      Map<String, Object?> choices(List<String> accounts) => {
+        'accounts': [
+          for (final name in accounts) {'id': 'account:$name', 'name': name},
+        ],
+        'shells': [
+          if (accounts.isNotEmpty)
+            {
+              'id': 'default',
+              'name': 'bash',
+              'accounts': [for (final name in accounts) 'account:$name'],
+              'bits': <int>[],
+            },
+        ],
+        'running': <Object?>[],
+        'keep_minutes': 480,
+      };
+      void offer(List<String> accounts) => client.events.add(
+        AppEvent.shell(
+          op: ShellOp.choices,
+          header: jsonEncode({'id': 'list'}),
+          data: utf8.encode(jsonEncode(choices(accounts))),
+        ),
+      );
+      offer(const []);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Sign in to one of the computer\'s accounts'), findsOneWidget);
+
+      Future<void> give(String password) async {
+        await tester.enterText(find.byType(TextField).at(1), password);
+        await tester.pump();
+        await tester.tap(find.text('SIGN IN'));
+        await tester.pump();
+        expect(find.text('CHECKING…'), findsOneWidget);
+      }
+
+      await tester.enterText(find.byType(TextField).first, 'Kim');
+      await give('wrong');
+      const problem = 'that name or password is wrong, or the computer doesn\'t let it be used this way';
+      final asked = client.signIns.removeLast();
+      expect((asked.files, asked.account, asked.password), (false, 'account:Kim', 'wrong'));
+      client.events.add(AppEvent.signedIn(id: asked.id, account: asked.account, problem: problem));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('That name or password is wrong'), findsOneWidget);
+      await picture(tester, 'account-password-$name');
+
+      await give('right');
+      client.shell.clear();
+      client.events.add(AppEvent.signedIn(id: client.signIns.removeLast().id, account: 'account:kim'));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        [for (final (op, header, _) in client.shell.take(2)) (op, header['account'])],
+        [(ShellOp.list, null), (ShellOp.open, 'account:kim')],
+      );
+      // Nothing's kept for the next visit, when it takes the password again.
+      expect(Shells.picked('web-01'), isNull);
+
+      await tester.tap(find.bySemanticsLabel('Files').first);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'kim');
+      await give('right');
+      final files = client.signIns.removeLast();
+      expect(files.files, isTrue);
+      client.events.add(AppEvent.signedIn(id: files.id, account: 'account:kim'));
+      await tester.pumpAndSettle();
+      expect(client.calls.last, 'files of account:kim');
+      client.events.add(const AppEvent.offline());
+      await tester.pumpAndSettle();
+    }, variant: TargetPlatformVariant.only(name == 'phone' ? TargetPlatform.android : TargetPlatform.linux));
+  }
+
   testWidgets('nothing to confirm: the shell opens at once, again after a drop too', (tester) async {
     final client = await open(tester, phone, few);
     await tester.tap(find.text('linux-box').first);

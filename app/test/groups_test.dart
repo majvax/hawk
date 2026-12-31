@@ -180,6 +180,9 @@ void main() {
       phrases(['*', '*@any', '*@system']).first,
       'open a terminal, run scripts and end processes as System and any account',
     );
+    expect(phrases(['terminal.open@password', 'terminal.open@user']), [
+      'open a terminal as any account they know the password of and the signed-in user',
+    ]);
     expect(said('Ana', ['terminal.open@any'], 14), 'This lets Ana open a terminal as any account on 14 machines.');
     expect(said('Ana', [], 2), 'This lets Ana see 2 machines in their list, and no more.');
   });

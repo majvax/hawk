@@ -57,6 +57,15 @@ class ScriptForm {
   final script = TextEditingController(), name = TextEditingController();
   int minutes = 10;
   String account = 'user';
+
+  /// With which account it was given, and only until this is sent.
+  (String, String)? _secret;
+  String? get password => _secret?.$1 == account ? _secret?.$2 : null;
+  Future<String> usePassword(String account, String password) async {
+    _secret = (account, password);
+    return account;
+  }
+
   Duration wait = _waits.first.$1;
 
   /// The kind chosen, if any was.
@@ -133,6 +142,7 @@ class ScriptForm {
     name.clear();
     minutes = 10;
     account = 'user';
+    _secret = null;
     scheduled = false;
     when = const When();
     catchUp = true;
@@ -916,8 +926,14 @@ class _Composer extends StatelessWidget {
         offered.where((language) => language.id == form.language).firstOrNull ?? offered.firstOrNull ?? languages.first;
     final account = form.account;
     final scheduled = form.scheduled;
-    String? why(Machine machine) =>
-        unable(machine, language: kind.id, account: account, scheduled: scheduled, takes: takes(machine));
+    String? why(Machine machine) => unable(
+      machine,
+      language: kind.id,
+      account: account,
+      password: form.password,
+      scheduled: scheduled,
+      takes: takes(machine),
+    );
     final editing = form.editing;
     // One that's offline keeps the schedule as it was.
     final remove = [
@@ -958,6 +974,7 @@ class _Composer extends StatelessWidget {
           language: kind.id,
           minutes: form.minutes,
           account: account,
+          password: form.password,
           script: script,
           wait: form.wait,
           machines: targets,
@@ -1064,8 +1081,18 @@ class _Composer extends StatelessWidget {
             value: account,
             any: machines.any((machine) => machine.may('scripts.run@any')),
             onChanged: (account) => _change(() => form.account = account),
+            onSignIn: machines.any((machine) => withPassword(machine.permissions, 'scripts.run'))
+                ? form.usePassword
+                : null,
+            signInButton: 'Use it',
           ),
         ),
+        if (form.password != null)
+          const Text(
+            'Each machine checks the password when the script is sent. It isn\'t kept, so it\'s only for machines that '
+            'are on, and not for schedules.',
+            style: TextStyle(color: Hawk.fg2, height: 1.5),
+          ),
         if (editing == null)
           _named(
             'When',

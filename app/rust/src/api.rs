@@ -29,7 +29,7 @@ use crate::files::{self, Files};
 use crate::frb_generated::StreamSink;
 use crate::pictures;
 use crate::vault;
-use crate::view::{self, Screen};
+use crate::view::{self, SIGN_IN, Screen};
 
 fn metrics_header(range: Option<String>) -> serde_json::Value {
     range.map_or(json!({}), |range| json!({ "range": range }))
@@ -165,6 +165,9 @@ pub enum AppEvent {
     /// From the machine's shells: an op, a JSON header and bytes, as in
     /// agent/windows/service/shell.hpp.
     Shell { op: u8, header: String, data: Vec<u8> },
+    /// What came of [`Client::sign_in`]: the account by the name to ask for it
+    /// with, or what's wrong.
+    SignedIn { id: String, account: String, problem: Option<String> },
     /// The machine's drop folder, and what's on its way there and back.
     Files { files: FilesNow },
     /// The machine's clipboard: asked for, or pushed because its owner lets
@@ -1761,6 +1764,16 @@ impl Client {
         let header: serde_json::Value = serde_json::from_str(&header)?;
         view::act(&self.connection, move |view| view.message(Request::Shell, op, &header, &data));
         Ok(())
+    }
+
+    /// To one of the machine's accounts, with its password: for its files, or
+    /// else its shells. It counts until the view ends. Answered with
+    /// [`AppEvent::SignedIn`].
+    #[frb(sync)]
+    pub fn sign_in(&self, files: bool, id: String, account: String, password: String) {
+        let channel = if files { Request::File } else { Request::Shell };
+        let header = serde_json::json!({ "id": id, "account": account });
+        view::act(&self.connection, move |view| view.message(channel, SIGN_IN, &header, password.as_bytes()));
     }
 
     /// Proves the second factor again, then asks for input to get through.

@@ -244,6 +244,10 @@ pub async fn run_scripts(mut news: Receiver<News>, report: impl Fn(ScriptEvent) 
     }
 }
 
+/// Of agent/linux/src/sign_in.rs, on both the shells' channel and the files'.
+pub const SIGN_IN: u8 = 64;
+const SIGNED_IN: u8 = 65;
+
 /// What became of a picture that isn't on its way any more.
 fn end_pictures(screen: &Mutex<Screen>) -> Option<AppEvent> {
     let mut screen = lock(screen);
@@ -308,6 +312,10 @@ fn on_news(
                 shell: answer.shell,
                 metrics: answer.analytics,
             })
+        }
+        News::View(Update::Message(Reply::Shell | Reply::File, message)) if message.op == SIGNED_IN => {
+            let text = |name: &str| message.header[name].as_str().map(str::to_owned);
+            Some(AppEvent::SignedIn { id: text("id")?, account: text("account")?, problem: text("problem") })
         }
         News::View(Update::Message(Reply::Shell, message)) => {
             Some(AppEvent::Shell { op: message.op, header: message.header.to_string(), data: message.data })
