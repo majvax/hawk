@@ -6,15 +6,12 @@
 For each channel the release goes to (a plain version: stable and beta; one
 with a suffix like -rc.1: beta only) this writes, into the same folder:
 
-  hawk-<channel>.json   what hawk-setup reads: every artifact with its
+  hawk-<channel>.json   what hawk-setup and the app read: every artifact with its
                         SHA-256 and size. Signed later, offline, by
                         release-sign.py: the one signature covers them all.
-  app-<channel>.json    the same release in the format the desktop app's
-                        updater (Tauri) reads. Its signature field is filled
-                        in by release-sign.py.
 
-a PKGBUILD for Arch Linux (from packaging/arch/PKGBUILD.in, with the
-.deb's checksum), and SHA256SUMS for people checking downloads by hand.
+a PKGBUILD of the app for Arch Linux (from packaging/arch/PKGBUILD.in, with
+its archive's checksum), and SHA256SUMS for people checking downloads by hand.
 
 Artifacts are recognised by name (see ARTIFACTS); a release missing one is
 refused, so a half-built release never goes out. --only names the artifacts of
@@ -36,7 +33,7 @@ ARTIFACTS = {
     "setup-windows-x64": "hawk-setup-{v}-windows-x64.exe",
     "app-windows-x64": "hawk-app-{v}-windows-x64-setup.exe",
     "app-linux-x64": "hawk-app-{v}-linux-x64.AppImage",
-    "app-linux-x64-deb": "hawk-app-{v}-linux-x64.deb",
+    "app-linux-x64-tar": "hawk-app-{v}-linux-x64.tar.gz",
     "relay-linux-x64": "hawk-relay-{v}-linux-x64.tar.gz",
     "relay-linux-arm64": "hawk-relay-{v}-linux-arm64.tar.gz",
     "setup-linux-x64": "hawk-setup-{v}-linux-x64",
@@ -45,9 +42,6 @@ ARTIFACTS = {
     "agent-linux-arm64": "hawk-agent-{v}-linux-arm64",
     "dashboard": "hawk-dashboard-{v}.tar.gz",
 }
-# The app's updater platforms (Tauri's names) -> their artifact. Keep in
-# step with APP_FILES in release-sign.py, which signs them.
-APP_PLATFORMS = {"windows-x86_64": "app-windows-x64", "linux-x86_64": "app-linux-x64"}
 
 
 def sha256(path: Path) -> str:
@@ -106,31 +100,19 @@ def main() -> None:
             "artifacts": artifacts,
         }
         (args.folder / f"hawk-{channel}.json").write_text(json.dumps(manifest, indent=2) + "\n")
-        if args.only:
-            continue
-        app = {
-            "version": version,
-            "notes": f"Hawk {version}: {notes}",
-            "pub_date": released_at,
-            "platforms": {
-                platform: {"signature": "", "url": artifacts[artifact]["url"]}
-                for platform, artifact in APP_PLATFORMS.items()
-            },
-        }
-        (args.folder / f"app-{channel}.json").write_text(json.dumps(app, indent=2) + "\n")
 
     if args.only:
         print(f"manifests for {', '.join(channels)}, for a test: {', '.join(artifacts)}")
         return
 
-    # Arch Linux: a PKGBUILD for the .deb, its checksum filled in.
+    # Arch Linux: a PKGBUILD for the app, its archive's checksum filled in.
     template = Path(__file__).resolve().parents[2] / "packaging" / "arch" / "PKGBUILD.in"
     pkgbuild = (
         template.read_text()
         .replace("@PKGVER@", version.replace("-", ""))  # pacman versions have no '-'
         .replace("@VERSION@", version)
         .replace("@REPO@", args.repo)
-        .replace("@SHA256@", artifacts["app-linux-x64-deb"]["sha256"])
+        .replace("@SHA256@", artifacts["app-linux-x64-tar"]["sha256"])
     )
     (args.folder / "PKGBUILD").write_text(pkgbuild, newline="\n")
     sums.append(f"{sha256(args.folder / 'PKGBUILD')}  PKGBUILD")
