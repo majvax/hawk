@@ -326,10 +326,11 @@ List<(String, String)> ownFields(String place, List<String>? own) => [
 
 /// What it comes to, in words, the most that can be done first.
 List<String> phrases(List<String> may) {
-  final whose = ['system', 'any', 'user', for (final name in accountsIn(may)) 'account:$name'];
+  final whose = ['system', 'any', 'password', 'user', for (final name in accountsIn(may)) 'account:$name'];
   String called(String one) => switch (one) {
     'system' => 'System',
     'any' => 'any account',
+    'password' => 'any account they know the password of',
     'user' => 'the signed-in user',
     _ => accountName(one)!,
   };

@@ -55,7 +55,7 @@ void main() {
     expect(ticked(['screen.watch', 'screen.control', 'power.lock'], 'screen.watch', on: false), ['power.lock']);
     // One less than everything is all the others, each by itself.
     expect(ticked(everything, 'machine.rename', on: false).toSet(), {
-      ...all.where((id) => id != 'machine.rename' && !id.endsWith('@user')),
+      ...all.where((id) => id != 'machine.rename' && !id.endsWith('@user') && !id.endsWith('@password')),
     });
     expect(ticked(everything, 'machine.rename', on: true), everything);
     // What there's no tick for stays.
@@ -70,7 +70,7 @@ void main() {
     expect(some, ['terminal.open@user', 'files.get$web', 'files.see$web']);
     expect(
       [for (final section in accountSections(accountsIn(some), everywhere)) section.name],
-      ['As the signed-in user', 'As web', 'As any account', 'As System'],
+      ['As the signed-in user', 'As web', 'As any account, with its password', 'As any account', 'As System'],
     );
     expect(withoutAccount(some, 'web'), ['terminal.open@user']);
     // In "any account" already, and gone with it, like what needed it.
@@ -119,6 +119,21 @@ void main() {
       summary(['terminal.open@user', 'scripts.run@any', 'terminal.open@system']),
       'Terminal and scripts (also as any account, System)',
     );
+    expect(summary(['terminal.open@password']), 'Terminal and scripts (as any account with its password)');
+  });
+
+  test('an account that takes its password', () {
+    const given = ['scripts.run@password', 'scripts.run@account:web', 'terminal.open@any'];
+    bool takes(String name, String account) => takesPassword(given, name, account);
+    expect((takes('scripts.run', 'account:kim'), takes('scripts.run', 'account:web')), (true, false));
+    expect((takes('scripts.run', 'user'), takes('scripts.run', 'system')), (false, false));
+    expect(takes('terminal.open', 'account:kim'), false);
+    expect((withPassword(given, 'scripts.run'), withPassword(given, 'terminal.open')), (true, false));
+    // It's part of "any account", and there's no process ended that way.
+    expect(implied(ticked([], 'terminal.open@any', on: true), 'terminal.open@password'), true);
+    expect(all.where((id) => id.endsWith('@password')), [
+      for (final name in ['terminal.open', 'scripts.run', 'files.see', 'files.get', 'files.send']) '$name@password',
+    ]);
   });
 
   test('what a machine lets this account do', () {

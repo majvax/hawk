@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'accounts.dart';
 import 'displays.dart';
 import 'files_pane.dart';
 import 'full_screen.dart';
@@ -123,6 +124,18 @@ class _ViewPageState extends State<ViewPage> {
 
   /// Whose files are shown.
   String get _account => _files?.account ?? 'user';
+
+  /// With its password, if it takes one: it's only ever chosen once that was
+  /// right.
+  static bool _mayAs(List<String> all, String name, String account) =>
+      has(all, '$name@$account') || takesPassword(all, name, account);
+  bool _canAs(String name, String account) => _mayAs(_permissions, name, account);
+  late final _signIns = {
+    for (final files in [false, true])
+      files: SignIns(
+        (id, account, password) => widget.client.signIn(files: files, id: id, account: account, password: password),
+      ),
+  };
   bool get _canShell => _shellOn && hasAsAny(_permissions, 'terminal.open');
 
   List<PcDisplay> _displays = const [];
@@ -190,6 +203,7 @@ class _ViewPageState extends State<ViewPage> {
     _picturePasted?.complete('the view was closed');
     _asked?.cancel();
     _sasAsked?.cancel();
+    _dropSignIns();
     _lifecycle.dispose();
     unawaited(_events.cancel());
     _releaseAll();
@@ -237,6 +251,12 @@ class _ViewPageState extends State<ViewPage> {
     }
   }
 
+  Future<String> _signInToShell(String account, String password) async {
+    final known = await _signIns[false]!.ask(account, password);
+    _shells.requestChoices();
+    return known;
+  }
+
   void _connectShells() => _shells.connected = _watching && _canShell && _elevated;
 
   void _show(Pane pane) {
@@ -261,6 +281,7 @@ class _ViewPageState extends State<ViewPage> {
         setState(() {
           _permissions = permissions;
           _shells.anyAccount = _can('terminal.open@any');
+          _shells.signIn = withPassword(permissions, 'terminal.open') ? _signInToShell : null;
           _shellOn = shell;
           _clipboard = clipboard;
           _pictures = pictures;
@@ -276,6 +297,10 @@ class _ViewPageState extends State<ViewPage> {
         });
       case AppEvent_Shell(:final op, :final header, :final data):
         _shells.handle(op, header, data);
+      case AppEvent_SignedIn(:final id, :final account, :final problem):
+        for (final asked in _signIns.values) {
+          asked.answer(id: id, account: account, problem: problem);
+        }
       case AppEvent_Files(:final files):
         _downloads.follow(files.transfers);
         _followDrops(files.transfers);
@@ -352,7 +377,14 @@ class _ViewPageState extends State<ViewPage> {
     _quality = null;
     _outputs.value = null;
     _connectShells();
+    _dropSignIns();
   });
+
+  void _dropSignIns() {
+    for (final asked in _signIns.values) {
+      asked.drop();
+    }
+  }
 
   void _say(String text) => ScaffoldMessenger.of(context)
     ..clearSnackBars()
@@ -707,7 +739,7 @@ class _ViewPageState extends State<ViewPage> {
   Future<void> _onDrop(List<DropItem> dropped, Offset position) async {
     if (dropped.isEmpty) return;
     final place = _placeOf(position);
-    if (!widget.machine.canUseFiles || (_watching && !_can('files.send@${_dropsTo ?? _account}'))) {
+    if (!widget.machine.canUseFiles || (_watching && !_canAs('files.send', _dropsTo ?? _account))) {
       return _say('Files can\'t be sent to this machine from here.');
     }
     if (!_watching) return _say('The machine isn\'t connected right now.');
@@ -749,7 +781,9 @@ class _ViewPageState extends State<ViewPage> {
         child: Stack(
           children: [
             _content(controlling: controlling, notice: notice),
-            if (_dropping && widget.machine.hasFiles && widget.machine.may('files.send@${_dropsTo ?? _account}'))
+            if (_dropping &&
+                widget.machine.hasFiles &&
+                _mayAs(widget.machine.permissions, 'files.send', _dropsTo ?? _account))
               Positioned.fill(child: _dropHint()),
           ],
         ),
@@ -1047,10 +1081,13 @@ class _ViewPageState extends State<ViewPage> {
       files: _files,
       downloads: _downloads,
       connected: _watching && _filesOn && _elevated,
-      see: _can('files.see@$_account'),
-      get: _can('files.get@$_account'),
-      send: _can('files.send@$_account'),
+      see: _canAs('files.see', _account),
+      get: _canAs('files.get', _account),
+      send: _canAs('files.send', _account),
       any: ['see', 'get', 'send'].any((what) => _can('files.$what@any')),
+      signIn: ['see', 'get', 'send'].any((what) => withPassword(_permissions, 'files.$what'))
+          ? _signIns[true]!.ask
+          : null,
     ),
   );
 

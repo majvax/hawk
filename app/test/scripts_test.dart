@@ -26,7 +26,8 @@ ScriptResult result(
 
 /// A runner, and the machines at the other end.
 class Setting {
-  Setting(this.clock, List<String> names) : machines = [for (final name in names) linux(name)] {
+  Setting(this.clock, List<String> names, {List<Machine>? machines})
+    : machines = machines ?? [for (final name in names) linux(name)] {
     runner = ScriptRunner(
       client,
       owners: () => const {'friend@example.com': 'a key'},
@@ -72,12 +73,19 @@ class Setting {
     return heard;
   }
 
-  SentScript run({String script = 'echo hi', Machine? first, String account = 'user', Duration? wait}) {
+  SentScript run({
+    String script = 'echo hi',
+    Machine? first,
+    String account = 'user',
+    String? password,
+    Duration? wait,
+  }) {
     final order = ScriptOrder(
       name: 'Try',
       language: 'shell',
       minutes: 10,
       account: account,
+      password: password,
       script: script,
       machines: machines,
       wait: wait,
@@ -193,6 +201,47 @@ void main() {
       expect(setting.client.scripts, isNotNull);
       setting.pass(const Duration(seconds: 6));
       expect(setting.client.scripts, isNull);
+      setting.runner.dispose();
+    });
+  });
+
+  test('an account that takes its password is signed in to first, on each machine', () {
+    Machine theirs(String name, {bool online = true}) => machine(
+      name,
+      online: online,
+      scripts: const ['shell'],
+      permissions: const ['scripts.run@password', 'scripts.wait'],
+    );
+    final all = [theirs('a'), theirs('b'), theirs('off', online: false)];
+    expect(unable(all[0], language: 'shell', account: 'account:kim'), 'it takes the password');
+    expect(unable(all[0], language: 'shell', account: 'account:kim', password: 'x'), isNull);
+    expect(unable(all[0], language: 'shell', account: 'user', password: 'x'), 'you may only use other accounts');
+    expect(unable(all[2], language: 'shell', account: 'account:kim', password: 'x', takes: ['shell']), contains('off'));
+    fakeAsync((clock) {
+      final setting = Setting(clock, const [], machines: all);
+      final sent = setting.run(account: 'account:Kim', password: 'secret', wait: const Duration(hours: 1));
+      expect([for (final result in sent.results) result.phase], [Phase.sending, Phase.sending, Phase.refused]);
+      expect(setting.client.waiting ?? const {}, isEmpty);
+      setting
+        ..tell(ScriptEvent.machines(machines: setting.machines))
+        ..letIn('a')
+        ..letIn('b');
+      expect(
+        [for (final (to, op, header, data) in setting.heard()) (to, op, header['account'], utf8.decode(data))],
+        [('a', 64, 'account:Kim', 'secret'), ('b', 64, 'account:Kim', 'secret')],
+      );
+      setting.say('a', 65, {'id': sent.id, 'account': 'account:kim', 'problem': null});
+      final (to, op, header, _) = setting.heard().single;
+      expect((to, op, header['account']), ('a', 32, 'account:kim'));
+      setting.say('b', 65, {'id': sent.id, 'account': 'account:Kim', 'problem': 'that password is wrong'});
+      expect(setting.heard(), isEmpty);
+      final wrong = sent.results[1];
+      expect((wrong.phase, wrong.message), (Phase.refused, 'That password is wrong.'));
+      // Asked again after a drop, as it hasn't said that it has it.
+      setting
+        ..tell(const ScriptEvent.ended(machine: 'a'))
+        ..letIn('a');
+      expect(setting.heard().single.$2, 64);
       setting.runner.dispose();
     });
   });

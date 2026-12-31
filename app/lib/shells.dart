@@ -141,7 +141,7 @@ class ShellChoices {
   }
 
   String nameOf(ShellChoice choice) =>
-      _shellName(shells.where((shell) => shell.id == choice.shell).firstOrNull?.name ?? choice.shell, choice.bits);
+      _shellName(shells.where((shell) => shell.id == choice.shell).firstOrNull?.name ?? 'Shell', choice.bits);
 }
 
 typedef ShellChoice = ({String shell, String account, int? bits});
@@ -223,6 +223,10 @@ class Shells extends ChangeNotifier {
 
   /// They may name an account that isn't in the list.
   bool anyAccount = false;
+
+  /// They may sign in to one with its password. It's offered from then on, for
+  /// as long as the view is there.
+  SignIn? signIn;
 
   /// The first one opened by itself, or there was nothing to open.
   bool get started => _started;

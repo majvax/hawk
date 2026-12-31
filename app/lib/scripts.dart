@@ -15,6 +15,7 @@ import 'src/rust/api.dart';
 abstract final class ScriptOp {
   static const run = 32, part = 33, watch = 34, ack = 35, stop = 36, runs = 37;
   static const schedule = 38, schedules = 39, unschedule = 40, pause = 41, script = 42;
+  static const signIn = 64, signedIn = 65;
   static const state = 48, output = 49, listed = 50, error = 51, scheduled = 52, text = 53;
 }
 
@@ -49,6 +50,7 @@ class ScriptOrder {
     required this.machines,
     this.wait,
     this.plan,
+    this.password,
   });
 
   final String name, language, script;
@@ -56,6 +58,10 @@ class ScriptOrder {
 
   /// As whom it runs.
   final String account;
+
+  /// That account's, for the machines that take it. Forgotten once they've all
+  /// answered.
+  final String? password;
   final List<Machine> machines;
 
   /// How long it waits for those that are off now. Without it, they get it if
@@ -86,6 +92,7 @@ String? unable(
   Machine machine, {
   required String language,
   required String account,
+  String? password,
   bool scheduled = false,
   List<String> takes = const [],
 }) {
@@ -95,6 +102,11 @@ String? unable(
   if (runs.isEmpty) return 'scripts are off, or its Hawk is too old';
   if (!runs.contains(language)) return 'no ${languageLabel(language)}';
   if (scheduled && !machine.may('scripts.schedule')) return 'you may not schedule on it';
+  if (takesPassword(machine.permissions, 'scripts.run', account)) {
+    if (scheduled) return 'it takes the password each time, so no schedules';
+    if (!machine.online) return 'off, and it takes the password';
+    return password == null ? 'it takes the password' : null;
+  }
   if (machine.may('scripts.run@$account')) return null;
   return account == 'user' ? 'you may only use other accounts' : 'you may not run them${asWhom(account, language)}';
 }
@@ -181,6 +193,9 @@ class _Link {
 
   /// Part of its schedules came, and there are more.
   bool listing = false;
+
+  /// The accounts signed in to with a password, by what they're to be called.
+  final signedIn = <String, String>{};
 }
 
 /// Why a machine didn't take one that was left for it.
@@ -223,6 +238,9 @@ class ScriptRunner extends ChangeNotifier {
 
   final _sent = <SentScript>[];
   final _jobs = <_Job>[];
+
+  /// By the script's id.
+  final _passwords = <String, String>{};
   final _links = <String, _Link>{};
   final _looking = <String>{};
 
@@ -300,6 +318,7 @@ class ScriptRunner extends ChangeNotifier {
       ],
     );
     _add(sent);
+    if (order.password case final password?) _passwords[sent.id] = password;
     _start(sent, now);
     return sent.id;
   }
@@ -818,7 +837,12 @@ class ScriptRunner extends ChangeNotifier {
     final leaving = <_Job>[];
     for (final machine in machines) {
       final job = _job(sent, machine);
-      if (!machine.online && sent.wait != null) {
+      if (!machine.online && takesPassword(machine.permissions, 'scripts.run', sent.account)) {
+        job.wanted = false;
+        job.result
+          ..phase = Phase.refused
+          ..message = 'It\'s off, and the password isn\'t kept until it\'s back.';
+      } else if (!machine.online && sent.wait != null) {
         job.wanted = false;
         leaving.add(job);
       } else if (_ready(machine.id)) {
@@ -850,6 +874,11 @@ class ScriptRunner extends ChangeNotifier {
   /// other.
   void _settle() {
     if (_closed) return;
+    _passwords.removeWhere(
+      (id, _) =>
+          !_jobs.any((job) => job.sent.id == id && job.wanted && !job.known) &&
+          !_sent.any((sent) => sent.id == id && sent.rest.isNotEmpty),
+    );
     final wanted = _wanted;
     if (wanted.isEmpty) {
       if (_connection != null) _idle ??= Timer(const Duration(seconds: 5), _hangUp);
@@ -999,6 +1028,12 @@ class ScriptRunner extends ChangeNotifier {
     final (sent, machine) = (job.sent, job.result.machineId);
     final id = sent.id;
     if (sent.script case final script? when !job.known) {
+      final account = _links[machine]?.signedIn[sent.account];
+      final takes = takesPassword(_machines?[machine]?.permissions ?? const [], 'scripts.run', sent.account);
+      if (_passwords[id] case final password? when takes && account == null) {
+        // It's sent once that's answered.
+        return _say(machine, ScriptOp.signIn, {'id': id, 'account': sent.account}, utf8.encode(password));
+      }
       final bytes = utf8.encode(script);
       final header = {
         'id': id,
@@ -1006,7 +1041,7 @@ class ScriptRunner extends ChangeNotifier {
         'language': sent.language,
         'minutes': sent.minutes,
         'length': bytes.length,
-        'account': sent.account,
+        'account': account ?? sent.account,
       };
       _sayScript(machine, ScriptOp.run, header, bytes);
     } else {
@@ -1072,6 +1107,17 @@ class ScriptRunner extends ChangeNotifier {
     final job = _jobs.where((job) => job.sent.id == header['id'] && job.result.machineId == machine).firstOrNull;
     if (job == null) return;
     switch (op) {
+      case ScriptOp.signedIn:
+        final (account, problem) = (header['account'], header['problem']);
+        if (!job.wanted || job.known || account is! String) return;
+        if (problem is! String) {
+          _links[machine]?.signedIn[job.sent.account] = account;
+          return _ask(job);
+        }
+        job.result
+          ..phase = Phase.refused
+          ..message = sentence(problem);
+        job.wanted = false;
       case ScriptOp.state:
         if (!_take(job, header)) return;
         if (header['from'] case final int from when from > job.received) {

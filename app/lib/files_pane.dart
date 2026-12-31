@@ -35,6 +35,7 @@ class FilesPane extends StatelessWidget {
     required this.get,
     required this.send,
     required this.any,
+    required this.signIn,
   });
 
   final Client client;
@@ -49,6 +50,9 @@ class FilesPane extends StatelessWidget {
 
   /// They may do something with any person's.
   final bool any;
+
+  /// With those of an account they know the password of; null if not.
+  final SignIn? signIn;
 
   Future<void> _try(BuildContext context, Future<void> Function() act) async {
     try {
@@ -67,6 +71,26 @@ class FilesPane extends StatelessWidget {
     final accounts = [
       for (final OfferedAccount(:id, :name) in files?.accounts ?? const <OfferedAccount>[]) (id: id, name: name),
     ];
+    void choose(String account) => client.chooseFiles(account: account);
+    // Nothing before they sign in to one.
+    if (signIn case final signIn? when !see && !get && !send) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            spacing: 16,
+            children: [
+              const Text(
+                'Sign in to one of the computer\'s accounts to use its files.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Hawk.fg2),
+              ),
+              SignInEntry(onSignIn: signIn, onDone: choose, enabled: connected),
+            ],
+          ),
+        ),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -90,7 +114,7 @@ class FilesPane extends StatelessWidget {
             ],
           ),
         ),
-        if (files != null && (accounts.length > 1 || any))
+        if (files != null && (accounts.length > 1 || any || signIn != null))
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
             child: AccountPicker(
@@ -98,7 +122,8 @@ class FilesPane extends StatelessWidget {
               value: files.account,
               offered: accounts,
               any: any,
-              onChanged: connected ? (account) => client.chooseFiles(account: account) : null,
+              onChanged: connected ? choose : null,
+              onSignIn: signIn,
             ),
           ),
         Expanded(

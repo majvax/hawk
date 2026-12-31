@@ -161,7 +161,8 @@ const accountTicks = [
 ];
 
 /// One of a computer's accounts, or a kind of them, and what may be done as it:
-/// `user`, `account:NAME`, `any` for any person's, or `system`.
+/// `user`, `account:NAME`, `password` for those they give the password of,
+/// `any` for any person's, or `system`.
 class AccountSection extends Section {
   const AccountSection(super.name, this.whose, this.hint, {required super.ticks});
 
@@ -170,6 +171,10 @@ class AccountSection extends Section {
   static AccountSection of(String whose) {
     final (name, hint) = switch (whose) {
       'user' => ('As the signed-in user', 'Whoever is at the computer, with all their files'),
+      'password' => (
+        'As any account, with its password',
+        'Those they know the password of, on a domain too. The computer checks it each time they come. Not for schedules',
+      ),
       'any' => (
         'As any account',
         'Every person\'s, without their password. On Linux, one with sudo and no password is as good as root',
@@ -188,7 +193,7 @@ class AccountSection extends Section {
       ticks: [
         for (final Tick(:id, :label, :hint, :needs, :part) in accountTicks)
           // Files are never System's.
-          if (!system || part != 'files')
+          if (system ? part != 'files' : whose != 'password' || id != 'health.end')
             Tick(
               '$id@$whose',
               system && id == 'health.end' ? 'End any process' : label,
@@ -209,7 +214,7 @@ List<String> accountsIn(Iterable<String> permissions) => {
 
 /// What there is to tick for each account: [names] are those by name.
 List<AccountSection> accountSections(List<String> names, bool Function(String part) fits) => [
-  for (final whose in ['user', for (final name in names) 'account:$name', 'any', 'system'])
+  for (final whose in ['user', for (final name in names) 'account:$name', 'password', 'any', 'system'])
     if (AccountSection.of(whose) case AccountSection(:final name, :final hint, :final ticks))
       if ([
             for (final tick in ticks)
@@ -293,6 +298,13 @@ bool has(List<String> all, String permission) {
 /// asked.
 bool hasAsAny(List<String> all, String name) =>
     all.any((permission) => permission.startsWith('$name@') || permission.startsWith('*@'));
+
+/// Whether [name] is for those they give the password of, and no others.
+bool withPassword(List<String> all, String name) => has(all, '$name@password') && !has(all, '$name@any');
+
+/// Whether that account takes its password first.
+bool takesPassword(List<String> all, String name, String account) =>
+    accountName(account) != null && !has(all, '$name@$account') && withPassword(all, name);
 
 /// What there is to tick on a machine, by what it has; or, [wide], on a fleet.
 List<Section> sectionsFor(bool Function(String part) fits, {bool wide = false}) => [
@@ -415,7 +427,12 @@ String summary(List<String> permissions, [bool Function(String part) fits = _any
   if (parts.isEmpty) return 'None';
   // As the signed-in user goes without saying.
   bool some(String whose) => all.any((id) => id.endsWith('@$whose'));
-  final others = [...accountsIn(all), if (some('any')) 'any account', if (some('system')) 'System'];
+  final others = [
+    ...accountsIn(all),
+    if (some('password')) 'any account with its password',
+    if (some('any')) 'any account',
+    if (some('system')) 'System',
+  ];
   final as = others.isEmpty ? '' : ' (${some('user') ? 'also ' : ''}as ${others.join(', ')})';
   return '${parts.length == _parts.length ? 'A bit of everything' : parts.join(', ')}$as';
 }
