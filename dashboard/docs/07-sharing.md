@@ -1,11 +1,11 @@
 # Sharing
 
-Share a machine with another account on the same relay from the machine's **Sharing** tab.
+Share a machine with another account on the same relay from the machine's **Access** tab.
 The other person needs an account (the admin invites them) and must have signed in at
 least once.
 
 This is for one person on one machine. For a team, or many machines, make a
-[group](/docs/fleets) instead. Groups that reach the machine are listed in its Sharing tab
+[group](/docs/fleets) instead. Groups that reach the machine are listed there
 too.
 
 ## What they may do
@@ -64,7 +64,7 @@ For people with an account of their own on the computer or its domain, such as t
 tick **As any account, with its password**. They type its name and password when they open a
 terminal, choose whose files or send a script, and can do what that account can.
 
-![The Terminal tab of a server, asking for an account's name and its password](images/account-password.png)
+![The terminal of a server, asking for an account's name and its password](images/account-password.png)
 
 - **The computer checks the password itself**, with its domain if it has one: `CORP\kim` on
   Windows, and the name you'd sign in with on Linux.
@@ -111,7 +111,7 @@ These combine freely:
 replaces the old terms. Changing or ending a share applies at once, even to
 someone watching right now. Some machines
 [wait before new access counts](/docs/machine-config#new-access), or have it accepted there. The
-Sharing tab lists that under **Waiting**.
+Access tab lists that under **Waiting**.
 
 ## Checking who you share with
 

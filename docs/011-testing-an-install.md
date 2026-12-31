@@ -117,7 +117,7 @@ this relay.
 - [ ] Its terminal is refused until it's turned on, and works after that
 - [ ] Shared with the second person as **View only**, they can watch and
       nothing else
-- [ ] With **Own permissions only** ticked on its **Sharing** tab, somebody
+- [ ] With **Own permissions only** ticked on its **Access** tab, somebody
       from a group above loses it at once, and has it back when their group is
       ticked
 - [ ] The app does the same as the dashboard

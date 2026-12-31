@@ -83,7 +83,7 @@ have to trust with your screen.
 - **A schedule stops when its sender's share does.** The machine keeps it, starts it,
   and checks each time that whoever made it still may. The relay can't read, add or
   start one.
-- **Ending a process** (the Processes tab) is a privileged request, like
+- **Ending a process** (in the list of processes) is a privileged request, like
   power actions: it takes the permission, a fresh second factor
   (the relay won't pass it on without), and the machine checks
   again. It's end-to-end encrypted, so the relay logs that a process was

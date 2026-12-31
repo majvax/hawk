@@ -31,7 +31,7 @@ read them. See [Security model](/docs/security).
 5. **Choose what the machine allows** (clipboard, file transfer, shells) in
    its own config file. Everything beyond the screen is off or limited by
    default. See [Machine config file](/docs/machine-config).
-6. **Share it**, if you want to, from the machine's *Sharing* tab. See
+6. **Share it**, if you want to, from the machine's *Access* tab. See
    [Sharing](/docs/sharing).
 
 Something not working? See [Troubleshooting](/docs/troubleshooting).
