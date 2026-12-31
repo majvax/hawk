@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:hawk/app_updates.dart';
 import 'package:hawk/kept.dart';
 import 'package:hawk/local_files.dart';
 import 'package:hawk/permissions.dart';
@@ -590,3 +591,35 @@ List<String> _allowed(List<String>? permissions, bool added) => added ? permissi
 
 /// One of the ready-made sets.
 List<String> named(String name) => sets.firstWhere((set) => set.$1 == name).$2;
+
+/// Finds [next], and says what it was asked for.
+class FakeUpdater implements Updater {
+  final calls = <String>[];
+  AppUpdate? next;
+  Object? error;
+
+  void _said(String call) {
+    calls.add(call);
+    if (error case final error?) throw error;
+  }
+
+  @override
+  final version = '1.0.0';
+  @override
+  UpdatesBy by = UpdatesBy.itself;
+
+  @override
+  Future<AppUpdate?> find(UpdateFeed feed) async {
+    _said(['look', feed.channel, feed.url, feed.publicKey].where((part) => part.isNotEmpty).join(' '));
+    return next;
+  }
+
+  @override
+  Future<void> fetch(UpdateFeed feed, String version) async => _said('fetch $version');
+  @override
+  void install({required bool restart}) => _said(restart ? 'install and restart' : 'install');
+  @override
+  void open(String link) => _said('open $link');
+  @override
+  void quit() => calls.add('quit');
+}

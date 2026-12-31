@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_updates.dart';
 import 'kept.dart';
 import 'machines_page.dart';
 import 'sign_in_page.dart';
@@ -69,6 +70,7 @@ class _StartPageState extends State<StartPage> {
     } catch (error) {
       debugPrint('Not signed in from before: ${describe(error)}');
     }
+    updates.start();
     if (mounted) unawaited(Navigator.pushReplacement(context, MaterialPageRoute<void>(builder: (_) => page)));
   }
 

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'alerts.dart';
+import 'app_updates.dart' show UpdateChoice, UpdatePolicy;
 import 'shells.dart';
 import 'src/rust/api.dart' as rust;
 
@@ -216,6 +217,28 @@ class Kept {
   bool? get trackpad => _all['trackpad'] as bool?;
   set trackpad(bool? trackpad) {
     _all['trackpad'] = trackpad;
+    // It's only a convenience.
+    _store().ignore();
+  }
+
+  /// How this app is kept up to date.
+  UpdateChoice get updates {
+    final updates = _map(_all, 'updates');
+    String text(String name) => switch (updates[name]) {
+      final String text => text,
+      _ => '',
+    };
+    return (
+      policy: UpdatePolicy.values.asNameMap()[text('policy')] ?? UpdatePolicy.notify,
+      channel: text('channel'),
+      url: text('url'),
+      key: text('key'),
+    );
+  }
+
+  set updates(UpdateChoice choice) {
+    final (:policy, :channel, :url, :key) = choice;
+    _all['updates'] = {'policy': policy.name, 'channel': channel, 'url': url, 'key': key};
     // It's only a convenience.
     _store().ignore();
   }

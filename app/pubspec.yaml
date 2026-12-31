@@ -1,7 +1,7 @@
 name: hawk
-description: "Hawk, the native app."
+description: "Hawk's app."
 publish_to: 'none'
-version: 0.1.0+1
+version: 1.0.0-rc.11
 
 environment:
   sdk: ^3.14.3
