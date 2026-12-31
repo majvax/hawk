@@ -6,6 +6,9 @@ import type { Machine } from "../protocol.js";
 import { useStepUp } from "../security/stepUp.js";
 import type { Dashboard, ViewSecurity } from "../useDashboard.js";
 
+// How long whatever is asked of a machine waits for its answer.
+export const ANSWER_TIMEOUT_MS = 10_000;
+
 // Where a view stands, for a tab that needs one and doesn't have it yet.
 function connectionStatus(security: ViewSecurity | null, online: boolean): string {
   if (!online) return "The machine is offline.";

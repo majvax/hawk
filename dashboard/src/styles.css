@@ -1990,12 +1990,126 @@ select {
   display: none;
 }
 
-/* Config: one row per setting, generated from the machine's schema. */
-.config-form {
+/* A machine's settings: the few that matter, a row each. */
+.machine-settings {
+  width: 100%;
+  padding: 0 14px 24px;
+}
+
+.machine-settings > .section:first-child {
+  border-top: 0;
+}
+
+.machine-settings > .section > .section-main {
+  gap: 0;
+}
+
+.plain-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding: 10px 0;
+}
+
+.plain-row:first-child {
+  padding-top: 0;
+}
+
+.plain-row + .plain-row {
+  border-top: 1px solid var(--line);
+}
+
+.plain-text {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.plain-text .field-hint,
+.plain-note {
+  max-width: 460px;
+  line-height: 1.45;
+}
+
+.plain-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.plain-note {
+  display: block;
+  color: var(--warn);
+  font-size: 11px;
+}
+
+.plain-control {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  max-width: 100%;
+}
+
+.plain-name {
+  width: 200px;
+}
+
+.config-decided {
+  display: block;
+  color: var(--fg-2);
+}
+
+.advanced {
   display: grid;
   gap: 20px;
-  align-content: start;
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
 }
+
+.advanced-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* Stays in sight while there's something to save. */
+.save-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0 -14px -24px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line-strong);
+  background: var(--rail);
+}
+
+.save-bar > span {
+  flex: 1;
+}
+
+@media (max-width: 700px) {
+  .plain-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .plain-control {
+    justify-content: flex-start;
+  }
+
+  .plain-control > .seg {
+    flex-wrap: wrap;
+  }
+}
+
+/* The rest: one row per setting, generated from the machine's schema. */
 
 .config-row {
   display: grid;
@@ -2004,10 +2118,6 @@ select {
   gap: 6px 14px;
   padding: 8px 0;
   border-top: 1px solid var(--line);
-}
-
-.config-row.looser {
-  grid-template-columns: minmax(150px, 220px) minmax(0, 1fr) auto;
 }
 
 .config-name {
@@ -2019,8 +2129,7 @@ select {
 }
 
 @media (max-width: 860px) {
-  .config-row,
-  .config-row.looser {
+  .config-row {
     grid-template-columns: minmax(0, 1fr);
     justify-items: start;
   }

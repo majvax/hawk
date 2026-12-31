@@ -5,39 +5,26 @@ import { type JSX, type ReactNode, useEffect, useMemo, useState } from "react";
 import type { FleetEntry } from "../analytics/fleet.js";
 import { formatBytes, formatDuration, formatRate } from "../analytics/metrics.js";
 import type { Alerts } from "../analytics/useAlerts.js";
-import { formatAgo, formatTime, getRecommended } from "../api.js";
+import { formatAgo, formatTime } from "../api.js";
 import { may } from "../permissions.js";
-import { type Feature, type Machine, hasFeature } from "../protocol.js";
-import type { Said } from "../recommended.js";
+import type { Machine } from "../protocol.js";
 import type { Identity } from "../security/keys.js";
-import { Dot, Segmented, Tag } from "../ui.js";
+import { Dot, Tag } from "../ui.js";
 import type { Dashboard } from "../useDashboard.js";
 import { ActivityTable } from "./Activity.js";
 import { AlertBadge } from "./Alerts.js";
 import { RANGE_SECONDS } from "./AnalyticsPanel.js";
-import { ANSWER_TIMEOUT_MS, ConfigPanel } from "./ConfigPanel.js";
-import { NotConnected, StepUpNeeded, isSecured } from "./Connection.js";
+import { NotConnected, isSecured } from "./Connection.js";
 import { type Detail, Details, detailsOf } from "./Details.js";
 import { COLUMNS, type Column, Plot, SLICES, fullness, laneOf, latestOf, percent } from "./Fleet.js";
-import { KeyStorage, MachineSettings, SharingPanel } from "./MachineAccess.js";
-import { MachineAlertsPanel } from "./MachineAlerts.js";
+import { KeyStorage, SharingPanel } from "./MachineAccess.js";
+import { MachineSettings, hasSettings, seesAlerts } from "./MachineSettings.js";
 import { PowerMenu } from "./Power.js";
 import { type Part, partsOf } from "./Session.js";
 import { TagEditor } from "./Tags.js";
 import { accessName, accessTerms, statusText, statusTone } from "./machineText.js";
 
 type PageTab = "overview" | "access" | "settings" | "activity";
-type SettingsPart = "machine" | "alerts" | "config";
-
-const has = (machine: Machine, feature: Feature): boolean => hasFeature(machine, feature);
-
-function settingsOf(machine: Machine): [SettingsPart, string][] {
-  const parts: [SettingsPart, string][] = [];
-  if (may(machine, "machine.rename") || may(machine, "machines.remove")) parts.push(["machine", "This machine"]);
-  if (machine.owner || (may(machine, "alerts.see") && has(machine, "metrics"))) parts.push(["alerts", "Alerts"]);
-  if (may(machine, "config.see") && has(machine, "config")) parts.push(["config", "Config"]);
-  return parts;
-}
 
 function tabsOf(machine: Machine): [PageTab, string][] {
   // Until it's in a fleet, there's only putting it there.
@@ -45,7 +32,7 @@ function tabsOf(machine: Machine): [PageTab, string][] {
   return [
     ["overview", "Overview"],
     ...(may(machine, "access.see") || may(machine, "access.share") ? [["access", "Access"] as [PageTab, string]] : []),
-    ...(settingsOf(machine).length > 0 ? [["settings", "Settings"] as [PageTab, string]] : []),
+    ...(hasSettings(machine) ? [["settings", "Settings"] as [PageTab, string]] : []),
     // Everyone's doings, for those who may see them; for the others, their own.
     ["activity", "Activity"],
   ];
@@ -156,7 +143,7 @@ export function MachinePage({
         </div>
       )}
       {(shown === "settings" || shown === undefined) && (
-        <Settings
+        <MachineSettings
           dashboard={dashboard}
           machine={machine}
           identity={identity}
@@ -166,7 +153,7 @@ export function MachinePage({
         />
       )}
       {/* Without its own alerts, there are still those of this browser. */}
-      {shown === "overview" && !settingsOf(machine).some(([part]) => part === "alerts") && (
+      {shown === "overview" && !seesAlerts(machine) && (
         <div className="page-line">
           <span className="muted">This browser can warn you while a dashboard is open.</span>
           <button type="button" className="btn btn-sm" onClick={onLocalAlerts}>
@@ -440,124 +427,5 @@ function AtAGlance({
         </section>
       </div>
     </>
-  );
-}
-
-function Settings({
-  dashboard,
-  machine,
-  identity,
-  onConnect,
-  onRemoved,
-  onLocalAlerts,
-}: {
-  dashboard: Dashboard;
-  machine: Machine;
-  identity: Identity;
-  onConnect: () => void;
-  onRemoved: () => void;
-  onLocalAlerts: () => void;
-}): JSX.Element {
-  const parts = machine.fleet === null ? [] : settingsOf(machine);
-  const [chosen, setChosen] = useState<SettingsPart>("machine");
-  const part = parts.some(([one]) => one === chosen) ? chosen : (parts[0]?.[0] ?? "machine");
-  return (
-    <>
-      {parts.length > 1 && (
-        <div className="page-line">
-          <Segmented label="Settings of" options={parts} value={part} onChange={setChosen} />
-        </div>
-      )}
-      {part === "machine" && (
-        <MachineSettings
-          machine={machine}
-          identity={identity}
-          enrollmentCheck={dashboard.enrollmentChecks[machine.id]}
-          onRemoved={onRemoved}
-        />
-      )}
-      {part === "alerts" && (
-        <MachineAlertsPanel
-          machine={machine}
-          metrics={dashboard.metrics}
-          actions={dashboard.metricsActions}
-          secured={isSecured(dashboard, machine, dashboard.viewingId)}
-          onHere={onLocalAlerts}
-          notConnected={<NotConnected dashboard={dashboard} machine={machine} onConnect={onConnect} />}
-        />
-      )}
-      {part === "config" && <Config dashboard={dashboard} machine={machine} onConnect={onConnect} />}
-    </>
-  );
-}
-
-// Its config. Reading it needs no second
-// factor; changes do, and the machine checks each one.
-function Config({
-  dashboard,
-  machine,
-  onConnect,
-}: {
-  dashboard: Dashboard;
-  machine: Machine;
-  onConnect: () => void;
-}): JSX.Element {
-  const secured = isSecured(dashboard, machine, dashboard.viewingId);
-  // A machine too old to send its config never shows the editor.
-  const supported = machine.config === true;
-  const mayChange = may(machine, "config.change");
-  const { config, requestConfig, saveConfig } = dashboard;
-  // Bumped by Try again; a load the machine never answers stops waiting.
-  const [attempt, setAttempt] = useState(0);
-  const [loadTimedOut, setLoadTimedOut] = useState(false);
-  const waiting = secured && supported && config === null;
-  const [byRelay, setByRelay] = useState<Said>({});
-
-  // Without it, Hawk's own recommendations still show.
-  useEffect(() => {
-    getRecommended().then(setByRelay, () => {});
-  }, []);
-
-  // Fresh whenever the tab is opened on a live view.
-  useEffect(() => {
-    if (secured && supported) requestConfig();
-  }, [secured, supported, requestConfig, attempt]);
-
-  useEffect(() => {
-    setLoadTimedOut(false);
-    if (!waiting) return;
-    const timer = window.setTimeout(() => setLoadTimedOut(true), ANSWER_TIMEOUT_MS);
-    return () => window.clearTimeout(timer);
-  }, [waiting, attempt]);
-
-  return (
-    <div className="tool-wrap">
-      {!secured && <NotConnected dashboard={dashboard} machine={machine} onConnect={onConnect} />}
-      {secured && !supported && (
-        <div className="empty">
-          This machine's agent is too old to show its config here. Update it, or edit config.toml on the machine.
-        </div>
-      )}
-      {secured && supported && mayChange && !dashboard.elevated && (
-        <StepUpNeeded dashboard={dashboard} what="Changing the config" />
-      )}
-      {waiting && !loadTimedOut && <div className="empty">Loading the config…</div>}
-      {waiting && loadTimedOut && (
-        <div className="empty tool-connect">
-          <span>No answer from the machine.</span>
-          <button type="button" className="btn btn-sm" onClick={() => setAttempt((count) => count + 1)}>
-            Try again
-          </button>
-        </div>
-      )}
-      {secured && supported && config !== null && (
-        <ConfigPanel
-          config={config}
-          editable={mayChange && dashboard.elevated && config.writable}
-          byRelay={byRelay}
-          onSave={saveConfig}
-        />
-      )}
-    </div>
   );
 }

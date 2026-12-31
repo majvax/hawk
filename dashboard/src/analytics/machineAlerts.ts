@@ -138,3 +138,14 @@ export function withKnownWays(rules: MachineRules, ways: readonly AlertWay[]): M
 // Rules that are on and tell nobody: they'd only be written in the log.
 export const silentRules = (rules: MachineRules): RuleField[] =>
   RULE_FIELDS.filter(({ kind }) => rules[kind].enabled && rules[kind].tell.length === 0);
+
+// "offline for 5 min · CPU over 90%": what its owner is told of. For the owner,
+// a rule that tells nobody doesn't count.
+export function rulesText(offline: OfflineRule | null, rules: MachineRules | null, owner: boolean): string {
+  const tells = ({ enabled, tell }: { enabled: boolean; tell: string[] }): boolean => enabled && (!owner || tell.length > 0);
+  return [
+    ...(offline !== null && tells(offline) ? [`Offline for ${Math.round(offline.seconds / 60)} min`] : []),
+    ...(rules === null ? [] : RULE_FIELDS.filter(({ kind }) => tells(rules[kind])).map(({ kind, label, unit }) =>
+      `${label} ${rules[kind].limit}${unit === "%" ? "%" : ` ${unit}`}`)),
+  ].join(" · ");
+}
