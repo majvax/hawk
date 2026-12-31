@@ -516,7 +516,10 @@ struct ShellSessions::Impl {
     }
 
     // Gives a running shell to this viewer, with what it missed.
-    void attach(std::uint64_t viewer, const Admission& owner, Shell& shell) {
+    void attach(std::uint64_t viewer, Admission owner, Shell& shell) {
+        // One they opened with a password goes on being theirs, from elsewhere
+        // too.
+        owner.signed_in.insert(shell.owner.signed_in.begin(), shell.owner.signed_in.end());
         if (!may_open(owner, shell.as)) {
             fail(viewer, shell.id, "you may not open that shell any more");
             return;
@@ -536,7 +539,7 @@ struct ShellSessions::Impl {
             ended = shell.ended;
             shell.reported = ended.has_value();
         }
-        shell.owner = owner;
+        shell.owner = std::move(owner);
         shell.window_open.notify_all();
         if (previous.has_value() && previous != viewer) {
             reply(*previous, shell_op::detached, ReplyHeader{.id = shell.id});
@@ -562,7 +565,7 @@ struct ShellSessions::Impl {
     }
 
     void list(std::uint64_t viewer, const Admission& owner, const std::string& id) {
-        Choices choices{.accounts = win::offered(owner.permissions, {may::terminal}, config.system),
+        Choices choices{.accounts = win::offered(owner, {may::terminal}, config.system),
                         .shells = {},
                         .running = {},
                         .keep_minutes = config.keep_minutes};
@@ -653,7 +656,7 @@ struct ShellSessions::Impl {
                                    : config.system        ? "you may not open a shell as SYSTEM on this machine"
                                                           : "the machine's config doesn't allow shells as SYSTEM");
         }
-        auto account = win::account_of(launch.as);
+        auto account = win::account_of(launch.as, owner.token_of(launch.as));
         if (!account.has_value()) {
             return std::unexpected(std::move(account.error()));
         }
@@ -892,7 +895,7 @@ struct ShellSessions::Impl {
             return true;
         }
         // Also with the relay unreachable, for a share that runs out.
-        return access.ended(shell.owner, may::as_account(may::terminal, shell.as)).has_value();
+        return access.ended_as(shell.owner, may::terminal, shell.as).has_value();
     }
 
     void reap() {

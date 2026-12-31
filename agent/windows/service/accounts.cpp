@@ -362,6 +362,18 @@ struct Profile {
     return loaded;
 }
 
+[[nodiscard]] std::expected<Account, std::string> started_apart(const Person& who, UniqueHandle signed_in) {
+    auto token = without_elevation(std::move(signed_in));
+    if (!token.has_value()) {
+        return std::unexpected(std::move(token.error()));
+    }
+    auto profile = load_profile(who, token->get());
+    if (!profile.has_value()) {
+        return std::unexpected(std::move(profile.error()));
+    }
+    return Account{.token = std::move(*token), .name = who.full_name(), .profile = std::move(*profile), .apart = true};
+}
+
 [[nodiscard]] std::expected<Account, std::string> named(std::string_view name) {
     const auto who = person(name);
     if (!who.has_value()) {
@@ -379,16 +391,7 @@ struct Profile {
         }
         return Account{.token = std::move(*plain), .name = who->full_name()};
     }
-    auto token = sign_in(*who).and_then(without_elevation);
-    if (!token.has_value()) {
-        return std::unexpected(std::move(token.error()));
-    }
-    auto profile = load_profile(*who, token->get());
-    if (!profile.has_value()) {
-        return std::unexpected(std::move(profile.error()));
-    }
-    return Account{
-        .token = std::move(*token), .name = who->full_name(), .profile = std::move(*profile), .apart = true};
+    return sign_in(*who).and_then([&](UniqueHandle token) { return started_apart(*who, std::move(token)); });
 }
 
 // This PC's own that aren't turned off.
@@ -417,7 +420,38 @@ struct Profile {
 
 }  // namespace
 
-std::expected<Account, std::string> account_of(const As& as) {
+std::expected<SignedIn, std::string> sign_in_with(std::string_view name, std::string_view password) {
+    const auto who = person(name);
+    auto       secret = to_wide(password);
+    if (!who.has_value() || !secret.has_value()) {
+        return std::unexpected(std::string("no such account"));
+    }
+    HANDLE     raw = nullptr;
+    const auto try_as = [&](DWORD type) {
+        return LogonUserExW(who->user.c_str(), who->domain.c_str(), secret->c_str(), type, LOGON32_PROVIDER_DEFAULT, &raw,
+                            nullptr, nullptr, nullptr, nullptr) != FALSE;
+    };
+    // As at the screen; or as over the network, where only that's allowed them.
+    const bool  in = try_as(LOGON32_LOGON_INTERACTIVE) ||
+                    (GetLastError() == ERROR_LOGON_TYPE_NOT_GRANTED && try_as(LOGON32_LOGON_NETWORK_CLEARTEXT));
+    const DWORD error = in ? ERROR_SUCCESS : GetLastError();
+    SecureZeroMemory(secret->data(), secret->size() * sizeof(wchar_t));
+    if (!in) {
+        return std::unexpected(std::format("Win32 error {}", error));
+    }
+    return SignedIn{.name = who->name(), .token = std::shared_ptr<void>(raw, CloseHandle)};
+}
+
+std::expected<Account, std::string> account_of(const As& as, const std::shared_ptr<void>& signed_in) {
+    if (signed_in != nullptr) {
+        const auto who = person_of(signed_in.get());
+        HANDLE     copy = nullptr;
+        if (!who.has_value() || DuplicateTokenEx(signed_in.get(), TOKEN_ALL_ACCESS, nullptr, SecurityImpersonation,
+                                                 TokenPrimary, &copy) == FALSE) {
+            return std::unexpected(std::format("couldn't use {}'s account (Win32 error {})", as.name, GetLastError()));
+        }
+        return started_apart(*who, UniqueHandle(copy));
+    }
     switch (as.kind) {
         case As::Kind::system: {
             auto account = system_account();
@@ -434,9 +468,10 @@ std::expected<Account, std::string> account_of(const As& as) {
                          : std::unexpected(std::string(kNobody));
 }
 
-std::vector<Offered> offered(const Permissions& permissions, std::initializer_list<std::string_view> things, bool system) {
+std::vector<Offered> offered(const Admission& someone, std::initializer_list<std::string_view> things, bool system) {
+    const Permissions& permissions = someone.permissions;
     const auto may = [&](const As& as) {
-        return std::ranges::any_of(things, [&](auto thing) { return permissions.has(may::as_account(thing, as)); });
+        return std::ranges::any_of(things, [&](auto thing) { return someone.may_as(thing, as); });
     };
     std::vector<Offered> all;
     if (const As user; may(user)) {
@@ -463,6 +498,9 @@ std::vector<Offered> offered(const Permissions& permissions, std::initializer_li
         if (const auto who = person(name); who.has_value() && may(As::named(name))) {
             people.try_emplace(name, who->full_name());
         }
+    }
+    for (const auto& [name, token] : someone.signed_in) {
+        add(person_of(token.get()));
     }
     for (auto& [name, full] : people) {
         if (all.size() >= kMaxOffered) {

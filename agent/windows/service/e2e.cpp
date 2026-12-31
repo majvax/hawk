@@ -964,6 +964,16 @@ std::optional<Admission> ViewerHub::who(std::uint64_t viewer) {
     return session != nullptr ? std::optional(session->who) : std::nullopt;
 }
 
+void ViewerHub::signed_in(std::uint64_t viewer, const std::string& person, const std::string& name,
+                          std::shared_ptr<void> token) {
+    auto&                 impl = *impl_;
+    const std::lock_guard lock(impl.mutex);
+    Viewer*               session = impl.here(viewer);
+    if (session != nullptr && session->who.key == person) {
+        session->who.signed_in.insert_or_assign(name, std::move(token));
+    }
+}
+
 bool ViewerHub::may(std::uint64_t viewer, std::string_view permission) {
     auto&                 impl = *impl_;
     const std::lock_guard lock(impl.mutex);

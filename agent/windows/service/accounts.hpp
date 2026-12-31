@@ -1,5 +1,6 @@
 #pragma once
 
+#include "access.hpp"
 #include "may.hpp"
 #include "win_util.hpp"
 
@@ -147,7 +148,18 @@ inline constexpr std::string_view kNobody = "nobody is signed in on this PC";
 // person's, of this PC (`sam`) or a domain (`CORP\\sam`), whether or not they're
 // signed in; never SYSTEM or a service's, and never with an administrator's
 // rights.
-[[nodiscard]] std::expected<Account, std::string> account_of(const As& as);
+// With what they signed in to it with (Admission::token_of), it's by that.
+[[nodiscard]] std::expected<Account, std::string> account_of(const As& as, const std::shared_ptr<void>& signed_in = {});
+
+// What Windows gave for an account and its password.
+struct SignedIn {
+    std::string           name;  // as As::named has it
+    std::shared_ptr<void> token;
+};
+
+// One that account_of() would find by that name, or why not. For the log: it says
+// more than whoever asks may know.
+[[nodiscard]] std::expected<SignedIn, std::string> sign_in_with(std::string_view name, std::string_view password);
 
 // An account to choose from, as viewers get it.
 struct Offered {
@@ -155,9 +167,8 @@ struct Offered {
     std::optional<std::string> name;  // none for the signed-in user while there's none
 };
 
-// Those someone with these permissions may do one of these things as. SYSTEM
-// only with `system`.
-[[nodiscard]] std::vector<Offered> offered(const Permissions& permissions, std::initializer_list<std::string_view> things,
+// Those someone may do one of these things as. SYSTEM only with `system`.
+[[nodiscard]] std::vector<Offered> offered(const Admission& who, std::initializer_list<std::string_view> things,
                                            bool system);
 
 // Whose a process is, as a permission names them. None if it's nobody's, or

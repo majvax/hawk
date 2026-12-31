@@ -7,6 +7,7 @@
 #include "files.hpp"
 #include "scripts.hpp"
 #include "shell.hpp"
+#include "sign_in.hpp"
 #include "machine_identity.hpp"
 #include "machine_key.hpp"
 #include "metrics.hpp"
@@ -661,6 +662,7 @@ struct Connection {
     std::unique_ptr<svc::ViewerHub>&     hub;
     std::unique_ptr<svc::FileTransfers>& files;
     std::unique_ptr<svc::ClipboardImages>& images;
+    svc::SignIns&                        sign_ins;  // outlives the connection
     svc::ShellSessions*                  shells;  // null with [[shell]] off; outlives the connection
     svc::Scripts*                        scripts;  // null with [[scripts]] or [[shell]] off; likewise
     std::unique_ptr<svc::MetricsChannel>& metrics;
@@ -1120,6 +1122,7 @@ void OpenViewerHub(Connection& connection) {
                 spdlog::warn("relay: failed to answer a viewer: {}", net::to_string(sent.error()));
             }
         });
+    connection.sign_ins.connect(*connection.hub);
     if (connection.config.files.enabled) {
         connection.files = std::make_unique<svc::FileTransfers>(connection.config.files, *connection.hub);
         connection.files->set_primary_only(OnlyPrimaryShared(connection));
@@ -1152,7 +1155,7 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         spdlog::warn("relay: received unparseable message: {}", text);
         return;
     }
-    auto& [client, capture, session, access, hub, files, images, shells, scripts, metrics, recorder, file, config, updater, capture_wanted,
+    auto& [client, capture, session, access, hub, files, images, sign_ins, shells, scripts, metrics, recorder, file, config, updater, capture_wanted,
            capture_audio, relay_audio, audio_device, quality_choice, auto_bitrate, encoding, encoder_pending,
            display_choice, display_pending, settled, known, waiting, mailbox_closed] =
         connection;
@@ -1262,7 +1265,11 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         }
     } else if (command.type == "file") {
         if (auto message = hub->file(command.viewer, command.sealed); message.has_value() && files != nullptr) {
-            files->handle(command.viewer, std::move(*message));
+            if (message->op == svc::sign_in_op::sign_in) {
+                sign_ins.handle(command.viewer, svc::SignIns::Channel::file, std::move(*message));
+            } else {
+                files->handle(command.viewer, std::move(*message));
+            }
         }
     } else if (command.type == "shell") {
         if (auto message = hub->shell(command.viewer, command.sealed); message.has_value()) {
@@ -1270,6 +1277,8 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
                 if (scripts != nullptr) {
                     scripts->handle(command.viewer, std::move(*message));
                 }
+            } else if (message->op == svc::sign_in_op::sign_in) {
+                sign_ins.handle(command.viewer, svc::SignIns::Channel::shell, std::move(*message));
             } else if (shells != nullptr) {
                 shells->handle(command.viewer, std::move(*message));
             }
@@ -1538,6 +1547,8 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
         }
     };
 
+    svc::SignIns sign_ins;
+
     const std::string relay_url = file.relay.url;
     if (relay_url.empty()) {
         WriteStatus("misconfigured", "no relay address");
@@ -1623,6 +1634,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
                                                        .hub = hub,
                                                        .files = files,
                                                        .images = images,
+                                                       .sign_ins = sign_ins,
                                                        .shells = shells.get(),
                                                        .scripts = scripts.get(),
                                                        .metrics = metrics,
@@ -1664,6 +1676,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
         // connection; stop it before the socket it forwards to goes away,
         // and before the viewers it seals frames for.
         capture.stop();
+        sign_ins.disconnect();
         files.reset();  // these answer through the hub
         images.reset();
         if (shells != nullptr) {

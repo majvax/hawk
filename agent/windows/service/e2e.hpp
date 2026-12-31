@@ -105,6 +105,9 @@ public:
     // What this viewer may do now. Empty when they're gone or refused.
     [[nodiscard]] std::optional<Admission> who(std::uint64_t viewer);
     [[nodiscard]] bool                     may(std::uint64_t viewer, std::string_view permission);
+    // This person gave the password of the account `name`: for as long as
+    // they're here, that's theirs to use (Admission::signed_in).
+    void signed_in(std::uint64_t viewer, const std::string& person, const std::string& name, std::shared_ptr<void> token);
 
     // Refuses viewers whose shares ran out, once a second at most. Everything
     // here that asks what they may do has it done first; for when nothing

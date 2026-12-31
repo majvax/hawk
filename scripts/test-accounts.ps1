@@ -7,16 +7,17 @@ $names = 'hawk-user', 'hawk-admin', 'hawk-off'
 $task = "hawk-accounts-$PID"
 $log = Join-Path $env:TEMP "$task.txt"
 try {
+    # Only one test asks for it: they're signed in without.
+    $secret = "Aa1!$([guid]::NewGuid())"
     foreach ($name in $names) {
-        # Nobody has to know it: they're signed in without.
-        $password = ConvertTo-SecureString "Aa1!$([guid]::NewGuid())" -AsPlainText -Force
+        $password = ConvertTo-SecureString $secret -AsPlainText -Force
         New-LocalUser $name -Password $password | Out-Null
         Add-LocalGroupMember Users -Member $name
     }
     Add-LocalGroupMember Administrators -Member 'hawk-admin'
     Disable-LocalUser 'hawk-off'
 
-    $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"`"$Test`" $names > `"$log`" 2>&1`""
+    $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"`"$Test`" $names $secret > `"$log`" 2>&1`""
     Register-ScheduledTask $task -Action $action -User 'NT AUTHORITY\SYSTEM' -RunLevel Highest | Out-Null
     Start-ScheduledTask $task
     $until = (Get-Date).AddMinutes(5)

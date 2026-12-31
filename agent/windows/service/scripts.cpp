@@ -1374,14 +1374,18 @@ struct Scripts::Impl {
                 ended.emplace_back(serial, "this machine doesn't let you run scripts as SYSTEM");
                 continue;
             }
-            const auto needed = may::as_account(may::scripts, as);
-            if (auto why = access.ended(*run.terms, needed, clock() / 1000); why.has_value()) {
+            if (auto why = access.ended_as(*run.terms, may::scripts, as, clock() / 1000); why.has_value()) {
                 ended.emplace_back(serial, std::move(*why));
             }
         }
         for (auto& [serial, why] : ended) {
             stop(serial, std::move(why));
         }
+    }
+
+    [[nodiscard]] static Admission without_passwords(Admission who) {
+        who.signed_in.clear();
+        return who;
     }
 
     // Why they can't have one run as that account, if so.
@@ -1443,6 +1447,9 @@ struct Scripts::Impl {
             refuse(viewer, header.id, "a share for one visit can't run scripts");
         } else if (const auto why = refuses(who, as); why.has_value()) {
             refuse(viewer, header.id, *why);
+        } else if (scheduled && refuses(without_passwords(who), as).has_value()) {
+            // It isn't kept, so there's none when its turn comes.
+            refuse(viewer, header.id, "an account that takes its password can't have scripts scheduled");
         } else if (installed(header.language).empty()) {
             refuse(viewer, header.id, "this machine doesn't run that kind of script");
         } else if (header.length == 0 || header.length > kMaxScript) {
@@ -1814,7 +1821,7 @@ struct Scripts::Impl {
             }
             pages.back().push_back(shown(record, record.by == who.key));
         }
-        const auto accounts = win::offered(who.permissions, {may::scripts}, options.system);
+        const auto accounts = win::offered(who, {may::scripts}, options.system);
         for (std::size_t i = 0; i < pages.size(); ++i) {
             reply(viewer, script_op::listed,
                   {.id = id, .offset = {}, .last = i + 1 == pages.size(), .message = {}, .length = {}, .accounts = accounts},
@@ -1896,7 +1903,7 @@ struct Scripts::Impl {
             return std::unexpected(std::string("this machine doesn't let scripts run as SYSTEM any more"));
         }
         if (!options.as_self || !as.is_user()) {
-            auto found = win::account_of(as);
+            auto found = win::account_of(as, run.terms.has_value() ? run.terms->token_of(as) : nullptr);
             if (!found.has_value()) {
                 return std::unexpected(std::move(found.error()));
             }

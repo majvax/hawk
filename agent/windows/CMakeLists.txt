@@ -77,6 +77,7 @@ add_executable(hawk-agent
     service/scripts.cpp
     service/setup_key.cpp
     service/shell.cpp
+    service/sign_in.cpp
     service/updater.cpp
     service/waiting.cpp
     service/machine_identity.cpp
@@ -190,6 +191,7 @@ add_executable(hawk-accounts-test EXCLUDE_FROM_ALL
     service/process_control.cpp
     service/scripts.cpp
     service/shell.cpp
+    service/sign_in.cpp
     service/waiting.cpp
 )
 target_include_directories(hawk-accounts-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
