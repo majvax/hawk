@@ -83,7 +83,7 @@ describe("activity", () => {
       describeDetails(
         event({ kind: "share_granted", userId: 1, subjectId: 2, subjectEmail: "bob@example.com", through: "owner", details: { permissions: "screen.watch,screen.sound,clipboard.read", singleView: true } }),
       ),
-    ).toBe("bob@example.com · as the owner · View only · one visit");
+    ).toBe("bob@example.com · as the owner · Can watch · one visit");
     expect(describeDetails(event({ kind: "sign_in_failed", through: null, details: { reason: "wrong password" } }))).toBe(
       "wrong password",
     );

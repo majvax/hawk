@@ -110,31 +110,6 @@ export function reaching(fleet: Fleet, place: Place): Reaching[] {
 
 const current = ({ from, until }: Member, now: number): boolean => (from === null || from <= now) && (until === null || now < until);
 
-export interface Person {
-  key: string;
-  address: string;
-  // By name; "Owner", or "Shared" for a share.
-  through: string[];
-}
-
-// Everyone who may do anything there now, by address.
-export function peopleAt(fleet: Fleet, place: Place, now: number): Person[] {
-  const people = new Map<string, Person>([
-    [fleet.owner, { key: fleet.owner, address: fleet.ownerAddress, through: ["Owner"] }],
-  ]);
-  for (const [id, group] of fleet.groups) {
-    if (!fleet.reaches(id, group.covers, place)) continue;
-    for (const [key, member] of group.people) {
-      if (!current(member, now)) continue;
-      const person = people.get(key) ?? { key, address: member.address, through: [] };
-      const name = group.name ?? "Shared";
-      if (!person.through.includes(name)) person.through.push(name);
-      people.set(key, person);
-    }
-  }
-  return [...people.values()].sort((a, b) => a.address.localeCompare(b.address));
-}
-
 export interface Reason {
   section: string;
   labels: string[];

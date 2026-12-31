@@ -298,18 +298,26 @@ export const EVERYTHING = ["*", "*@any", "*@system"];
 
 interface Preset {
   name: string;
+  // In plain words, for whoever chooses.
+  hint: string;
   // What it's nothing without.
   feature?: Feature;
   permissions: string[];
 }
 
 export const SETS: Preset[] = [
-  { name: "View only", feature: "screen", permissions: VIEW },
-  { name: "Can control", feature: "screen", permissions: CONTROL },
-  { name: "Terminal only", permissions: [...TERMINAL, ...FILES] },
-  { name: "Health only", permissions: HEALTH },
+  { name: "Can watch", hint: "The screen and its sound, and copying from it", feature: "screen", permissions: VIEW },
   {
-    name: "Technician",
+    name: "Can control",
+    hint: "That, with mouse and keyboard, files and power",
+    feature: "screen",
+    permissions: CONTROL,
+  },
+  { name: "Terminal only", hint: "Terminals, scripts and files, without the screen", permissions: [...TERMINAL, ...FILES] },
+  { name: "Health only", hint: "How it's doing, and its alerts", permissions: HEALTH },
+  {
+    name: "Full control",
+    hint: "All it takes to use it and look after it, as whoever is signed in",
     permissions: [
       ...CONTROL,
       ...TERMINAL,
@@ -321,7 +329,11 @@ export const SETS: Preset[] = [
       "machine.rename",
     ],
   },
-  { name: "Administrators", permissions: EVERYTHING },
+  {
+    name: "Everything",
+    hint: "As any account and as System too, with its settings and who else gets in",
+    permissions: EVERYTHING,
+  },
 ];
 
 // What there is to tick on a machine, by what it has; or, `wide`, on a fleet.
@@ -341,9 +353,13 @@ export function setsFor(fits: Fits): Preset[] {
     .filter(({ permissions }) => permissions.length > 0);
 }
 
-// What's ticked before anything is chosen: nothing that opens a terminal.
-export const firstSet = (fits: Fits): string[] =>
-  setsFor(fits).find(({ permissions }) => !new Permissions(new Set(permissions)).hasAsAny("terminal.open"))?.permissions ?? [];
+// What's chosen at first, for somebody who has `most` to give: nothing that opens
+// a terminal.
+export const firstSet = (fits: Fits, most?: Permissions): string[] =>
+  setsFor(fits).find(({ permissions }) => {
+    const set = new Permissions(new Set(permissions));
+    return !set.hasAsAny("terminal.open") && most?.includes(set) !== false;
+  })?.permissions ?? [];
 
 const same = (one: readonly string[], other: readonly string[]): boolean =>
   one.length === other.length && one.every((permission) => other.includes(permission));
@@ -411,10 +427,33 @@ const PARTS: readonly (readonly [string, readonly string[]])[] = [
   ["The fleet", ["viewers", "activity", "access", "machines", "fleets"]],
 ];
 
+const setOf = (permissions: readonly string[], fits: Fits): string | undefined =>
+  [...SETS, ...setsFor(fits)].find((set) => same(permissions, set.permissions))?.name;
+
+// Each has all of those after it.
+const LEVELS = ["Everything", "Full control", "Can control", "Can watch"];
+
+// For where there's little room: the set it is or the largest that's in it, with
+// a plus if there's more to it; or the parts. Empty if there's nothing that this
+// machine has.
+export function levelOf(permissions: readonly string[], fits: Fits = () => true): string {
+  const has = new Permissions(new Set(permissions));
+  if (has.has("*@*")) return "Owner";
+  const all = each(permissions);
+  const sections = [...sectionsFor(fits, true), ...accountSections(accountsIn([...all]), fits)];
+  const there = sections.flatMap(({ ticks }) => ticks.map(({ id }) => id as string)).filter((id) => all.has(id));
+  const sets = setsFor(fits);
+  const set = sets.find((set) => same(permissions, set.permissions) || same(there, set.permissions));
+  if (set !== undefined) return set.name;
+  const most = LEVELS.find((level) => sets.some(({ name, permissions }) => name === level && permissions.every((id) => has.has(id))));
+  if (most === undefined) return there.length === 0 ? "" : summary(there, fits);
+  return most === "Everything" ? most : `${most} +`;
+}
+
 // In a word or two: the set it is, or the parts there's something of.
 export function summary(permissions: readonly string[], fits: Fits = () => true): string {
-  const set = [...SETS, ...setsFor(fits)].find((set) => same(permissions, set.permissions));
-  if (set !== undefined) return set.name;
+  const set = setOf(permissions, fits);
+  if (set !== undefined) return set;
   const has = new Permissions(new Set(permissions));
   if (has.has("*@*")) return "Owner";
   const all = [...each(permissions)];

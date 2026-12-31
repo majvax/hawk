@@ -11,6 +11,7 @@ import {
   filesAccount,
   firstSet,
   implied,
+  levelOf,
   may,
   mayRunScripts,
   mayUseFiles,
@@ -38,7 +39,7 @@ test("they're the ones machines go by", () => {
   const names = [...source.matchAll(/^pub const \w+: &str = "([^"]+)";/gm)].map(([, name]) => name!);
   expect(names.length).toBeGreaterThan(30);
   expect(new Set(ALL.map((id) => id.split("@")[0]!))).toEqual(new Set(names));
-  for (const { permissions } of SETS.filter(({ name }) => name !== "Administrators")) {
+  for (const { permissions } of SETS.filter(({ name }) => name !== "Everything")) {
     expect(permissions.filter((permission) => !ALL.includes(permission))).toEqual([]);
   }
   expect(ALL.filter((id) => !new Permissions(new Set(EVERYTHING)).has(id))).toEqual([]);
@@ -85,7 +86,7 @@ test("a name is one that can be an account's", () => {
 });
 
 test("nothing that opens a terminal is ticked by itself", () => {
-  expect(firstSet(everywhere)).toEqual(set("View only"));
+  expect(firstSet(everywhere)).toEqual(set("Can watch"));
   expect(firstSet((feature) => feature !== "screen")).toEqual(set("Health only"));
 });
 
@@ -94,7 +95,7 @@ test("in a word or two", () => {
   const noScreen = (feature: string): boolean => feature !== "screen";
   // Without a screen there's nothing to view or control, nor to drop files on.
   const offered = setsFor(noScreen);
-  expect(offered.map(({ name }) => name)).toEqual(["Terminal only", "Health only", "Technician", "Administrators"]);
+  expect(offered.map(({ name }) => name)).toEqual(["Terminal only", "Health only", "Full control", "Everything"]);
   for (const { name, permissions } of offered) expect(summary(permissions, noScreen)).toBe(name);
   const ticks = idsOf([...sectionsFor(noScreen), ...accountSections([], noScreen)]);
   expect(ticks).toContain("files.send@user");
@@ -107,6 +108,26 @@ test("in a word or two", () => {
     "Terminal and scripts (also as any account, System)",
   );
   expect(summary(["terminal.open@password"])).toBe("Terminal and scripts (as any account with its password)");
+});
+
+test("the largest set there is in it, where there's little room", () => {
+  const all = (...names: string[]) => names.flatMap((name) => set(name));
+  for (const { name, permissions } of SETS) expect(levelOf(permissions)).toBe(name);
+  expect(levelOf([...all("Can watch"), "power.lock"])).toBe("Can watch +");
+  expect(levelOf([...new Set(all("Can control", "Health only"))])).toBe("Can control +");
+  expect(levelOf([...all("Everything"), ...all("Can watch")])).toBe("Everything");
+  expect(levelOf(["power.lock"])).toBe("Power");
+  expect(levelOf(["*", "*@*"])).toBe("Owner");
+  // What a machine doesn't have isn't said.
+  const noScreen = (feature: string): boolean => feature !== "screen";
+  expect(levelOf([...all("Can watch"), "power.lock"], noScreen)).toBe("Power");
+  expect(levelOf(all("Can watch"), noScreen)).toBe("");
+  expect(levelOf(all("Full control"), noScreen)).toBe("Full control");
+});
+
+test("what's chosen at first is something they may give", () => {
+  expect(firstSet(everywhere, new Permissions(new Set(set("Health only"))))).toEqual(set("Health only"));
+  expect(firstSet(everywhere, new Permissions(new Set(["power.lock"])))).toEqual([]);
 });
 
 test("an account that takes its password", () => {

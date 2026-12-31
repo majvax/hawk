@@ -13,7 +13,6 @@ import { SettingsPage } from "./pages/Settings.js";
 import { SignInBanner, useSignInAlerts } from "./pages/SignIns.js";
 import { MfaSetupPage } from "./pages/TwoFactor.js";
 import { STANDALONE, activeRelay, checkRelayProtocol, docsUrl, leaveRelay, relayIsTls } from "./relay.js";
-import { hasFeature } from "./protocol.js";
 import { mayRunScripts } from "./permissions.js";
 import { useSaved } from "./scripts/useSaved.js";
 import { useScripts } from "./scripts/useScripts.js";

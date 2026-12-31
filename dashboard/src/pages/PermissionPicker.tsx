@@ -1,7 +1,7 @@
-// What someone may do on a machine: a ready-made set to start from, a tick
-// for each thing, and for what's done as one of the computer's accounts, one
-// for each account.
-import { type JSX, useState } from "react";
+// What someone may do on a machine: one of a few ready-made sets, in plain
+// words; or a tick for each thing, and for what's done as one of the computer's
+// accounts, one for each account.
+import { type JSX, useId, useState } from "react";
 
 import {
   type Permission,
@@ -43,6 +43,12 @@ export function PermissionPicker({
   const accounts = accountSections(names, fits);
   const isSet = (permissions: string[]): boolean =>
     permissions.length === value.length && permissions.every((permission) => value.includes(permission));
+  const radios = useId();
+  const sets = setsFor(fits);
+  const set = sets.find(({ permissions }) => isSet(permissions));
+  // Asked for, while it's still what a set has, or nothing.
+  const [own, setOwn] = useState(false);
+  const custom = own || (set === undefined && value.length > 0);
 
   const add = (): void => {
     const wanted = name.trim();
@@ -71,17 +77,8 @@ export function PermissionPicker({
       </label>
     ));
 
-  return (
-    <div className="permissions">
-      <div className="seg" role="group" aria-label="Start from">
-        {setsFor(fits)
-          .filter(({ permissions }) => most?.includes(new Permissions(new Set(permissions))) !== false)
-          .map(({ name, permissions }) => (
-          <button key={name} type="button" aria-pressed={isSet(permissions)} onClick={() => onChange(permissions)}>
-            {name}
-          </button>
-        ))}
-      </div>
+  const ticks = (): JSX.Element => (
+    <>
       <div className="permission-sections">
         {sectionsFor(fits, wide).map((section) => (
           <fieldset key={section.name}>
@@ -150,6 +147,42 @@ export function PermissionPicker({
           {problem !== null && <span className="warn">{problem}</span>}
         </>
       )}
+    </>
+  );
+
+  return (
+    <div className="permissions">
+      <div className="levels" role="radiogroup" aria-label="What they may do">
+        {sets.map(({ name, hint, permissions }) => {
+          const tooMuch = most?.includes(new Permissions(new Set(permissions))) === false;
+          return (
+            <label key={name} className={tooMuch ? "level off" : "level"} title={tooMuch ? "That's more than you have yourself" : undefined}>
+              <input
+                type="radio"
+                name={radios}
+                checked={!custom && set?.name === name}
+                disabled={tooMuch}
+                onChange={() => {
+                  setOwn(false);
+                  onChange(permissions);
+                }}
+              />
+              <span>
+                <span className="level-name">{name}</span>
+                <span className="field-hint">{hint}</span>
+              </span>
+            </label>
+          );
+        })}
+        <label className="level">
+          <input type="radio" name={radios} checked={custom} onChange={() => setOwn(true)} />
+          <span>
+            <span className="level-name">Custom</span>
+            <span className="field-hint">Choose each thing, and as which of the computer's accounts</span>
+          </span>
+        </label>
+      </div>
+      {custom && ticks()}
     </div>
   );
 }

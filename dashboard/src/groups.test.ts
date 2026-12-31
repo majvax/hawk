@@ -10,7 +10,6 @@ import {
   mostAt,
   ownFields,
   pathOf,
-  peopleAt,
   phrases,
   reaching,
   reasons,
@@ -108,7 +107,6 @@ describe("only permissions of its own", () => {
     expect(reaching(kept, "machine:m3").map(({ group }) => group.name)).toEqual(["Paris IT"]);
     expect(machinesOf(lab, "pit", covers)).toEqual(["m1", "m2"]);
     expect(machinesIn(lab, "paris").sort()).toEqual(["m1", "m3"]);
-    expect(peopleAt(lab, "machine:m3", 20).map(({ address }) => address)).toEqual(["kim@example.com"]);
     expect(reasons(lab, keys.ana, "machine:m3", 20)).toEqual([]);
     expect(keptOutOf(lab, "pit", covers)).toEqual(["fleet:lab"]);
     expect(keptOutOf(kept, "pit", covers)).toEqual([]);
@@ -123,18 +121,6 @@ describe("only permissions of its own", () => {
 });
 
 describe("who may do what", () => {
-  test("everyone there now, and through what", () => {
-    const at = (now: number) => peopleAt(company, "machine:m1", now).map(({ address, through }) => [address, ...through]);
-    expect(at(20)).toEqual([
-      ["ana@example.com", "National IT", "Paris IT"],
-      ["ben@example.com", "Paris IT"],
-      ["kim@example.com", "Owner"],
-    ]);
-    // Ben's time is over, and Lee's has come.
-    expect(at(100).map(([address]) => address)).toEqual(["ana@example.com", "kim@example.com", "lee@example.com"]);
-    expect(peopleAt(company, "fleet:lyon", 20).map(({ address }) => address)).toEqual(["ana@example.com", "kim@example.com"]);
-  });
-
   test("what one of them may do, and where each comes from", () => {
     expect(reasons(company, keys.ben, "machine:m1", 20)).toEqual([
       { section: "Screen", labels: ["Watch the screen"], through: ["Paris IT"] },
