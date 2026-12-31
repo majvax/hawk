@@ -21,6 +21,7 @@ import 'package:hawk/relay.dart';
 import 'package:hawk/shells.dart';
 import 'package:hawk/src/rust/api.dart';
 import 'package:hawk/terminal_pane.dart';
+import 'package:hawk/machine_settings.dart';
 import 'package:hawk/theme.dart';
 import 'package:hawk/touch_view.dart';
 import 'package:hawk/two_factor.dart';
@@ -133,11 +134,28 @@ void main() {
 
   /// A machine's own tab: its Settings go by the same name as the page of
   /// the bar above.
-  Future<void> tab(WidgetTester tester, String name, [String? part]) async {
+  Future<void> tab(WidgetTester tester, String name) async {
     await tester.tap(find.text(name).last);
     await tester.pumpAndSettle();
-    if (part == null) return;
-    await tester.tap(find.text(part).last);
+  }
+
+  /// Its alerts, from its settings.
+  Future<void> alertsOf(WidgetTester tester) async {
+    await tab(tester, 'SETTINGS');
+    await tester.ensureVisible(find.text('CHANGE'));
+    await tester.pumpAndSettle();
+    await press(tester, 'CHANGE');
+  }
+
+  /// One of the few settings of a machine that come first.
+  Future<void> pick(WidgetTester tester, String setting, String value) async {
+    final option = find.descendant(
+      of: find.widgetWithText(SettingRow, setting),
+      matching: find.descendant(of: find.byType(Segmented<String>), matching: find.text(value)),
+    );
+    await tester.ensureVisible(option);
+    await tester.pumpAndSettle();
+    await tester.tap(option);
     await tester.pumpAndSettle();
   }
 
@@ -3127,13 +3145,13 @@ void main() {
         'settings': {'clipboard.mode': 'off', 'displays.shareable': 'primary', 'files.enabled': 'true'},
       };
       await press(tester, 'Living room PC');
-      await tab(tester, 'SETTINGS', 'Config');
+      await tab(tester, 'SETTINGS');
       client.events.add(watching);
       client.events.add(const AppEvent.elevated(elevated: true));
       await tester.pump();
       await tester.pump();
       expect(client.calls.last, 'config');
-      expect(find.text('Loading the config…'), findsOneWidget);
+      expect(find.text('Asking the machine…'), findsOneWidget);
       void answer({String version = 'v1', int days = 90, bool saved = false, String error = ''}) => client.events.add(
         AppEvent.config(
           config: jsonEncode({
@@ -3224,44 +3242,74 @@ void main() {
       );
       answer();
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '400');
-      await tester.pumpAndSettle();
+      Finder row(String label) => find.widgetWithText(SettingRow, label);
+      Finder says(String label, String text) => find.descendant(of: row(label), matching: find.textContaining(text));
+      // Who decides each, and where it allows more than Hawk and this relay
+      // recommend.
+      expect(says('Screens', 'Set by Paris'), findsOneWidget);
+      expect(says('Sound', 'Set by Paris'), findsOneWidget);
+      expect(says('Screens', 'recommends'), findsNothing, reason: 'its fleet decided that');
+      expect(says('Terminals and scripts', 'Only someone at the machine can change it'), findsOneWidget);
+      expect(says('Terminals as System', 'Only someone at the machine can turn it on'), findsOneWidget);
+      expect(says('Files', 'Hawk recommends “Off”'), findsOneWidget);
+      expect(says('Clipboard', 'Your relay recommends “Off”'), findsOneWidget);
+      expect(find.byType(SaveBar), findsNothing);
+      await picture(tester, 'few-settings-$name');
+      await pick(tester, 'Terminals and scripts', 'Off');
+      expect(find.byType(SaveBar), findsNothing, reason: 'locked');
+      await pick(tester, 'Files', 'Off');
+      expect(says('Files', 'From here you can\'t set it back to “On”.'), findsOneWidget);
+      expect(find.text('One change, not saved yet.'), findsOneWidget);
+
+      // What's drafted stays while the alerts show.
+      await press(tester, 'CHANGE');
+      expect(find.byType(SaveBar), findsNothing);
+      await press(tester, '‹ SETTINGS');
+      expect(find.text('One change, not saved yet.'), findsOneWidget);
+
+      // The rest, by the config file's names.
+      expect(find.text('history_days'), findsNothing);
+      await press(tester, 'ADVANCED');
+      final days = find.descendant(of: find.byType(MachineSettings), matching: find.byType(TextField)).last;
+      Future<void> keep(String text) async {
+        await tester.ensureVisible(days);
+        await tester.enterText(days, text);
+        await tester.pumpAndSettle();
+      }
+
+      await keep('400');
       expect(find.text('A whole number from 1 to 365.'), findsOneWidget);
+      expect(find.text('One of them can\'t be saved as it is.'), findsOneWidget);
+      final before = client.calls.length;
       await press(tester, 'SAVE');
-      expect(client.calls.last, 'config');
-      // Off is for good from here, on is for the machine, and the fleet has its say.
-      expect(find.text('FROM PARIS'), findsNWidgets(2));
-      expect(find.textContaining('Screens:'), findsNothing, reason: 'its fleet decided that');
-      expect(find.text('ONLY AT THE MACHINE'), findsOneWidget);
-      await press(tester, 'On');
-      expect(find.textContaining('From here you can\'t set it back'), findsNothing, reason: 'locked, the first one is');
-      final files = find.descendant(of: find.byType(Check), matching: find.text('On')).last;
-      await tester.ensureVisible(files);
-      await tester.pumpAndSettle();
-      await tester.tap(files);
-      await tester.pumpAndSettle();
-      expect(find.text('From here you can\'t set it back to on.'), findsOneWidget);
-      await tester.enterText(find.byType(TextField), '30');
-      await tester.pumpAndSettle();
-      // Where it allows more than Hawk and this relay recommend, and the way back.
-      expect(find.text('Files: on'), findsOneWidget);
-      expect(find.textContaining('Your relay recommends “Off”'), findsOneWidget);
-      expect(find.text('SET TO OFF'), findsNWidgets(2), reason: 'terminals are locked');
+      expect(client.calls.length, before);
+      await keep('30');
+      expect(find.text('2 changes, not saved yet.'), findsOneWidget);
       await picture(tester, 'config-$name');
       await press(tester, 'DISCARD');
-      final tighten = find.text('SET TO OFF').last;
-      await tester.ensureVisible(tighten);
-      await tester.pumpAndSettle();
-      await tester.tap(tighten);
-      await tester.pumpAndSettle();
+      expect(find.byType(SaveBar), findsNothing);
+      await pick(tester, 'Clipboard', 'Off');
       await press(tester, 'SAVE');
       expect(client.calls.last, 'config {"version":"v1","changes":{"clipboard.mode":"off"}}');
       answer(error: 'not now');
       await tester.pumpAndSettle();
+      expect(find.text('not now'), findsOneWidget);
       await press(tester, 'DISCARD');
-      await tester.enterText(find.byType(TextField), '30');
+
+      // Saving asks for a code when the view isn't confirmed any more, and
+      // waits until the relay says it is.
+      client.events.add(const AppEvent.elevated(elevated: false));
       await tester.pumpAndSettle();
+      await keep('30');
       await press(tester, 'SAVE');
+      expect(find.byType(CodeDialog), findsOneWidget);
+      await tester.enterText(find.descendant(of: find.byType(CodeDialog), matching: find.byType(TextField)), '123456');
+      await tester.pumpAndSettle();
+      await tester.tap(find.descendant(of: find.byType(CodeDialog), matching: find.text('CONFIRM')));
+      await tester.pumpAndSettle();
+      expect(client.calls.last, isNot(startsWith('config {')));
+      client.events.add(const AppEvent.elevated(elevated: true));
+      await tester.pumpAndSettle();
       expect(client.calls.last, 'config {"version":"v1","changes":{"metrics.history_days":30}}');
       // Refused, what was typed stays.
       answer(error: 'the file changed');
@@ -3269,15 +3317,18 @@ void main() {
       expect(find.text('the file changed'), findsOneWidget);
       expect(find.text('30'), findsOneWidget);
       await press(tester, 'SAVE');
+      // It tells its config again right after it saved.
       answer(version: 'v2', days: 30, saved: true);
+      answer(version: 'v2', days: 30);
       await tester.pumpAndSettle();
       expect(find.textContaining('Saved on the machine. What'), findsOneWidget);
       expect(find.text('CHANGED'), findsNothing);
       // One the machine never answers.
-      await tester.enterText(find.byType(TextField), '31');
-      await tester.pumpAndSettle();
+      await keep('31');
+      expect(find.textContaining('Saved on the machine'), findsNothing);
       await press(tester, 'SAVE');
       await tester.pump(const Duration(seconds: 11));
+      await tester.pump();
       expect(find.textContaining('No answer from the machine'), findsOneWidget);
     }, variant: TargetPlatformVariant.only(platform));
   }
@@ -3303,7 +3354,7 @@ void main() {
         'over': true,
       };
       await press(tester, few.first.name);
-      await tab(tester, 'SETTINGS', 'Alerts');
+      await alertsOf(tester);
       expect(find.text('OFFLINE'), findsOneWidget);
 
       // The relay's half needs no machine.
@@ -3483,7 +3534,7 @@ void main() {
 
       // An older relay has only this app's own.
       client.answers['GET /api/alert-ways'] = const RelayError(message: 'not found', stepUp: false);
-      await tab(tester, 'SETTINGS', 'Alerts');
+      await alertsOf(tester);
       expect(find.textContaining('This server can\'t pass alerts on'), findsOneWidget);
       await press(tester, 'SET UP');
       await press(tester, 'CPU over');
@@ -3718,11 +3769,11 @@ void main() {
     expect(find.text('2h ago'), findsOneWidget);
     expect(find.textContaining('unknown account'), findsOneWidget);
     await picture(tester, 'activity-phone');
-    await tab(tester, 'SETTINGS', 'Alerts');
+    await alertsOf(tester);
     await tab(tester, 'ACCESS');
     await picture(tester, 'sharing-phone');
 
-    await tab(tester, 'SETTINGS', 'This machine');
+    await tab(tester, 'SETTINGS');
     await picture(tester, 'settings-phone');
     const path = '/api/machines/Living%20room%20PC';
     expect(find.text('F00D BEEF of key of Living room PC'), findsOneWidget);
@@ -3731,12 +3782,12 @@ void main() {
     await press(tester, 'RENAME');
     expectSent(client, ('PATCH $path', {'name': 'Study'}));
     client.changeError = const RelayError(message: 'not now', stepUp: false);
-    await press(tester, 'REMOVE MACHINE');
+    await press(tester, 'REMOVE');
     expect(client.sent.last.$1, 'PATCH $path');
     await press(tester, 'CONFIRM REMOVAL');
     expect(find.text('not now'), findsOneWidget);
     client.changeError = null;
-    await press(tester, 'REMOVE MACHINE');
+    await press(tester, 'REMOVE');
     await press(tester, 'CONFIRM REMOVAL');
     expect(client.changes, ['remove Living room PC']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));

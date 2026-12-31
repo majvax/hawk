@@ -90,6 +90,20 @@ class MachineAlerts {
   final List<AlertEntry> log;
 }
 
+/// "Offline for 5 min · CPU over 90%": what its owner is told of. For the
+/// owner, a rule that tells nobody doesn't count. [offline] is as the relay has
+/// it.
+String rulesText(Json? offline, MachineAlerts? alerts, {required bool owner}) {
+  bool tells({required bool on, required List<String> tell}) => on && (!owner || tell.isNotEmpty);
+  return [
+    if (offline != null && tells(on: offline['enabled'] == true, tell: _names(offline['tell'])))
+      'Offline for ${(_whole(offline['seconds'], 300) / 60).round()} min',
+    for (final MapEntry(key: kind, value: rule) in (alerts?.rules ?? const {}).entries)
+      if (tells(on: rule.on, tell: rule.tell))
+        '${kind.question} ${rule.limit}${kind.unit == '%' ? '%' : ' ${kind.unit}'}',
+  ].join(' · ');
+}
+
 enum WayKind {
   email('Email', 'To this account\'s own address.', null),
   ntfy(
@@ -528,7 +542,7 @@ class _MachineAlertsPaneState extends State<MachineAlertsPane> with Asking {
         if (ways != null && ways.isEmpty)
           const Padding(
             padding: EdgeInsets.only(bottom: 16),
-            child: Prose('First add a way to tell you, such as email or ntfy, under Alerts in Settings.'),
+            child: Prose('First add a way to tell you, such as email or ntfy, under Alerts in your own Settings.'),
           ),
         if (ways != null) _Offline(client: client, machine: widget.machine, ways: ways),
         Block(
