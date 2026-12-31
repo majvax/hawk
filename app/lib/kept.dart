@@ -237,6 +237,14 @@ class Kept {
     _store().ignore();
   }
 
+  /// How much of the width what's beside a machine's screen has.
+  double get beside => (_all['beside'] as num?)?.toDouble() ?? 0.42;
+  set beside(double share) {
+    _all['beside'] = share;
+    // It's only a convenience.
+    _store().ignore();
+  }
+
   /// How this app is kept up to date.
   UpdateChoice get updates {
     final updates = _map(_all, 'updates');

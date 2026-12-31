@@ -20,6 +20,7 @@ import 'package:hawk/relay_settings.dart';
 import 'package:hawk/relay.dart';
 import 'package:hawk/shells.dart';
 import 'package:hawk/src/rust/api.dart';
+import 'package:hawk/terminal_pane.dart';
 import 'package:hawk/theme.dart';
 import 'package:hawk/touch_view.dart';
 import 'package:hawk/two_factor.dart';
@@ -3945,7 +3946,8 @@ void main() {
     expect(find.textContaining('needs a fresh code'), findsOneWidget);
     expect(client.calls.where((call) => call.startsWith('upload')), isEmpty);
     client.events.add(const AppEvent.elevated(elevated: true));
-    await tester.tap(find.bySemanticsLabel('Screen').first);
+    // They came up beside the screen.
+    await tester.tap(find.byTooltip('Files'));
     await tester.pumpAndSettle(const Duration(seconds: 5));
 
     // The screen stays, and what couldn't be sent is said.
@@ -4095,6 +4097,92 @@ void main() {
     }
     expect(client.calls, ['show the screen of Living room PC']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('beside the screen: a terminal, then its health', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('hawk/video'), (_) async => 1);
+    final client = await open(tester, desktop, few);
+    await press(tester, 'Living room PC');
+    await press(tester, 'CONNECT');
+    client.events
+      ..add(watching)
+      ..add(const AppEvent.elevated(elevated: true))
+      ..add(const AppEvent.stats(stats: Stats(received: 60, shown: 60, kbps: 8200, decodeMs: 1.2, roundTripMs: 24)));
+    await tester.pumpAndSettle();
+    client.calls.clear();
+
+    Future<void> toggle(String pane) async {
+      await tester.tap(find.byTooltip(pane));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    await toggle('Terminal');
+    expect(find.byType(Texture), findsOneWidget);
+    expect(find.byType(TerminalPane), findsOneWidget);
+    await picture(tester, 'beside-terminal-desktop');
+
+    // The line between them is dragged.
+    final before = tester.getSize(find.byType(TerminalPane)).width;
+    await tester.drag(find.byKey(const ValueKey('divider')), const Offset(-200, 0), touchSlopX: 0);
+    await tester.pump();
+    expect(tester.getSize(find.byType(TerminalPane)).width, closeTo(before + 200, 2));
+    kept.beside = 0.42;
+
+    // Over the view that's there.
+    await toggle('Analytics');
+    sendHealth(client);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.byType(Texture), findsOneWidget);
+    expect(find.byType(TerminalPane), findsNothing);
+    expect(find.text('3d 4h'), findsOneWidget);
+    await picture(tester, 'beside-analytics-desktop');
+    await toggle('Analytics');
+    expect(client.calls.where((call) => !call.startsWith('metrics')), isEmpty);
+    expect(client.calls.where((call) => call.startsWith('metrics')).first, 'metrics 1');
+    expect(client.calls.last, 'metrics 2');
+
+    // The last thing on show stays.
+    await toggle('Screen');
+    expect(find.byType(Texture), findsOneWidget);
+    await toggle('Files');
+    client.calls.clear();
+    await toggle('Screen');
+    expect(find.byType(Texture), findsNothing);
+    expect(client.calls, ['hide the screen of Living room PC']);
+    await toggle('Screen');
+    expect(find.byType(Texture), findsOneWidget);
+    expect(client.calls.last, 'show the screen of Living room PC');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('one at a time on a phone, with nothing captured unseen', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('hawk/video'), (_) async => 1);
+    final client = await open(tester, phone, few);
+    await press(tester, 'Living room PC');
+    await press(tester, 'CONNECT');
+    client.events
+      ..add(watching)
+      ..add(const AppEvent.elevated(elevated: true));
+    await tester.pumpAndSettle();
+    client.calls.clear();
+
+    await tester.tap(find.bySemanticsLabel('More').first);
+    await tester.pumpAndSettle();
+    await picture(tester, 'session-more-phone');
+    await tester.tap(find.text('Analytics'));
+    await tester.pumpAndSettle();
+    sendHealth(client);
+    await tester.pumpAndSettle();
+    expect(find.byType(Texture), findsNothing);
+    expect(find.text('3d 4h'), findsOneWidget);
+    expect(client.calls.first, 'hide the screen of Living room PC');
+    await picture(tester, 'session-analytics-phone');
+
+    client.calls.clear();
+    await tester.tap(find.byTooltip('Screen'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Texture), findsOneWidget);
+    expect(client.calls, containsAll(['show the screen of Living room PC', 'metrics 2']));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('a terminal on a phone, with the keys it lacks', (tester) async {
     final (client, _) = await openTerminal(tester, phone, 'linux-box');
