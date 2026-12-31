@@ -285,15 +285,14 @@ desktop by itself once you sign in, within 15 seconds.
 What viewers may do is decided on the machine, by the same
 [config file](/docs/machine-config#on-linux) as on Windows, with the same
 defaults and the same locked settings. It's `/etc/hawk-agent/config.toml`, which
-only root can change, and those who may see and change it in the machine's **Settings**.
+only root can change, and those who may see and change it in the machine's
+[**Settings**](/docs/machine-config#from-the-dashboard).
 
 To turn shells on, set `enabled = true` under `[[shell]]`, then restart it:
 
 ```sh
 sudo systemctl restart hawk-agent
 ```
-
-![A Linux machine's config, with what its fleets decide and the locked settings marked](images/linux-config.png)
 
 ### Good to know
 

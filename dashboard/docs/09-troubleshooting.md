@@ -75,12 +75,12 @@ lines if a change didn't take.
 
 ## A fleet's setting doesn't reach a machine
 
-Look at the machine's **Settings**, under **Config**:
+Look at what's written under it in the machine's **Settings**:
 
-- **Only at the machine**: it doesn't let terminals, files and the like be turned on from
+- **Only someone at the machine can turn it on**: it doesn't let terminals, files and the like be turned on from
   afar. Someone has to [allow that there](/docs/machine-config#letting-people-do-more-from-afar).
-- **Locked**: the machine's file keeps it to itself.
-- **From** another fleet: one nearer to the machine says something else.
+- **Only someone at the machine can change it**: the machine's file keeps it to itself.
+- **Set by** another fleet: one nearer to the machine says something else.
 - **Offline**: it follows once it's back.
 
 ## Ctrl+Alt+Del does nothing

@@ -100,13 +100,17 @@ keys = ["shell.command", "files.drop_dir", "relay.url", "update.manifest_url", "
 
 ## From the dashboard
 
-The machine's **Settings** show this file as a form, under **Config**, with each
-setting's default and a line about it. It needs a live connection to the
-machine, and a machine whose agent is new enough (older ones don't show
-it).
+The machine's **Settings** put the few that matter first, in plain words, with what your fleet
+or the machine itself decides marked under each. Everything else in this file is under
+**Advanced**, by the names it has here.
+
+![A machine's settings: terminals off, set by its fleet, files, screens, clipboard and sound, then who decides on changes from afar](images/machine-settings.png)
+
+They need a live connection to the machine.
 
 - Those with *See its config* can read it, and those with *Change its config* change it,
-  after confirming with a fresh code, as with power actions.
+  after confirming with a fresh code, as with power actions. Change as many as you like, then
+  press **Save** at the bottom of the page.
 - The change is end-to-end encrypted. The machine checks it against the
   same rules it uses at startup and refuses it, saying why, if anything is
   wrong. Only the lines that change are rewritten; comments stay.
@@ -114,7 +118,7 @@ it).
   terminals, scripts, files or metrics on or off connects the machine again, which takes a second.
   Terminals that are open stay, unless it's terminals you turn off. A setting marked **after
   restart** waits until the agent next starts.
-- A setting marked with a fleet's name, such as **From Paris**, is
+- A setting marked with a fleet's name, such as **Set by Paris**, is
   [decided there](/docs/fleets#settings). What the file says about it doesn't count
   meanwhile, and can't be changed here.
 - If the file was edited on the machine since the page loaded it, the
@@ -122,12 +126,12 @@ it).
 
 ### More than recommended
 
-At the top, it lists what lets people do more than Hawk recommends, or than your
-[relay](/docs/relay#recommend-settings-for-new-machines) does, and what that opens. **Set to
-off** beside it puts it back; then **Save**. It's only a reminder: if you want terminals on,
-leave them on. What a fleet decides isn't listed, since it was agreed to there.
+Where a setting lets people do more than Hawk recommends, or than your
+[relay](/docs/relay#recommend-settings-for-new-machines) does, a line under it says what that
+opens, as soon as you pick it. It's only a reminder: if you want terminals on, leave them on.
+What a fleet decides has none, since it was agreed to there.
 
-![A machine's config, listing terminals, files and all screens as more than recommended, each with a button to set it back](images/looser.png)
+![Files on and every copy sent, each with what it opens and what Hawk recommends](images/looser.png)
 
 ## Letting people do more from afar
 
@@ -144,9 +148,10 @@ loosen = "auto"          # auto | wait | machine
 ```
 
 - **`machine`**, the default: only someone at the machine can turn them on, with this file or
-  `hawk-setup`. Its settings mark them **Only at the machine**.
+  `hawk-setup`. Its settings say **Only someone at the machine can turn it on**.
 - **`wait`**: the machine's [fleet](/docs/fleets#settings) can, and it counts a day later. Until
-  then it can be [stopped](#what-waits). Its settings mark them **By its fleet, or there**.
+  then it can be [stopped](#what-waits). Its settings say **Its fleet can turn it on, or
+  someone at the machine**.
 - **`auto`**: from the dashboard and the machine's fleet too, by its owner and those with
   *Loosen settings* ticked. That's for a company's machines, which nobody wants to visit
   one by one.

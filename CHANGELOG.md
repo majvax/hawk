@@ -17,6 +17,10 @@ Each release's section becomes its release notes (see
   between them. **Control** takes the mouse and keyboard and gives them back, and what there is
   to say shows over the picture for a moment. On a phone, one part shows at a time, and the
   machine sends no picture behind the others.
+- **A machine's settings, in plain words.** The few that matter come first: what it allows, who
+  may change that from afar, alerts, updates and its name. Each says when a fleet or someone at
+  the machine decides it, and what it opens where it's more than recommended. The rest of its
+  config file is under **Advanced**. In the dashboard and the app.
 - **A new app** for Windows, Linux and Android, in place of the desktop app. It isn't a web
   page any more: it draws the screen with the graphics card, keeps you signed in with the
   system's own store for secrets, and does everything the dashboard does except passkeys.

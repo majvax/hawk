@@ -148,7 +148,8 @@ anyone is looking. That takes two steps.
 
 **Send a test** tells you at once whether it works.
 
-**2. Say what's worth telling**, in the machine's **Settings**, under **Alerts**:
+**2. Say what's worth telling**, in the machine's **Settings**: press **Change** beside
+**Tell me when**, which lists what's told now:
 
 <img src="images/alerts.png" alt="A machine's alerts: offline for five minutes tells the phone, so does the processor over 90% for a minute, a full drive tells everyone, and what happened lately" />
 

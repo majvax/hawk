@@ -40,7 +40,7 @@ At the top, **Connect**, **Terminal** and **Files** [open it](#watching-and-cont
 |---|---|---|
 | **Overview** | Its numbers, busiest processes, hardware and [analytics](/docs/analytics) | Everyone, with the parts of its health they may see |
 | **Access** | Who may use it, and [sharing it](/docs/sharing) | Who may see who has access, or share it |
-| **Settings** | Its [config](/docs/machine-config#from-the-dashboard), its [alerts](/docs/analytics#alerts), its name, and removing it | Who may see or change one of them |
+| **Settings** | What it [allows and who decides](/docs/machine-config#from-the-dashboard), its [alerts](/docs/analytics#alerts), its name, and removing it | Who may see or change one of them |
 | **Activity** | What was done on it | Everyone: their own, or everybody's for who may see it |
 
 A machine's owner has all of them. On another, it's what's ticked in your
