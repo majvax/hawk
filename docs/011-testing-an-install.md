@@ -115,7 +115,7 @@ this relay.
 
 - [ ] It shows up within seconds, in the fleet it was added to
 - [ ] Its terminal is refused until it's turned on, and works after that
-- [ ] Shared with the second person as **View only**, they can watch and
+- [ ] Shared with the second person as **Can watch**, they can watch and
       nothing else
 - [ ] With **Own permissions only** ticked on its **Access** tab, somebody
       from a group above loses it at once, and has it back when their group is

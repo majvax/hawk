@@ -1,6 +1,7 @@
 # Sharing
 
-Share a machine with another account on the same relay from the machine's **Access** tab.
+Share a machine with another account on the same relay from the machine's **Access** tab,
+or several at once from the [table of people and machines](/docs/fleets#who-may-do-what).
 The other person needs an account (the admin invites them) and must have signed in at
 least once.
 
@@ -10,20 +11,24 @@ too.
 
 ## What they may do
 
-Tick what they may do, or press a ready-made set to start from:
+Choose one of these:
 
-![Sharing a machine: who has it already, and the form with the sets and a tick for each thing](images/sharing.png)
+![Sharing a machine: who has it already, and the form with what they may do, from Can watch to Everything](images/sharing.png)
 
-| Set | What's in it |
+| Choice | What's in it |
 |---|---|
-| **View only** | The screen and its sound, and reading the clipboard |
+| **Can watch** | The screen and its sound, and reading the clipboard |
 | **Can control** | That, the mouse and keyboard, pasting, files, power, and reading its config |
 | **Terminal only** | Terminals and scripts as the signed-in user, and the drop folder. No video at all, so it works over a slow connection |
 | **Health only** | Its [numbers, processes, hardware and programs](/docs/analytics), and its alerts |
-| **Technician** | All of these, schedules, ending processes, changing alerts, updating and renaming |
-| **Administrators** | Everything, with whatever a later Hawk adds |
+| **Full control** | All of these, schedules, ending processes, changing alerts, updating and renaming |
+| **Everything** | As any account and as System too, its settings, who else gets in, and whatever a later Hawk adds |
+| **Custom** | What you tick yourself |
 
-Each thing has its own tick, so someone can restart a machine without seeing
+A machine without a screen doesn't offer the first two. What you can't choose is more than you
+have yourself.
+
+Under **Custom**, each thing has its own tick, so someone can restart a machine without seeing
 its screen, or get files without sending any. Some bring another along: *Mouse and
 keyboard* ticks *Watch the screen*.
 
@@ -34,7 +39,7 @@ whatever else lets people do more. The machine has to
 ### As whom
 
 A terminal, a script and a drop folder are always those of one of the machine's own
-accounts. So those ticks are there once for each account they may use, and so is ending
+accounts. So under **Custom** those ticks are there once for each account they may use, and so is ending
 processes:
 
 | As | What it is |

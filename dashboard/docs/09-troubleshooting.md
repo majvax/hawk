@@ -49,7 +49,7 @@ It isn't in a fleet yet, so nobody can use it, you included. See
 The machine checked your share and said no. The reason follows the
 message. Usually the share or your time in a group ended, or what you did isn't ticked: ask whoever
 looks after the machine. They can look it up with
-[What can they do here?](/docs/fleets#what-can-they-do-here)
+[the table of people and machines](/docs/fleets#who-may-do-what).
 
 If it says that you've been given access and it counts later, or has to be accepted, the machine
 [waits before new access counts](/docs/machine-config#what-waits). Try again then, or ask

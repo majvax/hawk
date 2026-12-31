@@ -235,8 +235,8 @@ says which, any number of these:
 from where, is [below](#who-decides-for-a-machine). `shell.user` goes: a group names the
 account.
 
-Ready-made sets fill the ticks in: *View only*, *Can control*, *Terminal only*,
-*Health only*, *Technician*, *Administrators*. A set can be saved under a name of one's
+Ready-made sets fill the ticks in: *Can watch*, *Can control*, *Terminal only*,
+*Health only*, *Full control*, *Everything*. A set can be saved under a name of one's
 own. A permission added to Hawk later is off in every group, except in those that say
 *everything*.
 
