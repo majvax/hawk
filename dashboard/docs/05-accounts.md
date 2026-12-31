@@ -158,7 +158,7 @@ in the last 5 minutes:
   authenticator, new recovery codes
 - any change in the Admin tab
 - **taking control** of a machine, **transferring files**, and **opening a
-  shell**: the screen shows **Confirm to control** (or **Confirm**) until
+  shell**: the screen shows **Take control** (or **Confirm**) until
   you do
 
 Watching a screen and reading its clipboard don't ask.

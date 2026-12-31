@@ -85,7 +85,7 @@ Look at the machine's **Settings**, under **Config**:
 
 ## Ctrl+Alt+Del does nothing
 
-The message under the screen says why. Usually it's Windows' policy on
+The message over the screen says why. Usually it's Windows' policy on
 who may press `Ctrl+Alt+Del` in software, which has to allow services:
 
 - **Run `hawk-setup install agent` on the PC again.** It sets
@@ -102,7 +102,7 @@ who may press `Ctrl+Alt+Del` in software, which has to allow services:
 - **On a domain**, a group policy can set it back. Ask whoever manages
   the domain's policies.
 
-## "Confirm to control" or "needs a fresh code"
+## "Take control" or "needs a fresh code"
 
 You have two-factor on, and taking control, files and shells need a code
 from the last 5 minutes. Press the button and enter the code from your

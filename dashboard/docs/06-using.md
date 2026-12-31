@@ -55,30 +55,32 @@ shows. If it can't be secured, the dashboard says why.
 
 ## Watching and control
 
-**Connect** starts the screen. **Screen**, **Terminal** and **Files**, at the top, show or
-hide each part, side by side:
+**Connect** starts the screen, with the window to itself under one bar. **Screen**,
+**Terminal**, **Files** and **Analytics**, in the bar, show or hide each part: one of the
+last three goes beside the screen. Drag the line between them to share the width.
 
-![A machine that's open: its screen on the left with its toolbar, a terminal on the right, and the buttons to show or hide each](images/live-view.png)
+![A machine that's open: one bar, its screen on the left and a terminal on the right](images/live-view.png)
 
 - **A terminal or files alone** need no screen. Open the machine with **Terminal** or
   **Files**, or turn **Screen** off: the machine then stops capturing for you, and no
   picture is sent. Turn it on at any time, and your terminals go on.
-- In the app, one part shows at a time.
-- **Disconnect** ends it. The arrow beside the machine's name goes back to its page and
-  leaves it open.
+- **On a phone** one part shows at a time, and the machine sends no picture while it isn't the
+  screen.
+- **Disconnect** ends it. In the dashboard, the arrow beside the machine's name goes back to its
+  page and leaves it open; in the app, it disconnects.
 
-To use the mouse and keyboard, **click the screen**. Click outside it,
-or press **Release**, to take them back. If the button says **Confirm to
-control**, enter a code from your authenticator first (see
+To use the mouse and keyboard, **click the screen** or press **Control**. Click outside it, or
+press **Control** again, to take them back. If the button says **Take control**, it first asks
+for a code from your authenticator (see
 [two-factor](/docs/accounts#confirming-sensitive-actions)).
 
 - **Keys are sent as physical keys.** The machine applies its own
   keyboard layout, as if a keyboard were plugged into it.
-- **Full screen** also captures the shortcuts the browser normally keeps,
+- **Full screen** takes the whole display, with whatever is open, and also captures the shortcuts the browser normally keeps,
   such as `Alt+Tab`, `Ctrl+W` and `Esc`, in Chromium-based browsers
   (Chrome, Edge). **Hold `Esc`** to leave full screen.
 - **`Ctrl+Alt+Del` stays on your computer.** To press it on the machine,
-  use the **Ctrl+Alt+Del** button above the screen, or press
+  choose **Send Ctrl+Alt+Del** under **More ▾**, or press
   `Ctrl+Alt+End` on the screen, as in Remote Desktop. See
   [Ctrl+Alt+Del](#ctrl-alt-del).
 - Your own mouse pointer stands in for the machine's. People only
@@ -130,7 +132,7 @@ shortcuts are sent as the keys that type them on a US keyboard, and
 characters no US key types are left out. Update the machine to fix that.
 
 
-**Stats** above the screen lays the stream's numbers over the top-left
+**Stats over the picture**, under **More ▾**, lays the stream's numbers over the top-left
 corner of the picture, each over the last second:
 
 - **Video**: what the picture costs your connection.
@@ -179,7 +181,7 @@ all, is scaled down to fit; so is a single screen that large.
 
 ## Quality
 
-**Quality**, under **More ▾** above the screen, picks how the picture is
+**Quality**, under **More ▾**, picks how the picture is
 encoded, for those with the mouse and keyboard (no code needed: it changes nothing
 but the picture). Everyone watching shares one stream, so the choice is for
 all of them, and lasts until the stream stops; then the machine's own
@@ -203,7 +205,7 @@ The others don't get the menu, but see the preset in **Stats**.
 
 What the machine plays comes with the picture, from its default output
 device, on the lock screen and the sign-in screen too. **Sound on / Sound
-off** above the screen mutes it on your side, and is remembered in this
+off** in the bar mutes it on your side, and is remembered in this
 browser. If it says **Click for sound**, your browser is holding the sound
 back until you click the page. A quiet machine sends no sound at all.
 
@@ -231,18 +233,18 @@ screen shows the Windows sign-in screen. Click it and type the password
 as you would at the PC. When the session opens, the view follows it.
 
 If the PC asks for `Ctrl+Alt+Del` before signing in, press the
-**Ctrl+Alt+Del** button above the screen (or `Ctrl+Alt+End`): the
+**Send Ctrl+Alt+Del** under **More ▾** (or `Ctrl+Alt+End`): the
 machine has Windows press it, and the password box comes up. Leave that
 requirement on: it protects against fake sign-in screens.
 
 ## Ctrl+Alt+Del
 
-**Ctrl+Alt+Del** above the screen (needs control, like the mouse and
+**Send Ctrl+Alt+Del** under **More ▾** (needs control, like the mouse and
 keyboard) has Windows press `Ctrl+Alt+Del` on the machine, the way the
 real keyboard would: the password box at a sign-in screen that asks for
 it, or the security options (Lock, Switch user, Sign out, Task Manager)
 while someone is signed in. With the screen clicked, `Ctrl+Alt+End` does
-the same. A message under the screen says whether it was pressed.
+the same. A message over the screen says whether it was pressed.
 
 Windows only lets a service press it when its policy allows that, and
 `hawk-setup install agent` turns it on. If the message says the machine
@@ -252,7 +254,7 @@ machine older than this dashboard has no button until it's updated.
 
 ## Power
 
-Under **Power** on the machine's page, or **More ▾** above its screen (needs a permission
+Under **Power** on the machine's page, or **More ▾** once it's open (needs a permission
 for each, and a fresh code):
 
 ![The Power part of the More menu, from Send Ctrl+Alt+Del to Shut down, asking for a second click on Sleep](images/power-menu.png)
@@ -275,7 +277,7 @@ than this dashboard has no Power menu until it's updated.
 
 ## Clipboard
 
-Under **More ▾**, above the screen:
+Under **More ▾**, while the screen shows:
 
 - **Paste my clipboard to the machine** sends text or a picture from your
   computer to the machine's clipboard (needs control). Then press `Ctrl+V`
@@ -287,14 +289,14 @@ Under **More ▾**, above the screen:
 `Ctrl+V` on the screen does both at once: what's on your clipboard goes
 to the machine's, then the machine pastes it. A picture takes a moment to
 get there, and the machine pastes once it has; one too large isn't pasted,
-and the note under the screen says why.
+and a note over the screen says why.
 
 Pictures go as PNG, up to 8 MB and 8K pixels; larger ones are skipped,
 never cut. When your clipboard (or the machine's) holds text as well as a
 picture, the text goes. Some browsers handle pictures only partly:
 
 - **Firefox** before version 127 can't put a picture on your clipboard:
-  the picture shows under the screen instead, to right-click and copy, or
+  the picture shows over the screen instead, to right-click and copy, or
   save.
 - A browser that won't hand the page pictures from your clipboard still
   sends one with `Ctrl+V` on the screen.
