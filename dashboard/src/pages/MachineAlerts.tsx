@@ -355,7 +355,7 @@ export function MachineAlertsPanel({
   return (
     <div className="pane-body">
       {ways?.length === 0 && (
-        <Alert ok>First add a way to tell you, such as email or ntfy, under Alerts in Settings.</Alert>
+        <p className="prose">First add a way to tell you, such as email or ntfy, under Alerts in your own Settings.</p>
       )}
       {ways !== null && <OfflineAlert key={machine.id} machine={machine} ways={ways} />}
       <section className="block">

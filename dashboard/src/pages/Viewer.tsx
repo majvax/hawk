@@ -15,7 +15,7 @@ import { canReadImages, canWriteImages, formatBytes, imageProblem } from "../tra
 import { droppedItems } from "../transfer/folders.js";
 import { CopyButton, Corners, Dot, Tag } from "../ui.js";
 import type { Dashboard, ViewSecurity } from "../useDashboard.js";
-import { ANSWER_TIMEOUT_MS } from "./ConfigPanel.js";
+import { ANSWER_TIMEOUT_MS } from "./Connection.js";
 import { formatBitrate } from "./machineText.js";
 import { POWER_ITEMS } from "./Power.js";
 

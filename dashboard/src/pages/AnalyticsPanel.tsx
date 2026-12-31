@@ -28,7 +28,7 @@ import {
 import { type SparkSeries, sparkLabel, sparkPath } from "../analytics/sparkline.js";
 import { Corners, Metric, Segmented } from "../ui.js";
 import type { EndProcessResult, MetricsActions } from "../useDashboard.js";
-import { ANSWER_TIMEOUT_MS } from "./ConfigPanel.js";
+import { ANSWER_TIMEOUT_MS } from "./Connection.js";
 
 // --- Series ---------------------------------------------------------------------------------
 

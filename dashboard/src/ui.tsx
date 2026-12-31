@@ -83,6 +83,8 @@ export function Segmented<T extends string>({
   small = false,
   label,
   disabled = false,
+  refused = [],
+  refusedWhy,
 }: {
   options: readonly (readonly [T, string])[];
   value: T;
@@ -90,6 +92,8 @@ export function Segmented<T extends string>({
   small?: boolean;
   label: string;
   disabled?: boolean;
+  refused?: readonly T[]; // those that can't be picked, and why
+  refusedWhy?: string;
 }): JSX.Element {
   return (
     <div className={small ? "seg seg-sm" : "seg"} role="group" aria-label={label}>
@@ -98,7 +102,8 @@ export function Segmented<T extends string>({
           key={option}
           type="button"
           aria-pressed={option === value}
-          disabled={disabled}
+          disabled={disabled || refused.includes(option)}
+          title={refused.includes(option) ? refusedWhy : undefined}
           onClick={() => option !== value && onChange(option)}
         >
           {text}

@@ -8,7 +8,7 @@
 // them.
 import { type FormEvent, type JSX, useCallback, useEffect, useRef, useState } from "react";
 
-import { describeLimits, fleets, renameMachine } from "../api.js";
+import { describeLimits, fleets } from "../api.js";
 import { pathOf, reaching, treeOf } from "../groups.js";
 import { firstSet as firstSetFor, may, permissionsOf, summary } from "../permissions.js";
 import { fingerprint, fromBase64, toBase64 } from "../security/crypto.js";
@@ -22,7 +22,6 @@ import {
   change,
   newId,
   readList,
-  removeMachine,
   share,
   shareFields,
   sharesOf,
@@ -354,125 +353,11 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
   );
 }
 
-export function MachineSettings({
-  machine,
-  identity,
-  enrollmentCheck,
-  onRemoved,
-}: {
-  machine: Machine;
-  identity: Identity;
-  enrollmentCheck: EnrollmentCheck | undefined;
-  onRemoved: () => void;
-}): JSX.Element {
-  const [name, setName] = useState(machine.name);
-  const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-
-  const run = async (action: () => Promise<unknown>): Promise<boolean> => {
-    setError(null);
-    setSaved(false);
-    try {
-      await action();
-      return true;
-    } catch (caught) {
-      setError(errorMessage(caught));
-      return false;
-    }
-  };
-
-  const submitRename = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
-    if (await run(() => renameMachine(machine.id, name))) setSaved(true);
-  };
-
-  return (
-    <div className="pane-body">
-      {error !== null && <Alert>{error}</Alert>}
-      {saved && <Alert ok>Name saved.</Alert>}
-
-      {machine.fleet === null && <MachineVerification machine={machine} identity={identity} check={enrollmentCheck} />}
-
-      <form className="block" hidden={!may(machine, "machine.rename")} onSubmit={(e) => void submitRename(e)}>
-        <span className="label">Name</span>
-        <div className="form-row">
-          <label className="field">
-            <span className="label faint">Display name</span>
-            <input
-              className="input"
-              value={name}
-              maxLength={64}
-              onChange={(e) => setName(e.target.value)}
-              required
-            />
-          </label>
-          <button type="submit" className="btn" disabled={name.trim() === machine.name || name.trim() === ""}>
-            Rename
-          </button>
-        </div>
-        <span className="field-hint">Only changes how it's listed here; the host name stays {machine.hostname}.</span>
-      </form>
-
-      <div className="block">
-        <span className="label">Identity</span>
-        <div className="strip" style={{ maxWidth: 520, border: "1px solid var(--line)" }}>
-          <div className="metric">
-            <span className="label faint">Key storage</span>
-            <span className="metric-value">
-              <KeyStorage storage={machine.keyStorage} />
-            </span>
-          </div>
-          <div className="metric">
-            <span className="label faint">Machine ID</span>
-            <span className="metric-value" title={machine.id}>
-              {machine.id}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {machine.fleet !== null && <MachineVerification machine={machine} identity={identity} check={enrollmentCheck} />}
-
-      <div className="block" hidden={machine.fleet !== null && !may(machine, "machines.remove")}>
-        <span className="label">Remove</span>
-        <div className="danger-zone" style={{ maxWidth: 720 }}>
-          <span className="prose" style={{ fontSize: 12 }}>
-            Disconnects {machine.name}, revokes everyone it's shared with, and it needs a new enrollment code to come
-            back.
-          </span>
-          <ConfirmButton
-            confirmLabel="Confirm removal"
-            onConfirm={() => void run(() => removeMachine(identity, machine)).then((ok) => ok && onRemoved())}
-          >
-            Remove machine
-          </ConfirmButton>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// The machine's key, and whether it's in its fleet's list. Everyone trusts
-// what the machine signs only through that list, and the machine lets nobody
-// in before it's there. The browser that made the enrollment code checks the
-// key against it; anywhere else its owner compares fingerprints.
-function MachineVerification({
-  machine,
-  identity,
-  check,
-}: {
-  machine: Machine;
-  identity: Identity;
-  check: EnrollmentCheck | undefined;
-}): JSX.Element | null {
+// The fingerprint of its key: once it's in a fleet, as the fleet's list has it,
+// which has the last word on it, not the relay.
+export function useKeyPrint(machine: Machine, identity: Identity): { print: string | null; error: string | null } {
   const [print, setPrint] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  // Where it can go, and what they choose.
-  const [places, setPlaces] = useState<{ id: string; path: string }[]>([]);
-  const [into, setInto] = useState("");
-
-  // The list has the last word on it, not the relay.
   const { id, fleet, publicKey } = machine;
   useEffect(() => {
     void (async () => {
@@ -481,10 +366,32 @@ function MachineVerification({
       setPrint(key === null ? "not in the list" : await fingerprint(fromBase64(key)));
     })().catch((caught: unknown) => setError(errorMessage(caught)));
   }, [identity, id, fleet, publicKey]);
+  return { print, error };
+}
+
+// A machine that isn't in a fleet yet. Everyone trusts what it signs only
+// through its fleet's list, and it lets nobody in before it's there. The
+// browser that made the enrollment code checks the key against it; anywhere
+// else its owner compares fingerprints.
+export function MachineVerification({
+  machine,
+  identity,
+  check,
+}: {
+  machine: Machine;
+  identity: Identity;
+  check: EnrollmentCheck | undefined;
+}): JSX.Element | null {
+  const { print, error: unread } = useKeyPrint(machine, identity);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Where it can go, and what they choose.
+  const [places, setPlaces] = useState<{ id: string; path: string }[]>([]);
+  const [into, setInto] = useState("");
 
   // The browser that made the code knows where it goes: anywhere else, they
   // say so.
-  const askWhere = fleet === null && check === "unknown" ? machine.enrollFleet : null;
+  const askWhere = check === "unknown" ? machine.enrollFleet : null;
   useEffect(() => {
     if (askWhere === null) return;
     void readList(identity, askWhere).then(
@@ -499,7 +406,7 @@ function MachineVerification({
     );
   }, [identity, askWhere]);
 
-  if (publicKey === null) return null;
+  if (machine.publicKey === null) return null;
 
   const confirm = async (): Promise<void> => {
     setBusy(true);
@@ -524,16 +431,8 @@ function MachineVerification({
         <span className="label faint">Machine key</span>
         <code className="mono fingerprint">{print ?? "…"}</code>
       </div>
-      {error !== null && <Alert>{error}</Alert>}
-      {fleet !== null ? (
-        <span className="cell">
-          <Tag tone="ok">In the fleet</Tag>
-          <span className="muted">
-            This key was signed into the fleet's list by who added it; every view is checked
-            against it.
-          </span>
-        </span>
-      ) : check === "mismatch" ? (
+      {(error ?? unread) !== null && <Alert>{error ?? unread}</Alert>}
+      {check === "mismatch" ? (
         <Alert>
           This key doesn't match the enrollment code you made, so it may not be your machine. Don't trust it: remove
           the machine and enroll it again with a new code.
