@@ -20,7 +20,8 @@ import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-enum LiveTab { analytics, processes, inventory, config, alerts }
+/// [none] only keeps the view, for what's beside it.
+enum LiveTab { none, overview, analytics, processes, inventory, config, alerts }
 
 /// What the machine itself tells: its health, its processes and its config.
 /// They come over a view that's only for these, as in the dashboard: nobody is
@@ -33,6 +34,7 @@ class LiveTabs extends StatefulWidget {
     required this.events,
     required this.tab,
     required this.onLocalAlerts,
+    required this.overview,
     this.sampling = false,
   });
 
@@ -43,6 +45,9 @@ class LiveTabs extends StatefulWidget {
 
   /// To set what this app checks itself.
   final VoidCallback onLocalAlerts;
+
+  /// Its numbers once there are any, or why there are none.
+  final Widget Function(Metrics?, Widget? note) overview;
 
   /// Something else needs the machine's numbers too, whatever the tab.
   final bool sampling;
@@ -78,6 +83,11 @@ class _LiveTabsState extends State<LiveTabs> {
   Timer? _ending;
   Timer? _alerting;
 
+  /// What the overview shows is asked for again, more often than its history.
+  Timer? _again;
+  static const _often = Duration(seconds: 5);
+  static const _historyEvery = 12;
+
   Client get _client => widget.client;
   Machine get _machine => widget.machine;
 
@@ -86,13 +96,27 @@ class _LiveTabsState extends State<LiveTabs> {
     super.initState();
     _events = widget.events.listen(_onEvent);
     // A share for one visit is used up by this: only if they say so.
-    if (_machine.online && !_machine.singleView) _connect();
+    if (_mayLook) _connect();
   }
+
+  /// There's something it may tell.
+  bool get _useful =>
+      _machine.canSeeConfig ||
+      (_machine.hasMetrics &&
+          const [
+            'health.numbers',
+            'health.processes',
+            'health.hardware',
+            'health.programs',
+            'alerts.see',
+          ].any(_machine.may));
+
+  bool get _mayLook => _machine.online && !_asked && !_machine.singleView && _useful;
 
   @override
   void didUpdateWidget(LiveTabs old) {
     super.didUpdateWidget(old);
-    if (_machine.online && !_asked && !_machine.singleView) _connect();
+    if (_mayLook) _connect();
     if (old.tab != widget.tab) {
       _note = null;
       _follow();
@@ -107,6 +131,7 @@ class _LiveTabsState extends State<LiveTabs> {
     _saving?.cancel();
     _ending?.cancel();
     _alerting?.cancel();
+    _again?.cancel();
     unawaited(_events.cancel());
     if (_asked) _client.stop();
     super.dispose();
@@ -121,9 +146,21 @@ class _LiveTabsState extends State<LiveTabs> {
   /// Asks for what the shown tab needs.
   void _follow() {
     _sample();
+    _again?.cancel();
+    if (_glancing && _watching && _allowed) {
+      _askGlance(0);
+      _again = Timer.periodic(_often, (timer) => _askGlance(timer.tick));
+    }
     if (_watching && widget.tab == LiveTab.config) _readConfig();
     _askAlerts();
     _askInventory();
+  }
+
+  bool get _glancing => widget.tab == LiveTab.overview;
+
+  void _askGlance(int tick) {
+    if (_machine.may('health.processes')) _askProcesses();
+    if (_machine.may('health.history') && tick % _historyEvery == 0) _askHistory(HistoryRange.last1h);
   }
 
   void _sample() {
@@ -139,10 +176,11 @@ class _LiveTabsState extends State<LiveTabs> {
 
   /// These need its first answer to being subscribed to: it says whether it
   /// can.
-  bool get _asksFirst => _forAlerts || widget.tab == LiveTab.inventory;
+  bool get _asksFirst => _forAlerts || _glancing || widget.tab == LiveTab.inventory;
 
   void _askInventory() {
-    if (widget.tab == LiveTab.inventory && _watching && _metrics.info?.inventory == true) {
+    final wanted = widget.tab == LiveTab.inventory || (_glancing && _machine.may('health.hardware'));
+    if (wanted && _watching && _metrics.info?.inventory == true) {
       _client.askMetrics(op: MetricsOp.inventory);
     }
   }
@@ -266,6 +304,7 @@ class _LiveTabsState extends State<LiveTabs> {
     _saving?.cancel();
     _ending?.cancel();
     _alerting?.cancel();
+    _again?.cancel();
   });
 
   Future<void> _unlock() async {
@@ -282,6 +321,13 @@ class _LiveTabsState extends State<LiveTabs> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.tab == LiveTab.none) return const SizedBox.shrink();
+    if (_glancing) {
+      final ready = _watching && _allowed;
+      // That it's offline is said above.
+      final quiet = ready || !_useful || !_machine.hasMetrics || !_machine.online;
+      return widget.overview(ready ? _metrics : null, quiet ? null : _shown());
+    }
     if (!_forAlerts) return _shown();
     final info = _metrics.info;
     final ready = _watching && _allowed && (info?.alerts ?? false) && _metrics.alerts != null;

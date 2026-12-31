@@ -5,41 +5,46 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import 'analytics_pane.dart';
-import 'controls.dart';
 import 'fleet.dart';
 import 'format.dart';
+import 'machine_groups.dart';
 import 'metrics.dart';
 import 'permissions.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Every machine at a glance, as in dashboard/src/pages/Fleet.tsx: totals, a
-/// lane for each machine, all on the same stretch of time, then their disks.
-/// Pointing at any chart reads every machine at that moment.
+/// Every machine at a glance, as in dashboard/src/pages/Fleet.tsx. The overview
+/// has totals, a lane for each machine and their disks; the list, with
+/// [groups], more machines on a page. All on the same stretch of time: pointing
+/// at any chart reads every machine at that moment.
 class FleetView extends StatefulWidget {
   const FleetView({
     super.key,
     required this.machines,
     required this.fleet,
     required this.range,
-    required this.onRange,
+    this.groups,
     required this.tone,
     required this.tag,
     required this.access,
     required this.onOpen,
     required this.onConnect,
+    required this.onTerminal,
   });
 
   final List<Machine> machines;
   final Numbers fleet;
   final HistoryRange range;
-  final ValueChanged<HistoryRange> onRange;
+
+  /// Of [machines], for a list of them.
+  final List<MachineGroup>? groups;
   final Color Function(Machine) tone;
   final Widget? Function(Machine) tag;
   final String Function(Machine) access;
   final ValueChanged<Machine> onOpen;
   final ValueChanged<Machine> onConnect;
+  final ValueChanged<Machine> onTerminal;
 
   @override
   State<FleetView> createState() => _FleetViewState();
@@ -47,6 +52,9 @@ class FleetView extends StatefulWidget {
 
 class _FleetViewState extends State<FleetView> {
   late final Timer _clock;
+
+  /// There's room for a column for each chart.
+  bool _columns = true;
 
   /// The slice pointed at, in any lane.
   int? _slot;
@@ -83,29 +91,24 @@ class _FleetViewState extends State<FleetView> {
     // One scale for all of them, or a quiet machine would look as busy as the
     // busiest.
     final network = roundBytes(lanes.values.expand((lane) => lane.network).where((rate) => rate.isFinite).fold(0, max));
+    final columns = _columns = width >= 760;
+    if (widget.groups case final groups?) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (:name, :machines) in groups) ...[
+            _head(network, now, name: name.isEmpty ? 'Machines' : name, count: machines.length, scales: columns),
+            for (final machine in machines) _lane(machine, lanes[machine.id]!, network, now, columns: columns),
+          ],
+        ],
+      );
+    }
     final totals = Totals(machines, (machine) => fleet[machine.id]?.latest);
-    final columns = width >= 760;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _tiles(totals, width),
-        Padding(
-          padding: const EdgeInsets.all(14),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Segmented<HistoryRange>(
-              options: [
-                for (final range in HistoryRange.values) (range, range == HistoryRange.last5m ? 'Live' : range.label),
-              ],
-              value: range,
-              onChanged: widget.onRange,
-            ),
-          ),
-        ),
-        DecoratedBox(
-          decoration: const BoxDecoration(border: Border(top: Hawk.hairline)),
-          child: columns ? _head(network, now) : const SizedBox.shrink(),
-        ),
+        if (columns) _head(network, now),
         for (final machine in machines) _lane(machine, lanes[machine.id]!, network, now, columns: columns),
         if (totals.disks.isNotEmpty) _disks(totals.disks, width),
       ],
@@ -156,7 +159,7 @@ class _FleetViewState extends State<FleetView> {
             'Fullest: ${machine.name} ${volume.name}, ${formatPercent(part * 100)}',
         },
         part: totals.storage,
-        tone: _fullness(totals.storage),
+        tone: fullness(totals.storage),
       ),
       _Tile(
         'Network',
@@ -202,22 +205,14 @@ class _FleetViewState extends State<FleetView> {
   // --- Machines --------------------------------------------------------------
 
   static const _nameWidth = 230.0;
-  static const _buttonWidth = 84.0;
 
-  /// When the slice pointed at was.
-  String? _when(int now) {
-    final slot = _slot;
-    if (slot == null) return null;
-    final span = widget.range.seconds;
-    final at = DateTime.fromMillisecondsSinceEpoch((now - span + slot / (slicesShown - 1) * span).round() * 1000);
-    String two(int number) => number.toString().padLeft(2, '0');
-    final time = '${two(at.hour)}:${two(at.minute)}';
-    if (widget.range == HistoryRange.last5m) return '$time:${two(at.second)}';
-    return span > 86400 ? '${two(at.month)}-${two(at.day)} $time' : time;
-  }
+  bool get _isList => widget.groups != null;
 
-  Widget _head(double network, int now) {
-    final when = _when(now);
+  /// A list also has when each was there, and a way to its terminal.
+  double get _buttonWidth => _isList ? 274 : 84;
+
+  Widget _head(double network, int now, {String name = 'Machine', int? count, bool scales = true}) {
+    final when = timeOf(_slot, widget.range, now);
     Widget column(String name, String scale) => Expanded(
       child: Row(
         spacing: 8,
@@ -235,6 +230,13 @@ class _FleetViewState extends State<FleetView> {
         ],
       ),
     );
+    final title = Row(
+      spacing: 8,
+      children: [
+        Flexible(child: Label(name)),
+        if (count != null) Text('$count', style: Hawk.mono.copyWith(fontSize: 10, color: Hawk.fg2)),
+      ],
+    );
     return Container(
       height: 30,
       padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -242,11 +244,13 @@ class _FleetViewState extends State<FleetView> {
       child: Row(
         spacing: 18,
         children: [
-          const SizedBox(width: _nameWidth, child: Label('Machine')),
-          column('CPU', '100%'),
-          column('Memory', '100%'),
-          column('Network', '${formatSize(network, digits: 0)}/s'),
-          const SizedBox(width: _buttonWidth),
+          if (scales) SizedBox(width: _nameWidth, child: title) else Expanded(child: title),
+          if (scales) ...[
+            column('CPU', '100%'),
+            column('Memory', '100%'),
+            if (!_isList) column('Network', '${formatSize(network, digits: 0)}/s'),
+            SizedBox(width: _buttonWidth),
+          ],
         ],
       ),
     );
@@ -254,7 +258,7 @@ class _FleetViewState extends State<FleetView> {
 
   Widget _lane(Machine machine, Lane lane, double network, int now, {required bool columns}) {
     final sample = machine.online ? widget.fleet[machine.id]?.latest : null;
-    final when = _when(now);
+    final when = timeOf(_slot, widget.range, now);
     Widget plot(String name, List<double> values, double? latest, double top, Color color) {
       final format = name == 'Network' ? formatRate : formatPercent;
       final slot = _slot;
@@ -270,7 +274,16 @@ class _FleetViewState extends State<FleetView> {
               maxLines: 1,
               style: Hawk.mono.copyWith(fontSize: 13),
             ),
-            _Plot(name, values, top: top, color: color, slot: slot, format: format, onPoint: _point),
+            Plot(
+              name,
+              values,
+              top: top,
+              color: color,
+              slot: slot,
+              format: format,
+              onPoint: _point,
+              height: _isList ? 18 : 44,
+            ),
           ],
         ),
       );
@@ -279,14 +292,30 @@ class _FleetViewState extends State<FleetView> {
     final name = _name(machine, sample);
     final button = SizedBox(
       width: _buttonWidth,
-      child: Align(alignment: Alignment.centerRight, child: _button(machine)),
+      child: Row(
+        spacing: 6,
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          if (_isList) ...[
+            Expanded(
+              child: Text(
+                sample == null ? presence(machine) : 'up ${formatUptime(sample.uptime)}',
+                style: const TextStyle(fontSize: 11.5, color: Hawk.fg2),
+              ),
+            ),
+            ?_terminal(machine),
+          ],
+          ?_button(machine),
+        ],
+      ),
     );
-    final drawn = lane.cpu.any((value) => value.isFinite);
+    final drawn = sample != null || lane.cpu.any((value) => value.isFinite);
     final charts = [
       if (drawn) ...[
         plot('CPU', lane.cpu, sample?.cpu, 100, Hawk.accent),
         plot('Memory', lane.memory, sample?.memory, 100, Hawk.second),
-        plot('Network', lane.network, sample == null ? null : sample.received + sample.sent, network, Hawk.fg2),
+        if (!_isList)
+          plot('Network', lane.network, sample == null ? null : sample.received + sample.sent, network, Hawk.fg2),
       ] else if (columns)
         Expanded(child: _silence(machine)),
     ];
@@ -296,7 +325,7 @@ class _FleetViewState extends State<FleetView> {
         onTap: () => widget.onOpen(machine),
         child: Container(
           constraints: const BoxConstraints(minHeight: 58),
-          padding: EdgeInsets.symmetric(horizontal: 14, vertical: columns ? 10 : 14),
+          padding: EdgeInsets.symmetric(horizontal: 14, vertical: columns ? (_isList ? 6 : 10) : 14),
           decoration: const BoxDecoration(border: Border(bottom: Hawk.hairline)),
           child: columns
               ? Row(
@@ -315,6 +344,7 @@ class _FleetViewState extends State<FleetView> {
                       spacing: 12,
                       children: [
                         Expanded(child: name),
+                        if (_isList) ?_terminal(machine),
                         ?_button(machine),
                       ],
                     ),
@@ -330,7 +360,8 @@ class _FleetViewState extends State<FleetView> {
   Widget _name(Machine machine, Sample? sample) {
     final watching = machine.watching ?? const [];
     final about = [
-      sample == null ? presence(machine) : 'up ${formatUptime(sample.uptime)}',
+      if (!_isList || !_columns) sample == null ? presence(machine) : 'up ${formatUptime(sample.uptime)}',
+      if (_isList && _columns && machine.mine && machine.hostname != machine.name) machine.hostname,
       if (!machine.mine || machine.accessEnds != null || machine.singleView) widget.access(machine),
       if (watching.isNotEmpty) 'watched by ${watching.join(', ')}',
     ].join(' · ');
@@ -375,6 +406,16 @@ class _FleetViewState extends State<FleetView> {
               : 'Files',
           small: true,
           onPressed: machine.online ? () => widget.onConnect(machine) : null,
+        )
+      : null;
+
+  /// Where the button beside it leads to the screen.
+  Widget? _terminal(Machine machine) => machine.canView && machine.canShell
+      ? HawkButton(
+          'Terminal',
+          small: true,
+          look: Look.ghost,
+          onPressed: machine.online ? () => widget.onTerminal(machine) : null,
         )
       : null;
 
@@ -454,7 +495,7 @@ class _FleetViewState extends State<FleetView> {
                 Text(formatPercent(part * 100), style: number),
               ],
             ),
-            Meter(part, tone: _fullness(part)),
+            Meter(part, tone: fullness(part)),
             Text(
               '${formatSize(volume.free)} free of ${formatSize(volume.total)}',
               style: number.copyWith(fontSize: 11, color: Hawk.fg2),
@@ -466,7 +507,7 @@ class _FleetViewState extends State<FleetView> {
   }
 }
 
-Color _fullness(double part) => switch (part) {
+Color fullness(double part) => switch (part) {
   > 0.92 => Hawk.err,
   > 0.8 => Hawk.warn,
   _ => Hawk.ok,
@@ -526,18 +567,32 @@ class _Tile extends StatelessWidget {
   );
 }
 
+/// What the slice pointed at in a chart of the last [range] was.
+String? timeOf(int? slot, HistoryRange range, int now) {
+  if (slot == null) return null;
+  final span = range.seconds;
+  final at = DateTime.fromMillisecondsSinceEpoch((now - span + slot / (slicesShown - 1) * span).round() * 1000);
+  String two(int number) => number.toString().padLeft(2, '0');
+  final time = '${two(at.hour)}:${two(at.minute)}';
+  if (range == HistoryRange.last5m) return '$time:${two(at.second)}';
+  return span > 86400 ? '${two(at.month)}-${two(at.day)} $time' : time;
+}
+
 /// A lane's chart. The mouse over it, or a finger held on it, points at a slice.
-class _Plot extends StatelessWidget {
-  const _Plot(
+class Plot extends StatelessWidget {
+  const Plot(
     this.name,
     this.values, {
+    super.key,
     required this.top,
     required this.color,
     required this.slot,
     required this.format,
     required this.onPoint,
+    this.height = 44,
   });
 
+  final double height;
   final String name;
   final List<double> values;
   final double top;
@@ -572,7 +627,7 @@ class _Plot extends StatelessWidget {
             onHorizontalDragUpdate: (drag) => read(drag.localPosition),
             onHorizontalDragEnd: (_) => onPoint(null),
             onHorizontalDragCancel: () => onPoint(null),
-            child: CustomPaint(size: Size(box.maxWidth, 44), painter: _PlotPainter(values, top, color, slot)),
+            child: CustomPaint(size: Size(box.maxWidth, height), painter: _PlotPainter(values, top, color, slot)),
           ),
         );
       },

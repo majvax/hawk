@@ -81,11 +81,14 @@ class TagChip extends StatelessWidget {
 
 /// Finds machines by words and tags, if [isUseful].
 class FilterBar extends StatefulWidget {
-  const FilterBar({super.key, required this.machines, required this.filter, required this.onChanged});
+  const FilterBar({super.key, required this.machines, required this.filter, required this.onChanged, this.alerting});
 
   final List<Machine> machines;
   final MachineFilter filter;
   final ValueChanged<MachineFilter> onChanged;
+
+  /// Whether an alert is on. Without it, only words and tags find them.
+  final bool Function(Machine)? alerting;
 
   bool get isUseful =>
       machines.length >= _many || !filter.isEmpty || machines.any((machine) => machine.tagged.isNotEmpty);
@@ -113,6 +116,13 @@ class _FilterBarState extends State<FilterBar> {
   Widget build(BuildContext context) {
     final filter = widget.filter;
     final tags = tagCounts(widget.machines);
+    final only = [
+      if (widget.alerting case final alerting?)
+        for (final which in Only.values)
+          if (MachineFilter(only: which).of(widget.machines, alerting: alerting).length case final count
+              when count > 0 || filter.only == which)
+            (which, count),
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
@@ -121,21 +131,29 @@ class _FilterBarState extends State<FilterBar> {
           label: 'Find a machine by name, owner or tag',
           hint: 'Find a machine',
           controller: _text,
-          onChanged: (text) => widget.onChanged(MachineFilter(text: text, tags: filter.tags)),
+          onChanged: (text) => widget.onChanged(filter.searching(text)),
         ),
-        if (tags.isNotEmpty)
+        if (tags.isNotEmpty || only.isNotEmpty || !filter.isEmpty)
           Wrap(
             spacing: 4,
             runSpacing: 4,
             children: [
+              for (final (which, count) in only)
+                TagChip(
+                  which.label,
+                  mark: '$count',
+                  chosen: filter.only == which,
+                  onPressed: () => widget.onChanged(filter.having(filter.only == which ? null : which)),
+                ),
               for (final (tag, count) in tags)
                 TagChip(
                   tag,
                   mark: '$count',
                   chosen: filter.has(tag),
-                  onPressed: () =>
-                      widget.onChanged(MachineFilter(text: filter.text, tags: toggleTag(filter.tags, tag))),
+                  onPressed: () => widget.onChanged(filter.toggling(tag)),
                 ),
+              if (!filter.isEmpty)
+                TagChip('Show all', faint: true, onPressed: () => widget.onChanged(const MachineFilter())),
             ],
           ),
       ],
