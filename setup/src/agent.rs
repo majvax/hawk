@@ -1,7 +1,6 @@
 //! The agent on Windows: hawk-agent and hawk-capture as the `HawkAgent`
-//! service, running as LocalSystem from Program Files\Hawk\Agent
-//! (Program Files\Hawk itself is the desktop app's), with
-//! its settings and keys in ProgramData (readable and writable by SYSTEM and
+//! service, running as LocalSystem from Program Files\Hawk\Agent, with its
+//! settings and keys in ProgramData (readable and writable by SYSTEM and
 //! administrators only).
 
 use std::ffi::OsString;
@@ -36,13 +35,12 @@ const PROGRAM_FILES: [&str; 3] = ["hawk-agent.exe", "hawk-capture.exe", "hawk-se
 /// The oldest Windows with what the service relies on (ConPTY): 10 1809.
 const MIN_BUILD: u32 = 17763;
 
-/// Program Files\Hawk, shared with the desktop app, which installs there.
+/// Program Files\Hawk.
 fn hawk_dir() -> PathBuf {
     let base = std::env::var_os("ProgramFiles").map_or_else(|| PathBuf::from(r"C:\Program Files"), PathBuf::from);
     base.join("Hawk")
 }
 
-/// Where the agent is; Program Files\Hawk itself is the desktop app's.
 pub fn install_dir() -> PathBuf {
     hawk_dir().join("Agent")
 }
@@ -615,8 +613,8 @@ pub fn staging() -> Result<Staging, String> {
     staging_in(&install_dir())
 }
 
-/// The same, for the desktop app's installer: in Program Files\Hawk, the
-/// app's own folder, so a PC with only the app gets no empty Service folder.
+/// The same, for the app's installer: in Program Files\Hawk, so a PC with
+/// only the app gets no empty Agent folder.
 pub fn app_staging() -> Result<Staging, String> {
     staging_in(&hawk_dir())
 }
@@ -1012,8 +1010,7 @@ pub fn uninstall(keep_data: bool, report: &Report) -> Result<(), String> {
     Ok(())
 }
 
-/// Deletes the agent's folder, and Program Files\Hawk once it's empty:
-/// the desktop app may be installed there, and stays. When this
+/// Deletes the agent's folder, and Program Files\Hawk once it's empty. When this
 /// hawk-setup.exe is the one in there, what's left goes once it has exited.
 fn remove_program_files(report: &Report) -> Result<(), String> {
     let target = install_dir();
