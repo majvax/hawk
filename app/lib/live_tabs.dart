@@ -23,8 +23,8 @@ import 'widgets.dart';
 enum LiveTab { analytics, processes, inventory, config, alerts }
 
 /// What the machine itself tells: its health, its processes and its config.
-/// They come over a view of it, as in the dashboard, only without the picture.
-/// One view serves them all, for as long as this is on the page.
+/// They come over a view that's only for these, as in the dashboard: nobody is
+/// told that someone watches. One serves them all, for as long as this is on the page.
 class LiveTabs extends StatefulWidget {
   const LiveTabs({
     super.key,
@@ -115,7 +115,7 @@ class _LiveTabsState extends State<LiveTabs> {
   void _connect() {
     _asked = true;
     _notice = null;
-    _client.watch(machine: _machine.id, screen: false);
+    _client.watch(machine: _machine.id, wants: Wants.numbers);
   }
 
   /// Asks for what the shown tab needs.

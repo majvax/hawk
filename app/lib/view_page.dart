@@ -81,6 +81,10 @@ class _ViewPageState extends State<ViewPage> {
   final _typingFocus = FocusNode();
   final _typing = TextEditingController(text: _blank);
   int? _texture;
+
+  /// Asked for, with its screen or without yet.
+  bool _opened = false;
+  bool _screenOn = false;
   Size _size = const Size(1920, 1080);
   Stats? _stats;
   String? _notice;
@@ -221,7 +225,9 @@ class _ViewPageState extends State<ViewPage> {
   Future<void> _start() async {
     if (widget.machine.canView) await _prepareScreen();
     if (!mounted || (_texture == null && !widget.machine.canShell && !widget.machine.canUseFiles)) return;
-    widget.client.watch(machine: widget.machine.id, screen: _texture != null);
+    _screenOn = _pane == Pane.screen && _texture != null;
+    _opened = true;
+    widget.client.watch(machine: widget.machine.id, wants: _screenOn ? Wants.screen : Wants.tools);
   }
 
   Future<void> _prepareScreen() async {
@@ -263,6 +269,11 @@ class _ViewPageState extends State<ViewPage> {
     _releaseAll();
     _typingFocus.unfocus();
     setState(() => _pane = pane);
+    // Until it's first looked at, the machine captures nothing.
+    if (pane == Pane.screen && _opened && !_screenOn && _texture != null) {
+      _screenOn = true;
+      widget.client.showScreen(machine: widget.machine.id, shown: true);
+    }
     // What it had when the view began may be old by now.
     if (pane == Pane.files && _watching && _filesOn && _elevated) widget.client.listFiles();
   }

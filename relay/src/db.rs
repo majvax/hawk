@@ -1880,6 +1880,11 @@ impl MachineRow {
         self.may(|permissions| permissions.has(name))
     }
 
+    /// Its screen, which it has.
+    pub fn may_watch(&self) -> bool {
+        self.has_permission(may::WATCH) && self.has(crate::protocol::feature::SCREEN)
+    }
+
     /// One visit, and it's over.
     pub fn is_once(&self) -> bool {
         self.access.as_ref().is_some_and(|access| access.once)

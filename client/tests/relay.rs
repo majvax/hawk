@@ -20,7 +20,7 @@ use hawk_client::crypto::{AesKey, counter_nonce, from_base64, to_base64};
 use hawk_client::enrollment::{Code, Key};
 use hawk_client::fleet::{Fleet, Permissions};
 use hawk_client::fleets::{self, FleetError, List, Made};
-use hawk_client::protocol::{Command, Event, InputEvent, Machine};
+use hawk_client::protocol::{Command, Event, InputEvent, Machine, Wants};
 use hawk_client::socket::{self, Incoming, Receiver};
 use hawk_client::tls::Pin;
 use hawk_client::view::{Update, View};
@@ -317,12 +317,20 @@ async fn a_machines_numbers_come_without_watching_it() {
     let (_, Numbers::Message(sample)) = news(&mut told, numbers).await else { panic!("no numbers") };
     assert_eq!((sample.op, &sample.header["cpu"]), (18, &json!(12.5)));
 
-    // Opening the machine itself is another view, and only that one captures.
-    client.watch(&mine.id);
+    // Opening the machine itself is another view. It captures only once its
+    // screen is asked for, and it's the same view after.
+    client.open(&mine.id, Wants::Tools);
     let (before, request) = joined(&mut machine).await;
-    assert!(before.contains(&"start_capture".to_owned()), "{before:?}");
+    assert!(!before.contains(&"start_capture".to_owned()), "{before:?}");
     machine.accept(&request).await;
-    news(&mut told, |news| matches!(news, News::View(Update::Accepted { .. })).then_some(())).await;
+    let accepted = |news| matches!(news, News::View(Update::Accepted { .. })).then_some(());
+    news(&mut told, accepted).await;
+    client.open(&mine.id, Wants::Screen);
+    machine.hear("start_capture").await;
+    client.act(|view| view.input(&InputEvent::Key { code: "KeyA".into(), down: true })).await.unwrap();
+    machine.hear("input").await;
+    client.open(&mine.id, Wants::Tools);
+    machine.hear("stop_capture").await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -539,7 +547,7 @@ async fn a_client_signs_in_and_views_a_machine() {
 
     // Watch it. The frame is sent right behind the answer.
     let trusted = trust::check(&me.identity, &added, &list.fleet, None).unwrap();
-    let (mut view, join) = View::start(&me.identity, trusted);
+    let (mut view, join) = View::start(&me.identity, trusted, Wants::Screen);
     assert!(view.input(&InputEvent::MouseMove { x: 0.0, y: 0.0 }).is_err());
     sender.send(&join).await.unwrap();
     let request = machine.hear("viewer_join").await;

@@ -48,6 +48,16 @@ impl Screen {
         *self = Self { wanted, muted: self.muted.clone(), ..Self::default() };
     }
 
+    /// Turns the picture and its sound on or off in the open view.
+    pub fn show(&mut self, on: bool) {
+        self.wanted = on;
+        let on = on && self.watching;
+        if on != self.video.is_some() {
+            self.video = on.then(Video::start);
+            self.sound = on.then(|| Sound::start(self.muted.clone()));
+        }
+    }
+
     fn stop(&mut self) {
         (self.video, self.sound) = (None, None);
         // The next view says again.
@@ -292,8 +302,10 @@ fn on_news(
             None
         }
         News::View(Update::Accepted { permissions, answer }) => {
-            screen.video = screen.wanted.then(Video::start);
-            screen.sound = screen.wanted.then(|| Sound::start(screen.muted.clone()));
+            (screen.video, screen.sound) = (None, None);
+            screen.watching = true;
+            let wanted = screen.wanted;
+            screen.show(wanted);
             let files = permissions.has_files() && answer.files;
             screen.allows_files = files;
             if files && screen.files.is_none() {
@@ -302,7 +314,6 @@ fn on_news(
             screen.attach_files();
             let clipboard = answer.clipboard != ClipboardAccess::Off;
             let pictures = clipboard && answer.clipboard_images;
-            screen.watching = true;
             screen.pictures = pictures.then(start_pictures);
             Some(AppEvent::Watching {
                 files,

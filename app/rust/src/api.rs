@@ -630,6 +630,26 @@ pub enum PowerAction {
     ShutDown,
 }
 
+/// What a machine is opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wants {
+    Screen,
+    /// Its terminals and files: it captures nothing.
+    Tools,
+    /// How it's doing and its config: nobody is told that someone watches.
+    Numbers,
+}
+
+impl From<Wants> for protocol::Wants {
+    fn from(wants: Wants) -> Self {
+        match wants {
+            Wants::Screen => Self::Screen,
+            Wants::Tools => Self::Tools,
+            Wants::Numbers => Self::Numbers,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MouseButton {
     Left,
@@ -1502,12 +1522,21 @@ impl Client {
         }
     }
 
-    /// Without `screen`, only for the shells: its pictures aren't decoded.
     #[frb(sync)]
-    pub fn watch(&self, machine: String, screen: bool) {
-        lock(&self.screen).reset(screen);
+    pub fn watch(&self, machine: String, wants: Wants) {
+        lock(&self.screen).reset(wants == Wants::Screen);
         if let Some(connection) = lock(&self.connection).as_ref() {
-            connection.watch(&machine);
+            connection.open(&machine, wants.into());
+        }
+    }
+
+    /// Turns the picture and sound of the open view on or off. The rest of it,
+    /// its terminals too, goes on.
+    #[frb(sync)]
+    pub fn show_screen(&self, machine: String, shown: bool) {
+        lock(&self.screen).show(shown);
+        if let Some(connection) = lock(&self.connection).as_ref() {
+            connection.open(&machine, if shown { Wants::Screen } else { Wants::Tools }.into());
         }
     }
 

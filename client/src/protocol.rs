@@ -233,6 +233,19 @@ pub struct Display {
     pub primary: bool,
 }
 
+/// What a view is opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wants {
+    /// The machine, with its screen if it's shared.
+    Screen,
+    /// The machine without its screen, which can be turned on later: until
+    /// then it captures nothing.
+    Tools,
+    /// Only how it's doing and its config, or for scripts: nobody is told
+    /// that someone watches.
+    Numbers,
+}
+
 /// A message to the relay.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -248,21 +261,26 @@ pub struct Command {
     nonce: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     numbers: bool,
+    /// Only said when it's not to be shown.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    screen: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on: Option<bool>,
 }
 
 impl Command {
     fn plain(kind: &'static str, machine: &str) -> Self {
-        Self { kind, device_id: machine.to_owned(), join: None, sealed: None, nonce: None, numbers: false }
+        Self { kind, device_id: machine.to_owned(), join: None, sealed: None, nonce: None, numbers: false, screen: None, on: None }
     }
 
-    pub fn start_view(machine: &str, join: Signed) -> Self {
-        Self { join: Some(join), ..Self::plain("start_view", machine) }
+    pub fn start_view(machine: &str, join: Signed, wants: Wants) -> Self {
+        let screen = (wants == Wants::Tools).then_some(false);
+        Self { join: Some(join), numbers: wants == Wants::Numbers, screen, ..Self::plain("start_view", machine) }
     }
 
-    /// The same, but only for how the machine is doing, or for scripts: it captures nothing
-    /// for this view, and nobody is told that someone watches.
-    pub fn start_numbers(machine: &str, join: Signed) -> Self {
-        Self { numbers: true, ..Self::start_view(machine, join) }
+    /// Turns the picture of an open view on or off.
+    pub fn show_screen(machine: &str, on: bool) -> Self {
+        Self { on: Some(on), ..Self::plain("show_screen", machine) }
     }
 
     pub fn stop_view(machine: &str) -> Self {
