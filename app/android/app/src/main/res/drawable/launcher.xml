@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hawk's mark (assets/icon.svg), small enough for any shape a phone cuts out. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1024"
+    android:viewportHeight="1024">
+    <group
+        android:pivotX="512"
+        android:pivotY="512"
+        android:scaleX="0.64"
+        android:scaleY="0.64">
+        <group
+            android:translateX="-34.5"
+            android:translateY="-30">
+            <path
+                android:fillColor="#f1f3f5"
+                android:pathData="M191 194 L338 276 L338 460 L460 523 L460 382 C425 333 406 259 389 194 L571 262 C640 289 713 325 762 359 C801 386 822 422 832 462 C877 486 902 519 902 563 C902 602 886 632 859 656 C860 622 844 599 811 583 C765 561 707 555 638 565 L638 775 L460 890 L460 664 L339 595 L339 827 L191 725 Z"/>
+        </group>
+    </group>
+</vector>
