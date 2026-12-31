@@ -11,9 +11,12 @@ Each release's section becomes its release notes (see
   who may use it, its settings, its activity, and **Power** without connecting first. Looking at
   it isn't watching, and nobody is told you're connected.
 - **A terminal without the screen.** **Terminal** and **Files** open those alone: the machine
-  captures nothing and sends no picture. In the dashboard, **Screen**, **Terminal** and **Files**
-  show side by side, each turned on or off as you like. Update the relay, the dashboard and the
-  app together.
+  captures nothing and sends no picture. Update the relay, the dashboard and the app together.
+- **An open machine has the window to itself**, under one thin bar. Turn on its **Terminal**,
+  **Files** or **Analytics** beside the screen, in the dashboard and the app, and drag the line
+  between them. **Control** takes the mouse and keyboard and gives them back, and what there is
+  to say shows over the picture for a moment. On a phone, one part shows at a time, and the
+  machine sends no picture behind the others.
 - **A new app** for Windows, Linux and Android, in place of the desktop app. It isn't a web
   page any more: it draws the screen with the graphics card, keeps you signed in with the
   system's own store for secrets, and does everything the dashboard does except passkeys.

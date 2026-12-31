@@ -144,7 +144,7 @@ join (`relay/src/joining.rs`).
   is *elevated* when it starts inside the window, or later on `elevate`, and
   stays elevated until it ends. Until then the relay drops the view's
   input, file and shell messages (watching and the clipboard aren't
-  affected), and the dashboard shows **Confirm to control**.
+  affected), and the dashboard shows **Take control**.
 - **Adding or removing a factor** ends every other session. The first
   factor is confirmed with the password, later ones by stepping up, so a
   stolen session can't quietly add its own. A passkey is added in two

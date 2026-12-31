@@ -78,7 +78,7 @@ second. Starts and ends can be at most a year away.
 ## Input
 
 A viewer with `screen.control` can use the machine as well as watch it: clicking the live screen hands it your mouse and keyboard,
-and clicking away (or **Release**) takes them back. **Full screen** also
+and clicking away (or **Control** again) takes them back. **Full screen** also
 asks the browser for a keyboard lock where it supports one (Chromium), so
 shortcuts it would otherwise keep (`Alt+Tab`, `Ctrl+W`, `Esc`) go to the
 machine too; holding `Esc` leaves full screen.
