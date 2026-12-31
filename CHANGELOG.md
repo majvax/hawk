@@ -11,7 +11,8 @@ Each release's section becomes its release notes (see
   On Windows it installs without an administrator. It **updates itself**: it tells you, or
   fetches the new version as you work and installs it when you close the app. It takes a
   self-signed relay's pin too. **Uninstall the old one first:** nothing is moved over, and it
-  can't update itself to the new one. Android isn't in the releases yet. Relays no longer
+  can't update itself to the new one. **On Android** it's an APK in each release, for Android 8
+  or later; uninstall a test build before the first one. Relays no longer
   let the old app in: a new install leaves `tauri.localhost` out of `HAWK_ALLOWED_ORIGINS`.
   See [Updates](/docs/updates#the-app).
 - **One name for each part.** What runs on a machine is now the **agent**,

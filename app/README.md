@@ -29,6 +29,7 @@ files.
 | `lib/admin_page.dart` | The relay's accounts, for its admin, as in `dashboard/src/pages/Admin.tsx`: change them together |
 | `lib/settings_page.dart`, `lib/two_factor.dart`, `lib/banners.dart` | The account, as in `dashboard/src/pages/Settings.tsx`, `TwoFactor.tsx` and `SignIns.tsx`: change them together |
 | `lib/app_updates.dart`, `rust/src/update.rs` | The app's own updates, from the [release feed](../updater/README.md) |
+| `Updates.kt` | Installing one on Android |
 | `linux/packaging/`, `windows/installer.nsi`, `windows/package.ps1` | The AppImage and archive, and the installer |
 | `lib/kept.dart` | What's kept between runs |
 | `test/` | Every screen, against a pretend relay |
@@ -329,7 +330,8 @@ flutter build windows --release                                   # on Windows, 
 flutter build linux --release                                     # with clang, cmake, ninja, and GTK 3's and ALSA's headers
 ```
 
-CI builds all three, and keeps the packages with each run to download and try.
+CI builds all three, and keeps the packages with each run to download and try. The APK is signed with another key each
+time, so uninstall the last one first.
 
 `flutter test` checks the screens. To look at them too:
 
@@ -350,7 +352,8 @@ flutter_rust_bridge_codegen generate
 
 `rust/src/update.rs` finds, checks and fetches a release with [hawk-update](../updater/README.md), as every other part
 does. Then the AppImage is replaced by the new one, or the installer runs again, which waits for the app to close. Both
-only ever need the person's own rights. From a package or a folder, the app only says that there's a new version.
+only ever need the person's own rights. On Android, `Updates.kt` hands the fetched APK to the system, which checks that
+it's signed with the key the app has. From a package or a folder, the app only says that there's a new version.
 
 ## The numbers above the picture
 

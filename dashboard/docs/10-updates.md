@@ -13,7 +13,7 @@ signed one, is never installed over a newer one.
 |---|---|---|
 | Agent, on Windows | `hawk-setup` (installed beside it) checks once a day, and installs when the policy says so or when you press **Update** in the dashboard. If the new agent doesn't come back up, it rolls back. | `[[update]]` in `C:\ProgramData\HawkAgent\config.toml` |
 | Relay and dashboard | A daily systemd timer runs `hawk-setup update relay`. The database is backed up before each update, and the previous version and database come back if the new relay doesn't answer `/healthz`. | `/etc/hawk/update.toml` |
-| App | It looks when it starts, then once a day. On Windows and as an AppImage it installs updates itself, without an administrator. Installed from the `PKGBUILD`, it says an update is out and pacman installs it (each release has a new `PKGBUILD`). See [The app](#the-app). | The app's **Settings → App updates** |
+| App | It looks when it starts, then once a day. On Windows, on Android and as an AppImage it installs updates itself, without an administrator. Installed from the `PKGBUILD`, it says an update is out and pacman installs it (each release has a new `PKGBUILD`). See [The app](#the-app). | The app's **Settings → App updates** |
 
 ## Policies
 
@@ -63,6 +63,21 @@ In **Settings → App updates**, under **When there's a new version**:
 The app keeps you signed in through an update. On Windows it's installed for
 you alone, in `%LOCALAPPDATA%\Programs\Hawk`. An AppImage is replaced where it
 is, so keep it in a folder you can write to.
+
+### On an Android phone
+
+<img src="images/app-updates-phone.png" width="300" alt="On a phone: Hawk 1.1.0 is ready, with a button to install it">
+
+**Install** closes the app; open it again after. The first time, Android asks
+you to allow Hawk to install apps, then whether to update it. Later ones need
+only the one press.
+
+In place of **Install it** there's **Fetch it**: the new version is fetched as
+you work, also on mobile data, and waits for you to press **Install**. The app
+never closes itself while you're using it.
+
+Android only takes a version signed with the same key as the one you have. A
+test build isn't: uninstall it first, and sign in again.
 
 ## Channels
 

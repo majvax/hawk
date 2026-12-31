@@ -38,7 +38,7 @@ dashboard, or in [dashboard/docs](dashboard/docs).
    * **Windows:** `hawk-setup install app`, or `hawk-app-<version>-windows-x64-setup.exe` from the release. It needs no administrator.
    * **Arch Linux:** download the release's `PKGBUILD` into an empty folder, then `makepkg -si`. pacman updates it with the next release's `PKGBUILD`.
    * **Other Linux:** `hawk-app-<version>-linux-x64.AppImage`: `chmod +x` and run it. It shows screens with your system's FFmpeg (`ffmpeg`), and GTK 3.
-   * **Android:** not released yet; each change's build has a test APK.
+   * **Android** 8 or later: open `hawk-app-<version>-android-arm64.apk` on the phone, and let the app you opened it from install others.
 
 Releases aren't signed with a Windows code-signing certificate, so SmartScreen warns on the first run. What protects the install is hawk-setup's own check: everything it installs must match a manifest signed with the project's key (`minisign.pub`).
 

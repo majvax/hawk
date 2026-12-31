@@ -52,8 +52,8 @@
 - [x] Signed updates for every part from one release feed, with rollback; release CI on tags, signing offline
 - [x] GitHub Pages: the website, its docs and the standalone dashboard, from any fork
 - [x] A website (what Hawk is, and the docs), and the choice of pages when a relay is installed: dashboard, website, both or none
-- [x] Native app (Flutter on a shared Rust client) for Windows, Linux and Android, in place of the Tauri one: signed updates on Windows and Linux
-- [ ] Native app: a signed Android build, passkeys, full keyboard capture
+- [x] Native app (Flutter on a shared Rust client) for Windows, Linux and Android, in place of the Tauri one: signed releases and updates
+- [ ] Native app: passkeys, full keyboard capture
 - [x] Session audit log: sign-ins, views, shells, files, power and config actions, shares, per account, machine and relay
 - [ ] Audit log follow-ups: alerts (a sign-in from a new address), recordings kept on the machine
 - [x] `/docs` in the dashboard: setup and usage guide, public, Markdown rendered at build time
