@@ -218,7 +218,8 @@ always that of one of the machine's accounts, as on Windows:
   user can't read this machine's key or change its config file without `sudo`.
 - **Another account's**, by its name: `web`, say. It needs nobody signed in, so it's how
   to use a server. You can choose any person's account on your own machines, and others
-  those you [shared](/docs/sharing#as-whom).
+  those you [shared](/docs/sharing#as-whom). They can also be let use only the accounts
+  [they know the password of](/docs/sharing#with-its-password).
 - **Root's** are for the owner and those they ticked them for, and off unless
   `system = true` under `[[shell]]` allows them. Asking for `root` by its name doesn't get
   around that, and neither does a service's account.

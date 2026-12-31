@@ -288,7 +288,8 @@ it. On [Linux](/docs/machine#files) they go to the drop folder.
 **Send files** in the *Files* tab, or dropping them on it, puts them in the
 machine's drop folder (`Hawk` in the signed-in user's downloads, unless the config
 says otherwise). The tab also lists what's in that folder, to download. If you may use
-other accounts, **Whose files** chooses whose folder it is.
+other accounts, **Whose files** chooses whose folder it is. For an account you use with its
+password, choose **Another account, with its password…**
 
 ![The Files tab: two files dropped where they were let go, the same two kept in the drop folder because what was there takes no files, and the folder's files to download](images/files.png)
 
@@ -322,6 +323,9 @@ It also chooses **as whom**: the signed-in user, or another of the machine's acc
 you own the machine or its owner [ticked that for you](/docs/sharing#as-whom). No password
 is asked for. Another account's shell opens with nobody signed in too, so that's the one
 for a server. Its tab says whose it is.
+
+If you may use [any account with its password](/docs/sharing#with-its-password), type its
+name and password there, and press **Sign in**.
 
 ![The menu of New shell on a server: which shell, and as whom it runs](images/shell-accounts.png)
 
@@ -421,7 +425,8 @@ Good to know:
   [another account](/docs/sharing#as-whom) by its name, which needs nobody signed in. A
   machine that doesn't have it says so. Those who may can
   choose **SYSTEM**, or **root** on Linux, where the machine's
-  [config file](/docs/machine-config#shell) allows shells as that.
+  [config file](/docs/machine-config#shell) allows shells as that. With **Another
+  account, with its password…**, each machine you send the script to checks that password first.
 - **With two-factor on**, you're asked for a fresh code once, as for a shell.
 
 ### Saved scripts

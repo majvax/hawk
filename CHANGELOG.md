@@ -111,6 +111,10 @@ Each release's section becomes its release notes (see
   app too. **Update the relay, the app and every machine first:** an older one stops following
   its fleet's changes once there's such a file. See
   [Many machines](/docs/machine#many-machines).
+- **Any account, with its password.** A share or a group can let people use only the accounts
+  of the computer they know the password of, on a domain too: for terminals, scripts and
+  files. The machine checks it, doesn't keep it, and limits wrong ones. In the native app too.
+  See [With its password](/docs/sharing#with-its-password).
 - **Setup asks what your relay is for.** Private, public or managed fills in its settings,
   which you can keep or go through, and custom asks for each. For scripts and Docker too.
   New relays now also back up their database every day. See
