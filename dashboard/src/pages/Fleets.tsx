@@ -32,7 +32,8 @@ import { type Fleet, type Group, type Member, Permissions, type Place } from "..
 import type { Identity } from "../security/keys.js";
 import { type Made, change, newId, ownList, readList, unixSeconds } from "../security/lists.js";
 import { Alert, ConfirmButton, Dot, Tag, errorMessage } from "../ui.js";
-import { Enrollment, statusText, statusTone } from "./Machines.js";
+import { Enrollment } from "./Machines.js";
+import { statusText, statusTone } from "./machineText.js";
 import {
   FOR_GOOD,
   HowLong,

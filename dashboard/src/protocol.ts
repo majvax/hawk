@@ -108,6 +108,11 @@ export function hasFeature(machine: Machine, feature: Feature): boolean {
   return machine.features == null || machine.features.includes(feature);
 }
 
+// What a machine is opened for: the machine with its screen, its terminals
+// and files alone (it captures nothing), or only how it's doing and its
+// config, which doesn't tell anyone that someone watches.
+export type Wants = "screen" | "tools" | "numbers";
+
 // What the machine can be asked to do with itself.
 export type PowerAction = "lock" | "sign_out" | "restart" | "shut_down" | "sleep" | "hibernate";
 
@@ -214,7 +219,9 @@ export const WHEEL_DELTA = 120;
 // Only acted on while viewing the machine and with the permission for it; the
 // relay drops anything else without a word.
 export type DashboardCommand =
-  | { type: "start_view"; deviceId: string; join: { statement: string; signature: string }; numbers?: boolean }
+  | { type: "start_view"; deviceId: string; join: { statement: string; signature: string }; numbers?: boolean; screen?: boolean }
+  // Turns the picture of the open view on or off, and nothing else of it.
+  | { type: "show_screen"; deviceId: string; on: boolean }
   | { type: "stop_view"; deviceId: string }
   // Asks for input, files and shells on this view once the session has
   // stepped up; answered with an elevation event.
