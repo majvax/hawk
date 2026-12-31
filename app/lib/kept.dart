@@ -193,6 +193,22 @@ class Kept {
     return _store();
   }
 
+  /// How all the machines are shown: the name of one of its ways.
+  String? get machinesAs => _all['machinesAs'] as String?;
+  set machinesAs(String? name) {
+    _all['machinesAs'] = name;
+    // It's only a convenience.
+    _store().ignore();
+  }
+
+  /// And what their list is grouped by.
+  String? get machinesBy => _all['machinesBy'] as String?;
+  set machinesBy(String? name) {
+    _all['machinesBy'] = name;
+    // It's only a convenience.
+    _store().ignore();
+  }
+
   /// Whether the machines' sound is off here.
   bool get muted => _all['muted'] == true;
   set muted(bool muted) {

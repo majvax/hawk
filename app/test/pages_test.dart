@@ -130,6 +130,22 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// A machine's own tab: its Settings go by the same name as the page of
+  /// the bar above.
+  Future<void> tab(WidgetTester tester, String name, [String? part]) async {
+    await tester.tap(find.text(name).last);
+    await tester.pumpAndSettle();
+    if (part == null) return;
+    await tester.tap(find.text(part).last);
+    await tester.pumpAndSettle();
+  }
+
+  /// More of a machine's overview.
+  Future<void> detail(WidgetTester tester, String name) async {
+    await press(tester, 'HARDWARE AND PROGRAMS');
+    if (name != 'Hardware and programs') await press(tester, name);
+  }
+
   final few = [
     machine('Living room PC', watching: ['friend@example.com']),
     machine('linux-box', hasScreen: false),
@@ -372,7 +388,7 @@ void main() {
     client.show(few);
     await tester.pumpAndSettle();
     expect(resumed, ['the session']);
-    expect(find.text('Living room PC'), findsNWidgets(2));
+    expect(find.text('Living room PC'), findsOneWidget);
     expect(find.text('you@example.com'), findsOneWidget);
 
     client.events.add(const AppEvent.signedOut(reason: 'the session is over: sign in again', over: true));
@@ -446,34 +462,35 @@ void main() {
     expect(find.text('linux-box'), findsWidgets);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  testWidgets('a wide window shows the list and the machine side by side', (tester) async {
+  testWidgets('a wide window shows all the machines, then one', (tester) async {
     // As a system without the app's video part answers.
     tester.binding.defaultBinaryMessenger.setMockMessageHandler('hawk/video', (_) async => null);
     final client = await open(tester, desktop, few);
-    expect(find.text('Overview'), findsWidgets);
-    await picture(tester, 'overview-desktop');
-    await tester.tap(find.text('Living room PC').first);
+    expect(find.text('3 of 4 online'), findsOneWidget);
+    await tester.tap(find.text('Living room PC'));
     await tester.pumpAndSettle();
-    expect(find.text('Old laptop'), findsOneWidget);
-    await picture(tester, 'machine-desktop');
+    expect(find.text('Old laptop'), findsNothing);
+    // Its own page looks at it, which nobody is told of.
+    expect(client.calls, ['look at Living room PC']);
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
     expect(find.textContaining('on this system yet'), findsOneWidget);
-    expect(client.calls, ['watch Living room PC without its screen']);
+    expect(client.calls.skip(1), ['stop', 'watch Living room PC without its screen']);
     await picture(tester, 'view-unsupported');
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('the keyboard goes from the chosen machine to its Connect', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMessageHandler('hawk/video', (_) async => null);
     await open(tester, desktop, [machine('Living room PC')]);
-    // The four pages, log out, adding a machine or the overview, the machine.
-    for (var i = 0; i < 7; i++) {
+    // The four pages, log out, the list, the five other times, adding one,
+    // the machine.
+    for (var i = 0; i < 13; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    // Adding a tag, Terminal, then Connect.
-    for (var i = 0; i < 3; i++) {
+    // Back to them, then Connect.
+    for (var i = 0; i < 2; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
@@ -496,7 +513,7 @@ void main() {
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
     expect(client.calls, isEmpty);
-    expect(find.text('LAST SEEN'), findsOneWidget);
+    expect(find.text('Last seen'), findsOneWidget);
   }, variant: both);
 
   testWidgets('nothing to show yet, on a relay without TLS', (tester) async {
@@ -516,7 +533,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('CONNECT'));
     await tester.pumpAndSettle();
-    expect(client.calls, ['watch Living room PC']);
+    expect(client.calls, ['look at Living room PC', 'stop', 'watch Living room PC']);
 
     const stats = Stats(received: 60, shown: 60, kbps: 8200, decodeMs: 1.2, roundTripMs: 24);
     client.events
@@ -550,7 +567,8 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel('Disconnect').first);
     await tester.pumpAndSettle();
-    expect(client.calls.last, 'stop');
+    // Back on its page.
+    expect(client.calls.skip(client.calls.length - 2), ['stop', 'look at Living room PC']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('fingers: a touchpad or a touchscreen, and the keys a phone lacks', (tester) async {
@@ -925,10 +943,9 @@ void main() {
     expect(find.textContaining('seen '), findsOneWidget);
     expect(find.textContaining('View only · one visit · friend@example.com'), findsOneWidget);
     expect(find.textContaining('watched by friend@example.com'), findsOneWidget);
-    expect(find.text('NOT ADDED'), findsNWidgets(2));
+    expect(find.text('NOT ADDED'), findsOneWidget);
     // One with no screen has its terminal.
     expect(find.text('TERMINAL'), findsNWidgets(2));
-    await picture(tester, 'overview-desktop');
     // The offline one's is off.
     await press(tester, 'CONNECT');
     expect(client.calls.where((call) => call.startsWith('watch')), hasLength(1));
@@ -940,9 +957,9 @@ void main() {
     await open(tester, desktop, few);
     await tester.tap(find.textContaining('Can control · friend@example.com'));
     await tester.pumpAndSettle();
-    expect(find.text('UPTIME'), findsOneWidget);
+    expect(find.text('Up for'), findsOneWidget);
     expect(find.text('2d 1h'), findsOneWidget);
-    expect(find.text('MACHINE KEY'), findsNothing); // It's not theirs.
+    expect(find.text('Its key'), findsNothing); // It's not theirs.
   });
 
   testWidgets('pictures on the clipboard, both ways', (tester) async {
@@ -1744,11 +1761,10 @@ void main() {
     expect(find.textContaining('of 6', findRichText: true), findsWidgets);
     await tester.tap(find.textContaining('Servers  2', findRichText: true));
     await tester.pumpAndSettle();
-    // In the list and in the overview, whose totals are theirs.
-    expect(find.text('Media box'), findsNWidgets(2));
+    // The totals are theirs.
+    expect(find.text('Media box'), findsOneWidget);
     expect(find.text('Desktop'), findsNothing);
     expect(find.text('All of them'), findsOneWidget);
-    expect(find.text('2 of 6 machines'), findsOneWidget);
     await picture(tester, 'tags-desktop');
     await tester.enterText(find.byType(TextField), 'build');
     await tester.pumpAndSettle();
@@ -1756,10 +1772,60 @@ void main() {
     await tester.enterText(find.byType(TextField), 'studio');
     await tester.pumpAndSettle();
     expect(find.text('No machine matches.'), findsOneWidget);
-    await press(tester, 'SHOW ALL');
-    expect(find.text('Desktop'), findsNWidgets(2));
+    await tester.tap(find.textContaining('Show all', findRichText: true));
+    await tester.pumpAndSettle();
+    expect(find.text('Desktop'), findsOneWidget);
     expect(find.text('studio'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  for (final (name, size, platform) in [
+    ('phone', phone, TargetPlatform.android),
+    ('desktop', desktop, TargetPlatform.linux),
+  ]) {
+    testWidgets('the list: by fleet or tag, and only what needs someone, on a $name', (tester) async {
+      tester.binding.defaultBinaryMessenger.setMockMessageHandler('hawk/video', (_) async => null);
+      final client = await open(tester, size, const []);
+      client.lists = [company()];
+      client.show([
+        machine('Living room PC', tags: ['Windows']),
+        machine('linux-box', tags: ['Linux']),
+        machine('Old laptop', online: false, tags: ['Windows']),
+        machine('New PC', added: false),
+      ]);
+      await tester.pumpAndSettle();
+      await press(tester, 'List');
+      expect(kept.machinesAs, 'list');
+      double top(String text) => tester.getTopLeft(find.text(text)).dy;
+      expect(top('EXAMPLE LTD / LYON'), lessThan(top('Old laptop')));
+      expect(top('Old laptop'), lessThan(top('EXAMPLE LTD / PARIS')));
+      expect(top('EXAMPLE LTD / PARIS'), lessThan(top('linux-box')));
+      expect(top('New PC'), greaterThan(top('NOT ADDED YET')));
+      await picture(tester, 'machine-list-$name');
+
+      await press(tester, 'Tag');
+      expect(kept.machinesBy, 'tag');
+      expect(top('LINUX'), lessThan(top('WINDOWS')));
+      expect(find.text('WITHOUT A TAG'), findsOneWidget);
+
+      await tester.tap(find.textContaining('Needs attention  1', findRichText: true));
+      await tester.pumpAndSettle();
+      expect(find.text('New PC'), findsOneWidget);
+      expect(find.text('linux-box'), findsNothing);
+      await tester.tap(find.textContaining('Offline  1', findRichText: true));
+      await tester.pumpAndSettle();
+      expect(find.text('Old laptop'), findsOneWidget);
+      expect(find.text('New PC'), findsNothing);
+      await tester.tap(find.textContaining('Show all', findRichText: true));
+      await tester.pumpAndSettle();
+
+      // A terminal of its own, without the screen.
+      await press(tester, 'TERMINAL');
+      expect(client.calls, ['watch linux-box without its screen']);
+      await tester.tap(find.byTooltip('Disconnect'));
+      await tester.pumpAndSettle();
+      expect(find.text('WINDOWS'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(platform));
+  }
 
   testWidgets('tags are put on and taken off a machine', (tester) async {
     const path = 'PUT /api/machines/Media%20box/tags';
@@ -2274,9 +2340,7 @@ void main() {
       }
       await press(tester, 'MACHINES');
       await press(tester, 'Living room PC');
-      // Further along than a phone shows.
-      if (size == phone) await press(tester, 'ALERTS');
-      await press(tester, 'SHARING');
+      await tab(tester, 'ACCESS');
       await press(tester, 'Own permissions only');
       await tick('Paris IT');
       expect(find.text('National IT won\'t reach Living room PC any more.'), findsOneWidget);
@@ -2323,9 +2387,11 @@ void main() {
     await picture(tester, 'fleet-waiting-desktop');
     await press(tester, 'MACHINES');
     await press(tester, 'Living room PC');
-    await press(tester, 'SHARING');
+    await tab(tester, 'ACCESS');
     expect(find.text('From kim@example.com · counts once accepted at the machine'), findsOneWidget);
+    await press(tester, 'MACHINES');
     await press(tester, 'Studio');
+    await tab(tester, 'ACCESS');
     expect(find.text('WAITING'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
@@ -2539,7 +2605,7 @@ void main() {
     ];
     await tryKeeping(kept.ownerSeen(client.relay(), 'friend@example.com', 'key of friend'));
     await press(tester, 'Living room PC');
-    await press(tester, 'SHARING');
+    await tab(tester, 'ACCESS');
     expect(find.text('friend@example.com'), findsWidgets);
     expect(find.textContaining('until 2096-'), findsOneWidget);
     await picture(tester, 'sharing-desktop');
@@ -2651,7 +2717,7 @@ void main() {
     kept = Kept(FakeVault(jsonEncode({'owners': owners})));
     client.answers['POST /api/users/lookup'] = {'userId': 9, 'email': 'friend@example.com', 'publicKey': 'a new key'};
     await press(tester, 'Living room PC');
-    await press(tester, 'SHARING');
+    await tab(tester, 'ACCESS');
     await tester.enterText(find.byType(TextField).first, 'friend@example.com');
     await tester.pumpAndSettle();
     await press(tester, 'SHARE');
@@ -2792,7 +2858,7 @@ void main() {
       if (size == phone) {
         await tester.binding.handlePopRoute();
       } else {
-        await tester.tap(find.text('Overview').first);
+        await tester.tap(find.byTooltip('Machines'));
       }
       await tester.pumpAndSettle();
       expect(client.numbersWanted, isTrue);
@@ -2811,11 +2877,72 @@ void main() {
       expect(find.text('Update the relay to see its numbers here'), findsWidgets);
     }, variant: TargetPlatformVariant.only(platform));
 
+    testWidgets('a machine\'s page: how it is, and its power, on a $name', (tester) async {
+      final client = await open(tester, size, few);
+      await press(tester, 'Living room PC');
+      expect(find.text('POWER'), findsNothing);
+      expect(find.text('Connecting…'), findsOneWidget);
+      client.events.add(watching);
+      client.events.add(const AppEvent.elevated(elevated: false));
+      await tester.pumpAndSettle();
+      expect(client.calls, containsAllInOrder(['look at Living room PC', 'metrics 1', 'metrics 4', 'metrics 3 1h']));
+      sendMetrics(client, 17, {
+        'hostname': 'living-room-pc',
+        'os': 'Windows 11 Pro',
+        'cpu': {'name': 'Example 8-Core Processor', 'cores': 8, 'threads': 16},
+        'inventory': true,
+      });
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      sendMetrics(client, 19, history('1h', 10, 360));
+      sendMetrics(client, 18, sample(now, load(now)));
+      sendMetrics(client, 20, {
+        'processes': [
+          for (final (index, name) in ['editor', 'browser', 'player', 'game', 'mail', 'chat', 'notes'].indexed)
+            {'pid': 100 + index, 'name': name, 'cpu': 20.0 - index, 'memory': (900 - 90 * index) * 1048576},
+        ],
+      });
+      await tester.pumpAndSettle();
+      expect(client.calls, contains('metrics 7'));
+      expect(find.text('8 cores, 16 threads'), findsOneWidget);
+      expect(find.text('chat'), findsOneWidget);
+      expect(find.text('notes'), findsNothing);
+      expect(find.text('ALL 7'), findsOneWidget);
+      expect(find.text('Windows 11 Pro'), findsOneWidget);
+      await picture(tester, 'machine-$name');
+
+      // Asked for again while it's shown.
+      client.calls.clear();
+      await tester.pump(const Duration(seconds: 61));
+      expect(client.calls.where((call) => call == 'metrics 4').length, greaterThan(10));
+      expect(client.calls, contains('metrics 3 1h'));
+
+      // What closes apps is asked twice, and all of it takes a fresh code.
+      await press(tester, 'POWER');
+      await tester.enterText(find.byType(TextField).last, '123456');
+      await press(tester, 'CONFIRM');
+      await press(tester, 'RESTART');
+      expect(find.text('SEND CTRL+ALT+DEL'), findsNothing);
+      await press(tester, 'RESTART');
+      expect(client.calls, contains('power restart'));
+      expect(find.textContaining('Restarting Living room PC.'), findsOneWidget);
+
+      // Back from more of it is to the overview, then to the others.
+      await press(tester, 'ALL 7');
+      expect(find.textContaining('7 processes'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Name on its network'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Old laptop'), findsOneWidget);
+      expect(client.calls.last, 'stop');
+    }, variant: TargetPlatformVariant.only(platform));
+
     testWidgets('a machine\'s health on a $name', (tester) async {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('hawk/video'), (_) async => 1);
       final client = await open(tester, size, few);
       await press(tester, 'Living room PC');
-      await press(tester, 'ANALYTICS');
+      await detail(tester, 'Analytics');
       expect(client.calls.last, 'look at Living room PC');
       client.events.add(watching);
       await tester.pumpAndSettle();
@@ -2868,7 +2995,7 @@ void main() {
       final dialogs = localFiles = FakeLocalFiles();
       final client = await open(tester, size, few);
       await press(tester, 'Living room PC');
-      await press(tester, 'INVENTORY');
+      await detail(tester, 'Hardware and programs');
       client.events.add(watching);
       await tester.pumpAndSettle();
       // It's asked once it said it can.
@@ -2937,7 +3064,7 @@ void main() {
     testWidgets('a machine\'s processes on a $name', (tester) async {
       final client = await open(tester, size, few);
       await press(tester, 'Living room PC');
-      await press(tester, 'PROCESSES');
+      await detail(tester, 'Processes');
       client.events.add(watching);
       client.events.add(const AppEvent.elevated(elevated: false));
       await tester.pump();
@@ -2999,7 +3126,7 @@ void main() {
         'settings': {'clipboard.mode': 'off', 'displays.shareable': 'primary', 'files.enabled': 'true'},
       };
       await press(tester, 'Living room PC');
-      await press(tester, 'CONFIG');
+      await tab(tester, 'SETTINGS', 'Config');
       client.events.add(watching);
       client.events.add(const AppEvent.elevated(elevated: true));
       await tester.pump();
@@ -3175,7 +3302,7 @@ void main() {
         'over': true,
       };
       await press(tester, few.first.name);
-      await press(tester, 'ALERTS');
+      await tab(tester, 'SETTINGS', 'Alerts');
       expect(find.text('OFFLINE'), findsOneWidget);
 
       // The relay's half needs no machine.
@@ -3348,14 +3475,14 @@ void main() {
       }
 
       await press(tester, 'Living room PC');
-      await press(tester, 'PROCESSES');
+      await detail(tester, 'Processes');
       client.events.add(watching);
       await tester.pumpAndSettle();
       expect(client.calls, isNot(contains('metrics 1')));
 
       // An older relay has only this app's own.
       client.answers['GET /api/alert-ways'] = const RelayError(message: 'not found', stepUp: false);
-      await press(tester, 'ALERTS');
+      await tab(tester, 'SETTINGS', 'Alerts');
       expect(find.textContaining('This server can\'t pass alerts on'), findsOneWidget);
       await press(tester, 'SET UP');
       await press(tester, 'CPU over');
@@ -3364,9 +3491,7 @@ void main() {
       await picture(tester, 'alerts-$name');
       await press(tester, 'SAVE');
       // The numbers come for the rule now, whatever the tab.
-      await tester.drag(find.text('ALERTS').first, const Offset(400, 0));
-      await tester.pumpAndSettle();
-      await press(tester, 'PROCESSES');
+      await tab(tester, 'OVERVIEW');
       expect(client.calls, allOf(contains('metrics 1'), isNot(contains('metrics 2'))));
       expect(kept.alerts('Living room PC').toJson()['cpu'], {'on': true, 'limit': 90, 'seconds': 5});
 
@@ -3374,7 +3499,7 @@ void main() {
       expect(find.textContaining('CPU over 90%'), findsNothing);
       await seconds(3, cpu: 97);
       expect(find.text('CPU over 90% for 5 s (now 97%)'), findsOneWidget);
-      expect(find.text('ALERT: CPU'), size == desktop ? findsNWidgets(2) : findsOneWidget);
+      expect(find.text('ALERT: CPU'), findsOneWidget);
       await picture(tester, 'alert-$name');
       await tester.tap(find.byTooltip('Dismiss'));
       await tester.pump();
@@ -3413,7 +3538,7 @@ void main() {
     expect(find.text('Offline for 30 s'), findsOneWidget);
     await tester.tap(find.text('Offline for 30 s'));
     await tester.pumpAndSettle();
-    expect(find.text('ALERT: OFFLINE'), findsNWidgets(2));
+    expect(find.text('ALERT: OFFLINE'), findsOneWidget);
     // Gone with the machines, once signed out.
     client.events.add(const AppEvent.signedOut(reason: 'Signed out elsewhere.', over: true));
     await tester.pumpAndSettle();
@@ -3499,7 +3624,7 @@ void main() {
     kept.setAlerts('Studio', const Rules({AlertKind.offline: (on: true, limit: 60, seconds: 60)}));
     final client = await open(tester, desktop, few);
     await press(tester, 'Studio');
-    await press(tester, 'ALERTS');
+    await press(tester, 'ALERTS'); // On the overview, for one of someone else's.
     const box = 'Also as this device\'s notifications';
     await press(tester, box);
     expect(find.textContaining('blocked for Hawk'), findsOneWidget);
@@ -3522,15 +3647,17 @@ void main() {
     }
 
     await pressed();
-    expect(find.text('LAST SEEN'), findsOneWidget);
+    expect(find.text('Last seen'), findsOneWidget);
     // Back online isn't worth one.
     client.show([machine('Old laptop'), ...few.take(3)]);
     await tester.pump(const Duration(seconds: 12));
     expect(find.text('Back online'), findsOneWidget);
     expect(shown, hasLength(1));
     // Nor is a view left for it.
+    await press(tester, 'MACHINES');
     await press(tester, 'Studio');
     await press(tester, 'CONNECT');
+    client.calls.clear();
     await pressed();
     expect(client.calls, isNot(contains('stop')));
     kept.signedOut(byThem: true).ignore();
@@ -3555,8 +3682,9 @@ void main() {
       machine('Studio', permissions: [...named('Can control'), ...named('Health only')], singleView: true),
     ]);
     await press(tester, 'Studio');
-    await press(tester, 'ANALYTICS');
-    expect(client.calls.where((call) => call.startsWith('watch')), isEmpty);
+    expect(find.textContaining('for one visit'), findsOneWidget);
+    await detail(tester, 'Analytics');
+    expect(client.calls, isEmpty);
     await press(tester, 'CONNECT');
     client.calls.clear();
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
@@ -3584,15 +3712,16 @@ void main() {
       'next': null,
     };
     await press(tester, 'Living room PC');
+    await tab(tester, 'ACTIVITY');
     expect(find.textContaining('3m 12s · files ↓ 2.0 KB'), findsOneWidget);
     expect(find.text('2h ago'), findsOneWidget);
     expect(find.textContaining('unknown account'), findsOneWidget);
     await picture(tester, 'activity-phone');
-    await press(tester, 'ALERTS');
-    await press(tester, 'SHARING');
+    await tab(tester, 'SETTINGS', 'Alerts');
+    await tab(tester, 'ACCESS');
     await picture(tester, 'sharing-phone');
 
-    await press(tester, 'MACHINE');
+    await tab(tester, 'SETTINGS', 'This machine');
     await picture(tester, 'settings-phone');
     const path = '/api/machines/Living%20room%20PC';
     expect(find.text('F00D BEEF of key of Living room PC'), findsOneWidget);

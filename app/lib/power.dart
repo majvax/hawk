@@ -6,7 +6,7 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// What can be done to a machine, in the dashboard's words
-/// (dashboard/src/pages/Machines.tsx): change them together. What closes
+/// (dashboard/src/pages/Power.tsx): change them together. What closes
 /// apps, or that the machine may not come back from by itself, has a warning.
 enum Power {
   lock(PowerAction.lock, 'Lock', null, 'power.lock'),
@@ -48,9 +48,12 @@ enum Power {
 
 /// Gives back a [Power], or true for Ctrl+Alt+Del.
 class PowerDialog extends StatefulWidget {
-  const PowerDialog({super.key, required this.machine});
+  const PowerDialog({super.key, required this.machine, this.keys = true});
 
   final Machine machine;
+
+  /// With Ctrl+Alt+Del, for who sees what comes of it.
+  final bool keys;
 
   @override
   State<PowerDialog> createState() => _PowerDialogState();
@@ -78,7 +81,7 @@ class _PowerDialogState extends State<PowerDialog> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
         children: [
-          if (widget.machine.canPressSas)
+          if (widget.keys && widget.machine.canPressSas)
             HawkButton('Send Ctrl+Alt+Del', onPressed: () => Navigator.pop(context, true)),
           for (final power in Power.of(widget.machine))
             HawkButton(

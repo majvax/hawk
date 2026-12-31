@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hawk/machine_filter.dart';
+import 'package:hawk/src/rust/api.dart';
 
 import 'fake_client.dart';
 
@@ -26,6 +27,25 @@ void main() {
     expect(found('', ['OFFICE']), ['Reception', 'Server']);
     expect(found('', ['office', 'windows']), ['Reception']);
     expect(found('server', ['windows']), isEmpty);
+  });
+
+  test('only those that are offline, or that need someone', () {
+    final some = [
+      machine('On'),
+      machine('Off', online: false),
+      machine('New', added: false),
+      machine(
+        'Changed',
+        waiting: [WaitingChange(number: 1, by: 'a', people: const [], settings: '')],
+      ),
+    ];
+    List<String> only(Only only) => [
+      for (final machine in MachineFilter(only: only).of(some, alerting: (machine) => machine.name == 'On'))
+        machine.name,
+    ];
+    expect(only(Only.offline), ['Off']);
+    expect(only(Only.attention), ['On', 'New', 'Changed']);
+    expect(const MachineFilter(only: Only.offline).isEmpty, isFalse);
   });
 
   test('tags are counted and toggled whatever their case', () {

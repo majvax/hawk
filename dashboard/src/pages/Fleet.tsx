@@ -480,7 +480,9 @@ export function MachineList({ groups, ...shown }: Shown & { groups: MachineGroup
           {machines.map((machine) => {
             const sample = current(machine, fleet);
             const about = [
-              machine.owner ? machine.hostname : `${accessName(machine)}, ${machine.ownerEmail}`,
+              ...(machine.owner
+                ? [machine.hostname].filter((host) => host !== machine.name)
+                : [`${accessName(machine)}, ${machine.ownerEmail}`]),
               ...watchedBy(machine),
             ].join(" · ");
             return (

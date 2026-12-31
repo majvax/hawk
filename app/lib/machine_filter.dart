@@ -3,30 +3,57 @@ import 'src/rust/api.dart';
 /// Finding machines among many: by words, and by the tags this account gave
 /// them. dashboard/src/machineFilter.ts does the same: change them together.
 class MachineFilter {
-  const MachineFilter({this.text = '', this.tags = const []});
+  const MachineFilter({this.text = '', this.tags = const [], this.only});
 
   final String text;
 
   /// It has all of these.
   final List<String> tags;
 
-  bool get isEmpty => text.trim().isEmpty && tags.isEmpty;
+  final Only? only;
+
+  MachineFilter searching(String text) => MachineFilter(text: text, tags: tags, only: only);
+  MachineFilter toggling(String tag) => MachineFilter(text: text, tags: toggleTag(tags, tag), only: only);
+  MachineFilter having(Only? only) => MachineFilter(text: text, tags: tags, only: only);
+
+  bool get isEmpty => text.trim().isEmpty && tags.isEmpty && only == null;
 
   bool has(String tag) => tags.any((other) => _same(other, tag));
 
   /// Every word is somewhere in its names, its owner's address or its tags.
-  List<Machine> of(List<Machine> machines) {
+  /// [alerting] says whether an alert is on.
+  List<Machine> of(List<Machine> machines, {bool Function(Machine) alerting = _never}) {
     if (isEmpty) return machines;
     final words = text.toLowerCase().split(RegExp(r'\s+')).where((word) => word.isNotEmpty);
     return [
       for (final machine in machines)
-        if (tags.every((wanted) => machine.tagged.any((tag) => _same(tag, wanted))))
-          if ([machine.name, machine.hostname, machine.owner, ...machine.tagged].join('\n').toLowerCase()
-              case final said when words.every(said.contains))
-            machine,
+        if (switch (only) {
+          null => true,
+          Only.attention => needsAttention(machine, alerting: alerting(machine)),
+          Only.offline => !machine.online,
+        })
+          if (tags.every((wanted) => machine.tagged.any((tag) => _same(tag, wanted))))
+            if ([machine.name, machine.hostname, machine.owner, ...machine.tagged].join('\n').toLowerCase()
+                case final said when words.every(said.contains))
+              machine,
     ];
   }
 }
+
+enum Only {
+  attention('Needs attention'),
+  offline('Offline');
+
+  const Only(this.label);
+
+  final String label;
+}
+
+bool _never(Machine _) => false;
+
+/// Something there waits for someone.
+bool needsAttention(Machine machine, {required bool alerting}) =>
+    alerting || machine.fleet == null || machine.waiting.isNotEmpty;
 
 extension Tagged on Machine {
   List<String> get tagged => tags ?? const [];
