@@ -212,9 +212,133 @@ pub fn relaunch_elevated() -> bool {
     result as isize > 32
 }
 
+/// Whoever is signed in at the desktop this runs on, with the rights their
+/// own programs have.
+pub struct DesktopUser {
+    token: std::os::windows::io::OwnedHandle,
+    /// Like S-1-5-21-…: their registry is under it in HKEY_USERS.
+    pub sid: String,
+}
+
+impl DesktopUser {
+    /// As whom the taskbar runs. None without a desktop, as over SSH.
+    pub fn find() -> Option<Self> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::Foundation::{HANDLE, LocalFree};
+        use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+        use windows_sys::Win32::Security::{
+            DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID,
+            TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY, TOKEN_USER, TokenPrimary, TokenUser,
+        };
+        use windows_sys::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+
+        // SAFETY: every handle is checked, then owned, before it's used, and
+        // the buffer is as large as said and aligned for a TOKEN_USER.
+        unsafe {
+            let shell = GetShellWindow();
+            let mut process_id = 0;
+            if shell.is_null() || GetWindowThreadProcessId(shell, &raw mut process_id) == 0 {
+                return None;
+            }
+            let owned = |handle: HANDLE| (!handle.is_null()).then(|| OwnedHandle::from_raw_handle(handle));
+            let process = owned(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process_id))?;
+            let mut theirs: HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(process.as_raw_handle(), TOKEN_DUPLICATE | TOKEN_QUERY, &raw mut theirs) == 0 {
+                return None;
+            }
+            let theirs = owned(theirs)?;
+            let rights = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID;
+            let mut token: HANDLE = std::ptr::null_mut();
+            let made = DuplicateTokenEx(
+                theirs.as_raw_handle(),
+                rights,
+                std::ptr::null(),
+                SecurityImpersonation,
+                TokenPrimary,
+                &raw mut token,
+            );
+            if made == 0 {
+                return None;
+            }
+            let token = owned(token)?;
+
+            let mut buffer = [0u64; 32];
+            let mut length = 0;
+            let size = size_of_val(&buffer) as u32;
+            if GetTokenInformation(token.as_raw_handle(), TokenUser, buffer.as_mut_ptr().cast(), size, &raw mut length) == 0 {
+                return None;
+            }
+            let mut text: windows_sys::core::PWSTR = std::ptr::null_mut();
+            if ConvertSidToStringSidW((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid, &raw mut text) == 0 {
+                return None;
+            }
+            let count = (0..).take_while(|&i| *text.add(i) != 0).count();
+            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, count));
+            LocalFree(text.cast());
+            Some(Self { token, sid })
+        }
+    }
+
+    /// Runs a program as them, waits for it, and gives its exit code.
+    pub fn run(&self, program: &std::path::Path, argument: &str) -> Result<i32, String> {
+        use std::os::windows::ffi::OsStrExt;
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use windows_sys::Win32::System::Threading::{
+            CreateProcessWithTokenW, GetExitCodeProcess, INFINITE, LOGON_WITH_PROFILE, PROCESS_INFORMATION, STARTUPINFOW,
+            WaitForSingleObject,
+        };
+
+        let path: Vec<u16> = program.as_os_str().encode_wide().chain([0]).collect();
+        let mut line: Vec<u16> =
+            [0x22].into_iter().chain(program.as_os_str().encode_wide()).chain(format!("\" {argument}\0").encode_utf16()).collect();
+        let failed = || std::io::Error::last_os_error().to_string();
+        // SAFETY: the strings end with a NUL and outlive the call, the structs
+        // are what it asks for, and both handles it gives are owned at once.
+        unsafe {
+            let mut startup: STARTUPINFOW = std::mem::zeroed();
+            startup.cb = size_of::<STARTUPINFOW>() as u32;
+            let mut started: PROCESS_INFORMATION = std::mem::zeroed();
+            let ok = CreateProcessWithTokenW(
+                self.token.as_raw_handle(),
+                LOGON_WITH_PROFILE,
+                path.as_ptr(),
+                line.as_mut_ptr(),
+                0,
+                std::ptr::null(),
+                std::ptr::null(),
+                &raw const startup,
+                &raw mut started,
+            );
+            if ok == 0 {
+                return Err(failed());
+            }
+            let _thread = OwnedHandle::from_raw_handle(started.hThread);
+            let process = OwnedHandle::from_raw_handle(started.hProcess);
+            WaitForSingleObject(process.as_raw_handle(), INFINITE);
+            let mut code = 0;
+            if GetExitCodeProcess(process.as_raw_handle(), &raw mut code) == 0 {
+                return Err(failed());
+            }
+            Ok(code as i32)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Needs a desktop, and an administrator: `cargo test -p hawk-setup -- --ignored`.
+    #[test]
+    #[ignore = "needs a desktop and an administrator"]
+    fn runs_as_whoever_is_at_the_desktop() {
+        let user = DesktopUser::find().expect("nobody is at a desktop here");
+        assert!(user.sid.starts_with("S-1-5-21-"), "{}", user.sid);
+        let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap().join("System32");
+        assert_eq!(user.run(&system.join("cmd.exe"), "/d /c exit 7"), Ok(7));
+        assert!(user.run(&system.join("hawk-missing.exe"), "").is_err());
+    }
 
     #[test]
     fn tells_who_owns_a_folder() {
