@@ -24,7 +24,6 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY updater updater
 COPY setup setup
-COPY desktop-app desktop-app
 COPY client client
 COPY app/rust app/rust
 COPY agent/linux agent/linux

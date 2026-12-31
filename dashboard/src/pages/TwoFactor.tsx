@@ -212,7 +212,7 @@ function AddPasskey({
     <form className="enroll" style={{ margin: 0 }} onSubmit={(e) => void submit(e)}>
       <p className="prose">
         Your browser will ask where to keep it: this device (Windows Hello, Touch ID), your phone, or a security key.
-        {first && " Passkeys don't work in the desktop app, so an authenticator app as well is worth having."}
+        {first && " Passkeys don't work in Hawk's app, so an authenticator app as well is worth having."}
       </p>
       <label className="field">
         <span className="label">Name</span>

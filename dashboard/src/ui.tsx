@@ -196,7 +196,7 @@ export function useNow(intervalMs = 1000): number {
 
 export function errorMessage(error: unknown, fallback = "request failed"): string {
   if (error instanceof Error) return error.message;
-  // Tauri commands fail with their error as a plain string.
+  // hawk-setup's commands fail with their error as a plain string.
   if (typeof error === "string" && error !== "") return error;
   return fallback;
 }

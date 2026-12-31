@@ -2,15 +2,13 @@
 //
 // Served by the relay itself (the default), that's the page's own origin and
 // an HttpOnly cookie, and nothing here does anything. Built standalone (for
-// the desktop app or a static host, VITE_HAWK_STANDALONE=1), the user enters
-// the relay's address, and the session is a bearer token the relay hands
+// a static host, VITE_HAWK_STANDALONE=1), the user enters the relay's address, and the session is a bearer token the relay hands
 // back at sign-in, kept in localStorage per relay. The relay only does that
 // for origins its owner listed in HAWK_ALLOWED_ORIGINS.
 
 import { PROTOCOL_VERSION } from "./protocol.js";
 
-export const STANDALONE: boolean =
-  import.meta.env.VITE_HAWK_STANDALONE === "1" || "__TAURI_INTERNALS__" in window;
+export const STANDALONE: boolean = import.meta.env.VITE_HAWK_STANDALONE === "1";
 
 const RELAYS_KEY = "hawk.relays";
 const ACTIVE_KEY = "hawk.relay";

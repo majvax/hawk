@@ -111,10 +111,9 @@ pub fn removal_cookie() -> Cookie<'static> {
 }
 
 /// Origins other than the relay's own that may use it with bearer tokens:
-/// a separately hosted dashboard, or the desktop app. From
-/// `HAWK_ALLOWED_ORIGINS`, comma separated, e.g.
-/// `https://you.github.io,http://tauri.localhost`. Empty means same origin
-/// only.
+/// a separately hosted dashboard. From `HAWK_ALLOWED_ORIGINS`, comma
+/// separated, e.g. `https://you.github.io`. Empty means same origin only.
+/// Hawk's app sends no origin, and needs none here.
 #[derive(Debug, Default, Clone)]
 pub struct AllowedOrigins(Vec<String>);
 
@@ -441,9 +440,9 @@ mod tests {
 
     #[test]
     fn allowed_origins_parse_and_match() {
-        let origins = AllowedOrigins::parse(" https://You.github.io/ , http://tauri.localhost").unwrap();
+        let origins = AllowedOrigins::parse(" https://You.github.io/ , http://dash.localhost").unwrap();
         assert!(origins.contains("https://you.github.io"));
-        assert!(origins.contains("http://tauri.localhost"));
+        assert!(origins.contains("http://dash.localhost"));
         assert!(!origins.contains("https://evil.example"));
         assert!(AllowedOrigins::parse("").unwrap().is_empty());
         assert!(AllowedOrigins::parse("*").is_err());

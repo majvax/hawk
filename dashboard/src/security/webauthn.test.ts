@@ -112,14 +112,12 @@ describe("webauthn", () => {
     expect(hostWithin("badexample.com", "example.com")).toBe(false);
     expect(hostWithin("example.com", "dash.example.com")).toBe(false);
 
-    const browser = { inApp: false, hostname: "relay.example.com", secure: true, supported: true };
+    const browser = { hostname: "relay.example.com", secure: true, supported: true };
     expect(passkeysUsable("relay.example.com", browser)).toBe(true);
     expect(passkeysUsable(null, browser)).toBe(false);
     expect(passkeysUsable("relay.example.com", { ...browser, hostname: "you.github.io" })).toBe(false);
     expect(passkeysUsable("relay.example.com", { ...browser, supported: false })).toBe(false);
     expect(passkeysUsable("relay.example.com", { ...browser, secure: false })).toBe(false);
-    // The desktop app, even if a relay were set up for its host.
-    expect(passkeysUsable("localhost", { ...browser, inApp: true, hostname: "tauri.localhost" })).toBe(false);
   });
 
   test("a closed prompt is a cancel, not a failure", () => {

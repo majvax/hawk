@@ -9,7 +9,7 @@
     "dev:website": "vite --config vite.website.config.ts",
     "test": "bun test",
     "build": "tsc -p tsconfig.json && vite build",
-    "build:app": "tsc -p tsconfig.json && vite build --mode app --outDir dist-app",
+    "build:standalone": "tsc -p tsconfig.json && vite build --mode standalone --outDir dist-standalone",
     "build:website": "tsc -p tsconfig.json && vite build --config vite.website.config.ts",
     "build:setup": "tsc -p tsconfig.json && vite build --config vite.setup.config.ts"
   },
