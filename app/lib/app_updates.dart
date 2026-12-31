@@ -15,7 +15,9 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// Newer versions of this app. Tests put their own here.
-AppUpdates updates = AppUpdates(const Updater());
+AppUpdates updates = AppUpdates(
+  defaultTargetPlatform == TargetPlatform.android ? const PhoneUpdater() : const Updater(),
+);
 
 /// Whether to look for them by itself, and to install what's found.
 enum UpdatePolicy { notify, auto, off }
@@ -31,13 +33,43 @@ class Updater {
   UpdatesBy get by => rust.updatesBy();
   Future<AppUpdate?> find(UpdateFeed feed) => rust.findAppUpdate(feed: feed);
   Future<void> fetch(UpdateFeed feed, String version) => rust.fetchAppUpdate(feed: feed, version: version);
-  void install({required bool restart}) => rust.installAppUpdate(restart: restart);
-  void open(String link) => rust.openLink(link: link);
+
+  /// Whether it can go in place as the app closes, and start it again. A phone
+  /// closes the app itself, and may ask first.
+  bool get restarts => true;
+  Future<void> install({required bool restart}) async => rust.installAppUpdate(restart: restart);
+
+  /// Hears what went wrong after [install].
+  void onFailed(void Function(String problem) told) {}
+  Future<void> open(String link) async => rust.openLink(link: link);
   void quit() => ServicesBinding.instance.exitApplication(AppExitType.required).ignore();
 }
 
+/// Android installs what was fetched (Updates.kt).
+class PhoneUpdater extends Updater {
+  const PhoneUpdater();
+
+  static const _channel = MethodChannel('hawk/updates');
+
+  @override
+  bool get restarts => false;
+  @override
+  Future<void> install({required bool restart}) => _channel.invokeMethod('install');
+  @override
+  void onFailed(void Function(String problem) told) => _channel.setMethodCallHandler((call) async {
+    if (call.method == 'failed') told(call.arguments as String);
+  });
+  @override
+  Future<void> open(String link) => _channel.invokeMethod('open', link);
+}
+
 class AppUpdates extends ChangeNotifier {
-  AppUpdates(this.updater, {this.every = const Duration(days: 1)});
+  AppUpdates(this.updater, {this.every = const Duration(days: 1)}) {
+    updater.onFailed((problem) {
+      this.problem = problem;
+      notifyListeners();
+    });
+  }
 
   final Updater updater;
   final Duration? every;
@@ -47,7 +79,8 @@ class AppUpdates extends ChangeNotifier {
   /// Null if there's none, or it isn't known.
   AppUpdate? found;
 
-  /// It's fetched, and goes in place as the app closes.
+  /// It's fetched, and goes in place as the app closes; on a phone, when it's
+  /// asked to.
   bool ready = false;
 
   /// Something was looked for, and this is the newest.
@@ -58,8 +91,8 @@ class AppUpdates extends ChangeNotifier {
   bool busy = false;
   String? problem;
 
-  /// An Android phone has its own ways.
-  static bool get here => defaultTargetPlatform != TargetPlatform.android;
+  /// Whether [UpdateNotice] has something to say.
+  bool get told => found != null && !later;
 
   UpdateFeed get _feed {
     final (policy: _, :channel, :url, :key) = kept.updates;
@@ -68,7 +101,7 @@ class AppUpdates extends ChangeNotifier {
 
   /// As the app starts, and again while it stays open.
   void start() {
-    if (!here || _closing != null) return;
+    if (_closing != null) return;
     if (every case final every?) _daily = Timer.periodic(every, (_) => _look());
     _closing = AppLifecycleListener(onExitRequested: _close);
     unawaited(_look());
@@ -115,21 +148,22 @@ class AppUpdates extends ChangeNotifier {
     ready = true;
   });
 
-  /// Closes the app, which comes back as the new one.
+  /// Closes the app, which comes back as the new one except on a phone.
   Future<void> install() async {
     await _fetch();
     if (!ready || problem != null) return;
     await _do(() async {
-      updater.install(restart: true);
+      await updater.install(restart: true);
+      if (!updater.restarts) return;
       ready = false;
       updater.quit();
     });
   }
 
   Future<AppExitResponse> _close() async {
-    if (ready) {
+    if (ready && updater.restarts) {
       try {
-        updater.install(restart: false);
+        await updater.install(restart: false);
       } catch (error) {
         debugPrint('Not updated: ${describe(error)}');
       }
@@ -137,9 +171,9 @@ class AppUpdates extends ChangeNotifier {
     return AppExitResponse.exit;
   }
 
-  void openNotes() {
+  Future<void> openNotes() async {
     try {
-      updater.open(found!.notes!);
+      await updater.open(found!.notes!);
     } catch (error) {
       problem = describe(error);
       notifyListeners();
@@ -176,11 +210,14 @@ class UpdateNotice extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: updates,
     builder: (_, _) {
-      final AppUpdates(:found, :ready, :busy, :later, :problem, :updater) = updates;
-      if (found == null || later) return const SizedBox.shrink();
+      final AppUpdates(:found, :ready, :busy, :told, :problem, :updater) = updates;
+      if (found == null || !told) return const SizedBox.shrink();
       final by = updater.by;
+      final restarts = updater.restarts;
       return Notice(
         '${switch (by) {
+          UpdatesBy.itself when ready && !restarts => 'Hawk ${found.version} is ready. Installing it closes the app: open it again after.',
+          UpdatesBy.itself when !restarts => 'Hawk ${found.version} is out; you have ${updater.version}. Installing it closes the app: open it again after.',
           UpdatesBy.itself when ready => 'Hawk ${found.version} is ready. It\'s installed when you close the app.',
           UpdatesBy.itself => 'Hawk ${found.version} is out; you have ${updater.version}. Installing it restarts the app.',
           UpdatesBy.packageManager => 'Hawk ${found.version} is out; you have ${updater.version}. Update it with your package manager.',
@@ -192,6 +229,8 @@ class UpdateNotice extends StatelessWidget {
             HawkButton(
               busy
                   ? 'Installing…'
+                  : !restarts
+                  ? 'Install'
                   : ready
                   ? 'Restart now'
                   : 'Install and restart',
@@ -251,7 +290,7 @@ class _UpdateSectionState extends State<UpdateSection> {
             child: Segmented(
               options: [
                 (UpdatePolicy.notify, 'Tell me'),
-                if (by == UpdatesBy.itself) (UpdatePolicy.auto, 'Install it'),
+                if (by == UpdatesBy.itself) (UpdatePolicy.auto, updater.restarts ? 'Install it' : 'Fetch it'),
                 (UpdatePolicy.off, 'Don\'t look'),
               ],
               value: policy,
@@ -259,7 +298,11 @@ class _UpdateSectionState extends State<UpdateSection> {
             ),
           ),
           if (policy == UpdatePolicy.auto && by == UpdatesBy.itself)
-            const Prose('It\'s fetched as you work, and installed when you close the app.'),
+            Prose(
+              updater.restarts
+                  ? 'It\'s fetched as you work, and installed when you close the app.'
+                  : 'It\'s fetched as you work, also on mobile data. Then you\'re told, and it takes one press.',
+            ),
           const Label('Versions'),
           Align(
             alignment: Alignment.centerLeft,
@@ -306,6 +349,8 @@ class _UpdateSectionState extends State<UpdateSection> {
                 HawkButton(
                   busy
                       ? 'Installing…'
+                      : !updater.restarts
+                      ? 'Install ${found.version}'
                       : ready
                       ? 'Restart as ${found.version}'
                       : 'Install ${found.version} and restart',

@@ -1,7 +1,8 @@
 //! The app's own updates, from the same signed feed as every other part of
 //! Hawk (`updater/`). Only a copy that belongs to its user replaces itself: the
 //! AppImage on Linux, and on Windows what the installer put there
-//! (app/windows/installer.nsi).
+//! (app/windows/installer.nsi). On Android the system does it, with what was
+//! fetched and checked here (Updates.kt).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,9 +25,37 @@ enum Copy {
     /// In a folder of the system's.
     Packaged,
     Unpacked,
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    Phone,
+}
+
+/// Where Android's is to be fetched to, which only the app knows.
+#[cfg(target_os = "android")]
+static PHONE_FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+unsafe extern "system" fn Java_io_github_majvax_hawk_Updates_setFolder(
+    env: *mut jni_sys::JNIEnv,
+    _this: jni_sys::jobject,
+    path: jni_sys::jbyteArray,
+) {
+    // SAFETY: called by the Java runtime, with an array.
+    let path = unsafe { crate::listen::java::read(env, path) };
+    let _ = PHONE_FOLDER.set(String::from_utf8_lossy(&path).into_owned().into());
+}
+
+fn phone_folder() -> Option<PathBuf> {
+    #[cfg(target_os = "android")]
+    return PHONE_FOLDER.get().cloned();
+    #[cfg(not(target_os = "android"))]
+    None
 }
 
 fn copy() -> Copy {
+    if cfg!(target_os = "android") {
+        return Copy::Phone;
+    }
     copy_of(env::current_exe().unwrap_or_default().as_path(), env::var_os("APPIMAGE").map(PathBuf::from))
 }
 
@@ -45,7 +74,7 @@ fn copy_of(program: &Path, app_image: Option<PathBuf>) -> Copy {
 
 pub fn updates_by() -> UpdatesBy {
     match copy() {
-        Copy::AppImage(_) | Copy::Installed => UpdatesBy::Itself,
+        Copy::AppImage(_) | Copy::Installed | Copy::Phone => UpdatesBy::Itself,
         Copy::Packaged => UpdatesBy::PackageManager,
         Copy::Unpacked => UpdatesBy::Hand,
     }
@@ -81,6 +110,8 @@ fn place(copy: &Copy) -> Result<(PathBuf, String)> {
             let folder = env::var_os("LOCALAPPDATA").context("Windows doesn't say where to keep it")?;
             Ok((PathBuf::from(folder).join("Hawk").join("update"), "hawk-app-setup.exe".into()))
         }
+        // As Updates.kt has it.
+        Copy::Phone => Ok((phone_folder().context("Android doesn't say where to keep it")?, "hawk.apk".into())),
         Copy::Packaged => bail!("this copy came from your package manager: update it there"),
         Copy::Unpacked => bail!("this copy was unpacked by hand: get the new one from the release"),
     }
@@ -112,6 +143,9 @@ fn keep(artifact: &Artifact, folder: &Path, name: &str) -> Result<()> {
 /// comes back by itself if it's to `restart`.
 pub fn install(restart: bool) -> Result<()> {
     let copy = copy();
+    if copy == Copy::Phone {
+        bail!("Android installs it, not this");
+    }
     let (folder, name) = place(&copy)?;
     let fetched = folder.join(name);
     if let Copy::AppImage(file) = copy {

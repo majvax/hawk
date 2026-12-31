@@ -8,12 +8,13 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 
-/** Gives the decoder in Rust a Surface to draw on, and Flutter its texture, a [Vault], [Documents], [Pictures], [Notifications] and [PhoneAlerts]. */
+/** Gives the decoder in Rust a Surface to draw on, and Flutter its texture, a [Vault], [Documents], [Pictures], [Notifications], [PhoneAlerts] and [Updates]. */
 class MainActivity : FlutterActivity() {
     private var producer: TextureRegistry.SurfaceProducer? = null
     private val documents = Documents(this)
     private var pictures: Pictures? = null
     private var notifications: Notifications? = null
+    private var updates: Updates? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -35,6 +36,8 @@ class MainActivity : FlutterActivity() {
         val notifier = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/notifications")
         notifications = Notifications(this, notifier).also(notifier::setMethodCallHandler)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/phone-alerts").setMethodCallHandler(PhoneAlerts(this))
+        val updater = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/updates")
+        updates = Updates(this, updater).also(updater::setMethodCallHandler)
         val vault = Vault(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hawk/vault").setMethodCallHandler { call, result ->
             try {
@@ -73,6 +76,8 @@ class MainActivity : FlutterActivity() {
         pictures?.close()
         pictures = null
         notifications = null
+        updates?.close()
+        updates = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 

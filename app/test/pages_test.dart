@@ -148,6 +148,45 @@ void main() {
     }
   }, variant: both);
 
+  testWidgets('a new version is told of below the status bar', (tester) async {
+    sized(tester, phone);
+    tester.view.padding = FakeViewPadding(top: 40 * tester.view.devicePixelRatio);
+    addTearDown(tester.view.resetPadding);
+    await tester.pumpWidget(const HawkApp());
+    await tester.pumpAndSettle();
+    final logo = tester.getTopLeft(find.byType(Wordmark).first).dy;
+    updater.next = const AppUpdate(version: '1.1.0');
+    await updates.look();
+    await tester.pumpAndSettle();
+    final notice = find.textContaining('Hawk 1.1.0 is out');
+    expect(tester.getTopLeft(notice).dy, greaterThanOrEqualTo(40));
+    // Room for the bar is only made once.
+    final below = tester.getBottomLeft(find.byType(UpdateNotice)).dy;
+    expect(tester.getTopLeft(find.byType(Wordmark).first).dy, moreOrLessEquals(below + logo - 40, epsilon: 1));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('a phone is told that installing closes the app', (tester) async {
+    updater.restarts = false;
+    updater.next = const AppUpdate(version: '1.1.0');
+    kept.updates = (policy: UpdatePolicy.auto, channel: '', url: '', key: '');
+    await open(tester, phone, few);
+    // As the start page does.
+    updates.start();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Hawk 1.1.0 is ready. Installing it closes the app'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Settings').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Fetch it'), findsOneWidget);
+    await tester.ensureVisible(find.text('App updates'));
+    await tester.pumpAndSettle();
+    await picture(tester, 'app-updates-android');
+    await press(tester, 'INSTALL 1.1.0');
+    expect(updater.calls, ['look', 'fetch 1.1.0', 'install and restart']);
+    updater.fail('the phone\'s storage is full');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('the phone\'s storage is full'), findsWidgets);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   for (final (name, size) in [('phone', phone), ('desktop', desktop)]) {
     testWidgets('a new version is told of, and installed when asked, on a $name', (tester) async {
       sized(tester, size);

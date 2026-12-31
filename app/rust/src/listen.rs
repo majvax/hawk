@@ -83,14 +83,14 @@ impl Listener {
 /// `Listening`'s native methods. What it holds is a pointer to a [`Listener`],
 /// which it frees once, after everything else.
 #[cfg(target_os = "android")]
-mod java {
+pub(crate) mod java {
     use jni_sys::{JNIEnv, jboolean, jbyteArray, jlong, jobject, jsize};
 
     use super::Listener;
 
     /// # Safety
     /// `env` and `array` are valid, for this thread.
-    unsafe fn read(env: *mut JNIEnv, array: jbyteArray) -> Vec<u8> {
+    pub(crate) unsafe fn read(env: *mut JNIEnv, array: jbyteArray) -> Vec<u8> {
         // SAFETY: as above, and the array is as long as it says.
         unsafe {
             let length = (**env).GetArrayLength.unwrap()(env, array);
