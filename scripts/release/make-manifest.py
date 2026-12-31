@@ -34,6 +34,8 @@ ARTIFACTS = {
     "app-windows-x64": "hawk-app-{v}-windows-x64-setup.exe",
     "app-linux-x64": "hawk-app-{v}-linux-x64.AppImage",
     "app-linux-x64-tar": "hawk-app-{v}-linux-x64.tar.gz",
+    # Signed again, offline, by release-sign.py, which puts its new hash here.
+    "app-android-arm64": "hawk-app-{v}-android-arm64.apk",
     "relay-linux-x64": "hawk-relay-{v}-linux-x64.tar.gz",
     "relay-linux-arm64": "hawk-relay-{v}-linux-arm64.tar.gz",
     "setup-linux-x64": "hawk-setup-{v}-linux-x64",
