@@ -158,6 +158,7 @@ function Console({
   onAccountChanged: () => void;
 }): JSX.Element {
   const [tab, setTab] = useState<Tab>("machines");
+  const [whole, setWhole] = useState(false);
   // How often a company's was made from here: the page of them starts over.
   const [made, setMade] = useState(0);
   // Said plainly when the relay and this dashboard don't speak the same
@@ -182,7 +183,7 @@ function Console({
   };
 
   return (
-    <div className="shell">
+    <div className={whole && tab === "machines" ? "shell whole" : "shell"}>
       <header className="topbar">
         <div className="brand">
           <Logo size={18} />
@@ -253,7 +254,13 @@ function Console({
       {/* The machines page stays mounted so switching tabs doesn't drop a
           live view. */}
       <main className="view fixed" hidden={tab !== "machines"}>
-        <MachinesPage dashboard={dashboard} identity={identity} visible={tab === "machines"} onFleets={() => setTab("fleets")} />
+        <MachinesPage
+          dashboard={dashboard}
+          identity={identity}
+          visible={tab === "machines"}
+          onWhole={setWhole}
+          onFleets={() => setTab("fleets")}
+        />
       </main>
       {/* So does a group that's half made. */}
       <main className="view fixed" hidden={tab !== "fleets"}>

@@ -763,6 +763,16 @@ select {
   height: 100dvh;
 }
 
+/* An open machine has the window to itself. */
+.shell.whole {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.shell.whole > .topbar,
+.shell.whole > .statusbar {
+  display: none;
+}
+
 .topbar {
   display: flex;
   align-items: stretch;
@@ -1116,6 +1126,8 @@ select {
   min-height: 0;
 }
 
+/* Above the picture rather than over it: a machine's corners are where its
+   own menus and taskbar live. */
 .session-bar {
   display: flex;
   align-items: stretch;
@@ -1125,64 +1137,124 @@ select {
   background: var(--rail);
 }
 
-.session-bar > button {
+.session.controlling > .session-bar {
+  border-bottom-color: var(--accent);
+}
+
+.session-bar button {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
-  padding: 0 12px;
+  flex: none;
+  padding: 0 11px;
   border: 0;
   border-left: 1px solid var(--line);
   background: transparent;
-  color: var(--fg-2);
-  font: inherit;
-  font-size: 12px;
+  color: var(--fg);
+  font-family: var(--sans);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
   cursor: pointer;
 }
 
-.session-bar > button:hover:not(:disabled) {
+.session-bar button:hover {
   background: var(--hover);
-  color: var(--fg);
-}
-
-.session-bar > button[aria-pressed="true"] {
-  background: var(--raise);
-  color: var(--fg);
-  box-shadow: inset 0 -1px var(--fg);
-}
-
-.session-bar > button:disabled {
-  cursor: default;
 }
 
 .session-bar > .session-back {
+  flex: 0 1 auto;
+  min-width: 90px;
   border-left: 0;
+  font-size: 13px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.session-bar > .session-control[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.session-parts {
+  display: flex;
+  flex: none;
+}
+
+.session-parts > button {
+  color: var(--fg-2);
+}
+
+.session-parts > button[aria-pressed="true"] {
+  background: var(--raise);
   color: var(--fg);
+  box-shadow: inset 0 -2px var(--fg);
 }
 
 .session-bar > .session-end:hover {
   color: var(--err);
 }
 
-.session-space {
-  flex: 1;
+.session-info {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 4px;
+  overflow: hidden;
+  color: var(--fg-2);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+
+.session-info > .warn {
+  color: var(--warn);
+}
+
+.session-info > button {
+  height: 22px;
+  border: 1px solid var(--line-strong);
+}
+
+.session-more {
+  position: relative;
+  display: flex;
+}
+
+.session-more > .stage-menu {
+  top: 100%;
+  max-width: min(340px, 94vw);
+  max-height: calc(100dvh - 60px);
+  z-index: 20;
+}
+
+/* The menu's own look, not the bar's. */
+.session-more > .stage-menu button {
+  display: block;
+  border: 0;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 12px;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+}
+
+.session .only-narrow,
+.session-more > .stage-menu .only-narrow {
+  display: none;
 }
 
 .session-body {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
-}
-
-.session-body > .stage-wrap {
-  min-width: 0;
-  min-height: 0;
-  padding: 0;
-  gap: 0;
-}
-
-.session-body > .stage-wrap > .stage {
-  border-width: 0;
 }
 
 .session-side {
@@ -1191,6 +1263,7 @@ select {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
+  background: var(--void);
 }
 
 /* A terminal has all the height there is. */
@@ -1212,13 +1285,131 @@ select {
   min-height: 0;
 }
 
-.session-body .stage-foot {
-  padding: 4px 12px;
+.session-body.both > .session-side {
+  flex: 0 0 var(--side);
 }
 
-.session-body.both > .session-side {
-  flex: 0 0 min(44%, 620px);
-  border-left: 1px solid var(--line);
+.session-split {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  width: 1px;
+  background: var(--line-strong);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+/* Wider to grab than to look at. */
+.session-split::after {
+  position: absolute;
+  inset: 0 -5px;
+  content: "";
+}
+
+.session-split:hover,
+.session-split:focus-visible {
+  background: var(--accent);
+  outline: none;
+}
+
+/* What's said, over the picture's lower left. */
+.session-notes {
+  position: absolute;
+  bottom: 12px;
+  left: 12px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: min(520px, calc(100% - 24px));
+  pointer-events: none;
+}
+
+.session-notes.over-touch {
+  bottom: 52px;
+}
+
+.session-notes > * {
+  pointer-events: auto;
+}
+
+.session-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 6px 8px 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--rail);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.session-note > button {
+  flex: none;
+  width: 22px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.session-note > button:hover {
+  color: var(--fg);
+}
+
+@media (max-width: 860px) {
+  .session .only-wide {
+    display: none;
+  }
+
+  .session-more > .stage-menu .only-narrow {
+    display: block;
+  }
+}
+
+/* A second line for what's shown. */
+@media (max-width: 640px) {
+  .session-bar {
+    flex-wrap: wrap;
+    height: auto;
+  }
+
+  .session-bar > button,
+  .session-more {
+    height: 36px;
+  }
+
+  .session-numbers {
+    display: none;
+  }
+
+  .session-parts {
+    order: 1;
+    flex: 1 0 100%;
+    border-top: 1px solid var(--line);
+  }
+
+  .session-parts > button {
+    flex: 1;
+    justify-content: center;
+    height: 36px;
+    padding: 0 4px;
+  }
+
+  .session-parts > button:first-child {
+    border-left: 0;
+  }
+}
+
+@media (pointer: coarse) and (min-width: 641px) {
+  .session-bar {
+    height: 42px;
+  }
 }
 
 /* --- Fleets console ---------------------------------------------------- */
@@ -1454,147 +1645,17 @@ select {
 
 /* --- Viewport stage ---------------------------------------------------- */
 
-.stage-wrap {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 340px;
-  padding: 14px;
-  gap: 10px;
-}
-
 .stage {
   display: flex;
   flex-direction: column;
   flex: 1;
+  min-width: 0;
   min-height: 0;
-  border: 1px solid var(--line);
   background: #000;
 }
 
-.stage.controlling {
-  border-color: var(--accent);
-}
-
-.stage:fullscreen {
-  border: 0;
-}
-
-/* Session telemetry, above the picture rather than over it: a KVM's
-   corners are where the remote's menus and taskbar live. */
-.stage-bar {
-  display: flex;
-  align-items: stretch;
-  flex: none;
-  height: 28px;
-  border-bottom: 1px solid var(--line);
-  background: var(--rail);
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--fg-2);
-  font-variant-numeric: tabular-nums;
-  white-space: pre;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.stage.controlling .stage-bar {
-  border-bottom-color: var(--accent);
-}
-
-.stage-bar > * {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex: none;
-  padding: 0 10px;
-  border-right: 1px solid var(--line);
-}
-
-/* The telemetry gives way first: the buttons after it never shrink, so
-   Full screen stays in reach however narrow the stage gets. */
-.stage-bar > .stage-bar-info {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  gap: 0;
-  padding: 0;
-  border-right: 0;
-}
-
-.stage-bar-info > * {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex: none;
-  padding: 0 10px;
-  border-right: 1px solid var(--line);
-}
-
-.stage-bar-info > .v {
-  flex: 0 1 auto;
-}
-
-.stage-bar > .stage-bar-info + * {
-  border-left: 1px solid var(--line);
-}
-
-.stage-bar .v {
-  color: var(--fg);
-  min-width: 0;
-  display: block;
-  line-height: 27px;
-}
-
-.stage-bar .live {
-  color: var(--accent);
-  font-family: var(--sans);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-}
-
-.stage-bar .idle {
-  font-family: var(--sans);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-}
-
-.stage-bar .control {
-  font-family: var(--sans);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-.stage-bar .control.live {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.stage-bar button {
-  border: 0;
-  border-right: 1px solid var(--line);
-  background: transparent;
-  color: var(--fg);
-  font-family: var(--sans);
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  cursor: pointer;
-}
-
-.stage-bar > :last-child {
-  border-right: 0;
-}
-
-.stage-bar button:hover {
-  background: var(--hover);
+.stage[hidden] {
+  display: none;
 }
 
 .stage-screen {
@@ -1783,22 +1844,6 @@ select {
   }
 }
 
-.stage-foot {
-  display: flex;
-  align-items: center;
-  gap: 6px 16px;
-  color: var(--fg-3);
-  font-size: 11.5px;
-  flex-wrap: wrap;
-}
-
-.stage-foot > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
 .files-panel {
   border: 1px solid var(--line);
   background: var(--void);
@@ -1931,27 +1976,6 @@ select {
   padding: 6px 8px;
 }
 
-/* In full screen the panel is the whole screen, and the terminal fills it. */
-.shell-panel.fullscreen {
-  display: flex;
-  flex-direction: column;
-  border: 0;
-}
-
-.shell-panel.fullscreen .terminal-host {
-  flex: 1;
-  height: auto;
-  min-height: 0;
-}
-
-.shell-hint kbd {
-  font-family: var(--mono);
-  font-size: 10.5px;
-  padding: 0 4px;
-  border: 1px solid var(--line-strong);
-  color: var(--fg-2);
-}
-
 /* Terminal and Files: the same frame as the screen's. */
 .tool-wrap {
   display: flex;
@@ -2008,14 +2032,9 @@ select {
   gap: 12px;
 }
 
-/* The clipboard menu drops from the stage bar (which clips its overflow). */
-.stage {
-  position: relative;
-}
-
 .stage-menu {
   position: absolute;
-  top: 28px;
+  top: 0;
   right: 0;
   z-index: 5;
   display: flex;
@@ -2106,6 +2125,9 @@ select {
   display: flex;
   gap: 8px;
   align-items: flex-start;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--rail);
 }
 
 .clip-panel textarea.input {
@@ -2138,19 +2160,6 @@ select {
   object-fit: contain;
   border: 1px solid var(--line);
   background: var(--rail);
-}
-
-.stage-bar button:disabled {
-  color: var(--fg-3);
-  cursor: default;
-}
-
-.stage-foot kbd {
-  font-family: var(--mono);
-  font-size: 10.5px;
-  padding: 0 4px;
-  border: 1px solid var(--line-strong);
-  color: var(--fg-2);
 }
 
 /* --- Overview ---------------------------------------------------------- */
@@ -2601,11 +2610,6 @@ select {
   .statusbar .wide {
     display: none;
   }
-
-  .stage-wrap {
-    padding: 8px;
-    min-height: 240px;
-  }
 }
 
 @media (max-width: 560px) {
@@ -2649,12 +2653,6 @@ select {
 
   .page {
     padding: 0 16px 32px;
-  }
-
-  .stage-bar .wide,
-  .stage-bar .v,
-  .stage-bar .control:not(.live) {
-    display: none;
   }
 }
 
@@ -4115,20 +4113,6 @@ a.btn {
 
   .page-tiles {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  /* One at a time: what's beside the screen covers it. */
-  .session-body.both > .stage-wrap {
-    display: none;
-  }
-
-  .session-body.both > .session-side {
-    flex: 1;
-    border-left: 0;
-  }
-
-  .session-bar > button {
-    padding: 0 9px;
   }
 
   .lanes-list .lane-seen {

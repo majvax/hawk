@@ -27,14 +27,6 @@ const INITIAL_ROWS = 30;
 // too old to answer opens its own command, as it always did.
 const CHOICES_WAIT_MS = 1500;
 
-// Chromium only: in full screen it can hand the page the keys the browser
-// keeps for itself (Ctrl+W, Alt+Tab, Esc), so they reach the shell too.
-interface KeyboardLock {
-  lock?: () => Promise<void>;
-  unlock?: () => void;
-}
-const keyboardLock = (): KeyboardLock | undefined => (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard;
-
 // One shell's terminal. Kept mounted while it isn't shown, so its
 // scrollback survives switching tabs.
 function TerminalView({ id, actions, shown }: { id: string; actions: ShellActions; shown: boolean }): JSX.Element {
@@ -211,10 +203,7 @@ export function ShellPanel({
   // They may use those they know the password of.
   withPassword: boolean;
 }): JSX.Element {
-  const panelRef = useRef<HTMLDivElement>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [fullscreen, setFullscreen] = useState(false);
-  const [keysLocked, setKeysLocked] = useState(false);
   const list = shells.shells;
   const active = list.find((shell) => shell.id === activeId) ?? list[list.length - 1] ?? null;
 
@@ -293,46 +282,8 @@ export function ShellPanel({
     return "Starting a shell…";
   };
 
-  useEffect(() => {
-    const onChange = (): void => {
-      const isFull = panelRef.current !== null && document.fullscreenElement === panelRef.current;
-      setFullscreen(isFull);
-      if (!isFull) {
-        keyboardLock()?.unlock?.();
-        setKeysLocked(false);
-      }
-    };
-    document.addEventListener("fullscreenchange", onChange);
-    return () => document.removeEventListener("fullscreenchange", onChange);
-  }, []);
-
-  // Leaving the tab ends full screen too.
-  useEffect(() => {
-    if (!visible && document.fullscreenElement === panelRef.current && panelRef.current !== null) {
-      void document.exitFullscreen().catch(() => {});
-    }
-  }, [visible]);
-
-  const toggleFullscreen = async (): Promise<void> => {
-    if (document.fullscreenElement !== null) {
-      await document.exitFullscreen().catch(() => {});
-      return;
-    }
-    try {
-      await panelRef.current?.requestFullscreen();
-    } catch {
-      return;
-    }
-    try {
-      await keyboardLock()?.lock?.();
-      setKeysLocked(keyboardLock()?.lock !== undefined);
-    } catch {
-      setKeysLocked(false);
-    }
-  };
-
   return (
-    <div ref={panelRef} className={fullscreen ? "shell-panel fullscreen" : "shell-panel"}>
+    <div className="shell-panel">
       <div className="files-head">
         <div className="shell-tabs">
           {list.map((shell) => (
@@ -352,19 +303,6 @@ export function ShellPanel({
           ))}
         </div>
         <span className="spacer" />
-        {fullscreen && (
-          <span className="muted shell-hint">
-            {keysLocked ? (
-              <>
-                Shortcuts go to the shell. Hold <kbd>Esc</kbd> to leave full screen.
-              </>
-            ) : (
-              <>
-                <kbd>Esc</kbd> leaves full screen.
-              </>
-            )}
-          </span>
-        )}
         <div ref={menuRef} className="shell-new">
           <button
             type="button"
@@ -421,9 +359,6 @@ export function ShellPanel({
             Close
           </button>
         )}
-        <button type="button" className="btn btn-sm btn-ghost" onClick={() => void toggleFullscreen()}>
-          {fullscreen ? "Exit full screen" : "Full screen"}
-        </button>
       </div>
       {active?.state === "away" && (
         <div className="shell-status">The connection dropped. The shell is still running, and comes back with it.</div>

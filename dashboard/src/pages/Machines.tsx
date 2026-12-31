@@ -1,5 +1,5 @@
 // The machines: all of them, one's own page, or the open one.
-import { type JSX, useState } from "react";
+import { type JSX, useEffect, useState } from "react";
 
 import { type EnrollmentCode, formatTime } from "../api.js";
 import { useAlerts } from "../analytics/useAlerts.js";
@@ -26,11 +26,14 @@ export function MachinesPage({
   dashboard,
   identity,
   visible,
+  onWhole,
   onFleets,
 }: {
   dashboard: Dashboard;
   identity: Identity;
   visible: boolean;
+  // Whether an open machine has the window to itself.
+  onWhole: (whole: boolean) => void;
   onFleets: () => void;
 }): JSX.Element {
   const { machines, sessionId, screenShown, startView, stopView } = dashboard;
@@ -48,6 +51,7 @@ export function MachinesPage({
   const open = machines.find((machine) => machine.id === sessionId) ?? null;
   const onOpenOne = inside && open !== null;
   const selected = machines.find((machine) => machine.id === selectedId) ?? null;
+  useEffect(() => onWhole(onOpenOne), [onWhole, onOpenOne]);
 
   const select = (id: string | null): void => {
     setSelectedId(id);
@@ -229,7 +233,7 @@ export function Enrollment({
         <li>
           <span>
             The machine shows up in the list once it connects. This browser then checks its key against the code
-            and adds it to the fleet, which can take a fresh second factor: its Machine tab asks for one. Made the
+            and adds it to the fleet, which can take a fresh second factor: its page asks for one. Made the
             code elsewhere? Compare fingerprints there instead.
           </span>
           <span />
