@@ -7,7 +7,33 @@ few machines, use the **Fleets** page:
   inside.
 - A **group** holds people. It says what they may do, and where.
 
-![The fleet Paris: its two machines, a group of its own and one from Example Ltd, the people they let in, and what one of them can do](images/fleets.png)
+A fleet's page has its **People**, its **Machines** and its **Settings**.
+
+## Who may do what
+
+**People** shows it at a glance: a row for each person, a column for each machine, those of
+the fleets inside too.
+
+![The fleet Example Ltd: five people by four machines, what each may do there, and the group or the end date it comes with](images/people.png)
+
+- **Under what someone may do** is why: the groups it comes from, until when, or *one visit*.
+  With nothing there, it was shared with them alone, for good.
+- **A plus** means a little more than its name says, such as *Can watch +*. A dash is nothing.
+  In italics, it hasn't begun yet.
+- **Press a cell to change it.** Choose what this person may do on this machine, and [for how
+  long](/docs/sharing#for-how-long), or take it back with **Revoke**. What a group gives stays,
+  whatever you choose there: open the group to change that.
+- **Press a person** for everything they may do and the group each thing comes from, on the
+  whole fleet or on one machine.
+- **Share with someone** gives a person the same on as many machines as you tick. Each is a
+  [share](/docs/sharing) of its own, to change or take back alone. For machines added later
+  too, use a [group](#groups).
+- **With many**, it shows the first 50 people and 12 machines: type a name to find the others.
+
+![Kim on Workshop: Full control from the group Paris technicians, and what to choose to give them more](images/people-cell.png)
+
+What a machine doesn't have, or its [config file](/docs/machine-config) turns off, nobody can
+do there, whatever is listed.
 
 ## Fleets
 
@@ -32,8 +58,9 @@ makes the company's instead, with its sites inside.
 1. **A name**, such as `Paris technicians`.
 2. **What it covers:** fleets, single machines, or both. A fleet comes with everything
    inside it, whatever is added later included.
-3. **What they may do:** the same ticks and ready-made sets as for a
-   [share](/docs/sharing#what-they-may-do), and a few more for looking after the fleet.
+3. **What they may do:** the same choices as for a
+   [share](/docs/sharing#what-they-may-do). **Custom** has a few more ticks, for looking after
+   the fleet.
 
 ![The group Paris technicians: putting someone in it for a week, with what that lets them do in a sentence, and what the group is below](images/group.png)
 
@@ -55,7 +82,7 @@ terminal … on 2 machines.* If you have two-factor on, it can ask for a fresh c
 ## Own permissions only
 
 Some machines aren't for everyone above: a director's laptop, or an office that looks after
-itself. Open the fleet, or the machine's **Access** tab, and tick **Own permissions only**
+itself. Open the fleet's **People**, or the machine's **Access** tab, and tick **Own permissions only**
 under **Permissions from above**. Groups that cover what it's in then don't reach it any
 more, nor do groups you make later.
 
@@ -107,9 +134,9 @@ each machine then keeps that for good. Going back takes someone at each of them.
 ## A second person
 
 Large changes can take two people, so that one stolen account can't open every computer you
-have. On your top fleet's page, under **Large changes**, choose from how many machines:
-any, 2, 10, 50, 100 or 500. It's off until you do, and it takes everything (the
-**Administrators** set) to change it.
+have. In your top fleet's **Settings**, under **Large changes**, choose from how many machines:
+any, 2, 10, 50, 100 or 500. It's off until you do, and only someone with **Everything** can
+change it.
 
 From then on, these take a second person:
 
@@ -143,7 +170,7 @@ be let in on nine, one by one. The activity log has each of them.
 ## Hand a fleet over
 
 Someone else can become the owner: whoever takes over your job, or the company you set
-the machines up for. On your top fleet's page, under **Owner**, press **Hand it over…**
+the machines up for. In your top fleet's **Settings**, under **Owner**, press **Hand it over…**
 and enter the email of their account. They need to have signed in once.
 
 ![Handing Example Ltd over to ana@example.com, staying as an administrator, with what that comes to](images/hand-over.png)
@@ -172,18 +199,9 @@ and enter the email of their account. They need to have signed in once.
 Someone can own several top fleets that way. **Update every machine first:** an older one
 stops following its fleet's changes once it's offered.
 
-## What can they do here?
-
-Open a fleet and press **What can they do here?** beside someone. It lists what they may do
-there, and the group each thing comes from. Under **On**, choose one machine instead of
-the whole fleet, to see what was shared with them on that machine as well.
-
-What a machine doesn't have, or its [config file](/docs/machine-config) turns off, nobody
-can do there, whatever is listed.
-
 ## Letting others look after it
 
-These ticks, under **The fleet**, let people do what only the owner could:
+These ticks, under **Custom** and **The fleet**, let people do what only the owner could:
 
 | Tick | What it allows |
 |---|---|
@@ -207,7 +225,7 @@ machine**.
 make groups for Paris, with what they may do there themselves, and for no longer than they
 have it. Machines check that too, so the relay can't get around it.
 
-The **Administrators** set has all of these.
+**Everything** has all of these. The others are ticks under **Custom**.
 
 ## Good to know
 

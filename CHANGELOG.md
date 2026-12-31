@@ -21,6 +21,11 @@ Each release's section becomes its release notes (see
   may change that from afar, alerts, updates and its name. Each says when a fleet or someone at
   the machine decides it, and what it opens where it's more than recommended. The rest of its
   config file is under **Advanced**. In the dashboard and the app.
+- **Who may do what, in one table.** A fleet's page has tabs now, and **People** is a table of
+  people by machines: press a cell to see why someone may do something, change it or take it
+  back. **Share with someone** covers several machines at once. In the dashboard and the app.
+- **What someone may do is a short list in plain words**, from *Can watch* to *Full control* and
+  *Everything*. The ticks for each thing are under *Custom*.
 - **A new app** for Windows, Linux and Android, in place of the desktop app. It isn't a web
   page any more: it draws the screen with the graphics card, keeps you signed in with the
   system's own store for secrets, and does everything the dashboard does except passkeys.
@@ -39,7 +44,7 @@ Each release's section becomes its release notes (see
   included.
 - **Say exactly who may do what.** A share now has a tick for each thing: watching,
   sound, mouse and keyboard, the clipboard, files, terminals, scripts, health, power,
-  the config and more, with ready-made sets such as *View only* and *Technician* to
+  the config and more, with ready-made sets such as *Can watch* and *Full control* to
   start from. Change one at any time and it applies at once, also to somebody
   connected. In the native app too. Your machines are now in your **fleet**, whose
   signed list of changes they check themselves. **Start over with machines and

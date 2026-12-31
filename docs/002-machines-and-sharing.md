@@ -40,9 +40,10 @@ machines are in it and who may do what there (see
 
 An owner can share a machine with another existing account (the admin
 invites them first if they have none). A share is a set of permissions, one for each
-thing there is to do (`client/src/may.rs`), with ready-made sets to start from:
-*View only*, *Can control*, *Terminal only*, *Health only*, *Technician* and
-*Administrators* (`dashboard/src/permissions.ts`, `app/lib/permissions.dart`).
+thing there is to do (`client/src/may.rs`), with ready-made sets to choose from:
+*Can watch*, *Can control*, *Terminal only*, *Health only*, *Full control* and
+*Everything* (`dashboard/src/permissions.ts`, `app/lib/permissions.dart`). They only
+fill the permissions in: the machine knows nothing of the sets.
 
 The owner always has full access and sees, live, who is watching each of
 their machines. Access is enforced twice. The relay reads the list, tells a
