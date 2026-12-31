@@ -952,12 +952,20 @@ class Group {
   final List<String> covers;
   final List<Member> people;
 
+  /// A share that ends when they leave.
+  final bool once;
+
+  /// They did.
+  final bool used;
+
   const Group({
     required this.id,
     this.name,
     required this.permissions,
     required this.covers,
     required this.people,
+    required this.once,
+    required this.used,
   });
 
   @override
@@ -966,7 +974,9 @@ class Group {
       name.hashCode ^
       permissions.hashCode ^
       covers.hashCode ^
-      people.hashCode;
+      people.hashCode ^
+      once.hashCode ^
+      used.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -977,7 +987,9 @@ class Group {
           name == other.name &&
           permissions == other.permissions &&
           covers == other.covers &&
-          people == other.people;
+          people == other.people &&
+          once == other.once &&
+          used == other.used;
 }
 
 /// What a machine is to seal a copy of a script's results with

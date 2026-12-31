@@ -272,13 +272,15 @@ class AccountEntry extends StatelessWidget {
     mainAxisSize: MainAxisSize.min,
     spacing: 8,
     children: [
-      SizedBox(
-        width: 240,
-        child: Entry(
-          controller: controller,
-          label: 'Another of the computer\'s accounts',
-          hint: r'Another: kim, or CORP\kim',
-          onSubmitted: (_) => onDone(),
+      Flexible(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 240),
+          child: Entry(
+            controller: controller,
+            label: 'Another of the computer\'s accounts',
+            hint: r'Another: kim, or CORP\kim',
+            onSubmitted: (_) => onDone(),
+          ),
         ),
       ),
       ListenableBuilder(

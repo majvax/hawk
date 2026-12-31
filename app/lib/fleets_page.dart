@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'access_table.dart';
 import 'controls.dart';
 import 'fleet_settings.dart';
 import 'fleet_settings_block.dart';
@@ -20,9 +21,8 @@ import 'theme.dart';
 import 'waiting.dart';
 import 'widgets.dart';
 
-// Fleets inside fleets, with the machines, groups and people of each; a
-// group's own page; and what someone may do somewhere, and why. As in
-// dashboard/src/pages/Fleets.tsx.
+// Fleets inside fleets, each with its people, its machines and its settings;
+// and a group's own page. As in dashboard/src/pages/Fleets.tsx.
 //
 // All of it is read from a top fleet's list, and changed by adding to that,
 // signed here: what the list wouldn't take isn't offered, or is refused
@@ -30,6 +30,16 @@ import 'widgets.dart';
 
 /// What's open: a fleet, a group, or a new group that covers a fleet at first.
 enum OpenKind { fleet, group, newGroup }
+
+enum _Tab {
+  people('People'),
+  machines('Machines'),
+  settings('Settings');
+
+  const _Tab(this.label);
+
+  final String label;
+}
 
 typedef Open = ({String top, OpenKind kind, String id});
 
@@ -78,6 +88,9 @@ class _FleetsPageState extends State<FleetsPage> {
   bool _proposed = false;
   final _scroll = ScrollController();
 
+  /// The same one from fleet to fleet.
+  _Tab _tab = _Tab.people;
+
   @override
   void initState() {
     super.initState();
@@ -113,6 +126,15 @@ class _FleetsPageState extends State<FleetsPage> {
     }
   }
 
+  void _said(Made? made) {
+    if (!mounted) return;
+    setState(() => _proposed = made == Made.proposed);
+    // That's said at the top, with what was proposed.
+    if (_proposed && _scroll.hasClients) {
+      unawaited(_scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut));
+    }
+  }
+
   /// Null if it didn't go through.
   Future<Made?> _run(Future<Made> Function() act) async {
     setState(() {
@@ -123,11 +145,7 @@ class _FleetsPageState extends State<FleetsPage> {
     try {
       final made = await confirmed(context, widget.client, act);
       if (made != null) await _load();
-      if (mounted) setState(() => _proposed = made == Made.proposed);
-      // That's said at the top, with what was proposed.
-      if (_proposed && _scroll.hasClients) {
-        unawaited(_scroll.animateTo(0, duration: const Duration(milliseconds: 200), curve: Curves.easeOut));
-      }
+      _said(made);
       return made;
     } catch (error) {
       if (mounted) setState(() => _error = describe(error));
@@ -273,6 +291,12 @@ class _FleetsPageState extends State<FleetsPage> {
             onBack: widget.wide ? null : () => widget.onOpen(null),
             onAdd: () => widget.onAdd(fleet: fleet.id, into: id, name: fleet.nameOf(id)),
             onChanged: _load,
+            onMade: _said,
+            tab: _tab,
+            onTab: (tab) => setState(() {
+              _proposed = false;
+              _tab = tab;
+            }),
           )
         else
           _GroupPane(
@@ -464,6 +488,9 @@ class _FleetPane extends StatefulWidget {
     required this.onBack,
     required this.onAdd,
     required this.onChanged,
+    required this.onMade,
+    required this.tab,
+    required this.onTab,
   });
 
   final Client client;
@@ -478,6 +505,9 @@ class _FleetPane extends StatefulWidget {
 
   /// Reads the lists again.
   final Future<void> Function() onChanged;
+  final ValueChanged<Made> onMade;
+  final _Tab tab;
+  final ValueChanged<_Tab> onTab;
 
   @override
   State<_FleetPane> createState() => _FleetPaneState();
@@ -489,11 +519,6 @@ class _FleetPaneState extends State<_FleetPane> {
   /// Whether the name is for a new one inside, and not this one's. Null if
   /// neither is being named.
   bool? _inside;
-
-  /// Whose permissions are shown, and where.
-  String? _asking;
-  final _answer = GlobalKey();
-  late String _place = _here;
 
   Fleet get _fleet => widget.fleet;
   String get _here => 'fleet:${widget.id}';
@@ -541,6 +566,11 @@ class _FleetPaneState extends State<_FleetPane> {
     final inside = fleet.fleets.any((inner) => inner.parent == id);
     final all = fleet.machinesIn(id).length;
     final machines = {for (final machine in widget.machines) machine.id: machine};
+    final tabs = [
+      for (final tab in _Tab.values)
+        if (tab != _Tab.people || fleet.may(_here, 'access.see')) tab,
+    ];
+    final tab = tabs.contains(widget.tab) ? widget.tab : _Tab.machines;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -559,6 +589,7 @@ class _FleetPaneState extends State<_FleetPane> {
               ConfirmButton('Remove', confirm: 'Remove $name?', onConfirm: busy ? null : () => _remove(parent)),
           ],
         ),
+        HawkTabs(tabs: [for (final tab in tabs) (tab, tab.label)], selected: tab, onSelect: widget.onTab),
         Padding(
           padding: const EdgeInsets.all(14),
           child: Column(
@@ -572,25 +603,16 @@ class _FleetPaneState extends State<_FleetPane> {
                 onChange: widget.onChange,
               ),
               WaitingBlock([for (final id in fleet.machinesIn(id)) ?machines[id]]),
-              Block(
-                'Machines',
-                children: [
-                  if (own.isEmpty)
-                    Text(inside ? 'None of its own; the fleets inside have theirs.' : 'None yet.', style: _quiet),
-                  for (final machine in own) _machine(machine),
-                ],
-              ),
-              if (fleet.may(_here, 'machines.add'))
-                SetupFilesBlock(
-                  fleet,
-                  key: ValueKey('files $id'),
-                  id: id,
+              if (tab == _Tab.people) ...[
+                AccessTable(
                   client: widget.client,
-                  busy: busy,
-                  onChange: widget.onChange,
+                  fleet: fleet,
+                  id: id,
+                  machines: widget.machines,
+                  onGroup: (id) => widget.onOpen(OpenKind.group, id),
                   onChanged: widget.onChanged,
+                  onMade: widget.onMade,
                 ),
-              if (fleet.may(_here, 'access.see')) ...[
                 _groups(),
                 OwnPermissionsBlock(
                   fleet,
@@ -600,19 +622,40 @@ class _FleetPaneState extends State<_FleetPane> {
                   busy: busy,
                   onChange: widget.onChange,
                 ),
-                _people(),
-                if (_asking case final person?) _whatCan(person),
               ],
-              FleetSettingsBlock(
-                client: widget.client,
-                fleet: fleet,
-                id: id,
-                busy: busy,
-                onSave: (settings) => widget.onChange('settings', [('id', id), ('settings', writeSettings(settings))]),
-              ),
-              if (parent == null) ...[
-                SecondPersonBlock(fleet, client: widget.client, busy: busy, onChange: widget.onChange),
-                HandOverBlock(fleet, client: widget.client, busy: busy, onChange: widget.onChange),
+              if (tab == _Tab.machines) ...[
+                Block(
+                  'Machines',
+                  children: [
+                    if (own.isEmpty)
+                      Text(inside ? 'None of its own; the fleets inside have theirs.' : 'None yet.', style: _quiet),
+                    for (final machine in own) _machine(machine),
+                  ],
+                ),
+                if (fleet.may(_here, 'machines.add'))
+                  SetupFilesBlock(
+                    fleet,
+                    key: ValueKey('files $id'),
+                    id: id,
+                    client: widget.client,
+                    busy: busy,
+                    onChange: widget.onChange,
+                    onChanged: widget.onChanged,
+                  ),
+              ],
+              if (tab == _Tab.settings) ...[
+                FleetSettingsBlock(
+                  client: widget.client,
+                  fleet: fleet,
+                  id: id,
+                  busy: busy,
+                  onSave: (settings) =>
+                      widget.onChange('settings', [('id', id), ('settings', writeSettings(settings))]),
+                ),
+                if (parent == null) ...[
+                  SecondPersonBlock(fleet, client: widget.client, busy: busy, onChange: widget.onChange),
+                  HandOverBlock(fleet, client: widget.client, busy: busy, onChange: widget.onChange),
+                ],
               ],
             ],
           ),
@@ -697,91 +740,6 @@ class _FleetPaneState extends State<_FleetPane> {
           ),
         if (_fleet.may(_here, 'access.groups'))
           HawkButton('New group', onPressed: () => widget.onOpen(OpenKind.newGroup, widget.id)),
-      ],
-    );
-  }
-
-  Widget _people() => Block(
-    'People',
-    children: [
-      for (final (:key, :address, :through) in _fleet.peopleAt(_here, unixSeconds()))
-        _Row(
-          end: [
-            HawkButton(
-              key == _fleet.me ? 'What can you do here?' : 'What can they do here?',
-              small: true,
-              onPressed: () => _ask(_asking == key ? null : key),
-            ),
-          ],
-          children: [
-            Text(address, style: const TextStyle(fontWeight: FontWeight.w500)),
-            if (key == _fleet.me) const Tag('You'),
-            Text(through.join(', '), style: _quiet),
-          ],
-        ),
-    ],
-  );
-
-  void _ask(String? person) {
-    setState(() {
-      _asking = person;
-      _place = _here;
-    });
-    // It opens below everyone, which can be off the screen.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_answer.currentContext case final context?) unawaited(Scrollable.ensureVisible(context));
-    });
-  }
-
-  /// On the fleet, or on one machine in it.
-  Widget _whatCan(String person) {
-    final place = _fleet.has(_place) ? _place : _here;
-    final address = person == _fleet.owner
-        ? _fleet.ownerAddress
-        : [
-            for (final group in _fleet.groups)
-              for (final member in group.people)
-                if (member.person == person) member.address,
-          ].firstOrNull;
-    final inside = [for (final id in _fleet.machinesIn(widget.id)) (id: id, name: _machineName(widget.machines, id))]
-      ..sort((a, b) => a.name.compareTo(b.name));
-    final all = _fleet.reasons(person, place, unixSeconds());
-    return Block(
-      key: _answer,
-      person == _fleet.me ? 'What can you do here?' : 'What can $address do here?',
-      children: [
-        Select(
-          label: 'On',
-          options: [
-            (_here, 'All of ${_fleet.nameOf(widget.id)}'),
-            for (final (:id, :name) in inside) ('machine:$id', name),
-          ],
-          value: place,
-          onChanged: (place) => setState(() => _place = place),
-        ),
-        if (all.isEmpty) const Text('Nothing.', style: _quiet),
-        for (final (:section, :labels, :through) in all)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            decoration: const BoxDecoration(border: Border(bottom: Hawk.hairline)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 3,
-              children: [
-                Text.rich(
-                  TextSpan(
-                    text: section,
-                    style: const TextStyle(fontWeight: FontWeight.w500),
-                    children: [TextSpan(text: '   ${through.join(', ')}', style: _quiet)],
-                  ),
-                ),
-                if (labels.isNotEmpty) Text(labels.join(', '), style: _quiet),
-              ],
-            ),
-          ),
-        const Prose('What a machine doesn\'t have, or its config leaves out, nobody can do there.'),
-        HawkButton('Close', small: true, onPressed: () => _ask(null)),
       ],
     );
   }
