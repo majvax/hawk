@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -44,10 +45,19 @@ struct Admission {
     Permissions        permissions;
     std::vector<Visit> visits;         // the shares they're here by that end with this visit
     bool               once = false;   // nothing is left when they do
+    // The accounts they signed in to with a password (sign_in.hpp), by name, each
+    // with the token Windows gave for it.
+    std::map<std::string, std::shared_ptr<void>, std::less<>> signed_in{};
 
     [[nodiscard]] bool may(std::string_view permission) const { return permissions.has(permission); }
     [[nodiscard]] bool may_as(std::string_view permission, const As& account) const {
-        return may(may::as_account(permission, account));
+        return may(may::as_account(permission, account)) ||
+               (token_of(account) != nullptr && may(std::string(permission) + "@password"));
+    }
+    // Null for one they didn't sign in to.
+    [[nodiscard]] std::shared_ptr<void> token_of(const As& account) const {
+        const auto found = account.kind == As::Kind::named ? signed_in.find(account.name) : signed_in.end();
+        return found == signed_in.end() ? nullptr : found->second;
     }
 };
 
@@ -138,6 +148,9 @@ public:
     // Why someone let in earlier may not do this any more, if so.
     [[nodiscard]] std::optional<std::string> ended(const Admission& who, std::string_view permission,
                                                    std::int64_t now = unix_seconds()) const;
+    // The same for what's as one of this PC's accounts.
+    [[nodiscard]] std::optional<std::string> ended_as(const Admission& who, std::string_view permission, const As& account,
+                                                      std::int64_t now = unix_seconds()) const;
 
     // A viewer left: their shares for one visit are used from now.
     void left(const Admission& who, std::int64_t now = unix_seconds());

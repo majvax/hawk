@@ -14,6 +14,7 @@
 #include "service/process_control.hpp"
 #include "service/scripts.hpp"
 #include "service/shell.hpp"
+#include "service/sign_in.hpp"
 
 #include <windows.h>
 
@@ -129,6 +130,9 @@ std::optional<Admission> ViewerHub::who(std::uint64_t) { return desk().who; }
 bool ViewerHub::may(std::uint64_t, std::string_view permission) { return desk().who.may(permission); }
 bool ViewerHub::send_file(std::uint64_t, const ChannelMessage& message) { return desk().tell(message); }
 bool ViewerHub::send_shell(std::uint64_t, const ChannelMessage& message) { return desk().tell(message); }
+void ViewerHub::signed_in(std::uint64_t, const std::string&, const std::string& name, std::shared_ptr<void> token) {
+    desk().who.signed_in.insert_or_assign(name, std::move(token));
+}
 std::string ViewerHub::fingerprint_of(std::uint64_t) { return "TEST"; }
 
 }  // namespace hawk::service
@@ -163,6 +167,7 @@ struct Names {
     std::string user;
     std::string administrator;
     std::string off;
+    std::string password;  // the user's
 };
 
 void shells_as(svc::ShellSessions& shells, const Names& names) {
@@ -232,6 +237,65 @@ void files_as(svc::ViewerHub& hub, const Names& names) {
     check(has(seen, "never SYSTEM"), "SYSTEM has none", seen);
 }
 
+// By someone who may only use what they know the password of.
+void with_a_password(svc::Access& access, svc::ViewerHub& hub, svc::ShellSessions& shells, const Names& names,
+                     const fs::path& folder) {
+    const std::string mine = "account:" + names.user;
+    svc::SignIns      sign_ins;
+    sign_ins.connect(hub);
+    int        tries = 0;
+    const auto problem = [&](const std::string& account, const std::string& password) {
+        const auto id = "try-" + std::to_string(++tries);
+        sign_ins.handle(1, svc::SignIns::Channel::shell,
+                        message(svc::sign_in_op::sign_in, std::format(R"({{"id":"{}","account":"{}"}})", id, account), password));
+        return desk().until(id, [](auto, const auto&) { return true; }).second;
+    };
+    check(has(typed(shells, "early", mine, "whoami"), "may not open"), "not without the password");
+    const auto started = std::chrono::steady_clock::now();
+    auto       seen = problem(mine, "not " + names.password);
+    check(has(seen, "password is wrong") && std::chrono::steady_clock::now() - started >= std::chrono::seconds(3),
+          "a wrong one is refused, after a while", seen);
+    seen = problem("account:nobody is called this", names.password);
+    check(has(seen, "password is wrong"), "and so is a name there isn't, in the same words", seen);
+    check(has(problem("system", names.password), "by its name"), "SYSTEM has none");
+    check(has(typed(shells, "still", mine, "whoami"), "may not open"), "none of that opens anything");
+    seen = problem(mine, names.password);
+    check(has(seen, std::format(R"("account":"{}")", mine)) && !has(seen, "problem"), "the right one is taken", seen);
+    seen = typed(shells, "with", mine, "whoami & cd & whoami /groups");
+    check(has(seen, "\\" + names.user) && has(seen, "Users\\" + names.user) && has(seen, "Medium Mandatory Level"),
+          "and opens a shell of theirs", seen);
+    check(has(typed(shells, "other", "account:" + names.administrator, "whoami"), "may not open"), "of nobody else's");
+    shells.handle(1, message(svc::shell_op::list, R"({"id":"mine"})"));
+    seen = desk().until("mine", [](auto, const auto&) { return true; }).second;
+    check(has(seen, std::format(R"("id":"{}")", mine)) && !has(seen, names.administrator), "it's offered now, alone", seen);
+
+    svc::Scripts scripts({.folder = folder}, access);
+    scripts.connect({.sender = [](std::uint64_t) { return std::optional(desk().who); },
+                     .send = [](std::uint64_t, const svc::ChannelMessage& said) { desk().tell(said); }});
+    const std::string script = "@whoami\r\n";
+    const auto        header = [&](const std::string& id, const std::string& more) {
+        return std::format(R"({{"id":"{}","name":"Try","language":"cmd","minutes":1,"length":{},"account":"{}"{}}})", id,
+                                  script.size(), mine, more);
+    };
+    scripts.handle(1, message(svc::script_op::run, header("run", ""), script));
+    seen = desk().until("run", [](auto op, const auto& all) {
+                     return op == svc::script_op::error || has(all, R"("ended":)");
+                 }).second;
+    check(has(seen, "\\" + names.user) && has(seen, R"("code":0)"), "a script runs as them too", seen);
+    scripts.handle(1, message(svc::script_op::schedule, header("later", R"(,"when":{"every":"days","days":[1],"hour":3,"minute":0})"), script));
+    seen = desk().until("later", [](auto, const auto&) { return true; }).second;
+    check(has(seen, "takes its password"), "but not on a schedule", seen);
+    scripts.disconnect();
+
+    // With the two above, that's five.
+    for (int n = 0; n < 3; ++n) {
+        static_cast<void>(problem(mine, "wrong"));
+    }
+    seen = problem(mine, names.password);
+    check(has(seen, "too many"), "after five wrong ones, the right one doesn't help", seen);
+    sign_ins.disconnect();
+}
+
 void processes_of(const Names& names) {
     auto account = win::account_of(svc::As::named(names.user));
     if (!account.has_value()) {
@@ -276,14 +340,19 @@ int main(int count, char** given) {
     svc::ShellSessions shells({.enabled = true}, home.access);
     shells.connect(hub);
     what_is_refused(shells);
-    if (count == 4 && win::system_account().token) {
-        const Names names{.user = given[1], .administrator = given[2], .off = given[3]};
+    if (count == 5 && win::system_account().token) {
+        const Names names{.user = given[1], .administrator = given[2], .off = given[3], .password = given[4]};
         const auto  place = fs::temp_directory_path() / std::format("hawk-accounts-{}", GetCurrentProcessId());
         shells_as(shells, names);
         fs::create_directories(place);
         scripts_as(home.access, names, place / "scripts");
         files_as(hub, names);
         processes_of(names);
+        Account other;
+        home.share(other, "terminal.open@password,scripts.run@password,scripts.schedule");
+        desk().clear();
+        desk().who = home.access.who(other.name).value();
+        with_a_password(home.access, hub, shells, names, place / "more");
         std::error_code ignored;
         fs::remove_all(place, ignored);
     } else {

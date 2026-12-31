@@ -248,6 +248,9 @@ struct Unpacking {
 // An account that's signed in for a while, as that takes a moment.
 struct Kept {
     Owner             owner;
+    // What it was signed in with, if that was a password. Others who may use the
+    // account don't get what that opens on the network.
+    std::shared_ptr<void> token;
     Clock::time_point since = Clock::now();
 };
 
@@ -285,7 +288,7 @@ struct FileTransfers::Impl {
     // Folders that have arrived. They go on without their viewer.
     std::map<TransferKey, Unpacking> unpacks;
     // Those asked for by name.
-    std::map<std::string, Kept> owners;
+    std::map<std::pair<std::string, void*>, Kept> owners;
 
     std::jthread worker;
 
@@ -405,18 +408,20 @@ struct FileTransfers::Impl {
     }
 
     // The account and its directory for one request, or why not.
-    [[nodiscard]] std::expected<std::pair<Owner, std::wstring>, std::string> owner_and_dir(const As& as) {
-        Owner owner;
-        if (const auto kept = owners.find(as.name); !as.is_user() && kept != owners.end()) {
+    [[nodiscard]] std::expected<std::pair<Owner, std::wstring>, std::string> owner_and_dir(
+        const As& as, const std::shared_ptr<void>& token) {
+        Owner      owner;
+        const auto key = std::pair(as.name, token.get());
+        if (const auto kept = owners.find(key); !as.is_user() && kept != owners.end()) {
             owner = kept->second.owner;
         } else {
-            auto account = win::account_of(as);
+            auto account = win::account_of(as, token);
             if (!account.has_value()) {
                 return std::unexpected(std::move(account.error()));
             }
             owner = std::make_shared<const win::Account>(std::move(*account));
             if (!as.is_user()) {
-                owners.insert_or_assign(as.name, Kept{.owner = owner});
+                owners.insert_or_assign(key, Kept{.owner = owner, .token = token});
             }
         }
         auto dir = drop_dir(owner->token.get());
@@ -429,7 +434,8 @@ struct FileTransfers::Impl {
     // The same, or a reply saying why not.
     [[nodiscard]] std::optional<std::pair<Owner, std::wstring>> user_and_dir(std::uint64_t viewer, const std::string& id,
                                                                              const As& as) {
-        auto context = owner_and_dir(as);
+        const auto who = hub.who(viewer);
+        auto       context = owner_and_dir(as, who.has_value() ? who->token_of(as) : nullptr);
         if (!context.has_value()) {
             fail(viewer, id, std::move(context.error()));
             return std::nullopt;
@@ -521,7 +527,7 @@ struct FileTransfers::Impl {
                        .places = who.may(may::files_drop),
                        .folders = true,
                        .account = as.text(),
-                       .accounts = win::offered(who.permissions, {may::files_see, may::files_get, may::files_send}, false),
+                       .accounts = win::offered(who, {may::files_see, may::files_get, may::files_send}, false),
                        .problem = {}};
     }
 
@@ -531,7 +537,7 @@ struct FileTransfers::Impl {
             listing.problem = std::move(problem);
             hub.send_file(viewer, ChannelMessage{.op = file_op::listing, .header = to_json(listing), .data = {}});
         };
-        auto context = owner_and_dir(as);
+        auto context = owner_and_dir(as, who.token_of(as));
         if (!context.has_value()) {
             say(std::move(context.error()));
             return;

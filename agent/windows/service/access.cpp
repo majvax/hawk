@@ -427,7 +427,11 @@ Access::Verdict Access::who(const std::string& person, std::int64_t now) const {
 
 Access::Verdict Access::again(const Admission& who, std::int64_t now) const {
     const std::lock_guard lock(mutex_);
-    return standing(who.key, who.visits, now);
+    auto                  still = standing(who.key, who.visits, now);
+    if (still.has_value()) {
+        still->signed_in = who.signed_in;
+    }
+    return still;
 }
 
 std::optional<std::string> Access::ended(const Admission& who, std::string_view permission, std::int64_t now) const {
@@ -436,6 +440,15 @@ std::optional<std::string> Access::ended(const Admission& who, std::string_view 
         return still.error();
     }
     return still->may(permission) ? std::nullopt : std::optional<std::string>(kTakenAway);
+}
+
+std::optional<std::string> Access::ended_as(const Admission& who, std::string_view permission, const As& account,
+                                            std::int64_t now) const {
+    const auto still = again(who, now);
+    if (!still.has_value()) {
+        return still.error();
+    }
+    return still->may_as(permission, account) ? std::nullopt : std::optional<std::string>(kTakenAway);
 }
 
 Access::Verdict Access::standing(const std::string& person, const std::vector<Admission::Visit>& here_by,
