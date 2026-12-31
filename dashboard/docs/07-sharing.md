@@ -41,13 +41,14 @@ processes:
 |---|---|
 | **The signed-in user** | Whoever is at the computer. With nobody there, nothing opens |
 | **An account by its name** | Only that one, signed in or not. Type it, `web` or `CORP\kim`, and press **Add** |
-| **Any account** | Every person's account on that machine |
+| **Any account, with its password** | Those they [know the password of](#with-its-password), on a domain too |
+| **Any account** | Every person's account on that machine, without its password |
 | **System** | SYSTEM on Windows, root on Linux, where the [config file](/docs/machine-config#shell) allows it. Not for files |
 
-![Ticks for each account: Terminal and Get files as web, and nothing as the signed-in user, any account or System](images/sharing-accounts.png)
+![Ticks for each account: Terminal and Get files as web, and nothing as the signed-in user, any account, any with its password, or System](images/sharing-accounts.png)
 
-- **No password is asked for.** Give somebody an account by its name, and they have all
-  that account can reach.
+- **A password is asked for only where it says so.** Give somebody an account by its name,
+  and they have all that account can reach.
 - **For a server**, name an account: nobody is signed in there.
 - **For one job only**, make an account on the machine that can do just that, and share as
   only that one. Without *Mouse and keyboard*, they reach nobody else's files.
@@ -56,6 +57,30 @@ processes:
 - **On Linux, an account that has `sudo` without a password is as good as root.** On
   Windows, an administrator's terminal opens without administrator rights.
 - **The machine's log says which account** was used, and by whom.
+
+#### With its password
+
+For people with an account of their own on the computer or its domain, such as technicians:
+tick **As any account, with its password**. They type its name and password when they open a
+terminal, choose whose files or send a script, and can do what that account can.
+
+![The Terminal tab of a server, asking for an account's name and its password](images/account-password.png)
+
+- **The computer checks the password itself**, with its domain if it has one: `CORP\kim` on
+  Windows, and the name you'd sign in with on Linux.
+- **Only the machine sees it.** It's encrypted all the way there, so the relay can't read it,
+  and the machine doesn't keep it. It counts until they leave the machine, and a terminal left
+  running can be opened again without it.
+- **Not for schedules**, nor for scripts left for a machine that's off: nothing is kept to run
+  those with.
+- **Wrong passwords are limited** to five for each person and ten for everyone in a quarter of
+  an hour. The message is the same whether the name or the password is wrong.
+- **SYSTEM, root and the accounts of services** can't be used this way, even with their
+  password.
+- **Network folders** open as that account on Windows. On Linux, what needs a Kerberos ticket
+  doesn't: get one with `kinit`.
+- **On Linux it's checked by `su`.** A computer that lets only some people use `su` refuses
+  everybody here.
 
 Good to know before you tick:
 

@@ -280,8 +280,10 @@ Gives a terminal on the machine to the owner and to those they ticked **Terminal
   32 bits. `command` is the one offered as **Machine's default**.
 - The shell runs **as the signed-in user**, or as [another account](/docs/sharing#as-whom)
   by its name for those who may, also with nobody signed in. That account's password isn't
-  asked for. Even an administrator's shell isn't elevated, and one opened while they aren't
-  signed in has no access to network shares.
+  asked for, except of those who may only use accounts
+  [with their password](/docs/sharing#with-its-password). Even an administrator's shell isn't
+  elevated, and one opened without a password while they aren't signed in has no access to
+  network shares.
 - **`system = true`** allows shells as SYSTEM too, to the machine's owner and those
   they ticked **Terminal as System** for. They have full control of the PC, so it's off by default and can
   only be turned on at the PC unless it [allows that from afar](/docs/machine-config#letting-people-do-more-from-afar). `command` never runs as SYSTEM, only the

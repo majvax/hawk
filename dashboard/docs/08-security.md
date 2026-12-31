@@ -62,7 +62,9 @@ have to trust with your screen.
   none of the machine's keys.
 - **Shells, scripts and files run as one of the computer's accounts**: the signed-in
   user, or another whose name the share has. The machine starts them as that account
-  without its password, so whoever is given it has what that account has. A name never
+  without its password, so whoever is given it has what that account has. Or the share asks
+  [for the password](/docs/sharing#with-its-password): it goes to the machine encrypted end to
+  end, the computer checks it, and it isn't kept or written to a log. A name never
   reaches SYSTEM, root or a service's account, and an administrator's shell on Windows
   isn't elevated. `shell.system`, off unless it's turned on at the machine, allows shells
   as SYSTEM, or as root on Linux, to the owner and to those they ticked it for. The

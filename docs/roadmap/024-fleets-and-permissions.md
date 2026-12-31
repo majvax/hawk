@@ -209,9 +209,26 @@ says which, any number of these:
 - Files are never System's: there's no drop folder of its own, and sending one there
   would be running it. *Drop files on the screen* is the signed-in user's.
 - A password goes to the machine sealed and isn't kept, so a schedule can't use one.
-  Wrong ones are limited.
+  Wrong ones are limited. [How it's checked](#an-account-with-its-password).
 - **System can't be fully taken back.** Someone who had it could have left
   themselves another way in. The page says so before it's given.
+
+#### An account, with its password
+
+- **Signing in is a message of its own**, on the shells' channel and the files': the
+  account's name, and its password. The answer has the name to use from then on, as the
+  computer writes it. It counts for that viewer until they leave.
+- **The computer checks it.** Windows with `LogonUserExW`, as at its screen or else as over
+  the network in clear, so that the account reaches network folders. The agent keeps the
+  token it gets, not the password. Linux with `su`, started as `nobody`: the agent is a
+  static program, which can't load PAM, and root would be let in to everything. `su` goes
+  through the computer's own PAM, so its domain and its rules apply.
+- **Guessing.** Five wrong ones for each person and ten for everyone in 15 minutes, as many
+  computers lock an account after ten. A refusal comes no sooner than 3 seconds after it was
+  asked, 7 on Linux as `su` takes its time to say no, and always says the same. So neither
+  tells which accounts there are.
+- **A shell left running is its opener's**, so they come back to it without the password.
+- **It can't end processes.** *Any account* includes it.
 
 **The machine's settings are the limit.** No group opens a terminal where
 `shell.enabled` is off, or System where `shell.system` is. Who may change those, and
