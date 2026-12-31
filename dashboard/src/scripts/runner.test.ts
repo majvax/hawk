@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import type { DashboardCommand, DashboardEvent, Machine } from "../protocol.js";
 import type { Copy, Handed } from "./copies.js";
 import { PART_BYTES, SCRIPT_OP, parseRun } from "./protocol.js";
+import { SIGNED_IN, SIGN_IN } from "../signIn.js";
 import type { Waiting } from "./waiting.js";
 import { type RunnerOptions, type RunnerState, NOTHING_SENT, ScriptRunner } from "./runner.js";
 
@@ -548,6 +549,64 @@ describe("copies on the relay", () => {
     runner.run({ ...order, machines: ["a"], wait: 3600 }, [machine("a", { online: false })]);
     await settled();
     expect(result("a")).toMatchObject({ phase: "refused", message: "it takes no more" });
+    runner.close();
+  });
+});
+
+describe("as an account that takes its password", () => {
+  const takes = { owner: false, permissions: ["scripts.run@password", "scripts.wait"] };
+
+  test("each machine that takes it checks it first", async () => {
+    const { runner, machines, order, take, answer, result } = world();
+    Object.assign(machines[0]!, takes);
+    const kim = { ...order, account: "account:Kim" as const, password: "secret" };
+    const id = runner.run({ ...kim, machines: ["a", "b"] }, machines);
+    await settled();
+    // The other one lets them without.
+    expect(take().map(({ machine, op, header, data }) => [machine, op, header.id, header.account, data]).sort()).toEqual([
+      ["a", SIGN_IN, id, "account:Kim", "secret"],
+      ["b", SCRIPT_OP.run, id, "account:Kim", "echo hi"],
+    ]);
+    answer("a", SIGNED_IN, { id, account: "account:kim", problem: null });
+    await settled();
+    expect(take()).toMatchObject([{ machine: "a", op: SCRIPT_OP.run, header: { id, account: "account:kim" }, data: "echo hi" }]);
+    expect(result("a")?.phase).toBe("sending");
+    runner.close();
+  });
+
+  test("a wrong one is that machine's answer, and one that's off isn't left any", async () => {
+    const { runner, machines, order, take, answer, result, relay } = world();
+    for (const each of machines) Object.assign(each, takes);
+    machines[1]!.online = false;
+    const id = runner.run({ ...order, account: "account:kim", password: "nope", machines: ["a", "b"], wait: 3600 * 2 }, machines);
+    await settled();
+    answer("a", SIGNED_IN, { id, account: "account:kim", problem: "that password is wrong" });
+    await settled();
+    expect(take().map(({ machine, op }) => [machine, op])).toEqual([["a", SIGN_IN]]);
+    expect(result("a")).toMatchObject({ phase: "refused", message: "That password is wrong." });
+    expect(result("b")).toMatchObject({ phase: "refused" });
+    expect(relay).toEqual([]);
+    runner.close();
+  });
+
+  test("it's kept for the rest until they've had it, and asked again on another connection", async () => {
+    const { runner, machines, order, take, answer } = world();
+    for (const each of machines) Object.assign(each, takes);
+    const id = runner.run({ ...order, account: "account:kim", password: "secret", machines: ["a", "b"], first: "a" }, machines);
+    await settled();
+    answer("a", SIGNED_IN, { id, account: "account:kim" });
+    await settled();
+    answer("a", SCRIPT_OP.state, { id, state: "done", code: 0, length: 0, from: 0 });
+    await settled();
+    take();
+    runner.runRest(id, machines);
+    await settled();
+    expect(take()).toMatchObject([{ machine: "b", op: SIGN_IN, data: "secret" }]);
+    // Stopped meanwhile: it isn't run however that's answered.
+    answer("b", SCRIPT_OP.error, { id, message: "stopped" });
+    answer("b", SIGNED_IN, { id, account: "account:kim" });
+    await settled();
+    expect(take()).toEqual([]);
     runner.close();
   });
 });

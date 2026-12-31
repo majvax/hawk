@@ -5,6 +5,7 @@ import { type RemoteFile, type Transfer, memorySink, pickFileSink } from "../tra
 import { droppedItems } from "../transfer/folders.js";
 import type { FileActions, FilesState } from "../useDashboard.js";
 import { AccountPicker } from "./AccountPicker.js";
+import { SignInForm } from "./SignInForm.js";
 
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -90,6 +91,7 @@ export function FilesPanel({
   get,
   send,
   any,
+  withPassword,
 }: {
   files: FilesState;
   actions: FileActions;
@@ -99,7 +101,10 @@ export function FilesPanel({
   get: boolean;
   send: boolean;
   any: boolean; // of any person's
+  withPassword: boolean; // of those they know the password of
 }): JSX.Element {
+  // Nothing before they sign in to one.
+  const signIn = withPassword && !see && !get && !send;
   const inputRef = useRef<HTMLInputElement>(null);
   const [dropping, setDropping] = useState(false);
 
@@ -139,12 +144,13 @@ export function FilesPanel({
         <span className="muted truncate" title={files.listing?.dir}>
           {files.listing !== null && files.listing.dir !== "" ? files.listing.dir : "the machine's drop folder"}
         </span>
-        {(files.accounts.length > 1 || any) && (
+        {(files.accounts.length > 1 || any || withPassword) && !signIn && (
           <AccountPicker
             label="Whose files"
             value={files.account}
             offered={files.accounts}
             any={any}
+            onSignIn={withPassword ? actions.signIn : null}
             disabled={!connected}
             onChange={actions.choose}
           />
@@ -184,9 +190,15 @@ export function FilesPanel({
         </div>
       )}
 
-      {files.listingError !== null && <div className="empty">{files.listingError}</div>}
-      {files.listing !== null && files.listing.problem !== null && <div className="empty">{files.listing.problem}.</div>}
-      {!see && <div className="empty">Drop files or folders here to send them. You may not see what's on the machine.</div>}
+      {signIn && (
+        <>
+          <div className="empty">Sign in to one of the computer's accounts to use its files.</div>
+          {connected && <SignInForm onSignIn={actions.signIn} onDone={actions.choose} />}
+        </>
+      )}
+      {!signIn && files.listingError !== null && <div className="empty">{files.listingError}</div>}
+      {!signIn && files.listing !== null && files.listing.problem !== null && <div className="empty">{files.listing.problem}.</div>}
+      {!see && !signIn && <div className="empty">Drop files or folders here to send them. You may not see what's on the machine.</div>}
       <div className="table-wrap" hidden={!see}>
         <table className="table">
           <thead>

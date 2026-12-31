@@ -6,6 +6,7 @@
 // the machine keeps a partial upload, and a download asks for the rest.
 
 import { type Account, type OfferedAccount, isAccount, parseOffered } from "../accounts.js";
+import { SIGNED_IN, type SignIn, SignIns } from "../signIn.js";
 import { fromBase64, toBase64 } from "../security/crypto.js";
 import type { Folder } from "./folders.js";
 import { Sha256 } from "./sha256.js";
@@ -159,6 +160,7 @@ export class FileManager {
   private readonly transfers = new Map<string, Active>();
   private sender: FileSender | null = null;
   private groups: Group[] = [];
+  private readonly signIns = new SignIns((op, header, data) => this.send(op, header, data));
 
   constructor(
     private readonly onChange: () => void,
@@ -176,6 +178,7 @@ export class FileManager {
       }
     }
     if (sender === null) {
+      this.signIns.drop();
       // The machine forgets where they were let go.
       for (const group of this.groups) this.settle(group, { not: "the connection dropped meanwhile" });
       this.groups = [];
@@ -198,6 +201,8 @@ export class FileManager {
     this.list();
     this.onChange();
   }
+
+  readonly signIn: SignIn = (account, password) => this.signIns.ask(account, password);
 
   snapshot(): Transfer[] {
     return [...this.transfers.values()].map(
@@ -338,6 +343,7 @@ export class FileManager {
       if (transfer.direction === "down" && transfer.state !== "done") transfer.sink.abort();
     }
     this.transfers.clear();
+    this.signIns.drop();
     this.groups = [];
     this.sender = null;
   }
@@ -347,6 +353,10 @@ export class FileManager {
     if (op === FILE_OP.listing) {
       this.listing = parseListing(rawHeader) ?? this.listing;
       this.onChange();
+      return;
+    }
+    if (op === SIGNED_IN) {
+      this.signIns.handle(rawHeader);
       return;
     }
     const header = (typeof rawHeader === "object" && rawHeader !== null ? rawHeader : {}) as ReplyHeader;

@@ -5,7 +5,7 @@ import { type JSX, useEffect, useMemo, useRef, useState } from "react";
 
 import { type Account, asWhom, named, systemName } from "../accounts.js";
 import { filterMachines, tagCounts } from "../machineFilter.js";
-import { accountsIn, may, mayAs, mayRunScripts } from "../permissions.js";
+import { accountsIn, may, mayAs, mayRunScripts, mayWithPassword, takesPassword } from "../permissions.js";
 import type { Machine } from "../protocol.js";
 import { LANGUAGES, MAX_SCRIPT_BYTES, languageLabel } from "../scripts/protocol.js";
 import {
@@ -69,6 +69,7 @@ const plural = (count: number, one: string, more = `${one}s`): string => `${coun
 interface Draft extends Terms {
   machines: Machine[];
   wait: number; // for those that are off
+  password?: string; // the account's, for those that take it
   plan?: Plan;
 }
 
@@ -95,7 +96,7 @@ interface Editing extends Terms {
 function unable(
   machine: Machine,
   takes: ReadonlyMap<string, string[]>,
-  { language, account, scheduled = false }: Pick<Draft, "language" | "account"> & { scheduled?: boolean },
+  { language, account, password, scheduled = false }: Pick<Draft, "language" | "account" | "password"> & { scheduled?: boolean },
 ): string | null {
   if (machine.singleView) return "a share for one viewing";
   const left = takes.get(machine.id) ?? [];
@@ -104,6 +105,11 @@ function unable(
   if (runs.length === 0) return "scripts are off, or its Hawk is too old";
   if (!runs.includes(language)) return `no ${languageLabel(language)}`;
   if (scheduled && !may(machine, "scripts.schedule")) return "you may not schedule on it";
+  if (takesPassword(machine, "scripts.run", account)) {
+    if (scheduled) return "it takes the password each time, so no schedules";
+    if (!machine.online) return "off, and it takes the password";
+    return password === undefined ? "it takes the password" : null;
+  }
   if (mayAs(machine, "scripts.run", account)) return null;
   return account === "user" ? "you may only use other accounts" : `you may not run them${asWhom(account, language)}`;
 }
@@ -215,7 +221,7 @@ export function ScriptsPage({
   };
 
   const send = (order: Draft, first?: string): void => {
-    const { name, language, minutes, account, script, wait } = order;
+    const { name, language, minutes, account, password, script, wait } = order;
     const targets = order.machines.map((machine) => machine.id);
     if (order.plan !== undefined) {
       const { id, when, catchUp, paused, remove } = order.plan;
@@ -231,7 +237,7 @@ export function ScriptsPage({
       return;
     }
     setTab("sent");
-    setOpenId(runner.run({ name, language, minutes, account, script, wait, machines: targets, first }, machines));
+    setOpenId(runner.run({ name, language, minutes, account, password, script, wait, machines: targets, first }, machines));
     setDraft(null);
     // On a phone they're under everything that was just filled in.
     resultsRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -421,6 +427,9 @@ function Composer({
   const [script, setScript] = useState(editing?.script ?? "");
   const [minutes, setMinutes] = useState(editing?.minutes ?? 10);
   const [account, setAccount] = useState<Account>(editing?.account ?? "user");
+  // Of the account it was given for, and only until this is sent.
+  const [secret, setSecret] = useState<{ account: Account; password: string } | null>(null);
+  const password = secret?.account === account ? secret.password : undefined;
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set(editing?.machines));
   const [chosen, setChosen] = useState<string | null>(editing?.language ?? null);
   const [scheduled, setScheduled] = useState(editing !== null);
@@ -444,7 +453,7 @@ function Composer({
   const language = kind?.id ?? "shell";
   const tags = tagCounts(machines);
   const shown = filterMachines(machines, { text, tags: tag === null ? [] : [tag] });
-  const why = (machine: Machine): string | null => unable(machine, takes, { language, account, scheduled });
+  const why = (machine: Machine): string | null => unable(machine, takes, { language, account, password, scheduled });
   const able = shown.filter((machine) => why(machine) === null);
   // Only what can still be sent to: one may have gone offline since.
   const targets = machines.filter((machine) => picked.has(machine.id) && why(machine) === null);
@@ -518,7 +527,7 @@ function Composer({
       onSubmit={(event) => {
         event.preventDefault();
         const plan = scheduled ? { id: editing?.id, paused: editing?.paused, when, catchUp, remove } : undefined;
-        onReview({ ...terms(), machines: targets, wait, plan });
+        onReview({ ...terms(), password, machines: targets, wait, plan });
       }}
     >
       {editing !== null && (
@@ -604,8 +613,23 @@ function Composer({
             { id: "system", name: `${systemName(language)}, where a machine allows it` },
           ]}
           any={machines.some((machine) => mayAs(machine, "scripts.run", "any"))}
+          onSignIn={
+            machines.some((machine) => mayWithPassword(machine, "scripts.run"))
+              ? async (wanted, given) => {
+                  setSecret({ account: wanted, password: given });
+                  return wanted;
+                }
+              : null
+          }
+          signInAction="Use it"
           onChange={setAccount}
         />
+        {password !== undefined && (
+          <span className="field-hint">
+            Each machine checks the password when the script is sent. It isn't kept, so it's only for machines that are on, and not
+            for schedules.
+          </span>
+        )}
       </div>
 
       {editing === null && (

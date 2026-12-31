@@ -18,6 +18,7 @@ import {
 import type { ShellInfo } from "../shell/shellSessions.js";
 import { sendShiftEnter } from "../shell/shiftEnter.js";
 import type { ShellActions, ShellsState } from "../useDashboard.js";
+import { SignInForm } from "./SignInForm.js";
 
 // Until the terminal has measured itself; it sends its real size at once.
 const INITIAL_COLS = 120;
@@ -118,11 +119,13 @@ function ShellMenu({
   choices,
   choice,
   anyAccount,
+  signIn,
   onPick,
 }: {
   choices: ShellChoices;
   choice: ShellChoice;
   anyAccount: boolean; // they may name one the machine left out
+  signIn: JSX.Element | null; // or one they know the password of
   onPick: (choice: ShellChoice) => void;
 }): JSX.Element {
   const option = choices.shells.find(({ id }) => id === choice.shell);
@@ -169,6 +172,7 @@ function ShellMenu({
           />
         </form>
       )}
+      {signIn !== null && <div className="shell-menu-other">{signIn}</div>}
       {option !== undefined && option.bits.length > 1 && (
         <>
           <div className="stage-menu-label">Architecture</div>
@@ -195,6 +199,7 @@ export function ShellPanel({
   connected,
   visible,
   anyAccount,
+  withPassword,
 }: {
   machineId: string;
   shells: ShellsState;
@@ -203,6 +208,8 @@ export function ShellPanel({
   visible: boolean;
   // They may use any person's account.
   anyAccount: boolean;
+  // They may use those they know the password of.
+  withPassword: boolean;
 }): JSX.Element {
   const panelRef = useRef<HTMLDivElement>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -223,6 +230,19 @@ export function ShellPanel({
     const id = actions.open(INITIAL_COLS, INITIAL_ROWS, picked);
     if (id !== null) setActiveId(id);
   };
+
+  // One they've signed in to opens right away. It's for this visit, so it isn't
+  // what the next one starts with.
+  const signIn = withPassword ? (
+    <SignInForm
+      onSignIn={actions.signIn}
+      onDone={(account) => {
+        const next = { ...(choice ?? { shell: choices?.shells[0]?.id ?? "default", bits: null }), account };
+        setWanted(next);
+        openShell(next);
+      }}
+    />
+  ) : null;
 
   useEffect(() => {
     if (visible && connected) actions.requestChoices();
@@ -256,6 +276,7 @@ export function ShellPanel({
 
   const emptyText = (): string => {
     if (!connected) return "Waiting for the machine…";
+    if (nothingToOpen && withPassword) return "Sign in to one of the computer's accounts to open a shell as it.";
     if (nothingToOpen) {
       return choices?.accounts.some(({ id, name }) => id === "user" && name === null) === true
         ? "Nobody is signed in on this machine, so there's no account to open a shell as."
@@ -378,6 +399,7 @@ export function ShellPanel({
               choices={choices}
               choice={choice}
               anyAccount={anyAccount}
+              signIn={signIn}
               onPick={(picked) => {
                 const settled = settleChoice(picked, choices, anyAccount);
                 if (settled === null) return;
@@ -420,6 +442,7 @@ export function ShellPanel({
         </div>
       )}
       {list.length === 0 && <div className="empty">{emptyText()}</div>}
+      {connected && nothingToOpen && signIn}
       {list
         .filter((shell) => shell.state !== "failed")
         .map((shell) => (

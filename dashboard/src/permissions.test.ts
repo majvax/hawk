@@ -14,13 +14,16 @@ import {
   may,
   mayRunScripts,
   mayUseFiles,
+  mayWithPassword,
   nameProblem,
   sectionsFor,
   setsFor,
   summary,
+  takesPassword,
   ticked,
   withoutAccount,
 } from "./permissions.js";
+import type { Account } from "./accounts.js";
 import { Permissions } from "./security/fleet.js";
 
 const idsOf = (sections: Section[]): string[] => sections.flatMap(({ ticks }) => ticks.map(({ id }) => id as string));
@@ -46,7 +49,7 @@ test("a tick brings what it needs, and takes along what needs it", () => {
   expect(ticked([], "files.drop", true)).toEqual(["files.drop", "files.send@user"]);
   expect(ticked(["screen.watch", "screen.control", "power.lock"], "screen.watch", false)).toEqual(["power.lock"]);
   // One less than everything is all the others, each by itself.
-  expect(new Set(ticked(EVERYTHING, "machine.rename", false))).toEqual(new Set(ALL.filter((id) => id !== "machine.rename" && !id.endsWith("@user"))));
+  expect(new Set(ticked(EVERYTHING, "machine.rename", false))).toEqual(new Set(ALL.filter((id) => id !== "machine.rename" && !/@(user|password)$/.test(id))));
   expect(ticked(EVERYTHING, "machine.rename", true)).toEqual(EVERYTHING);
   // What there's no tick for stays.
   expect(ticked(["terminal.open@account:web"], "power.lock", true)).toContain("terminal.open@account:web");
@@ -60,6 +63,7 @@ test("accounts are ticked each by itself", () => {
   expect(accountSections(accountsIn(some), everywhere).map(({ name }) => name)).toEqual([
     "As the signed-in user",
     "As web",
+    "As any account, with its password",
     "As any account",
     "As System",
   ]);
@@ -101,6 +105,21 @@ test("in a word or two", () => {
   expect(summary(["terminal.open@account:web", "files.see@account:web"])).toBe("Files, Terminal and scripts (as web)");
   expect(summary(["terminal.open@user", "scripts.run@any", "terminal.open@system"])).toBe(
     "Terminal and scripts (also as any account, System)",
+  );
+  expect(summary(["terminal.open@password"])).toBe("Terminal and scripts (as any account with its password)");
+});
+
+test("an account that takes its password", () => {
+  const given = { permissions: ["scripts.run@password", "scripts.run@account:web", "terminal.open@any"] };
+  const takes = (name: "scripts.run" | "terminal.open", account: Account) => takesPassword(given, name, account);
+  expect([takes("scripts.run", "account:kim"), takes("scripts.run", "account:web")]).toEqual([true, false]);
+  expect([takes("scripts.run", "user"), takes("scripts.run", "system"), takes("terminal.open", "account:kim")]).toEqual([false, false, false]);
+  expect([mayWithPassword(given, "scripts.run"), mayWithPassword(given, "terminal.open")]).toEqual([true, false]);
+  // It's part of "any account", and there's no process ended that way.
+  const any = ticked([], "terminal.open@any", true);
+  expect(implied(any, "terminal.open@password")).toBe(true);
+  expect(ACCOUNTS.filter((id) => id.endsWith("@password"))).toEqual(
+    ["terminal.open", "scripts.run", "files.see", "files.get", "files.send"].map((name) => `${name}@password`),
   );
 });
 

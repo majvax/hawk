@@ -20,7 +20,8 @@ import {
   type PowerAction,
   hasFeature,
 } from "../protocol.js";
-import { POWER, type Permission, may, mayAs, mayOpenTerminals, mayUseFiles, summary } from "../permissions.js";
+import type { Account } from "../accounts.js";
+import { POWER, type Permission, may, mayAs, mayOpenTerminals, mayUseFiles, mayWithPassword, summary, takesPassword } from "../permissions.js";
 import { canReadImages, canWriteImages, formatBytes, imageProblem } from "../transfer/clipboardImages.js";
 import { droppedItems } from "../transfer/folders.js";
 import { Alert, CodeBlock, CopyButton, Corners, Dot, Metric, Tag, errorMessage, useNow } from "../ui.js";
@@ -51,6 +52,12 @@ import { KeyStorage, MachineSettings, SharingPanel } from "./MachineAccess.js";
 // xterm.js is most of a terminal's weight, and most visits never open one:
 // it's loaded the first time a terminal is shown.
 const ShellPanel = lazy(() => import("./ShellPanel.js").then((module) => ({ default: module.ShellPanel })));
+
+const FILES = ["files.see", "files.get", "files.send"] as const;
+
+// With its password, if it takes one: it's only ever chosen once that was right.
+const mayFilesAs = (machine: Machine, name: (typeof FILES)[number], account: Account): boolean =>
+  mayAs(machine, name, account) || takesPassword(machine, name, account);
 
 // What this account has on a machine, in a word or two.
 export function accessName(machine: Machine): string {
@@ -313,10 +320,11 @@ export function MachinesPage({
                     files={dashboard.files}
                     actions={dashboard.fileActions}
                     connected={connected}
-                    see={mayAs(selected, "files.see", dashboard.files.account)}
-                    get={mayAs(selected, "files.get", dashboard.files.account)}
-                    send={mayAs(selected, "files.send", dashboard.files.account)}
-                    any={(["files.see", "files.get", "files.send"] as const).some((name) => mayAs(selected, name, "any"))}
+                    see={mayFilesAs(selected, "files.see", dashboard.files.account)}
+                    get={mayFilesAs(selected, "files.get", dashboard.files.account)}
+                    send={mayFilesAs(selected, "files.send", dashboard.files.account)}
+                    any={FILES.some((name) => mayAs(selected, name, "any"))}
+                    withPassword={FILES.some((name) => mayWithPassword(selected, name))}
                   />
                 )}
               </ToolTab>
@@ -2000,6 +2008,7 @@ function ShellTab({
               connected={live}
               visible={shown && onThisMachine}
               anyAccount={mayAs(viewing, "terminal.open", "any")}
+              withPassword={mayWithPassword(viewing, "terminal.open")}
             />
           </Suspense>
         </div>

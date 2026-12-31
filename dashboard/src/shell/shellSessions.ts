@@ -7,6 +7,7 @@
 // the view.
 
 import type { Account } from "../accounts.js";
+import { SIGNED_IN, type SignIn, SignIns } from "../signIn.js";
 import { choiceName, parseChoices, shellName, type ShellChoice, type ShellChoices } from "./shellChoices.js";
 
 export const SHELL_OP = {
@@ -80,6 +81,7 @@ export class ShellManager {
   private opened = 0;
   private choices: ShellChoices | null = null;
   private keeps = false; // the machine keeps shells running, it said
+  private readonly signIns = new SignIns((op, header, data) => this.send(op, header, data));
 
   constructor(private readonly onChange: () => void) {}
 
@@ -89,6 +91,7 @@ export class ShellManager {
   attach(sender: ShellSender | null): void {
     this.sender = sender;
     if (sender === null) {
+      this.signIns.drop();
       this.choices = null;
       for (const shell of this.shells.values()) {
         // Away too: it may drop again before the machine answered.
@@ -118,6 +121,13 @@ export class ShellManager {
   requestChoices(): void {
     this.send(SHELL_OP.list, { id: "list" });
   }
+
+  // It's offered from then on, for as long as the view is there.
+  readonly signIn: SignIn = async (account, password) => {
+    const known = await this.signIns.ask(account, password);
+    this.requestChoices();
+    return known;
+  };
 
   snapshot(): ShellInfo[] {
     return [...this.shells.values()].map(({ id, title, account, state, code, message }) => ({
@@ -238,6 +248,7 @@ export class ShellManager {
   // The view moved to another machine, or closed. The machine keeps the
   // shells or not, as it's set to; only `close` ends one for good.
   leave(): void {
+    this.signIns.drop();
     this.shells.clear();
     this.sender = null;
   }
@@ -254,6 +265,10 @@ export class ShellManager {
         return; // not a list
       }
       this.onChange();
+      return;
+    }
+    if (op === SIGNED_IN) {
+      this.signIns.handle(rawHeader);
       return;
     }
     const header = (typeof rawHeader === "object" && rawHeader !== null ? rawHeader : {}) as ReplyHeader;

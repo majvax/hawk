@@ -477,6 +477,36 @@ select {
   gap: 8px;
 }
 
+.sign-in-as {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.shell-panel > .sign-in-as,
+.files-panel > .sign-in-as {
+  padding: 14px 12px;
+}
+
+.sign-in-as .warn {
+  flex-basis: 100%;
+  color: var(--warn);
+}
+
+.shell-menu-other .sign-in-as {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.shell-menu-other .sign-in-as .input {
+  width: 100%;
+}
+
+.sign-in-as .input {
+  width: 200px;
+}
+
 .permission-accounts {
   display: grid;
   gap: 4px;
