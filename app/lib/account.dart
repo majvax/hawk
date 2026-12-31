@@ -106,7 +106,7 @@ mixin Asking<T extends StatefulWidget> on State<T> {
 
 /// A part of a page: what it's for beside it, or above when there's no room.
 class Section extends StatelessWidget {
-  const Section(this.title, {super.key, required this.about, required this.children});
+  const Section(this.title, {super.key, this.about = '', required this.children});
 
   final String title;
   final String about;
@@ -120,7 +120,7 @@ class Section extends StatelessWidget {
         spacing: 6,
         children: [
           Text(title, style: Theme.of(context).textTheme.titleMedium),
-          Text(about, style: const TextStyle(fontSize: 12, color: Hawk.fg2, height: 1.5)),
+          if (about.isNotEmpty) Text(about, style: const TextStyle(fontSize: 12, color: Hawk.fg2, height: 1.5)),
         ],
       );
       final main = Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: 12, children: children);

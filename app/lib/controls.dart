@@ -47,46 +47,84 @@ class HawkTabs<T> extends StatelessWidget {
 
 /// One of a few, all of them in sight.
 class Segmented<T> extends StatelessWidget {
-  const Segmented({super.key, required this.options, required this.value, required this.onChanged});
+  const Segmented({super.key, required this.options, required this.value, required this.onChanged})
+    : label = null,
+      refused = const {},
+      _snug = false;
 
+  /// Each as wide as its name. Those [refused] can't be picked.
+  const Segmented.snug({
+    super.key,
+    required String this.label,
+    required this.options,
+    required this.value,
+    required this.onChanged,
+    this.refused = const {},
+  }) : _snug = true;
+
+  /// What it's about, for screen readers.
+  final String? label;
   final List<Choice<T>> options;
   final T value;
+  final Set<T> refused;
   final ValueChanged<T>? onChanged;
+  final bool _snug;
 
   @override
-  Widget build(BuildContext context) => Container(
-    height: Hawk.controlHeight(context),
-    constraints: BoxConstraints(maxWidth: 120.0 * options.length),
-    decoration: BoxDecoration(border: Border.all(color: Hawk.line)),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final (option, name) in options)
-          Flexible(
-            child: Semantics(
-              inMutuallyExclusiveGroup: true,
-              checked: option == value,
-              child: Material(
-                color: option == value ? Hawk.fg : Colors.transparent,
-                child: InkWell(
-                  onTap: onChanged == null || option == value ? null : () => onChanged!(option),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    alignment: Alignment.center,
-                    child: Text(
-                      name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 12, color: option == value ? Hawk.base : Hawk.fg2),
-                    ),
-                  ),
-                ),
+  Widget build(BuildContext context) {
+    final row = Container(
+      height: Hawk.controlHeight(context),
+      constraints: _snug ? null : BoxConstraints(maxWidth: 120.0 * options.length),
+      decoration: BoxDecoration(border: Border.all(color: Hawk.line)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [for (final one in options) _snug ? _option(one) : Flexible(child: _option(one))],
+      ),
+    );
+    if (!_snug) return row;
+    return Semantics(
+      label: label,
+      container: true,
+      explicitChildNodes: true,
+      child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: row),
+    );
+  }
+
+  Widget _option(Choice<T> one) {
+    final (option, name) = one;
+    final chosen = option == value;
+    final still = onChanged == null || refused.contains(option);
+    final button = Semantics(
+      inMutuallyExclusiveGroup: true,
+      checked: chosen,
+      child: Material(
+        color: chosen ? (_snug && still ? Hawk.fg2 : Hawk.fg) : Colors.transparent,
+        child: InkWell(
+          onTap: still || chosen ? null : () => onChanged!(option),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            alignment: Alignment.center,
+            child: Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                color: chosen
+                    ? Hawk.base
+                    : _snug && still
+                    ? Hawk.fg3
+                    : Hawk.fg2,
               ),
             ),
           ),
-      ],
-    ),
-  );
+        ),
+      ),
+    );
+    return refused.contains(option)
+        ? Tooltip(message: 'Only someone at the machine can set it to this', child: button)
+        : button;
+  }
 }
 
 /// One of many.

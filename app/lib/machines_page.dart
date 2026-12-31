@@ -764,7 +764,6 @@ class _MachinesPageState extends State<MachinesPage> {
   Widget _pane(Machine machine) => MachinePage(
     key: _machinePage,
     client: widget.client,
-    account: widget.account,
     machine: machine,
     machines: _machines,
     events: _events.stream,

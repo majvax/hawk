@@ -34,16 +34,6 @@ enum _Tab {
   final String label;
 }
 
-enum _Part {
-  machine('This machine'),
-  alerts('Alerts'),
-  config('Config');
-
-  const _Part(this.label);
-
-  final String label;
-}
-
 /// A machine's own page, as in dashboard/src/pages/MachinePage.tsx: how it's
 /// doing, who has access, its settings and what happened on it. Looking at it
 /// doesn't count as watching the machine.
@@ -51,7 +41,6 @@ class MachinePage extends StatefulWidget {
   const MachinePage({
     super.key,
     required this.client,
-    required this.account,
     required this.machine,
     required this.machines,
     required this.events,
@@ -66,7 +55,6 @@ class MachinePage extends StatefulWidget {
   });
 
   final Client client;
-  final String account;
   final Machine machine;
   final List<Machine> machines;
   final Stream<AppEvent> events;
@@ -92,7 +80,12 @@ class MachinePage extends StatefulWidget {
 class MachinePageState extends State<MachinePage> {
   late final StreamSubscription<AppEvent> _events;
   _Tab _tab = _Tab.overview;
-  _Part _part = _Part.machine;
+
+  /// The settings show its alerts.
+  bool _alerts = false;
+
+  /// What there is to save of the settings.
+  final _unsaved = ValueNotifier<Unsaved?>(null);
 
   /// More of the overview.
   LiveTab? _detail;
@@ -129,30 +122,33 @@ class MachinePageState extends State<MachinePage> {
   @override
   void dispose() {
     unawaited(_events.cancel());
+    _unsaved.dispose();
     super.dispose();
   }
 
-  /// From one of the overview's details. False if it's on none.
+  /// From one of the overview's details, or the settings' alerts. False if
+  /// it's on none.
   bool back() {
+    if (_shown == _Tab.settings && _alerts) {
+      setState(() => _alerts = false);
+      return true;
+    }
     if (_shown != _Tab.overview || _detail == null) return false;
     setState(() => _detail = null);
     return true;
   }
 
-  List<_Part> get _parts => [
-    if (_machine.fleet == null || _machine.may('machine.rename') || _machine.may('machines.remove')) _Part.machine,
-    if (_machine.fleet != null) ...[
-      if (_machine.mine || (_machine.hasMetrics && _machine.may('alerts.see'))) _Part.alerts,
-      if (_machine.canSeeConfig) _Part.config,
-    ],
-  ];
+  bool get _hears => _machine.mine || (_machine.hasMetrics && _machine.may('alerts.see'));
+
+  bool get _hasSettings =>
+      _hears || _machine.canSeeConfig || _machine.may('machine.rename') || _machine.may('machines.remove');
 
   List<_Tab> get _tabs => [
     // Until it's in a fleet, there's only putting it there.
     if (_machine.fleet != null) ...[
       _Tab.overview,
       if (_machine.may('access.see') || _machine.may('access.share')) _Tab.access,
-      if (_parts.isNotEmpty) _Tab.settings,
+      if (_hasSettings) _Tab.settings,
       _Tab.activity,
     ],
   ];
@@ -197,26 +193,18 @@ class MachinePageState extends State<MachinePage> {
     final wide = MediaQuery.sizeOf(context).width >= Hawk.wide;
     final tab = _shown;
     final detail = healthOf(_machine).contains(_detail) ? _detail : null;
-    final parts = _parts;
-    final part = parts.contains(_part) ? _part : parts.firstOrNull;
+    final alerts = tab == _Tab.settings && _alerts && _hears;
     final live = switch (tab) {
       _Tab.overview => detail ?? LiveTab.overview,
-      _Tab.settings when part == _Part.alerts => LiveTab.alerts,
-      _Tab.settings when part == _Part.config => LiveTab.config,
+      _Tab.settings => alerts ? LiveTab.alerts : LiveTab.settings,
       _ => LiveTab.none,
     };
     final Widget? body = switch (tab) {
       _Tab.access => SharingPanel(client: widget.client, machine: _machine),
       _Tab.activity => ActivityList(client: widget.client, machine: _machine.id),
-      _Tab.settings when part == _Part.machine => MachineSettings(
-        client: widget.client,
-        account: widget.account,
-        machine: _machine,
-        check: widget.check,
-      ),
       _ => null,
     };
-    return SingleChildScrollView(
+    final page = SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -225,34 +213,32 @@ class MachinePageState extends State<MachinePage> {
             HawkTabs(
               tabs: [for (final tab in _tabs) (tab, tab.label)],
               selected: tab,
-              onSelect: (tab) => setState(() => _tab = tab),
+              onSelect: (tab) => setState(() {
+                _tab = tab;
+                _alerts = false;
+                _unsaved.value = null;
+              }),
             ),
           if (tab == _Tab.overview && detail != null)
             _line([
               _backTo(),
               HealthPicker(machine: _machine, value: detail, onChanged: (detail) => setState(() => _detail = detail)),
             ]),
-          if (tab == _Tab.settings && parts.length > 1)
-            _line([
-              Segmented(
-                options: [for (final part in parts) (part, part.label)],
-                value: part!,
-                onChanged: (part) => setState(() => _part = part),
-              ),
-            ]),
+          if (alerts) _line([HawkButton('‹ Settings', small: true, look: Look.ghost, onPressed: back)]),
           if (tab != _Tab.activity && tab != _Tab.access)
             if (_hint case final hint?)
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 14, 14, 0),
                 child: Text(hint, style: const TextStyle(color: Hawk.fg2, height: 1.5)),
               ),
+          if (_machine.fleet == null) NewMachine(client: widget.client, machine: _machine, check: widget.check),
           if (body != null) Padding(padding: const EdgeInsets.all(14), child: body),
           // One view for all that the machine itself tells, whatever the tab.
           if (!widget.opened && _machine.fleet != null)
             Padding(
               // Whatever comes and goes above it.
               key: const ValueKey('live'),
-              padding: EdgeInsets.all(live == LiveTab.overview || live == LiveTab.none ? 0 : 14),
+              padding: EdgeInsets.all(healthOf(_machine).contains(live) ? 14 : 0),
               child: LiveTabs(
                 client: widget.client,
                 machine: _machine,
@@ -260,6 +246,8 @@ class MachinePageState extends State<MachinePage> {
                 tab: live,
                 sampling: widget.alerts.rules(_machine.id).needSamples,
                 onLocalAlerts: widget.onLocalAlerts,
+                onAlerts: () => setState(() => _alerts = true),
+                unsaved: _unsaved,
                 overview: (metrics, note) => GlancePane(
                   machine: _machine,
                   metrics: metrics,
@@ -271,13 +259,24 @@ class MachinePageState extends State<MachinePage> {
               ),
             ),
           // Without its own alerts, there are still those of this app.
-          if (tab == _Tab.overview && detail == null && !parts.contains(_Part.alerts))
+          if (tab == _Tab.overview && detail == null && !_hears)
             _line(top: true, [
               const Text('This app can warn you while it runs.', style: TextStyle(color: Hawk.fg2)),
               HawkButton('Alerts', small: true, onPressed: widget.onLocalAlerts),
             ]),
         ],
       ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: page),
+        ValueListenableBuilder(
+          valueListenable: _unsaved,
+          builder: (_, unsaved, _) =>
+              unsaved != null && live == LiveTab.settings ? SaveBar(unsaved) : const SizedBox.shrink(),
+        ),
+      ],
     );
   }
 
