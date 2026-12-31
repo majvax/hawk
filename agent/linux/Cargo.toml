@@ -25,7 +25,8 @@ wayland-client = "0.31.15"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 wayland-protocols-misc = { version = "0.3.12", features = ["client"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
+zeroize = "1.9"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
-tokio = { version = "1.53.2", features = ["rt-multi-thread"] }
+tokio = { version = "1.53.2", features = ["rt-multi-thread", "test-util"] }

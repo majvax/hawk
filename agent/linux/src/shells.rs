@@ -16,7 +16,7 @@ use tokio::time::Instant;
 
 use hawk_client::may;
 
-use crate::access::{Access, Admission, as_account};
+use crate::access::{Access, Admission};
 use crate::account::{Account, Accounts, As, shown};
 use crate::config::Config;
 use crate::history::History;
@@ -247,6 +247,11 @@ impl Shells {
             _ => {}
         }
         let key = (who.key.clone(), header.id.clone());
+        // One they opened with a password goes on being theirs, from elsewhere too.
+        let who = &match self.shells.get(&key) {
+            Some(shell) => who.clone().with_passwords_of(&shell.owner),
+            None => who.clone(),
+        };
         let refused = self.shells.get(&key).and_then(|shell| self.refuses(who, &shell.account));
         let Some(shell) = self.shells.get_mut(&key) else {
             return if asked.op == op::ATTACH { failed("that shell has ended") } else { Vec::new() };
@@ -406,9 +411,8 @@ impl Shells {
         self.shells.retain(|_, shell| {
             let told = shell.ended.is_some() && (shell.reported || !shell.keep);
             let forgotten = shell.viewer.is_none() && shell.left_at.elapsed() > keep;
-            let needed = as_account(may::TERMINAL, &shell.account);
             let allowed = self.system || shell.account != As::System;
-            allowed && !told && !forgotten && access.ended(&shell.owner, &needed, now).is_none()
+            allowed && !told && !forgotten && access.ended(&shell.owner, may::TERMINAL, &shell.account, now).is_none()
         });
     }
 
@@ -464,6 +468,23 @@ mod tests {
 
     fn who(key: &str) -> Admission {
         admission(key, true, "")
+    }
+
+    /// What somebody may who gave this account's password.
+    #[test]
+    fn a_password_opens_an_account_until_its_taken_away() {
+        let mut guest = admission("guest", false, "terminal.open@password,screen.watch");
+        let sam = As::Named("sam".into());
+        let shells = shells(5);
+        assert!(shells.refuses(&guest, &sam).is_some());
+        guest.signed_in.insert("sam".into());
+        assert_eq!(shells.refuses(&guest, &sam), None);
+        assert!(shells.refuses(&guest, &As::Named("ana".into())).is_some());
+        assert!(shells.refuses(&guest, &As::User).is_some() && shells.refuses(&guest, &As::System).is_some());
+        assert!(!guest.may_as(may::SCRIPTS, &sam), "it's for terminals only");
+        assert!(!guest.without_passwords().may_as(may::TERMINAL, &sam));
+        guest.permissions = admission("guest", false, "screen.watch").permissions;
+        assert!(shells.refuses(&guest, &sam).is_some());
     }
 
     fn shells(keep: u64) -> Shells {

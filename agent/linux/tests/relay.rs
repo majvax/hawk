@@ -933,6 +933,16 @@ impl Viewer {
     }
 }
 
+impl Viewer {
+    /// What's wrong with a password, if something is.
+    async fn sign_in(&mut self, account: &str, password: &str) -> Value {
+        self.ask(64, json!({ "id": "sign-in", "account": account }), password.as_bytes()).await;
+        let answer = self.about("sign-in").await;
+        assert_eq!((answer.op, &answer.header["account"]), (65, &json!(account)));
+        answer.header["problem"].clone()
+    }
+}
+
 /// Installs the service on this very computer, and removes it: only for one
 /// that's thrown away afterwards, such as CI's.
 #[tokio::test(flavor = "multi_thread")]
@@ -999,6 +1009,29 @@ async fn a_service_through_a_real_relay() {
         assert!(viewer.typed("k", "user", "id").await.contains("nobody is signed in"));
     }
     assert!(viewer.typed("l", "account:root", "id").await.contains("no account of that name"));
+
+    // The computer itself says whether a password is right.
+    let secret = "it's a \"right\" one $9";
+    let made = format!("useradd -m -s /bin/bash hawk-try && echo 'hawk-try:{}' | chpasswd", secret.replace('\'', r"'\''"));
+    assert!(Process::new("sh").args(["-c", &made]).status().unwrap().success());
+    assert_eq!(viewer.sign_in("account:hawk-try", secret).await, Value::Null);
+    // All at once, as a refusal takes a while; and as long for a name nobody has.
+    let asked = std::time::Instant::now();
+    let wrong = [("account:hawk-try", "a wrong one"), ("account:root", secret), ("account:hawk-tri", secret)];
+    for (account, password) in wrong {
+        viewer.ask(64, json!({ "id": account, "account": account }), password.as_bytes()).await;
+    }
+    for _ in wrong {
+        let answer = viewer.shell().await;
+        let after = asked.elapsed().as_secs_f32();
+        let problem = answer.header["problem"].as_str().unwrap_or_default();
+        assert!(answer.op == 65 && problem.contains("password is wrong"), "{}", answer.header);
+        assert!((6.9..7.9).contains(&after), "{} was refused after {after} s", answer.header);
+    }
+    assert!(viewer.sign_in("system", secret).await.as_str().unwrap().contains("by its name"));
+    let log = Process::new("journalctl").args(["-u", "hawk-agent", "-o", "cat"]).output().unwrap().stdout;
+    assert!(!String::from_utf8_lossy(&log).contains("right"), "a password in the log");
+    Process::new("userdel").args(["-r", "hawk-try"]).output().unwrap();
 
     // Root's are the owner's once somebody at the computer says so.
     assert!(viewer.typed("d", "system", "id").await.contains("config doesn't allow"));

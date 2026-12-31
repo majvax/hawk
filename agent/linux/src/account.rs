@@ -252,7 +252,8 @@ impl Accounts {
             people.extend(theirs.map(|account| (account.name.clone(), account)));
         }
         // Of the ones that aren't in the file, those they were given.
-        for name in who.permissions.iter().filter_map(|permission| permission.split_once("@account:")).map(|(_, name)| name) {
+        let given = who.permissions.iter().filter_map(|permission| permission.split_once("@account:")).map(|(_, name)| name);
+        for name in given.chain(who.signed_in.iter().map(String::as_str)) {
             if !people.contains_key(name) && let Some(account) = self.named(name) {
                 people.insert(name.to_owned(), account);
             }

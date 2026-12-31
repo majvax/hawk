@@ -17,7 +17,7 @@ use hawk_client::statement::Signed;
 use hawk_client::tls::{self, Pin};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
-use tokio::sync::mpsc::{Receiver, unbounded_channel};
+use tokio::sync::mpsc::{Receiver, UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep, timeout};
 use tokio_tungstenite::tungstenite::{Message as Frame, protocol::frame::coding::CloseCode};
@@ -33,6 +33,7 @@ use crate::screen::input::{self, Held, Input};
 use crate::screen::{Event, Rate};
 use crate::scripts::{self, Scripts};
 use crate::shells::{Reply, Shells};
+use crate::sign_in::{self, Checked, SignIns};
 use crate::state::{Folder, Machine};
 use crate::transfers::Files;
 use crate::waiting::{self, Left};
@@ -325,6 +326,7 @@ pub struct Agent {
     files: Option<Files>,
     desk: Desk,
     metrics: Option<Metrics>,
+    sign_ins: SignIns,
 }
 
 /// The stream's presets, as in agent/windows/service/quality.hpp.
@@ -364,6 +366,8 @@ struct Views {
     counting: HashSet<u64>,
     /// Where processes are listed to, for this connection's viewers.
     lists: Lists,
+    /// Where it's said what came of their passwords.
+    checked: UnboundedSender<Checked>,
 }
 
 fn preset(name: &str) -> Option<(&'static str, Rate)> {
@@ -371,7 +375,7 @@ fn preset(name: &str) -> Option<(&'static str, Rate)> {
 }
 
 impl Views {
-    fn new(screen: bool, metrics: bool, config: &Config, lists: Lists) -> Self {
+    fn new(screen: bool, metrics: bool, config: &Config, lists: Lists, checked: UnboundedSender<Checked>) -> Self {
         let allows = Allows { screen, metrics, shells: config.shells(), files: config.files() };
         let (preset, rate) = preset(config.quality()).unwrap_or(PRESETS[0]);
         Self {
@@ -390,6 +394,7 @@ impl Views {
             held: HashMap::new(),
             counting: HashSet::new(),
             lists,
+            checked,
         }
     }
 
@@ -470,8 +475,10 @@ impl Agent {
         let config = file.within(&access.above(unix_seconds()));
         let shells = Shells::new(accounts.clone(), &config);
         let (built, scripts, files, metrics) = (None, None, None, None);
-        let mut agent =
-            Self { folder, machine, relay, file, config, access, accounts, built, shells, scripts, files, desk, metrics };
+        let sign_ins = SignIns::default();
+        let mut agent = Self {
+            folder, machine, relay, file, config, access, accounts, built, shells, scripts, files, desk, metrics, sign_ins,
+        };
         agent.tighten();
         Ok(agent)
     }
@@ -671,7 +678,8 @@ impl Agent {
         tracing::info!("connected to {}", self.relay);
 
         let (lists, mut listed) = unbounded_channel();
-        let mut views = Views::new(screen, self.metrics.is_some(), &self.config, lists);
+        let (checked, mut passwords) = unbounded_channel();
+        let mut views = Views::new(screen, self.metrics.is_some(), &self.config, lists, checked);
         let mut filed = self.files.as_ref().map(Files::connect);
         let mut samples = self.metrics.as_ref().map(|metrics| metrics.samples.clone());
         let mut noticed = self.metrics.as_ref().map(|metrics| metrics.noticed.clone());
@@ -696,6 +704,14 @@ impl Agent {
                     send(&mut link, &mut views.hub, Channel::Shell, replies).await?;
                 }
                 reply = next_file(&mut filed) => send(&mut link, &mut views.hub, Channel::File, [reply]).await?,
+                Some(checked) = passwords.recv() => {
+                    if checked.outcome.is_ok() {
+                        self.sign_ins.was_right(&checked.person);
+                        views.hub.signed_in(checked.viewer, &checked.person, &checked.account);
+                    }
+                    tracing::info!("viewer {} signing in to {}: {:?}", checked.viewer, checked.account, checked.outcome);
+                    send(&mut link, &mut views.hub, checked.channel, [(checked.viewer, checked.reply())]).await?;
+                }
                 Some(list) = listed.recv() => send(&mut link, &mut views.hub, Channel::Metrics, [list]).await?,
                 sample = next_sample(&mut samples), if !views.counting.is_empty() => {
                     let hub = &views.hub;
@@ -828,6 +844,10 @@ impl Agent {
             }
             Command::File { viewer, sealed } => {
                 let Some(message) = hub.open(viewer, Channel::File, &sealed) else { return Ok(()) };
+                if message.op == sign_in::op::SIGN_IN {
+                    self.sign_in(views, viewer, Channel::File, message);
+                    return Ok(());
+                }
                 if let (Some(files), Some(who)) = (&self.files, self.now(hub, viewer)) {
                     let person = fingerprint(&from_base64(&who.key).unwrap_or_default());
                     if let Some(answer) = files.handle(viewer, &who, person, message) {
@@ -838,6 +858,10 @@ impl Agent {
             }
             Command::Shell { viewer, sealed } => {
                 let Some(message) = hub.open(viewer, Channel::Shell, &sealed) else { return Ok(()) };
+                if message.op == sign_in::op::SIGN_IN {
+                    self.sign_in(views, viewer, Channel::Shell, message);
+                    return Ok(());
+                }
                 let Some(who) = self.now(hub, viewer) else { return Ok(()) };
                 let replies = match (&mut self.scripts, message.op) {
                     (Some(scripts), scripts::op::RUN..=scripts::op::SCRIPT) => scripts.handle(viewer, &who, message),
@@ -914,6 +938,13 @@ impl Agent {
                 Ok(())
             }
             Command::Challenge { .. } | Command::Enrolled { .. } | Command::Join { .. } | Command::Other(_) => Ok(()),
+        }
+    }
+
+    /// The answer comes once it's checked.
+    fn sign_in(&mut self, views: &Views, viewer: u64, channel: Channel, message: Message) {
+        if let Some(who) = self.now(&views.hub, viewer) {
+            self.sign_ins.check((viewer, channel), &who, &self.accounts, message, views.checked.clone());
         }
     }
 

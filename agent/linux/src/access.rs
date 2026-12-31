@@ -89,6 +89,8 @@ pub struct Admission {
     visits: Vec<Visit>,
     /// Nothing is left when they do.
     pub once: bool,
+    /// The accounts they signed in to with a password, by name (`sign_in`).
+    pub signed_in: BTreeSet<String>,
 }
 
 /// A permission that's as one of the computer's accounts.
@@ -102,7 +104,22 @@ impl Admission {
     }
 
     pub fn may_as(&self, permission: &str, account: &As) -> bool {
-        self.may(&as_account(permission, account))
+        let signed_in = matches!(account, As::Named(name) if self.signed_in.contains(name));
+        self.may(&as_account(permission, account)) || signed_in && self.may(&format!("{permission}@password"))
+    }
+
+    /// With those of `other` too, who is the same person.
+    #[must_use]
+    pub fn with_passwords_of(mut self, other: &Self) -> Self {
+        self.signed_in.extend(other.signed_in.iter().cloned());
+        self
+    }
+
+    /// The same without the accounts they signed in to: for what is done once
+    /// they're gone.
+    #[must_use]
+    pub fn without_passwords(&self) -> Self {
+        Self { signed_in: BTreeSet::new(), ..self.clone() }
     }
 }
 
@@ -272,13 +289,14 @@ impl Access {
 
     /// The same for someone who is: this visit isn't over.
     pub fn again(&self, who: &Admission, now: i64) -> Result<Admission, &'static str> {
-        self.standing(&who.key, &who.visits, now)
+        let now = self.standing(&who.key, &who.visits, now)?;
+        Ok(Admission { signed_in: who.signed_in.clone(), ..now })
     }
 
     /// Why someone let in earlier may not do this any more, if so.
-    pub fn ended(&self, who: &Admission, permission: &str, now: i64) -> Option<&'static str> {
+    pub fn ended(&self, who: &Admission, permission: &str, account: &As, now: i64) -> Option<&'static str> {
         match self.again(who, now) {
-            Ok(now) if now.may(permission) => None,
+            Ok(now) if now.may_as(permission, account) => None,
             Ok(_) => Some(TAKEN_AWAY),
             Err(why) => Some(why),
         }
@@ -313,7 +331,7 @@ impl Access {
         }
         // A new one is somebody new here, for as long as that waits.
         let owner = person == self.fleet.owner && permissions == Permissions::everything();
-        Ok(Admission { key: person.to_owned(), owner, permissions, visits, once })
+        Ok(Admission { key: person.to_owned(), owner, permissions, visits, once, signed_in: BTreeSet::new() })
     }
 
     /// What someone has by `fleet`, the shares among it that end with this
@@ -370,10 +388,19 @@ pub mod tests {
         to_base64(of.public_key())
     }
 
+    /// [`Access::ended`], for what's as no account of the computer's.
+    fn ended(access: &Access, who: &Admission, permission: &str, now: i64) -> Option<&'static str> {
+        match access.again(who, now) {
+            Ok(now) if now.may(permission) => None,
+            Ok(_) => Some(TAKEN_AWAY),
+            Err(why) => Some(why),
+        }
+    }
+
     /// Someone let in by hand.
     pub fn admission(key: &str, owner: bool, permissions: &str) -> Admission {
         let permissions = if owner { Permissions::everything() } else { Permissions::parse(permissions).unwrap() };
-        Admission { key: key.into(), owner, permissions, visits: Vec::new(), once: false }
+        Admission { key: key.into(), owner, permissions, visits: Vec::new(), once: false, signed_in: BTreeSet::new() }
     }
 
     impl Home {
@@ -444,11 +471,11 @@ pub mod tests {
 
         // Something is taken away, then all of it.
         home.share(&guest, "screen.watch", &[]);
-        assert_eq!(home.access.ended(&who, "screen.watch", NOW), None);
-        assert_eq!(home.access.ended(&who, "terminal.open@user", NOW), Some(TAKEN_AWAY));
+        assert_eq!(ended(&home.access, &who, "screen.watch", NOW), None);
+        assert_eq!(ended(&home.access, &who, "terminal.open@user", NOW), Some(TAKEN_AWAY));
         let id = home.access.fleet.groups.keys().next().unwrap().clone();
         home.change("remove-group", &[("id", &id)]);
-        assert_eq!(home.access.ended(&who, "screen.watch", NOW), Some(NO_ACCESS));
+        assert_eq!(ended(&home.access, &who, "screen.watch", NOW), Some(NO_ACCESS));
 
         // In a fleet with the machine under another key, nobody has anything.
         home.change("remove-machine", &[("id", "m1")]);
@@ -466,8 +493,8 @@ pub mod tests {
         let who = home.admit(&guest).unwrap();
         let person = key(&guest);
         assert_eq!(home.access.who(&person, NOW - 1), Err(NO_ACCESS));
-        assert_eq!(home.access.ended(&who, "screen.watch", NOW + 8), None);
-        assert_eq!(home.access.ended(&who, "screen.watch", NOW + 9), Some(NO_ACCESS));
+        assert_eq!(ended(&home.access, &who, "screen.watch", NOW + 8), None);
+        assert_eq!(ended(&home.access, &who, "screen.watch", NOW + 9), Some(NO_ACCESS));
     }
 
     #[test]
@@ -514,7 +541,7 @@ pub mod tests {
         let change = home.sign("rename-fleet", &[("id", "home"), ("name", "Ours")]);
         assert_eq!(home.access.admit(&owner, 4, NOW), (Err(CATCHING_UP), true));
         assert_eq!(home.access.admit(&person, 0, NOW).0, Err(CATCHING_UP));
-        assert_eq!(home.access.ended(&inside, "screen.watch", NOW), Some(CATCHING_UP));
+        assert_eq!(ended(&home.access, &inside, "screen.watch", NOW), Some(CATCHING_UP));
         // Nor after a restart.
         let notes = serde_json::from_str(&serde_json::to_string(&home.access.notes).unwrap()).unwrap();
         let mut again = Access::new("m1".into(), key(&home.machine), &home.changes, notes, AT_ONCE).unwrap();
@@ -536,7 +563,7 @@ pub mod tests {
         assert!(!home.access.left(&who, NOW + 30), "it was used the first time");
         assert_eq!(home.access.who(&person, NOW + VISIT_GRACE + 1), Err(NO_ACCESS));
         // Whoever is still here from another window stays until they leave.
-        assert_eq!(home.access.ended(&who, "screen.watch", NOW + 500), None);
+        assert_eq!(ended(&home.access, &who, "screen.watch", NOW + 500), None);
         // Shared again, it's one more.
         home.share(&guest, "screen.watch", &[("once", "1")]);
         assert!(home.access.who(&person, NOW + 500).is_ok());
