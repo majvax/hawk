@@ -5,6 +5,15 @@ Each release's section becomes its release notes (see
 
 ## Unreleased
 
+- **Machines have pages now**, in the dashboard and the app. *Machines* shows them all, as an
+  **Overview** with their charts or as a **List** grouped by fleet or tag, and finds those that
+  **need attention**. Press one for its own page: its numbers, busiest processes and hardware,
+  who may use it, its settings, its activity, and **Power** without connecting first. Looking at
+  it isn't watching, and nobody is told you're connected.
+- **A terminal without the screen.** **Terminal** and **Files** open those alone: the machine
+  captures nothing and sends no picture. In the dashboard, **Screen**, **Terminal** and **Files**
+  show side by side, each turned on or off as you like. Update the relay, the dashboard and the
+  app together.
 - **A new app** for Windows, Linux and Android, in place of the desktop app. It isn't a web
   page any more: it draws the screen with the graphics card, keeps you signed in with the
   system's own store for secrets, and does everything the dashboard does except passkeys.

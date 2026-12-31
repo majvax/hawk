@@ -55,7 +55,7 @@ terminal … on 2 machines.* If you have two-factor on, it can ask for a fresh c
 ## Own permissions only
 
 Some machines aren't for everyone above: a director's laptop, or an office that looks after
-itself. Open the fleet, or the machine's **Sharing** tab, and tick **Own permissions only**
+itself. Open the fleet, or the machine's **Access** tab, and tick **Own permissions only**
 under **Permissions from above**. Groups that cover what it's in then don't reach it any
 more, nor do groups you make later.
 
@@ -85,7 +85,7 @@ everywhere, with one change.
 - **What the nearest fleet says counts.** Paris can say something else than Example Ltd.
   What no fleet sets is each machine's own, from its [config file](/docs/machine-config).
 - **It counts more than the machine's file**, and goes back to that once the fleet no
-  longer says anything. The machine's **Config** tab marks it with the fleet's name.
+  longer says anything. The machine's **Settings** mark it with the fleet's name.
 - **Before you save, a sentence says what it does**, and to how many machines: *Terminals on,
   for 500 machines.*
 - **Machines follow within seconds**, or when they're next online. Nothing restarts.

@@ -2,7 +2,7 @@
 
 *Status: built.*
 
-Built: the machine's **Config** tab shows its `config.toml` as a form. The
+Built: the machine's **Settings** show its `config.toml` as a form. The
 schema lives in one place, `settings()` in `agent/windows/service/config.cpp`: each
 setting's type (on/off, a whole number in a range, one of a list, text),
 its default, one line of help, whether it applies live or at the next

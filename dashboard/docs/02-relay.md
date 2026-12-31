@@ -843,7 +843,7 @@ access waits or has to be accepted.
   talk people into opening their computers.
 - **It's a recommendation.** Whoever installs can choose otherwise, and sees what comes from
   the relay.
-- Machines you already have keep their settings. Their Config tab
+- Machines you already have keep their settings. Their settings
   [lists](/docs/machine-config#more-than-recommended) what's looser.
 
 To decide for machines instead of recommending, use the

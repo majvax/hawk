@@ -1,13 +1,13 @@
 # Analytics
 
-A machine's **Analytics** and **Processes** tabs show its health: what
-it's busy with, how full it is, and what's running. Its **Inventory** tab
-shows [what's in it](#whats-in-a-machine). They work without watching the
-screen.
+A machine's page shows its health: what it's busy with, how full it is, and
+what's running. **Analytics** opens all its charts, **All** its processes, and
+**Hardware and programs** [what's in it](#whats-in-a-machine). They work without
+watching the screen.
 
 ## All your machines at once
 
-**Overview**, the first page, shows every machine together:
+**Overview**, under *Machines*, shows every machine together:
 
 ![The overview: totals, a lane of charts for each machine, and their disks](images/overview.png)
 
@@ -23,7 +23,7 @@ screen.
 On a phone each machine's charts are under its name.
 
 The numbers come from each machine while the page is open, end to end
-encrypted as in its **Analytics** tab: the relay passes them on and can't
+encrypted as on its own page: the relay passes them on and can't
 read them. This starts no screen capture, and doesn't count as watching the
 machine. A machine shared with you shows its numbers if its owner ticked
 **Numbers**, and its owner sees in the activity log that you looked. It needs
@@ -51,7 +51,7 @@ them is in its [config file](/docs/machine-config#metrics), as on Windows.
 
 ## What's in a machine
 
-The **Inventory** tab lists what a machine is made of (maker and model,
+**Hardware and programs**, on its page, lists what a machine is made of (maker and model,
 processor, memory, graphics cards, disks, firmware) and the programs
 installed on it, with their version, size and when they were installed:
 
@@ -64,7 +64,7 @@ installed on it, with their version, size and when they were installed:
   or apt says so.
 - **Save as CSV** puts the programs on show in a file for a spreadsheet.
 
-The machine reads all this when you open the tab, and sends it to you
+The machine reads all this when you open it, and sends it to you
 encrypted. The relay can't read it, and it isn't kept anywhere. Whoever may
 see a machine's analytics may see this too.
 
@@ -103,7 +103,7 @@ screen reader gives the current, lowest and highest values.
 
 ## Ending a process
 
-In the **Processes** tab, **End** stops a process, as Task Manager's
+In the list of processes, **End** stops a process, as Task Manager's
 **End task** does: anything unsaved in it is lost. On Linux the process is
 asked to end (`SIGTERM`), and may take a moment to. It asks you first,
 naming the process and its PID.
@@ -148,9 +148,9 @@ anyone is looking. That takes two steps.
 
 **Send a test** tells you at once whether it works.
 
-**2. Say what's worth telling**, on the machine's **Alerts** tab:
+**2. Say what's worth telling**, in the machine's **Settings**, under **Alerts**:
 
-<img src="images/alerts.png" alt="A machine's Alerts tab: offline for five minutes tells the phone, so does the processor over 90% for a minute, a full drive tells everyone, and what happened lately" />
+<img src="images/alerts.png" alt="A machine's alerts: offline for five minutes tells the phone, so does the processor over 90% for a minute, a full drive tells everyone, and what happened lately" />
 
 - **Offline** for a number of minutes. The server notices this one, so it can
   be set while the machine is off;
@@ -158,8 +158,8 @@ anyone is looking. That takes two steps.
   limit for a number of seconds;
 - **A drive's free space** under a percentage.
 
-Each one goes by the ways you tick, and the tab lists the last hundred things
-that happened. Only the machine's owner has this tab. The machine has to be up
+Each one goes by the ways you tick, and the page lists the last hundred things
+that happened. Only the machine's owner has it. The machine has to be up
 to date, and online to change anything but **Offline**. One that loses its
 connection keeps the last twenty alerts and sends them once it's back.
 
@@ -195,8 +195,8 @@ minutes.
 ### On an Android phone
 
 In the app, open **Settings**, then **Alerts**, and press **Tell this phone**.
-It's then one of your ways to be told, to tick on each machine's **Alerts**
-tab, and it hears from your relay with the app closed and after a restart too.
+It's then one of your ways to be told, to tick in each machine's
+**Alerts**, and it hears from your relay with the app closed and after a restart too.
 
 <img src="images/phone-alerts.png" width="300" alt="The app's alert settings on a phone that's being told, with a button to let it run in the background" />
 
@@ -211,8 +211,8 @@ tab, and it hears from your relay with the app closed and after a restart too.
 
 ### In the browser
 
-**Set up**, at the bottom of that tab, has your browser warn you as well, on
-the page. On a machine shared with you it's **Alerts** at the top. The same
+**Set up**, at the bottom of a machine's **Alerts**, has your browser warn you as well, on
+the page. On a machine shared with you it's **Alerts** on its page. The same
 rules can be set there:
 
 - **CPU** over a percentage for a number of seconds;
@@ -239,7 +239,7 @@ their own.
 ## Privacy
 
 The machine samples itself and keeps the history on its own disk. When you
-open the tab, your browser asks the machine for it over the same
+open the page, your browser asks the machine for it over the same
 end-to-end encrypted session as the screen: the relay passes it on without
 being able to read it, and stores none of it.
 

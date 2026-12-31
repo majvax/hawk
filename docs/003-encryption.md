@@ -89,7 +89,8 @@ fleet's list in `client/src/fleet.rs`, `dashboard/src/security/fleet.ts` and
   request, one a second per dashboard.
 - **Without the screen**, a viewer never gets the
   stream key, and the relay neither starts capture for them nor forwards
-  them frames.
+  them frames. One who may watch and turned the screen off has the key, so it can be
+  turned on again without another join; the relay treats them the same meanwhile.
 - **Limits:** the relay can still refuse service, see who watches what and
   when, and keep a machine from hearing of newer changes, though a share still ends when
   it was due to. A dashboard served by a compromised relay could be

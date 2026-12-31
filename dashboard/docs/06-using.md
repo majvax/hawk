@@ -1,47 +1,71 @@
 # Using a machine
 
-**Machines** lists your machines and the ones shared with you, online or
-not. Select one to open it. Its tabs depend on what you're allowed to do:
+**Machines** shows your machines and the ones shared with you, online or not. The switch
+beside the title chooses how, and your browser remembers it:
 
-| Tab | Who gets it |
-|---|---|
-| **Screen** | Who may watch the screen |
-| **Terminal** | Who may open one |
-| **Files** | Who may see the drop folder, get files or send them |
-| **Analytics**, **Processes**, **Inventory** | Who may see that part of its health |
-| **Config** | Who may see its config |
-| **Alerts** | Who may see them. The owner chooses who's told |
-| **Sharing** | Who may see who has access, or share it |
-| **Machine** | Who may rename or remove it |
+- **Overview**: [all of them at once](/docs/analytics#all-your-machines-at-once), with their
+  charts and disks.
+- **List**: a line for each, grouped by fleet, by tag or not at all.
+
+![The list of machines grouped by tag, each with its processor and memory, and buttons for a terminal and to connect](images/machine-list.png)
+
+**Connect** opens a machine's screen, and **Terminal** a shell on it. Press its name
+for [its page](#a-machines-page).
+
+## Finding one among many
+
+**Find a machine** looks for words in names, owners and tags. The buttons beside it narrow
+the machines down, in the overview and the list alike:
+
+- **Needs attention**: those with an alert from this browser, with a change that
+  [waits](/docs/machine-config#new-access), or that aren't in your fleet yet;
+- **Offline**;
+- each of your **tags**. Press another to narrow it further.
+
+**Show all** brings back the rest.
+
+Give a machine **tags** on its page, with **+ Tag**: up to 12, and pressing one takes it
+off. They're your own, on shared machines too: the owner and the others it's shared with
+don't see them. The relay keeps them next to the machine's name, so whoever runs it can
+read both.
+
+## A machine's page
+
+![A machine's page: buttons to connect, open a terminal, see its files or its power menu, then its numbers, its busiest processes and what it is](images/machine-page.png)
+
+At the top, **Connect**, **Terminal** and **Files** [open it](#watching-and-control), and
+**Power** [restarts it and the like](#power). Below:
+
+| Tab | What's there | Who gets it |
+|---|---|---|
+| **Overview** | Its numbers, busiest processes, hardware and [analytics](/docs/analytics) | Everyone, with the parts of its health they may see |
+| **Access** | Who may use it, and [sharing it](/docs/sharing) | Who may see who has access, or share it |
+| **Settings** | Its [config](/docs/machine-config#from-the-dashboard), its [alerts](/docs/analytics#alerts), its name, and removing it | Who may see or change one of them |
+| **Activity** | What was done on it | Everyone: their own, or everybody's for who may see it |
 
 A machine's owner has all of them. On another, it's what's ticked in your
 [share](/docs/sharing) and your [groups](/docs/fleets).
 
+Looking at the page isn't watching: the machine captures nothing, and nobody is told that
+you're connected. Its activity still says you looked. If your share is for one visit, the
+page asks before it uses it up.
+
 The connection to each machine is encrypted end to end before anything
-shows. If it can't be secured, the dashboard says why instead of showing
-the screen.
-
-## Many machines
-
-Give machines **tags** to group them: open one and press **+ Tag** under its
-name. A machine can have up to 12, and pressing one takes it off.
-
-![The machine list with the tag Servers chosen: two machines, and an overview of just those two](images/tags.png)
-
-Press a tag above the list to see only the machines that have it; press
-another to narrow it further. **Find a machine** looks for words in names,
-owners and tags. The overview follows, so its totals, graphs and disks are
-those of the machines you chose. **Show all**, under the list, brings back the rest.
-
-Tags are your own, on shared machines too: the owner and the others it's
-shared with don't see them. The relay keeps them next to the machine's name,
-so whoever runs it can read both.
+shows. If it can't be secured, the dashboard says why.
 
 ## Watching and control
 
-The screen starts streaming as soon as you open it.
+**Connect** starts the screen. **Screen**, **Terminal** and **Files**, at the top, show or
+hide each part, side by side:
 
-![A machine open on its Screen tab: its state, the tabs, and the live picture with its toolbar](images/live-view.png)
+![A machine that's open: its screen on the left with its toolbar, a terminal on the right, and the buttons to show or hide each](images/live-view.png)
+
+- **A terminal or files alone** need no screen. Open the machine with **Terminal** or
+  **Files**, or turn **Screen** off: the machine then stops capturing for you, and no
+  picture is sent. Turn it on at any time, and your terminals go on.
+- In the app, one part shows at a time.
+- **Disconnect** ends it. The arrow beside the machine's name goes back to its page and
+  leaves it open.
 
 To use the mouse and keyboard, **click the screen**. Click outside it,
 or press **Release**, to take them back. If the button says **Confirm to
@@ -228,7 +252,8 @@ machine older than this dashboard has no button until it's updated.
 
 ## Power
 
-Under **More ▾**, above the screen (needs control, and a fresh code):
+Under **Power** on the machine's page, or **More ▾** above its screen (needs a permission
+for each, and a fresh code):
 
 ![The Power part of the More menu, from Send Ctrl+Alt+Del to Shut down, asking for a second click on Sleep](images/power-menu.png)
 
@@ -285,13 +310,13 @@ to a program that takes files. The machine's pointer follows yours while you
 drag. This needs control, on a Windows machine and a dashboard new enough for
 it. On [Linux](/docs/machine#files) they go to the drop folder.
 
-**Send files** in the *Files* tab, or dropping them on it, puts them in the
+**Send files** beside the machine's files, or dropping them there, puts them in the
 machine's drop folder (`Hawk` in the signed-in user's downloads, unless the config
-says otherwise). The tab also lists what's in that folder, to download. If you may use
+says otherwise). It also lists what's in that folder, to download. If you may use
 other accounts, **Whose files** chooses whose folder it is. For an account you use with its
 password, choose **Another account, with its password…**
 
-![The Files tab: two files dropped where they were let go, the same two kept in the drop folder because what was there takes no files, and the folder's files to download](images/files.png)
+![A machine's files: two dropped where they were let go, the same two kept in the drop folder because what was there takes no files, and the folder's files to download](images/files.png)
 
 - Files dropped on the screen stay in the drop folder, and you're told, if
   what's there takes none, if another window or folder is there by the time
@@ -299,7 +324,7 @@ password, choose **Another account, with its password…**
   they go without *Drop files on the screen*.
 - **Whole folders** can be dropped too. They arrive under their name, with
   everything in them, once all of it is there. One that stays in the drop folder
-  isn't listed in the tab, and can't be downloaded.
+  isn't listed, and can't be downloaded.
 - A program run as administrator takes no files that way, as when you drag
   from Explorer.
 - Dropped onto another drive, they're copied: the drop folder keeps its own.

@@ -75,7 +75,7 @@ lines if a change didn't take.
 
 ## A fleet's setting doesn't reach a machine
 
-Look at the machine's **Config** tab:
+Look at the machine's **Settings**, under **Config**:
 
 - **Only at the machine**: it doesn't let terminals, files and the like be turned on from
   afar. Someone has to [allow that there](/docs/machine-config#letting-people-do-more-from-afar).

@@ -230,12 +230,12 @@ An account that has `sudo` without a password is as good as root.
 
 ### Files
 
-The *Files* tab sends files to the machine, and downloads those in its drop
+**Files** sends files to the machine, and downloads those in its drop
 folder: `Hawk`, in the downloads of the signed-in user, or of the account you choose
-under **Whose files**. Drop files or whole folders on
-the tab, or press **Send files**. It works without a desktop too.
+under **Whose files**. Drop files or whole folders
+there, or press **Send files**. It works without a desktop too.
 
-![The Files tab of a Linux server: a file and a folder just sent, and the files to download](images/linux-files.png)
+![The files of a Linux server: a file and a folder just sent, and the files to download](images/linux-files.png)
 
 They're off until you turn them on: `sudo ./hawk-agent install --files on`, or
 `enabled = true` under [`[[files]]`](/docs/machine-config#files).
@@ -285,7 +285,7 @@ desktop by itself once you sign in, within 15 seconds.
 What viewers may do is decided on the machine, by the same
 [config file](/docs/machine-config#on-linux) as on Windows, with the same
 defaults and the same locked settings. It's `/etc/hawk-agent/config.toml`, which
-only root can change, and those who may see and change it in the **Config** tab.
+only root can change, and those who may see and change it in the machine's **Settings**.
 
 To turn shells on, set `enabled = true` under `[[shell]]`, then restart it:
 
@@ -293,7 +293,7 @@ To turn shells on, set `enabled = true` under `[[shell]]`, then restart it:
 sudo systemctl restart hawk-agent
 ```
 
-![A Linux machine's Config tab, with what its fleets decide and the locked settings marked](images/linux-config.png)
+![A Linux machine's config, with what its fleets decide and the locked settings marked](images/linux-config.png)
 
 ### Good to know
 
@@ -339,7 +339,7 @@ the PC can change what the machine allows.
 
 ## Removing or moving a machine
 
-- **Remove** it from the dashboard (*Machine* tab, for the owner and those with *Remove machines*): the relay
+- **Remove** it from the dashboard (in its *Settings*, for the owner and those with *Remove machines*): the relay
   forgets its key, disconnects it, and everyone it was shared with loses
   it.
 - **Uninstall** it on the PC: *Settings → Apps → Hawk Agent*,

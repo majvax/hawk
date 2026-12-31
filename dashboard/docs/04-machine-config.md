@@ -16,7 +16,7 @@ Restart-Service HawkAgent
 ```
 
 It can also be changed from the dashboard, in the machine's
-**Config** tab (see [below](/docs/machine-config#from-the-dashboard)), or for many machines
+**Settings** (see [below](/docs/machine-config#from-the-dashboard)), or for many machines
 at once, with the [settings of their fleet](/docs/fleets#settings). Neither needs a restart.
 
 With no file, every feature has its defaults: sound **on**, clipboard
@@ -86,7 +86,7 @@ keep_minutes = 480       # how long a shell goes on after its viewer leaves
 enabled = true           # scripts, where shells are on
 
 [[metrics]]
-enabled = true           # the Analytics, Processes and Inventory tabs
+enabled = true           # analytics, processes, hardware and programs
 history_days = 7         # how long the machine keeps its history, 1 to 90
 
 [[remote]]
@@ -100,7 +100,7 @@ keys = ["shell.command", "files.drop_dir", "relay.url", "update.manifest_url", "
 
 ## From the dashboard
 
-The machine's **Config** tab shows this file as a form, with each
+The machine's **Settings** show this file as a form, under **Config**, with each
 setting's default and a line about it. It needs a live connection to the
 machine, and a machine whose agent is new enough (older ones don't show
 it).
@@ -117,17 +117,17 @@ it).
 - A setting marked with a fleet's name, such as **From Paris**, is
   [decided there](/docs/fleets#settings). What the file says about it doesn't count
   meanwhile, and can't be changed here.
-- If the file was edited on the machine since the tab loaded it, the
-  change is refused and the tab shows the file as it is now.
+- If the file was edited on the machine since the page loaded it, the
+  change is refused and the page shows the file as it is now.
 
 ### More than recommended
 
-At the top, the tab lists what lets people do more than Hawk recommends, or than your
+At the top, it lists what lets people do more than Hawk recommends, or than your
 [relay](/docs/relay#recommend-settings-for-new-machines) does, and what that opens. **Set to
 off** beside it puts it back; then **Save**. It's only a reminder: if you want terminals on,
 leave them on. What a fleet decides isn't listed, since it was agreed to there.
 
-![A machine's Config tab, listing terminals, files and all screens as more than recommended, each with a button to set it back](images/looser.png)
+![A machine's config, listing terminals, files and all screens as more than recommended, each with a button to set it back](images/looser.png)
 
 ## Letting people do more from afar
 
@@ -144,9 +144,9 @@ loosen = "auto"          # auto | wait | machine
 ```
 
 - **`machine`**, the default: only someone at the machine can turn them on, with this file or
-  `hawk-setup`. The Config tab marks them **Only at the machine**.
+  `hawk-setup`. Its settings mark them **Only at the machine**.
 - **`wait`**: the machine's [fleet](/docs/fleets#settings) can, and it counts a day later. Until
-  then it can be [stopped](#what-waits). The Config tab marks them **By its fleet, or there**.
+  then it can be [stopped](#what-waits). Its settings mark them **By its fleet, or there**.
 - **`auto`**: from the dashboard and the machine's fleet too, by its owner and those with
   *Loosen settings* ticked. That's for a company's machines, which nobody wants to visit
   one by one.
@@ -187,7 +187,7 @@ setup window.
 
 - **Everyone who could stop it is told**, by the ways their
   [alerts](/docs/analytics#alerts) go, or by email.
-- **It's listed under Waiting**, on the fleet's page and in the machine's **Sharing** tab, with
+- **It's listed under Waiting**, on the fleet's page and in the machine's **Access** tab, with
   who it's from and when it counts.
 - **To stop it, take it back:** end the share, take them out of the group, or change the
   setting back.
