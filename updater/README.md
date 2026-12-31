@@ -1,8 +1,8 @@
 # Updater
 
 `hawk-update` is the library that finds, verifies and downloads Hawk
-releases. `hawk-setup` uses it for every install and update. The desktop app
-uses Tauri's updater instead, against the same feed and key.
+releases. `hawk-setup` uses it for every install and update, and the
+[app](../app/README.md) for its own.
 
 - **A feed** is a JSON manifest per channel (`hawk-stable.json`,
   `hawk-beta.json`) with a minisign signature beside it. The manifest lists

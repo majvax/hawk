@@ -1,6 +1,6 @@
 # Certificates
 
-Browsers, the desktop app and machines reach the relay over HTTPS, so it
+Browsers, Hawk's app and machines reach the relay over HTTPS, so it
 needs a certificate. Which way to get one depends on what else runs on the
 server, and on whether the internet can reach it.
 
@@ -235,8 +235,9 @@ machines have its pin.
 
 ## Self-signed
 
-For a LAN, or to try things out. Machines accept it by its pin. Browsers
-warn until it's trusted on each computer, and the desktop app refuses it.
+For a LAN, or to try things out. Machines accept it by its pin, and so
+does Hawk's app: enter it under **Relay pin** when you sign in. Browsers warn
+until it's trusted on each computer.
 
 ```sh
 hawk-setup install relay --public-url https://192.168.1.20 --tls self-signed

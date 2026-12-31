@@ -5,6 +5,15 @@ Each release's section becomes its release notes (see
 
 ## Unreleased
 
+- **A new app** for Windows, Linux and Android, in place of the desktop app. It isn't a web
+  page any more: it draws the screen with the graphics card, keeps you signed in with the
+  system's own store for secrets, and does everything the dashboard does except passkeys.
+  On Windows it installs without an administrator. It **updates itself**: it tells you, or
+  fetches the new version as you work and installs it when you close the app. It takes a
+  self-signed relay's pin too. **Uninstall the old one first:** nothing is moved over, and it
+  can't update itself to the new one. Android isn't in the releases yet. Relays no longer
+  let the old app in: a new install leaves `tauri.localhost` out of `HAWK_ALLOWED_ORIGINS`.
+  See [Updates](/docs/updates#the-app).
 - **One name for each part.** What runs on a machine is now the **agent**,
   `hawk-agent`, on Windows as on Linux: it was `hawk-service` there. *Shell only*
   shares are called *Terminal only*. **On Windows, start over:** uninstall with the

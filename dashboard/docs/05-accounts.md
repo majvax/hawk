@@ -114,7 +114,7 @@ You can have up to 8 second factors, passkeys and apps together, and any
 of them works. Adding or removing one signs out your other sessions, and
 needs your password (the first) or a fresh second factor (later ones).
 
-**Passkeys don't work in the desktop app**, and on a dashboard hosted
+**Passkeys don't work in Hawk's app**, nor on a dashboard hosted
 away from the relay's domain (see
 [Running the relay](/docs/relay#passkeys)): there, sign in with a code. If
 you use the app, keep an authenticator app as well, or your recovery
@@ -144,7 +144,7 @@ says so). Only do it on a browser that's yours.
 - Changing your password, or adding or removing a second factor, forgets
   them all.
 
-It isn't offered in the desktop app, or on a dashboard hosted away from the
+It isn't offered in Hawk's app, or on a dashboard hosted away from the
 relay: the browser can't keep it safe from other scripts there.
 
 ### Confirming sensitive actions

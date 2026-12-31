@@ -325,7 +325,7 @@ sudo systemctl restart hawk-agent
 
 | Path | What |
 |---|---|
-| `C:\Program Files\Hawk\Agent` | The agent, its capture helper and hawk-setup. (`C:\Program Files\Hawk` itself is the desktop app's.) |
+| `C:\Program Files\Hawk\Agent` | The agent, its capture helper and hawk-setup. |
 | `C:\ProgramData\HawkAgent\hawk-agent.log` | The agent's log. It has no console window; look here. |
 | `C:\ProgramData\HawkAgent\config.toml` | What the machine allows. See [Machine config file](/docs/machine-config). |
 | `C:\ProgramData\HawkAgent\machine.txt` | Which machine it enrolled as, and its key's name. Not secret. |

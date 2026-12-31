@@ -1,9 +1,7 @@
-# Native app
+# App
 
-The app that's to take the place of the [Tauri one](../desktop-app/README.md),
-in Flutter, for Android, Windows and Linux (see
-[issue #3](https://github.com/majvax/hawk/issues/3)). It isn't released yet.
-It signs in and stays signed in, lists your machines and adds new ones, shows one's screen with
+Hawk's app for Windows, Linux and Android, in Flutter. Everything the web
+dashboard does, it does too, except passkeys. It signs in and stays signed in, lists your machines and adds new ones, shows one's screen with
 its sound and lets you control it, opens terminals on it, and sends and fetches
 files.
 
@@ -30,6 +28,8 @@ files.
 | `lib/add_machine.dart`, `lib/enrollment.dart` | Adding a machine, as in `dashboard/src/pages/Machines.tsx` and `dashboard/src/setupFile.ts`: change them together |
 | `lib/admin_page.dart` | The relay's accounts, for its admin, as in `dashboard/src/pages/Admin.tsx`: change them together |
 | `lib/settings_page.dart`, `lib/two_factor.dart`, `lib/banners.dart` | The account, as in `dashboard/src/pages/Settings.tsx`, `TwoFactor.tsx` and `SignIns.tsx`: change them together |
+| `lib/app_updates.dart`, `rust/src/update.rs` | The app's own updates, from the [release feed](../updater/README.md) |
+| `linux/packaging/`, `windows/installer.nsi`, `windows/package.ps1` | The AppImage and archive, and the installer |
 | `lib/kept.dart` | What's kept between runs |
 | `test/` | Every screen, against a pretend relay |
 | `lib/src/rust/`, `rust/src/frb_generated.rs` | Made by flutter_rust_bridge from `rust/src/api.rs` |
@@ -163,7 +163,7 @@ else.
 The relay's admin also has *Admin*: links to invite people, who has an account, whether everyone needs two-factor, and
 what happened on the relay. It doesn't give access to anyone's machines.
 
-An invite link opens in a browser: making an account isn't in the app yet.
+An invite link opens in a browser, or paste it in the app: *I have an invite* when signing in.
 
 ## Touch
 
@@ -329,7 +329,7 @@ flutter build windows --release                                   # on Windows, 
 flutter build linux --release                                     # with clang, cmake, ninja, and GTK 3's and ALSA's headers
 ```
 
-CI builds all three, and keeps them with each run to download and try.
+CI builds all three, and keeps the packages with each run to download and try.
 
 `flutter test` checks the screens. To look at them too:
 
@@ -344,6 +344,14 @@ cargo install flutter_rust_bridge_codegen --version 2.13.0 --locked
 flutter_rust_bridge_codegen generate
 ```
 
+## Its own updates
+
+![The app says that a new version is out, and has its settings for updates below](../dashboard/docs/images/app-updates.png)
+
+`rust/src/update.rs` finds, checks and fetches a release with [hawk-update](../updater/README.md), as every other part
+does. Then the AppImage is replaced by the new one, or the installer runs again, which waits for the app to close. Both
+only ever need the person's own rights. From a package or a folder, the app only says that there's a new version.
+
 ## The numbers above the picture
 
 In a wide window:
@@ -357,7 +365,7 @@ In a wide window:
   is quiet.
 
 None is the whole delay, from the machine's screen to this one. To compare that
-with the Tauri app, run a millisecond clock on the machine, and film its screen
+with another way in, run a millisecond clock on the machine, and film its screen
 and the app's together.
 
 On Linux it was measured in December 2026, from a pretend machine sending a picture
@@ -367,11 +375,10 @@ i7-1360P with a 60 Hz output, about 140 pictures each.
 | | Median | 95% within |
 |---|---|---|
 | This app | 21-22 ms | 38-41 ms |
-| The Tauri app (WebKitGTK) | 95-102 ms | 111-116 ms |
+| The Tauri app it replaced (WebKitGTK) | 95-102 ms | 111-116 ms |
 | The web dashboard in Chromium | 17 ms | 28-30 ms |
 
-On Windows the Tauri app runs on Chromium's engine, so expect it to be nearer
-the last line there. That's still to measure.
+On Windows it's still to measure.
 
 ## Not there yet
 

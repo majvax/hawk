@@ -14,8 +14,8 @@ through it is encrypted end to end.
 2. **Agent**: a service on each machine you want to reach. It starts at boot, and
    shows the screen through a helper in the signed-in user's session while someone
    watches.
-3. **Dashboard**: where you sign in, watch, control and share machines, in a
-   browser or as a desktop app.
+3. **Dashboard**: where you sign in, watch, control and share machines, in any
+   browser. Hawk's **app** does the same on Windows, Linux and Android.
 
 ## Quick start
 
@@ -34,10 +34,11 @@ dashboard, or in [dashboard/docs](dashboard/docs).
    ```powershell
    hawk-setup install agent --relay relay.example.com --pin <pin> --code <code>
    ```
-4. **Desktop app** (optional; any browser does the same at the relay's address), then enter the relay's address. A relay installed by hawk-setup accepts the app out of the box.
-   * **Windows:** `hawk-setup install app`, or `hawk-app-<version>-windows-x64-setup.exe` from the release.
+4. **App** (optional; any browser does the same at the relay's address), then enter the relay's address, and its pin if its certificate is self-signed. It updates itself, checking each release's signature.
+   * **Windows:** `hawk-setup install app`, or `hawk-app-<version>-windows-x64-setup.exe` from the release. It needs no administrator.
    * **Arch Linux:** download the release's `PKGBUILD` into an empty folder, then `makepkg -si`. pacman updates it with the next release's `PKGBUILD`.
-   * **Other Linux:** `hawk-app-<version>-linux-x64.AppImage`: `chmod +x` and run it. It updates itself. AppImages need FUSE 2 (`libfuse2`, or `fuse2` on Arch).
+   * **Other Linux:** `hawk-app-<version>-linux-x64.AppImage`: `chmod +x` and run it. It shows screens with your system's FFmpeg (`ffmpeg`), and GTK 3.
+   * **Android:** not released yet; each change's build has a test APK.
 
 Releases aren't signed with a Windows code-signing certificate, so SmartScreen warns on the first run. What protects the install is hawk-setup's own check: everything it installs must match a manifest signed with the project's key (`minisign.pub`).
 
@@ -48,9 +49,8 @@ Releases aren't signed with a Windows code-signing certificate, so SmartScreen w
 | [relay/](relay/README.md) | The server browsers and machines connect to | Rust |
 | [dashboard/](dashboard/README.md) | The web UI, the user docs, and the setup window's page | TypeScript, React |
 | [agent/](agent/README.md) | `hawk-agent`, what runs on a machine: [for Windows](agent/windows/README.md) and [for Linux](agent/linux/README.md) | C++, Rust |
-| [desktop-app/](desktop-app/README.md) | The dashboard in a native window | Rust, Tauri |
-| [client/](client/README.md) | The client side without a UI, for the native apps | Rust |
-| [app/](app/README.md) | The native app, not released yet: Android, Windows and Linux | Dart (Flutter), Rust |
+| [client/](client/README.md) | The client side without a UI, for the app | Rust |
+| [app/](app/README.md) | The app: Windows, Linux and Android | Dart (Flutter), Rust |
 | [setup/](setup/README.md) | `hawk-setup`, both command line and window | Rust, Tauri |
 | [updater/](updater/README.md) | The signed-update library | Rust |
 | [scripts/](scripts/README.md) | Versioning, release tooling, running a build of the Windows agent | Python, PowerShell |
@@ -80,11 +80,12 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md). Changes are in
 | Part | Toolchain | From the repository's root |
 |---|---|---|
 | Machine | MSYS2 UCRT64, or mingw-w64 on Linux | `cmake -S agent/windows -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build` (into `bin/`) |
-| Relay, installer, desktop app | Rust (stable), one Cargo workspace | `cargo build --release -p hawk-relay` / `-p hawk-setup` / `-p hawk-app` |
+| Relay, installer | Rust (stable), one Cargo workspace | `cargo build --release -p hawk-relay` / `-p hawk-setup` |
+| App | Flutter and Rust | `cd app && flutter build linux` / `windows` / `apk` |
 | Dashboard | bun | `cd dashboard && bun install && bun run build` |
 
-The desktop app and hawk-setup's window embed a build of the dashboard, so
-that comes first: see their READMEs. To run a relay and dashboard for
+hawk-setup's window embeds a page of the dashboard's, so that comes first: see
+[setup/](setup/README.md). To run a relay and dashboard for
 development, see [relay/README.md](relay/README.md#development).
 
 ## License
