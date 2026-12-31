@@ -1,5 +1,5 @@
 // hawk-setup's window (setup/src/gui.rs): installs the
-// agent or the desktop app, and updates or removes what's there. Every
+// agent or the app, and updates or removes what's there. Every
 // action is a command in gui.rs, the same code the command line runs; its
 // progress arrives as "progress" events, one line at a time.
 
@@ -370,18 +370,18 @@ function Home({
               className="link"
               onClick={() =>
                 void work(
-                  "Installing the desktop app",
+                  "Installing the app",
                   invoke("install_app"),
                   "Installed. Start Hawk from the Start menu.",
                 )
               }
             >
-              Install the desktop app
+              Install Hawk's app
             </button>
             .
           </>
         ) : (
-          <>Desktop app {status.app} is installed; it updates itself.</>
+          <>Hawk's app {status.app} is installed; it updates itself.</>
         )}
       </p>
     </Panel>

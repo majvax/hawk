@@ -590,8 +590,7 @@ pub struct InstallOptions {
     /// proxy or a port forward).
     pub listen_port: Option<u16>,
     pub tls: Tls,
-    /// Other origins allowed to use the relay (the desktop app, a hosted
-    /// dashboard).
+    /// Other origins allowed to use the relay (a hosted dashboard).
     pub origins: Vec<String>,
     pub mail: Mail,
     pub policy: Option<String>,
@@ -656,7 +655,7 @@ fn merged_env(ours: &[(&str, String)], dropped: &[&str], before: &[(String, Stri
         "# Hawk relay settings (see the relay docs). Restart after a change:\n\
          #   systemctl restart hawk-relay\n\
          # HOST [::] is IPv6 and IPv4 both (a name with an AAAA record needs both).\n\
-         # HAWK_ALLOWED_ORIGINS: the desktop app, and any separately hosted dashboard.\n",
+         # HAWK_ALLOWED_ORIGINS: any separately hosted dashboard.\n",
     );
     let kept: Vec<&(String, String)> = before
         .iter()
@@ -757,9 +756,6 @@ fn settings_line(settings: &Values) -> String {
     let differs = |(id, value): &(&String, &String)| ALL.iter().any(|setting| setting.id == **id && setting.hawk != **value);
     write_list(&settings.iter().filter(differs).map(|(id, value)| (id.clone(), value.clone())).collect())
 }
-
-/// The desktop app's origins: on Windows, then macOS and Linux.
-pub const APP_ORIGINS: [&str; 2] = ["http://tauri.localhost", "tauri://localhost"];
 
 pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     report.step("Checking this server");
@@ -881,8 +877,8 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     }
     if options.tls == Tls::SelfSigned {
         report.warn(
-            "The certificate is self-signed: browsers warn until it's accepted, and the desktop app can't connect \
-             to it. Use --tls letsencrypt with a domain for both.",
+            "The certificate is self-signed: browsers warn until it's accepted. Hawk's app takes the pin instead. \
+             With a domain, --tls letsencrypt needs neither.",
         );
     }
     report.detail(format!("Manage it with: sudo {INSTALL_DIR}/hawk-relay manage"));
@@ -1018,11 +1014,6 @@ fn put_in_place(
     if origins.is_empty() {
         let kept = before.setting("HAWK_ALLOWED_ORIGINS").unwrap_or_default();
         origins.extend(kept.split(',').map(|origin| origin.trim().to_owned()).filter(|origin| !origin.is_empty()));
-    }
-    for origin in APP_ORIGINS {
-        if !origins.iter().any(|known| known == origin) {
-            origins.push(origin.to_owned());
-        }
     }
     let behind_proxy = options.tls == Tls::Proxy;
     // Changed by hand, it stays so, but not from behind a proxy to in front

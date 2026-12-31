@@ -18,8 +18,8 @@
 //! disabling the account, forgets every browser; ending a session forgets
 //! the one it was on.
 //!
-//! Only for dashboards on the relay's own origin. One served elsewhere (the
-//! desktop app) gets no cookies from the relay, and would have to keep the
+//! Only for dashboards on the relay's own origin. One served elsewhere, and
+//! Hawk's app, gets no cookies from the relay, and would have to keep the
 //! token where any script on its page can read it.
 
 use axum::Json;
@@ -481,9 +481,9 @@ mod tests {
     #[tokio::test]
     async fn a_dashboard_served_elsewhere_is_not_trusted() {
         let (mut state, _events) = state().await;
-        state.allowed_origins = std::sync::Arc::new(AllowedOrigins::parse("http://tauri.localhost").unwrap());
+        state.allowed_origins = std::sync::Arc::new(AllowedOrigins::parse("https://dash.example.com").unwrap());
         let mut app = Browser::new(1);
-        app.headers.insert(header::ORIGIN, "http://tauri.localhost".parse().unwrap());
+        app.headers.insert(header::ORIGIN, "https://dash.example.com".parse().unwrap());
         assert_eq!(app.password(&state).await["rememberDays"], Value::Null);
         assert!(app.sign_in(&state, 0, true).await.is_none());
         let left = state.db.call(|conn| db::list_trusted_devices(conn, 1, 0, 0)).await.unwrap();

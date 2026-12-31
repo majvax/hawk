@@ -166,8 +166,8 @@ export function PasskeyOption({ onUse }: { onUse: () => Promise<void> }): JSX.El
 export function PasskeyElsewhere(): JSX.Element {
   return (
     <p className="field-hint">
-      Your passkey can't be used here (the desktop app, or a dashboard outside this relay's domain): enter a code from
-      your authenticator app or a recovery code, or open the dashboard in a browser.
+      Your passkey can't be used here: this dashboard is outside the relay's domain. Enter a code from your
+      authenticator app or a recovery code, or open the dashboard at the relay's own address.
     </p>
   );
 }

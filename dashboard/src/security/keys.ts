@@ -127,8 +127,8 @@ export type LoginStep =
       finish: (code: string, remember: boolean) => Promise<Entered>;
       withPasskey: ((remember: boolean) => Promise<Entered>) | null;
       rememberDays: number | null; // for how long it can be; null if it can't
-      // The account has a passkey, but not one this page can use (the
-      // desktop app, a dashboard outside the relay's domain).
+      // The account has a passkey, but not one this page can use (a
+      // dashboard outside the relay's domain).
       passkeyElsewhere: boolean;
     };
 

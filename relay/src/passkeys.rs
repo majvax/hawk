@@ -2479,7 +2479,7 @@ mod tests {
 
     #[test]
     fn config_defaults_and_checks() {
-        let allowed = AllowedOrigins::parse("https://dash.example.com, http://tauri.localhost, https://you.github.io")
+        let allowed = AllowedOrigins::parse("https://dash.example.com, http://dash.localhost, https://you.github.io")
             .unwrap();
         let config = PasskeyConfig::parse("https://relay.example.com:8443", &allowed, None, None).unwrap().unwrap();
         assert_eq!(config.rp_id, "relay.example.com");

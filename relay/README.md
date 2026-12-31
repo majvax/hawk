@@ -70,8 +70,8 @@ Configuration is by environment variable: `HOST` (default `127.0.0.1`),
 `secret.key` beside the database), `PUBLIC_URL` (the address people reach
 the dashboard at, used in links the relay logs and emails), `HAWK_SMTP_URL`
 and `HAWK_MAIL_FROM` (see [Email](../docs/001-authentication.md#email)), `HAWK_ALLOWED_ORIGINS` (other
-origins that may sign in with bearer tokens: the desktop app and any
-separately hosted dashboard, comma separated), `HAWK_WEBAUTHN_RP_ID` and
+origins that may sign in with bearer tokens: any separately hosted
+dashboard, comma separated), `HAWK_WEBAUTHN_RP_ID` and
 `HAWK_WEBAUTHN_ORIGINS` (where passkeys work; see
 [Passkeys](../docs/001-authentication.md#passkeys)),
 `HAWK_TRUSTED_PROXIES` and `HAWK_PROXY_HOPS` (which reverse proxies are

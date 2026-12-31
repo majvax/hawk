@@ -1086,7 +1086,7 @@ impl Wizard {
             Item::Provider(Provider::Cloudflare) => "Cloudflare",
             Item::Provider(Provider::File) => "Another provider, with a settings file",
             Item::Certificate(Certificate::Proxy) => "Behind nginx, Caddy or another proxy, which has it",
-            Item::Certificate(Certificate::SelfSigned) => "Self-signed: browsers warn, and the desktop app refuses it",
+            Item::Certificate(Certificate::SelfSigned) => "Self-signed: browsers warn, and Hawk's app takes its pin",
             Item::Certificate(Certificate::Own) => "I have my own files",
             Item::Pages(Frontend::DASHBOARD) => "The dashboard, to use your PCs from a browser",
             Item::Pages(Frontend::WEBSITE) => "The website: what Hawk is, and its docs",
@@ -1413,7 +1413,7 @@ fn files(cert: &Path, key: &Path, host: &str) -> Vec<Check> {
     vec![if relay::covers(&found, host) {
         Check::ok(format!("The certificate is for {host}, and the key is its own"))
     } else {
-        Check::warn(format!("The certificate isn't for {host}: browsers and the desktop app will refuse it"))
+        Check::warn(format!("The certificate isn't for {host}: browsers will refuse it"))
     }]
 }
 

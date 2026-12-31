@@ -11,7 +11,6 @@ import { ScriptsPage } from "./pages/Scripts.js";
 import { SettingsPage } from "./pages/Settings.js";
 import { SignInBanner, useSignInAlerts } from "./pages/SignIns.js";
 import { MfaSetupPage } from "./pages/TwoFactor.js";
-import { type AppUpdate, installAppUpdate, onAppUpdate } from "./desktop.js";
 import { STANDALONE, activeRelay, checkRelayProtocol, docsUrl, leaveRelay, relayIsTls } from "./relay.js";
 import { hasFeature } from "./protocol.js";
 import { mayRunScripts } from "./permissions.js";
@@ -166,10 +165,6 @@ function Console({
   useEffect(() => {
     void checkRelayProtocol().then(setMismatch);
   }, []);
-  // The desktop app found a newer release of itself at start.
-  const [appUpdate, setAppUpdate] = useState<AppUpdate | null>(null);
-  const [installing, setInstalling] = useState(false);
-  useEffect(() => onAppUpdate(setAppUpdate), []);
   const signIns = useSignInAlerts();
   // Owned here rather than by the machines page so the status bar can show
   // the relay link from any tab, and a live view survives switching tabs.
@@ -241,25 +236,6 @@ function Console({
         {mismatch !== null && (
           <div className="banner" role="alert">
             <span>{mismatch}</span>
-          </div>
-        )}
-        {appUpdate !== null && mismatch === null && (
-          <div className="banner" role="status">
-            <span>
-              Hawk {appUpdate.version} is available (you have {appUpdate.current}). Installing it restarts the app, so
-              finish what you're watching first.
-            </span>
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={installing}
-              onClick={() => {
-                setInstalling(true);
-                installAppUpdate().catch(() => setInstalling(false));
-              }}
-            >
-              {installing ? "Installing…" : "Install and restart"}
-            </button>
           </div>
         )}
         <CompanyBanner

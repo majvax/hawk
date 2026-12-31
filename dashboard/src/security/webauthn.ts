@@ -132,7 +132,6 @@ export function hostWithin(hostname: string, rpId: string): boolean {
 }
 
 export interface PasskeyEnvironment {
-  inApp: boolean;
   hostname: string;
   secure: boolean;
   supported: boolean;
@@ -140,7 +139,6 @@ export interface PasskeyEnvironment {
 
 function environment(): PasskeyEnvironment {
   return {
-    inApp: "__TAURI_INTERNALS__" in window, // as desktop.ts tells
     hostname: window.location.hostname,
     secure: window.isSecureContext,
     supported: typeof window.PublicKeyCredential === "function" && navigator.credentials !== undefined,
@@ -148,11 +146,9 @@ function environment(): PasskeyEnvironment {
 }
 
 // Whether to offer passkeys here at all: the relay has them on (`rpId`), this
-// browser has WebAuthn, and this page is under the RP ID. Never in the
-// desktop app: its page lives at tauri.localhost (or tauri://localhost),
-// which no relay's passkeys can be bound to.
+// browser has WebAuthn, and this page is under the RP ID.
 export function passkeysUsable(rpId: string | null, env: PasskeyEnvironment = environment()): boolean {
-  return rpId !== null && !env.inApp && env.secure && env.supported && hostWithin(env.hostname, rpId);
+  return rpId !== null && env.secure && env.supported && hostWithin(env.hostname, rpId);
 }
 
 // Thrown when the user closed the browser's prompt, or let it time out.

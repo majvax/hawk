@@ -1,6 +1,6 @@
 //! hawk-setup: installs, updates and removes Hawk.
 //!
-//! One program for every part: the agent and the desktop app on
+//! One program for every part: the agent and the app on
 //! Windows, the relay on Linux. Without arguments on Windows it opens a
 //! window that walks through the same steps; with a command it's a plain
 //! command-line tool that never opens a window, for scripts and servers.
@@ -214,7 +214,7 @@ enum InstallPart {
         #[arg(long)]
         key: Option<PathBuf>,
         /// Other origins allowed to use the relay (a separately hosted
-        /// dashboard). The desktop app is always allowed.
+        /// dashboard).
         #[arg(long = "origin")]
         origins: Vec<String>,
         /// Mail server, to verify addresses and send security notices.
@@ -253,7 +253,7 @@ enum InstallPart {
         #[command(flatten)]
         source: SourceArgs,
     },
-    /// The desktop dashboard app (Windows).
+    /// Hawk's app, to view and control machines from this PC (Windows).
     App {
         #[command(flatten)]
         source: SourceArgs,
@@ -634,7 +634,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
         #[allow(unreachable_patterns)]
         InstallPart::Relay { .. } => Err(unsupported("relay (it runs on Linux)")),
         #[allow(unreachable_patterns)]
-        InstallPart::App { .. } => Err(unsupported("desktop app")),
+        InstallPart::App { .. } => Err(unsupported("app this way (on Linux, download it from the release)")),
     }
 }
 
@@ -709,7 +709,7 @@ fn status(json: bool) -> Result<(), String> {
         } else {
             println!("  not installed");
         }
-        println!("Desktop app");
+        println!("App");
         println!("  {}", app.map_or_else(|| "not installed".to_owned(), |version| format!("version   {version}")));
     }
     #[cfg(unix)]

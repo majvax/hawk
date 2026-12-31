@@ -6,7 +6,6 @@
 !Cargo.lock
 !updater
 !setup
-!desktop-app
 !client
 !agent/linux
 !app/rust

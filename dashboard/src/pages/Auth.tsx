@@ -185,8 +185,7 @@ export function LoginPage({
   );
 }
 
-// A standalone dashboard (the desktop app, a static host) asks which relay
-// to use. The relay's owner has to list this dashboard's origin in
+// A standalone dashboard (on a static host) asks which relay to use. The relay's owner has to list this dashboard's origin in
 // HAWK_ALLOWED_ORIGINS for it to answer.
 export function RelayPage(): JSX.Element {
   const [address, setAddress] = useState("");

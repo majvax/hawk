@@ -8,7 +8,7 @@ base="${1:-/}"
 cd "$(dirname "$0")/../dashboard"
 
 HAWK_BASE="$base" VITE_HAWK_DASHBOARD="${base}dashboard/" bun run build:website --outDir ../dist-pages
-VITE_HAWK_DOCS="${base}docs" bun run build:app --base "${base}dashboard/" --outDir dist-pages/dashboard
+VITE_HAWK_DOCS="${base}docs" bun run build:standalone --base "${base}dashboard/" --outDir dist-pages/dashboard
 
 # A static host only answers for files, so each address of the site is one.
 cd dist-pages
