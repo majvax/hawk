@@ -70,7 +70,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppEvent dco_decode_app_event(dynamic raw);
 
   @protected
+  AppUpdate dco_decode_app_update(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
+
+  @protected
+  AppUpdate dco_decode_box_autoadd_app_update(dynamic raw);
 
   @protected
   Company dco_decode_box_autoadd_company(dynamic raw);
@@ -107,6 +113,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Stats dco_decode_box_autoadd_stats(dynamic raw);
+
+  @protected
+  UpdateFeed dco_decode_box_autoadd_update_feed(dynamic raw);
 
   @protected
   WaitingScripts dco_decode_box_autoadd_waiting_scripts(dynamic raw);
@@ -270,6 +279,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
+  AppUpdate? dco_decode_opt_box_autoadd_app_update(dynamic raw);
+
+  @protected
   Company? dco_decode_opt_box_autoadd_company(dynamic raw);
 
   @protected
@@ -369,6 +381,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void dco_decode_unit(dynamic raw);
 
   @protected
+  UpdateFeed dco_decode_update_feed(dynamic raw);
+
+  @protected
+  UpdatesBy dco_decode_updates_by(dynamic raw);
+
+  @protected
   BigInt dco_decode_usize(dynamic raw);
 
   @protected
@@ -439,7 +457,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppEvent sse_decode_app_event(SseDeserializer deserializer);
 
   @protected
+  AppUpdate sse_decode_app_update(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
+
+  @protected
+  AppUpdate sse_decode_box_autoadd_app_update(SseDeserializer deserializer);
 
   @protected
   Company sse_decode_box_autoadd_company(SseDeserializer deserializer);
@@ -478,6 +502,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   Stats sse_decode_box_autoadd_stats(SseDeserializer deserializer);
+
+  @protected
+  UpdateFeed sse_decode_box_autoadd_update_feed(SseDeserializer deserializer);
 
   @protected
   WaitingScripts sse_decode_box_autoadd_waiting_scripts(
@@ -657,6 +684,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
+  AppUpdate? sse_decode_opt_box_autoadd_app_update(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   Company? sse_decode_opt_box_autoadd_company(SseDeserializer deserializer);
 
   @protected
@@ -770,6 +802,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_decode_unit(SseDeserializer deserializer);
 
   @protected
+  UpdateFeed sse_decode_update_feed(SseDeserializer deserializer);
+
+  @protected
+  UpdatesBy sse_decode_updates_by(SseDeserializer deserializer);
+
+  @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
@@ -851,7 +889,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_app_event(AppEvent self, SseSerializer serializer);
 
   @protected
+  void sse_encode_app_update(AppUpdate self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_app_update(
+    AppUpdate self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_company(Company self, SseSerializer serializer);
@@ -906,6 +953,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_box_autoadd_stats(Stats self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_box_autoadd_update_feed(
+    UpdateFeed self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_box_autoadd_waiting_scripts(
@@ -1118,6 +1171,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
+  void sse_encode_opt_box_autoadd_app_update(
+    AppUpdate? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_company(
     Company? self,
     SseSerializer serializer,
@@ -1245,6 +1304,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_unit(void self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_update_feed(UpdateFeed self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_updates_by(UpdatesBy self, SseSerializer serializer);
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);

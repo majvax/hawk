@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'account.dart';
+import 'app_updates.dart';
 import 'joining.dart';
 import 'kept.dart';
 import 'machines_page.dart';
@@ -210,8 +211,15 @@ class _SignInPageState extends State<SignInPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: LayoutBuilder(
-        builder: (context, constraints) => constraints.maxWidth >= Hawk.wide ? _sideBySide() : _stacked(),
+      body: Column(
+        children: [
+          const UpdateNotice(),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) => constraints.maxWidth >= Hawk.wide ? _sideBySide() : _stacked(),
+            ),
+          ),
+        ],
       ),
     );
   }

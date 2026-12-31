@@ -10,7 +10,7 @@ import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'api.freezed.dart';
 
 // These functions are ignored because they are not marked as `pub`: `change`, `chord`, `files`, `fleet_shown`, `identity`, `input`, `learn`, `list`, `lock`, `metrics_header`, `own_list`, `settings`, `to_give`, `unix_seconds`, `with`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
@@ -18,6 +18,28 @@ Future<String?> loadKept() => RustLib.instance.api.crateApiLoadKept();
 /// In the system's store for secrets, in place of what was there.
 Future<void> keep({required String value}) =>
     RustLib.instance.api.crateApiKeep(value: value);
+
+String appVersion() => RustLib.instance.api.crateApiAppVersion();
+
+UpdatesBy updatesBy() => RustLib.instance.api.crateApiUpdatesBy();
+
+/// None if this is the newest one.
+Future<AppUpdate?> findAppUpdate({required UpdateFeed feed}) =>
+    RustLib.instance.api.crateApiFindAppUpdate(feed: feed);
+
+/// Fetches it and checks it. Nothing is changed yet.
+Future<void> fetchAppUpdate({
+  required UpdateFeed feed,
+  required String version,
+}) => RustLib.instance.api.crateApiFetchAppUpdate(feed: feed, version: version);
+
+/// Puts what was fetched in place. The app has to close right after.
+void installAppUpdate({required bool restart}) =>
+    RustLib.instance.api.crateApiInstallAppUpdate(restart: restart);
+
+/// In the browser; only `https`.
+void openLink({required String link}) =>
+    RustLib.instance.api.crateApiOpenLink(link: link);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Client>>
 abstract class Client implements RustOpaqueInterface {
@@ -587,6 +609,27 @@ sealed class AppEvent with _$AppEvent {
     required String reason,
     required bool over,
   }) = AppEvent_SignedOut;
+}
+
+/// A newer version of the app.
+class AppUpdate {
+  final String version;
+
+  /// A page about it.
+  final String? notes;
+
+  const AppUpdate({required this.version, this.notes});
+
+  @override
+  int get hashCode => version.hashCode ^ notes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppUpdate &&
+          runtimeType == other.runtimeType &&
+          version == other.version &&
+          notes == other.notes;
 }
 
 /// The one a relay was set up for.
@@ -1976,6 +2019,43 @@ enum TransferState {
   done,
   failed,
   cancelled,
+}
+
+/// Where releases are told of. What's empty is as this app was built.
+class UpdateFeed {
+  /// `stable` or `beta`.
+  final String channel;
+  final String url;
+
+  /// What releases are signed with.
+  final String publicKey;
+
+  const UpdateFeed({
+    required this.channel,
+    required this.url,
+    required this.publicKey,
+  });
+
+  @override
+  int get hashCode => channel.hashCode ^ url.hashCode ^ publicKey.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UpdateFeed &&
+          runtimeType == other.runtimeType &&
+          channel == other.channel &&
+          url == other.url &&
+          publicKey == other.publicKey;
+}
+
+/// Who puts a new version of the app in place.
+enum UpdatesBy {
+  itself,
+  packageManager,
+
+  /// Whoever unpacked it.
+  hand,
 }
 
 /// A change to its fleet that lets people do more on a machine, which it waits

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'account.dart';
+import 'app_updates.dart';
 import 'format.dart';
 import 'groups.dart';
 import 'main.dart';
@@ -122,6 +123,7 @@ class _BannersState extends State<Banners> with Asking {
   @override
   Widget build(BuildContext context) => Column(
     children: [
+      const UpdateNotice(),
       if ((_company, widget.account) case (final company?, Account(:final email)))
         Notice(
           'This relay is for ${company.name}: make its fleet${withSites(company.sites)}, for its machines. '

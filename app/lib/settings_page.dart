@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'account.dart';
 import 'activity.dart';
+import 'app_updates.dart';
 import 'controls.dart';
 import 'format.dart';
 import 'kept.dart';
@@ -75,6 +76,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const Divider(height: 1),
           const _AccentSection(),
+          if (AppUpdates.here) const UpdateSection(),
           Section(
             'Identity key',
             about:

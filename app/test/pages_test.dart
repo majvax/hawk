@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hawk/alerts.dart';
+import 'package:hawk/app_updates.dart';
 import 'package:hawk/chart.dart';
 import 'package:hawk/controls.dart';
 import 'package:hawk/fleet_settings_block.dart';
@@ -94,8 +95,12 @@ void main() {
     await Future.wait([sans.load(), mono.load(), icons.load()]);
   });
 
+  late FakeUpdater updater;
   setUp(() {
     kept = Kept(FakeVault());
+    updater = FakeUpdater();
+    updates = AppUpdates(updater, every: null);
+    addTearDown(() => updates.dispose());
     Hawk.look.value = Hawk.accents.first.$1;
   });
 
@@ -142,6 +147,63 @@ void main() {
       await picture(tester, 'sign-in-$name-${debugDefaultTargetPlatformOverride!.name}');
     }
   }, variant: both);
+
+  for (final (name, size) in [('phone', phone), ('desktop', desktop)]) {
+    testWidgets('a new version is told of, and installed when asked, on a $name', (tester) async {
+      sized(tester, size);
+      updater.next = const AppUpdate(version: '1.1.0', notes: 'https://example.com/v1.1.0');
+      await tester.pumpWidget(const HawkApp());
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Hawk 1.1.0 is out; you have 1.0.0.'), findsOneWidget);
+      expect(find.text('LOG IN'), findsOneWidget);
+      await press(tester, 'WHAT\'S NEW');
+      updater.error = 'the disk is full';
+      await press(tester, 'INSTALL AND RESTART');
+      expect(find.textContaining('(the disk is full)'), findsOneWidget);
+      updater.error = null;
+      await press(tester, 'INSTALL AND RESTART');
+      expect(updater.calls, [
+        'look',
+        'open https://example.com/v1.1.0',
+        'fetch 1.1.0',
+        'fetch 1.1.0',
+        'install and restart',
+        'quit',
+      ]);
+      await press(tester, 'LATER');
+      expect(find.textContaining('is out'), findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+    testWidgets('how the app is kept up to date, on a $name', (tester) async {
+      await open(tester, size, few);
+      await tester.tap(size == phone ? find.bySemanticsLabel('Settings').first : find.text('SETTINGS').first);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('This app is version 1.0.0.'), findsOneWidget);
+      await press(tester, 'LOOK FOR A NEW VERSION');
+      expect(find.text('This is the newest.'), findsOneWidget);
+      await press(tester, 'Beta');
+      expect(find.text('This is the newest.'), findsNothing);
+      await press(tester, 'Install it');
+      final feed = find.widgetWithText(Entry, 'https://…/hawk-{channel}.json');
+      await tester.ensureVisible(feed);
+      await tester.enterText(feed, 'https://example.org/hawk-{channel}.json');
+      await tester.pump();
+      await press(tester, 'SAVE');
+      updater.next = const AppUpdate(version: '1.1.0-rc.1', notes: 'https://example.com/v1.1.0-rc.1');
+      await press(tester, 'LOOK FOR A NEW VERSION');
+      expect(updater.calls, ['look', 'look beta https://example.org/hawk-{channel}.json']);
+      expect(kept.updates.policy, UpdatePolicy.auto);
+      await tester.ensureVisible(find.text('App updates'));
+      await tester.pumpAndSettle();
+      await picture(tester, 'app-updates-$name');
+      await press(tester, 'INSTALL 1.1.0-RC.1 AND RESTART');
+      expect(updater.calls.skip(2), ['fetch 1.1.0-rc.1', 'install and restart', 'quit']);
+      updater.error = 'couldn\'t reach the release feed';
+      await press(tester, 'Stable');
+      await press(tester, 'LOOK FOR A NEW VERSION');
+      expect(find.text('couldn\'t reach the release feed'), findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  }
 
   testWidgets('people ask for an account where they can', (tester) async {
     sized(tester, phone);

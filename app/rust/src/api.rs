@@ -28,6 +28,7 @@ use serde_json::json;
 use crate::files::{self, Files};
 use crate::frb_generated::StreamSink;
 use crate::pictures;
+use crate::update;
 use crate::vault;
 use crate::view::{self, SIGN_IN, Screen};
 
@@ -1818,6 +1819,65 @@ pub async fn load_kept() -> Result<Option<String>> {
 /// In the system's store for secrets, in place of what was there.
 pub async fn keep(value: String) -> Result<()> {
     vault::store("app", Some(&value)).await
+}
+
+/// Who puts a new version of the app in place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdatesBy {
+    Itself,
+    PackageManager,
+    /// Whoever unpacked it.
+    Hand,
+}
+
+/// Where releases are told of. What's empty is as this app was built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateFeed {
+    /// `stable` or `beta`.
+    pub channel: String,
+    pub url: String,
+    /// What releases are signed with.
+    pub public_key: String,
+}
+
+/// A newer version of the app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppUpdate {
+    pub version: String,
+    /// A page about it.
+    pub notes: Option<String>,
+}
+
+#[frb(sync)]
+pub fn app_version() -> String {
+    update::VERSION.to_owned()
+}
+
+#[frb(sync)]
+pub fn updates_by() -> UpdatesBy {
+    update::updates_by()
+}
+
+/// None if this is the newest one.
+pub fn find_app_update(feed: UpdateFeed) -> Result<Option<AppUpdate>> {
+    update::find(&feed)
+}
+
+/// Fetches it and checks it. Nothing is changed yet.
+pub fn fetch_app_update(feed: UpdateFeed, version: String) -> Result<()> {
+    update::fetch(&feed, &version)
+}
+
+/// Puts what was fetched in place. The app has to close right after.
+#[frb(sync)]
+pub fn install_app_update(restart: bool) -> Result<()> {
+    update::install(restart)
+}
+
+/// In the browser; only `https`.
+#[frb(sync)]
+pub fn open_link(link: String) -> Result<()> {
+    update::open_link(&link)
 }
 
 #[frb(init)]
