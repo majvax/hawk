@@ -920,7 +920,308 @@ select {
   overflow: hidden;
 }
 
-/* --- Machines console -------------------------------------------------- */
+/* --- Machines ---------------------------------------------------------- */
+
+.machines {
+  height: 100%;
+  min-height: 0;
+}
+
+.machines > .pane,
+.session {
+  height: 100%;
+}
+
+.machines > .pane[hidden],
+.session[hidden],
+.session-side[hidden] {
+  display: none;
+}
+
+.crumb {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  cursor: pointer;
+}
+
+.crumb:hover {
+  color: var(--fg);
+}
+
+.pane-head > .crumb {
+  font-size: 15px;
+}
+
+.pane-status {
+  color: var(--fg-2);
+  font-size: 12px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.menu-of {
+  position: relative;
+}
+
+.menu-of > .stage-menu {
+  top: 100%;
+  margin-top: 4px;
+  max-width: min(340px, 90vw);
+  max-height: none;
+  z-index: 10;
+}
+
+.menu-note {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 10;
+  width: max-content;
+  max-width: min(340px, 90vw);
+  margin-top: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--rail);
+  font-size: 12px;
+}
+
+/* A machine's page. */
+
+.page-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  flex: none;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tool-wrap.page-state {
+  flex: none;
+}
+
+.page-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  flex: none;
+  background: var(--line);
+  border-bottom: 1px solid var(--line);
+}
+
+.page-tiles .lane-plot {
+  grid-template-rows: auto auto;
+}
+
+.page-tiles .lane-value {
+  justify-content: flex-start;
+  font-family: inherit;
+  font-size: 26px;
+  font-weight: 300;
+  letter-spacing: -0.02em;
+}
+
+.page-tiles .lane-chart {
+  height: 64px;
+}
+
+.page-disks .disk {
+  cursor: default;
+  padding: 6px 0;
+}
+
+.page-disks .disk:hover > :first-child {
+  color: inherit;
+}
+
+.page-halves {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 0 32px;
+  padding: 0 14px 24px;
+}
+
+.half-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 0 6px;
+}
+
+.page-halves .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.page-halves .link:hover {
+  color: var(--fg);
+}
+
+.busiest {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.busiest td {
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+
+.busiest td.num {
+  width: 84px;
+  text-align: right;
+}
+
+.facts {
+  margin: 0;
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  min-height: 32px;
+  padding: 5px 0;
+  border-top: 1px solid var(--line);
+}
+
+.facts dt {
+  color: var(--fg-2);
+}
+
+.facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* An open machine. */
+
+.session {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.session-bar {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  height: 34px;
+  border-bottom: 1px solid var(--line);
+  background: var(--rail);
+}
+
+.session-bar > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 12px;
+  border: 0;
+  border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--fg-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.session-bar > button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.session-bar > button[aria-pressed="true"] {
+  background: var(--raise);
+  color: var(--fg);
+  box-shadow: inset 0 -1px var(--fg);
+}
+
+.session-bar > button:disabled {
+  cursor: default;
+}
+
+.session-bar > .session-back {
+  border-left: 0;
+  color: var(--fg);
+}
+
+.session-bar > .session-end:hover {
+  color: var(--err);
+}
+
+.session-space {
+  flex: 1;
+}
+
+.session-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.session-body > .stage-wrap {
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+}
+
+.session-body > .stage-wrap > .stage {
+  border-width: 0;
+}
+
+.session-side {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+/* A terminal has all the height there is. */
+.session-side > .tool-wrap {
+  padding: 10px;
+  min-height: 0;
+}
+
+.session-side .shell-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.session-side .shell-panel .terminal-host {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+.session-body .stage-foot {
+  padding: 4px 12px;
+}
+
+.session-body.both > .session-side {
+  flex: 0 0 min(44%, 620px);
+  border-left: 1px solid var(--line);
+}
+
+/* --- Fleets console ---------------------------------------------------- */
 
 .console {
   display: grid;
@@ -949,14 +1250,6 @@ select {
 
 .rail-head .label {
   flex: 1;
-}
-
-.rail-filter {
-  display: grid;
-  gap: 8px;
-  flex: none;
-  padding: 8px;
-  border-bottom: 1px solid var(--line);
 }
 
 .chips {
@@ -993,16 +1286,6 @@ select {
   color: var(--void);
 }
 
-.rail-foot .link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--fg);
-  font: inherit;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
 .chip-add {
   border-style: dashed;
 }
@@ -1018,79 +1301,10 @@ select {
   font-size: 12px;
 }
 
-.pane-title .chips {
-  margin-top: 4px;
-}
-
 .rail-list {
   flex: 1;
   overflow-y: auto;
   min-height: 0;
-}
-
-.rail-item {
-  display: grid;
-  grid-template-columns: 6px minmax(0, 1fr) auto;
-  grid-template-rows: auto auto;
-  column-gap: 10px;
-  row-gap: 2px;
-  align-items: center;
-  width: 100%;
-  padding: 8px 10px 8px 12px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  position: relative;
-}
-
-.rail-item:hover {
-  background: var(--hover);
-}
-
-.rail-item[aria-current="true"] {
-  background: var(--raise);
-}
-
-/* Selection marker: a hairline down the selected row's edge. */
-.rail-item[aria-current="true"]::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: -1px;
-  bottom: -1px;
-  width: 2px;
-  background: var(--fg);
-}
-
-.rail-item .dot {
-  grid-row: 1;
-}
-
-.rail-name {
-  font-weight: 500;
-  color: var(--fg);
-}
-
-.rail-item.offline .rail-name {
-  color: var(--fg-2);
-}
-
-.rail-meta {
-  grid-column: 2 / 4;
-  display: flex;
-  gap: 8px;
-  font-family: var(--mono);
-  font-size: 11px;
-  color: var(--fg-3);
-  min-width: 0;
-}
-
-.rail-meta > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .rail-foot {
@@ -1750,10 +1964,6 @@ select {
 .tool-wrap[hidden],
 .tool-wrap [hidden] {
   display: none;
-}
-
-.tool-wrap .terminal-host {
-  height: min(70vh, 720px);
 }
 
 /* Config: one row per setting, generated from the machine's schema. */
@@ -3530,6 +3740,80 @@ a.btn {
   flex-wrap: wrap;
 }
 
+.fleet .overview-head h1 {
+  flex: none;
+}
+
+.home-space {
+  flex: 1;
+}
+
+.home-count {
+  font-size: 12px;
+}
+
+.home-by {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-live {
+  max-width: 220px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.home-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 0 14px 14px;
+}
+
+.home-filter .input {
+  flex: 0 1 280px;
+  min-width: 0;
+}
+
+.lanes-list {
+  --lane: minmax(170px, 1.4fr) repeat(2, minmax(0, 1fr)) 110px 156px;
+}
+
+.lanes-list .lanes-head {
+  grid-template-columns: minmax(170px, 1.4fr) repeat(2, minmax(0, 1fr)) 284px;
+}
+
+.lanes-list .lane {
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+
+.lanes-list .lane-chart {
+  height: 24px;
+}
+
+.lanes-list .lane-plot {
+  grid-template-columns: minmax(0, 1fr) 52px;
+  align-items: center;
+}
+
+.lanes-list .lane-value {
+  order: 1;
+}
+
+.lane-seen {
+  font-size: 11.5px;
+  color: var(--fg-2);
+}
+
+.lane-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
 .fleet-tiles {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -3798,6 +4082,64 @@ a.btn {
 }
 
 @media (max-width: 860px) {
+  .home-by,
+  .home-filter .input {
+    flex: 1 1 100%;
+    width: 100%;
+  }
+
+  .fleet .overview-head .home-by {
+    order: 2;
+  }
+
+  .home-by .label,
+  .fleet .home-space {
+    display: none;
+  }
+
+  .fleet .home-count {
+    flex: 1;
+  }
+
+  .lanes-list .lane {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .lanes-list .lane-plot {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lanes-list .lane-value {
+    order: 0;
+  }
+
+  .page-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* One at a time: what's beside the screen covers it. */
+  .session-body.both > .stage-wrap {
+    display: none;
+  }
+
+  .session-body.both > .session-side {
+    flex: 1;
+    border-left: 0;
+  }
+
+  .session-bar > button {
+    padding: 0 9px;
+  }
+
+  .lanes-list .lane-seen {
+    grid-column: 1 / -1;
+  }
+
+  .lanes-list .lane-buttons {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+
   .fleet .overview-head .seg {
     order: 1;
     width: 100%;

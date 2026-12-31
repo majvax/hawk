@@ -46,6 +46,7 @@ import type {
   Machine,
   ParsedVideoFrame,
   PowerAction,
+  Wants,
 } from "./protocol.js";
 import { POWER, type Permission } from "./permissions.js";
 import type { Permissions } from "./security/fleet.js";
@@ -313,8 +314,17 @@ export interface Dashboard {
   // machine checks again. Returns false when there's no secured view that
   // may to send it to.
   sendPower: (action: PowerAction) => boolean;
-  startView: (deviceId: string) => void;
+  // The machine that's open, unless only its own page looks at it.
+  sessionId: string | null;
+  // Whether the open one shows its screen.
+  screenShown: boolean;
+  // Opens a machine, or turns the screen of the open one on or off: its
+  // terminals and files go on.
+  startView: (deviceId: string, wants?: Wants) => void;
   stopView: () => void;
+  // For a machine's own page: how it's doing and its config. Null once it's
+  // left. An open machine keeps the view.
+  lookAt: (deviceId: string | null) => void;
   // Sends one input event to the machine being watched. The relay drops it
   // unless this user may control that machine, so one who only watches can
   // call this all it likes and nothing happens.
@@ -455,6 +465,8 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [retryAt, setRetryAt] = useState<number | null>(null);
   const [viewingId, setViewingId] = useState<string | null>(null);
+  const [wants, setWants] = useState<Wants>("screen");
+  const wantsRef = useRef<Wants>("screen");
   const [picture, setPicture] = useState<Dashboard["picture"]>(null);
   const [stats, setStats] = useState<StreamStats | null>(null);
   const [decodeError, setDecodeError] = useState<string | null>(null);
@@ -659,7 +671,9 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
         const session = await ViewSession.start(identity, deviceId, trust);
         if (viewingRef.current !== deviceId || streamingRef.current !== deviceId) return;
         sessionRef.current = session;
-        if (!send({ type: "start_view", deviceId, join: session.join })) streamingRef.current = null;
+        const wanted = wantsRef.current;
+        const only = { numbers: wanted === "numbers", screen: wanted === "screen" };
+        if (!send({ type: "start_view", deviceId, join: session.join, ...only })) streamingRef.current = null;
       })().catch((error: unknown) => {
         if (streamingRef.current === deviceId) streamingRef.current = null;
         setSecurity({ kind: "failed", message: error instanceof Error ? error.message : String(error) });
@@ -909,7 +923,8 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
       // Frames that come before the machine's answer is checked wait for
       // it in the chain below; without a session there's nothing to wait for.
       const session = sessionRef.current;
-      if (session === null) return;
+      // Those still on their way when the screen was turned off.
+      if (session === null || wantsRef.current !== "screen") return;
       bytesRef.current += buffer.byteLength;
       const flags = buffer.byteLength > 1 ? (new Uint8Array(buffer, 1, 1)[0] ?? 0) : 0;
       const keyframe = flags & 0x01;
@@ -1431,8 +1446,20 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   }, [handleEvent, handleFrame, teardownDecoder]);
 
   const startView = useCallback(
-    (deviceId: string): void => {
-      if (viewingRef.current === deviceId) return;
+    (deviceId: string, next: Wants = "screen"): void => {
+      const before = wantsRef.current;
+      if (viewingRef.current === deviceId && before === next) return;
+      wantsRef.current = next;
+      setWants(next);
+      if (next === "screen") audioPlayer().unlock(); // a click asked for this view: sound may start
+      if (viewingRef.current === deviceId && before !== "numbers" && next !== "numbers") {
+        // One that isn't up yet says so as it starts.
+        if (streamingRef.current !== null) send({ type: "show_screen", deviceId, on: next === "screen" });
+        teardownDecoder();
+        clearPicture();
+        resetDecodeError();
+        return;
+      }
       if (streamingRef.current !== null) send({ type: "stop_view", deviceId: streamingRef.current });
       streamingRef.current = null;
       teardownDecoder();
@@ -1441,7 +1468,6 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
 
       viewingRef.current = deviceId;
       resetTools(deviceId);
-      audioPlayer().unlock(); // a click asked for this view: sound may start
       blockedRef.current = null; // asked for by hand: try again
       setViewingId(deviceId);
       requestStream(deviceId); // while disconnected, the snapshot resumes it
@@ -1698,6 +1724,15 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
     clearView();
   }, [clearView, send]);
 
+  const lookAt = useCallback(
+    (deviceId: string | null): void => {
+      if (viewingRef.current !== null && wantsRef.current !== "numbers") return;
+      if (deviceId === null) stopView();
+      else startView(deviceId, "numbers");
+    },
+    [startView, stopView],
+  );
+
   const reconnectNow = useCallback((): void => reconnectNowRef.current(), []);
 
   const elevate = useCallback((): void => {
@@ -1835,8 +1870,11 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
     config,
     requestConfig,
     saveConfig,
+    sessionId: wants === "numbers" ? null : viewingId,
+    screenShown: viewingId !== null && wants === "screen",
     startView,
     stopView,
+    lookAt,
     sendInput,
     sendClipboard,
     pasteImage,

@@ -1,56 +1,12 @@
-// Tags on machines, and finding machines by them.
+// The tags on a machine.
 import { type FormEvent, type JSX, useId, useState } from "react";
 
 import { tagMachine } from "../api.js";
-import { type MachineFilter, NO_FILTER, isFiltering, tagCounts, toggleTag } from "../machineFilter.js";
+import { tagCounts, toggleTag } from "../machineFilter.js";
 import type { Machine } from "../protocol.js";
 import { errorMessage } from "../ui.js";
 
-// With fewer than this and no tags, there's nothing to look for.
-const MANY = 6;
 const MAX_TAG = 32; // relay/src/machines.rs
-
-export function FilterBar({
-  machines,
-  filter,
-  onChange,
-}: {
-  machines: Machine[];
-  filter: MachineFilter;
-  onChange: (filter: MachineFilter) => void;
-}): JSX.Element | null {
-  const tags = tagCounts(machines);
-  if (machines.length < MANY && tags.length === 0 && !isFiltering(filter)) return null;
-  const chosen = (tag: string): boolean => filter.tags.some((other) => other.toLowerCase() === tag.toLowerCase());
-  return (
-    <div className="rail-filter" role="search">
-      <input
-        className="input"
-        type="search"
-        placeholder="Find a machine"
-        aria-label="Find a machine by name, owner or tag"
-        value={filter.text}
-        onChange={(event) => onChange({ ...filter, text: event.target.value })}
-        onKeyDown={(event) => event.key === "Escape" && onChange(NO_FILTER)}
-      />
-      {tags.length > 0 && (
-        <div className="chips">
-          {tags.map(({ tag, count }) => (
-            <button
-              key={tag}
-              type="button"
-              className="chip"
-              aria-pressed={chosen(tag)}
-              onClick={() => onChange({ ...filter, tags: toggleTag(filter.tags, tag) })}
-            >
-              {tag} <span className="num">{count}</span>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
 
 // A machine's own, under its name.
 export function TagEditor({ machine, machines }: { machine: Machine; machines: Machine[] }): JSX.Element | null {

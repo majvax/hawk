@@ -30,7 +30,7 @@ import type { SavedScripts } from "../scripts/useSaved.js";
 import type { Scripts } from "../scripts/useScripts.js";
 import { saveText } from "../setupFile.js";
 import { Alert, ConfirmButton, Corners, Dot, Segmented, type Tone, errorMessage } from "../ui.js";
-import { statusTone } from "./Machines.js";
+import { statusTone } from "./machineText.js";
 import { SavedList } from "./Saved.js";
 import { ScheduleList, WhenPicker } from "./Schedules.js";
 import { AccountPicker } from "./AccountPicker.js";
@@ -452,7 +452,7 @@ function Composer({
   const kind = offered.find(({ id }) => id === chosen) ?? offered[0] ?? LANGUAGES[0];
   const language = kind?.id ?? "shell";
   const tags = tagCounts(machines);
-  const shown = filterMachines(machines, { text, tags: tag === null ? [] : [tag] });
+  const shown = filterMachines(machines, { text, tags: tag === null ? [] : [tag], only: null });
   const why = (machine: Machine): string | null => unable(machine, takes, { language, account, password, scheduled });
   const able = shown.filter((machine) => why(machine) === null);
   // Only what can still be sent to: one may have gone offline since.

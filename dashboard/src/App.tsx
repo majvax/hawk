@@ -6,7 +6,8 @@ import { AdminPage } from "./pages/Admin.js";
 import { LoginPage, RelayPage, SignupPage, UnlockPage, VerifyEmailPage } from "./pages/Auth.js";
 import { CompanyBanner } from "./pages/CompanySetup.js";
 import { FleetsPage } from "./pages/Fleets.js";
-import { MachinesPage, formatBitrate } from "./pages/Machines.js";
+import { MachinesPage } from "./pages/Machines.js";
+import { formatBitrate } from "./pages/machineText.js";
 import { ScriptsPage } from "./pages/Scripts.js";
 import { SettingsPage } from "./pages/Settings.js";
 import { SignInBanner, useSignInAlerts } from "./pages/SignIns.js";
@@ -315,10 +316,10 @@ const LINK: Record<ConnectionStatus, [Tone, string]> = {
 };
 
 function StatusBar({ dashboard }: { dashboard: Dashboard }): JSX.Element {
-  const { machines, status, retryAt, viewingId, stats, reconnectNow } = dashboard;
+  const { machines, status, retryAt, sessionId, screenShown, stats, reconnectNow } = dashboard;
   const [tone, label] = LINK[status];
   const online = machines.filter((machine) => machine.online).length;
-  const viewing = machines.find((machine) => machine.id === viewingId);
+  const viewing = machines.find((machine) => machine.id === sessionId);
   const secure = relayIsTls();
 
   return (
@@ -346,7 +347,7 @@ function StatusBar({ dashboard }: { dashboard: Dashboard }): JSX.Element {
           {viewing.name}
         </span>
       )}
-      {viewing !== undefined && hasFeature(viewing, "screen") && stats !== null && (
+      {viewing !== undefined && screenShown && stats !== null && (
         <span className="wide">
           {stats.fps} fps · {formatBitrate(stats.kbps)}
         </span>
