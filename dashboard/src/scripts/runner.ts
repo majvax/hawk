@@ -6,9 +6,10 @@
 // Every machine is asked again after anything drops, for as long as it owes
 // an answer. That's safe: a machine runs an id once, however often it's sent.
 import type { Account } from "../accounts.js";
-import { may } from "../permissions.js";
+import { may, takesPassword } from "../permissions.js";
 import type { DashboardCommand, DashboardEvent, Machine } from "../protocol.js";
 import type { ChannelMessage } from "../security/e2e.js";
+import { SIGNED_IN, SIGN_IN, parseSignedIn, sentence } from "../signIn.js";
 import type { Copy, Handed } from "./copies.js";
 import type { Left, Waiting } from "./waiting.js";
 import { PART_BYTES, type RunRecord, type RunState, SCRIPT_OP, isOver, parseRun } from "./protocol.js";
@@ -99,6 +100,8 @@ export interface Order {
   language: string;
   minutes: number;
   account?: Account;
+  // For the machines that take it. Forgotten once they've all answered.
+  password?: string;
   script: string;
   // Machine ids. With `first`, only that one gets it for now.
   machines: string[];
@@ -153,6 +156,8 @@ interface Link {
   asked: boolean; // for a fresh factor, for this link
   ready: boolean;
   listing: boolean; // part of its schedules came, and there are more
+  // The accounts signed in to with a password, by what they're to be called.
+  signedIn: Map<Account, Account>;
   sending: Promise<void>;
   receiving: Promise<void>;
 }
@@ -179,6 +184,7 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 export class ScriptRunner {
   private jobs: Job[] = [];
   private readonly sent = new Map<string, Omit<Sent, "results" | "copied">>();
+  private readonly passwords = new Map<string, string>(); // by the script's id
   private readonly links = new Map<string, Link>();
   private readonly looking = new Set<string>();
   private readonly finding = new Set<string>(); // runs to read as soon as they're listed
@@ -213,6 +219,7 @@ export class ScriptRunner {
       wait: order.wait ?? 0,
       rest: order.machines.filter((machine) => !now.includes(machine)),
     });
+    if (order.password !== undefined) this.passwords.set(id, order.password);
     this.add(id, now, machines);
     return id;
   }
@@ -582,6 +589,12 @@ export class ScriptRunner {
       if (machine === undefined) continue;
       const job = this.job(id, machine);
       const sent = this.sent.get(id);
+      if (!machine.online && sent !== undefined && takesPassword(machine, "scripts.run", sent.account)) {
+        job.wanted = false;
+        job.result.phase = "refused";
+        job.result.message = "It's off, and the password isn't kept until it's back.";
+        continue;
+      }
       if (!machine.online && sent !== undefined && sent.wait > 0) {
         job.wanted = false;
         leaving.push([job, sent]);
@@ -633,6 +646,10 @@ export class ScriptRunner {
   // Has a connection, and a view of every machine that owes something, and
   // lets go of the others.
   private settle(): void {
+    for (const id of this.passwords.keys()) {
+      const waiting = this.jobs.some((job) => job.id === id && job.wanted && !job.known);
+      if (!waiting && (this.sent.get(id)?.rest.length ?? 0) === 0) this.passwords.delete(id);
+    }
     const wanted = this.owing();
     if (wanted.size === 0) {
       if (this.connection !== null && this.timer === null) this.later(IDLE_MS, () => this.hangUp());
@@ -811,6 +828,7 @@ export class ScriptRunner {
       asked: false,
       ready: false,
       listing: false,
+      signedIn: new Map(),
       sending: Promise.resolve(),
       receiving: Promise.resolve(),
     };
@@ -853,8 +871,16 @@ export class ScriptRunner {
       this.say(link, SCRIPT_OP.watch, { id, offset: job.received });
     } else {
       const script = new TextEncoder().encode(sent.script);
-      const { name, language, minutes, account } = sent;
-      const header = { id, name, language, minutes, length: script.length, account };
+      const { name, language, minutes } = sent;
+      const machine = this.machines.get(link.machineId);
+      const password = this.passwords.get(id);
+      const account = link.signedIn.get(sent.account);
+      const takes = machine !== undefined && takesPassword(machine, "scripts.run", sent.account);
+      if (password !== undefined && takes && account === undefined) {
+        this.say(link, SIGN_IN, { id, account: sent.account }, new TextEncoder().encode(password));
+        return; // it's sent once that's answered
+      }
+      const header = { id, name, language, minutes, length: script.length, account: account ?? sent.account };
       this.say(link, SCRIPT_OP.run, { ...header, ...copied(link) }, script.subarray(0, PART_BYTES));
       this.sayRest(link, id, script);
     }
@@ -917,7 +943,19 @@ export class ScriptRunner {
     }
     const job = this.jobs.find((candidate) => candidate.id === header.id && candidate.machineId === link.machineId);
     if (job === undefined) return;
-    if (op === SCRIPT_OP.state) {
+    if (op === SIGNED_IN) {
+      const answer = parseSignedIn(raw);
+      const wanted = this.sent.get(job.id)?.account;
+      if (answer === null || wanted === undefined || !job.wanted || job.known) return;
+      if (answer.problem === null) {
+        link.signedIn.set(wanted, answer.account);
+        this.ask(link, job);
+        return;
+      }
+      job.result.phase = "refused";
+      job.result.message = sentence(answer.problem);
+      job.wanted = false;
+    } else if (op === SCRIPT_OP.state) {
       const run = parseRun(header);
       if (run === null) return;
       this.take(job, run);

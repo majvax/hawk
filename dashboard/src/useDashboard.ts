@@ -24,6 +24,7 @@ import {
 } from "./transfer/fileTransfers.js";
 import type { Folder } from "./transfer/folders.js";
 import type { ShellChoice, ShellChoices } from "./shell/shellChoices.js";
+import type { SignIn } from "./signIn.js";
 import { type OutputSink, type ShellInfo, ShellManager, type ShellSender } from "./shell/shellSessions.js";
 import { type ConfigState, type SettingValue, parseConfig } from "./machineConfig.js";
 import { ClipboardImageManager, type ImageSender, type PasteResult } from "./transfer/clipboardImages.js";
@@ -190,10 +191,14 @@ export interface FilesState {
 
 const NO_FILES: FilesState = { enabled: false, account: "user", accounts: [], places: false, listing: null, listingError: null, transfers: [] };
 
+const NO_VIEW = "the machine isn't connected";
+
 export interface FileActions {
   list: () => void;
   // Another account's folder.
   choose: (account: Account) => void;
+  // To one with its password, which choose takes then.
+  signIn: SignIn;
   // To the account that's chosen, or else this one.
   upload: (files: (File | Folder)[], to?: { place?: { x: number; y: number }; account?: Account }) => void;
   download: (file: RemoteFile, sink: Sink) => void;
@@ -231,6 +236,8 @@ export interface ShellActions {
   open: (cols: number, rows: number, choice: ShellChoice | null) => string | null;
   // Asks the machine what could be opened.
   requestChoices: () => void;
+  // To one of its accounts with its password, which it offers then.
+  signIn: SignIn;
   // Continues one here that's open in another tab or on another device.
   takeOver: (id: string) => void;
   input: (id: string, text: string) => void;
@@ -1635,6 +1642,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   const fileActions = useRef<FileActions>({
     list: () => fileManagerRef.current?.list(),
     choose: (account) => fileManagerRef.current?.choose(account),
+    signIn: (account, password) => fileManagerRef.current?.signIn(account, password) ?? Promise.reject(new Error(NO_VIEW)),
     upload: (picked, { place, account } = {}) => {
       fileManagerRef.current?.upload(
         picked,
@@ -1651,6 +1659,7 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
   const shellActions = useRef<ShellActions>({
     open: (cols, rows, choice) => shellManagerRef.current?.open(cols, rows, choice) ?? null,
     requestChoices: () => shellManagerRef.current?.requestChoices(),
+    signIn: (account, password) => shellManagerRef.current?.signIn(account, password) ?? Promise.reject(new Error(NO_VIEW)),
     takeOver: (id) => shellManagerRef.current?.takeOver(id),
     input: (id, text) => shellManagerRef.current?.input(id, text),
     resize: (id, cols, rows) => shellManagerRef.current?.resize(id, cols, rows),

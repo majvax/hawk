@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import { accountLabel, asWhom, named } from "../accounts.js";
 import { automaticChoice, choiceName, describeMinutes, parseChoices, settleChoice, type ShellChoices } from "./shellChoices.js";
+import { SIGNED_IN, SIGN_IN } from "../signIn.js";
 import { type OutputSink, SHELL_OP, ShellManager } from "./shellSessions.js";
 
 const both: ShellChoices = {
@@ -270,4 +271,15 @@ describe("shell sessions", () => {
     expect(sent).toEqual([{ op: SHELL_OP.open, header: { id, cols: 80, rows: 24, keep: true } }]);
     expect(manager.snapshot()[0]).toMatchObject({ title: "Shell 1", account: "user" });
   });
+});
+
+test("an account that's signed in to is offered from then on", async () => {
+  const manager = new ShellManager(() => {});
+  const asked: [number, { id?: string }][] = [];
+  manager.attach((op, header) => asked.push([op, header]) > 0);
+  const signingIn = manager.signIn("account:kim", "secret");
+  expect(asked.map(([op]) => op)).toEqual([SIGN_IN]);
+  manager.handle(SIGNED_IN, { id: asked[0]?.[1].id, account: "account:kim" }, new Uint8Array(0));
+  expect(await signingIn).toBe("account:kim");
+  expect(asked.map(([op]) => op)).toEqual([SIGN_IN, SHELL_OP.list]);
 });

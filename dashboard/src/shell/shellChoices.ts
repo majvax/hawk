@@ -98,7 +98,7 @@ export function automaticChoice(wanted: ShellChoice | null, choices: ShellChoice
 
 // "Command Prompt (32-bit)"; the usual 64 goes without saying.
 export function choiceName(choice: ShellChoice, choices: ShellChoices): string {
-  return shellName(choices.shells.find(({ id }) => id === choice.shell)?.name ?? choice.shell, choice.bits);
+  return shellName(choices.shells.find(({ id }) => id === choice.shell)?.name ?? "Shell", choice.bits);
 }
 
 export function shellName(name: string, bits: number | null): string {

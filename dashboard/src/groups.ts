@@ -194,9 +194,9 @@ export function mostAt(fleet: Fleet, person: string, places: Iterable<Place>, no
 // What it comes to, in words, the most that can be done first.
 export function phrases(may: Permissions): string[] {
   const all = may.list();
-  const whose: Whose[] = ["system", "any", "user", ...accountsIn(all).map((name) => `account:${name}` as const)];
+  const whose: Whose[] = ["system", "any", "password", "user", ...accountsIn(all).map((name) => `account:${name}` as const)];
   const called = (one: Whose): string =>
-    one === "system" ? "System" : one === "any" ? "any account" : one === "user" ? "the signed-in user" : accountLabel(one, []);
+    one === "system" ? "System" : one === "any" ? "any account" : one === "password" ? "any account they know the password of" : one === "user" ? "the signed-in user" : accountLabel(one, []);
   const as = (name: string): string =>
     listed(
       whose

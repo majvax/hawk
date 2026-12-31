@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { FILE_OP, FileManager } from "./fileTransfers.js";
+import { SIGNED_IN, SIGN_IN } from "../signIn.js";
 import { packFolder } from "./folders.js";
 
 const NONE = new Uint8Array(0);
@@ -162,4 +163,27 @@ test("a folder that can't be read says so", async () => {
   manager.upload([{ name: "Photos", pack: () => Promise.reject(new Error("gone")) }]);
   await settled();
   expect(manager.snapshot()[0]).toMatchObject({ state: "failed", message: "couldn't read all of the folder" });
+});
+
+test("another account's files, with its password", async () => {
+  const manager = new FileManager(() => {});
+  const asked: [number, Record<string, unknown>, string][] = [];
+  const attach = () =>
+    manager.attach((op, header, data) => asked.push([op, header as Record<string, unknown>, new TextDecoder().decode(data)]) > 0);
+  attach();
+  const wrong = manager.signIn("account:Kim", "nope").catch((error: Error) => error.message);
+  const right = manager.signIn("account:Kim", "secret");
+  expect(asked.map(([op, header, data]) => [op, header.account, data])).toEqual([
+    [SIGN_IN, "account:Kim", "nope"],
+    [SIGN_IN, "account:Kim", "secret"],
+  ]);
+  const [first, second] = asked.map(([, header]) => header.id);
+  manager.handle(SIGNED_IN, { id: second, account: "account:kim", problem: null }, NONE);
+  manager.handle(SIGNED_IN, { id: first, account: "account:Kim", problem: "that's wrong" }, NONE);
+  expect([await wrong, await right]).toEqual(["that's wrong", "account:kim"]);
+  // Nobody is left waiting for a machine that's gone.
+  const lost = manager.signIn("account:kim", "secret").catch((error: Error) => error.message);
+  manager.attach(null);
+  expect(await lost).toContain("dropped");
+  expect(await manager.signIn("account:kim", "secret").catch((error: Error) => error.message)).toContain("isn't connected");
 });

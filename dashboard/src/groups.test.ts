@@ -185,6 +185,9 @@ describe("in words", () => {
     expect(phrases(of("*", "*@any", "*@system"))[0]).toBe("open a terminal, run scripts and end processes as System and any account");
   });
   test("before it's signed", () => {
+    expect(phrases(of("terminal.open@password", "terminal.open@user"))).toEqual([
+      "open a terminal as any account they know the password of and the signed-in user",
+    ]);
     expect(said("Ana", of("terminal.open@any"), 14)).toBe("This lets Ana open a terminal as any account on 14 machines.");
     expect(said("Ana", of("screen.watch", "health.numbers"), 1)).toBe("This lets Ana watch the screen and see how it's doing on 1 machine.");
     expect(said("Ana", of(), 2)).toBe("This lets Ana see 2 machines in their list, and no more.");

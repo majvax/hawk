@@ -48,7 +48,8 @@ export type Permission =
   | AsAccount;
 
 // Done as one of the computer's accounts, which is part of the permission. As
-// "any", it's as any person's, without its password.
+// "any", it's as any person's, without its password; as "password", as those
+// they give the password of (signIn.ts).
 export type AccountPermission =
   | "terminal.open"
   | "scripts.run"
@@ -56,7 +57,7 @@ export type AccountPermission =
   | "files.get"
   | "files.send"
   | "health.end";
-export type Whose = Account | "any";
+export type Whose = Account | "any" | "password";
 type AsAccount = `${AccountPermission}@${Whose}`;
 
 export interface Tick {
@@ -221,18 +222,27 @@ export const ACCOUNT_TICKS: AccountTick[] = [
   { name: "health.end", label: "End processes", hint: "Those of the account", needs: "health.processes", feature: "metrics" },
 ];
 
-const WHOSE: Record<"user" | "named" | "any" | "system", string> = {
+const WHOSE: Record<"user" | "named" | "password" | "any" | "system", string> = {
   user: "Whoever is at the computer, with all their files",
   named: "Signed in or not. On Linux, one with sudo and no password is as good as root",
+  password: "Those they know the password of, on a domain too. The computer checks it each time they come. Not for schedules",
   any: "Every person's, without their password. On Linux, one with sudo and no password is as good as root",
   system: "Root on Linux, where the machine allows it. It can't be fully taken back: they could leave themselves another way in",
 };
 
 function accountSection(whose: Whose): AccountSection {
   const name = nameOf(whose);
-  const kind = name !== null ? "named" : (whose as "user" | "any" | "system");
-  const names = { user: "As the signed-in user", named: `As ${name}`, any: "As any account", system: "As System" };
-  const ticks = ACCOUNT_TICKS.filter(({ peoples }) => whose !== "system" || peoples !== true);
+  const kind = name !== null ? "named" : (whose as "user" | "password" | "any" | "system");
+  const names = {
+    user: "As the signed-in user",
+    named: `As ${name}`,
+    password: "As any account, with its password",
+    any: "As any account",
+    system: "As System",
+  };
+  const ticks = ACCOUNT_TICKS.filter(({ name: permission, peoples }) =>
+    whose === "system" ? peoples !== true : whose !== "password" || permission !== "health.end",
+  );
   return {
     whose,
     name: names[kind],
@@ -255,7 +265,7 @@ export function accountsIn(permissions: readonly string[]): string[] {
 
 // What there is to tick for each account: `names` are those by name.
 export function accountSections(names: readonly string[], fits: Fits): AccountSection[] {
-  return (["user", ...names.map(named), "any", "system"] as const)
+  return (["user", ...names.map(named), "password", "any", "system"] as const)
     .map(accountSection)
     .map((section) => ({ ...section, ticks: section.ticks.filter(({ feature }) => feature === undefined || fits(feature)) }))
     .filter(({ ticks }) => ticks.length > 0);
@@ -413,6 +423,7 @@ export function summary(permissions: readonly string[], fits: Fits = () => true)
   // As the signed-in user goes without saying.
   const others = [
     ...accountsIn(all),
+    ...(all.some((id) => id.endsWith("@password")) ? ["any account with its password"] : []),
     ...(all.some((id) => id.endsWith("@any")) ? ["any account"] : []),
     ...(all.some((id) => id.endsWith("@system")) ? ["System"] : []),
   ];
@@ -442,6 +453,14 @@ export const may = (machine: Pick<Machine, "permissions">, permission: Permissio
 
 export const mayAs = (machine: Pick<Machine, "permissions">, name: AccountPermission, whose: Whose): boolean =>
   permissionsOf(machine).has(`${name}@${whose}`);
+
+// Those they give the password of, and no others.
+export const mayWithPassword = (machine: Pick<Machine, "permissions">, name: AccountPermission): boolean =>
+  mayAs(machine, name, "password") && !mayAs(machine, name, "any");
+
+// Whether that account takes its password first.
+export const takesPassword = (machine: Pick<Machine, "permissions">, name: AccountPermission, account: Account): boolean =>
+  nameOf(account) !== null && !mayAs(machine, name, account) && mayWithPassword(machine, name);
 
 export const mayOpenTerminals = (machine: Pick<Machine, "permissions">): boolean =>
   permissionsOf(machine).hasAsAny("terminal.open");
