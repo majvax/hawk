@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'analytics_pane.dart';
 import 'config_pane.dart';
+import 'controls.dart';
 import 'inventory.dart';
 import 'inventory_pane.dart';
 import 'local_files.dart';
@@ -23,6 +24,37 @@ import 'widgets.dart';
 /// [none] only keeps the view, for what's beside it.
 enum LiveTab { none, overview, analytics, processes, inventory, config, alerts }
 
+/// All of a machine's health, for whoever may see it.
+List<LiveTab> healthOf(Machine machine) => [
+  if (machine.hasMetrics) ...[
+    if (machine.may('health.numbers')) LiveTab.analytics,
+    if (machine.may('health.processes')) LiveTab.processes,
+    if (machine.may('health.hardware') || machine.may('health.programs')) LiveTab.inventory,
+  ],
+];
+
+/// To choose one of [healthOf].
+class HealthPicker extends StatelessWidget {
+  const HealthPicker({super.key, required this.machine, required this.value, required this.onChanged});
+
+  static const _names = {LiveTab.analytics: 'Analytics', LiveTab.processes: 'Processes', LiveTab.inventory: 'Hardware'};
+
+  final Machine machine;
+  final LiveTab value;
+  final ValueChanged<LiveTab> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Segmented(
+    options: [for (final one in healthOf(machine)) (one, _names[one]!)],
+    value: value,
+    onChanged: onChanged,
+  );
+}
+
+/// Where a view stands: up, confirmed with a code, and whether the machine
+/// tells its health.
+typedef ViewState = ({bool watching, bool elevated, bool metrics});
+
 /// What the machine itself tells: its health, its processes and its config.
 /// They come over a view that's only for these, as in the dashboard: nobody is
 /// told that someone watches. One serves them all, for as long as this is on the page.
@@ -34,9 +66,24 @@ class LiveTabs extends StatefulWidget {
     required this.events,
     required this.tab,
     required this.onLocalAlerts,
-    required this.overview,
+    required Widget Function(Metrics?, Widget? note) this.overview,
     this.sampling = false,
-  });
+  }) : over = null;
+
+  /// Its health over a view that's there already, and stays after.
+  const LiveTabs.over(
+    ViewState this.over, {
+    super.key,
+    required this.client,
+    required this.machine,
+    required this.events,
+    required this.tab,
+    this.sampling = false,
+  }) : overview = null,
+       onLocalAlerts = null;
+
+  /// How that view was when this came up.
+  final ViewState? over;
 
   final Client client;
   final Machine machine;
@@ -44,10 +91,10 @@ class LiveTabs extends StatefulWidget {
   final LiveTab tab;
 
   /// To set what this app checks itself.
-  final VoidCallback onLocalAlerts;
+  final VoidCallback? onLocalAlerts;
 
   /// Its numbers once there are any, or why there are none.
-  final Widget Function(Metrics?, Widget? note) overview;
+  final Widget Function(Metrics?, Widget? note)? overview;
 
   /// Something else needs the machine's numbers too, whatever the tab.
   final bool sampling;
@@ -95,6 +142,13 @@ class _LiveTabsState extends State<LiveTabs> {
   void initState() {
     super.initState();
     _events = widget.events.listen(_onEvent);
+    if (widget.over case (:final watching, :final elevated, :final metrics)) {
+      _asked = true;
+      _watching = watching;
+      _elevated = elevated;
+      _allowed = metrics;
+      _follow();
+    }
     // A share for one visit is used up by this: only if they say so.
     if (_mayLook) _connect();
   }
@@ -133,7 +187,11 @@ class _LiveTabsState extends State<LiveTabs> {
     _alerting?.cancel();
     _again?.cancel();
     unawaited(_events.cancel());
-    if (_asked) _client.stop();
+    if (widget.over == null) {
+      if (_asked) _client.stop();
+    } else if (_subscribed && !widget.sampling) {
+      _client.askMetrics(op: MetricsOp.unsubscribe);
+    }
     super.dispose();
   }
 
@@ -326,7 +384,7 @@ class _LiveTabsState extends State<LiveTabs> {
       final ready = _watching && _allowed;
       // That it's offline is said above.
       final quiet = ready || !_useful || !_machine.hasMetrics || !_machine.online;
-      return widget.overview(ready ? _metrics : null, quiet ? null : _shown());
+      return widget.overview!(ready ? _metrics : null, quiet ? null : _shown());
     }
     if (!_forAlerts) return _shown();
     final info = _metrics.info;
@@ -340,7 +398,7 @@ class _LiveTabsState extends State<LiveTabs> {
       saving: _runs(_alerting),
       failure: _metrics.error ?? _note,
       onSave: _saveAlerts,
-      onLocal: widget.onLocalAlerts,
+      onLocal: widget.onLocalAlerts!,
     );
   }
 

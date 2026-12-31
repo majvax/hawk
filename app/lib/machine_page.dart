@@ -90,12 +90,6 @@ class MachinePage extends StatefulWidget {
 }
 
 class MachinePageState extends State<MachinePage> {
-  static const _details = {
-    LiveTab.analytics: 'Analytics',
-    LiveTab.processes: 'Processes',
-    LiveTab.inventory: 'Hardware',
-  };
-
   late final StreamSubscription<AppEvent> _events;
   _Tab _tab = _Tab.overview;
   _Part _part = _Part.machine;
@@ -144,14 +138,6 @@ class MachinePageState extends State<MachinePage> {
     setState(() => _detail = null);
     return true;
   }
-
-  List<LiveTab> get _detailsHere => [
-    if (_machine.hasMetrics) ...[
-      if (_machine.may('health.numbers')) LiveTab.analytics,
-      if (_machine.may('health.processes')) LiveTab.processes,
-      if (_machine.may('health.hardware') || _machine.may('health.programs')) LiveTab.inventory,
-    ],
-  ];
 
   List<_Part> get _parts => [
     if (_machine.fleet == null || _machine.may('machine.rename') || _machine.may('machines.remove')) _Part.machine,
@@ -210,7 +196,7 @@ class MachinePageState extends State<MachinePage> {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= Hawk.wide;
     final tab = _shown;
-    final detail = _detailsHere.contains(_detail) ? _detail : null;
+    final detail = healthOf(_machine).contains(_detail) ? _detail : null;
     final parts = _parts;
     final part = parts.contains(_part) ? _part : parts.firstOrNull;
     final live = switch (tab) {
@@ -241,7 +227,11 @@ class MachinePageState extends State<MachinePage> {
               selected: tab,
               onSelect: (tab) => setState(() => _tab = tab),
             ),
-          if (tab == _Tab.overview && detail != null) _line([_backTo(), _detailPicker(detail)]),
+          if (tab == _Tab.overview && detail != null)
+            _line([
+              _backTo(),
+              HealthPicker(machine: _machine, value: detail, onChanged: (detail) => setState(() => _detail = detail)),
+            ]),
           if (tab == _Tab.settings && parts.length > 1)
             _line([
               Segmented(
@@ -274,7 +264,7 @@ class MachinePageState extends State<MachinePage> {
                   machine: _machine,
                   metrics: metrics,
                   note: note,
-                  details: _detailsHere,
+                  details: healthOf(_machine),
                   facts: _facts,
                   onDetail: (detail) => setState(() => _detail = detail),
                 ),
@@ -306,12 +296,6 @@ class MachinePageState extends State<MachinePage> {
   );
 
   Widget _backTo() => HawkButton('‹ Overview', small: true, look: Look.ghost, onPressed: back);
-
-  Widget _detailPicker(LiveTab detail) => Segmented(
-    options: [for (final one in _detailsHere) (one, _details[one]!)],
-    value: detail,
-    onChanged: (detail) => setState(() => _detail = detail),
-  );
 
   List<Widget> _head({required bool wide}) {
     final panes = [

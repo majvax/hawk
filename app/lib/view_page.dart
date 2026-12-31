@@ -14,6 +14,7 @@ import 'full_screen.dart';
 import 'local_files.dart';
 import 'key_codes.dart';
 import 'kept.dart';
+import 'live_tabs.dart';
 import 'main.dart';
 import 'metrics.dart';
 import 'outputs.dart';
@@ -30,10 +31,21 @@ import 'touch_gestures.dart';
 import 'touch_view.dart';
 import 'widgets.dart';
 
-enum Pane { screen, terminal, files }
+enum Pane {
+  screen('Screen', Icons.desktop_windows_outlined),
+  terminal('Terminal', Icons.terminal),
+  files('Files', Icons.folder_outlined),
+  analytics('Analytics', Icons.monitor_heart_outlined);
 
-/// One machine: its screen, with touch or the mouse as its pointer, its
-/// terminal, and its files.
+  const Pane(this.label, this.icon);
+
+  final String label;
+  final IconData icon;
+}
+
+/// An open machine: its screen, with touch or the mouse as its pointer; and
+/// its terminal, its files or its health, beside it where there's room, or
+/// alone. Without the screen, the machine captures nothing.
 class ViewPage extends StatefulWidget {
   const ViewPage({
     super.key,
@@ -82,9 +94,22 @@ class _ViewPageState extends State<ViewPage> {
   final _typing = TextEditingController(text: _blank);
   int? _texture;
 
-  /// Asked for, with its screen or without yet.
+  /// Asked for, and whether with its screen.
   bool _opened = false;
-  bool _screenOn = false;
+  bool _streaming = false;
+
+  /// What shows: at least one of the two.
+  late bool _screen = widget.pane == Pane.screen && widget.machine.canView;
+  late Pane? _side = _screen
+      ? null
+      : widget.pane == Pane.screen
+      ? Pane.terminal
+      : widget.pane;
+  LiveTab _health = LiveTab.analytics;
+
+  /// There's room for both.
+  bool get _wide => MediaQuery.sizeOf(context).width >= Hawk.wide;
+  bool get _onScreen => _screen && (_wide || _side == null);
   Size _size = const Size(1920, 1080);
   Stats? _stats;
   String? _notice;
@@ -92,7 +117,6 @@ class _ViewPageState extends State<ViewPage> {
   /// Why the screen can't show at all, on this device.
   String? _noScreen;
   late final _shells = Shells(widget.client);
-  late Pane _pane = widget.pane == Pane.screen && !widget.machine.canView ? Pane.terminal : widget.pane;
   late final _downloads = Downloads(widget.client);
   FilesNow? _files;
 
@@ -107,6 +131,10 @@ class _ViewPageState extends State<ViewPage> {
 
   /// The files held over it would go right there.
   bool _placing = false;
+
+  /// They're over what's beside the screen, or in its place.
+  bool _aside = false;
+  final _sideKey = GlobalKey();
   final _pictureKey = GlobalKey();
   final _touchKey = GlobalKey<TouchViewState>();
   bool _zoomed = false;
@@ -125,6 +153,7 @@ class _ViewPageState extends State<ViewPage> {
   final _told = <String>{};
   bool _watching = false;
   bool _shellOn = false;
+  bool _metricsOn = false;
 
   /// Whose files are shown.
   String get _account => _files?.account ?? 'user';
@@ -225,9 +254,9 @@ class _ViewPageState extends State<ViewPage> {
   Future<void> _start() async {
     if (widget.machine.canView) await _prepareScreen();
     if (!mounted || (_texture == null && !widget.machine.canShell && !widget.machine.canUseFiles)) return;
-    _screenOn = _pane == Pane.screen && _texture != null;
+    _streaming = _screen && _texture != null;
     _opened = true;
-    widget.client.watch(machine: widget.machine.id, wants: _screenOn ? Wants.screen : Wants.tools);
+    widget.client.watch(machine: widget.machine.id, wants: _streaming ? Wants.screen : Wants.tools);
   }
 
   Future<void> _prepareScreen() async {
@@ -265,17 +294,42 @@ class _ViewPageState extends State<ViewPage> {
 
   void _connectShells() => _shells.connected = _watching && _canShell && _elevated;
 
-  void _show(Pane pane) {
+  List<Pane> get _panes => [
+    if (widget.machine.canView) Pane.screen,
+    if (widget.machine.canShell) Pane.terminal,
+    if (widget.machine.canUseFiles) Pane.files,
+    if (healthOf(widget.machine).isNotEmpty) Pane.analytics,
+  ];
+
+  bool _isOn(Pane pane) => pane == Pane.screen ? _onScreen : _side == pane;
+
+  /// Shows it or not, or in place of the other where there's no room for both.
+  void _toggle(Pane pane) {
+    final (screen, side) = switch (pane) {
+      Pane.screen => _wide ? (!_screen, _side) : (true, null),
+      _ => _wide ? (_screen, _side == pane ? null : pane) : (false, pane),
+    };
+    // Something has to be open.
+    if (!screen && side == null) return;
     _releaseAll();
     _typingFocus.unfocus();
-    setState(() => _pane = pane);
-    // Until it's first looked at, the machine captures nothing.
-    if (pane == Pane.screen && _opened && !_screenOn && _texture != null) {
-      _screenOn = true;
-      widget.client.showScreen(machine: widget.machine.id, shown: true);
+    final files = side == Pane.files && _side != side;
+    setState(() {
+      _screen = screen;
+      _side = side;
+      if (!screen) _stats = null;
+    });
+    // Unseen, the machine captures nothing.
+    if (_opened && _texture != null && _streaming != screen) {
+      _streaming = screen;
+      widget.client.showScreen(machine: widget.machine.id, shown: screen);
     }
     // What it had when the view began may be old by now.
-    if (pane == Pane.files && _watching && _filesOn && _elevated) widget.client.listFiles();
+    if (files && _watching && _filesOn && _elevated) widget.client.listFiles();
+  }
+
+  void _show(Pane pane) {
+    if (!_isOn(pane)) _toggle(pane);
   }
 
   void _onEvent(AppEvent event) {
@@ -297,6 +351,7 @@ class _ViewPageState extends State<ViewPage> {
           _clipboard = clipboard;
           _pictures = pictures;
           _filesOn = files;
+          _metricsOn = metrics;
           _notice = null;
           _watching = true;
           _connectShells();
@@ -692,7 +747,7 @@ class _ViewPageState extends State<ViewPage> {
   Future<void> _choosePower() async {
     final chosen = await showDialog<Object>(
       context: context,
-      builder: (_) => PowerDialog(machine: widget.machine),
+      builder: (_) => PowerDialog(machine: widget.machine, keys: _onScreen),
     );
     if (chosen == null || !mounted) return;
     // It may have gone while the question was up.
@@ -713,7 +768,7 @@ class _ViewPageState extends State<ViewPage> {
   /// Where on the machine's screen files held there would go; null when it's to the
   /// drop folder.
   Offset? _placeOf(Offset position) {
-    final picture = _pictureKey.currentContext?.findRenderObject() as RenderBox?;
+    final picture = _onScreen ? _pictureKey.currentContext?.findRenderObject() as RenderBox? : null;
     if (!(_files?.places ?? false) || !_can('files.drop') || !_elevated || picture == null) return null;
     final at = picture.globalToLocal(position);
     if (!(Offset.zero & picture.size).contains(at)) return null;
@@ -724,9 +779,11 @@ class _ViewPageState extends State<ViewPage> {
     final place = _placeOf(drag.globalPosition);
     // The machine's own pointer shows what they'd be dropped on.
     if (place != null) widget.client.moveMouse(x: place.dx, y: place.dy);
-    if (_dropping && _placing == (place != null)) return;
+    final aside = _isAside(drag.globalPosition);
+    if (_dropping && _placing == (place != null) && _aside == aside) return;
     setState(() {
       _dropping = true;
+      _aside = aside;
       _placing = place != null;
     });
   }
@@ -741,14 +798,20 @@ class _ViewPageState extends State<ViewPage> {
     }
   }
 
+  bool _isAside(Offset position) {
+    final side = _sideKey.currentContext?.findRenderObject() as RenderBox?;
+    return side != null && (Offset.zero & side.size).contains(side.globalToLocal(position));
+  }
+
   /// Dropping files on the view sends them: to where they're let go on the
   /// screen if they can, or else to the drop folder.
-  /// Whose folder they go to: with the files in front, null, for the account
-  /// that's chosen there. The screen is the signed-in user's.
-  String? get _dropsTo => _pane == Pane.files ? null : 'user';
+  /// Whose folder they go to: on the files, null, for the account that's chosen
+  /// there. The screen is the signed-in user's.
+  String? get _dropsTo => _side == Pane.files && _aside ? null : 'user';
 
   Future<void> _onDrop(List<DropItem> dropped, Offset position) async {
     if (dropped.isEmpty) return;
+    _aside = _isAside(position);
     final place = _placeOf(position);
     if (!widget.machine.canUseFiles || (_watching && !_canAs('files.send', _dropsTo ?? _account))) {
       return _say('Files can\'t be sent to this machine from here.');
@@ -766,7 +829,7 @@ class _ViewPageState extends State<ViewPage> {
         at: place,
         account: _dropsTo,
       );
-      if (!mounted || _pane == Pane.files) return;
+      if (!mounted || (place == null && _side == Pane.files)) return;
       final what = dropped.length == 1 ? dropped.single.name : '${dropped.length} items';
       _say(place != null ? 'Sending $what there.' : 'Sending $what to the drop folder: see Files.');
     } catch (error) {
@@ -818,39 +881,94 @@ class _ViewPageState extends State<ViewPage> {
     child: Column(
       children: [
         _bar(controlling: controlling),
-        if (_pane == Pane.terminal) Expanded(child: _shell()),
-        if (_pane == Pane.files) Expanded(child: _filesPane()),
-        if (_pane == Pane.screen)
-          Expanded(
-            child: ColoredBox(
-              color: Colors.black,
-              child: Stack(
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final both = _onScreen && _side != null;
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Positioned.fill(
-                    child: TouchView(
-                      key: _touchKey,
-                      client: widget.client,
-                      mode: controlling ? _touchMode : TouchMode.view,
-                      aspectRatio: _size.aspectRatio,
-                      onTouch: () {
-                        if (!_touched) setState(() => _touched = true);
-                        // Unless that would put the keyboard away.
-                        if (controlling && !_typingFocus.hasFocus) _screenFocus.requestFocus();
-                      },
-                      onZoomed: (zoomed) => setState(() => _zoomed = zoomed),
-                      picture: KeyedSubtree(key: _pictureKey, child: controlling ? _controlled() : _picture()),
+                  if (_onScreen)
+                    Expanded(
+                      key: const ValueKey('screen'),
+                      child: _stage(controlling: controlling, notice: notice),
                     ),
-                  ),
-                  if (notice != null) Center(child: _note(notice)),
-                  // Off the screen, for the on-screen keyboard to type into.
-                  Positioned(left: -200, width: 100, child: _typingField()),
+                  if (both) _divider(constraints.maxWidth),
+                  if (_side case final side?)
+                    _sized(both ? constraints.maxWidth * kept.beside.clamp(_least, _most) : null, side),
                 ],
-              ),
-            ),
+              );
+            },
           ),
-        if (_pane == Pane.screen && _texture != null && _byTouch) ?_touchBar(controlling: controlling),
+        ),
       ],
     ),
+  );
+
+  Widget _sized(double? width, Pane side) {
+    final child = KeyedSubtree(
+      key: _sideKey,
+      child: switch (side) {
+        Pane.files => _filesPane(),
+        Pane.analytics => _healthPane(),
+        _ => _shell(),
+      },
+    );
+    return width == null ? Expanded(child: child) : SizedBox(width: width, child: child);
+  }
+
+  /// How much of the width what's beside the screen may have.
+  static const _least = 0.2;
+  static const _most = 0.75;
+
+  /// Dragged to share the width.
+  Widget _divider(double width) => MouseRegion(
+    cursor: SystemMouseCursors.resizeColumn,
+    child: GestureDetector(
+      key: const ValueKey('divider'),
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragUpdate: (drag) =>
+          setState(() => kept.beside = (kept.beside - drag.delta.dx / width).clamp(_least, _most)),
+      child: Container(
+        width: Hawk.isTouch(context) ? 14 : 7,
+        color: Hawk.rail,
+        alignment: Alignment.center,
+        child: Container(width: 1, color: Hawk.lineStrong),
+      ),
+    ),
+  );
+
+  Widget _stage({required bool controlling, required String? notice}) => Column(
+    children: [
+      Expanded(
+        child: ColoredBox(
+          color: Colors.black,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: TouchView(
+                  key: _touchKey,
+                  client: widget.client,
+                  mode: controlling ? _touchMode : TouchMode.view,
+                  aspectRatio: _size.aspectRatio,
+                  onTouch: () {
+                    if (!_touched) setState(() => _touched = true);
+                    // Unless that would put the keyboard away.
+                    if (controlling && !_typingFocus.hasFocus) _screenFocus.requestFocus();
+                  },
+                  onZoomed: (zoomed) => setState(() => _zoomed = zoomed),
+                  picture: KeyedSubtree(key: _pictureKey, child: controlling ? _controlled() : _picture()),
+                ),
+              ),
+              if (notice != null) Center(child: _note(notice)),
+              // Off the screen, for the on-screen keyboard to type into.
+              Positioned(left: -200, width: 100, child: _typingField()),
+            ],
+          ),
+        ),
+      ),
+      if (_texture != null && _byTouch) ?_touchBar(controlling: controlling),
+    ],
   );
 
   /// How fingers drive it: as chosen, or as fits the screen they're on.
@@ -945,7 +1063,9 @@ class _ViewPageState extends State<ViewPage> {
   /// Above the picture rather than over it: its corners are where the
   /// machine's own menus are.
   Widget _bar({required bool controlling}) {
-    final wide = MediaQuery.sizeOf(context).width >= Hawk.wide;
+    final wide = _wide;
+    // For the names of what can be shown, rather than their pictures.
+    final roomy = MediaQuery.sizeOf(context).width >= 1100;
     const strong = TextStyle(fontSize: 10, fontWeight: FontWeight.w600, letterSpacing: 1.2, color: Hawk.fg);
     Widget button(String text, String tooltip, VoidCallback onTap, {IconData? icon}) => Tooltip(
       message: tooltip,
@@ -956,13 +1076,35 @@ class _ViewPageState extends State<ViewPage> {
         child: icon == null ? Label(text, style: strong) : Icon(icon, size: 18, semanticLabel: tooltip),
       ),
     );
-    final onScreen = _pane == Pane.screen;
+
+    /// Stays pressed while it shows.
+    Widget toggle(Pane pane) {
+      final on = _isOn(pane);
+      return Semantics(
+        toggled: on,
+        child: Tooltip(
+          message: pane.label,
+          child: BarCell(
+            end: true,
+            padding: 12,
+            color: on ? Hawk.raise : null,
+            onTap: () => _toggle(pane),
+            child: roomy
+                ? Label(pane.label, style: strong.copyWith(color: on ? Hawk.fg : Hawk.fg2))
+                : Icon(pane.icon, size: 18, semanticLabel: pane.label, color: on ? Hawk.accent : Hawk.fg),
+          ),
+        ),
+      );
+    }
+
+    final onScreen = _onScreen;
     final live =
         _notice == null &&
-        switch (_pane) {
-          Pane.screen => _stats != null,
-          Pane.terminal => _shells.connected,
+        switch (_side) {
+          _ when onScreen => _stats != null,
           Pane.files => _watching && _filesOn && _elevated,
+          Pane.analytics => _watching && _metricsOn,
+          _ => _shells.connected,
         };
     final driving = controlling && onScreen;
     return Bar(
@@ -1020,12 +1162,10 @@ class _ViewPageState extends State<ViewPage> {
           kept.muted
               ? button('', 'Sound off', _toggleSound, icon: Icons.volume_off_outlined)
               : button('', 'Sound on', _toggleSound, icon: Icons.volume_up_outlined),
-        if (widget.machine.canView && !onScreen)
-          button('', 'Screen', () => _show(Pane.screen), icon: Icons.desktop_windows_outlined),
-        if (widget.machine.canShell && _pane != Pane.terminal)
-          button('', 'Terminal', () => _show(Pane.terminal), icon: Icons.terminal),
-        if (widget.machine.canUseFiles && _pane != Pane.files && (wide || !onScreen))
-          button('', 'Files', () => _show(Pane.files), icon: Icons.folder_outlined),
+        if (_panes.length > 1)
+          for (final pane in _panes)
+            // On a phone, what else there is; the rest of it under More.
+            if (wide || (!_isOn(pane) && !_isInMore(pane))) toggle(pane),
         if (wide)
           ValueListenableBuilder(
             valueListenable: fullScreen,
@@ -1033,10 +1173,13 @@ class _ViewPageState extends State<ViewPage> {
                 ? button('', 'Exit full screen', _toggleFullScreen, icon: Icons.fullscreen_exit)
                 : button('', 'Full screen', _toggleFullScreen, icon: Icons.fullscreen),
           ),
-        if (onScreen) ?_more(wide: wide),
+        ?_more(wide: wide),
       ],
     );
   }
+
+  /// Over the screen a phone's bar has other things to show.
+  bool _isInMore(Pane pane) => !_wide && _onScreen && (pane == Pane.files || pane == Pane.analytics);
 
   /// What there's no room for in the bar.
   Widget? _more({required bool wide}) {
@@ -1046,16 +1189,17 @@ class _ViewPageState extends State<ViewPage> {
       child: Row(spacing: 12, children: [Icon(icon, size: 18), Text(text)]),
     );
     final items = [
-      if (widget.machine.canUseFiles && !wide) item(Icons.folder_outlined, 'Files', () => _show(Pane.files)),
-      if (_displays.length > 1 && _canControl) item(Icons.monitor, 'Choose the display', _chooseDisplay),
-      if (_quality != null && _canControl) item(Icons.tune, 'Quality', _chooseQuality),
-      if (_canPaste) item(Icons.content_paste, 'Paste my clipboard', _paste),
-      if (_canRead) item(Icons.content_copy, 'Copy the machine\'s clipboard to mine', _askForClipboard),
-      if (_texture != null && !wide && widget.machine.may('screen.sound'))
+      for (final pane in _panes)
+        if (_isInMore(pane)) item(pane.icon, pane.label, () => _toggle(pane)),
+      if (_onScreen && _displays.length > 1 && _canControl) item(Icons.monitor, 'Choose the display', _chooseDisplay),
+      if (_onScreen && _quality != null && _canControl) item(Icons.tune, 'Quality', _chooseQuality),
+      if (_onScreen && _canPaste) item(Icons.content_paste, 'Paste my clipboard', _paste),
+      if (_onScreen && _canRead) item(Icons.content_copy, 'Copy the machine\'s clipboard to mine', _askForClipboard),
+      if (_onScreen && _texture != null && !wide && widget.machine.may('screen.sound'))
         kept.muted
             ? item(Icons.volume_up_outlined, 'Turn the sound on', _toggleSound)
             : item(Icons.volume_off_outlined, 'Turn the sound off', _toggleSound),
-      if (_watching && widget.machine.listsOutputs && _can('screen.sound'))
+      if (_onScreen && _watching && widget.machine.listsOutputs && _can('screen.sound'))
         item(Icons.speaker_outlined, 'Sound output', _chooseOutput),
       if (!wide)
         fullScreen.value
@@ -1082,6 +1226,33 @@ class _ViewPageState extends State<ViewPage> {
       child: TerminalPane(shells: _shells, machine: widget.machine.id),
     ),
   );
+
+  Widget _healthPane() {
+    final kinds = healthOf(widget.machine);
+    final kind = kinds.contains(_health) ? _health : kinds.first;
+    return ColoredBox(
+      color: Hawk.base,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 14,
+          children: [
+            if (kinds.length > 1)
+              HealthPicker(machine: widget.machine, value: kind, onChanged: (kind) => setState(() => _health = kind)),
+            LiveTabs.over(
+              (watching: _watching, elevated: _elevated, metrics: _metricsOn),
+              client: widget.client,
+              machine: widget.machine,
+              events: widget.events,
+              tab: kind,
+              sampling: widget.sampling,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _filesPane() => _guarded(
     allowed: _filesOn,
