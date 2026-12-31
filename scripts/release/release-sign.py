@@ -10,11 +10,9 @@ access to the repository) and `minisign`.
 
 What it does, stopping at the first problem:
 
-1. Downloads the draft release's manifests and the desktop app's packages
-   (the Windows installer, the Linux AppImage), and checks them against the
-   manifest.
-2. Signs each hawk-<channel>.json, and each app package for its updater,
-   with minisign (it asks for the key's password).
+1. Downloads the draft release's manifests, and checks that they're for it.
+2. Signs each hawk-<channel>.json with minisign (it asks for the key's
+   password). A manifest has the SHA-256 of every file, so that's all it takes.
 3. Checks every signature against the public key the builds were made with
    (the HAWK_UPDATE_PUBKEY repository variable), so a wrong key is caught
    here and not by every install refusing the update.
@@ -26,8 +24,6 @@ installs, and the feed still names the previous release.
 """
 
 import argparse
-import base64
-import hashlib
 import json
 import shutil
 import subprocess
@@ -36,13 +32,6 @@ import tempfile
 from pathlib import Path
 
 FEED_TAG = "feed"
-# The app's packages, each signed for Tauri's updater: platform -> (artifact
-# in the manifest, file name). Keep in step with APP_PLATFORMS in
-# make-manifest.py.
-APP_FILES = {
-    "windows-x86_64": ("app-windows-x64", "hawk-app-{v}-windows-x64-setup.exe"),
-    "linux-x86_64": ("app-linux-x64", "hawk-app-{v}-linux-x64.AppImage"),
-}
 
 
 def run(*args: str, capture: bool = False) -> str:
@@ -51,10 +40,6 @@ def run(*args: str, capture: bool = False) -> str:
         detail = (result.stderr or "").strip() if capture else ""
         sys.exit(f"failed: {' '.join(args)}{': ' + detail if detail else ''}")
     return result.stdout if capture else ""
-
-
-def sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def main() -> None:
@@ -80,19 +65,15 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         work = Path(temporary)
         print(f"Downloading {tag} from {repo}")
-        patterns = [f"hawk-{c}.json" for c in channels] + [f"app-{c}.json" for c in channels]
-        patterns += [file.format(v=version) for _, file in APP_FILES.values()]
+        manifests = [work / f"hawk-{channel}.json" for channel in channels]
         download = ["gh", "release", "download", tag, "--repo", repo, "--dir", str(work)]
-        for pattern in patterns:
-            download += ["--pattern", pattern]
+        for path in manifests:
+            download += ["--pattern", path.name]
         run(*download)
-
-        manifest = json.loads((work / f"hawk-{channels[0]}.json").read_text())
-        if manifest["version"] != version:
-            sys.exit(f"the manifest says {manifest['version']}, not {version}")
-        for artifact, file in APP_FILES.values():
-            if sha256(work / file.format(v=version)) != manifest["artifacts"][artifact]["sha256"]:
-                sys.exit(f"{file.format(v=version)} doesn't match the manifest")
+        for path in manifests:
+            says = json.loads(path.read_text())["version"]
+            if says != version:
+                sys.exit(f"{path.name} says {says}, not {version}")
 
         public_key_file = work / "release.pub"
         public_key_file.write_text(f"untrusted comment: minisign public key\n{public_key}\n")
@@ -103,24 +84,10 @@ def main() -> None:
             return path.with_name(path.name + ".minisig")
 
         print("Signing (minisign asks for the key's password)")
-        # Tauri's updater wants each package's minisign signature, base64'd.
-        app_signatures = {}
-        for platform, (_, file) in APP_FILES.items():
-            signature = sign(work / file.format(v=version), f"hawk-app {version} {platform}")
-            app_signatures[platform] = base64.b64encode(signature.read_bytes()).decode()
-
-        uploads = []
-        for channel in channels:
-            uploads.append(sign(work / f"hawk-{channel}.json", f"hawk {version} {channel}"))
-            app_manifest_path = work / f"app-{channel}.json"
-            app_manifest = json.loads(app_manifest_path.read_text())
-            for platform, signature in app_signatures.items():
-                app_manifest["platforms"][platform]["signature"] = signature
-            app_manifest_path.write_text(json.dumps(app_manifest, indent=2) + "\n")
-            uploads.append(app_manifest_path)
+        signatures = [sign(path, f"hawk {version} {channel}") for path, channel in zip(manifests, channels)]
 
         print(f"Publishing {tag}")
-        run("gh", "release", "upload", tag, "--repo", repo, "--clobber", *map(str, uploads))
+        run("gh", "release", "upload", tag, "--repo", repo, "--clobber", *map(str, signatures))
         edit = ["gh", "release", "edit", tag, "--repo", repo, "--draft=false"]
         edit += ["--prerelease"] if beta else ["--latest"]
         run(*edit)
@@ -133,10 +100,7 @@ def main() -> None:
                 "--notes", "Signed manifests of the newest release on each channel, read by hawk-setup and the app. "
                 "Not a release itself: download releases from the list.",
             )
-        feed_files = []
-        for channel in channels:
-            feed_files += [work / f"hawk-{channel}.json", work / f"hawk-{channel}.json.minisig", work / f"app-{channel}.json"]
-        run("gh", "release", "upload", FEED_TAG, "--repo", repo, "--clobber", *map(str, feed_files))
+        run("gh", "release", "upload", FEED_TAG, "--repo", repo, "--clobber", *map(str, manifests + signatures))
 
     print(f"Done: {tag} is out on {' and '.join(channels)}.")
 

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Hawk
+Comment=Your machines, end-to-end encrypted, through your own relay
+Exec=hawk-app
+Icon=io.github.majvax.hawk
+StartupWMClass=io.github.majvax.hawk
+Categories=Network;RemoteAccess;
+Terminal=false

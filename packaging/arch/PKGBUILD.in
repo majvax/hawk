@@ -1,26 +1,22 @@
-# Hawk's desktop app for Arch Linux. Each release carries this file filled
-# in (scripts/release/make-manifest.py): download it, then `makepkg -si`.
-# It repackages the release's .deb, built by CI against WebKitGTK 4.1.
+# Hawk's app for Arch Linux. Each release carries this file filled in
+# (scripts/release/make-manifest.py): download it, then `makepkg -si`.
+# It repackages the release's archive (app/linux/packaging/package.sh).
 pkgname=hawk-app-bin
 pkgver=@PKGVER@
 pkgrel=1
-pkgdesc="Hawk's desktop dashboard: your machines, end-to-end encrypted, through your own relay"
+pkgdesc="Hawk's app: your machines, end-to-end encrypted, through your own relay"
 arch=('x86_64')
 url="https://github.com/@REPO@"
 license=('AGPL-3.0-only')
-# WebKitGTK plays video through GStreamer. gst-plugin-va decodes H.264 on
-# Intel and AMD GPUs with no added lag (the app ranks it first); gst-libav
-# is the software decoder for everything else, and gst-plugins-bad has the
-# parser and NVIDIA's decoder.
-depends=('webkit2gtk-4.1' 'gtk3' 'gst-plugins-good' 'gst-plugins-bad' 'gst-libav' 'gst-plugin-va')
+# FFmpeg decodes the screens it shows, and is looked for as the app starts.
+depends=('gtk3' 'alsa-lib' 'ffmpeg' 'xdg-utils')
+optdepends=('org.freedesktop.secrets: to stay signed in (GNOME Keyring, KWallet...)')
 provides=('hawk-app')
 conflicts=('hawk-app')
 options=('!strip' '!debug')
-source=("hawk-app-@VERSION@-linux-x64.deb::https://github.com/@REPO@/releases/download/v@VERSION@/hawk-app-@VERSION@-linux-x64.deb")
-noextract=("hawk-app-@VERSION@-linux-x64.deb")
+source=("https://github.com/@REPO@/releases/download/v@VERSION@/hawk-app-@VERSION@-linux-x64.tar.gz")
 sha256sums=('@SHA256@')
 
 package() {
-  # A .deb is an ar archive: data.tar.* holds the files, laid out from /.
-  bsdtar -xOf "hawk-app-@VERSION@-linux-x64.deb" 'data.tar.*' | bsdtar -xf - -C "$pkgdir"
+  cp -r usr "$pkgdir/"
 }
