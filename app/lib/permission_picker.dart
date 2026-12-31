@@ -6,8 +6,8 @@ import 'permissions.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// What someone may do on a machine: a ready-made set to start from, and a
-/// tick for each thing. As in dashboard/src/pages/PermissionPicker.tsx.
+/// What someone may do on a machine: one of a few ready-made sets, in plain
+/// words, or a tick for each thing. As in dashboard/src/pages/PermissionPicker.tsx.
 class PermissionPicker extends StatefulWidget {
   const PermissionPicker({
     super.key,
@@ -41,6 +41,9 @@ class _PermissionPickerState extends State<PermissionPicker> {
   final _added = <String>{};
   String? _problem;
 
+  /// The ticks were asked for, while it's still what a set has, or nothing.
+  bool _own = false;
+
   List<String> get value => widget.value;
   ValueChanged<List<String>> get onChanged => widget.onChanged;
 
@@ -63,6 +66,11 @@ class _PermissionPickerState extends State<PermissionPicker> {
     });
   }
 
+  void _pick(List<String> set) {
+    setState(() => _own = false);
+    onChanged(set);
+  }
+
   void _remove(String name) {
     setState(() => _added.remove(name));
     onChanged(withoutAccount(value, name));
@@ -72,59 +80,59 @@ class _PermissionPickerState extends State<PermissionPicker> {
   Widget build(BuildContext context) {
     final fits = widget.fits;
     final accounts = accountSections({...accountsIn(value), ..._added}.toList()..sort(), fits);
+    final all = setsFor(fits);
+    final chosen = all.where((set) => same(value, set.$2)).firstOrNull?.$1;
+    final custom = _own || (chosen == null && value.isNotEmpty);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 14,
       children: [
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final (name, set) in setsFor(fits))
-              if (set.every(_canGive))
-                Semantics(
-                  selected: same(value, set),
-                  child: HawkButton(
-                    name,
-                    small: true,
-                    look: same(value, set) ? Look.primary : Look.plain,
-                    onPressed: () => onChanged(set),
-                  ),
-                ),
+        Levels(
+          options: [
+            for (final (name, set) in all)
+              (name: name, hint: setHints[name]!, onPick: set.every(_canGive) ? () => _pick(set) : null),
+            (
+              name: 'Custom',
+              hint: 'Choose each thing, and as which of the computer\'s accounts',
+              onPick: () => setState(() => _own = true),
+            ),
           ],
+          chosen: custom ? 'Custom' : chosen,
         ),
-        _columns([
-          for (final section in sectionsFor(fits, wide: widget.wide))
-            [Label(section.name), for (final tick in section.ticks) _tick(tick)],
-        ]),
-        if (accounts.isNotEmpty) ...[
-          const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 4,
-            children: [
-              Label('As the computer\'s accounts'),
-              Text(
-                'Terminals, scripts and files are always somebody\'s on the machine. On a server, where nobody is signed '
-                'in, name the account.',
-                style: _hint,
-              ),
-            ],
-          ),
+        if (custom) ...[
           _columns([
-            for (final section in accounts)
-              [
-                Label(section.name),
-                Text(section.hint, style: _hint),
-                for (final tick in section.ticks) _tick(tick),
-                if (accountName(section.whose) case final name?)
-                  HawkButton('Remove $name', small: true, look: Look.ghost, onPressed: () => _remove(name)),
-              ],
+            for (final section in sectionsFor(fits, wide: widget.wide))
+              [Label(section.name), for (final tick in section.ticks) _tick(tick)],
           ]),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: AccountEntry(controller: _name, button: 'Add', onDone: _add),
-          ),
-          if (_problem case final problem?) Text(problem, style: const TextStyle(color: Hawk.warn)),
+          if (accounts.isNotEmpty) ...[
+            const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 4,
+              children: [
+                Label('As the computer\'s accounts'),
+                Text(
+                  'Terminals, scripts and files are always somebody\'s on the machine. On a server, where nobody is signed '
+                  'in, name the account.',
+                  style: _hint,
+                ),
+              ],
+            ),
+            _columns([
+              for (final section in accounts)
+                [
+                  Label(section.name),
+                  Text(section.hint, style: _hint),
+                  for (final tick in section.ticks) _tick(tick),
+                  if (accountName(section.whose) case final name?)
+                    HawkButton('Remove $name', small: true, look: Look.ghost, onPressed: () => _remove(name)),
+                ],
+            ]),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: AccountEntry(controller: _name, button: 'Add', onDone: _add),
+            ),
+            if (_problem case final problem?) Text(problem, style: const TextStyle(color: Hawk.warn)),
+          ],
         ],
       ],
     );
@@ -158,4 +166,89 @@ class _PermissionPickerState extends State<PermissionPicker> {
         ? null
         : (on) => onChanged(ticked(value, tick.id, on: on)),
   );
+}
+
+/// One of a few, each with what it means.
+class Levels extends StatelessWidget {
+  const Levels({super.key, required this.options, required this.chosen});
+
+  /// Without [onPick] it can't be.
+  final List<({String name, String hint, VoidCallback? onPick})> options;
+  final String? chosen;
+
+  @override
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.centerLeft,
+    child: Container(
+      constraints: const BoxConstraints(maxWidth: 560),
+      decoration: BoxDecoration(border: Border.all(color: Hawk.line)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [for (final (index, option) in options.indexed) _option(option, first: index == 0)],
+      ),
+    ),
+  );
+
+  Widget _option(({String name, String hint, VoidCallback? onPick}) option, {required bool first}) {
+    final (:name, :hint, :onPick) = option;
+    final on = name == chosen;
+    return Semantics(
+      checked: on,
+      inMutuallyExclusiveGroup: true,
+      enabled: onPick != null,
+      child: Material(
+        color: on ? Hawk.raise : Colors.transparent,
+        child: InkWell(
+          onTap: onPick,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              border: Border(
+                top: first ? BorderSide.none : Hawk.hairline,
+                left: BorderSide(color: on ? Hawk.fg : Colors.transparent, width: 2),
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 10,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Container(
+                    width: 13,
+                    height: 13,
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: on ? Hawk.fg : Hawk.lineStrong),
+                    ),
+                    child: on
+                        ? const DecoratedBox(
+                            decoration: BoxDecoration(shape: BoxShape.circle, color: Hawk.fg),
+                          )
+                        : null,
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        style: TextStyle(fontWeight: FontWeight.w500, color: onPick == null ? Hawk.fg3 : Hawk.fg),
+                      ),
+                      Text(
+                        onPick == null ? 'That\'s more than you have yourself' : hint,
+                        style: const TextStyle(fontSize: 11.5, color: Hawk.fg3),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

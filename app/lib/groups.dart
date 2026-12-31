@@ -14,9 +14,6 @@ typedef Node = ({String id, String name, int depth, int all});
 /// if it covers that place itself.
 typedef Reaching = ({Group group, String? from});
 
-/// By name: "Owner", or "Shared" for a share.
-typedef Person = ({String key, String address, List<String> through});
-
 /// Those of a part that come from the same groups are together.
 typedef Reason = ({String section, List<String> labels, List<String> through});
 
@@ -189,23 +186,6 @@ extension Tree on Fleet {
                 : places.where((id) => group.covers.contains('fleet:$id')).firstOrNull,
           ),
     ]..sort((a, b) => _byName(a.group.name!, b.group.name!));
-  }
-
-  /// Everyone who may do anything there now, by address.
-  List<Person> peopleAt(String place, int now) {
-    final people = <String, Person>{
-      owner: (key: owner, address: ownerAddress, through: ['Owner']),
-    };
-    for (final group in groups) {
-      if (!reaches(group.id, group.covers, place)) continue;
-      for (final member in group.people) {
-        if (!_current(member, now)) continue;
-        final person = people[member.person] ??= (key: member.person, address: member.address, through: []);
-        final name = group.name ?? 'Shared';
-        if (!person.through.contains(name)) person.through.add(name);
-      }
-    }
-    return [...people.values]..sort((a, b) => a.address.compareTo(b.address));
   }
 
   /// What someone may do there now, part by part, with where it comes from.

@@ -511,6 +511,10 @@ pub struct Group {
     /// `fleet:ID`, with all that's in it, or `machine:ID`.
     pub covers: Vec<String>,
     pub people: Vec<Member>,
+    /// A share that ends when they leave.
+    pub once: bool,
+    /// They did.
+    pub used: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -530,7 +534,8 @@ pub struct Fleets {
     pub problem: Option<String>,
 }
 
-fn fleet_shown(fleet: &hawk_client::fleet::Fleet, me: &str) -> Fleet {
+/// `used` are the shares for one visit that had it.
+fn fleet_shown(fleet: &hawk_client::fleet::Fleet, me: &str, used: &[String]) -> Fleet {
     let now = unix_seconds();
     let whole = |number: u64| i64::try_from(number).unwrap_or(i64::MAX);
     let kept = |own: &hawk_client::fleet::Own| own.as_ref().map(|kept| kept.iter().cloned().collect());
@@ -577,6 +582,8 @@ fn fleet_shown(fleet: &hawk_client::fleet::Fleet, me: &str) -> Fleet {
                 until: member.until,
             })
             .collect(),
+        once: matches!(group.kind, Kind::Share { once: Some(_) }),
+        used: used.contains(id),
     };
     let inner = fleet.fleets.iter().map(|(id, inner)| InnerFleet {
         id: id.clone(),
@@ -1337,7 +1344,7 @@ impl Client {
         let mut fleets = Fleets { all: Vec::new(), problem: None };
         for entry in fleets::all(&self.api).await? {
             match self.list(&entry.id).await {
-                Ok(list) => fleets.all.push(fleet_shown(&list.fleet, &me)),
+                Ok(list) => fleets.all.push(fleet_shown(&list.fleet, &me, &entry.used)),
                 Err(error) => fleets.problem = Some(error.message),
             }
         }

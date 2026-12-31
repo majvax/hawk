@@ -5649,12 +5649,16 @@ impl SseDecode for crate::api::Group {
         let mut var_permissions = <Vec<String>>::sse_decode(deserializer);
         let mut var_covers = <Vec<String>>::sse_decode(deserializer);
         let mut var_people = <Vec<crate::api::Member>>::sse_decode(deserializer);
+        let mut var_once = <bool>::sse_decode(deserializer);
+        let mut var_used = <bool>::sse_decode(deserializer);
         return crate::api::Group {
             id: var_id,
             name: var_name,
             permissions: var_permissions,
             covers: var_covers,
             people: var_people,
+            once: var_once,
+            used: var_used,
         };
     }
 }
@@ -7381,6 +7385,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::Group {
             self.permissions.into_into_dart().into_dart(),
             self.covers.into_into_dart().into_dart(),
             self.people.into_into_dart().into_dart(),
+            self.once.into_into_dart().into_dart(),
+            self.used.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -8524,6 +8530,8 @@ impl SseEncode for crate::api::Group {
         <Vec<String>>::sse_encode(self.permissions, serializer);
         <Vec<String>>::sse_encode(self.covers, serializer);
         <Vec<crate::api::Member>>::sse_encode(self.people, serializer);
+        <bool>::sse_encode(self.once, serializer);
+        <bool>::sse_encode(self.used, serializer);
     }
 }
 

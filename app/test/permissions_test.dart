@@ -92,7 +92,7 @@ void main() {
     // Nothing that opens a terminal is ticked by itself.
     expect(
       (summary(firstSet(everywhere)), summary(firstSet((part) => part != 'screen'))),
-      ('View only', 'Health only'),
+      ('Can watch', 'Health only'),
     );
   });
 
@@ -103,7 +103,7 @@ void main() {
     bool noScreen(String part) => part != 'screen';
     // Without a screen there's nothing to view or control, nor to drop files on.
     final offered = setsFor(noScreen);
-    expect([for (final (name, _) in offered) name], ['Terminal only', 'Health only', 'Technician', 'Administrators']);
+    expect([for (final (name, _) in offered) name], ['Terminal only', 'Health only', 'Full control', 'Everything']);
     for (final (name, permissions) in offered) {
       expect(summary(permissions, noScreen), name);
     }

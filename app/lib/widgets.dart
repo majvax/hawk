@@ -423,8 +423,9 @@ Future<T?> ask<T>(BuildContext context, {required String title, required Widget 
     );
 
 class HawkDialog extends StatelessWidget {
-  const HawkDialog({super.key, required this.title, required this.body, required this.actions});
+  const HawkDialog({super.key, required this.title, required this.body, this.actions = const [], this.width = 400});
 
+  final double width;
   final String title;
   final Widget body;
   final List<Widget> actions;
@@ -432,7 +433,7 @@ class HawkDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Dialog(
     child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 400),
+      constraints: BoxConstraints(maxWidth: width),
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -443,7 +444,7 @@ class HawkDialog extends StatelessWidget {
             Text(title, style: Theme.of(context).textTheme.titleMedium),
             // A phone on its side has little room.
             Flexible(child: SingleChildScrollView(child: body)),
-            Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: actions),
+            if (actions.isNotEmpty) Row(mainAxisAlignment: MainAxisAlignment.end, spacing: 8, children: actions),
           ],
         ),
       ),

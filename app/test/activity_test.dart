@@ -62,7 +62,7 @@ void main() {
         'share_granted',
         {'singleView': true, 'permissions': 'screen.watch,screen.sound,clipboard.read'},
         {'subjectId': 3, 'subjectEmail': 'al@example.com'},
-      ): 'al@example.com · View only · one visit',
+      ): 'al@example.com · Can watch · one visit',
       event('power', {}, {'through': 'owner'}): 'as the owner',
       event('machine_renamed', {'name': 'Study'}): 'to "Study"',
       event('mfa_added', {'factor': 'passkey', 'name': 'YubiKey'}): 'passkey · "YubiKey"',

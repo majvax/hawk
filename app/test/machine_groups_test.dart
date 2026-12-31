@@ -38,7 +38,7 @@ void main() {
       machine('Till'),
       machine('New', added: false),
       machine('PC'),
-      machine('Studio', permissions: named('View only')),
+      machine('Studio', permissions: named('Can watch')),
     ];
     expect(shown(groupMachines(machines, GroupBy.fleet, {'Till': 'Paris', 'PC': 'Your machines'})), [
       ['Paris', 'Till'],

@@ -4320,14 +4320,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Group dco_decode_group(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return Group(
       id: dco_decode_String(arr[0]),
       name: dco_decode_opt_String(arr[1]),
       permissions: dco_decode_list_String(arr[2]),
       covers: dco_decode_list_String(arr[3]),
       people: dco_decode_list_member(arr[4]),
+      once: dco_decode_bool(arr[5]),
+      used: dco_decode_bool(arr[6]),
     );
   }
 
@@ -5672,12 +5674,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_permissions = sse_decode_list_String(deserializer);
     var var_covers = sse_decode_list_String(deserializer);
     var var_people = sse_decode_list_member(deserializer);
+    var var_once = sse_decode_bool(deserializer);
+    var var_used = sse_decode_bool(deserializer);
     return Group(
       id: var_id,
       name: var_name,
       permissions: var_permissions,
       covers: var_covers,
       people: var_people,
+      once: var_once,
+      used: var_used,
     );
   }
 
@@ -7294,6 +7300,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.permissions, serializer);
     sse_encode_list_String(self.covers, serializer);
     sse_encode_list_member(self.people, serializer);
+    sse_encode_bool(self.once, serializer);
+    sse_encode_bool(self.used, serializer);
   }
 
   @protected

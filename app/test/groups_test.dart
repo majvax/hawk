@@ -6,8 +6,15 @@ import 'package:hawk/src/rust/api.dart';
 /// at the top. National IT has everything, Paris IT is in Paris, and Lee was
 /// given one machine. As in dashboard/src/groups.test.ts.
 Fleet company({String me = 'kim'}) {
-  Group group(String? name, List<String> permissions, List<String> covers, List<Member> people) =>
-      Group(id: 'id of $name', name: name, permissions: permissions, covers: covers, people: people);
+  Group group(String? name, List<String> permissions, List<String> covers, List<Member> people) => Group(
+    id: 'id of $name',
+    name: name,
+    permissions: permissions,
+    covers: covers,
+    people: people,
+    once: false,
+    used: false,
+  );
   Member person(String name, {int? from, int? until}) =>
       Member(person: name, address: '$name@example.com', from: from, until: until);
   return Fleet(
@@ -88,7 +95,6 @@ void main() {
     expect([for (final one in kept.reaching('machine:m3')) one.group.name], ['Paris IT']);
     expect(lab.machinesOf(it, covers), ['m1', 'm2']);
     expect(lab.machinesIn('paris'), ['m1', 'm3']);
-    expect([for (final one in lab.peopleAt('machine:m3', 20)) one.address], ['kim@example.com']);
     expect(lab.held('ana', 'machine:m3', 20, 20), isEmpty);
     expect(lab.keptOutOf(it, covers), ['fleet:lab']);
     expect(kept.keptOutOf(it, covers), isEmpty);
@@ -107,23 +113,6 @@ void main() {
     final national = ana.group('id of National IT')!;
     expect(ana.mayKeepOut(national, 'paris', null), isTrue);
     expect(company(me: 'ben').mayKeepOut(national, 'paris', null), isFalse);
-  });
-
-  test('everyone there now, and through what', () {
-    List<String> at(String place, int now) => [
-      for (final person in fleet.peopleAt(place, now)) '${person.address}: ${person.through.join(', ')}',
-    ];
-    expect(at('machine:m1', 20), [
-      'ana@example.com: National IT, Paris IT',
-      'ben@example.com: Paris IT',
-      'kim@example.com: Owner',
-    ]);
-    // Ben's time is over, and Lee's has come.
-    expect(at('machine:m1', 100), [
-      'ana@example.com: National IT, Paris IT',
-      'kim@example.com: Owner',
-      'lee@example.com: Shared',
-    ]);
   });
 
   test('what one of them may do, and where it comes from', () {

@@ -7,10 +7,10 @@ import 'groups.dart';
 import 'main.dart';
 import 'own_permissions.dart';
 import 'people.dart';
-import 'permission_picker.dart';
 import 'permissions.dart';
 import 'proposals.dart';
 import 'relay.dart';
+import 'share_form.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'waiting.dart';
@@ -35,7 +35,6 @@ class SharingPanel extends StatefulWidget {
 }
 
 class _SharingPanelState extends State<SharingPanel> {
-  final _email = TextEditingController();
   late final Timer _refresh;
   List<Share>? _shares;
 
@@ -47,26 +46,20 @@ class _SharingPanelState extends State<SharingPanel> {
   /// What was just signed is only proposed.
   bool _proposed = false;
 
-  KeyChanged? _changed;
-
   /// The one the form is about, if it isn't a new one.
   Share? _editing;
-  late List<String> _permissions = _usual;
-  Term _term = const Term();
-  bool _once = false;
+
+  /// How many were, to start the form anew.
+  int _done = 0;
   final _formKey = GlobalKey();
   final _noteKey = GlobalKey();
 
   Client get _client => widget.client;
   String get _fleet => widget.machine.fleet!;
 
-  /// To start from: without a screen there's nothing to view.
-  List<String> get _usual => firstSet(widget.machine.hasPart);
-
   @override
   void initState() {
     super.initState();
-    _email.addListener(() => setState(() {}));
     unawaited(_load());
     // Shares get used up, and are changed on other devices.
     _refresh = Timer.periodic(const Duration(seconds: 30), (_) => _load());
@@ -75,7 +68,6 @@ class _SharingPanelState extends State<SharingPanel> {
   @override
   void dispose() {
     _refresh.cancel();
-    _email.dispose();
     super.dispose();
   }
 
@@ -103,25 +95,24 @@ class _SharingPanelState extends State<SharingPanel> {
     try {
       final made = await confirmed(context, _client, act);
       if (made != null) await _load();
-      if (mounted) setState(() => _proposed = made == Made.proposed);
-      // That's said at the top, with what was proposed.
-      if (_proposed) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_noteKey.currentContext case final note?) unawaited(Scrollable.ensureVisible(note));
-        });
-      }
+      if (made != null) _said(made);
       return made;
     } catch (error) {
-      if (mounted) {
-        setState(() {
-          _error = describe(error);
-          if (error is KeyChanged) _changed = error;
-        });
-      }
+      if (mounted) setState(() => _error = describe(error));
       return null;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  void _said(Made made) {
+    if (!mounted) return;
+    setState(() => _proposed = made == Made.proposed);
+    if (!_proposed) return;
+    // That's said at the top, with what was proposed.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_noteKey.currentContext case final note?) unawaited(Scrollable.ensureVisible(note));
+    });
   }
 
   Future<Made?> _change(String kind, List<(String, String)> fields) =>
@@ -153,101 +144,14 @@ class _SharingPanelState extends State<SharingPanel> {
     used: share.used,
   );
 
-  void _reset() => setState(() {
-    _editing = null;
-    _email.clear();
-    _permissions = _usual;
-    _term = const Term();
-    _once = false;
-  });
-
   /// Opens the form with a share's terms.
   void _edit(Share share) {
     setState(() {
       _editing = share;
-      _email.text = share.address;
-      _permissions = share.permissions;
-      _term = Term.asItIs((from: share.from, until: share.until));
-      _once = share.once;
       _error = null;
     });
     final form = _formKey.currentContext;
     if (form != null) unawaited(Scrollable.ensureVisible(form, duration: const Duration(milliseconds: 200)));
-  }
-
-  Future<void> _submit() async {
-    final email = _email.text.trim().toLowerCase();
-    if (email.isEmpty) return setState(() => _error = 'Enter the email of their account.');
-    final Limits limits;
-    try {
-      limits = _term.limits;
-    } catch (error) {
-      return setState(() => _error = describe(error));
-    }
-    if (_permissions.isEmpty) return setState(() => _error = 'Tick what they may do.');
-    final editing = _editing;
-    if (_list case final fleet?) {
-      final before = editing == null ? null : fleet.group(editing.id)?.given;
-      if (!fleet.gives('access.share', editing?.id, [
-        before,
-        (permissions: _permissions, covers: [_place]),
-      ], limits.until)) {
-        return setState(() => _error = 'That\'s more than you have here yourself, or for longer.');
-      }
-    }
-    final (permissions, once) = (_permissions, _once);
-    final done = await _run(() async {
-      final (:address, :key) = await personBy(_client, email);
-      // One share for each person: another takes its place.
-      final before = editing ?? _shares?.where((share) => share.address == address).firstOrNull;
-      return _client.share(
-        fleet: _fleet,
-        machine: widget.machine.id,
-        share: Share(
-          id: before?.id ?? _client.newId(),
-          person: key,
-          address: address,
-          permissions: permissions,
-          from: limits.from,
-          until: limits.until,
-          once: once,
-          used: false,
-        ),
-      );
-    });
-    if (done != null && mounted) _reset();
-  }
-
-  /// Beside the form; what doesn't fit is said on saving.
-  Widget _takesAnother(Fleet fleet) {
-    final email = _email.text.trim().toLowerCase();
-    Share? share;
-    try {
-      final before = _editing ?? _shares?.where((share) => share.address == email).firstOrNull;
-      final limits = _term.limits;
-      if (email.isNotEmpty && _permissions.isNotEmpty) {
-        share = Share(
-          id: before?.id ?? 'new',
-          // Whose key it is doesn't matter yet: the owner has no share.
-          person: before?.person ?? fleet.owner,
-          address: email,
-          permissions: _permissions,
-          from: limits.from,
-          until: limits.until,
-          once: _once,
-          used: false,
-        );
-      }
-    } catch (_) {
-      // The dates.
-    }
-    return TakesAnother(
-      fleet,
-      about: share == null
-          ? null
-          : [share.id, share.address, ...share.permissions, share.from, share.until, share.once].join(' '),
-      ask: () => _client.shareTakesAnother(fleet: _fleet, machine: widget.machine.id, share: share!),
-    );
   }
 
   String get _place => 'machine:${widget.machine.id}';
@@ -264,15 +168,6 @@ class _SharingPanelState extends State<SharingPanel> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (_error case final error?) Padding(padding: const EdgeInsets.only(bottom: 16), child: ErrorNote(error)),
-        if (_changed case final changed?)
-          KeyChangedBlock(
-            changed,
-            client: _client,
-            onDone: (trusted) => setState(() {
-              _changed = null;
-              if (trusted) _error = null;
-            }),
-          ),
         if (_proposed)
           Padding(
             key: _noteKey,
@@ -310,7 +205,7 @@ class _SharingPanelState extends State<SharingPanel> {
             busy: _busy,
             onChange: _change,
           ),
-        if (widget.machine.may('access.share')) _form(),
+        if (_list case final fleet? when widget.machine.may('access.share')) _form(fleet),
       ],
     );
   }
@@ -335,7 +230,7 @@ class _SharingPanelState extends State<SharingPanel> {
             ],
           ),
         ),
-      const Prose('Change them under Fleets.'),
+      const Prose('Change them on the Fleets page.'),
     ],
   );
 
@@ -392,56 +287,35 @@ class _SharingPanelState extends State<SharingPanel> {
     );
   }
 
-  Widget _form() {
+  Widget _form(Fleet fleet) {
     final editing = _editing;
+    final machine = widget.machine;
     return Block(
       key: _formKey,
       editing == null ? 'Share with someone' : 'Change what ${editing.address} may do',
       children: [
-        if (editing == null)
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Field(
-              label: 'Account email',
-              hint: 'name@example.com',
-              controller: _email,
-              keyboard: TextInputType.emailAddress,
-              last: true,
-              onSubmitted: _submit,
-            ),
-          ),
-        TermFields(
-          _term,
-          onChanged: (term) => setState(() => _term = term),
-          more: [Check('One visit only', value: _once, onChanged: (on) => setState(() => _once = on))],
-        ),
-        PermissionPicker(
-          value: _permissions,
-          fits: widget.machine.hasPart,
-          most: widget.machine.mine ? null : widget.machine.permissions,
-          onChanged: (permissions) => setState(() => _permissions = permissions),
-        ),
-        if (_list case final fleet?) _takesAnother(fleet),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            HawkButton(
-              _busy
-                  ? 'Signing…'
-                  : editing == null
-                  ? 'Share'
-                  : 'Save',
-              look: Look.primary,
-              onPressed: _busy ? null : _submit,
-            ),
-            if (editing != null) HawkButton('Cancel', look: Look.ghost, onPressed: _reset),
+        ShareForm(
+          key: ValueKey((editing?.id, _done)),
+          client: _client,
+          fleet: fleet,
+          targets: [(id: machine.id, name: machine.name, machine: machine)],
+          before: editing,
+          onChanged: _load,
+          onDone: (made) {
+            setState(() {
+              _editing = null;
+              _done++;
+            });
+            _said(made);
+          },
+          actions: [
+            if (editing != null)
+              HawkButton('Cancel', look: Look.ghost, onPressed: () => setState(() => _editing = null)),
           ],
         ),
         const Prose(
-          'They need an account on this relay first. What isn\'t ticked, the machine refuses, and its config still has '
-          'the last word. Access that runs out ends a live view too; one visit only is over once they leave. The app '
-          'signs each share into the fleet\'s list of changes, and the machine checks the signature itself.',
+          'They need an account on this relay first. The machine checks each share itself, and what it allows still has '
+          'the last word. Access that runs out ends a live view too; one visit only is over once they leave.',
         ),
       ],
     );

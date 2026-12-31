@@ -261,12 +261,12 @@ const _control = [
 const everything = ['*', '*@any', '*@system'];
 
 const sets = [
-  ('View only', _view),
+  ('Can watch', _view),
   ('Can control', _control),
   ('Terminal only', [..._terminal, ..._files]),
   ('Health only', _health),
   (
-    'Technician',
+    'Full control',
     [
       ..._control,
       ..._terminal,
@@ -278,11 +278,21 @@ const sets = [
       'machine.rename',
     ],
   ),
-  ('Administrators', everything),
+  ('Everything', everything),
 ];
 
+/// Each set in plain words, for whoever chooses.
+const setHints = {
+  'Can watch': 'The screen and its sound, and copying from it',
+  'Can control': 'That, with mouse and keyboard, files and power',
+  'Terminal only': 'Terminals, scripts and files, without the screen',
+  'Health only': 'How it\'s doing, and its alerts',
+  'Full control': 'All it takes to use it and look after it, as whoever is signed in',
+  'Everything': 'As any account and as System too, with its settings and who else gets in',
+};
+
 /// Those that are nothing without one.
-const _ofTheScreen = ['View only', 'Can control'];
+const _ofTheScreen = ['Can watch', 'Can control'];
 
 /// Whether these include that one, as client/src/fleet.rs has it.
 bool has(List<String> all, String permission) {
@@ -338,10 +348,14 @@ List<(String, List<String>)> setsFor(bool Function(String part) fits) {
   ];
 }
 
-/// What's ticked before anything is chosen: nothing that opens a terminal.
-List<String> firstSet(bool Function(String part) fits) => [
-  ...?setsFor(fits).where((set) => !hasAsAny(set.$2, 'terminal.open')).firstOrNull?.$2,
-];
+/// What's chosen at first, for somebody who has [most] to give: nothing that
+/// opens a terminal.
+List<String> firstSet(bool Function(String part) fits, {List<String>? most}) =>
+    [
+      for (final (_, set) in setsFor(fits))
+        if (!hasAsAny(set, 'terminal.open') && (most == null || set.every((one) => has(most, one)))) set,
+    ].firstOrNull ??
+    const [];
 
 bool same(List<String> one, List<String> other) => one.length == other.length && one.every(other.contains);
 
@@ -412,6 +426,31 @@ const _parts = [
 ];
 
 bool _anything(String part) => true;
+
+/// Each has all of those after it.
+const _levels = ['Everything', 'Full control', 'Can control', 'Can watch'];
+
+/// For where there's little room: the set it is or the largest that's in it,
+/// with a plus if there's more to it; or the parts. Empty if there's nothing
+/// that this machine has.
+String levelOf(List<String> permissions, [bool Function(String part) fits = _anything]) {
+  if (has(permissions, '*@*')) return 'Owner';
+  final all = _each(permissions);
+  final there = [
+    for (final section in [...sectionsFor(fits, wide: true), ...accountSections(accountsIn(all), fits)])
+      for (final tick in section.ticks)
+        if (all.contains(tick.id)) tick.id,
+  ];
+  final fitted = setsFor(fits);
+  for (final (name, set) in fitted) {
+    if (same(permissions, set) || same(there, set)) return name;
+  }
+  for (final level in _levels) {
+    final set = fitted.where((set) => set.$1 == level).firstOrNull?.$2;
+    if (set != null && set.every((one) => has(permissions, one))) return level == 'Everything' ? level : '$level +';
+  }
+  return there.isEmpty ? '' : summary(there, fits);
+}
 
 /// In a word or two: the set it is, or the parts there's something of.
 String summary(List<String> permissions, [bool Function(String part) fits = _anything]) {

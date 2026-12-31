@@ -238,8 +238,15 @@ class FakeClient implements Client {
   /// Why changes aren't taken.
   RelayError? changeError;
 
+  /// How many more are taken before one isn't.
+  int? failAfter;
+
   Future<void> _change(String what) async {
     if (changeError case final error?) throw error;
+    if (failAfter case final left?) {
+      if (left == 0) throw const RelayError(message: 'no connection', stepUp: false);
+      failAfter = left - 1;
+    }
     changes.add(what);
   }
 
@@ -295,7 +302,34 @@ class FakeClient implements Client {
   String? listProblem;
 
   @override
-  Future<Fleets> fleets() async => Fleets(all: lists, problem: listProblem);
+  Future<Fleets> fleets() async => Fleets(all: [for (final list in lists) _withShares(list)], problem: listProblem);
+
+  Fleet _withShares(Fleet list) => Fleet(
+    id: list.id,
+    owner: list.owner,
+    ownerAddress: list.ownerAddress,
+    me: list.me,
+    fleets: list.fleets,
+    machines: list.machines,
+    groups: [
+      ...list.groups,
+      for (final MapEntry(key: machine, value: shares) in shared.entries)
+        if (list.machines.any((listed) => listed.id == machine))
+          for (final share in shares)
+            Group(
+              id: share.id,
+              permissions: share.permissions,
+              covers: ['machine:$machine'],
+              people: [Member(person: share.person, address: share.address, from: share.from, until: share.until)],
+              once: share.once,
+              used: share.used,
+            ),
+    ],
+    secondPerson: list.secondPerson,
+    proposals: list.proposals,
+    offer: list.offer,
+    keys: list.keys,
+  );
 
   @override
   Future<SetupFile> newSetupFile({
