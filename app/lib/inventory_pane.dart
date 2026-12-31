@@ -7,7 +7,7 @@ import 'theme.dart';
 import 'widgets.dart';
 
 /// What a machine is made of and what's installed on it, as in the
-/// dashboard's Inventory tab.
+/// dashboard's InventoryPanel.
 class InventoryPane extends StatefulWidget {
   const InventoryPane({
     super.key,

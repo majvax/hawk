@@ -914,7 +914,7 @@ async fn handle_dashboard(
                 }
             }
             Ok(DashboardCommand::ConfigGet { device_id, sealed }) => {
-                // Opening the Config tab, or loading it again.
+                // Opening a machine's settings, or loading it again.
                 if sealed.len() <= MAX_SEALED_CONFIG_REQUEST_LEN && config_budget.take() {
                     registry.config_get(dashboard_id, &device_id, sealed);
                 }

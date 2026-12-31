@@ -2006,6 +2006,13 @@ mod tests {
         let (registry, dashboard, mut device_rx, _events) = watching(CONTROL);
         assert!(registry.power(dashboard, MACHINE, "sealed".to_owned()));
         assert!(matches!(next(&mut device_rx), Some(DeviceCommand::Power { viewer, .. }) if viewer == dashboard));
+
+        // From the machine's own page too, which only has its numbers.
+        assert!(registry.start_view(dashboard, MACHINE, join(), true));
+        while next(&mut device_rx).is_some() {}
+        assert!(registry.power(dashboard, MACHINE, "sealed".to_owned()));
+        assert!(matches!(next(&mut device_rx), Some(DeviceCommand::Power { viewer, .. }) if viewer == dashboard));
+
         let (registry, dashboard, mut device_rx, _events) = watching(VIEW);
         assert!(!registry.power(dashboard, MACHINE, "sealed".to_owned()));
         assert!(next(&mut device_rx).is_none());

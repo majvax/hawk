@@ -1,4 +1,4 @@
-// The machine's config as its Config tab shows it. The machine describes
+// The machine's config as its settings show it. The machine describes
 // every setting (type, range, default, a line of help, whether it applies
 // at once), so the tab renders whatever it's sent without knowing any of
 // them; a new setting on the machine needs nothing here. What's checked

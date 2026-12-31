@@ -1,5 +1,6 @@
 // What the pages say of a machine, in a word or two.
-import { describeLimits, formatAgo, formatElapsed } from "../api.js";
+import { describeLimits, formatAgo } from "../api.js";
+import { formatDuration } from "../analytics/metrics.js";
 import { summary } from "../permissions.js";
 import { type Machine, hasFeature } from "../protocol.js";
 
@@ -14,11 +15,11 @@ export function formatBitrate(kbps: number): string {
   return kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mb/s` : `${kbps} kb/s`;
 }
 
-// "up 02:14:07" while online, "seen 4m ago" otherwise.
+// "up 2h 14m" while online, "seen 4m ago" otherwise.
 export function presence(machine: Machine, now: number): string {
   if (machine.online) {
     if (machine.connectedAt === null) return "Online";
-    return `up ${formatElapsed((now - Date.parse(machine.connectedAt)) / 1000)}`;
+    return `up ${formatDuration((now - Date.parse(machine.connectedAt)) / 1000)}`;
   }
   return machine.lastSeenAt === null ? "Never connected" : `seen ${formatAgo(machine.lastSeenAt, now)}`;
 }
