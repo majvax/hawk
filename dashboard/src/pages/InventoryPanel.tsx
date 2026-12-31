@@ -1,4 +1,4 @@
-// A machine's Inventory tab: what it's made of and what's installed on it.
+// A machine's hardware and programs: what it's made of and what's installed on it.
 // Asked for when the tab opens, and not kept anywhere.
 import { type JSX, useEffect, useMemo, useState } from "react";
 
