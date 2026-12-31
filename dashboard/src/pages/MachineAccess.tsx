@@ -6,69 +6,50 @@
 // can't let anyone in. A recipient's key is pinned the first time it's seen
 // here, and a different key later is refused until it has been checked with
 // them.
-import { type FormEvent, type JSX, useCallback, useEffect, useRef, useState } from "react";
+import { type JSX, useCallback, useEffect, useRef, useState } from "react";
 
 import { describeLimits, fleets } from "../api.js";
 import { pathOf, reaching, treeOf } from "../groups.js";
-import { firstSet as firstSetFor, may, permissionsOf, summary } from "../permissions.js";
+import { may, summary } from "../permissions.js";
 import { fingerprint, fromBase64, toBase64 } from "../security/crypto.js";
 import { type EnrollmentCheck, checkEnrollment } from "../security/e2e.js";
-import { type Fleet, Permissions, type Place } from "../security/fleet.js";
+import type { Fleet, Place } from "../security/fleet.js";
 import type { Identity } from "../security/keys.js";
 import {
   type Made,
   type Share,
   addMachine,
   change,
-  newId,
   readList,
   share,
-  shareFields,
   sharesOf,
   unixSeconds,
   unshare,
 } from "../security/lists.js";
 import { type Feature, type Machine, hasFeature } from "../protocol.js";
 import { Alert, ConfirmButton, Tag, errorMessage } from "../ui.js";
-import {
-  FOR_GOOD,
-  HowLong,
-  KeyChanged,
-  KeyChangedError,
-  type Limits,
-  RecipientKey,
-  StartLater,
-  asItIs,
-  limitsOf,
-  recipient,
-} from "./People.js";
+import { RecipientKey } from "./People.js";
 import { OwnPermissions } from "./OwnPermissions.js";
-import { PermissionPicker } from "./PermissionPicker.js";
-import { Proposals, ProposedNote, TakesAnother } from "./Proposals.js";
+import { Proposals, ProposedNote } from "./Proposals.js";
+import { ShareForm } from "./ShareForm.js";
 import { Waiting } from "./Waiting.js";
 
 export function SharingPanel({ machine, identity }: { machine: Machine; identity: Identity }): JSX.Element {
   const fits = (feature: Feature): boolean => hasFeature(machine, feature);
-  const firstSet = firstSetFor(fits);
   const [fleet, setFleet] = useState<Fleet | null>(null);
   // Those for one visit that had it.
   const [used, setUsed] = useState<string[]>([]);
   const [editing, setEditing] = useState<Share | null>(null);
-  const [email, setEmail] = useState("");
-  const [permissions, setPermissions] = useState<string[]>(firstSet);
-  const [term, setTerm] = useState(FOR_GOOD);
-  const [once, setOnce] = useState(false);
+  // How many were, to start the form anew.
+  const [shared, setShared] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [keyChange, setKeyChange] = useState<KeyChangedError["change"] | null>(null);
   const [busy, setBusy] = useState(false);
   const [proposed, setProposed] = useState(false);
-  const formRef = useRef<HTMLFormElement>(null);
+  const formRef = useRef<HTMLDivElement>(null);
   const shares = fleet === null ? null : sharesOf(fleet, machine.id);
   const place: Place = `machine:${machine.id}`;
   const me = toBase64(identity.publicKey);
   const sharing = may(machine, "access.share");
-  // What they may give at most: what they have, if that isn't everything.
-  const most = machine.owner ? undefined : permissionsOf(machine);
   const groups = fleet === null ? [] : reaching(fleet, place);
   const mayChange = (share: Share): boolean =>
     fleet?.gives(me, "access.share", share.id, [fleet.groups.get(share.id)], unixSeconds(), unixSeconds()) === true;
@@ -101,7 +82,6 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
       await refresh();
       return true;
     } catch (caught) {
-      if (caught instanceof KeyChangedError) setKeyChange(caught.change);
       setError(errorMessage(caught));
       return false;
     } finally {
@@ -109,49 +89,10 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
     }
   };
 
-  const reset = (): void => {
-    setEditing(null);
-    setEmail("");
-    setPermissions(firstSet);
-    setTerm(FOR_GOOD);
-    setOnce(false);
-  };
-
   // Opens the form with a share's terms.
   const edit = (share: Share): void => {
     setEditing(share);
-    setEmail(share.address);
-    setPermissions(share.permissions);
-    setTerm(asItIs(share));
-    setOnce(share.once);
     formRef.current?.scrollIntoView({ block: "nearest" });
-  };
-
-  const submitShare = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
-    let limits: Limits;
-    try {
-      limits = limitsOf(term, unixSeconds());
-    } catch (caught) {
-      setError(errorMessage(caught));
-      return;
-    }
-    if (permissions.length === 0) {
-      setError("tick what they may do");
-      return;
-    }
-    const done = await run(async (fleet) => {
-      const to = await recipient(email);
-      // One share for each person: another takes its place.
-      const before = editing ?? sharesOf(fleet, machine.id).find((share) => share.address === to.address);
-      const id = before?.id ?? newId();
-      const given = { permissions: new Permissions(new Set(permissions)), covers: new Set<Place>([place]) };
-      if (!fleet.gives(me, "access.share", id, [before && fleet.groups.get(before.id), given], unixSeconds(), limits.until)) {
-        throw new Error("that's more than you have here yourself, or for longer");
-      }
-      return share(identity, fleet, { id, machine: machine.id, ...to, ...limits, permissions, once });
-    });
-    if (done) reset();
   };
 
   // Pushes a temporary share's end back by an hour (from now if it's close).
@@ -164,35 +105,10 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
     (await run((fleet) => change(identity, fleet.id, kind, fields))) ? "made" : null;
 
   const now = Date.now() / 1000;
-  // Whose key it is doesn't matter yet: the owner has no share.
-  const another = ((): boolean => {
-    if (fleet === null || email.trim() === "") return false;
-    try {
-      const before = editing ?? sharesOf(fleet, machine.id).find((share) => share.address === email.trim().toLowerCase());
-      const to = before ?? { id: "new", person: fleet.owner, address: email.trim() };
-      const limits = limitsOf(term, unixSeconds());
-      const { id, person, address } = to;
-      const fields = shareFields(fleet, { id, person, address, machine: machine.id, ...limits, permissions, once });
-      return fleet.allows(me, "share", fields, unixSeconds()) === "with another";
-    } catch {
-      return false;
-    }
-  })();
-
   return (
     <div className="pane-body">
       {error !== null && <Alert>{error}</Alert>}
       {proposed && <ProposedNote where="here and under Fleets" />}
-      {keyChange !== null && (
-        <KeyChanged
-          change={keyChange}
-          onDone={(trusted) => {
-            setKeyChange(null);
-            if (trusted) setError(null);
-          }}
-        />
-      )}
-
       {fleet !== null && (
         <Proposals
           fleet={fleet}
@@ -299,7 +215,7 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
               </tbody>
             </table>
           </div>
-          <span className="field-hint">Change them under Fleets.</span>
+          <span className="field-hint">Change them on the Fleets page.</span>
         </div>
       )}
 
@@ -307,48 +223,34 @@ export function SharingPanel({ machine, identity }: { machine: Machine; identity
         <OwnPermissions fleet={fleet} place={place} name={machine.name} me={me} busy={busy} onChange={changed} />
       )}
 
-      <form ref={formRef} className="block" hidden={!sharing} onSubmit={(e) => void submitShare(e)}>
-        <span className="label">{editing === null ? "Share with someone" : `Change what ${editing.address} may do`}</span>
-        <div className="form-row">
-          <label className="field">
-            <span className="label faint">Account email</span>
-            <input
-              className="input"
-              type="email"
-              placeholder="name@example.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              disabled={editing !== null}
-              required
-            />
-          </label>
-          <HowLong term={term} onChange={setTerm} />
+      {fleet !== null && sharing && (
+        <div ref={formRef} className="block">
+          <span className="label">{editing === null ? "Share with someone" : `Change what ${editing.address} may do`}</span>
+          <ShareForm
+            key={`${editing?.id ?? "new"} ${shared}`}
+            fleet={fleet}
+            identity={identity}
+            targets={[{ id: machine.id, name: machine.name, machine }]}
+            before={editing ?? undefined}
+            onChanged={refresh}
+            onDone={(made) => {
+              setProposed(made === "proposed");
+              setEditing(null);
+              setShared(shared + 1);
+            }}
+          >
+            {editing !== null && (
+              <button type="button" className="btn btn-ghost" onClick={() => setEditing(null)}>
+                Cancel
+              </button>
+            )}
+          </ShareForm>
+          <p className="prose" style={{ fontSize: 12 }}>
+            They need an account on this relay first. The machine checks each share itself, and what it allows still has the
+            last word. Access that runs out ends a live view too; one visit only is over once they leave.
+          </p>
         </div>
-        <div className="form-row tight">
-          <StartLater term={term} onChange={setTerm} />
-          <label className="check">
-            <input type="checkbox" checked={once} onChange={(e) => setOnce(e.target.checked)} />
-            One visit only
-          </label>
-        </div>
-        <PermissionPicker value={permissions} onChange={setPermissions} fits={fits} most={most} />
-        {fleet !== null && <TakesAnother fleet={fleet} me={me} when={another} />}
-        <div className="form-row tight">
-          <button type="submit" className="btn btn-primary" disabled={busy || fleet === null}>
-            {busy ? "Signing…" : editing === null ? "Share" : "Save"}
-          </button>
-          {editing !== null && (
-            <button type="button" className="btn btn-ghost" onClick={reset}>
-              Cancel
-            </button>
-          )}
-        </div>
-        <p className="prose" style={{ fontSize: 12 }}>
-          They need an account on this relay first. What isn't ticked, the machine refuses, and its config still has
-          the last word. Access that runs out ends a live view too; one visit only is over once they leave. Your
-          browser signs each share into the fleet's list of changes, and the machine checks the signature itself.
-        </p>
-      </form>
+      )}
     </div>
   );
 }

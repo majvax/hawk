@@ -434,9 +434,52 @@ select {
   gap: 12px;
 }
 
-.permissions > .seg {
-  flex-wrap: wrap;
-  justify-self: start;
+/* One of a few, each with what it means. */
+.levels {
+  display: grid;
+  max-width: 560px;
+  border: 1px solid var(--line);
+}
+
+.level {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.level + .level {
+  border-top: 1px solid var(--line);
+}
+
+.level:hover {
+  background: var(--hover);
+}
+
+.level:has(input:checked) {
+  background: var(--raise);
+  box-shadow: inset 2px 0 var(--fg);
+}
+
+.level input {
+  flex: none;
+  margin: 3px 0 0;
+  accent-color: var(--fg);
+}
+
+.level.off {
+  color: var(--fg-3);
+  cursor: default;
+}
+
+.level-name {
+  display: block;
+  font-weight: 500;
+}
+
+.level .field-hint {
+  display: block;
 }
 
 .permission-sections {
@@ -2387,6 +2430,158 @@ select {
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* People by machines. The names stay while the machines go by. */
+.access-head > .input {
+  flex: 0 1 240px;
+}
+
+.access-head > .btn {
+  margin-left: auto;
+}
+
+.access-wrap {
+  border: 1px solid var(--line);
+}
+
+.access-table {
+  width: max-content;
+  min-width: 100%;
+}
+
+.access-table th,
+.access-table td {
+  border-left: 1px solid var(--line);
+}
+
+.access-table tr > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  max-width: min(260px, 42vw);
+  border-left: 0;
+  background: var(--void);
+}
+
+.access-table thead th {
+  height: 38px;
+  max-width: 180px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+
+.access-table thead .truncate {
+  display: block;
+}
+
+.access-table .access-fleet {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--fg-3);
+}
+
+.access-table tbody th {
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--fg);
+}
+
+.access-table tbody .link {
+  min-width: 0;
+  text-decoration: none;
+}
+
+.access-table tbody .link:hover {
+  text-decoration: underline;
+}
+
+.access-table tbody td {
+  height: 44px;
+  min-width: 118px;
+  max-width: 180px;
+  padding: 0;
+}
+
+.access-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.access-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  width: 100%;
+  height: 44px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.access-cell:hover {
+  background: var(--raise);
+}
+
+.access-cell.none {
+  color: var(--fg-3);
+}
+
+.access-cell.later > span:first-child {
+  color: var(--fg-2);
+  font-style: italic;
+}
+
+.access-note {
+  max-width: 100%;
+  font-size: 11px;
+  color: var(--fg-3);
+}
+
+.access-owner {
+  padding: 0 10px;
+  color: var(--fg-2);
+}
+
+.auth-panel.access-panel {
+  width: min(620px, calc(100vw - 24px));
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+}
+
+.access-panel h1 {
+  overflow-wrap: anywhere;
+}
+
+.access-who,
+.access-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.access-revoke {
+  margin-left: auto;
+}
+
+.share-form {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.share-email {
+  max-width: 420px;
 }
 
 .group-form {

@@ -1,10 +1,10 @@
-// Fleets inside fleets, with the machines, groups and people of each; a
-// group's own page; and what someone may do somewhere, and why.
+// Fleets inside fleets, each with its people, its machines and its settings;
+// and a group's own page.
 //
 // All of it is read from a top fleet's list of changes (security/fleet.ts) and
 // changed by adding to that, signed here: what the list wouldn't take isn't
 // offered, or is refused before it's sent.
-import { type FormEvent, type JSX, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type JSX, useCallback, useEffect, useMemo, useState } from "react";
 
 import { type EnrollmentCode, describeLimits, fleets as listFleets } from "../api.js";
 import {
@@ -17,9 +17,7 @@ import {
   machinesOf,
   mostAt,
   pathOf,
-  peopleAt,
   reaching,
-  reasons,
   said,
   treeOf,
 } from "../groups.js";
@@ -45,6 +43,7 @@ import {
   limitsOf,
   recipient,
 } from "./People.js";
+import { AccessTable } from "./AccessTable.js";
 import { FleetSettings } from "./FleetSettings.js";
 import { HandOver, Offered } from "./HandOver.js";
 import { OwnPermissions } from "./OwnPermissions.js";
@@ -54,6 +53,8 @@ import { SetupFiles } from "./SetupFiles.js";
 import { Waiting } from "./Waiting.js";
 
 const ALL_FIT = (): boolean => true;
+
+type FleetTab = "people" | "machines" | "settings";
 
 // What's open: a fleet, a group, or a new group that covers a fleet at first.
 type Open = { top: string; kind: "fleet" | "group" | "new"; id: string };
@@ -99,6 +100,10 @@ export function FleetsPage({
 }): JSX.Element {
   const me = toBase64(identity.publicKey);
   const [fleets, setFleets] = useState<Fleet[] | null>(null);
+  // The shares for one visit that had it.
+  const [used, setUsed] = useState<string[]>([]);
+  // The same one from fleet to fleet.
+  const [tab, setTab] = useState<FleetTab>("people");
   const [open, setOpen] = useState<Open | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -111,6 +116,7 @@ export function FleetsPage({
       const entries = await listFleets();
       // One that can't be read doesn't hide the others.
       const read = await Promise.allSettled(entries.map(({ id }) => readList(identity, id)));
+      setUsed(entries.flatMap((entry) => entry.used ?? []));
       setFleets(read.flatMap((one) => (one.status === "fulfilled" ? [one.value.fleet] : [])));
       const failed = read.find((one) => one.status === "rejected");
       if (failed !== undefined) setError(errorMessage(failed.reason));
@@ -197,7 +203,23 @@ export function FleetsPage({
           const code = await createEnrollment(identity, { fleet: fleet.id, into: id });
           setEnrollment({ code, into: fleet.fleets.get(id)?.name ?? "" });
         });
-      return <FleetPane key={id} {...props} id={id} identity={identity} onChanged={refresh} onEnroll={() => void enroll()} />;
+      return (
+        <FleetPane
+          key={id}
+          {...props}
+          id={id}
+          identity={identity}
+          used={used}
+          tab={tab}
+          onTab={(next) => {
+            setProposed(false);
+            setTab(next);
+          }}
+          onChanged={refresh}
+          onMade={(made) => setProposed(made === "proposed")}
+          onEnroll={() => void enroll()}
+        />
+      );
     }
     return kind === "group" ? (
       <GroupPane key={id} {...props} id={id} covers={[]} />
@@ -340,15 +362,26 @@ function TopFleet({
 function FleetPane({
   id,
   identity,
+  used,
+  tab: wanted,
+  onTab,
   onChanged,
+  onMade,
   onEnroll,
   ...shown
-}: Shown & Signing & { id: string; onEnroll: () => void }): JSX.Element {
+}: Shown &
+  Signing & {
+    id: string;
+    used: readonly string[];
+    tab: FleetTab;
+    onTab: (tab: FleetTab) => void;
+    onMade: (made: Made) => void;
+    onEnroll: () => void;
+  }): JSX.Element {
   const { fleet, me, machines, busy, onChange, onOpen } = shown;
   const place: Place = `fleet:${id}`;
   const { name, parent } = fleet.fleets.get(id) ?? { name: "", parent: null };
   const [naming, setNaming] = useState<{ what: "rename" | "inside"; name: string } | null>(null);
-  const [asking, setAsking] = useState<string>("");
 
   const may = (permission: string): boolean => holds(shown, place, permission);
   const node = treeOf(fleet).find((node) => node.id === id);
@@ -356,9 +389,15 @@ function FleetPane({
   here.sort((a, b) => machineName(machines, a).localeCompare(machineName(machines, b)));
   const inside = [...fleet.fleets.values()].filter((inner) => inner.parent === id).length;
   const groups = reaching(fleet, place);
-  const people = peopleAt(fleet, place, unixSeconds());
   const mayMove = may("machines.move");
   const targets = treeOf(fleet).filter((node) => node.id !== id && holds(shown, `fleet:${node.id}`, "machines.move"));
+
+  const tabs: [FleetTab, string][] = [
+    ...(may("access.see") ? [["people", "People"] as [FleetTab, string]] : []),
+    ["machines", "Machines"],
+    ["settings", "Settings"],
+  ];
+  const tab = tabs.some(([one]) => one === wanted) ? wanted : "machines";
 
   const submitName = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
@@ -411,6 +450,13 @@ function FleetPane({
           )}
         </div>
       </div>
+      <div className="pane-tabs" role="tablist">
+        {tabs.map(([one, label]) => (
+          <button key={one} type="button" role="tab" aria-selected={tab === one} onClick={() => onTab(one)}>
+            {label}
+          </button>
+        ))}
+      </div>
       <div className="pane-body">
         {naming !== null && (
           <form className="block" onSubmit={(event) => void submitName(event)}>
@@ -441,61 +487,19 @@ function FleetPane({
         <Proposals fleet={fleet} me={me} busy={busy} machineName={(id) => machineName(machines, id)} onChange={onChange} />
         <Waiting machines={machinesIn(fleet, id).flatMap((id) => machines.get(id) ?? [])} />
 
-        <div className="block">
-          <div className="block-head">
-            <span className="label">Machines</span>
-            <span className="num faint">{here.length}</span>
-          </div>
-          <div className="table-wrap">
-            <table className="table">
-              <tbody>
-                {here.length === 0 && (
-                  <tr>
-                    <td className="muted">{inside > 0 ? "None of its own; the fleets inside have theirs." : "None yet."}</td>
-                  </tr>
-                )}
-                {here.map((id) => {
-                  const machine = machines.get(id);
-                  return (
-                    <tr key={id}>
-                      <td>
-                        <span className="cell">
-                          {machine !== undefined && <Dot tone={statusTone(machine)} title={statusText(machine)} />}
-                          <span className="truncate">{machineName(machines, id)}</span>
-                        </span>
-                      </td>
-                      <td className="actions">
-                        {mayMove && targets.length > 0 && (
-                          <select
-                            className="select fleet-move"
-                            aria-label={`Move ${machineName(machines, id)} to another fleet`}
-                            value=""
-                            disabled={busy}
-                            onChange={(event) => void onChange("move-machine", [["id", id], ["into", event.target.value]])}
-                          >
-                            <option value="">Move to…</option>
-                            {targets.map(({ id }) => (
-                              <option key={id} value={id}>
-                                {pathOf(fleet, id)}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {may("machines.add") && (
-          <SetupFiles fleet={fleet} id={id} identity={identity} me={me} busy={busy} onChanged={onChanged} />
-        )}
-
-        {may("access.see") && (
+        {tab === "people" && (
           <>
+            <AccessTable
+              fleet={fleet}
+              id={id}
+              identity={identity}
+              machines={machines}
+              used={used}
+              onGroup={(id) => onOpen("group", id)}
+              onChanged={onChanged}
+              onMade={onMade}
+            />
+
             <div className="block">
               <div className="block-head">
                 <span className="label">Groups</span>
@@ -534,128 +538,83 @@ function FleetPane({
             </div>
 
             <OwnPermissions fleet={fleet} place={place} name={name} me={me} busy={busy} onChange={onChange} />
+          </>
+        )}
 
+        {tab === "machines" && (
+          <>
             <div className="block">
               <div className="block-head">
-                <span className="label">People</span>
-                <span className="num faint">{people.length}</span>
+                <span className="label">Machines</span>
+                <span className="num faint">{here.length}</span>
               </div>
               <div className="table-wrap">
                 <table className="table">
                   <tbody>
-                    {people.map(({ key, address, through }) => (
-                      <tr key={key}>
-                        <td>
-                          <span className="cell">
-                            <span className="truncate">{address}</span>
-                            {key === me && <Tag>You</Tag>}
-                          </span>
-                        </td>
-                        <td className="muted">{through.join(", ")}</td>
-                        <td className="actions">
-                          <button type="button" className="btn btn-sm" onClick={() => setAsking(asking === key ? "" : key)}>
-                            {key === me ? "What can you do here?" : "What can they do here?"}
-                          </button>
-                        </td>
+                    {here.length === 0 && (
+                      <tr>
+                        <td className="muted">{inside > 0 ? "None of its own; the fleets inside have theirs." : "None yet."}</td>
                       </tr>
-                    ))}
+                    )}
+                    {here.map((id) => {
+                      const machine = machines.get(id);
+                      return (
+                        <tr key={id}>
+                          <td>
+                            <span className="cell">
+                              {machine !== undefined && <Dot tone={statusTone(machine)} title={statusText(machine)} />}
+                              <span className="truncate">{machineName(machines, id)}</span>
+                            </span>
+                          </td>
+                          <td className="actions">
+                            {mayMove && targets.length > 0 && (
+                              <select
+                                className="select fleet-move"
+                                aria-label={`Move ${machineName(machines, id)} to another fleet`}
+                                value=""
+                                disabled={busy}
+                                onChange={(event) => void onChange("move-machine", [["id", id], ["into", event.target.value]])}
+                              >
+                                <option value="">Move to…</option>
+                                {targets.map(({ id }) => (
+                                  <option key={id} value={id}>
+                                    {pathOf(fleet, id)}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             </div>
-            {asking !== "" && <WhatCan key={asking} {...shown} person={asking} fleetId={id} onClose={() => setAsking("")} />}
+
+            {may("machines.add") && (
+              <SetupFiles fleet={fleet} id={id} identity={identity} me={me} busy={busy} onChanged={onChanged} />
+            )}
           </>
         )}
 
-        <FleetSettings
-          fleet={fleet}
-          id={id}
-          mayChange={may("config.change")}
-          mayLoosen={may("config.loosen")}
-          me={me}
-          busy={busy}
-          onSave={(settings) => onChange("settings", [["id", id], ["settings", settings]])}
-        />
-        {parent === null && <SecondPersonRule fleet={fleet} me={me} mayChange={may("*")} busy={busy} onChange={onChange} />}
-        {parent === null && <HandOver fleet={fleet} me={me} busy={busy} onChange={onChange} />}
+        {tab === "settings" && (
+          <>
+            <FleetSettings
+              fleet={fleet}
+              id={id}
+              mayChange={may("config.change")}
+              mayLoosen={may("config.loosen")}
+              me={me}
+              busy={busy}
+              onSave={(settings) => onChange("settings", [["id", id], ["settings", settings]])}
+            />
+            {parent === null && <SecondPersonRule fleet={fleet} me={me} mayChange={may("*")} busy={busy} onChange={onChange} />}
+            {parent === null && <HandOver fleet={fleet} me={me} busy={busy} onChange={onChange} />}
+          </>
+        )}
       </div>
     </>
-  );
-}
-
-// "What can Ana do here?", on the fleet or on one machine in it.
-function WhatCan({
-  fleet,
-  me,
-  machines,
-  person,
-  fleetId,
-  onClose,
-}: Shown & { person: string; fleetId: string; onClose: () => void }): JSX.Element {
-  const [place, setPlace] = useState<Place>(`fleet:${fleetId}`);
-  // It opens below everyone, which can be off the screen.
-  const block = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    block.current?.scrollIntoView({ block: "nearest" });
-  }, []);
-  const now = unixSeconds();
-  const at = fleet.has(place) ? place : (`fleet:${fleetId}` as const);
-  const address =
-    person === fleet.owner
-      ? fleet.ownerAddress
-      : ([...fleet.groups.values()].map(({ people }) => people.get(person)?.address).find((one) => one !== undefined) ?? "");
-  const all = reasons(fleet, person, at, now);
-  const inside = machinesIn(fleet, fleetId)
-    .map((id) => ({ id, name: machineName(machines, id) }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  return (
-    <div className="block" role="region" aria-label={`What ${address} can do`} ref={block}>
-      <div className="block-head">
-        <span className="label">What can {person === me ? "you" : address} do here?</span>
-        <button type="button" className="btn btn-sm btn-ghost" style={{ marginLeft: "auto" }} onClick={onClose}>
-          Close
-        </button>
-      </div>
-      <label className="field" style={{ maxWidth: 360 }}>
-        <span className="label faint">On</span>
-        <select className="select" value={at} onChange={(event) => setPlace(event.target.value as Place)}>
-          <option value={`fleet:${fleetId}`}>All of {fleet.fleets.get(fleetId)?.name}</option>
-          {inside.map(({ id, name }) => (
-            <option key={id} value={`machine:${id}`}>
-              {name}
-            </option>
-          ))}
-        </select>
-      </label>
-      <div className="table-wrap">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>What</th>
-              <th>They may</th>
-              <th>Because of</th>
-            </tr>
-          </thead>
-          <tbody>
-            {all.length === 0 && (
-              <tr>
-                <td colSpan={3} className="muted">
-                  Nothing.
-                </td>
-              </tr>
-            )}
-            {all.map(({ section, labels, through }) => (
-              <tr key={`${section} ${through.join()}`}>
-                <td>{section}</td>
-                <td className="wrap">{labels.join(", ")}</td>
-                <td>{through.join(", ")}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <span className="field-hint">What a machine doesn't have, or its config leaves out, nobody can do there.</span>
-    </div>
   );
 }
 
