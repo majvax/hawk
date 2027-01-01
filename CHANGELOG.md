@@ -51,6 +51,9 @@ Each release's section becomes its release notes (see
 - **Machines' pages in a terminal.** In `hawk`, `Enter` opens a machine's page: its numbers over the
   last hour, its processes, hardware, programs and activity. `Space` ticks machines, and `s` runs a
   script on them. A terminal is `t` now.
+- **Changing machines from a terminal.** On a machine's page in `hawk`: its settings, in plain words
+  and with what to heed; power, installing an update, and ending a process. What can't be undone asks
+  first.
 - **Fixed on Windows:** no PC could be added with a setup file for many machines. An install that
   failed midway, as it did with `hawk-setup`'s window open since the last one, left the agent
   stopped: now it runs again whatever happens.

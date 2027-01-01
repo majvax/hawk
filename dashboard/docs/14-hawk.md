@@ -57,11 +57,31 @@ For a script, type a command, or go down to one you [saved](/docs/using#scripts)
   processes, its disks and temperatures.
 - **Processes**: all of them. `o` puts them in order by processor, memory or name.
 - **Hardware** and **Programs**: what it's made of and what's installed on it.
+- **Settings**: [below](#change-something-on-it).
 - **Activity**: what was done on it, and by whom. If you may not see everyone's, it's what you did.
 
 `/` searches a list, `t`, `n` and `s` are as above, and `Esc` goes back. Looking at a machine's
-page doesn't count as watching it. To end a process or change something, use the dashboard or
-the app.
+page doesn't count as watching it.
+
+### Change something on it
+
+| Key | |
+|---|---|
+| `p` | Lock, sign out, sleep, restart or shut down, on a Windows machine |
+| `u` | Install the new version of Hawk that's waiting for it |
+| `x` | End the process you're on, under **Processes** |
+
+Only what you may do is there. What can't be undone asks first, and takes `y` for yes. With
+two-factor, `hawk` asks for a fresh code when your last one is too old.
+
+![A machine's settings: what it allows, in plain words, with what to heed about the one that's being turned on](images/hawk-settings.png)
+
+**Settings** has the ones that matter first, in the [same words](/docs/using) as the dashboard, and then
+the rest as the machine's [config](/docs/machine-config) has them. `Enter` changes the one you're
+on, and nothing is sent until you press `w`: it then shows every change, and what to heed, to
+say yes to. `Esc` drops them. What's greyed out can't be changed from here; go to it to see who can.
+
+To choose what a machine tells you about, its alerts, use the dashboard or the app.
 
 ## A terminal on a machine
 

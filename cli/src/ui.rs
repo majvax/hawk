@@ -26,6 +26,8 @@ pub enum Effect {
     /// Choose a script for these.
     Pick(Vec<String>),
     Run { machines: Vec<String>, what: What },
+    /// Check this one, for the open page.
+    Code(String),
 }
 
 /// Narrows a list down to what has all the words.

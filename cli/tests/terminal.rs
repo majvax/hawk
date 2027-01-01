@@ -395,6 +395,33 @@ async fn terminals_through_a_real_relay() {
     person.sees("mark-6");
     person.ends_with(0);
 
+    // A setting, from the machine's page.
+    world.forget_codes();
+    let config = || std::fs::read_to_string(world.folder.join(name).join("config.toml")).unwrap();
+    let files = |config: &str| config.split("[files]").nth(1).unwrap().lines().nth(1).unwrap().to_owned();
+    assert!(files(&config()).starts_with("enabled = true"), "{}", config());
+    let mut person = Person::start(world.hawk(&[]));
+    person.sees("server");
+    person.types("/this\r");
+    person.sees("cores,");
+    person.types("\t\t\t\t");
+    person.sees("Screens");
+    person.types("jj\r");
+    person.sees("changed");
+    person.types("w");
+    person.sees("→ Off");
+    assert!(files(&config()).starts_with("enabled = true"));
+    person.types("y");
+    person.sees("authenticator");
+    person.types("000000\r");
+    person.sees("Checking");
+    person.sees("authenticator");
+    person.types(&format!("{}\r", recovery(3)));
+    person.sees("Saved.");
+    assert!(files(&config()).starts_with("enabled = false"), "{}", config());
+    person.types("\x03");
+    person.ends_with(0);
+
     let out = world.said(&["logout"], "");
     assert!(out.status.success(), "{out:?}");
     assert!(!std::fs::read_to_string(world.folder.join("kept")).unwrap().contains("privateKey"));
@@ -558,15 +585,28 @@ async fn pages_through_a_real_relay() {
     person.sees("Processor");
     person.sees("cores,");
     person.sees("Busiest");
-    person.types("\t/hawk-agent\r");
+    let victim = world.folder.join("hawk-victim");
+    std::fs::copy("/usr/bin/sleep", &victim).unwrap();
+    let mut victim = Command::new(victim).arg("600").spawn().unwrap();
+    person.types("\t/hawk-victim\r");
     person.sees("PID");
-    person.sees("hawk-agent");
+    person.sees("search");
+    // Once it's in the list, and not only in what was typed.
+    person.sees(&victim.id().to_string());
+    person.types("x");
+    person.sees("anything");
+    assert!(victim.try_wait().unwrap().is_none());
+    person.types("y");
+    person.sees("ended.");
+    assert!(!victim.wait().unwrap().success());
     person.types("\x1b");
-    person.sees("pages");
+    person.sees("back");
     person.types("\t");
     person.sees("Firmware");
     person.types("\t");
     person.sees("programs");
+    person.types("\t");
+    person.sees("Terminals");
     person.types("\t");
     person.sees("enrolled");
 
@@ -575,7 +615,7 @@ async fn pages_through_a_real_relay() {
     person.sees("F12 leaves it running");
     person.types("exit\r");
     person.sees("Activity");
-    person.types("\x1b[D\x1b[D\x1b[D\x1b[D");
+    person.types("\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D");
     person.sees("Busiest");
     world.restart_relay();
     person.sees("Trying");
