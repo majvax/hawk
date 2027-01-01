@@ -7,7 +7,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hawk_client::protocol::{Machine, Wants};
+use hawk_client::protocol::{Command, Machine, Wants};
+use hawk_client::recommended::Said;
 use hawk_client::session::Request;
 use ratatui::crossterm::event::{self, Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
@@ -22,7 +23,7 @@ use tokio::sync::mpsc;
 use crate::activity;
 use crate::link::{Heard, Link, State};
 use crate::machines::{HEADER, cells, clean, no_terminal};
-use crate::page::{Page, no_numbers};
+use crate::page::{Page, Say, can_look};
 use crate::pick::Pick;
 use crate::run::{self, Saved, What};
 use crate::shell::{self, Ended, Wanted};
@@ -53,6 +54,8 @@ struct Screen {
 enum Fetched {
     Activity { machine: String, page: Result<activity::Page, String> },
     Saved(Result<Vec<Saved>, String>),
+    Code { machine: String, checked: Result<(), String> },
+    Recommended { machine: String, said: Said },
 }
 
 /// What's drawn of the [`Link`].
@@ -170,7 +173,8 @@ impl Screen {
             (None, Some(page), Some(machine)) => page.draw(frame, body, machine, seen.now),
             _ => self.draw_machines(frame, body, seen),
         }
-        let note = match (&self.note, seen.state) {
+        let note = self.note.as_ref().or_else(|| self.page.as_ref()?.note.as_ref());
+        let note = match (note, seen.state) {
             (Some(note), _) => Span::styled(note.as_str(), WARN),
             (None, State::Lost(reason)) => Span::styled(format!("Trying again: {reason}"), WARN),
             _ => Span::raw(""),
@@ -309,11 +313,14 @@ impl Around<'_> {
             match (fetched, &mut screen.page, &mut screen.pick) {
                 (Fetched::Activity { machine, page: events }, Some(page), _) if page.machine == machine => page.happened(events),
                 (Fetched::Saved(saved), _, Some(pick)) => pick.loaded(saved),
+                (Fetched::Code { machine, checked }, Some(page), _) if page.machine == machine => page.code(checked),
+                (Fetched::Recommended { machine, said }, Some(page), _) if page.machine == machine => page.recommends(&said),
                 _ => {}
             }
         }
+        let noted = screen.page.as_ref().and_then(|page| page.note.clone());
         self.follow(screen);
-        Ok(new)
+        Ok(new || screen.page.as_ref().and_then(|page| page.note.clone()) != noted)
     }
 
     /// Asks for what the open page shows.
@@ -326,13 +333,38 @@ impl Around<'_> {
             }
             return;
         };
-        if !page.looking && no_numbers(machine).is_none() {
+        if !page.looking && can_look(machine) {
             page.looking = true;
             self.link.client.open(&machine.id, Wants::Numbers);
         }
-        for (op, header) in page.asks() {
-            // It's on its way; this would only wait for the answer.
-            drop(self.link.client.act(move |view| view.message(Request::Metrics, op, &header, &[])));
+        for say in page.says() {
+            // It's on its way; what's dropped would only wait for the answer.
+            drop(match say {
+                Say::Update => {
+                    self.link.client.install_update(&page.machine);
+                    continue;
+                }
+                say => self.link.client.act(move |view| match &say {
+                    Say::Metrics(op, header) => view.message(Request::Metrics, *op, header, &[]),
+                    Say::Power(action) => view.power(*action),
+                    Say::End(process) => view.request(Request::EndProcess, process.as_bytes()),
+                    Say::ConfigGet => view.request(Request::ConfigGet, &[]),
+                    Say::ConfigSet(change) => view.request(Request::ConfigSet, change.as_bytes()),
+                    Say::Elevate | Say::Update => Ok(Command::elevate(view.machine_id())),
+                }),
+            });
+        }
+        if page.wants_recommended() {
+            #[derive(serde::Deserialize)]
+            struct Recommended {
+                settings: Said,
+            }
+            let (api, machine, fetch) = (Arc::clone(&self.link.api), page.machine.clone(), self.fetch.clone());
+            self.runtime.spawn(async move {
+                if let Ok(Recommended { settings: said }) = api.get("/api/recommended").await {
+                    let _ = fetch.send(Fetched::Recommended { machine, said });
+                }
+            });
         }
         if let Some(before) = page.wants_activity() {
             let (api, machine, fetch) = (Arc::clone(&self.link.api), page.machine.clone(), self.fetch.clone());
@@ -341,6 +373,14 @@ impl Around<'_> {
                 let _ = fetch.send(Fetched::Activity { machine, page });
             });
         }
+    }
+
+    fn check(&self, machine: String, code: String) {
+        let (api, fetch) = (Arc::clone(&self.link.api), self.fetch.clone());
+        self.runtime.spawn(async move {
+            let checked = api.step_up(&code).await.map_err(|error| error.to_string());
+            let _ = fetch.send(Fetched::Code { machine, checked });
+        });
     }
 
     fn close(&self, screen: &mut Screen) {
@@ -416,6 +456,11 @@ fn main_loop(runtime: &Runtime, link: &mut Link, terminal: &mut DefaultTerminal)
             Effect::Retry => link.client.retry_now(),
             Effect::Open(machine) => screen.page = Some(Page::new(machine)),
             Effect::Close => around.close(&mut screen),
+            Effect::Code(code) => {
+                if let Some(page) = &screen.page {
+                    around.check(page.machine.clone(), code);
+                }
+            }
             Effect::Pick(machines) => screen.pick = Some(around.pick(machines)),
             Effect::Terminal { machine, new } => {
                 let name = link.machine(&machine).map(|machine| clean(&machine.name)).unwrap_or_default();

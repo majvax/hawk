@@ -4,22 +4,28 @@
 use std::time::{Duration, Instant};
 
 use hawk_client::may;
-use hawk_client::protocol::Machine;
-use hawk_client::view::Update;
+use hawk_client::protocol::{Machine, PowerAction};
+use hawk_client::recommended::{Said, stricter};
+use hawk_client::session::Reply;
+use hawk_client::view::{ProcessEnded, Update};
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, Sparkline, Table, TableState, Wrap};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::activity::{self, Happening};
+use crate::change::{Change, Next, Panel, powers};
+use crate::config::{self, Config, Draft, Kind};
 use crate::health::{Health, Now, Point, Process, whole};
 use crate::machines::{ago, clean, no_terminal, size, state};
-use crate::ui::{DIM, Effect, Search, hints, step, steps};
+use crate::ui::{DIM, Effect, Search, WARN, hints, step, steps};
 
 const BUSIEST: usize = 6;
+/// How long a machine gets to answer about its settings.
+const PATIENCE: Duration = Duration::from_secs(10);
 const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +34,7 @@ pub enum Tab {
     Processes,
     Hardware,
     Programs,
+    Settings,
     Activity,
 }
 
@@ -38,6 +45,7 @@ impl Tab {
             Self::Processes => "Processes",
             Self::Hardware => "Hardware",
             Self::Programs => "Programs",
+            Self::Settings => "Settings",
             Self::Activity => "Activity",
         }
     }
@@ -50,6 +58,7 @@ impl Tab {
             (Self::Processes, has(may::PROCESSES)),
             (Self::Hardware, has(may::HARDWARE)),
             (Self::Programs, has(may::PROGRAMS)),
+            (Self::Settings, machine.fleet.is_some() && machine.has_config() && machine.permissions.has(may::CONFIG_SEE)),
             // Everyone's doings, for those who may see them; for the others, their own.
             (Self::Activity, true),
         ];
@@ -64,8 +73,28 @@ enum Sort {
     Name,
 }
 
+/// Something for the machine, in the order it's said.
+#[derive(Debug, PartialEq)]
+pub enum Say {
+    Metrics(u8, Value),
+    Power(PowerAction),
+    End(String),
+    ConfigGet,
+    ConfigSet(String),
+    /// Now that there was a code.
+    Elevate,
+    /// Not through the view.
+    Update,
+}
+
+/// Whether there's a view to open for its page: one for a single visit would
+/// be used up by looking.
+pub fn can_look(machine: &Machine) -> bool {
+    machine.fleet.is_some() && !machine.single_view
+}
+
 /// Why a machine isn't asked how it is, if so.
-pub fn no_numbers(machine: &Machine) -> Option<String> {
+fn no_numbers(machine: &Machine) -> Option<String> {
     let name = clean(&machine.name);
     if machine.fleet.is_none() {
         Some(format!("{name} hasn't been added to a fleet yet: add it in the dashboard or the app."))
@@ -93,6 +122,28 @@ pub struct Page {
     asking: bool,
     /// Why there's no more.
     unread: Option<String>,
+    /// The process the cursor is on: others come and go around it.
+    on: Option<(u64, i64)>,
+    /// It let us in.
+    ready: bool,
+    /// Whether what changes something gets through, once it's known.
+    elevated: Option<bool>,
+    /// Over the rest of it.
+    panel: Option<Panel>,
+    /// Waits for a code.
+    held: Option<Change>,
+    says: Vec<Say>,
+    /// How the last thing went, until the next key.
+    pub note: Option<String>,
+    name: String,
+    config: Option<Config>,
+    draft: Draft,
+    lines: TableState,
+    /// Since when it owes an answer about its settings, and to which change.
+    waiting: Option<(Instant, Option<Draft>)>,
+    unanswered: bool,
+    /// What the relay recommends, once it's asked.
+    relay: Option<Said>,
 }
 
 impl Page {
@@ -109,14 +160,43 @@ impl Page {
             next: Some(None),
             asking: false,
             unread: None,
+            on: None,
+            ready: false,
+            elevated: None,
+            panel: None,
+            held: None,
+            says: Vec::new(),
+            note: None,
+            name: String::new(),
+            config: None,
+            draft: Draft::new(),
+            lines: TableState::default(),
+            waiting: None,
+            unanswered: false,
+            relay: None,
         }
     }
 
     pub fn hear(&mut self, update: Update) {
         match update {
-            Update::Accepted { permissions, answer } if answer.analytics => self.health = Health::start(permissions),
-            Update::Accepted { .. } => self.refused("its settings keep its numbers to itself".into()),
-            Update::Message(hawk_client::session::Reply::Metrics, message) => self.health.hear(&message),
+            Update::Accepted { permissions, answer } => {
+                (self.ready, self.config, self.unanswered) = (true, None, false);
+                self.health = if answer.analytics { Health::start(permissions) } else { Health::default() };
+                if !answer.analytics {
+                    self.health.error = Some("its settings keep its numbers to itself".into());
+                }
+            }
+            Update::Message(Reply::Metrics, message) => self.health.hear(&message),
+            Update::Message(Reply::Config, message) => self.described(&message.header),
+            Update::ProcessEnded(ended) => self.note = Some(how_it_ended(&ended)),
+            Update::Elevated(elevated) => {
+                self.elevated = Some(elevated);
+                match self.held.take() {
+                    Some(held) if elevated => self.send(held),
+                    Some(held) => (self.held, self.panel) = (Some(held), Some(Panel::code(None))),
+                    None => {}
+                }
+            }
             Update::Rejected(reason) => self.refused(reason),
             Update::Ended => self.lost(),
             _ => {}
@@ -130,15 +210,112 @@ impl Page {
 
     pub fn lost(&mut self) {
         self.health.stop();
+        (self.ready, self.elevated) = (false, None);
+        let saving = self.waiting.take().is_some_and(|(_, sent)| sent.is_some());
+        if self.held.take().is_some() || saving {
+            self.note = Some("The connection was lost before that was done. Try again once it's back.".into());
+        }
+        if matches!(self.panel, Some(Panel::Code { .. })) {
+            self.panel = None;
+        }
     }
 
-    pub fn asks(&mut self) -> Vec<(u8, Value)> {
+    /// What the machine is to be told now.
+    pub fn says(&mut self) -> Vec<Say> {
         let every = match self.tab {
             Tab::Overview => Some(Duration::from_secs(5)),
             Tab::Processes => Some(Duration::from_secs(2)),
             _ => None,
         };
-        self.health.asks(Instant::now(), every)
+        let mut says = std::mem::take(&mut self.says);
+        says.extend(self.health.asks(Instant::now(), every).into_iter().map(|(op, header)| Say::Metrics(op, header)));
+        if self.ready && self.tab == Tab::Settings && self.config.is_none() && self.waiting.is_none() && !self.unanswered {
+            self.waiting = Some((Instant::now(), None));
+            says.push(Say::ConfigGet);
+        }
+        if let Some((_, sent)) = self.waiting.take_if(|(since, _)| since.elapsed() >= PATIENCE) {
+            self.unanswered = sent.is_none();
+            self.note = Some(format!("{} didn't answer.", self.name));
+        }
+        says
+    }
+
+    /// Its settings, asked for or after a change.
+    fn described(&mut self, header: &Value) {
+        let Some(config) = Config::read(header) else { return };
+        if let Some((since, Some(sent))) = self.waiting.take() {
+            match config.has(&sent) {
+                Some(restart) => {
+                    self.draft.retain(|key, value| sent.get(key) != Some(value));
+                    let later = if restart { " Some of it counts once its agent starts again." } else { "" };
+                    self.note = Some(format!("Saved.{later}"));
+                }
+                // It tells of other changes, too.
+                None if config.error.is_empty() => self.waiting = Some((since, Some(sent))),
+                None => self.note = Some(format!("Not saved: {}", config.error)),
+            }
+        }
+        config.tidy(&mut self.draft);
+        self.config = Some(config);
+    }
+
+    /// Does it, or waits until there was a code.
+    fn change(&mut self, change: Change) {
+        if change.needs_code() && !self.ready {
+            self.note = Some(format!("{} isn't connected right now.", self.name));
+        } else if !change.needs_code() || self.elevated == Some(true) {
+            self.send(change);
+        } else {
+            self.held = Some(change);
+            if self.elevated == Some(false) {
+                self.panel = Some(Panel::code(None));
+            }
+        }
+    }
+
+    fn send(&mut self, change: Change) {
+        self.note = change.sent(&self.name);
+        self.says.push(match change {
+            Change::Power(action) => Say::Power(action),
+            Change::Update => Say::Update,
+            Change::End { pid, started } => Say::End(json!({ "pid": pid, "started": started }).to_string()),
+            Change::Save(draft) => {
+                let Some(config) = &self.config else { return };
+                let change = config.change(&draft);
+                self.waiting = Some((Instant::now(), Some(draft)));
+                Say::ConfigSet(change)
+            }
+        });
+    }
+
+    /// What came of the code.
+    pub fn code(&mut self, checked: Result<(), String>) {
+        // It may be too late for it.
+        if self.held.is_none() {
+            return;
+        }
+        match checked {
+            Ok(()) => {
+                self.panel = None;
+                self.says.push(Say::Elevate);
+            }
+            Err(why) => self.panel = Some(Panel::code(Some(why))),
+        }
+    }
+
+    /// Whether the relay is to be asked what it recommends.
+    pub fn wants_recommended(&mut self) -> bool {
+        let wanted = self.tab == Tab::Settings && self.relay.is_none();
+        if wanted {
+            // Without an answer, Hawk's own still count.
+            self.relay = Some(Said::new());
+        }
+        wanted
+    }
+
+    /// Only what's stricter than Hawk's: a relay can't talk anyone into more.
+    pub fn recommends(&mut self, said: &Said) {
+        self.relay = Some(stricter(said));
     }
 
     /// Before which event the relay is to be asked for more, if it is.
@@ -162,21 +339,91 @@ impl Page {
 
     /// Asks again for what was refused or didn't come.
     fn retry(&mut self) {
-        self.looking = false;
+        (self.looking, self.unanswered) = (false, false);
         if self.unread.take().is_some() {
             self.next = Some(None);
             self.events.clear();
         }
     }
 
+    fn on_panel(&mut self, next: Next) -> Effect {
+        match next {
+            Next::Stay => {}
+            Next::Close => (self.panel, self.held) = (None, None),
+            Next::Do(change) => {
+                self.panel = None;
+                self.change(change);
+            }
+            Next::Code(code) => return Effect::Code(code),
+            Next::Value { key, typed } => {
+                let read = self.config.as_ref().and_then(|config| config.settings.iter().find(|one| one.key == key)).map(|one| one.read(&typed));
+                match (read, &mut self.panel) {
+                    (Some(Err(problem)), Some(Panel::Value { why, .. })) => *why = Some(problem),
+                    (Some(Ok(value)), _) => {
+                        self.panel = None;
+                        self.set(key, value);
+                    }
+                    _ => self.panel = None,
+                }
+            }
+        }
+        Effect::None
+    }
+
+    fn set(&mut self, key: String, value: Value) {
+        self.draft.insert(key, value);
+        if let Some(config) = &self.config {
+            config.tidy(&mut self.draft);
+        }
+    }
+
+    /// The setting the cursor is on.
+    fn setting(&self) -> Option<&config::Setting> {
+        let config = self.config.as_ref()?;
+        let all = config.lines(&self.draft).into_iter().filter_map(|line| if let config::Line::Setting(at) = line { Some(at) } else { None });
+        all.skip(self.table.selected().unwrap_or(0)).map(|at| &config.settings[at]).next()
+    }
+
+    /// The next thing it can be, or a line to type in.
+    fn turn_setting(&mut self, machine: &Machine) {
+        let (Some(config), Some(setting)) = (&self.config, self.setting()) else { return };
+        if setting.is_fixed() || !config.writable || !machine.permissions.has(may::CONFIG_CHANGE) {
+            self.note = Some(config.decided_by(setting).unwrap_or_else(|| "You can see it, not change it.".into()));
+            return;
+        }
+        let (key, now) = (setting.key.clone(), config.now(&self.draft, setting).clone());
+        if matches!(setting.kind, Kind::Number | Kind::Text) {
+            let typed = now.as_str().map_or_else(|| now.to_string(), str::to_owned);
+            self.panel = Some(Panel::Value { key, label: setting.label(), typed, why: None });
+        } else if let Some(next) = setting.after(&now) {
+            self.set(key, next);
+        }
+    }
+
+    fn save(&mut self) {
+        let Some(config) = &self.config else { return };
+        if self.draft.is_empty() || self.waiting.is_some() {
+            return;
+        }
+        let lines = config.in_words(&self.draft, self.relay.as_ref().unwrap_or(&Said::new()));
+        let title = format!("Change this on {}?", self.name);
+        self.panel = Some(Panel::Sure { title, lines, change: Change::Save(self.draft.clone()) });
+    }
+
     pub fn key(&mut self, key: KeyCode, machine: &Machine) -> Result<Effect, String> {
+        (self.note, self.name) = (None, clean(&machine.name));
+        if let Some(panel) = &mut self.panel {
+            let next = panel.key(key);
+            return Ok(self.on_panel(next));
+        }
         if matches!(self.tab, Tab::Processes | Tab::Programs | Tab::Activity) && self.search.takes(key) {
-            self.table = TableState::default();
+            (self.table, self.on) = (TableState::default(), None);
             return Ok(Effect::None);
         }
         if let Some(by) = steps(key).filter(|_| !self.search.typing || !matches!(key, KeyCode::Char(_))) {
             let len = self.len();
             step(&mut self.table, len, by);
+            self.on = self.chosen_process().map(|one| (one.pid, one.started));
             return Ok(Effect::None);
         }
         match key {
@@ -188,10 +435,19 @@ impl Page {
                     Sort::Memory => Sort::Name,
                     Sort::Name => Sort::Cpu,
                 };
+                (self.table, self.on) = (TableState::default(), None);
             }
             KeyCode::Char(key @ ('t' | 'n')) => {
                 return no_terminal(machine).map_or_else(|| Ok(Effect::Terminal { machine: machine.id.clone(), new: key == 'n' }), Err);
             }
+            KeyCode::Char('x') if self.tab == Tab::Processes && can_end(machine) => {
+                self.panel = self.chosen_process().map(Panel::end);
+            }
+            KeyCode::Enter | KeyCode::Char(' ') if self.tab == Tab::Settings => self.turn_setting(machine),
+            KeyCode::Char('w') if self.tab == Tab::Settings => self.save(),
+            KeyCode::Esc if self.tab == Tab::Settings && !self.draft.is_empty() => self.draft.clear(),
+            KeyCode::Char('p') if !powers(machine).is_empty() => self.panel = Some(Panel::powers(machine)),
+            KeyCode::Char('u') => self.panel = Panel::update(machine),
             KeyCode::Char('s') => return Ok(Effect::Pick(vec![machine.id.clone()])),
             KeyCode::Char('r') => {
                 self.retry();
@@ -208,13 +464,17 @@ impl Page {
         let tabs = Tab::all(machine);
         let at = tabs.iter().position(|tab| *tab == self.tab).unwrap_or(0);
         self.tab = tabs[at.saturating_add_signed(by).min(tabs.len() - 1)];
-        (self.search, self.table) = (Search::default(), TableState::default());
+        (self.search, self.table, self.on) = (Search::default(), TableState::default(), None);
     }
 
     fn len(&self) -> usize {
         match self.tab {
             Tab::Processes => self.processes().len(),
             Tab::Programs => self.health.inventory.as_ref().map_or(0, |known| known.programs.iter().filter(|one| self.search.finds(&one.name)).count()),
+            Tab::Settings => {
+                let lines = self.config.as_ref().map(|config| config.lines(&self.draft)).unwrap_or_default();
+                lines.iter().filter(|line| matches!(line, config::Line::Setting(_))).count()
+            }
             Tab::Activity => self.happenings().count(),
             Tab::Overview | Tab::Hardware => 0,
         }
@@ -225,6 +485,10 @@ impl Page {
         let mut all: Vec<&Process> = self.health.processes.iter().flatten().filter(found).collect();
         sort(&mut all, if self.tab == Tab::Overview { Sort::Cpu } else { self.sort });
         all
+    }
+
+    fn chosen_process(&self) -> Option<&Process> {
+        (self.tab == Tab::Processes).then(|| self.processes().get(self.table.selected().unwrap_or(0)).copied())?
     }
 
     fn happenings(&self) -> impl Iterator<Item = &Happening> {
@@ -251,7 +515,12 @@ impl Page {
             [Span::styled(format!(" {} ", tab.name()), style), Span::raw(" ")]
         };
         frame.render_widget(tabs.iter().flat_map(tab).collect::<Line>(), names);
+        self.name = clean(&machine.name);
+        if let Some(panel) = &mut self.panel {
+            return panel.draw(frame, body);
+        }
         match self.tab {
+            Tab::Settings => self.draw_settings(frame, body, machine),
             Tab::Overview => self.draw_overview(frame, body, machine, now),
             Tab::Processes => self.draw_processes(frame, body, machine),
             Tab::Hardware => self.draw_hardware(frame, body, machine),
@@ -379,6 +648,7 @@ impl Page {
 
     fn draw_processes(&mut self, frame: &mut Frame, area: Rect, machine: &Machine) {
         let found = self.processes();
+        let at = self.on.and_then(|on| found.iter().position(|one| (one.pid, one.started) == on));
         if self.health.processes.is_none() || found.is_empty() {
             let why = if self.health.processes.is_none() { self.nothing(machine) } else { "No process matches.".into() };
             frame.render_widget(Paragraph::new(why).wrap(Wrap { trim: true }), area);
@@ -406,7 +676,61 @@ impl Page {
             .collect();
         let widths =
             [Constraint::Fill(2), Constraint::Length(8), Constraint::Fill(1), Constraint::Length(7), Constraint::Length(9)];
+        if at.is_some() {
+            self.table.select(at);
+        }
         self.draw_table(frame, area, Table::new(rows, widths).header(header.style(DIM)));
+    }
+
+    fn draw_settings(&mut self, frame: &mut Frame, area: Rect, machine: &Machine) {
+        let Some(config) = self.config.as_ref().filter(|config| !config.settings.is_empty()) else {
+            let why = match &self.config {
+                Some(config) if !config.error.is_empty() => config.error.clone(),
+                _ if machine.single_view => "It was shared with you for one visit, which looking would use up.".into(),
+                _ if !machine.online => format!("{} is offline.", clean(&machine.name)),
+                _ if self.unanswered => "It didn't answer.".into(),
+                _ => "Asking the machine…".into(),
+            };
+            frame.render_widget(Paragraph::new(why).wrap(Wrap { trim: true }), area);
+            return;
+        };
+        let relay = self.relay.clone().unwrap_or_default();
+        let lines = config.lines(&self.draft);
+        let settings = lines.iter().filter(|line| matches!(line, config::Line::Setting(_))).count();
+        let chosen = self.table.selected().unwrap_or(0).min(settings.saturating_sub(1));
+        let (mut seen, mut row, mut notes) = (0, 0, Vec::new());
+        let mut rows = Vec::new();
+        for (at, line) in lines.iter().enumerate() {
+            let setting = match line {
+                config::Line::Title(title) => {
+                    rows.push(Row::new([Line::styled(title.clone(), BOLD)]));
+                    continue;
+                }
+                config::Line::Setting(at) => &config.settings[*at],
+            };
+            let value = setting.shown(config.now(&self.draft, setting));
+            let mark = if self.draft.contains_key(&setting.key) { "changed" } else { "" };
+            let style = if setting.is_fixed() { DIM } else { Style::new() };
+            rows.push(Row::new([Line::raw(format!("  {}", setting.label())), Line::raw(value), Line::styled(mark, WARN)]).style(style));
+            if seen == chosen {
+                row = at;
+                let heed = config.warning(setting, &self.draft, &relay).map(|text| Line::styled(text, WARN));
+                notes = [Some(Line::raw(setting.about())), config.decided_by(setting).map(Line::raw), heed].into_iter().flatten().collect();
+            }
+            seen += 1;
+        }
+        let [list, _, below] = Layout::vertical([Constraint::Min(0), Constraint::Length(1), Constraint::Length(4)]).areas(area);
+        self.table.select(Some(chosen));
+        // The first one's title, too.
+        self.lines.select(Some(row));
+        if chosen == 0 {
+            *self.lines.offset_mut() = 0;
+        }
+        let table = Table::new(rows, [Constraint::Fill(3), Constraint::Fill(3), Constraint::Length(8)])
+            .column_spacing(2)
+            .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+        frame.render_stateful_widget(table, list, &mut self.lines);
+        frame.render_widget(Paragraph::new(notes).style(DIM).wrap(Wrap { trim: true }), below);
     }
 
     fn draw_hardware(&self, frame: &mut Frame, area: Rect, machine: &Machine) {
@@ -471,28 +795,56 @@ impl Page {
     }
 
     pub fn hints(&self, machine: &Machine) -> Line<'_> {
+        if let Some(panel) = &self.panel {
+            return panel.hints();
+        }
         if let Some(typed) = self.search.line() {
             return typed;
         }
         let mut all = vec![("← →", "pages")];
+        if self.tab == Tab::Settings && self.config.is_some() {
+            all.push(("Enter", "change"));
+            if !self.draft.is_empty() {
+                all.extend([("w", "save"), ("Esc", "drop changes")]);
+                return hints(&all);
+            }
+        }
         if no_terminal(machine).is_none() {
             all.push(("t", "terminal"));
         }
         if machine.permissions.has_as_any(may::SCRIPTS) {
             all.push(("s", "script"));
         }
+        if !powers(machine).is_empty() {
+            all.push(("p", "power"));
+        }
+        if Panel::update(machine).is_some() {
+            all.push(("u", "update"));
+        }
         if self.tab == Tab::Processes {
             all.push(("o", "sort"));
+            if can_end(machine) {
+                all.push(("x", "end"));
+            }
         }
         if matches!(self.tab, Tab::Processes | Tab::Programs | Tab::Activity) {
             all.push(("/", "search"));
         }
-        if self.health.error.is_some() || self.unread.is_some() {
+        if self.health.error.is_some() || self.unread.is_some() || self.unanswered {
             all.push(("r", "try again"));
         }
         all.push(("Esc", if self.search.text.is_empty() { "back" } else { "show all" }));
         hints(&all)
     }
+}
+
+fn can_end(machine: &Machine) -> bool {
+    machine.end_process && machine.permissions.has_as_any(may::END_PROCESSES)
+}
+
+fn how_it_ended(ended: &ProcessEnded) -> String {
+    let name = if ended.name.is_empty() { format!("Process {}", ended.pid) } else { clean(&ended.name) };
+    if ended.ended { format!("{name} was ended.") } else { format!("{name} wasn't ended: {}", clean(&ended.error)) }
 }
 
 fn sort(all: &mut [&Process], by: Sort) {
@@ -612,12 +964,164 @@ mod tests {
         says(&drawn(&mut page, &pc(ALL)), &["It doesn't say: no"]);
     }
 
+    fn let_in(page: &mut Page, may: &str) {
+        let answer = hawk_client::protocol::Answer {
+            statement: String::new(),
+            signature: String::new(),
+            wrapped_key: String::new(),
+            clipboard: Default::default(),
+            files: false,
+            shell: false,
+            analytics: true,
+            clipboard_images: false,
+        };
+        page.hear(Update::Accepted { permissions: Permissions::read(may).unwrap(), answer });
+    }
+
+    fn told(header: &Value) -> Update {
+        Update::Message(Reply::Config, hawk_client::session::Message { op: 0, header: header.clone(), data: Vec::new() })
+    }
+
+    fn press(page: &mut Page, machine: &Machine, keys: &str) -> Effect {
+        let key = |key| match key {
+            '\n' => KeyCode::Enter,
+            '\x1b' => KeyCode::Esc,
+            '>' => KeyCode::Right,
+            'v' => KeyCode::Down,
+            key => KeyCode::Char(key),
+        };
+        keys.chars().map(|one| page.key(key(one), machine).unwrap()).last().unwrap()
+    }
+
+    #[test]
+    fn a_setting_is_changed_once_its_agreed_to_and_there_was_a_code() {
+        let may = "config.see,config.change";
+        let mut pc = pc(may);
+        pc.config = true;
+        let mut page = Page::new(pc.id.clone());
+        let_in(&mut page, may);
+        page.hear(Update::Elevated(false));
+        press(&mut page, &pc, ">");
+        assert!(page.wants_recommended() && !page.wants_recommended());
+        assert_eq!(page.says(), [Say::ConfigGet]);
+        says(&drawn(&mut page, &pc), &["Asking the machine"]);
+        let mut config = crate::config::tests::example();
+        page.hear(told(&config));
+        says(&drawn(&mut page, &pc), &["What it allows", "Terminals and scripts", "As whoever is signed in there"]);
+
+        // What it can't be from here says why, and the rest turns.
+        press(&mut page, &pc, "v\n");
+        says(page.note.as_ref().unwrap(), &["Its fleet can change it"]);
+        press(&mut page, &pc, "v\n");
+        says(&drawn(&mut page, &pc), &["changed", "put files on this computer"]);
+        // A number is typed, and has to be one.
+        press(&mut page, &pc, "vvvv\n0\n");
+        says(&drawn(&mut page, &pc), &["stream.fps", "> 300_", "A whole number from 1 to 60"]);
+        page.key(KeyCode::Backspace, &pc).unwrap();
+        page.key(KeyCode::Backspace, &pc).unwrap();
+        press(&mut page, &pc, "1\n");
+        assert_eq!(page.draft.len(), 2, "{:?}", page.draft);
+
+        press(&mut page, &pc, "w");
+        says(&drawn(&mut page, &pc), &["Change this on PC?", "Files: Off → On", "30 pictures a second → 31"]);
+        press(&mut page, &pc, "y");
+        assert!(page.says().is_empty());
+        says(&drawn(&mut page, &pc), &["Code from your authenticator app"]);
+        assert_eq!(press(&mut page, &pc, "123456\n"), Effect::Code("123456".into()));
+        page.code(Err("That's not it".into()));
+        says(&drawn(&mut page, &pc), &["That's not it"]);
+        press(&mut page, &pc, "654321\n");
+        page.code(Ok(()));
+        assert_eq!(page.says(), [Say::Elevate]);
+        page.hear(Update::Elevated(true));
+        let [Say::ConfigSet(change)] = &page.says()[..] else { panic!("nothing was sent") };
+        assert!(change.contains("\"files.enabled\":true") && change.contains("\"stream.fps\":31"), "{change}");
+
+        // Refused, it stays to be tried again; saved, it's gone.
+        config["error"] = json!("it changed on the machine meanwhile");
+        page.hear(told(&config));
+        says(page.note.as_ref().unwrap(), &["Not saved: it changed"]);
+        press(&mut page, &pc, "wy");
+        assert_eq!(page.says().len(), 1);
+        config["error"] = json!("");
+        // Somebody else's change is no answer to it.
+        page.hear(told(&config));
+        assert_eq!((page.note.as_ref(), page.draft.len()), (None, 2));
+        config["settings"][0]["value"] = json!(31);
+        config["settings"][3]["value"] = json!(true);
+        page.hear(told(&config));
+        says(page.note.as_ref().unwrap(), &["Saved. Some of it counts once its agent starts again."]);
+        assert!(page.draft.is_empty());
+
+        // First it drops what's changed, and only then goes back.
+        press(&mut page, &pc, "\n");
+        assert_eq!(press(&mut page, &pc, "\x1b"), Effect::None);
+        assert_eq!(press(&mut page, &pc, "\x1b"), Effect::Close);
+    }
+
+    #[test]
+    fn what_was_asked_for_isnt_done_later_by_surprise() {
+        let may = "power.restart,machine.update";
+        let mut pc = pc(may);
+        (pc.power, pc.update_available) = (true, Some("2.0.0".into()));
+        let mut page = Page::new(pc.id.clone());
+        press(&mut page, &pc, "p\ny");
+        says(page.note.as_ref().unwrap(), &["isn't connected"]);
+        // Before it's known whether it takes a code, it waits to be told.
+        let_in(&mut page, may);
+        press(&mut page, &pc, "p\ny");
+        assert!(page.says().is_empty());
+        page.lost();
+        says(page.note.as_ref().unwrap(), &["connection was lost"]);
+        let_in(&mut page, may);
+        page.hear(Update::Elevated(true));
+        assert!(page.says().is_empty());
+        press(&mut page, &pc, "p\ny");
+        assert_eq!(page.says(), [Say::Power(PowerAction::Restart)]);
+        says(page.note.as_ref().unwrap(), &["PC restarts"]);
+        press(&mut page, &pc, "p\n\x1b");
+        press(&mut page, &pc, "u");
+        says(&drawn(&mut page, &pc), &["Install Hawk 2.0.0 on PC?", "It has 1.0.0."]);
+        press(&mut page, &pc, "y");
+        assert_eq!(page.says(), [Say::Update]);
+        // A code that was cancelled does nothing once it's checked.
+        page.hear(Update::Elevated(false));
+        press(&mut page, &pc, "p\ny\x1b");
+        page.code(Ok(()));
+        page.hear(Update::Elevated(true));
+        assert!(page.says().is_empty());
+    }
+
+    #[test]
+    fn the_cursor_stays_on_its_process() {
+        let may = format!("{ALL},health.end@user");
+        let mut pc = pc(&may);
+        pc.end_process = true;
+        let mut page = Page::new(pc.id.clone());
+        let_in(&mut page, &may);
+        page.hear(Update::Elevated(true));
+        page.health = example();
+        press(&mut page, &pc, ">v");
+        drawn(&mut page, &pc);
+        assert_eq!(page.chosen_process().unwrap().name, "firefox");
+        page.health.processes.as_mut().unwrap()[0].cpu = 99.0;
+        drawn(&mut page, &pc);
+        press(&mut page, &pc, "x");
+        says(&drawn(&mut page, &pc), &["End firefox?", "PID 8, running as kim"]);
+        press(&mut page, &pc, "y");
+        assert!(page.says().contains(&Say::End(json!({ "pid": 8, "started": 0 }).to_string())));
+        page.hear(Update::ProcessEnded(ProcessEnded { ended: false, pid: 8, started: 0, name: String::new(), error: "it's not yours".into() }));
+        says(page.note.as_ref().unwrap(), &["Process 8 wasn't ended: it's not yours"]);
+    }
+
     /// However small the window.
     #[test]
     fn it_fits_anywhere() {
-        let pc = pc(ALL);
+        let mut pc = pc(&format!("{ALL},config.see"));
+        pc.config = true;
         let mut page = Page::new("id-PC".into());
         page.health = example();
+        page.hear(told(&crate::config::tests::example()));
         for _ in Tab::all(&pc) {
             for (width, height) in [(1, 1), (10, 3), (40, 8), (250, 70)] {
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();

@@ -60,6 +60,8 @@ pub struct Process {
     pub user: String,
     pub cpu: f64,
     pub memory: u64,
+    /// With its number, which one it is: numbers come back.
+    pub started: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -194,6 +196,7 @@ impl Health {
                     user: text(&process["user"]),
                     cpu: number(&process["cpu"]),
                     memory: bytes(&process["memory"]),
+                    started: process["started"].as_i64().unwrap_or(0),
                 };
                 self.processes = Some(list(&body["processes"]).iter().map(one).collect());
             }
