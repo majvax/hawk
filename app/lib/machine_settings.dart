@@ -13,6 +13,8 @@ import 'machine_config.dart';
 import 'main.dart';
 import 'permissions.dart' hide Section;
 import 'plain_settings.dart';
+import 'profile_picker.dart';
+import 'recommended.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
@@ -250,6 +252,9 @@ class _MachineSettingsState extends State<MachineSettings> {
   final _typed = <String, TextEditingController>{};
   bool _advanced = false;
 
+  /// What it was last said to be for.
+  Profile? _picked;
+
   /// Something was changed since the last save.
   bool _touched = false;
 
@@ -336,6 +341,12 @@ class _MachineSettingsState extends State<MachineSettings> {
         if (widget.note case final note?) Section('What it allows', children: [note]),
         if (config != null && settings.isEmpty && config.error.isNotEmpty)
           Padding(padding: const EdgeInsets.all(14), child: ErrorNote(config.error)),
+        if (lets.isNotEmpty && config!.writable && _machine.may('config.change'))
+          Section(
+            'What it\'s for',
+            about: 'Fills in the settings below, to look at before you save.',
+            children: [_profile(settings)],
+          ),
         if (lets.isNotEmpty) Section('What it allows', about: about, children: lets),
         if (decide.isNotEmpty)
           Section(
@@ -376,6 +387,37 @@ class _MachineSettingsState extends State<MachineSettings> {
           ],
         ),
         if (settings.isNotEmpty) ..._rest(config!, changes),
+      ],
+    );
+  }
+
+  /// One that can't be had from here in full stays chosen for as long as what
+  /// it did fill in is there, and says what it left.
+  Widget _profile(List<Setting> settings) {
+    final picked = _picked;
+    final got = picked == null ? null : filled(picked, settings, widget.byRelay);
+    final stands =
+        got != null &&
+        settings.every((one) => !got.draft.containsKey(one.key) || got.draft[one.key] == valueIn(_draft, one));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        ProfilePicker(
+          value: stands ? picked : profileIn(settings, _draft, widget.byRelay),
+          onPick: _editable
+              ? (profile) => setState(() {
+                  _picked = profile;
+                  _draft.addAll(filled(profile, settings, widget.byRelay).draft);
+                  _touched = true;
+                })
+              : null,
+        ),
+        if (stands && got.left.isNotEmpty)
+          Text(
+            'These can\'t be changed to fit it from here: ${got.left.join(', ')}. Each says below who can.',
+            style: const TextStyle(fontSize: 12, height: 1.5, color: Hawk.warn),
+          ),
       ],
     );
   }

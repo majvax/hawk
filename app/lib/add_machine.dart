@@ -6,6 +6,8 @@ import 'format.dart';
 import 'joining.dart';
 import 'local_files.dart';
 import 'main.dart';
+import 'profile_picker.dart';
+import 'recommended.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -47,12 +49,14 @@ class AddMachine extends StatefulWidget {
 class _AddMachineState extends State<AddMachine> {
   String? _error;
   bool _saved = false;
+  Profile _profile = profiles.first;
   late final Future<Joining> _joining = widget.client.joining();
 
   Future<void> _save() async {
     setState(() => _error = null);
-    final (:name, :text) = setupFile(widget.code, relayHost(widget.client));
     try {
+      final settings = ownOf(_profile, await recommendedBy(widget.client));
+      final (:name, :text) = setupFile(widget.code, relayHost(widget.client), settings);
       final saved = await saveText(widget.client, name, text);
       if (mounted && saved) setState(() => _saved = true);
     } catch (error) {
@@ -107,6 +111,19 @@ class _AddMachineState extends State<AddMachine> {
             ]),
             _step(2, [
               const Prose(
+                'What the machine is for. It fills in what it allows from the start, in the file and the commands below. '
+                'Someone at the machine can change all of it.',
+              ),
+              ProfilePicker(
+                value: _profile,
+                onPick: (profile) => setState(() {
+                  _profile = profile;
+                  _saved = false;
+                }),
+              ),
+            ]),
+            _step(3, [
+              const Prose(
                 'On the PC, put this file in the same folder as hawk-setup.exe from the release, and run it: the values '
                 'below are filled in. Until the code is used or expires, whoever has the file can add a machine to your '
                 'fleet.',
@@ -127,18 +144,19 @@ class _AddMachineState extends State<AddMachine> {
               Copyable(relay, name: 'relay'),
               if (code.pin case final pin?) ...[const Label('Key pin'), Copyable(pin, name: 'key pin')],
               const Prose('Or from an elevated terminal, for a script or a PC without a screen:'),
-              Copyable(installCommand(code, relay), name: 'command for Windows'),
-              const Prose(
-                'On Linux, in the folder with hawk-agent. Shells and files are off unless you add --shell on, --files on:',
+              Copyable(installCommand(code, relay, _profile), name: 'command for Windows'),
+              const Prose('On Linux, in the folder with hawk-agent:'),
+              Copyable(
+                installCommand(code, relay, _profile, program: 'sudo ./hawk-agent install'),
+                name: 'command for Linux',
               ),
-              Copyable(installCommand(code, relay, program: 'sudo ./hawk-agent install'), name: 'command for Linux'),
               if (code.pin != null)
                 const Prose(
                   'The pin makes the machine accept only this relay\'s TLS key, even from a certificate it would '
                   'otherwise trust.',
                 ),
             ]),
-            _step(3, const [
+            _step(4, const [
               Prose(
                 'The machine shows up here once it connects, and this app adds it to the fleet, once its key matches the code. That can take a fresh code from your authenticator.',
               ),

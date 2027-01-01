@@ -2015,7 +2015,8 @@ fn wire__crate__api__Client_new_setup_file_impl(
             let api_name = <String>::sse_decode(&mut deserializer);
             let api_machines = <i64>::sse_decode(&mut deserializer);
             let api_until = <i64>::sse_decode(&mut deserializer);
-            let api_loosen = <String>::sse_decode(&mut deserializer);
+            let api_settings =
+                <std::collections::HashMap<String, String>>::sse_decode(&mut deserializer);
             let api_relay = <String>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
@@ -2045,7 +2046,7 @@ fn wire__crate__api__Client_new_setup_file_impl(
                             api_name,
                             api_machines,
                             api_until,
-                            api_loosen,
+                            api_settings,
                             api_relay,
                         )
                         .await?;

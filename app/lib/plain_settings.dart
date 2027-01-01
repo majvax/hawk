@@ -119,3 +119,28 @@ String? warningOf(List<Setting> settings, Setting setting, Draft draft, Map<Stri
   return '${more.opens} ${more.byRelay ? 'Your relay' : 'Hawk'} recommends '
       '“${recommendedName(more.key, more.recommended)}”.';
 }
+
+/// What a profile makes of these settings, and what it can't change from here,
+/// by name.
+({Draft draft, List<String> left}) filled(Profile profile, List<Setting> settings, Map<String, String> byRelay) {
+  final draft = <String, Object?>{};
+  final left = <String>[];
+  for (final MapEntry(:key, value: text) in settingsOf(profile, byRelay).entries) {
+    final setting = settings.where((one) => one.key == key).firstOrNull;
+    if (setting == null) continue;
+    final value = fromText(setting, text);
+    final stays =
+        value != setting.value &&
+        (setting.fixed || setting.refused.contains(value) || setting.problemWith(value) != null);
+    draft[key] = stays ? setting.value : value;
+    // As System says nothing where there are no terminals.
+    if (stays && (key != 'shell.system' || draft['shell.enabled'] == true)) {
+      left.add(recommendations.firstWhere((one) => one.key == key).label);
+    }
+  }
+  return (draft: draft, left: left);
+}
+
+/// The profile a machine is as, with what's drafted.
+Profile? profileIn(List<Setting> settings, Draft draft, Map<String, String> byRelay) =>
+    profileOf({for (final one in settings) one.key: '${valueIn(draft, one)}'}, byRelay);

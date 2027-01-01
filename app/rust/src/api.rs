@@ -1316,8 +1316,8 @@ impl Client {
     }
 
     /// Makes a setup file that adds up to `machines` to the fleet `into`, in the
-    /// top one `fleet`, until then. `loosen` is a new machine's `remote.loosen`,
-    /// and `relay` the address as hawk-setup takes it.
+    /// top one `fleet`, until then. `settings` are what a new machine allows, by
+    /// the names its config has, and `relay` the address as hawk-setup takes it.
     #[allow(clippy::too_many_arguments)]
     pub async fn new_setup_file(
         &self,
@@ -1326,7 +1326,7 @@ impl Client {
         name: String,
         machines: i64,
         until: i64,
-        loosen: String,
+        settings: HashMap<String, String>,
         relay: String,
     ) -> Result<SetupFile, RelayError> {
         let mut list = self.list(&fleet).await?;
@@ -1334,7 +1334,7 @@ impl Client {
         let terms = KeyTerms { name, into, machines: machines.unsigned_abs(), until };
         let (key, made) = fleets::add_key(&self.api, &self.identity()?, &mut list, unix_seconds(), &terms).await?;
         self.learn(&list);
-        let settings = [("remote.loosen".to_owned(), loosen)].into();
+        let settings = settings.into_iter().collect();
         Ok(SetupFile { text: Contents::new(relay, pin, key.to_string(), until, settings).text(), made: made.into() })
     }
 

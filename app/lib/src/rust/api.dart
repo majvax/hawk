@@ -198,15 +198,15 @@ abstract class Client implements RustOpaqueInterface {
   String newId();
 
   /// Makes a setup file that adds up to `machines` to the fleet `into`, in the
-  /// top one `fleet`, until then. `loosen` is a new machine's `remote.loosen`,
-  /// and `relay` the address as hawk-setup takes it.
+  /// top one `fleet`, until then. `settings` are what a new machine allows, by
+  /// the names its config has, and `relay` the address as hawk-setup takes it.
   Future<SetupFile> newSetupFile({
     required String fleet,
     required String into,
     required String name,
     required PlatformInt64 machines,
     required PlatformInt64 until,
-    required String loosen,
+    required Map<String, String> settings,
     required String relay,
   });
 

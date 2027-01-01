@@ -9,7 +9,9 @@ import 'groups.dart';
 import 'local_files.dart';
 import 'main.dart';
 import 'people.dart';
+import 'profile_picker.dart';
 import 'proposals.dart';
+import 'recommended.dart';
 import 'relay.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
@@ -73,6 +75,7 @@ class _SetupFilesBlockState extends State<SetupFilesBlock> {
 
   /// Not chosen for anyone: it can't be widened later without going to each.
   String? _loosen;
+  Profile _profile = profiles.first;
   SetupFile? _file;
   String? _error;
 
@@ -100,6 +103,7 @@ class _SetupFilesBlockState extends State<SetupFilesBlock> {
     _machines.clear();
     _seconds = 30 * _day;
     _loosen = _error = null;
+    _profile = profiles.first;
     _open = true;
   });
 
@@ -110,6 +114,8 @@ class _SetupFilesBlockState extends State<SetupFilesBlock> {
       _error = null;
     });
     try {
+      final own = ownOf(_profile, await recommendedBy(widget.client));
+      if (!mounted) return;
       final file = await confirmed(
         context,
         widget.client,
@@ -119,7 +125,7 @@ class _SetupFilesBlockState extends State<SetupFilesBlock> {
           name: _name.text.trim(),
           machines: _most,
           until: unixSeconds() + _seconds,
-          loosen: _loosen!,
+          settings: {...own, 'remote.loosen': _loosen!},
           relay: relayHost(widget.client),
         ),
       );
@@ -216,13 +222,7 @@ class _SetupFilesBlockState extends State<SetupFilesBlock> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 10,
         children: [
-          Field(
-            label: 'What it\'s for',
-            hint: 'Laptops, January',
-            controller: _name,
-            autofocus: true,
-            onSubmitted: _make,
-          ),
+          Field(label: 'Name', hint: 'Laptops, January', controller: _name, autofocus: true, onSubmitted: _make),
           Field(
             label: 'Machines, at most',
             hint: '500',
@@ -241,6 +241,8 @@ class _SetupFilesBlockState extends State<SetupFilesBlock> {
         ],
       ),
     ),
+    const Label('What they\'re for'),
+    ProfilePicker(value: _profile, onPick: _busy ? null : (profile) => setState(() => _profile = profile)),
     const Label('Turning on terminals, files and the rest later, for all of them from here'),
     Segmented<String?>(
       options: [for (final (value, name, _) in _later) (value, name)],
@@ -248,8 +250,7 @@ class _SetupFilesBlockState extends State<SetupFilesBlock> {
       onChanged: _busy ? null : (value) => setState(() => _loosen = value),
     ),
     Prose(
-      _later.where((one) => one.$1 == _loosen).firstOrNull?.$3 ??
-          'New machines start with them off. Choose now: with "Never", changing it later means going to each computer.',
+      _later.where((one) => one.$1 == _loosen).firstOrNull?.$3 ?? 'What\'s off at the start can be turned on later. Choose now: with "Never", changing it later means going to each computer.',
     ),
     Said(
       'Whoever has the file can add a machine to ${widget.fleet.nameOf(widget.id)}, and see from there who is in the '

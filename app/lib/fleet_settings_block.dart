@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'controls.dart';
 import 'fleet_settings.dart';
 import 'groups.dart';
+import 'profile_picker.dart';
 import 'proposals.dart';
 import 'src/rust/api.dart';
 import 'theme.dart';
@@ -34,6 +37,17 @@ class FleetSettingsBlock extends StatefulWidget {
 
 class _FleetSettingsBlockState extends State<FleetSettingsBlock> {
   FleetSaid? _draft;
+  Map<String, String> _byRelay = const {};
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(
+      recommendedBy(widget.client).then((byRelay) {
+        if (mounted) setState(() => _byRelay = byRelay);
+      }),
+    );
+  }
 
   Future<void> _save(FleetSaid said) async {
     if (await widget.onSave(said) != null && mounted) setState(() => _draft = null);
@@ -55,6 +69,14 @@ class _FleetSettingsBlockState extends State<FleetSettingsBlock> {
           'For every machine in it, also those added later. What a fleet inside says counts more there, and what isn\'t '
           'set is each machine\'s own.',
         ),
+        if (mayChange) ...[
+          const Label('What they\'re for'),
+          ProfilePicker(
+            value: profileSaid(said, _byRelay),
+            none: 'Each fills some of these in, to look at before you save.',
+            onPick: widget.busy ? null : (profile) => setState(() => _draft = withProfile(said, profile, _byRelay)),
+          ),
+        ],
         for (final (:name, :settings) in fleetOptions) ...[
           Padding(
             padding: const EdgeInsets.only(top: 6),
