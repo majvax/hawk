@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 anyhow = "1"
 flutter_rust_bridge = "=2.13.0"
-hawk-client = { path = "../../client" }
+hawk-client = { path = "../../client", features = ["vault"] }
 hawk-update = { path = "../../updater" }
 log = "0.4"
 opusic-sys = "0.7.9"
@@ -30,7 +30,6 @@ cpal = "0.18.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 libloading = "0.8"
-secret-service = { version = "6.0.0", features = ["rt-tokio", "crypto-rust"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
@@ -41,7 +40,6 @@ windows = { version = "0.61", features = [
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Media_MediaFoundation",
-    "Win32_Security_Cryptography",
     "Win32_System_Com",
 ] }
 

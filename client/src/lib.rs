@@ -22,6 +22,7 @@
 //! - [`results`]: how scripts went, as machines leave it there.
 //! - [`waiting`]: scripts left there for machines that are off.
 //! - [`alerts`]: what a phone hears with the app closed.
+//! - `vault`: the system's store for secrets, with the feature of that name.
 //! - [`client`]: both of those kept up across dropped links. Apps start here.
 
 pub mod account;
@@ -46,5 +47,7 @@ pub mod socket;
 pub mod statement;
 pub mod tls;
 pub mod trust;
+#[cfg(feature = "vault")]
+pub mod vault;
 pub mod view;
 pub mod waiting;

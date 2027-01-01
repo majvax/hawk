@@ -15,12 +15,14 @@ and Opus packets. Decoding and drawing them is the app's job.
 | `src/client.rs` | The connection and its view, kept up across dropped links: what an app talks to |
 | `src/socket.rs`, `src/view.rs` | One connection, and what to do with its events |
 | `src/tls.rs` | Public certificates, or a pinned key |
+| `src/vault.rs` | Secrets in the system's keyring, with the feature `vault` |
 
 How the encryption works is in [docs/003-encryption.md](../docs/003-encryption.md).
 
 What an app using it has to do itself:
 
-- keep the session token and the identity key in the OS keychain;
+- keep the session token and the identity key in the OS keychain (`vault`, on
+  Linux and Windows);
 - keep each owner's key the first time it's seen (`News::OwnerSeen`), and
   pass it back from then on (`Settings::owners`);
 - take the news as it comes, and show an open view as stale while it's
