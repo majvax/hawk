@@ -7,6 +7,8 @@ mod account;
 #[cfg(target_os = "linux")]
 mod activity;
 #[cfg(target_os = "linux")]
+mod add;
+#[cfg(target_os = "linux")]
 mod alerts;
 #[cfg(target_os = "linux")]
 mod change;
@@ -53,7 +55,7 @@ mod command {
     use crate::link::Link;
     use crate::machines::{clean, find, no_terminal, table, to_json};
     use crate::shell::{self, Ended, Wanted};
-    use crate::{account, files, kept, now, run, screen};
+    use crate::{account, add, files, kept, now, run, screen};
 
     #[derive(Parser)]
     #[command(name = "hawk", version, about = "Your machines, from a terminal", long_about = None)]
@@ -83,6 +85,10 @@ mod command {
             #[arg(long)]
             json: bool,
         },
+        /// Add a machine: makes the code to install it with, and waits for it
+        ///
+        /// The machine's key is checked against the code before it goes in the fleet.
+        Add(add::Wanted),
         /// Open a terminal on a machine, or go back to the one left there
         Shell {
             /// Its name, or the start of it
@@ -164,7 +170,7 @@ mod command {
                 if json {
                     crate::print(&format!("{:#}\n", to_json(&machines)));
                 } else if machines.is_empty() {
-                    eprintln!("No machines yet.");
+                    eprintln!("No machines yet: `hawk add` adds one.");
                 } else {
                     crate::print(&table(&machines, now()));
                 }
@@ -173,6 +179,12 @@ mod command {
                 let mut link = Link::start(account::current().await?);
                 let wanted = Wanted { account: account.as_deref().map(shell::account), shell, new };
                 let ended = open(&mut link, &machine, &wanted).await;
+                link.close().await;
+                return ended;
+            }
+            Task::Add(wanted) => {
+                let mut link = Link::start(account::current().await?);
+                let ended = add::run(&mut link, wanted).await;
                 link.close().await;
                 return ended;
             }

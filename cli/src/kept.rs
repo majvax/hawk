@@ -26,7 +26,24 @@ pub struct Kept {
     pub owners: BTreeMap<String, BTreeMap<String, String>>,
     /// By relay, then the fleet's id: the newest change seen.
     pub lists: BTreeMap<String, BTreeMap<String, u64>>,
+    /// By relay, then what the relay knows it by: the codes made here, until
+    /// the machine that used one is in its fleet.
+    pub codes: BTreeMap<String, BTreeMap<String, Code>>,
 }
+
+/// One that adds a machine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Code {
+    pub code: String,
+    /// The top fleet it's for, and the one inside.
+    pub fleet: String,
+    pub into: String,
+    /// Unix seconds.
+    pub made: i64,
+}
+
+/// The machine may be added well after it used its code.
+const CODES_FOR: i64 = 7 * 86_400;
 
 /// Who has it is signed in, and can prove to machines that they're this
 /// account.
@@ -47,6 +64,25 @@ impl Kept {
     pub fn list_seen(&mut self, relay: &str, fleet: &str, number: u64) {
         let newest = self.lists.entry(relay.to_owned()).or_default().entry(fleet.to_owned()).or_default();
         *newest = number.max(*newest);
+    }
+
+    /// Those that may still be needed.
+    pub fn codes(&self, relay: &str, now: i64) -> BTreeMap<String, Code> {
+        let mut codes = self.codes.get(relay).cloned().unwrap_or_default();
+        codes.retain(|_, code| now - code.made < CODES_FOR);
+        codes
+    }
+
+    pub fn code_made(&mut self, relay: &str, hash: String, code: Code) {
+        let mut codes = self.codes(relay, code.made);
+        codes.insert(hash, code);
+        self.codes.insert(relay.to_owned(), codes);
+    }
+
+    pub fn code_done(&mut self, relay: &str, hash: &str) {
+        if let Some(codes) = self.codes.get_mut(relay) {
+            codes.remove(hash);
+        }
     }
 }
 
@@ -133,6 +169,18 @@ mod tests {
         kept.list_seen("r", "f", 3);
         assert_eq!(kept.owners["r"]["a@example.com"], "first");
         assert_eq!(kept.lists["r"]["f"], 7);
+    }
+
+    #[test]
+    fn codes_stay_for_a_week_or_until_theyre_used() {
+        let mut kept = Kept::default();
+        let code = |made| Code { code: "C".into(), fleet: "f".into(), into: "f".into(), made };
+        kept.code_made("r", "old".into(), code(0));
+        kept.code_made("r", "new".into(), code(CODES_FOR));
+        assert_eq!(kept.codes["r"].keys().collect::<Vec<_>>(), ["new"]);
+        assert!(kept.codes("r", 2 * CODES_FOR).is_empty() && kept.codes("other", 0).is_empty());
+        kept.code_done("r", "new");
+        assert!(kept.codes["r"].is_empty());
     }
 
     #[tokio::test]

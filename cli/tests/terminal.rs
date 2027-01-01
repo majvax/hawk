@@ -136,9 +136,8 @@ impl World {
         agent
     }
 
-    async fn enroll(&mut self, api: &Api, me: &Identity, name: &str, typed: &str) {
-        let (code, mut list) = (Code::parse(typed), fleets::own(api, me, EMAIL, now()).await.unwrap());
-        let _: Value = fleets::register(api, &list, &list.fleet.id, &code).await.unwrap();
+    /// Installs the agent with a code, as if it was another computer.
+    fn install(&mut self, name: &str, typed: &str) {
         let done = self.agent(name, &["enroll", "--relay", &self.address, "--code", typed, "--shell", "on", "--files", "on"]).output().unwrap();
         assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
         // Not the real user's downloads.
@@ -148,6 +147,12 @@ impl World {
         let drop = format!("drop_dir = \"{}\"", self.folder.join(name).join("drop").display());
         std::fs::write(&config, written.replace("drop_dir = \"\"", &drop)).unwrap();
         self.agents.push(self.agent(name, &["run", "--as-self"]).spawn().unwrap());
+    }
+
+    async fn enroll(&mut self, api: &Api, me: &Identity, name: &str, typed: &str) {
+        let (code, mut list) = (Code::parse(typed), fleets::own(api, me, EMAIL, now()).await.unwrap());
+        let _: Value = fleets::register(api, &list, &list.fleet.id, &code).await.unwrap();
+        self.install(name, typed);
         let (_sender, mut receiver) = socket::connect(api).await.unwrap();
         let machine: Machine = loop {
             if let Incoming::Event(event) = receiver.next().await.unwrap()
@@ -166,6 +171,12 @@ impl World {
         let mut hawk = Command::new(env!("CARGO_BIN_EXE_hawk"));
         hawk.env("HAWK_KEEP_IN", self.folder.join("kept")).env("TERM", "xterm-256color").args(arguments);
         hawk
+    }
+
+    /// Every machine, and whether it's in a fleet.
+    fn added(&self) -> Vec<bool> {
+        let all: Value = serde_json::from_slice(&self.said(&["machines", "--json"], "").stdout).unwrap();
+        all.as_array().unwrap().iter().map(|machine| machine["added"].as_bool().unwrap()).collect()
     }
 
     fn said(&self, arguments: &[&str], typed: &str) -> Output {
@@ -218,6 +229,14 @@ impl Person {
 
     fn types(&mut self, text: &str) {
         self.terminal.write_all(text.as_bytes()).unwrap();
+    }
+
+    /// The rest of the line after it.
+    fn reads(&self, text: &str) -> String {
+        self.sees(text);
+        std::thread::sleep(Duration::from_millis(100));
+        let shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        shown.split(['\r', ' ']).next().unwrap().to_owned()
     }
 
     /// Waits for it, and forgets all that came until then.
@@ -434,6 +453,16 @@ async fn terminals_through_a_real_relay() {
     person.types("\x03");
     person.ends_with(0);
 
+    // A code for a new machine takes one too.
+    world.forget_codes();
+    let mut person = Person::start(world.hawk(&["add"]));
+    person.sees("authenticator app: ");
+    person.types(&format!("{}\r", recovery(5)));
+    person.sees("--code ");
+    person.sees("Waiting for it");
+    person.types("\x03");
+    person.ends_with(0);
+
     let out = world.said(&["logout"], "");
     assert!(out.status.success(), "{out:?}");
     assert!(!std::fs::read_to_string(world.folder.join("kept")).unwrap().contains("privateKey"));
@@ -582,6 +611,90 @@ async fn files_through_a_real_relay() {
     assert!((1..60_000_000).contains(&had), "{had}");
     let sent = world.said(&["send", name, &path("other")], "");
     assert!(sent.status.success() && std::fs::read(there.join("other")).unwrap() == other, "{sent:?}");
+}
+
+/// New machines: waited for, later, without their code, and not wanted.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
+async fn adding_through_a_real_relay() {
+    let mut world = World::signed_in().await;
+    let refused = world.said(&["add", "--into", "nowhere"], "");
+    assert!(text(&refused.stderr).contains("no such fleet"), "{refused:?}");
+
+    let mut hawk = world.hawk(&["add", "--into", EMAIL, "--for", "server", "--setup-file"]);
+    hawk.current_dir(&world.folder);
+    let person = Person::start(hawk);
+    assert_eq!(person.reads("hawk-setup install agent --relay localhost:"), world.port.to_string());
+    let code = person.reads("--code ");
+    person.sees("--profile server");
+    person.sees("Waiting for it");
+    let file = std::fs::read_to_string(world.folder.join(format!("hawk-setup-localhost-{}.json", world.port))).unwrap();
+    let file: Value = serde_json::from_str(&file).unwrap();
+    assert_eq!((&file["code"], &file["settings"]["shell.enabled"]), (&json!(code), &json!("true")), "{file}");
+    world.install("first", &code);
+    person.sees("key matches the code");
+    person.sees("is in the fleet");
+    person.ends_with(0);
+    assert_eq!(world.added(), [true; 3]);
+
+    // Installed once nobody waits any more: it's added the next time.
+    let mut person = Person::start(world.hawk(&["add"]));
+    let code = person.reads("--code ");
+    person.sees("Waiting for it");
+    person.types("\x03");
+    person.sees("run `hawk`");
+    person.ends_with(0);
+    world.install("second", &code);
+    let mut person = Person::start(world.hawk(&[]));
+    person.sees("used.");
+    person.types("q");
+    person.ends_with(0);
+    assert_eq!(world.added(), [true; 4]);
+
+    // With a code that isn't known here, and a fingerprint to compare.
+    let api = Api::new(RelayAddress::parse(&world.address).unwrap(), None, None).unwrap();
+    let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("it asks for a code") };
+    let list = fleets::own(&api, &me.identity, EMAIL, now()).await.unwrap();
+    for (name, key, says) in [("third", "a", "used."), ("fourth", "x", "removed")] {
+        let code = Code::generate();
+        let _: Value = fleets::register(&api, &list, &list.fleet.id, &code).await.unwrap();
+        world.install(name, &code.to_string());
+        let at = world.added().iter().position(|added| !added).unwrap();
+        let mut person = Person::start(world.hawk(&[]));
+        person.sees("added");
+        person.types(&format!("g{}\r", "j".repeat(at)));
+        person.sees("remove");
+        person.types(key);
+        if key == "a" {
+            let print = text(&world.agent(name, &["fingerprint"]).output().unwrap().stdout);
+            person.sees(print.split_whitespace().next().unwrap());
+            person.sees(print.split_whitespace().last().unwrap());
+        } else {
+            person.sees("installed");
+        }
+        person.types("y");
+        person.sees(says);
+        person.types("\x03");
+        person.ends_with(0);
+        assert_eq!(world.added(), [true; 5]);
+    }
+
+    // And all of it from the full window.
+    let mut person = Person::start(world.hawk(&[]));
+    person.sees("online");
+    person.types("a");
+    person.sees("Recommended");
+    person.types("j\r");
+    let code = person.reads("--code ");
+    person.sees("Waiting for it");
+    world.install("fifth", &code);
+    person.sees("is in the fleet");
+    person.sees("Press a key to go back.");
+    person.types("x");
+    person.sees("Version");
+    person.types("q");
+    person.ends_with(0);
+    assert_eq!(world.added(), [true; 6]);
 }
 
 /// Each machine's page, and a script on those that are ticked.

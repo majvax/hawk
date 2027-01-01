@@ -19,6 +19,7 @@ administrator. `hawk` holds an account's key, so it must not run there.
 | `src/page.rs`, `src/pick.rs` | In the full window: a machine's page, and choosing a script |
 | `src/health.rs`, `src/activity.rs` | How a machine is doing, as it says, and what happened on it, as the relay does |
 | `src/config.rs` | A machine's settings: what each can be, who decides, and what to heed |
+| `src/add.rs` | New machines: the code, what to install them with, and checking their key |
 | `src/alerts.rs` | What a machine tells its owner with nobody looking, and by which ways |
 | `src/change.rs` | What changes a machine: it asks first, and waits for a fresh code |
 | `src/ui.rs` | What the screens share |

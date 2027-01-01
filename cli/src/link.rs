@@ -1,6 +1,6 @@
 //! The connection to the relay, and what it has said so far.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use hawk_client::account::Identity;
@@ -13,7 +13,7 @@ use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinSet;
 
 use crate::account::{Account, incompatible};
-use crate::kept::{Kept, Store};
+use crate::kept::{Code, Kept, Store};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
@@ -46,6 +46,10 @@ pub struct Link {
     /// The machines were told at least once.
     pub listed: bool,
     pub state: State,
+    /// The newest change known of each fleet's list.
+    pub seen: HashMap<String, u64>,
+    /// Those made here for new machines, by what the relay knows them by.
+    pub codes: BTreeMap<String, Code>,
     news: mpsc::Receiver<News>,
     /// Why it's over, if that came while nobody listened.
     over: Option<String>,
@@ -60,6 +64,8 @@ impl Link {
         let owners = kept.owners.get(&relay).into_iter().flatten();
         let owners = owners.map(|(email, key)| (email.clone(), from_base64(key).unwrap_or_default())).collect();
         let lists: HashMap<_, _> = kept.lists.get(&relay).cloned().unwrap_or_default().into_iter().collect();
+        let codes = kept.codes(&relay, crate::now());
+        let seen = lists.clone();
         let (client, news) = Client::start(Arc::clone(&api), identity.clone(), Settings { owners, lists, ..Settings::default() });
         Self {
             api,
@@ -70,6 +76,8 @@ impl Link {
             machines: Vec::new(),
             listed: false,
             state: State::Connecting,
+            seen,
+            codes,
             news,
             over: None,
             store: Arc::new(Mutex::new(store)),
@@ -162,6 +170,8 @@ impl Link {
             }
             Some(News::ListSeen { fleet, number }) => {
                 let relay = self.relay.clone();
+                let newest = self.seen.entry(fleet.clone()).or_default();
+                *newest = number.max(*newest);
                 self.keep(move |kept| kept.list_seen(&relay, &fleet, number));
                 return None;
             }
@@ -174,6 +184,23 @@ impl Link {
             Some(News::Frame(_)) => return None,
         }
         Some(Heard::Changed)
+    }
+
+    pub fn code_made(&mut self, hash: &str, code: Code) {
+        self.codes.insert(hash.to_owned(), code.clone());
+        let (relay, hash) = (self.relay.clone(), hash.to_owned());
+        self.keep(move |kept| kept.code_made(&relay, hash, code));
+    }
+
+    pub fn code_done(&mut self, hash: &str) {
+        self.codes.remove(hash);
+        let (relay, hash) = (self.relay.clone(), hash.to_owned());
+        self.keep(move |kept| kept.code_done(&relay, &hash));
+    }
+
+    /// The one that this machine used, if it was made here.
+    pub fn code_of(&self, machine: &Machine) -> Option<&Code> {
+        self.codes.get(machine.enroll_code_hash.as_ref()?)
     }
 
     fn keep(&mut self, change: impl FnOnce(&mut Kept) + Send + 'static) {
@@ -198,7 +225,7 @@ impl Link {
     pub async fn close(mut self) {
         while let Some(stored) = self.storing.join_next().await {
             if let Ok(Err(error)) = stored {
-                eprintln!("The keys seen for the first time weren't kept: {error}");
+                eprintln!("What's new wasn't kept: {error}");
             }
         }
     }

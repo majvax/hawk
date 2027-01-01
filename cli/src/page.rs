@@ -17,6 +17,7 @@ use ratatui::widgets::{Cell, Paragraph, Row, Sparkline, Table, TableState, Wrap}
 use serde_json::{Value, json};
 
 use crate::activity::{self, Happening};
+use crate::add::{self, Doing};
 use crate::alerts::{self, Alerts, Answer, Ask, Key};
 use crate::change::{Change, Next, Panel, powers};
 use crate::config::{self, Config, Draft, Kind};
@@ -100,7 +101,7 @@ pub fn can_look(machine: &Machine) -> bool {
 fn no_numbers(machine: &Machine) -> Option<String> {
     let name = clean(&machine.name);
     if machine.fleet.is_none() {
-        Some(format!("{name} hasn't been added to a fleet yet: add it in the dashboard or the app."))
+        Some(format!("{name} isn't in a fleet yet, so nobody can use it. Press a to check its key and add it."))
     } else if !machine.has_metrics() || !machine.permissions.has_health() {
         Some(format!("You may not see how {name} is doing."))
     } else if machine.single_view {
@@ -148,6 +149,8 @@ pub struct Page {
     /// What the relay recommends, once it's asked.
     relay: Option<Said>,
     alerts: Alerts,
+    /// For the relay, while it isn't in a fleet.
+    doing: Option<Doing>,
 }
 
 impl Page {
@@ -179,6 +182,7 @@ impl Page {
             unanswered: false,
             relay: None,
             alerts: Alerts::default(),
+            doing: None,
         }
     }
 
@@ -223,8 +227,8 @@ impl Page {
         self.health.stop();
         (self.ready, self.elevated) = (false, None);
         let saving = self.waiting.take().is_some_and(|(_, sent)| sent.is_some());
-        // A way to be told is the relay's: that goes on.
-        let held = self.held.take_if(|held| !matches!(held, Change::Way(_))).is_some();
+        // What's the relay's goes on.
+        let held = self.held.take_if(|held| !held.is_the_relays()).is_some();
         if self.alerts.stop() || held || saving {
             self.note = Some("The connection was lost before that was done. Try again once it's back.".into());
         }
@@ -263,9 +267,22 @@ impl Page {
 
     pub fn answered(&mut self, answer: Answer) {
         if let Some(ask) = self.alerts.answered(answer) {
-            (self.held, self.panel) = (Some(Change::Way(ask)), Some(Panel::code(None)));
+            self.wants_code(Change::Way(ask));
         }
         self.take_note();
+    }
+
+    pub fn doing(&mut self) -> Option<Doing> {
+        self.doing.take()
+    }
+
+    /// What was to be done takes a code first.
+    pub fn wants_code(&mut self, change: Change) {
+        (self.held, self.panel) = (Some(change), Some(Panel::code(None)));
+    }
+
+    pub fn open_panel(&mut self, panel: Panel) {
+        self.panel = Some(panel);
     }
 
     fn take_note(&mut self) {
@@ -313,6 +330,10 @@ impl Page {
             Change::Power(action) => Say::Power(action),
             Change::Update => Say::Update,
             Change::Way(ask) => return self.alerts.push(ask),
+            Change::Machine(doing) => {
+                self.doing = Some(doing);
+                return;
+            }
             Change::End { pid, started } => Say::End(json!({ "pid": pid, "started": started }).to_string()),
             Change::Save(draft) => {
                 let Some(config) = &self.config else { return };
@@ -332,8 +353,8 @@ impl Page {
         match checked {
             Ok(()) => {
                 self.panel = None;
-                if let Some(Change::Way(ask)) = self.held.take_if(|held| matches!(held, Change::Way(_))) {
-                    self.alerts.push(ask);
+                if let Some(held) = self.held.take_if(|held| held.is_the_relays()) {
+                    self.send(held);
                 }
                 // It counts for the machine, too.
                 if self.ready {
@@ -501,6 +522,8 @@ impl Page {
             KeyCode::Enter | KeyCode::Char(' ') if self.tab == Tab::Settings => self.turn_setting(machine),
             KeyCode::Char('w') if self.tab == Tab::Settings => self.save(),
             KeyCode::Esc if self.tab == Tab::Settings && !self.draft.is_empty() => self.draft.clear(),
+            KeyCode::Char('a') if machine.fleet.is_none() => return Ok(Effect::Vouch),
+            KeyCode::Char('x') if machine.fleet.is_none() => self.panel = Some(add::remove_panel(machine)),
             KeyCode::Char('p') if !powers(machine).is_empty() => self.panel = Some(Panel::powers(machine)),
             KeyCode::Char('u') => self.panel = Panel::update(machine),
             KeyCode::Char('s') => return Ok(Effect::Pick(vec![machine.id.clone()])),
@@ -851,6 +874,9 @@ impl Page {
             return typed;
         }
         let mut all = vec![("← →", "pages")];
+        if machine.fleet.is_none() {
+            all.extend([("a", "add it"), ("x", "remove it")]);
+        }
         if self.tab == Tab::Settings && self.config.is_some() {
             all.push(("Enter", "change"));
             if !self.draft.is_empty() {

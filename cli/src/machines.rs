@@ -31,7 +31,7 @@ pub fn find<'a>(machines: &'a [Machine], name: &str) -> Result<&'a Machine, Stri
 pub fn no_terminal(machine: &Machine) -> Option<String> {
     let name = clean(&machine.name);
     if machine.fleet.is_none() {
-        Some(format!("{name} hasn't been added to a fleet yet: add it in the dashboard or the app"))
+        Some(format!("{name} hasn't been added to a fleet yet: open it in `hawk` and press a"))
     } else if !machine.has_shell() || !machine.permissions.has_as_any(may::TERMINAL) {
         Some(format!("you may not open terminals on {name}"))
     } else if !machine.online {

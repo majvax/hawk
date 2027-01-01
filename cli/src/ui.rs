@@ -7,6 +7,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Row, Table, TableState};
 
+use crate::add::Place;
 use crate::run::What;
 
 pub const DIM: Style = Style::new().fg(Color::DarkGray);
@@ -29,6 +30,12 @@ pub enum Effect {
     /// Choose a script for these.
     Pick(Vec<String>),
     Run { machines: Vec<String>, what: What },
+    /// Choose what a new machine is for.
+    New,
+    /// Without a place, to their own fleet.
+    Add { place: Option<Place>, profile: &'static str, setup_file: bool },
+    /// Whether the open page's machine is theirs, to add it.
+    Vouch,
     /// Check this one, for the open page.
     Code(String),
 }

@@ -40,6 +40,7 @@ whoever breaks into it could open your machines. To manage the relay there, use
 | `n` | Open a new one, even if you left one |
 | `Space` | Tick it, to run a script on several. `Esc` unticks them all |
 | `s` | Run a script on those that are ticked, or else on the one you're on |
+| `a` | [Add a new machine](#add-a-machine) |
 | `/` | Search names, owners and tags. `Esc` shows all again |
 | `r` | Try the relay again now, when it can't be reached |
 | `q` | Quit |
@@ -94,6 +95,44 @@ Discord, Slack or a webhook. **Add a way** adds one, and opening one sends a tes
 two-factor, adding and removing ask for a fresh code. A phone adds itself, in Hawk's app.
 
 On a machine shared with you, you see what its owner is told about if you may, and not by which ways.
+
+## Add a machine
+
+```
+hawk add --for server
+```
+
+It makes a code and shows the command to run on the new machine, for a PC and for Linux. Once
+the machine connects, `hawk` checks its key against the code and puts it in your fleet:
+
+```
+On Linux, in the folder with hawk-agent:
+
+sudo ./hawk-agent install --relay relay.example.com --code 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J --profile server
+
+Waiting for it. Ctrl+C stops waiting, and the code still works.
+build-1 connected, and its key matches the code.
+build-1 is in the fleet, and can be used.
+```
+
+| | |
+|---|---|
+| `--for server` | [What it's for](/docs/machine-config#what-its-for): `recommended` unless you say, `personal`, `server` or `family` |
+| `--into Paris` | A fleet inside yours, or somebody else's where you may add machines. `Company / Paris` if several have that name |
+| `--setup-file` | Also writes the [setup file](/docs/machine#2-get-an-enrollment-code) in the folder you're in, to put beside `hawk-setup.exe` |
+
+In the full window, press `a`:
+
+![Choosing what the new machine is for, with what that means below](images/hawk-add.png)
+
+- **The code works once, for an hour**, and the relay never sees it. If you don't wait, run `hawk`
+  once the machine is installed: for a week, it remembers the code and adds the machine.
+- **A machine that says "not added"** used a code from somewhere else. Open it and press `a`: it shows
+  the machine's fingerprint, to compare with the one on the machine itself. `x` removes it.
+- With two-factor, it can ask for a fresh code from your authenticator app.
+
+For many machines at once, make [one setup file for all of them](/docs/machine#many-machines) in the
+dashboard or the app.
 
 ## A terminal on a machine
 

@@ -244,7 +244,8 @@ pub async fn add_key(
     Ok((key, made))
 }
 
-/// Puts a machine in the fleet `into` that was just enrolled with `code`.
+/// Puts a machine in the fleet `into` that was just enrolled with `code`, or
+/// proposes to.
 pub async fn add_machine(
     api: &Api,
     identity: &Identity,
@@ -253,11 +254,10 @@ pub async fn add_machine(
     machine: &Machine,
     code: &Code,
     into: &str,
-) -> Result<(), FleetError> {
+) -> Result<Made, FleetError> {
     let proof = machine.public_key.as_ref().zip(machine.enroll_binding.as_ref());
     let (key, _) = proof.filter(|(key, binding)| code.was_used_by(key, binding)).ok_or(FleetError::NotEnrolled)?;
-    change(api, identity, list, now, "add-machine", &[("id", &machine.id), ("key", key), ("into", into)]).await?;
-    Ok(())
+    change(api, identity, list, now, "add-machine", &[("id", &machine.id), ("key", key), ("into", into)]).await
 }
 
 /// One person's access to one machine.

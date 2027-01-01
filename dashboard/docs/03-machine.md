@@ -46,6 +46,8 @@ The code is made in your browser, and the relay only ever sees its hash.
 **Leave this browser tab open** until the machine shows up: this browser
 uses the code to check the machine's key, and vouches for it on its own.
 
+From a terminal, [`hawk add`](/docs/hawk#add-a-machine) does the same.
+
 ## 3. Install the agent
 
 Run `hawk-setup.exe`. If the setup file is next to it, it offers to set up

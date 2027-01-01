@@ -56,6 +56,8 @@ Each release's section becomes its release notes (see
   first.
 - **Alerts from a terminal.** A machine's page in `hawk` has its alerts: what it tells you about, by
   which ways, and what happened lately. Ways to be told are added, tested and removed there too.
+- **Adding machines from a terminal.** `hawk add` makes a code, shows the command to install the machine
+  with, waits for it, checks its key and puts it in the fleet. `a` does it in the full window.
 - **Fixed on Windows:** no PC could be added with a setup file for many machines. An install that
   failed midway, as it did with `hawk-setup`'s window open since the last one, left the agent
   stopped: now it runs again whatever happens.
