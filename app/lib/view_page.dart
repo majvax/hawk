@@ -363,6 +363,7 @@ class _ViewPageState extends State<ViewPage> {
           _canShell ? _connectShells() : _shells.turnedOff();
         });
         _awaitPicture();
+        _askOutputs();
       case AppEvent_Elevated(:final elevated):
         setState(() {
           _elevated = elevated;
@@ -386,10 +387,12 @@ class _ViewPageState extends State<ViewPage> {
           _displays = displays;
           _display = current;
         });
+        // Said each time its stream starts over, which may be for its sound.
+        _askOutputs();
       case AppEvent_Quality(:final preset):
         setState(() => _quality = preset);
       case AppEvent_Outputs():
-        _outputs.value = event;
+        setState(() => _outputs.value = event);
       case AppEvent_Sas(:final failure):
         _sasAsked?.cancel();
         _say(
@@ -755,6 +758,14 @@ class _ViewPageState extends State<ViewPage> {
     if (quality != null && quality.name != _quality) widget.client.selectQuality(preset: quality.name);
   }
 
+  /// Also whether it sends its sound at all.
+  void _askOutputs() {
+    if (_watching && _onScreen && widget.machine.listsOutputs && _can('screen.sound')) widget.client.askOutputs();
+  }
+
+  /// One that has no sound to send, such as a Linux machine, lists no outputs.
+  bool get _silent => _watching && (!widget.machine.listsOutputs || _outputs.value?.sound == false);
+
   Future<void> _chooseOutput() async {
     widget.client.askOutputs();
     final id = await showDialog<String>(
@@ -1091,13 +1102,15 @@ class _ViewPageState extends State<ViewPage> {
     // For the names of what can be shown, rather than their pictures.
     final roomy = MediaQuery.sizeOf(context).width >= 1100;
     const strong = TextStyle(fontSize: 10, fontWeight: FontWeight.w600, letterSpacing: 1.2, color: Hawk.fg);
-    Widget button(String text, String tooltip, VoidCallback onTap, {IconData? icon}) => Tooltip(
+    Widget button(String text, String tooltip, VoidCallback? onTap, {IconData? icon}) => Tooltip(
       message: tooltip,
       child: BarCell(
         end: true,
         padding: 12,
         onTap: onTap,
-        child: icon == null ? Label(text, style: strong) : Icon(icon, size: 18, semanticLabel: tooltip),
+        child: icon == null
+            ? Label(text, style: strong)
+            : Icon(icon, size: 18, semanticLabel: tooltip, color: onTap == null ? Hawk.fg3 : null),
       ),
     );
 
@@ -1183,7 +1196,9 @@ class _ViewPageState extends State<ViewPage> {
           button('', 'Windows key', () => _press('MetaLeft'), icon: Icons.window),
         ],
         if (_texture != null && onScreen && wide && widget.machine.may('screen.sound'))
-          kept.muted
+          _silent
+              ? button('', 'No sound: this machine doesn\'t send it', null, icon: Icons.volume_mute_outlined)
+              : kept.muted
               ? button('', 'Sound off', _toggleSound, icon: Icons.volume_off_outlined)
               : button('', 'Sound on', _toggleSound, icon: Icons.volume_up_outlined),
         if (_panes.length > 1)
@@ -1207,8 +1222,9 @@ class _ViewPageState extends State<ViewPage> {
 
   /// What there's no room for in the bar.
   Widget? _more({required bool wide}) {
-    PopupMenuItem<void> item(IconData icon, String text, VoidCallback onTap) => PopupMenuItem(
+    PopupMenuItem<void> item(IconData icon, String text, VoidCallback? onTap) => PopupMenuItem(
       onTap: onTap,
+      enabled: onTap != null,
       height: Hawk.isTouch(context) ? 48 : 34,
       child: Row(spacing: 12, children: [Icon(icon, size: 18), Text(text)]),
     );
@@ -1220,7 +1236,9 @@ class _ViewPageState extends State<ViewPage> {
       if (_onScreen && _canPaste) item(Icons.content_paste, 'Paste my clipboard', _paste),
       if (_onScreen && _canRead) item(Icons.content_copy, 'Copy the machine\'s clipboard to mine', _askForClipboard),
       if (_onScreen && _texture != null && !wide && widget.machine.may('screen.sound'))
-        kept.muted
+        _silent
+            ? item(Icons.volume_mute_outlined, 'No sound: this machine doesn\'t send it', null)
+            : kept.muted
             ? item(Icons.volume_up_outlined, 'Turn the sound on', _toggleSound)
             : item(Icons.volume_off_outlined, 'Turn the sound off', _toggleSound),
       if (_onScreen && _watching && widget.machine.listsOutputs && _can('screen.sound'))

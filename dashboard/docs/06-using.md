@@ -207,7 +207,9 @@ What the machine plays comes with the picture, from its default output
 device, on the lock screen and the sign-in screen too. **Sound on / Sound
 off** in the bar mutes it on your side, and is remembered in this
 browser. If it says **Click for sound**, your browser is holding the sound
-back until you click the page. A quiet machine sends no sound at all.
+back until you click the page. **No sound** means that the machine doesn't
+send any: it's turned off there or by its [fleet](/docs/fleets#settings), or
+it's a Linux machine.
 
 Picture and sound each play as soon as they arrive, which is what
 controlling the machine wants, so they can be a little apart. For

@@ -35,6 +35,7 @@ Each release's section becomes its release notes (see
 - **Read at the machine what really applies there**, and which fleet decided it: in `hawk-setup`'s
   window, with `hawk-setup status`, and with the new `sudo hawk-agent status` on Linux. Before,
   `hawk-setup` said terminals were off while the fleet had them on.
+- **The sound button says *No sound*** when the machine doesn't send any, rather than *Sound on*.
 - **Fixed on Windows:** no PC could be added with a setup file for many machines. An install that
   failed midway, as it did with `hawk-setup`'s window open since the last one, left the agent
   stopped: now it runs again whatever happens.
