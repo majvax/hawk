@@ -457,6 +457,25 @@ and `Enter` opens one, to change, pause or remove it, or to see its last run on 
 
 ![Three schedules: how often each runs, on which machines, how it went the last time, and when it's next](images/hawk-schedules.png)
 
+## Look at a machine, and change it
+
+What's on [a machine's page](#a-machines-page), as commands:
+
+| Command | |
+|---|---|
+| `hawk show web-1` | How it's doing: processor, memory, disks, network. And what it's made of |
+| `hawk processes web-1` | What runs on it. `--by memory` or `--by name` puts them in another order |
+| `hawk end web-1 4242` | Ends one of them, by its number |
+| `hawk programs web-1` | What's installed on it |
+| `hawk activity web-1` | What happened on it, the newest first. `--last 200` goes further back. It may be off |
+| `hawk settings web-1` | Its settings, by the names that `hawk set` takes, and who decides those you can't change |
+| `hawk set web-1 files.enabled=off` | Changes one, or several at once |
+| `hawk power web-1 restart` | Or `lock`, `sign-out`, `sleep`, `hibernate`, `shut-down` |
+| `hawk update web-1` | Installs the newer Hawk it was offered, and waits until it's back with it |
+
+You see and change what you may on that machine, as everywhere. Changes that could cost somebody
+something ask first, and say what to heed.
+
 ## Files
 
 Each machine has a drop folder: `Hawk` in the downloads of whoever is signed in there, unless
@@ -507,11 +526,23 @@ alone has it all on one screen, as `m` does in the full window:
 
 ## In scripts
 
-`hawk run` fails unless it went well on every machine. `hawk machines` prints the list, and `hawk machines --json` prints it for programs:
+Every command that lists or shows something takes `--json`, which prints it for programs:
 
 ```
 hawk machines --json | jq -r '.[] | select(.online | not) | .name'
+hawk show web-1 --json | jq '.numbers.volumes[] | select(.free < 10e9)'
+hawk access web-1 --json | jq -r '.shares[].email'
 ```
 
-`hawk login` takes the password from its input when that isn't a terminal. `hawk shell` ends
-with the exit code of the shell, and needs a terminal itself.
+Sizes are in bytes, times in Unix seconds, and processor and graphics load in percent. What isn't
+known is `null`.
+
+- **A command that did what it says ends with 0**, and any other with something else. `hawk run` fails
+  unless it went well on every machine, and `hawk shell` ends with the exit code of the shell.
+- **What's asked before a change is skipped with `--yes`.** Without it, and with nobody to ask, nothing
+  is changed.
+- **With two-factor, changes take a fresh code**, which only a person can enter: a script can look at
+  everything, and make changes for as long as your last code counts.
+- What's for people, such as "Saved.", goes to standard error.
+- `hawk login` takes the password from its input when that isn't a terminal. `hawk shell` needs a
+  terminal itself.

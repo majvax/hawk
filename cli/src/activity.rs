@@ -3,7 +3,7 @@
 
 use hawk_client::api::Api;
 use serde::Deserialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::machines::{clean, size};
 
@@ -64,6 +64,14 @@ impl Happening {
         known.unwrap_or_else(|| clean(&self.kind.replace('_', " ")))
     }
 
+    /// For programs: the relay's own words.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "at": self.at, "kind": self.kind, "who": self.user_email, "about": self.subject_email, "through": self.through,
+            "details": self.details, "text": format!("{} {}", self.label(), self.details()).trim(),
+        })
+    }
+
     pub fn who(&self) -> String {
         let terminal = || (self.details.get("terminal") == Some(&Value::Bool(true))).then(|| "the relay's terminal".to_owned());
         clean(&self.user_email.clone().or_else(terminal).unwrap_or_default())
@@ -109,8 +117,6 @@ fn lasted(seconds: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     #[test]

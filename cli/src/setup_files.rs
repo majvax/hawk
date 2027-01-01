@@ -19,6 +19,7 @@ use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Row, TableState, Wrap};
+use serde_json::json;
 
 use crate::add;
 use crate::fleet::{self, called, change, name, say};
@@ -27,6 +28,7 @@ use crate::form::{Typed, heading, is_back, is_enter, one};
 use crate::groups::{self, All, Ask, columns, counted, holds, look, name_problem, sure};
 use crate::link::Link;
 use crate::machines::clean;
+use crate::printed;
 use crate::sharing::{No, Signer};
 use crate::times;
 use crate::ui::{DIM, draw_titled, hints, step, steps};
@@ -205,8 +207,19 @@ pub enum Task {
 }
 
 /// `hawk setup-files`.
-pub async fn list(link: &mut Link) -> Result<ExitCode, String> {
+pub async fn list(link: &mut Link, as_json: bool) -> Result<ExitCode, String> {
     let all = look(link).await?;
+    if as_json {
+        let now = crate::now();
+        let one = |(fleet, id, key): (&Fleet, &str, &Key)| {
+            json!({
+                "id": id, "name": clean(&key.name), "fleet": fleet::path(fleet, &key.into), "machines": key.machines, "added": key.used,
+                "until": key.until, "works": key.used < key.machines && key.until > now && fleet.works(key, now.max(fleet.time)),
+                "by": fleet.address(&key.by).map(clean),
+            })
+        };
+        return printed(&every(&all).into_iter().map(one).collect());
+    }
     let mut rows = vec![["NAME", "FLEET", "ADDED", "WORKS", "MADE BY"].map(str::to_owned).to_vec()];
     for (fleet, _, key) in every(&all) {
         let by = if key.by == all.me { "you".into() } else { clean(fleet.address(&key.by).unwrap_or("someone who isn't in it any more")) };

@@ -7,16 +7,17 @@ use std::process::ExitCode;
 
 use clap::Subcommand;
 use hawk_client::fleet::{Fleet, Place, SecondPerson, Settings};
-use hawk_client::fleets::new_id;
+use hawk_client::fleets::{List, new_id};
 use hawk_client::may;
 use hawk_client::protocol::Machine;
 use hawk_client::recommended::{Profile, Said, stricter};
+use serde_json::{Value, json};
 
 use crate::groups::{self, All, Ask, can, columns, counted, holds, look, may_make, name_of, sure, top_name, tree};
 use crate::link::Link;
 use crate::machines::{clean, find};
 use crate::settings::{self, SETTINGS};
-use crate::{add, hand_over, own, times};
+use crate::{add, hand_over, own, printed, times};
 
 /// What it takes for a fleet to be of any use to someone here.
 const USES: [&str; 6] =
@@ -133,7 +134,12 @@ pub const REMOVING: &str = "It's disconnected and everyone's access to it ends. 
 #[derive(Subcommand)]
 pub enum Task {
     /// Show what's in a fleet, and what it says of its machines' settings
-    Show { fleet: String },
+    Show {
+        fleet: String,
+        /// For programs to read
+        #[arg(long)]
+        json: bool,
+    },
     /// Make a fleet inside another
     New {
         /// What it's called, such as Paris
@@ -212,8 +218,13 @@ pub fn called<'a>(all: &'a All, wanted: &str) -> Result<(&'a Fleet, String), Str
 }
 
 /// `hawk fleets`.
-pub async fn list(link: &mut Link) -> Result<ExitCode, String> {
+pub async fn list(link: &mut Link, as_json: bool) -> Result<ExitCode, String> {
     let all = look(link).await?;
+    if as_json {
+        let me = &all.me;
+        let of = |list: &List| shown(&list.fleet, me).into_iter().map(|(id, ..)| to_json(&list.fleet, &id, me)).collect::<Vec<_>>();
+        return printed(&all.lists.iter().flat_map(of).collect());
+    }
     let mut rows = vec![["FLEET", "MACHINES", "SETTINGS", "OWNER"].map(str::to_owned).to_vec()];
     for fleet in all.lists.iter().map(|list| &list.fleet) {
         rows.extend(shown(fleet, &all.me).into_iter().map(|(id, name, depth, count)| {
@@ -230,6 +241,26 @@ pub async fn list(link: &mut Link) -> Result<ExitCode, String> {
     }
     notices.iter().for_each(|one| eprintln!("{one}"));
     Ok(ExitCode::SUCCESS)
+}
+
+/// Its own settings, and how many machines are in it and in those inside.
+fn to_json(fleet: &Fleet, id: &str, me: &str) -> Value {
+    let inside = tree(fleet).into_iter().find(|(one, ..)| one == id).map_or(0, |(.., count)| count);
+    let values = |settings: &Settings| settings.iter().map(|(key, one)| (key.to_owned(), json!(one.value))).collect::<Value>();
+    json!({
+        "id": id, "name": name(fleet, id), "path": path(fleet, id), "inside": fleet.fleets.get(id).and_then(|one| one.parent.as_ref()),
+        "owner": clean(&fleet.owner_address), "mine": fleet.owner == me, "machines": inside, "settings": values(&settings_of(fleet, id)),
+    })
+}
+
+/// With the machines right in it, and what holds for them.
+fn show_json(fleet: &Fleet, id: &str, me: &str, machines: &[Machine]) -> Value {
+    let mut all = to_json(fleet, id, me);
+    all["machinesHere"] = machines_in(fleet, id, machines).into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect();
+    let here = settings_of(fleet, id);
+    let from = |key: &str| if here.get(key).is_some() { None } else { settings::inherited(fleet, id, key).map(|(_, from)| from) };
+    all["settingsInForce"] = fleet.settings(id).iter().map(|(key, one)| (key.to_owned(), json!({ "value": one.value, "from": from(key) }))).collect();
+    all
 }
 
 fn show(fleet: &Fleet, id: &str, me: &str, machines: &[Machine]) -> String {
@@ -307,8 +338,11 @@ pub async fn agreed(text: &[String], question: &str, yes: bool) -> Result<(), St
 pub async fn one(link: &mut Link, task: Task) -> Result<ExitCode, String> {
     let all = look(link).await?;
     let ask = match task {
-        Task::Show { fleet } => {
+        Task::Show { fleet, json } => {
             let (fleet, id) = called(&all, &fleet)?;
+            if json {
+                return printed(&show_json(fleet, &id, &all.me, &link.machines));
+            }
             crate::print(&show(fleet, &id, &all.me, &link.machines));
             return Ok(ExitCode::SUCCESS);
         }

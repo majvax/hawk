@@ -153,6 +153,11 @@ impl Setting {
         }
     }
 
+    /// For who types it: none where it's any number or text.
+    pub fn choices_from_here(&self) -> Vec<Value> {
+        self.options()
+    }
+
     /// What it can be from here, what it is among them.
     fn options(&self) -> Vec<Value> {
         let mut all = self.others();

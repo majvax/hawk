@@ -39,6 +39,8 @@ mod kept;
 #[cfg(target_os = "linux")]
 mod link;
 #[cfg(target_os = "linux")]
+mod machine;
+#[cfg(target_os = "linux")]
 mod machines;
 #[cfg(target_os = "linux")]
 mod own;
@@ -93,7 +95,7 @@ mod command {
     use crate::link::Link;
     use crate::machines::{clean, find, no_terminal, table, to_json};
     use crate::shell::{self, Ended, Wanted};
-    use crate::{account, add, files, fleet, groups, history, kept, now, relay, run, schedules, screen, setup_files, sharing};
+    use crate::{account, add, files, fleet, groups, history, kept, machine, now, relay, run, schedules, screen, setup_files, sharing};
 
     #[derive(Parser)]
     #[command(name = "hawk", version, about = "Your machines, from a terminal", long_about = None)]
@@ -123,6 +125,24 @@ mod command {
             #[arg(long)]
             json: bool,
         },
+        /// Show how a machine is doing, and what it's made of
+        Show(machine::Look),
+        /// List what runs on a machine
+        Processes(machine::Processes),
+        /// End a process on a machine
+        End(machine::End),
+        /// List the programs installed on a machine
+        Programs(machine::Look),
+        /// List what happened on a machine lately, the newest first
+        Activity(machine::Happened),
+        /// List a machine's settings
+        Settings(machine::Look),
+        /// Change a machine's settings: `hawk set web files.enabled=off`
+        Set(machine::Set),
+        /// Lock, restart or shut down a machine, or have it sleep
+        Power(machine::Power),
+        /// Install the newer Hawk a machine was offered, and wait until it's back with it
+        Update(machine::Updating),
         /// Add a machine: makes the code to install it with, and waits for it
         ///
         /// The machine's key is checked against the code before it goes in the fleet.
@@ -166,12 +186,20 @@ mod command {
         /// Take back what was shared with someone
         Unshare(sharing::Take),
         /// List the fleets
-        Fleets,
+        Fleets {
+            /// For programs to read
+            #[arg(long)]
+            json: bool,
+        },
         /// Make a fleet, rename it, and set something for all its machines
         #[command(subcommand)]
         Fleet(fleet::Task),
         /// List the setup files that add many machines
-        SetupFiles,
+        SetupFiles {
+            /// For programs to read
+            #[arg(long)]
+            json: bool,
+        },
         /// Make a setup file for many machines, or stop one
         #[command(subcommand)]
         SetupFile(setup_files::Task),
@@ -187,12 +215,20 @@ mod command {
         /// Remove a machine, and with it everyone's access to it
         Remove(fleet::Remove),
         /// List the groups: who may do the same, and where
-        Groups,
+        Groups {
+            /// For programs to read
+            #[arg(long)]
+            json: bool,
+        },
         /// Make a group, change it, and put people in it
         #[command(subcommand)]
         Group(groups::Task),
         /// List the large changes that wait for a second person
-        Proposals,
+        Proposals {
+            /// For programs to read
+            #[arg(long)]
+            json: bool,
+        },
         /// Agree to one of them, as the second person
         Agree(groups::Settle),
         /// Turn one of them down, or take your own back
@@ -290,23 +326,32 @@ mod command {
                 link.close().await;
                 return ended;
             }
+            Task::Show(wanted) => return with_link(async |link| machine::show(link, wanted).await).await,
+            Task::Processes(wanted) => return with_link(async |link| machine::processes(link, wanted).await).await,
+            Task::End(wanted) => return with_link(async |link| machine::end(link, wanted).await).await,
+            Task::Programs(wanted) => return with_link(async |link| machine::programs(link, wanted).await).await,
+            Task::Activity(wanted) => return with_link(async |link| machine::activity(link, wanted).await).await,
+            Task::Settings(wanted) => return with_link(async |link| machine::settings(link, wanted).await).await,
+            Task::Set(wanted) => return with_link(async |link| machine::set(link, wanted).await).await,
+            Task::Power(wanted) => return with_link(async |link| machine::power(link, wanted).await).await,
+            Task::Update(wanted) => return with_link(async |link| machine::update(link, wanted).await).await,
             Task::Add(wanted) => return with_link(async |link| add::run(link, wanted).await).await,
             Task::Access(wanted) => return with_link(async |link| sharing::look(link, wanted).await).await,
             Task::Share(wanted) => return with_link(async |link| sharing::give(link, wanted).await).await,
             Task::Unshare(wanted) => return with_link(async |link| sharing::take(link, wanted).await).await,
-            Task::Fleets => return with_link(async |link| fleet::list(link).await).await,
+            Task::Fleets { json } => return with_link(async |link| fleet::list(link, json).await).await,
             Task::Fleet(task) => return with_link(async |link| fleet::one(link, task).await).await,
             Task::Relay { task: Some(task) } => return relay::one(account::current().await?.api, task).await,
             // By `main`, outside of this.
             Task::Relay { task: None } => {}
-            Task::SetupFiles => return with_link(async |link| setup_files::list(link).await).await,
+            Task::SetupFiles { json } => return with_link(async |link| setup_files::list(link, json).await).await,
             Task::SetupFile(task) => return with_link(async |link| setup_files::one_of(link, task).await).await,
             Task::Move(wanted) => return with_link(async |link| fleet::goes(link, wanted).await).await,
             Task::Rename(wanted) => return with_link(async |link| fleet::renames(link, wanted).await).await,
             Task::Remove(wanted) => return with_link(async |link| fleet::removes(link, wanted).await).await,
-            Task::Groups => return with_link(async |link| groups::list(link).await).await,
+            Task::Groups { json } => return with_link(async |link| groups::list(link, json).await).await,
             Task::Group(task) => return with_link(async |link| groups::one(link, task).await).await,
-            Task::Proposals => return with_link(async |link| groups::proposed(link).await).await,
+            Task::Proposals { json } => return with_link(async |link| groups::proposed(link, json).await).await,
             Task::Agree(wanted) => return with_link(async |link| groups::answer(link, wanted, true).await).await,
             Task::Refuse(wanted) => return with_link(async |link| groups::answer(link, wanted, false).await).await,
             Task::Run(wanted) => return with_link(async |link| run::run(link, wanted).await).await,
@@ -347,6 +392,13 @@ fn print(text: &str) {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+}
+
+/// For programs to read, and that's all of it.
+#[cfg(target_os = "linux")]
+fn printed(value: &serde_json::Value) -> Result<std::process::ExitCode, String> {
+    print(&format!("{value:#}\n"));
+    Ok(std::process::ExitCode::SUCCESS)
 }
 
 #[cfg(target_os = "linux")]

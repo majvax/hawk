@@ -19,6 +19,7 @@ administrator, though `hawk relay` shows the same pages to an account that may. 
 | `src/schedules.rs`, `src/schedule_page.rs`, `src/schedule_form.rs` | Scripts that run by themselves: `hawk schedule`, and the same on a screen |
 | `src/results.rs` | What they said, the same together, as on the dashboard |
 | `src/page.rs`, `src/pick.rs` | In the full window: a machine's page, and choosing a script |
+| `src/machine.rs` | What's on a machine's page as plain commands: `hawk show`, `processes`, `settings`, `set`, `power` and the others |
 | `src/health.rs`, `src/activity.rs` | How a machine is doing, as it says, and what happened on it, as the relay does |
 | `src/config.rs` | A machine's settings: what each can be, who decides, and what to heed |
 | `src/add.rs` | New machines: the code, what to install them with, and checking their key |

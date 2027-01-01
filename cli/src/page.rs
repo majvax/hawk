@@ -75,8 +75,8 @@ impl Tab {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Sort {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Sort {
     Cpu,
     Memory,
     Name,
@@ -674,7 +674,7 @@ impl Page {
             frame.render_widget(table, left);
             right
         };
-        let rows = self.facts(machine, now);
+        let rows = facts_of(&self.health, machine, now);
         let rows = rows.into_iter().map(|(name, value)| Row::new([Cell::new(name).style(DIM), Cell::new(value)]));
         frame.render_widget(Table::new(rows, [Constraint::Length(12), Constraint::Fill(1)]), facts);
     }
@@ -715,40 +715,6 @@ impl Page {
             frame.render_widget(Sparkline::default().data(points).max(1000).style(Style::new().fg(color)), line);
             frame.render_widget(Span::styled(about, DIM), below);
         }
-    }
-
-    fn facts(&self, machine: &Machine, now: i64) -> Vec<(String, String)> {
-        let mut facts: Vec<(String, String)> = Vec::new();
-        let mut add = |name: &str, value: String| {
-            if !value.is_empty() {
-                facts.push((name.into(), value));
-            }
-        };
-        if let Some(latest) = &self.health.now {
-            add("Up for", up_for(latest.uptime));
-            for (name, free, all) in &latest.volumes {
-                add(name, format!("{} free of {}", size(*free), size(*all)));
-            }
-            for (name, load, degrees) in &latest.graphics {
-                let degrees = degrees.map_or_else(String::new, |degrees| format!(", {degrees:.0} °C"));
-                add("Graphics", format!("{}{degrees}, {name}", percent(*load)));
-            }
-            add("Processor", latest.cpu_temperature.map_or_else(String::new, |degrees| format!("{degrees:.0} °C")));
-        }
-        let computer = self.health.inventory.iter().flat_map(|known| &known.facts).find(|(name, _)| *name == "Computer");
-        add("Model", computer.map_or_else(String::new, |(_, lines)| lines.join(" ")));
-        add("Network name", clean(&machine.hostname));
-        let version = clean(machine.version.as_deref().unwrap_or_default());
-        let update = machine.update_available.as_ref().map_or_else(String::new, |update| format!(", {} is out", clean(update)));
-        add("Hawk", format!("{version}{update}"));
-        add("Tags", clean(&machine.tags.as_deref().unwrap_or_default().join(", ")));
-        if !machine.owner {
-            add("Owner", clean(&machine.owner_email));
-        }
-        let ends = machine.access_expires_at.map(|end| (end - now).max(0)).and_then(|left| u64::try_from(left).ok());
-        add("Share ends", ends.map_or_else(String::new, |left| format!("in {}", up_for(left))));
-        add("Watching", clean(&machine.viewers.as_deref().unwrap_or_default().join(", ")));
-        facts
     }
 
     fn draw_processes(&mut self, frame: &mut Frame, area: Rect, machine: &Machine) {
@@ -948,6 +914,41 @@ impl Page {
     }
 }
 
+/// What there is to say of it in a line each.
+pub fn facts_of(health: &Health, machine: &Machine, now: i64) -> Vec<(String, String)> {
+    let mut facts: Vec<(String, String)> = Vec::new();
+    let mut add = |name: &str, value: String| {
+        if !value.is_empty() {
+            facts.push((name.into(), value));
+        }
+    };
+    if let Some(latest) = &health.now {
+        add("Up for", up_for(latest.uptime));
+        for (name, free, all) in &latest.volumes {
+            add(name, format!("{} free of {}", size(*free), size(*all)));
+        }
+        for (name, load, degrees) in &latest.graphics {
+            let degrees = degrees.map_or_else(String::new, |degrees| format!(", {degrees:.0} °C"));
+            add("Graphics", format!("{}{degrees}, {name}", percent(*load)));
+        }
+        add("Processor", latest.cpu_temperature.map_or_else(String::new, |degrees| format!("{degrees:.0} °C")));
+    }
+    let computer = health.inventory.iter().flat_map(|known| &known.facts).find(|(name, _)| *name == "Computer");
+    add("Model", computer.map_or_else(String::new, |(_, lines)| lines.join(" ")));
+    add("Network name", clean(&machine.hostname));
+    let version = clean(machine.version.as_deref().unwrap_or_default());
+    let update = machine.update_available.as_ref().map_or_else(String::new, |update| format!(", {} is out", clean(update)));
+    add("Hawk", format!("{version}{update}"));
+    add("Tags", clean(&machine.tags.as_deref().unwrap_or_default().join(", ")));
+    if !machine.owner {
+        add("Owner", clean(&machine.owner_email));
+    }
+    let ends = machine.access_expires_at.map(|end| (end - now).max(0)).and_then(|left| u64::try_from(left).ok());
+    add("Share ends", ends.map_or_else(String::new, |left| format!("in {}", up_for(left))));
+    add("Watching", clean(&machine.viewers.as_deref().unwrap_or_default().join(", ")));
+    facts
+}
+
 /// Whether anything can be done with it in its fleet.
 fn can_arrange(machine: &Machine) -> bool {
     machine.fleet.is_some() && [may::MACHINES_MOVE, may::RENAME, may::MACHINES_REMOVE].iter().any(|one| machine.permissions.has(one))
@@ -957,12 +958,12 @@ fn can_end(machine: &Machine) -> bool {
     machine.end_process && machine.permissions.has_as_any(may::END_PROCESSES)
 }
 
-fn how_it_ended(ended: &ProcessEnded) -> String {
+pub fn how_it_ended(ended: &ProcessEnded) -> String {
     let name = if ended.name.is_empty() { format!("Process {}", ended.pid) } else { clean(&ended.name) };
     if ended.ended { format!("{name} was ended.") } else { format!("{name} wasn't ended: {}", clean(&ended.error)) }
 }
 
-fn sort(all: &mut [&Process], by: Sort) {
+pub fn sort(all: &mut [&Process], by: Sort) {
     match by {
         Sort::Cpu => all.sort_by(|a, b| b.cpu.total_cmp(&a.cpu).then(b.memory.cmp(&a.memory)).then(a.pid.cmp(&b.pid))),
         Sort::Memory => all.sort_by(|a, b| b.memory.cmp(&a.memory).then(a.pid.cmp(&b.pid))),
@@ -974,7 +975,7 @@ fn right_cell(text: String) -> Cell<'static> {
     Cell::new(Line::from(text).right_aligned())
 }
 
-fn percent(value: f64) -> String {
+pub fn percent(value: f64) -> String {
     format!("{value:.0}%")
 }
 
