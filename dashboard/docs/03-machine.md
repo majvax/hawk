@@ -156,6 +156,8 @@ send it out with whatever installs programs on your computers, or put it in thei
    go to each computer, so think about it before you install 500.
 5. Press **Make the file**, then **Save the setup file**. It can't be shown again.
 
+From a terminal, it's [`hawk setup-file new`](/docs/hawk#many-machines-at-once).
+
 ![One setup file for up to 4 machines, just made: Save the setup file, and the commands for Windows and Linux](images/setup-file-many.png)
 
 On each computer, with the file in the same folder, as an administrator:

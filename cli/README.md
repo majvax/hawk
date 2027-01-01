@@ -25,6 +25,7 @@ administrator. `hawk` holds an account's key, so it must not run there.
 | `src/sharing.rs`, `src/access.rs` | Who has a machine: `hawk access`, `share` and `unshare`, and the same on its page |
 | `src/fleet.rs`, `src/settings.rs` | Fleets and the machines in them, and what a fleet sets for all of them: `hawk fleet`, `move`, `rename` and `remove` |
 | `src/groups.rs` | Groups, and what waits for a second person: `hawk group`, `proposals`, `agree` and `refuse` |
+| `src/setup_files.rs`, `src/own.rs`, `src/hand_over.rs` | For a whole fleet: setup files that add many machines, who reaches it from above, and its next owner |
 | `src/fleets.rs`, `src/fleet_forms.rs` | All of that on one screen |
 | `src/form.rs` | What a share and a group both ask for: what they may do, and for how long |
 | `src/permissions.rs`, `src/times.rs` | What there is to allow, as the dashboard has it, and until when |

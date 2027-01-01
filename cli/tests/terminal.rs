@@ -1191,7 +1191,7 @@ async fn fleets_through_a_real_relay() {
     person.types("y");
     person.sees("saved.");
     assert!(prints(&["fleet", "show", "Paris"]).contains("The wait “A week”"));
-    person.types("G\r");
+    person.types("g\x1b[B\x1b[B\x1b[B\x1b[B\r");
     person.sees("empty:");
     person.types("y");
     person.sees("removed.");
@@ -1312,4 +1312,98 @@ async fn pages_through_a_real_relay() {
     person.sees("saved");
     person.types("\x03");
     person.ends_with(0);
+}
+
+/// A setup file for many machines, permissions of its own only, and a new owner.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
+async fn a_fleet_for_many_through_a_real_relay() {
+    let mut world = World::signed_in().await;
+    world.signs_in_sam();
+    let sams = |world: &World, arguments: &[&str]| world.sams(arguments).output().unwrap();
+    let does = |world: &World, arguments: &[&str], says: &str| {
+        let done = world.said(arguments, "");
+        assert!(done.status.success() && text(&done.stderr).contains(says), "{done:?}");
+    };
+    let refuses = |world: &World, arguments: &[&str], why: &str| {
+        let refused = world.said(arguments, "");
+        assert!(!refused.status.success() && text(&refused.stderr).contains(why), "{refused:?}");
+    };
+
+    // One file, and a machine that joins with it by itself.
+    does(&world, &["fleet", "new", "Paris"], "Paris is made");
+    refuses(&world, &["setup-file", "new", "Paris", "--machines", "2"], "--later");
+    refuses(&world, &["setup-file", "new", "Paris", "--machines", "0", "--later", "never"], "0");
+    let new = ["setup-file", "new", "Paris", "--machines", "2", "--later", "never", "--name", "Laptops", "--for", "server"];
+    let made = world.hawk(&new).current_dir(&world.folder).output().unwrap();
+    assert!(made.status.success() && text(&made.stderr).contains("Laptops is ready"), "{made:?}");
+    let file = world.folder.join(format!("hawk-setup-localhost-{}.json", world.port));
+    let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o600);
+    // It can't be made again, so it isn't written over, nor is another signed.
+    let again = world.hawk(&new).current_dir(&world.folder).output().unwrap();
+    assert!(!again.status.success() && text(&again.stderr).contains("already"), "{again:?}");
+    assert_eq!(text(&world.said(&["setup-files"], "").stdout).matches("Laptops").count(), 1);
+    // Without TLS, which a file never says: only a test has such a relay.
+    let plain = std::fs::read_to_string(&file).unwrap().replace("\"localhost:", "\"http://localhost:");
+    std::fs::write(&file, plain).unwrap();
+    let enrolled = world.agent("third", &["enroll", "--setup-file", file.to_str().unwrap()]).output().unwrap();
+    assert!(enrolled.status.success(), "{enrolled:?}");
+    world.agents.push(world.agent("third", &["run", "--as-self"]).spawn().unwrap());
+    let joined = || text(&world.said(&["setup-files"], "").stdout);
+    for left in (0..100).rev() {
+        if joined().contains("1 of 2 machines") {
+            break;
+        }
+        assert!(left > 0, "it never joined: {}", joined());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(text(&world.said(&["fleet", "show", "Paris"], "").stdout).contains("Paris: 1 machine"));
+    does(&world, &["setup-file", "stop", "laptops", "--yes"], "is stopped");
+    assert!(joined().is_empty());
+
+    // Whoever reaches Paris from above, until it has only its own.
+    let has = |world: &World| text(&sams(world, &["machines"]).stdout).lines().count().saturating_sub(1);
+    does(&world, &["group", "new", "Night", "--covers", EMAIL, "--may", "health"], "Night is made");
+    does(&world, &["group", "put", "Night", SAM], "is in Night");
+    assert_eq!(has(&world), 3);
+    refuses(&world, &["fleet", "own-only", "Paris"], "--yes");
+    does(&world, &["fleet", "own-only", "Paris", "--yes"], "Night won't reach Paris any more");
+    assert_eq!(has(&world), 2);
+    assert!(text(&world.said(&["fleet", "show", "Paris"], "").stdout).contains("only its own"));
+    does(&world, &["fleet", "own-only", "Paris", "--keep", "night", "--yes"], "Night will reach Paris");
+    assert_eq!(has(&world), 3);
+    does(&world, &["fleet", "own-only", "Paris", "--yes"], "any more");
+    does(&world, &["fleet", "own-only", "Paris", "--off", "--yes"], "reached from above again");
+    assert_eq!(has(&world), 3);
+
+    // To Sam, who turns it down at first, then takes it.
+    refuses(&world, &["fleet", "hand-over", "Paris", SAM, "--yes"], "goes with the whole");
+    refuses(&world, &["fleet", "hand-over", EMAIL, EMAIL, "--yes"], "yours already");
+    does(&world, &["fleet", "hand-over", EMAIL, SAM, "--yes"], "can take it over for 30 days");
+    assert!(text(&sams(&world, &["fleets"]).stderr).contains("offers you the fleet"));
+    let declined = sams(&world, &["fleet", "decline", EMAIL]);
+    assert!(text(&declined.stderr).contains("The offer is over"), "{declined:?}");
+    let refused = sams(&world, &["fleet", "take-over", EMAIL, "--yes"]);
+    assert!(text(&refused.stderr).contains("isn't offered to you"), "{refused:?}");
+    does(&world, &["fleet", "hand-over", EMAIL, SAM, "--yes"], "can take it over");
+    does(&world, &["fleet", "hand-over", EMAIL, "--stop"], "The offer is over");
+    does(&world, &["fleet", "hand-over", EMAIL, SAM, "--stay", "--yes"], "you stay as an administrator");
+    let mut person = Person::start(world.sams(&[]));
+    person.sees("server");
+    person.types("f");
+    person.sees("Offered");
+    person.types("g\r");
+    person.sees("thanks");
+    person.types("t");
+    person.sees("only");
+    person.types("y");
+    person.sees("yours");
+    person.types("\x03");
+    person.ends_with(0);
+    assert!(text(&sams(&world, &["fleet", "show", EMAIL]).stdout).contains("Owner\n  you\n"));
+    assert!(text(&world.said(&["fleet", "show", EMAIL], "").stdout).contains("Owner\n  sam@example.com\n"));
+    // Still there for who had it, who can't take it back.
+    assert_eq!(text(&world.said(&["machines"], "").stdout).lines().count(), 4);
+    refuses(&world, &["fleet", "hand-over", EMAIL, SAM, "--yes"], "only its owner can");
 }

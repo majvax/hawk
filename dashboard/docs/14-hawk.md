@@ -134,8 +134,7 @@ In the full window, press `a`:
   the machine's fingerprint, to compare with the one on the machine itself. `x` removes it.
 - With two-factor, it can ask for a fresh code from your authenticator app.
 
-For many machines at once, make [one setup file for all of them](/docs/machine#many-machines) in the
-dashboard or the app.
+For many machines at once, make [one setup file for all of them](#many-machines-at-once).
 
 ## Share a machine
 
@@ -195,9 +194,12 @@ A [fleet](/docs/fleets#fleets) holds machines, and other fleets.
 | `hawk move MACHINE FLEET` | Moves a machine. It says which groups reach it there, and which no longer do |
 | `hawk rename MACHINE NAME` | As it's listed; on its network it stays the same |
 | `hawk remove MACHINE` | Ends everyone's access to it. It needs a new code to come back |
+| `hawk fleet own-only NAME` | Lets [only its own groups](#own-permissions-only) reach a fleet or a machine |
+| `hawk fleet hand-over FLEET EMAIL` | Offers a top fleet to [its next owner](#hand-a-fleet-over) |
+| `hawk setup-file new FLEET` | Makes [one file for many machines](#many-machines-at-once) |
 
 In the full window they're all behind `f`. On a machine's page, `f` moves, renames or removes that
-machine.
+machine, and says who reaches it from above.
 
 ![The fleets and groups of Example Ltd, and a change that waits for a second person](images/hawk-fleets.png)
 
@@ -214,6 +216,50 @@ included. It says what that does and asks first; `--yes` skips that.
 ![The settings of the fleet Paris, filled in as Server, with what's changed and not saved yet](images/hawk-fleet-settings.png)
 
 In the full window, `Enter` changes one, `w` saves, and `Esc` drops what you changed.
+
+### Many machines at once
+
+```
+hawk setup-file new Paris --name "Laptops, January" --machines 50 --later a-day-later --for server
+```
+
+It writes [one setup file for many machines](/docs/machine#many-machines) in the folder you're in, and
+shows the command to run on each of them. They're in the fleet by themselves. The file can't be made
+again, and whoever has it can add a machine to that fleet, so keep it safe.
+
+- **`--machines`** is how many it may add at most.
+- **`--later`** says whether terminals, files and the rest can be turned on later from the fleet's
+  settings: `at-once`, `a-day-later` or `never`. You have to choose, because with `never` somebody
+  has to go to each computer.
+- **`--for`** is as for [one machine](/docs/machine-config#what-its-for), and **`--lasts`** is how long
+  it works: 30 days if you don't say.
+
+`hawk setup-files` lists them, with how many machines each has added. `hawk setup-file stop NAME`
+stops one, and its machines stay.
+
+![Making a setup file for many machines, for the fleet Paris](images/hawk-setup-file.png)
+
+### Own permissions only
+
+```
+hawk fleet own-only Paris --keep IT
+```
+
+Groups that cover what Paris is in [don't reach it any more](/docs/fleets#own-permissions-only), but for
+those you `--keep`. It takes a fleet inside another, or a machine, and says who won't reach it before
+it asks. `--off` lets them all in again.
+
+![Who reaches Paris from above: only its own permissions, and the group IT](images/hawk-own-only.png)
+
+### Hand a fleet over
+
+`hawk fleet hand-over FLEET EMAIL` offers a top fleet of yours to somebody, who then
+[owns it](/docs/fleets#hand-a-fleet-over). With `--stay` you stay as an administrator; otherwise you
+keep nothing. Nothing is different until they take it, which they can for 30 days, and `--stop`
+takes the offer back.
+
+If one is offered to you, `hawk fleets` says so: `hawk fleet take-over FLEET` takes it, and
+`hawk fleet decline FLEET` turns it down.
 
 ## Groups
 
@@ -257,9 +303,6 @@ hawk fleet second-person "Example Ltd" --from 10 --alone-after 3d
 ```
 
 `--off` ends it, which takes a second person itself.
-
-Three things are in the dashboard or the app for now: a setup file for many machines, [own permissions
-only](/docs/fleets#own-permissions-only), and [handing a fleet over](/docs/fleets#hand-a-fleet-over).
 
 ## A terminal on a machine
 

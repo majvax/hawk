@@ -29,6 +29,8 @@ mod form;
 #[cfg(target_os = "linux")]
 mod groups;
 #[cfg(target_os = "linux")]
+mod hand_over;
+#[cfg(target_os = "linux")]
 mod health;
 #[cfg(target_os = "linux")]
 mod history;
@@ -38,6 +40,8 @@ mod kept;
 mod link;
 #[cfg(target_os = "linux")]
 mod machines;
+#[cfg(target_os = "linux")]
+mod own;
 #[cfg(target_os = "linux")]
 mod page;
 #[cfg(target_os = "linux")]
@@ -65,6 +69,8 @@ mod screen;
 #[cfg(target_os = "linux")]
 mod settings;
 #[cfg(target_os = "linux")]
+mod setup_files;
+#[cfg(target_os = "linux")]
 mod sharing;
 #[cfg(target_os = "linux")]
 mod shell;
@@ -85,7 +91,7 @@ mod command {
     use crate::link::Link;
     use crate::machines::{clean, find, no_terminal, table, to_json};
     use crate::shell::{self, Ended, Wanted};
-    use crate::{account, add, files, fleet, groups, history, kept, now, run, schedules, screen, sharing};
+    use crate::{account, add, files, fleet, groups, history, kept, now, run, schedules, screen, setup_files, sharing};
 
     #[derive(Parser)]
     #[command(name = "hawk", version, about = "Your machines, from a terminal", long_about = None)]
@@ -162,6 +168,11 @@ mod command {
         /// Make a fleet, rename it, and set something for all its machines
         #[command(subcommand)]
         Fleet(fleet::Task),
+        /// List the setup files that add many machines
+        SetupFiles,
+        /// Make a setup file for many machines, or stop one
+        #[command(subcommand)]
+        SetupFile(setup_files::Task),
         /// Move a machine to another fleet
         Move(fleet::Move),
         /// Rename a machine
@@ -266,6 +277,8 @@ mod command {
             Task::Unshare(wanted) => return with_link(async |link| sharing::take(link, wanted).await).await,
             Task::Fleets => return with_link(async |link| fleet::list(link).await).await,
             Task::Fleet(task) => return with_link(async |link| fleet::one(link, task).await).await,
+            Task::SetupFiles => return with_link(async |link| setup_files::list(link).await).await,
+            Task::SetupFile(task) => return with_link(async |link| setup_files::one_of(link, task).await).await,
             Task::Move(wanted) => return with_link(async |link| fleet::goes(link, wanted).await).await,
             Task::Rename(wanted) => return with_link(async |link| fleet::renames(link, wanted).await).await,
             Task::Remove(wanted) => return with_link(async |link| fleet::removes(link, wanted).await).await,

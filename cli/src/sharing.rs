@@ -219,15 +219,21 @@ impl Signer {
         let Some(key) = person.public_key else {
             return Err(No::Because("that account hasn't set up its key yet: ask them to sign in once, then try again".into()));
         };
-        match self.owners.get(&person.email) {
+        self.is_theirs(&person.email, &key, trust, met)?;
+        Ok((person.email, key))
+    }
+
+    /// Unless another was first seen for them, which they have to confirm.
+    pub fn is_theirs(&mut self, email: &str, key: &str, trust: Option<&str>, met: &mut Option<(String, String)>) -> Result<(), No> {
+        match self.owners.get(email) {
             Some(first) if *first == key => {}
-            Some(first) if trust != Some(&key) => return Err(No::Key { email: person.email, first: first.clone(), now: key }),
+            Some(first) if trust != Some(key) => return Err(No::Key { email: email.into(), first: first.clone(), now: key.into() }),
             _ => {
-                self.owners.insert(person.email.clone(), key.clone());
-                *met = Some((person.email.clone(), key.clone()));
+                self.owners.insert(email.into(), key.into());
+                *met = Some((email.into(), key.into()));
             }
         }
-        Ok((person.email, key))
+        Ok(())
     }
 }
 
