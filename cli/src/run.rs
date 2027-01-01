@@ -1,6 +1,6 @@
 //! `hawk run`: a script on one machine or many, and what came of it.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -13,16 +13,18 @@ use hawk_client::may;
 use hawk_client::protocol::Machine;
 use hawk_client::results::Handed;
 use hawk_client::saved;
+use hawk_client::waiting::Mailbox;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::sleep_until;
 
 use crate::account;
+use crate::history;
 use crate::link::{Heard, Link, State};
 use crate::machines::{clean, find};
 use crate::progress::Progress;
-use crate::results::{Bucket, Phase, name_of, report, summary, to_json};
+use crate::results::{Bucket, Outcome, Phase, name_of, report, summary, to_json};
 use crate::runner::{MAX_SCRIPT, Order, Runner, Said};
 
 /// Under what the relay takes from one connection, over which it drops.
@@ -60,7 +62,10 @@ pub struct Wanted {
     /// How long it may take on each [default: 10]
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1440))]
     minutes: Option<u32>,
-    /// Don't wait for it: only until the machines have it
+    /// Leave it on the relay for machines that are off, to run if they're back within this long: 1d, 3d or 1w
+    #[arg(long, value_name = "TIME")]
+    wait: Option<String>,
+    /// Don't wait for the results: only until the machines have it
     #[arg(long)]
     detach: bool,
     /// For programs to read
@@ -73,12 +78,12 @@ pub struct Wanted {
 
 impl Wanted {
     /// On these, by their ids.
-    pub fn on(machines: Vec<String>, what: What) -> Self {
+    pub fn on(machines: Vec<String>, what: What, wait: Option<&str>) -> Self {
         let (command, saved) = match what {
             What::Command(text) => (Some(text), None),
             What::Saved(name) => (None, Some(name)),
         };
-        Self { words: machines, command, saved, ..Self::default() }
+        Self { words: machines, command, saved, wait: wait.map(str::to_owned), ..Self::default() }
     }
 }
 
@@ -193,27 +198,44 @@ fn targets<'a>(machines: &'a [Machine], names: &[String], tags: &[String], all: 
     if found.is_empty() { Err("say on which machines: by name, with --tag, or --all".into()) } else { Ok(found) }
 }
 
-/// The first kind that all of those run which are on.
-fn guessed(machines: &[&Machine]) -> Result<&'static str, String> {
-    let on: Vec<_> = machines.iter().filter(|machine| machine.online && !machine.scripts.is_empty()).collect();
-    let all = |id: &str| on.iter().all(|machine| machine.scripts.iter().any(|one| one == id));
+/// The first kind that all of those run.
+fn guessed<'a>(kinds: impl Iterator<Item = &'a [String]>) -> Result<&'static str, String> {
+    let on: Vec<_> = kinds.filter(|kinds| !kinds.is_empty()).collect();
+    let all = |id: &str| on.iter().all(|kinds| kinds.iter().any(|one| one == id));
     LANGUAGES.iter().map(|(id, _)| *id).find(|id| all(id)).ok_or_else(|| {
         "these machines run different kinds of script, so say which this is, with --language: the others won't get it".into()
     })
 }
 
-/// Why a machine can't be sent it.
-fn unable(machine: &Machine, language: &str, account: &str) -> Option<String> {
-    let has = |permission: String| machine.permissions.has(&permission);
+/// The kinds a machine runs, now or once it's back, or why it doesn't get
+/// any. `boxes` is where to leave one for those that are off, if it may wait.
+fn kinds<'a>(machine: &'a Machine, boxes: Option<&'a HashMap<String, Mailbox>>) -> Result<&'a [String], String> {
     if machine.fleet.is_none() {
-        Some("it hasn't been added to a fleet yet".into())
+        Err("it hasn't been added to a fleet yet".into())
     } else if !machine.permissions.has_as_any(may::SCRIPTS) {
-        Some("you may not run scripts on it".into())
-    } else if !machine.online {
-        Some("it's offline".into())
-    } else if machine.scripts.is_empty() {
+        Err("you may not run scripts on it".into())
+    } else if machine.online {
+        Ok(&machine.scripts)
+    } else if let Some(boxes) = boxes {
+        if !machine.permissions.has(may::SCRIPTS_WAIT) {
+            return Err("it's offline, and you may not leave scripts there for later".into());
+        }
+        boxes.get(&machine.id).map(|one| one.scripts.as_slice()).ok_or_else(|| "it's offline, and never said where to leave scripts for it".into())
+    } else {
+        Err("it's offline".into())
+    }
+}
+
+/// Why a machine can't be sent it.
+fn unable(machine: &Machine, kinds: Result<&[String], String>, language: &str, account: &str) -> Option<String> {
+    let has = |permission: String| machine.permissions.has(&permission);
+    let kinds = match kinds {
+        Ok(kinds) => kinds,
+        Err(why) => return Some(why),
+    };
+    if kinds.is_empty() {
         Some("scripts are off there".into())
-    } else if !machine.scripts.iter().any(|one| one == language) {
+    } else if !kinds.iter().any(|one| one == language) {
         Some(format!("it doesn't run {} scripts", language_name(language)))
     } else if has(format!("{}@{account}", may::SCRIPTS)) {
         None
@@ -247,20 +269,32 @@ pub async fn run(link: &mut Link, mut wanted: Wanted) -> Result<ExitCode, String
         return Err("the script is too long: machines take 64 KB".into());
     }
     link.ready().await?;
-    let machines = targets(&link.machines, &wanted.words, &wanted.tag, wanted.all)?;
+    let until = wanted.wait.as_deref().map(history::waits).transpose()?;
+    let all = link.machines.clone();
+    let machines = targets(&all, &wanted.words, &wanted.tag, wanted.all)?;
+    let boxes = match until {
+        Some(_) if machines.iter().any(|machine| !machine.online) => Some(history::mailboxes(link, &machines).await?),
+        Some(_) => Some(HashMap::new()),
+        None => None,
+    };
+    let takes: Vec<_> = machines.into_iter().map(|machine| (machine, kinds(machine, boxes.as_ref()))).collect();
     let language = match wanted.language.clone().or(script.language) {
         Some(language) => language,
-        None => guessed(&machines)?.to_owned(),
+        None => guessed(takes.iter().filter_map(|(_, kinds)| kinds.as_deref().ok()))?.to_owned(),
     };
     let account = wanted.account.as_deref().map(crate::shell::account).or(script.account).unwrap_or_else(|| "user".into());
+    let alone = takes.len() == 1;
+    let takes: Vec<(&Machine, Option<String>)> =
+        takes.into_iter().map(|(machine, kinds)| (machine, unable(machine, kinds, &language, &account))).collect();
 
-    let able: Vec<String> = machines
-        .iter()
-        .filter(|machine| unable(machine, &language, &account).is_none())
-        .map(|machine| clean(&machine.name))
-        .collect();
+    let able: Vec<_> = takes.iter().filter(|(_, why)| why.is_none()).map(|(machine, _)| *machine).collect();
     if (wanted.all || !wanted.tag.is_empty()) && !wanted.yes && !able.is_empty() {
-        let question = format!("Run {} on {}: {}? [y/N] ", clean(&script.name), count(able.len()), able.join(", "));
+        let names = able.iter().map(|machine| {
+            let name = clean(&machine.name);
+            if machine.online { name } else { format!("{name} (off, once it's back)") }
+        });
+        let names = names.collect::<Vec<_>>().join(", ");
+        let question = format!("Run {} on {}: {names}? [y/N] ", clean(&script.name), count(able.len()));
         match ask(question).await {
             None => return Err("nobody is there to ask whether to run it on all of those: add --yes".into()),
             Some(answer) if !matches!(answer.to_lowercase().as_str(), "y" | "yes") => return Ok(ExitCode::FAILURE),
@@ -282,81 +316,123 @@ pub async fn run(link: &mut Link, mut wanted: Wanted) -> Result<ExitCode, String
         account,
         script: script.text,
     };
-    let alone = machines.len() == 1;
-    let sent = machines
-        .into_iter()
-        .map(|machine| {
-            let sent = match unable(machine, &order.language, &order.account) {
-                Some(why) => Err(why),
-                None => Ok(keeps.then(|| Handed::new(&link.identity, &machine.id))),
-            };
-            (machine, sent)
-        })
-        .collect();
-    let runner = Runner::new(order, sent, alone && !wanted.json && !wanted.detach, Instant::now());
-    Driver::new(link, runner, wanted.detach).run(&wanted, alone).await
+    let run: String = order.id.chars().take(8).collect();
+    let (off, on): (Vec<_>, Vec<_>) = takes.into_iter().partition(|(machine, why)| why.is_none() && !machine.online);
+    let left = match (until, &boxes) {
+        (Some(until), Some(boxes)) => {
+            let off: Vec<_> = off.iter().filter_map(|(machine, _)| Some((*machine, boxes.get(&machine.id)?))).collect();
+            history::leave(link, &order, &off, until).await
+        }
+        _ => Vec::new(),
+    };
+    let sent = on.into_iter().map(|(machine, why)| {
+        let sent = why.map_or_else(|| Ok(keeps.then(|| Handed::new(&link.identity, &machine.id))), Err);
+        (machine, sent)
+    });
+    let runner = Runner::new(order, sent.collect(), alone && !wanted.json && !wanted.detach, Instant::now());
+    let until = if wanted.detach { Until::Sent } else { Until::Over };
+    let followed = Driver::new(link, runner, until, left).follow(alone, wanted.json).await?;
+    Ok(tell(&followed, &wanted, alone, &run))
 }
 
-fn count(machines: usize) -> String {
+pub fn count(machines: usize) -> String {
     if machines == 1 { "1 machine".into() } else { format!("{machines} machines") }
 }
 
+/// What came of it, and what `hawk` ends with.
+fn tell(followed: &Followed, wanted: &Wanted, alone: bool, run: &str) -> ExitCode {
+    let results = followed.results();
+    let of = |bucket| results.iter().filter(move |result| result.bucket() == bucket);
+    let waits = of(Bucket::Waiting).count() > 0;
+    if wanted.json {
+        crate::print(&format!("{:#}\n", to_json(&results)));
+    } else if wanted.detach && !followed.left {
+        crate::print(&report(&results.iter().filter(|result| matches!(result.bucket(), Bucket::Failed | Bucket::Waiting)).cloned().collect::<Vec<_>>()));
+        let sent = of(Bucket::Running).count() + of(Bucket::Done).count();
+        if sent > 0 {
+            eprintln!("Sent to {}. `hawk runs show {run}` shows how it goes.", count(sent));
+        }
+    } else if alone {
+        let result = &results[0];
+        if result.phase != Phase::Done && matches!(result.bucket(), Bucket::Failed | Bucket::Waiting) {
+            let why = result.message.as_ref().map_or_else(String::new, |why| format!(": {}", clean(why)));
+            eprintln!("{}: {}{why}", clean(&result.machine), result.title());
+        }
+    } else {
+        crate::print(&report(&results));
+        eprintln!("{}", summary(&results));
+    }
+    if waits && !wanted.json {
+        eprintln!("`hawk runs show {run}` shows how it went, and `hawk runs stop {run}` takes it back.");
+    }
+    if followed.left {
+        return ExitCode::from(130);
+    }
+    let code = match (&results[..], alone) {
+        // As with ssh, its own.
+        ([only], true) if only.phase == Phase::Done => only.code.and_then(|code| u8::try_from(code).ok()),
+        _ if of(Bucket::Failed).count() > 0 => None,
+        _ => Some(0),
+    };
+    code.map_or(ExitCode::FAILURE, ExitCode::from)
+}
+
+/// How long to go on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Until {
+    /// Ctrl+C stops it on the machines, and the next one leaves.
+    Over,
+    /// The machines have it.
+    Sent,
+    /// It's over, or the person leaves with Ctrl+C: nothing is stopped.
+    Left,
+}
+
+pub struct Followed {
+    /// The person left before it was over.
+    pub left: bool,
+    pub runner: Runner,
+    others: Vec<Outcome>,
+}
+
+impl Followed {
+    pub fn results(&self) -> Vec<Outcome> {
+        [self.runner.results(), self.others.clone()].concat()
+    }
+}
+
 /// Says what the runner has to say, and the other way around.
-struct Driver<'a> {
+pub struct Driver<'a> {
     link: &'a mut Link,
     runner: Runner,
-    detach: bool,
+    until: Until,
+    /// On machines it has nothing to do with.
+    others: Vec<Outcome>,
     /// When the next may be sent.
     free: Instant,
     progress: Progress,
 }
 
 impl<'a> Driver<'a> {
-    fn new(link: &'a mut Link, runner: Runner, detach: bool) -> Self {
-        Self { link, runner, detach, free: Instant::now(), progress: Progress::default() }
+    pub fn new(link: &'a mut Link, runner: Runner, until: Until, others: Vec<Outcome>) -> Self {
+        Self { link, runner, until, others, free: Instant::now(), progress: Progress::default() }
     }
 
     fn is_over(&self) -> bool {
-        self.runner.wanted().is_empty() || self.detach && self.runner.is_sent()
+        self.runner.wanted().is_empty() || self.until == Until::Sent && self.runner.is_sent()
     }
 
-    async fn run(mut self, wanted: &Wanted, alone: bool) -> Result<ExitCode, String> {
-        let followed = self.follow(alone, wanted.json).await;
+    /// `alone` if it's one machine, whose output is shown as it comes.
+    pub async fn follow(mut self, alone: bool, quiet: bool) -> Result<Followed, String> {
+        let left = self.wait(alone, quiet).await;
         self.link.client.watch_numbers(false);
-        let left = followed?;
         self.progress.show(None);
-        let results = self.runner.results();
-        if wanted.json {
-            crate::print(&format!("{:#}\n", to_json(&results)));
-        } else if self.detach && !left {
-            let failed: Vec<_> = results.iter().filter(|result| result.bucket() == Bucket::Failed).cloned().collect();
-            crate::print(&report(&failed));
-            eprintln!("Sent to {}. How it goes is under Scripts in the dashboard.", count(results.len() - failed.len()));
-        } else if alone {
-            self.show_printed();
-            let result = &results[0];
-            if let (Bucket::Failed, false) = (result.bucket(), result.phase == Phase::Done) {
-                let why = result.message.as_ref().map_or_else(String::new, |why| format!(": {}", clean(why)));
-                eprintln!("{}: {}{why}", clean(&result.machine), result.title());
-            }
-        } else {
-            crate::print(&report(&results));
-            eprintln!("{}", summary(&results));
-        }
-        if left {
-            return Ok(ExitCode::from(130));
-        }
-        let code = match (&results[..], alone) {
-            // As with ssh, its own.
-            ([only], true) if only.phase == Phase::Done => only.code.and_then(|code| u8::try_from(code).ok()),
-            _ if results.iter().any(|result| result.bucket() == Bucket::Failed) => None,
-            _ => Some(0),
-        };
-        Ok(code.map_or(ExitCode::FAILURE, ExitCode::from))
+        self.show_printed();
+        Ok(Followed { left: left?, runner: self.runner, others: self.others })
     }
 
     /// Until there's nothing more to come; true if the person left before.
-    async fn follow(&mut self, alone: bool, quiet: bool) -> Result<bool, String> {
+    async fn wait(&mut self, alone: bool, quiet: bool) -> Result<bool, String> {
         let started = Instant::now();
         let (mut reach, mut stopped, mut told) = (HashSet::new(), false, false);
         let mut asking = None;
@@ -389,7 +465,7 @@ impl<'a> Driver<'a> {
                     self.runner.code(given.unwrap_or(false), Instant::now());
                 }
                 _ = interrupted.recv() => {
-                    if stopped || self.detach {
+                    if stopped || self.until != Until::Over {
                         return Ok(true);
                     }
                     stopped = true;
@@ -403,7 +479,7 @@ impl<'a> Driver<'a> {
             if alone && !told && !quiet && started.elapsed() > WORTH_SAYING {
                 told = self.say_why_it_waits();
             } else if !alone && !quiet && asking.is_none() {
-                self.progress.show(Some(summary(&self.runner.results())));
+                self.progress.show(Some(summary(&[self.runner.results(), self.others.clone()].concat())));
             }
         }
         Ok(false)
@@ -507,6 +583,7 @@ mod tests {
     fn the_kind_is_what_all_of_them_run() {
         let linux = runs("A", &["shell"], "scripts.run@user");
         let windows = runs("B", &["powershell", "cmd"], "scripts.run@user");
+        let guessed = |machines: &[&Machine]| guessed(machines.iter().map(|machine| machine.scripts.as_slice()));
         assert_eq!(guessed(&[&linux]), Ok("shell"));
         assert_eq!(guessed(&[&windows]), Ok("powershell"));
         assert!(guessed(&[&linux, &windows]).is_err());
@@ -517,6 +594,7 @@ mod tests {
 
     #[test]
     fn why_a_machine_doesnt_get_it() {
+        let unable = |machine: &Machine, language: &str, account: &str| unable(machine, kinds(machine, None), language, account);
         let pc = runs("PC", &["shell"], "scripts.run@user");
         assert_eq!(unable(&pc, "shell", "user"), None);
         assert_eq!(unable(&pc, "cmd", "user").unwrap(), "it doesn't run Command Prompt scripts");
@@ -527,5 +605,27 @@ mod tests {
         assert!(unable(&password, "shell", "account:kim").unwrap().contains("password"));
         assert_eq!(unable(&runs("PC", &[], "scripts.run@user"), "shell", "user").unwrap(), "scripts are off there");
         assert_eq!(unable(&runs("PC", &["shell"], "screen.watch"), "shell", "user").unwrap(), "you may not run scripts on it");
+    }
+
+    #[test]
+    fn one_that_is_off_gets_it_later_where_that_may_be() {
+        let mut pc = runs("PC", &[], "scripts.run@user,scripts.wait");
+        pc.online = false;
+        fn why(machine: &Machine, boxes: Option<&HashMap<String, Mailbox>>) -> Option<String> {
+            unable(machine, kinds(machine, boxes), "shell", "user")
+        }
+        assert_eq!(why(&pc, None).unwrap(), "it's offline");
+        assert!(why(&pc, Some(&HashMap::new())).unwrap().contains("never said where"));
+        let boxes = |scripts: &[&str]| {
+            let key = Identity::generate();
+            let signed = key.sign(hawk_client::waiting::mailbox(&pc.id, Identity::generate().public_key(), scripts, 5));
+            HashMap::from([(pc.id.clone(), Mailbox::read(&pc.id, key.public_key(), &signed).unwrap())])
+        };
+        assert_eq!(why(&pc, Some(&boxes(&["shell"]))), None);
+        assert_eq!(why(&pc, Some(&boxes(&["cmd"]))).unwrap(), "it doesn't run shell scripts");
+        assert_eq!(why(&pc, Some(&boxes(&[]))).unwrap(), "scripts are off there");
+        let mut watched = runs("PC", &[], "scripts.run@user");
+        watched.online = false;
+        assert!(why(&watched, Some(&boxes(&["shell"]))).unwrap().contains("may not leave"));
     }
 }

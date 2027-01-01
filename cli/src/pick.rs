@@ -12,10 +12,22 @@ use crate::machines::clean;
 use crate::run::{Saved, What, language_name};
 use crate::ui::{DIM, Effect, KEY, WARN, hints, step};
 
+/// How long one may wait for a machine that's off.
+const WAITS: [(Option<&str>, &str); 4] = [
+    (Some("1d"), "gets it if it's back within a day"),
+    (Some("3d"), "gets it if it's back within 3 days"),
+    (Some("1w"), "gets it if it's back within a week"),
+    (None, "doesn't get it"),
+];
+
 pub struct Pick {
     machines: Vec<String>,
     /// Theirs, for the person to check.
     names: Vec<String>,
+    /// Those of them that are off.
+    off: Vec<String>,
+    /// Which of [`WAITS`].
+    wait: usize,
     typed: String,
     /// Names and kinds, once they're there.
     saved: Option<Result<Vec<(String, String)>, String>>,
@@ -24,8 +36,8 @@ pub struct Pick {
 }
 
 impl Pick {
-    pub fn new(machines: Vec<String>, names: Vec<String>) -> Self {
-        Self { machines, names, typed: String::new(), saved: None, at: TableState::default() }
+    pub fn new(machines: Vec<String>, names: Vec<String>, off: Vec<String>) -> Self {
+        Self { machines, names, off, wait: 0, typed: String::new(), saved: None, at: TableState::default() }
     }
 
     pub fn loaded(&mut self, saved: Result<Vec<Saved>, String>) {
@@ -46,6 +58,7 @@ impl Pick {
             KeyCode::Up if self.at.selected() == Some(0) => self.at.select(None),
             KeyCode::Down => step(&mut self.at, len, 1),
             KeyCode::Up if self.at.selected().is_some() => step(&mut self.at, len, -1),
+            KeyCode::Tab => self.wait = (self.wait + 1) % WAITS.len(),
             KeyCode::Char(typed) => {
                 self.at.select(None);
                 self.typed.push(typed);
@@ -60,7 +73,8 @@ impl Pick {
                     None if self.typed.trim().is_empty() => return None,
                     None => What::Command(self.typed.clone()),
                 };
-                return Some(Effect::Run { machines: self.machines.clone(), what });
+                let wait = WAITS[self.wait].0.filter(|_| !self.off.is_empty());
+                return Some(Effect::Run { machines: self.machines.clone(), what, wait });
             }
             _ => {}
         }
@@ -74,8 +88,9 @@ impl Pick {
         let tall = 1 + on.chars().count() / usize::from(area.width).max(1);
         let tall = u16::try_from(tall).unwrap_or(u16::MAX).min(area.height / 3).max(1);
         let on = Paragraph::new(on).style(Style::new().add_modifier(Modifier::BOLD)).wrap(Wrap { trim: true });
-        let [top, typed, _, title, list] = Layout::vertical([
-            Constraint::Length(tall + 1),
+        let [top, off_area, typed, _, title, list] = Layout::vertical([
+            Constraint::Length(tall + u16::from(self.off.is_empty())),
+            Constraint::Length(if self.off.is_empty() { 0 } else { 2 }),
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Length(1),
@@ -83,6 +98,13 @@ impl Pick {
         ])
         .areas(area);
         frame.render_widget(on, top);
+        if let Some(off) = match &self.off[..] {
+            [] => None,
+            [one] => Some(format!("{one} is off: it {}.", WAITS[self.wait].1)),
+            all => Some(format!("{} of them are off: each {}.", all.len(), WAITS[self.wait].1)),
+        } {
+            frame.render_widget(Line::from(vec![Span::styled(off, WARN), Span::styled("  Tab", KEY), Span::styled(" changes that", DIM)]), off_area);
+        }
         let on_saved = self.at.selected().is_some();
         // The end of a long one is where it's typed.
         let room = usize::from(typed.width).saturating_sub(4);
@@ -115,8 +137,8 @@ mod tests {
 
     #[test]
     fn what_is_typed_or_one_that_was_saved() {
-        let run = |what| Some(Effect::Run { machines: vec!["a".into()], what });
-        let mut pick = Pick::new(vec!["a".into()], vec!["A".into()]);
+        let run = |what| Some(Effect::Run { machines: vec!["a".into()], what, wait: None });
+        let mut pick = Pick::new(vec!["a".into()], vec!["A".into()], Vec::new());
         assert_eq!(pick.key(KeyCode::Enter), None);
         // Nothing to go to yet.
         pick.key(KeyCode::Down);
@@ -138,5 +160,24 @@ mod tests {
             let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
             terminal.draw(|frame| pick.draw(frame, frame.area())).unwrap();
         }
+    }
+
+    #[test]
+    fn one_that_is_off_gets_it_later_unless_they_say_otherwise() {
+        let mut pick = Pick::new(vec!["a".into(), "b".into()], vec!["A".into(), "B".into()], vec!["B".into()]);
+        let drawn = |pick: &mut Pick| {
+            let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 8)).unwrap();
+            terminal.draw(|frame| pick.draw(frame, frame.area())).unwrap();
+            terminal.backend().to_string()
+        };
+        assert!(drawn(&mut pick).contains("B is off: it gets it if it's back within a day.  Tab changes that"));
+        pick.key(KeyCode::Char('w'));
+        let wait = |effect| if let Some(Effect::Run { wait, .. }) = effect { wait } else { panic!("{effect:?}") };
+        assert_eq!(wait(pick.key(KeyCode::Enter)), Some("1d"));
+        for _ in 0..3 {
+            pick.key(KeyCode::Tab);
+        }
+        assert!(drawn(&mut pick).contains("B is off: it doesn't get it."));
+        assert_eq!(wait(pick.key(KeyCode::Enter)), None);
     }
 }

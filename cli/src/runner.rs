@@ -1,5 +1,5 @@
-//! One script on several machines: what to say to each and what it answered,
-//! without a network. agent/windows/service/scripts.hpp has the messages.
+//! One script on several machines, or what they ran before: what to say to
+//! each and what it answered, without a network. agent/windows/service/scripts.hpp has the messages.
 //!
 //! Every machine is asked again after anything drops, for as long as it owes
 //! an answer. That's safe: a machine runs an id once, however often it's sent.
@@ -20,8 +20,10 @@ pub mod op {
     pub const WATCH: u8 = 34;
     pub const ACK: u8 = 35;
     pub const STOP: u8 = 36;
+    pub const RUNS: u8 = 37;
     pub const STATE: u8 = 48;
     pub const OUTPUT: u8 = 49;
+    pub const LISTED: u8 = 50;
     pub const ERROR: u8 = 51;
 }
 
@@ -31,6 +33,10 @@ const PART: usize = 16 * 1024;
 const KEEP: usize = 256 * 1024;
 /// A machine that's out of reach for this long isn't waited for.
 const PATIENCE: Duration = Duration::from_secs(120);
+/// Likewise, for what it ran before.
+const PATIENCE_FOR_A_LIST: Duration = Duration::from_secs(15);
+/// What an answer with those goes by.
+const LIST: &str = "runs";
 /// How long one code does for all machines; the relay takes it a bit longer.
 const CODE_LASTS: Duration = Duration::from_secs(60);
 
@@ -41,6 +47,14 @@ pub struct Order {
     pub minutes: u32,
     pub account: String,
     pub script: String,
+}
+
+enum Work {
+    Run(Order),
+    /// How one goes that the machines have already, by its id.
+    Watch(String),
+    /// What they ran before.
+    List,
 }
 
 /// Something to send. Without an op, it's for what's said to get through,
@@ -69,7 +83,7 @@ struct Job {
     elevated: Option<bool>,
     /// For that, since the last time it said no.
     asked: bool,
-    /// The machine said that it has the script.
+    /// The machine has the script.
     known: bool,
     received: u64,
     /// How much it printed in all, once it's over.
@@ -77,16 +91,34 @@ struct Job {
     /// Nothing more is expected.
     over: bool,
     away_since: Option<Instant>,
+    /// What it ran before, as it tells it.
+    listed: Vec<Value>,
 }
 
 impl Job {
+    fn new(result: Outcome, known: bool, now: Instant) -> Self {
+        Self {
+            over: result.phase == Phase::Refused,
+            result,
+            handed: None,
+            accepted: false,
+            elevated: None,
+            asked: false,
+            known,
+            received: 0,
+            length: None,
+            away_since: Some(now),
+            listed: Vec::new(),
+        }
+    }
+
     fn is_ready(&self) -> bool {
         self.accepted && self.elevated == Some(true)
     }
 }
 
 pub struct Runner {
-    order: Order,
+    work: Work,
     jobs: Vec<Job>,
     said: VecDeque<Said>,
     code: Code,
@@ -104,38 +136,38 @@ impl Runner {
         printed: bool,
         now: Instant,
     ) -> Self {
-        let job = |(machine, sent): (&Machine, Result<Option<Handed>, String>)| Job {
-            result: Outcome {
-                id: machine.id.clone(),
-                machine: machine.name.clone(),
-                hostname: machine.hostname.clone(),
-                phase: if sent.is_ok() { Phase::Sending } else { Phase::Refused },
-                away: false,
-                code: None,
-                message: sent.as_ref().err().cloned(),
-                started: None,
-                ended: None,
-                output: Vec::new(),
-                cut: false,
-            },
-            over: sent.is_err(),
-            handed: sent.ok().flatten(),
-            accepted: false,
-            elevated: None,
-            asked: false,
-            known: false,
-            received: 0,
-            length: None,
-            away_since: Some(now),
+        let job = |(machine, sent): (&Machine, Result<Option<Handed>, String>)| match sent {
+            Ok(handed) => Job { handed, ..Job::new(Outcome::new(machine, Phase::Sending), false, now) },
+            Err(why) => Job::new(Outcome::refused(machine, why), false, now),
         };
-        Self {
-            order,
-            jobs: machines.into_iter().map(job).collect(),
-            said: VecDeque::new(),
-            code: Code::NotNeeded,
-            stopping: false,
-            printed: printed.then(Vec::new),
+        Self::on(Work::Run(order), machines.into_iter().map(job).collect(), printed)
+    }
+
+    /// How one goes that these machines have, with all it printed.
+    pub fn watch(id: String, machines: Vec<Outcome>, printed: bool, now: Instant) -> Self {
+        Self::on(Work::Watch(id), machines.into_iter().map(|result| Job::new(result, true, now)).collect(), printed)
+    }
+
+    /// What each of them ran before: [`Self::listed`].
+    pub fn list(machines: &[&Machine], now: Instant) -> Self {
+        Self::on(Work::List, machines.iter().map(|machine| Job::new(Outcome::new(machine, Phase::Sending), false, now)).collect(), false)
+    }
+
+    fn on(work: Work, jobs: Vec<Job>, printed: bool) -> Self {
+        Self { work, jobs, said: VecDeque::new(), code: Code::NotNeeded, stopping: false, printed: printed.then(Vec::new) }
+    }
+
+    fn id(&self) -> &str {
+        match &self.work {
+            Work::Run(order) => &order.id,
+            Work::Watch(id) => id,
+            Work::List => LIST,
         }
+    }
+
+    /// By machine, or why it didn't say.
+    pub fn listed(self) -> Vec<(Outcome, Vec<Value>)> {
+        self.jobs.into_iter().map(|job| (job.result, job.listed)).collect()
     }
 
     pub fn results(&self) -> Vec<Outcome> {
@@ -199,7 +231,7 @@ impl Runner {
                 continue;
             }
             if job.is_ready() {
-                self.say(at, op::STOP, json!({ "id": self.order.id }), &[]);
+                self.say(at, op::STOP, json!({ "id": self.id() }), &[]);
             } else if !job.known {
                 self.refuse(at, "it was stopped before the machine had it");
             }
@@ -208,9 +240,10 @@ impl Runner {
 
     /// Stops waiting for those that have been gone too long.
     pub fn give_up(&mut self, now: Instant) {
+        let patience = if matches!(self.work, Work::List) { PATIENCE_FOR_A_LIST } else { PATIENCE };
         for at in 0..self.jobs.len() {
             let job = &self.jobs[at];
-            if !job.over && job.away_since.is_some_and(|since| now - since >= PATIENCE) {
+            if !job.over && job.away_since.is_some_and(|since| now - since >= patience) {
                 let why = if job.known { "it's out of reach: the script may still run there" } else { "it didn't answer" };
                 self.refuse(at, why);
             }
@@ -284,36 +317,43 @@ impl Runner {
         }
         let job = &mut self.jobs[at];
         (job.away_since, job.result.away) = (None, false);
-        let id = self.order.id.clone();
-        if job.known {
-            let offset = job.received;
-            self.say(at, op::WATCH, json!({ "id": id, "offset": offset }), &[]);
-        } else {
-            let mut header = json!({
-                "id": id,
-                "name": self.order.name,
-                "language": self.order.language,
-                "minutes": self.order.minutes,
-                "account": self.order.account,
-                "length": self.order.script.len(),
-            });
-            if let Some(handed) = &job.handed {
-                header["copy"] = json!(handed);
+        let id = self.id().to_owned();
+        match &self.work {
+            Work::List => {
+                self.jobs[at].listed.clear();
+                return self.say(at, op::RUNS, json!({ "id": id }), &[]);
             }
-            let script = self.order.script.clone().into_bytes();
-            let mut parts = script.chunks(PART);
-            self.say(at, op::RUN, header, parts.next().unwrap_or_default());
-            for (number, part) in parts.enumerate() {
-                self.say(at, op::PART, json!({ "id": id, "offset": (number + 1) * PART }), part);
+            Work::Run(order) if !self.jobs[at].known => {
+                let mut header = json!({
+                    "id": id,
+                    "name": order.name,
+                    "language": order.language,
+                    "minutes": order.minutes,
+                    "account": order.account,
+                    "length": order.script.len(),
+                });
+                if let Some(handed) = &self.jobs[at].handed {
+                    header["copy"] = json!(handed);
+                }
+                let script = order.script.clone().into_bytes();
+                let mut parts = script.chunks(PART);
+                self.say(at, op::RUN, header, parts.next().unwrap_or_default());
+                for (number, part) in parts.enumerate() {
+                    self.say(at, op::PART, json!({ "id": id, "offset": (number + 1) * PART }), part);
+                }
+            }
+            Work::Run(_) | Work::Watch(_) => {
+                let offset = self.jobs[at].received;
+                self.say(at, op::WATCH, json!({ "id": id, "offset": offset }), &[]);
             }
         }
         if self.stopping {
-            self.say(at, op::STOP, json!({ "id": self.order.id }), &[]);
+            self.say(at, op::STOP, json!({ "id": self.id() }), &[]);
         }
     }
 
     fn message(&mut self, at: usize, op: u8, header: &Value, data: &[u8]) {
-        if header["id"] != self.order.id.as_str() {
+        if header["id"] != self.id() {
             return;
         }
         let text = |name: &str| header[name].as_str().map(str::to_owned);
@@ -347,7 +387,13 @@ impl Runner {
                     printed.extend(data);
                 }
                 let received = job.received;
-                self.say(at, op::ACK, json!({ "id": self.order.id, "received": received }), &[]);
+                self.say(at, op::ACK, json!({ "id": self.id(), "received": received }), &[]);
+            }
+            op::LISTED => {
+                let page: Vec<Value> = serde_json::from_slice(data).unwrap_or_default();
+                job.listed.extend(page);
+                job.over = header["last"] == true;
+                return;
             }
             op::ERROR => {
                 let why = text("message").unwrap_or_else(|| "the machine refused".into());
@@ -518,5 +564,28 @@ mod tests {
             keep(&mut result, [&[b'x'; 999][..], b"\n"].concat().as_slice());
         }
         assert!(result.cut && result.output.len() <= KEEP + KEEP / 4 && result.output.len().is_multiple_of(1000));
+    }
+
+    #[test]
+    fn one_it_has_already_is_followed_and_what_it_ran_is_listed() {
+        let pc = machine("A", true);
+        let mut runner = Runner::watch("run".into(), vec![Outcome::new(&pc, Phase::Running)], true, Instant::now());
+        let_in(&mut runner, "id-A");
+        assert_eq!(ops(&mut runner), [Some(op::WATCH)]);
+        hear(&mut runner, "id-A", op::STATE, json!({ "state": "done", "code": 0, "length": 2, "from": 0 }), &[]);
+        hear(&mut runner, "id-A", op::OUTPUT, json!({ "offset": 0 }), b"hi");
+        assert_eq!((runner.take_printed().as_slice(), runner.wanted().len()), (b"hi".as_slice(), 0));
+
+        let mut runner = Runner::list(&[&pc], Instant::now());
+        let_in(&mut runner, "id-A");
+        assert_eq!(ops(&mut runner), [Some(op::RUNS)]);
+        for (last, name) in [(false, "one"), (true, "two")] {
+            assert!(!runner.wanted().is_empty());
+            let header = json!({ "id": "runs", "last": last });
+            let message = Message { op: op::LISTED, header, data: json!([name]).to_string().into_bytes() };
+            runner.hear("id-A", Numbers::Message(message), Instant::now());
+        }
+        assert!(runner.wanted().is_empty());
+        assert_eq!(runner.listed()[0].1, [json!("one"), json!("two")]);
     }
 }

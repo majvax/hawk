@@ -29,7 +29,14 @@ pub enum Effect {
     Terminal { machine: String, new: bool },
     /// Choose a script for these.
     Pick(Vec<String>),
-    Run { machines: Vec<String>, what: What },
+    /// With how long it may wait for those that are off.
+    Run { machines: Vec<String>, what: What, wait: Option<&'static str> },
+    /// What was sent before.
+    Runs,
+    /// Has the machines say what they ran, for those.
+    AskRuns,
+    /// How one goes that its machines tell of, by its id.
+    Show(String),
     /// Choose what a new machine is for.
     New,
     /// Without a place, to their own fleet.
@@ -110,5 +117,42 @@ pub fn draw_titled(frame: &mut Frame, area: Rect, rows: Vec<(bool, Row)>, widths
 }
 
 pub fn hints(all: &[(&'static str, &'static str)]) -> Line<'static> {
-    all.iter().flat_map(|(key, does)| [Span::styled(*key, KEY), Span::styled(format!(" {does}   "), DIM)]).collect()
+    spaced(all, 3)
+}
+
+fn spaced(all: &[(&'static str, &'static str)], gap: usize) -> Line<'static> {
+    all.iter().flat_map(|(key, does)| [Span::styled(*key, KEY), Span::styled(format!(" {does}{:gap$}", ""), DIM)]).collect()
+}
+
+/// Closer together where that's what it takes, and in a narrow window without
+/// the ones before the last.
+pub fn fitted(mut all: Vec<(&'static str, &'static str)>, width: u16) -> Line<'static> {
+    let fits = |line: &Line| line.width() <= usize::from(width) + 2;
+    let line = hints(&all);
+    if fits(&line) {
+        return line;
+    }
+    loop {
+        let line = spaced(&all, 2);
+        if fits(&line) || all.len() < 3 {
+            return line;
+        }
+        all.remove(all.len() - 2);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_key_is_always_there() {
+        let all = vec![("Enter", "open"), ("h", "history"), ("f", "fleets"), ("q", "quit")];
+        let at = |width| fitted(all.clone(), width).to_string().trim_end().to_owned();
+        assert_eq!(at(80), "Enter open   h history   f fleets   q quit");
+        assert_eq!(at(40), "Enter open  h history  f fleets  q quit");
+        assert_eq!(at(39), at(40));
+        assert_eq!(at(38), "Enter open  h history  q quit");
+        assert_eq!(at(5), "Enter open  q quit");
+    }
 }

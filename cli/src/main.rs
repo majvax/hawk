@@ -31,6 +31,8 @@ mod groups;
 #[cfg(target_os = "linux")]
 mod health;
 #[cfg(target_os = "linux")]
+mod history;
+#[cfg(target_os = "linux")]
 mod kept;
 #[cfg(target_os = "linux")]
 mod link;
@@ -50,6 +52,8 @@ mod results;
 mod run;
 #[cfg(target_os = "linux")]
 mod runner;
+#[cfg(target_os = "linux")]
+mod runs;
 #[cfg(target_os = "linux")]
 mod screen;
 #[cfg(target_os = "linux")]
@@ -75,7 +79,7 @@ mod command {
     use crate::link::Link;
     use crate::machines::{clean, find, no_terminal, table, to_json};
     use crate::shell::{self, Ended, Wanted};
-    use crate::{account, add, files, fleet, groups, kept, now, run, screen, sharing};
+    use crate::{account, add, files, fleet, groups, history, kept, now, run, screen, sharing};
 
     #[derive(Parser)]
     #[command(name = "hawk", version, about = "Your machines, from a terminal", long_about = None)]
@@ -128,6 +132,8 @@ mod command {
         /// On one, its output comes as it's printed, and hawk ends with its exit code. On several,
         /// it's shown once they're done: what failed first, and those that said the same together.
         Run(run::Wanted),
+        /// List the scripts that were sent before, and those that wait for a machine that's off
+        Runs(history::Runs),
         /// List who has a machine, and what they may do there
         Access(sharing::Look),
         /// Share a machine with someone, or change what they have of it
@@ -254,6 +260,7 @@ mod command {
             Task::Agree(wanted) => return with_link(async |link| groups::answer(link, wanted, true).await).await,
             Task::Refuse(wanted) => return with_link(async |link| groups::answer(link, wanted, false).await).await,
             Task::Run(wanted) => return with_link(async |link| run::run(link, wanted).await).await,
+            Task::Runs(wanted) => return with_link(async |link| history::runs(link, wanted).await).await,
             Task::Files(wanted) => return with_link(async |link| files::list(link, wanted).await).await,
             Task::Send(wanted) => return with_link(async |link| files::send(link, wanted).await).await,
             Task::Get(wanted) => return with_link(async |link| files::get(link, wanted).await).await,

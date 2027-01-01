@@ -6,10 +6,12 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use hawk_client::protocol::Machine;
 use regex::{NoExpand, Regex};
 use serde_json::{Value, json};
 
 use crate::machines::clean;
+use crate::times;
 
 /// How it's going on one machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +20,8 @@ pub enum Phase {
     Sending,
     /// It never will run it.
     Refused,
+    /// It's off, and the script waits for it on the relay.
+    Left,
     Waiting,
     Running,
     /// By itself, well or not: the exit code says.
@@ -49,6 +53,7 @@ impl Phase {
         match self {
             Self::Sending => "sending",
             Self::Refused => "refused",
+            Self::Left => "left",
             Self::Waiting => "waiting",
             Self::Running => "running",
             Self::Done => "done",
@@ -68,6 +73,8 @@ impl Phase {
 pub enum Bucket {
     Failed,
     Running,
+    /// Its machine is off.
+    Waiting,
     Done,
 }
 
@@ -85,15 +92,40 @@ pub struct Outcome {
     /// Unix milliseconds.
     pub started: Option<i64>,
     pub ended: Option<i64>,
+    /// How long it waits on the relay, in unix seconds.
+    pub until: Option<i64>,
     pub output: Vec<u8>,
     /// The start of its output is gone.
     pub cut: bool,
 }
 
 impl Outcome {
+    /// Of one that hasn't said anything yet.
+    pub fn new(machine: &Machine, phase: Phase) -> Self {
+        Self {
+            id: machine.id.clone(),
+            machine: machine.name.clone(),
+            hostname: machine.hostname.clone(),
+            phase,
+            away: false,
+            code: None,
+            message: None,
+            started: None,
+            ended: None,
+            until: None,
+            output: Vec::new(),
+            cut: false,
+        }
+    }
+
+    pub fn refused(machine: &Machine, why: String) -> Self {
+        Self { message: Some(why), ..Self::new(machine, Phase::Refused) }
+    }
+
     pub fn bucket(&self) -> Bucket {
         match self.phase {
             phase if phase.is_going() => Bucket::Running,
+            Phase::Left => Bucket::Waiting,
             Phase::Done if self.code == Some(0) => Bucket::Done,
             _ => Bucket::Failed,
         }
@@ -114,6 +146,7 @@ impl Outcome {
             Phase::Failed => "Didn't start".into(),
             Phase::Interrupted => "Cut off by a restart".into(),
             Phase::Refused => "Not sent".into(),
+            Phase::Left => format!("Waits for the machine until {}", times::shown(self.until.unwrap_or(0), crate::now())),
         }
     }
 
@@ -130,6 +163,7 @@ impl Outcome {
             "message": self.message,
             "started": self.started,
             "ended": self.ended,
+            "until": self.until,
             "output": self.text(),
             "cut": self.cut,
         })
@@ -209,7 +243,7 @@ pub fn grouped(results: &[Outcome]) -> Vec<Group<'_>> {
         let (bucket, title) = (result.bucket(), result.title());
         // One that's still going says something else every moment.
         let said = match bucket {
-            Bucket::Running => String::new(),
+            Bucket::Running | Bucket::Waiting => String::new(),
             _ => format!("{}\n{}", result.message.as_deref().unwrap_or_default(), gist(result)),
         };
         let group = groups.entry((bucket, title.clone(), said)).or_insert(Group { bucket, title, results: Vec::new() });
@@ -227,7 +261,7 @@ pub fn grouped(results: &[Outcome]) -> Vec<Group<'_>> {
 }
 
 pub fn summary(results: &[Outcome]) -> String {
-    let named = [(Bucket::Failed, "failed"), (Bucket::Running, "running"), (Bucket::Done, "done")];
+    let named = [(Bucket::Failed, "failed"), (Bucket::Running, "running"), (Bucket::Waiting, "waiting"), (Bucket::Done, "done")];
     let parts = named.iter().filter_map(|(bucket, name)| {
         let count = results.iter().filter(|result| result.bucket() == *bucket).count();
         (count > 0).then(|| format!("{count} {name}"))
@@ -255,7 +289,7 @@ pub fn report(results: &[Outcome]) -> String {
         let text = text.trim_end();
         if !text.is_empty() {
             out += &format!("{text}\n");
-        } else if first.message.is_none() {
+        } else if first.message.is_none() && first.phase != Phase::Left {
             out += "(no output)\n";
         }
         out.push('\n');
@@ -290,6 +324,7 @@ pub mod tests {
             message: None,
             started: Some(1),
             ended: Some(2),
+            until: None,
             output: output.into(),
             cut: false,
         }
