@@ -11,6 +11,5 @@ mod pictures;
 mod sound;
 mod source;
 mod update;
-mod vault;
 mod video;
 mod view;

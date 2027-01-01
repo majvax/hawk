@@ -245,7 +245,8 @@ jobs:
             -x264-params aud=1 "$RUNNER_TEMP/bars.h264"
           export HAWK_TEST_VIDEO="$RUNNER_TEMP/bars.h264" CARGO_TARGET_DIR=build/rust
           dbus-run-session -- sh -c 'printf test | gnome-keyring-daemon --unlock --components=secrets >&2 &&
-            cargo test --locked --release -p hawk-bridge -- --include-ignored'
+            cargo test --locked --release -p hawk-bridge -- --include-ignored &&
+            cargo test --locked --release -p hawk-client --features vault --lib vault -- --include-ignored'
       - name: It doesn't share Flutter's unwinder (app/rust/build.rs)
         run: |
           symbols=$(nm -D build/linux/x64/release/bundle/lib/libhawk_bridge.so)

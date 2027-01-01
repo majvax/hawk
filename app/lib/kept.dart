@@ -21,7 +21,7 @@ abstract interface class Vault {
   Future<void> store(String text);
 }
 
-/// The Keystore on Android; elsewhere the system's own (rust/src/vault.rs).
+/// The Keystore on Android; elsewhere the system's own (client/src/vault.rs).
 class SystemVault implements Vault {
   const SystemVault();
 

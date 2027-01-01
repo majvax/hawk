@@ -1,9 +1,19 @@
-//! What the app keeps between runs, in the system's own store for secrets:
-//! the keyring on Linux (GNOME's, KWallet...), and on Windows files only this
-//! user's account can decrypt. On Android it's the Keystore, from Kotlin
-//! (android/.../Vault.kt).
+//! What the app and `hawk` keep between runs, in the system's own store for
+//! secrets: the keyring on Linux (GNOME's, KWallet...), and on Windows files
+//! only this user's account can decrypt. On Android it's the Keystore, from
+//! Kotlin (app/android/.../Vault.kt). Behind the feature `vault`.
 
-use anyhow::Result;
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum VaultError {
+    #[error("{0}")]
+    Unavailable(&'static str),
+    #[error("the keyring is locked")]
+    Locked,
+    #[error("{0}")]
+    Failed(String),
+}
+
+type Result<T> = std::result::Result<T, VaultError>;
 
 pub async fn load(name: &str) -> Result<Option<String>> {
     system::load(name).await
@@ -18,8 +28,9 @@ pub async fn store(name: &str, value: Option<&str>) -> Result<()> {
 mod system {
     use std::collections::HashMap;
 
-    use anyhow::{Result, anyhow};
     use secret_service::{Collection, EncryptionType, Error, SecretService};
+
+    use super::{Result, VaultError};
 
     const APP: &str = "io.github.majvax.hawk";
 
@@ -28,24 +39,21 @@ mod system {
         HashMap::from([("application", APP), ("name", name)])
     }
 
-    fn explain(error: Error) -> anyhow::Error {
+    fn explain(error: Error) -> VaultError {
         match error {
-            Error::Unavailable => anyhow!("this computer has no keyring, such as GNOME Keyring or KWallet"),
-            Error::Locked | Error::Prompt | Error::PromptDisconnected => anyhow!("the keyring is locked"),
-            error => anyhow!("the keyring: {error}"),
+            Error::Unavailable => VaultError::Unavailable("this computer has no keyring, such as GNOME Keyring or KWallet"),
+            Error::Locked | Error::Prompt | Error::PromptDisconnected => VaultError::Locked,
+            error => VaultError::Failed(format!("the keyring: {error}")),
         }
     }
 
-    async fn connect() -> Result<SecretService<'static>, Error> {
-        SecretService::connect(EncryptionType::Dh).await.map_err(|error| {
-            // With no session bus, or nothing on it that keeps secrets.
-            log::info!("no keyring: {error}");
-            Error::Unavailable
-        })
+    async fn connect() -> std::result::Result<SecretService<'static>, Error> {
+        // With no session bus, or nothing on it that keeps secrets.
+        SecretService::connect(EncryptionType::Dh).await.map_err(|_| Error::Unavailable)
     }
 
     /// The one that opens as the user signs in, asking them if it hasn't.
-    async fn keyring<'a>(service: &'a SecretService<'_>) -> Result<Collection<'a>, Error> {
+    async fn keyring<'a>(service: &'a SecretService<'_>) -> std::result::Result<Collection<'a>, Error> {
         let keyring = match service.get_default_collection().await {
             // A new user's: the keyring asks them for a password for it.
             Err(Error::NoResult) => service.create_collection("Default", "default").await?,
@@ -70,7 +78,8 @@ mod system {
                 None => Ok(None),
             }
         };
-        found.await.map_err(explain)?.map(|secret| Ok(String::from_utf8(secret)?)).transpose()
+        let broken = |_| VaultError::Failed("what the keyring has for Hawk isn't text".into());
+        found.await.map_err(explain)?.map(|secret| String::from_utf8(secret).map_err(broken)).transpose()
     }
 
     pub async fn store(name: &str, value: Option<&str>) -> Result<()> {
@@ -98,21 +107,27 @@ mod system {
     use std::path::PathBuf;
     use std::{fs, io, ptr, slice};
 
-    use anyhow::{Context, Result, anyhow};
     use windows::Win32::Foundation::{HLOCAL, LocalFree};
     use windows::Win32::Security::Cryptography::{
         CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
     };
     use windows::core::PCWSTR;
 
+    use super::{Result, VaultError};
+
+    fn failed(what: &str, error: impl std::fmt::Display) -> VaultError {
+        VaultError::Failed(format!("{what}: {error}"))
+    }
+
     fn path(name: &str) -> Result<PathBuf> {
-        let folder = std::env::var_os("LOCALAPPDATA").ok_or_else(|| anyhow!("Windows doesn't say where to keep it"))?;
+        let folder = std::env::var_os("LOCALAPPDATA").ok_or(VaultError::Unavailable("Windows doesn't say where to keep it"))?;
         Ok(PathBuf::from(folder).join("Hawk").join(format!("{name}.secret")))
     }
 
     fn blob(data: &[u8]) -> Result<CRYPT_INTEGER_BLOB> {
         // Windows only reads from it.
-        Ok(CRYPT_INTEGER_BLOB { cbData: data.len().try_into()?, pbData: data.as_ptr().cast_mut() })
+        let length = data.len().try_into().map_err(|_| VaultError::Failed("that's too much to keep".into()))?;
+        Ok(CRYPT_INTEGER_BLOB { cbData: length, pbData: data.as_ptr().cast_mut() })
     }
 
     /// Copies what Windows answered with, and frees it.
@@ -132,7 +147,7 @@ mod system {
     pub async fn load(name: &str) -> Result<Option<String>> {
         let sealed = match fs::read(path(name)?) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            read => read?,
+            read => read.map_err(|error| failed("what Hawk kept can't be read", error))?,
         };
         let mut answer = CRYPT_INTEGER_BLOB::default();
         // SAFETY: both blobs outlive the call.
@@ -140,18 +155,15 @@ mod system {
             CryptUnprotectData(&blob(&sealed)?, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut answer)
         }
         .map(|()| String::from_utf8(take(answer)).ok())
-        .or_else(|error| {
-            // It's from another account or machine, and will stay unreadable.
-            log::warn!("can't decrypt what was kept: {error}");
-            Ok(None)
-        })
+        // It's from another account or machine, and will stay unreadable.
+        .or(Ok(None))
     }
 
     pub async fn store(name: &str, value: Option<&str>) -> Result<()> {
         let path = path(name)?;
         let Some(value) = value else {
             return match fs::remove_file(path) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(failed("what Hawk kept can't be removed", error)),
                 _ => Ok(()),
             };
         };
@@ -168,27 +180,30 @@ mod system {
                 &mut answer,
             )
         }
-        .context("Windows can't encrypt what Hawk keeps")?;
+        .map_err(|error| failed("Windows can't encrypt what Hawk keeps", error))?;
+        let unwritten = |error| failed("what Hawk keeps can't be written", error);
         if let Some(folder) = path.parent() {
-            fs::create_dir_all(folder)?;
+            fs::create_dir_all(folder).map_err(unwritten)?;
         }
         // In two steps, so a crash leaves the old one or the new one.
         let new = path.with_extension("new");
-        fs::write(&new, take(answer))?;
-        Ok(fs::rename(new, path)?)
+        fs::write(&new, take(answer)).map_err(unwritten)?;
+        fs::rename(new, path).map_err(unwritten)
     }
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
 mod system {
-    use anyhow::{Result, bail};
+    use super::{Result, VaultError};
+
+    const NOTHING: VaultError = VaultError::Unavailable("nothing to keep it in on this system");
 
     pub async fn load(_name: &str) -> Result<Option<String>> {
-        bail!("nothing to keep it in on this system")
+        Err(NOTHING)
     }
 
     pub async fn store(_name: &str, _value: Option<&str>) -> Result<()> {
-        bail!("nothing to keep it in on this system")
+        Err(NOTHING)
     }
 }
 

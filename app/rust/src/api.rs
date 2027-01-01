@@ -22,6 +22,7 @@ use hawk_client::setup_file::Contents;
 use hawk_client::statement;
 use hawk_client::tls::Pin;
 use hawk_client::trust;
+use hawk_client::vault;
 use hawk_client::waiting::{self, Header, Mailbox};
 use serde_json::json;
 
@@ -29,7 +30,6 @@ use crate::files::{self, Files};
 use crate::frb_generated::StreamSink;
 use crate::pictures;
 use crate::update;
-use crate::vault;
 use crate::view::{self, SIGN_IN, Screen};
 
 fn metrics_header(range: Option<String>) -> serde_json::Value {
@@ -1849,12 +1849,12 @@ fn chord(text: &str, held: &[String]) -> Option<InputEvent> {
 
 /// What [`keep`] kept last. Not on Android: there it's Kotlin's (Vault.kt).
 pub async fn load_kept() -> Result<Option<String>> {
-    vault::load("app").await
+    Ok(vault::load("app").await?)
 }
 
 /// In the system's store for secrets, in place of what was there.
 pub async fn keep(value: String) -> Result<()> {
-    vault::store("app", Some(&value)).await
+    Ok(vault::store("app", Some(&value)).await?)
 }
 
 /// Who puts a new version of the app in place.
