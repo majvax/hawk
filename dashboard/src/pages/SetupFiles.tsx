@@ -3,15 +3,17 @@
 // (security/fleet.ts); what's in a file is shown once, where it's made.
 import { type FormEvent, type JSX, useState } from "react";
 
-import { fleetSetup, formatTime } from "../api.js";
+import { fleetSetup, formatTime, getRecommended } from "../api.js";
 import { counted } from "../groups.js";
 import { addressOf } from "../proposals.js";
+import { PROFILES, type Profile, ownOf } from "../recommended.js";
 import { docsUrl, relayHost } from "../relay.js";
 import type { Fleet, Key } from "../security/fleet.js";
 import { type Made, addKey, change, unixSeconds } from "../security/lists.js";
 import type { Identity } from "../security/keys.js";
 import { saveText, setupFile } from "../setupFile.js";
 import { Alert, CodeBlock, ConfirmButton, Segmented, Tag, errorMessage } from "../ui.js";
+import { ProfilePicker } from "./ProfilePicker.js";
 import { TakesAnother } from "./Proposals.js";
 
 const DAY = 24 * 3600;
@@ -34,11 +36,12 @@ interface Form {
   name: string;
   machines: string;
   seconds: string;
+  profile: Profile;
   // Not chosen for anyone: it can't be widened later without going to each.
   later: Later | null;
 }
 
-const EMPTY: Form = { name: "", machines: "", seconds: String(30 * DAY), later: null };
+const EMPTY: Form = { name: "", machines: "", seconds: String(30 * DAY), profile: PROFILES[0]!, later: null };
 
 interface File {
   name: string;
@@ -89,12 +92,13 @@ export function SetupFiles({
   const make = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     if (form === null || form.later === null) return;
-    const { later } = form;
+    const { later, profile } = form;
     const [machines, until] = [Number(form.machines), unixSeconds() + Number(form.seconds)];
     await run(async () => {
       const { relayPin } = await fleetSetup(fleet.id);
+      const own = ownOf(profile, await getRecommended());
       const { text: code, made } = await addKey(identity, { fleet: fleet.id, into: id }, { name: form.name.trim(), machines, until });
-      const written = setupFile({ code, expiresAt: until, relayPin }, relayHost(), { "remote.loosen": later });
+      const written = setupFile({ code, expiresAt: until, relayPin }, relayHost(), { ...own, "remote.loosen": later });
       setFile({ ...written, key: form.name.trim(), machines, until, made });
       setForm(null);
     });
@@ -117,7 +121,7 @@ export function SetupFiles({
         <form className="field" onSubmit={(event) => void make(event)}>
           <div className="form-row">
             <label className="field">
-              <span className="label faint">What it's for</span>
+              <span className="label faint">Name</span>
               <input
                 className="input"
                 autoFocus
@@ -153,6 +157,10 @@ export function SetupFiles({
             </label>
           </div>
           <div className="field">
+            <span className="label faint">What they're for</span>
+            <ProfilePicker value={form.profile.name} onPick={(profile) => profile !== undefined && setForm({ ...form, profile })} />
+          </div>
+          <div className="field">
             <span className="label faint">Turning on terminals, files and the rest later, for all of them from here</span>
             <Segmented
               label="Turning on terminals, files and the rest later"
@@ -162,7 +170,7 @@ export function SetupFiles({
             />
             <span className="field-hint">
               {LATER.find(([value]) => value === form.later)?.[2] ??
-                "New machines start with them off. Choose now: with “Never”, changing it later means going to each computer."}
+                "What's off at the start can be turned on later. Choose now: with “Never”, changing it later means going to each computer."}
             </span>
           </div>
           <p className="prose signs">

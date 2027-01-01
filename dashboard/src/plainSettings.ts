@@ -3,7 +3,7 @@
 // the machine describes them, under Advanced. app/lib/plain_settings.dart is
 // the same: change them together.
 import { type ConfigSetting, type SettingValue, byFleet, checkValue, isFixed, isOneWay } from "./machineConfig.js";
-import { CHOICES, type Said, looser, nameOf } from "./recommended.js";
+import { CHOICES, type Profile, type Said, looser, nameOf, profileOf, settingsOf } from "./recommended.js";
 
 export interface PlainSetting {
   key: string;
@@ -116,3 +116,30 @@ export function warningOf(
   if (more === undefined) return null;
   return `${more.opens} ${more.byRelay ? "Your relay" : "Hawk"} recommends “${nameOf(more.key, more.recommended)}”.`;
 }
+
+// What a profile makes of these settings, and what it can't change from here,
+// by name.
+export function filled(
+  profile: Profile,
+  settings: readonly ConfigSetting[],
+  byRelay: Said,
+): { draft: Record<string, SettingValue>; left: string[] } {
+  const draft: Record<string, SettingValue> = {};
+  const left: string[] = [];
+  for (const [key, text] of Object.entries(settingsOf(profile, byRelay))) {
+    const setting = settings.find((one) => one.key === key);
+    if (setting === undefined) continue;
+    const value = fromText(setting, text);
+    const stays = value !== setting.value && (isFixed(setting) || setting.refused.includes(value) || checkValue(setting, value) !== null);
+    draft[key] = stays ? setting.value : value;
+    // As System says nothing where there are no terminals.
+    if (stays && (key !== "shell.system" || draft["shell.enabled"] === true)) {
+      left.push(CHOICES.find((choice) => choice.key === key)!.label);
+    }
+  }
+  return { draft, left };
+}
+
+// The profile a machine is as, with what's drafted.
+export const profileIn = (settings: readonly ConfigSetting[], draft: Draft, byRelay: Said): Profile | undefined =>
+  profileOf(Object.fromEntries(settings.map((one) => [one.key, String(valueIn(draft, one))])), byRelay);

@@ -188,3 +188,8 @@
   gap: 2px;
   overflow-wrap: anywhere;
 }
+
+/* All four in a row. */
+.setup-panel .profile > .seg > button {
+  padding: 0 7px;
+}

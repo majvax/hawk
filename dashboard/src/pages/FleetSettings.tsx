@@ -1,9 +1,12 @@
 // What a fleet says of its machines' settings, to change with one signature.
-import { type JSX, useState } from "react";
+import { type JSX, useEffect, useState } from "react";
 
-import { FLEET_SETTINGS, inherited, others, saidOf, valueName, withSetting } from "../fleetSettings.js";
+import { getRecommended } from "../api.js";
+import { FLEET_SETTINGS, inherited, others, profileSaid, saidOf, valueName, withProfile, withSetting } from "../fleetSettings.js";
+import type { Said } from "../recommended.js";
 import { type Fleet, type Settings, loosens, writeSettings } from "../security/fleet.js";
 import type { Made } from "../security/lists.js";
+import { ProfilePicker } from "./ProfilePicker.js";
 import { TakesAnother } from "./Proposals.js";
 
 const NOTHING = "";
@@ -28,6 +31,11 @@ export function FleetSettings({
   const now: Settings = fleet.fleets.get(id)?.settings ?? new Map();
   const [draft, setDraft] = useState<Settings | null>(null);
   const settings = draft ?? now;
+  const [byRelay, setByRelay] = useState<Said>({});
+  // Without it, Hawk's own recommendations still fill them in.
+  useEffect(() => {
+    getRecommended().then(setByRelay, () => {});
+  }, []);
   const changes = saidOf(fleet, id, now, settings);
   const refused = loosens(settings, now) && !mayLoosen;
   const unknown = others(settings);
@@ -46,6 +54,17 @@ export function FleetSettings({
         For every machine in it, also those added later. What a fleet inside says counts more there, and what isn't set is
         each machine's own.
       </span>
+      {mayChange && (
+        <div className="field">
+          <span className="label faint">What they're for</span>
+          <ProfilePicker
+            value={profileSaid(settings, byRelay)?.name}
+            none="Each fills some of these in, to look at before you save."
+            disabled={busy}
+            onPick={(profile) => profile !== undefined && setDraft(withProfile(settings, profile, byRelay))}
+          />
+        </div>
+      )}
       {FLEET_SETTINGS.map(({ name, settings: rows }) => (
         <div key={name} className="config-list">
           <span className="label faint">{name}</span>

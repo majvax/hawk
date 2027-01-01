@@ -2087,6 +2087,21 @@ select {
   font-size: 11px;
 }
 
+/* What a machine is for: the choices, and what the chosen one is. */
+.profile {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.profile > .seg {
+  flex-wrap: wrap;
+}
+
+.section-main > .profile + .plain-note {
+  margin-top: 8px;
+}
+
 .plain-control {
   display: flex;
   flex: none;

@@ -26,14 +26,16 @@ import {
   UPDATES,
   advancedOf,
   decidedBy,
+  filled,
   fromText,
   optionsOf,
+  profileIn,
   shownOf,
   valueIn,
   warningOf,
 } from "../plainSettings.js";
 import { type Machine, hasFeature } from "../protocol.js";
-import type { Said } from "../recommended.js";
+import { type Profile, type Said, profileNamed } from "../recommended.js";
 import type { Identity } from "../security/keys.js";
 import { removeMachine } from "../security/lists.js";
 import { useStepUp } from "../security/stepUp.js";
@@ -42,6 +44,7 @@ import type { Dashboard } from "../useDashboard.js";
 import { ANSWER_TIMEOUT_MS, NotConnected, isSecured } from "./Connection.js";
 import { KeyStorage, MachineVerification, useKeyPrint } from "./MachineAccess.js";
 import { MachineAlertsPanel } from "./MachineAlerts.js";
+import { ProfilePicker } from "./ProfilePicker.js";
 
 const seesConfig = (machine: Machine): boolean => may(machine, "config.see") && hasFeature(machine, "config");
 export const seesAlerts = (machine: Machine): boolean =>
@@ -130,6 +133,11 @@ export function MachineSettings({
         </Section>
       )}
       {config !== null && config.settings.length === 0 && config.error !== "" && <Alert>{config.error}</Alert>}
+      {config !== null && allows.length > 0 && config.writable && may(machine, "config.change") && (
+        <Section title="What it's for" about="Fills in the settings below, to look at before you save.">
+          <PickedProfile config={config} form={form} />
+        </Section>
+      )}
       {allows.length > 0 && (
         <Section
           title="What it allows"
@@ -219,6 +227,7 @@ interface Form {
   config: ConfigState | null;
   draft: Draft;
   set: (key: string, value: SettingValue) => void;
+  fill: (values: Draft) => void;
   discard: () => void;
   changes: Record<string, SettingValue>;
   invalid: boolean;
@@ -335,6 +344,10 @@ function useConfigForm(dashboard: Dashboard, machine: Machine): Form {
       setSaved(null);
       setDraft((current) => ({ ...current, [key]: value }));
     },
+    fill: (values) => {
+      setSaved(null);
+      setDraft((current) => ({ ...current, ...values }));
+    },
     discard: () => setDraft({}),
     changes,
     invalid,
@@ -382,6 +395,37 @@ function PlainRow({
         onChange={(value) => form.set(setting.key, fromText(setting, value))}
       />
     </Row>
+  );
+}
+
+// One that can't be had from here in full stays chosen for as long as what it
+// did fill in is there, and says what it left.
+function PickedProfile({ config, form }: { config: ConfigState; form: Form }): JSX.Element {
+  const [picked, setPicked] = useState<string | null>(null);
+  const { settings } = config;
+  const fill = (profile: Profile) => filled(profile, settings, form.byRelay);
+  const chosen = picked === null ? undefined : profileNamed(picked);
+  const got = chosen === undefined ? undefined : fill(chosen);
+  const stands =
+    got !== undefined && settings.every((one) => got.draft[one.key] === undefined || got.draft[one.key] === valueIn(form.draft, one));
+  const now = stands ? chosen : profileIn(settings, form.draft, form.byRelay);
+  return (
+    <>
+      <ProfilePicker
+        value={now?.name}
+        disabled={!form.editable}
+        onPick={(profile) => {
+          if (profile === undefined) return;
+          setPicked(profile.name);
+          form.fill(fill(profile).draft);
+        }}
+      />
+      {stands && got.left.length > 0 && (
+        <span className="plain-note" role="status">
+          These can't be changed to fit it from here: {got.left.join(", ")}. Each says below who can.
+        </span>
+      )}
+    </>
   );
 }
 

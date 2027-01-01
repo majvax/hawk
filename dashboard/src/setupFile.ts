@@ -16,7 +16,7 @@ export function setupFile(
     pin: enrollment.relayPin,
     code: enrollment.code,
     expiresAt: enrollment.expiresAt,
-    ...(settings !== undefined && { settings }),
+    ...(settings !== undefined && Object.keys(settings).length > 0 && { settings }),
   };
   return {
     // hawk-setup looks for this name. A port's colon can't be in one.
@@ -25,8 +25,8 @@ export function setupFile(
   };
 }
 
-export function saveSetupFile(enrollment: EnrollmentCode, relay: string): void {
-  const { name, text } = setupFile(enrollment, relay);
+export function saveSetupFile(enrollment: EnrollmentCode, relay: string, settings: Record<string, string>): void {
+  const { name, text } = setupFile(enrollment, relay, settings);
   saveText(name, text, "application/json");
 }
 
