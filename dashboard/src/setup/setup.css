@@ -13,6 +13,15 @@
   width: min(520px, 100%);
 }
 
+/* Stays where it is beside a page that's longer than the window. */
+@media (min-width: 861px) {
+  .setup .auth-hero {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+  }
+}
+
 .setup-facts {
   display: grid;
   grid-template-columns: 76px minmax(0, 1fr);
