@@ -404,11 +404,14 @@ fn icacls(path: &Path, args: &[&str]) -> Result<(), String> {
 fn swap_in(staged: &Path, report: &Report) -> Result<(), String> {
     let target = install_dir();
     fs::create_dir_all(&target).map_err(|error| format!("{}: {error}", target.display()))?;
+    // All of them first: what a rollback finds is then from this time.
+    for name in PROGRAM_FILES {
+        free_name(&target.join(format!("{name}.old"))).map_err(|error| format!("removing {name}.old: {error}"))?;
+    }
     for name in PROGRAM_FILES {
         let source = staged.join(name);
         let destination = target.join(name);
         let old = target.join(format!("{name}.old"));
-        let _ = fs::remove_file(&old);
         if destination.exists() {
             fs::rename(&destination, &old).map_err(|error| format!("setting aside {name}: {error}"))?;
         }
@@ -416,6 +419,29 @@ fn swap_in(staged: &Path, report: &Report) -> Result<(), String> {
     }
     report.detail(format!("Installed to {}", target.display()));
     Ok(())
+}
+
+/// Deletes what has this name, or gives it another if it still runs, as
+/// hawk-setup's window from before the last update does while it's open.
+fn free_name(path: &Path) -> std::io::Result<()> {
+    if !path.exists() || fs::remove_file(path).is_ok() {
+        return Ok(());
+    }
+    let numbered = |number: u32| PathBuf::from(format!("{}.{number}", path.display()));
+    let free = (1..100).map(numbered).find(|other| !other.exists() || fs::remove_file(other).is_ok());
+    fs::rename(path, free.unwrap_or_else(|| numbered(100)))
+}
+
+/// Has the service run again however replacing its files ends: a machine
+/// without its agent can't be reached to put that right.
+struct RunsAgain;
+
+impl Drop for RunsAgain {
+    fn drop(&mut self) {
+        if service_state() == Some(ServiceState::Stopped) {
+            let _ = start_service();
+        }
+    }
 }
 
 fn roll_back(report: &Report) -> Result<(), String> {
@@ -441,18 +467,19 @@ fn roll_back(report: &Report) -> Result<(), String> {
 /// made in the last half hour may be a running update's.
 pub fn clean_leftovers() {
     let target = install_dir();
-    for name in PROGRAM_FILES {
-        for suffix in ["old", "failed"] {
-            let _ = fs::remove_file(target.join(format!("{name}.{suffix}")));
-        }
-    }
     let Ok(entries) = fs::read_dir(&target) else { return };
     for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let copy = |rest: &str| rest.starts_with(".old") || rest.starts_with(".failed");
+        if PROGRAM_FILES.iter().any(|one| name.strip_prefix(one).is_some_and(copy)) {
+            let _ = fs::remove_file(entry.path());
+            continue;
+        }
         let stale = entry
             .metadata()
             .and_then(|metadata| metadata.created())
             .is_ok_and(|at| at.elapsed().unwrap_or_default() > Duration::from_secs(30 * 60));
-        if stale && entry.file_name().to_string_lossy().starts_with("hawk-setup-") {
+        if stale && name.starts_with("hawk-setup-") {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
@@ -758,8 +785,12 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     let unpacked = stage_files(&staged, &staging, report)?;
 
     report.step(format!("Installing Hawk {version}"));
+    let runs_again = RunsAgain;
     stop_service(report)?;
-    swap_in(&unpacked, report)?;
+    if let Err(error) = swap_in(&unpacked, report) {
+        let _ = roll_back(report);
+        return Err(error);
+    }
 
     agent_config::set_relay_url(&mut config, &relay.socket_url());
     let mut update = UpdateSettings::default();
@@ -806,6 +837,7 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     // Whatever status a previous install left would read as this one's.
     let _ = fs::remove_file(data_dir().join("status.json"));
     start_service()?;
+    drop(runs_again);
     report.ok(format!("The {SERVICE_NAME} service is running"));
     clean_leftovers_soon();
 
@@ -870,7 +902,7 @@ fn clean_leftovers_soon() {
     let target = install_dir();
     let mut script = String::from("ping -n 4 127.0.0.1 >nul");
     for name in PROGRAM_FILES {
-        script.push_str(&format!(" & del /f /q \"{}\" 2>nul", target.join(format!("{name}.old")).display()));
+        script.push_str(&format!(" & del /f /q \"{}\" >nul 2>nul", target.join(format!("{name}.old*")).display()));
     }
     windows::run_script_detached(&script);
 }
@@ -917,8 +949,12 @@ pub fn update(check_only: bool, overrides: &Overrides, report: &Report) -> Resul
     let staging = staging()?;
     let unpacked = stage_files(&Staged::Release(release), &staging, report)?;
     report.step(format!("Updating {current} to {available}"));
+    let runs_again = RunsAgain;
     stop_service(report)?;
-    swap_in(&unpacked, report)?;
+    if let Err(error) = swap_in(&unpacked, report) {
+        let _ = roll_back(report);
+        return Err(error);
+    }
     let _ = fs::remove_file(data_dir().join("status.json"));
     if let Err(error) = start_service().and_then(|()| healthy(&available)) {
         report.warn(format!("The new version didn't come up: {error}"));
@@ -927,6 +963,7 @@ pub fn update(check_only: bool, overrides: &Overrides, report: &Report) -> Resul
         start_service()?;
         return Err(format!("update to {available} failed and was rolled back"));
     }
+    drop(runs_again);
     save_installed(&available)?;
     register_uninstall(&available)?;
     clean_leftovers_soon();
@@ -1030,7 +1067,9 @@ fn remove_program_files(report: &Report) -> Result<(), String> {
             format!("ping -n 4 127.0.0.1 >nul & rmdir /s /q \"{}\" & rmdir \"{}\"", target.display(), parent.display());
         windows::run_script_detached(&script);
     } else {
-        fs::remove_dir_all(&target).map_err(|error| format!("{}: {error}", target.display()))?;
+        fs::remove_dir_all(&target).map_err(|error| {
+            format!("{}: {error}. Close hawk-setup's window if it's open, then run this again", target.display())
+        })?;
         let _ = fs::remove_dir(&parent);
     }
     report.detail(format!("Removed {}", target.display()));
@@ -1267,6 +1306,31 @@ mod tests {
         uninstall.set_value(SAS_BEFORE_VALUE, &"").unwrap();
         root.delete_subkey_all(TEST_POLICY).unwrap();
         assert!(restore_software_sas_at(&root, TEST_POLICY, TEST_UNINSTALL).is_none());
+    }
+
+    /// hawk-setup's window may be open from before the last update, and the
+    /// next one needs the name that program was given.
+    #[test]
+    fn a_program_that_runs_makes_way() {
+        let dir = std::env::temp_dir().join(format!("hawk-way-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("hawk-setup.exe.old");
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        fs::copy(system.join("PING.EXE"), dir.join("ping.exe")).unwrap();
+        let mut running =
+            Command::new(dir.join("ping.exe")).args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+        fs::rename(dir.join("ping.exe"), &old).unwrap();
+
+        assert!(fs::remove_file(&old).is_err(), "it runs, so it can't be deleted");
+        free_name(&old).unwrap();
+        assert!(!old.exists() && dir.join("hawk-setup.exe.old.1").exists());
+        fs::write(&old, "x").unwrap();
+        free_name(&old).unwrap();
+        assert!(!old.exists() && !dir.join("hawk-setup.exe.old.2").exists());
+
+        running.kill().unwrap();
+        running.wait().unwrap();
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The scripts that clean up after this process quote paths with
