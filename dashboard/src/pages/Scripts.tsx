@@ -1025,7 +1025,8 @@ function GroupEntry({ entry, search: text }: { entry: Group; search: string }): 
   const found = text.trim() === "" ? [] : matching(first.output, text);
   const { lines, more } = lastLines(first.output, PREVIEW_LINES);
   const preview = found.length > 0 ? found.slice(0, MATCHING_LINES) : lines;
-  const silent = first.loaded && first.phase !== "refused" && bucket !== "running" && bucket !== "waiting" && lines.length === 0;
+  const ran = first.phase !== "refused" && first.phase !== "failed" && bucket !== "running" && bucket !== "waiting";
+  const silent = first.loaded && ran && lines.length === 0;
 
   return (
     <section className={`scripts-group tone-${TONES[bucket]}`}>
