@@ -19,6 +19,7 @@ struct EncoderError {
     enum class Code : std::uint8_t {
         mf_startup_failed,
         no_hardware_encoder,
+        no_software_encoder,
         configure_failed,
         device_manager_failed,
         convert_failed,
@@ -65,11 +66,15 @@ struct EncodedPacket {
     std::chrono::microseconds timestamp{0};
 };
 
-// Hardware H.264 encoder on top of Media Foundation's hardware encoder MFT
-// (whichever this system exposes — Quick Sync, NVENC, VCE, ...). Takes
-// BGRA8 frames straight off the DesktopDuplicator's own D3D11 device: a GPU
-// video processor does the BGRA->NV12 conversion the encoder needs, so a
-// frame never has to round-trip through system memory.
+// H.264 through Media Foundation: the graphics card's own encoder (whichever
+// this system exposes — Quick Sync, NVENC, VCE, ...), or else Windows' own,
+// which uses the processor: in a virtual machine, or on a server without a
+// graphics card.
+//
+// Takes BGRA8 frames straight off the DesktopDuplicator's own D3D11 device.
+// With a graphics card, its video processor does the BGRA->NV12 conversion
+// the encoder needs, so a frame never has to round-trip through system
+// memory. Without one it does, and picture.hpp converts it.
 //
 // Requires the caller's process to have called CoInitializeEx on the
 // encoding thread before open() — Media Foundation and the hardware MFTs
@@ -89,13 +94,19 @@ public:
     // live on (e.g. DesktopDuplicator::device()).
     [[nodiscard]] std::expected<void, EncoderError> open(ID3D11Device* device, const EncoderConfig& config);
 
+    // What it encodes at once open: as asked, or less with the processor.
+    [[nodiscard]] std::uint32_t fps() const noexcept;
+    [[nodiscard]] bool          uses_processor() const noexcept;
+
     // Submits one BGRA8 GPU texture, sized to match the EncoderConfig given
     // to open() before it's turned, for encoding, and returns every access unit the encoder has
     // finished so far. Output lags input, so the result is often empty and
     // the packets may belong to earlier frames (see EncodedPacket::timestamp).
     // The frame itself may be dropped if the encoder isn't ready for input.
+    // `changed` is false when it's the one from last time: the processor is
+    // spared converting it again.
     [[nodiscard]] std::expected<std::vector<EncodedPacket>, EncoderError> encode(
-        ID3D11Texture2D* bgra_texture, std::chrono::microseconds timestamp);
+        ID3D11Texture2D* bgra_texture, std::chrono::microseconds timestamp, bool changed);
 
     // Retargets the open encoder's bitrate without starting the stream
     // over, through ICodecAPI's mean bitrate, which hardware encoders take
@@ -105,6 +116,9 @@ public:
     [[nodiscard]] bool set_bitrate(std::uint32_t bitrate_bps);
 
 private:
+    [[nodiscard]] std::expected<void, EncoderError> open_hardware(ID3D11Device* device, const EncoderConfig& config);
+    [[nodiscard]] std::expected<void, EncoderError> open_software(ID3D11Device* device, const EncoderConfig& config);
+
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

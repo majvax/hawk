@@ -1,5 +1,7 @@
 #include "encoder.hpp"
 
+#include "picture.hpp"
+
 // d3d11.h must come first: it pulls in <unknwn.h>, which declares the
 // __mingw_uuidof_s primary template that codecapi.h's DEFINE_CODECAPI_GUID
 // macro explicitly specializes. Included in the other order, GCC rejects
@@ -57,6 +59,10 @@ constexpr LONGLONG hundred_ns_per_second = 10'000'000LL;
 // through a ring sized past a low-latency hardware encoder's usual 1-2
 // frames in flight.
 constexpr std::size_t nv12_ring_size = 4;
+
+// The most frames a second the processor is asked for.
+constexpr std::uint32_t software_fps = 30;
+
 using Nv12Ring = std::array<ComPtr<ID3D11Texture2D>, nv12_ring_size>;
 
 [[nodiscard]] std::expected<void, EncoderError> create_device_manager(ID3D11Device* device,
@@ -226,6 +232,31 @@ struct VideoProcessor {
     return transform;
 }
 
+// Windows' own encoder, which every edition has except those without Media
+// Foundation (N editions, and servers until it's added).
+[[nodiscard]] std::expected<ComPtr<IMFTransform>, EncoderError> activate_software_h264_encoder() {
+    MFT_REGISTER_TYPE_INFO wanted_output{.guidMajorType = MFMediaType_Video, .guidSubtype = MFVideoFormat_H264};
+    IMFActivate**          activations = nullptr;
+    UINT32                 activation_count = 0;
+    HRESULT hresult = MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER,
+                                nullptr, &wanted_output, &activations, &activation_count);
+    ComPtr<IMFTransform> transform;
+    if (SUCCEEDED(hresult)) {
+        hresult = activation_count == 0 ? MF_E_NO_MORE_TYPES
+                                        : activations[0]->ActivateObject(__uuidof(IMFTransform), &transform);
+        for (UINT32 i = 0; i < activation_count; ++i) {
+            activations[i]->Release();
+        }
+    }
+    if (activations != nullptr) {
+        CoTaskMemFree(static_cast<void*>(activations));
+    }
+    if (FAILED(hresult)) {
+        return std::unexpected(make_error(EncoderError::Code::no_software_encoder, hresult, "Windows' H.264 encoder"));
+    }
+    return transform;
+}
+
 // Studio-range BT.709, as the video processor converts to: on the input
 // type so the encoder knows what it gets, on the output type so it writes
 // it into the stream's VUI and decoders don't have to guess.
@@ -372,6 +403,8 @@ std::string_view to_string(EncoderError::Code code) noexcept {
             return "mf_startup_failed";
         case EncoderError::Code::no_hardware_encoder:
             return "no_hardware_encoder";
+        case EncoderError::Code::no_software_encoder:
+            return "no_software_encoder";
         case EncoderError::Code::configure_failed:
             return "configure_failed";
         case EncoderError::Code::device_manager_failed:
@@ -402,6 +435,14 @@ struct H264Encoder::Impl {
     ComPtr<ID3D11VideoProcessor>            video_processor;
     Nv12Ring                                nv12_textures;  // GPU conversion targets, used in rotation
     std::size_t                             next_nv12 = 0;
+
+    // With the processor instead: the frame is copied to `readable`, which
+    // it can read, and converted from there. Both null with a graphics card.
+    ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11Texture2D>     readable;
+    ComPtr<IMFMediaBuffer>      last_converted;
+    std::uint32_t               quarter_turns = 0;
+    StreamSize                  stream;
 
     std::uint32_t width = 0;
     std::uint32_t height = 0;
@@ -454,11 +495,61 @@ struct H264Encoder::Impl {
         }
     }
 
-    // BGRA8 -> NV12 on the GPU, then hands the NV12 frame to the encoder.
-    // Returns false if the encoder refused it (frame dropped).
-    [[nodiscard]] std::expected<bool, EncoderError> submit_frame(ID3D11Texture2D*          bgra_texture,
-                                                                 std::chrono::microseconds timestamp) {
-        // --- BGRA8 -> NV12, entirely on the GPU ---
+    // BGRA8 -> NV12 by the processor, into a buffer of system memory.
+    [[nodiscard]] std::expected<ComPtr<IMFMediaBuffer>, EncoderError> convert_in_memory(ID3D11Texture2D* bgra_texture) {
+        D3D11_TEXTURE2D_DESC desc{};
+        bgra_texture->GetDesc(&desc);
+        HRESULT hresult = S_OK;
+        if (readable.Get() == nullptr) {
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            desc.MiscFlags = 0;
+            ComPtr<ID3D11Device> device;
+            context->GetDevice(&device);
+            hresult = device->CreateTexture2D(&desc, nullptr, &readable);
+            if (FAILED(hresult)) {
+                return std::unexpected(
+                    make_error(EncoderError::Code::convert_failed, hresult, "CreateTexture2D(readable)"));
+            }
+        }
+
+        const auto             size = static_cast<DWORD>(nv12_size(stream.width, stream.height));
+        ComPtr<IMFMediaBuffer> buffer;
+        BYTE*                  nv12 = nullptr;
+        hresult = MFCreateMemoryBuffer(size, &buffer);
+        if (SUCCEEDED(hresult)) {
+            hresult = buffer->Lock(&nv12, nullptr, nullptr);
+        }
+        if (FAILED(hresult)) {
+            return std::unexpected(make_error(EncoderError::Code::convert_failed, hresult, "MFCreateMemoryBuffer"));
+        }
+        context->CopyResource(readable.Get(), bgra_texture);
+        D3D11_MAPPED_SUBRESOURCE mapped{};
+        hresult = context->Map(readable.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+        bool converted = false;
+        if (SUCCEEDED(hresult)) {
+            const std::size_t length = std::size_t{mapped.RowPitch} * (desc.Height - 1) + std::size_t{desc.Width} * 4;
+            converted = to_nv12({.bytes = {static_cast<const std::byte*>(mapped.pData), length},
+                                 .pitch = mapped.RowPitch,
+                                 .width = desc.Width,
+                                 .height = desc.Height},
+                                quarter_turns, stream.width, stream.height, {reinterpret_cast<std::byte*>(nv12), size});
+            context->Unmap(readable.Get(), 0);
+        }
+        buffer->Unlock();
+        if (FAILED(hresult)) {
+            return std::unexpected(make_error(EncoderError::Code::convert_failed, hresult, "reading the frame"));
+        }
+        if (!converted) {
+            return std::unexpected(make_simple_error(EncoderError::Code::convert_failed, "a frame of another size"));
+        }
+        buffer->SetCurrentLength(size);
+        return buffer;
+    }
+
+    // BGRA8 -> NV12 on the GPU, into the next texture of the ring.
+    [[nodiscard]] std::expected<ComPtr<IMFMediaBuffer>, EncoderError> convert_on_gpu(ID3D11Texture2D* bgra_texture) {
         D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC input_view_desc{
             .FourCC = 0,
             .ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D,
@@ -496,18 +587,35 @@ struct H264Encoder::Impl {
             return std::unexpected(make_error(EncoderError::Code::convert_failed, hresult, "VideoProcessorBlt"));
         }
 
-        // --- wrap the NV12 texture in a sample and feed the encoder ---
         ComPtr<IMFMediaBuffer> input_buffer;
         hresult = MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), nv12_texture, 0, FALSE, &input_buffer);
         if (FAILED(hresult)) {
             return std::unexpected(make_error(EncoderError::Code::encode_failed, hresult, "MFCreateDXGISurfaceBuffer"));
+        }
+        return input_buffer;
+    }
+
+    // Converts a frame and hands it to the encoder. Returns false if the
+    // encoder refused it (frame dropped).
+    [[nodiscard]] std::expected<bool, EncoderError> submit_frame(ID3D11Texture2D*          bgra_texture,
+                                                                 std::chrono::microseconds timestamp, bool changed) {
+        ComPtr<IMFMediaBuffer> input_buffer = last_converted;
+        if (changed || input_buffer.Get() == nullptr) {
+            auto converted = context.Get() != nullptr ? convert_in_memory(bgra_texture) : convert_on_gpu(bgra_texture);
+            if (!converted.has_value()) {
+                return std::unexpected(converted.error());
+            }
+            input_buffer = std::move(*converted);
+            if (context.Get() != nullptr) {
+                last_converted = input_buffer;
+            }
         }
 
         const LONGLONG sample_time = timestamp.count() * 10;  // microseconds -> 100ns units
         const LONGLONG sample_duration = hundred_ns_per_second / fps;
 
         ComPtr<IMFSample> input_sample;
-        hresult = MFCreateSample(&input_sample);
+        HRESULT           hresult = MFCreateSample(&input_sample);
         if (SUCCEEDED(hresult)) {
             hresult = input_sample->AddBuffer(input_buffer.Get());
         }
@@ -638,6 +746,9 @@ struct H264Encoder::Impl {
         video_context.Reset();
         video_device.Reset();
         device_manager.Reset();
+        last_converted.Reset();
+        readable.Reset();
+        context.Reset();
         if (mf_started) {
             MFShutdown();
         }
@@ -649,7 +760,85 @@ H264Encoder::~H264Encoder() = default;
 H264Encoder::H264Encoder(H264Encoder&&) noexcept = default;
 H264Encoder& H264Encoder::operator=(H264Encoder&&) noexcept = default;
 
+std::uint32_t H264Encoder::fps() const noexcept {
+    return impl_->fps;
+}
+
+bool H264Encoder::uses_processor() const noexcept {
+    return impl_->context.Get() != nullptr;
+}
+
 std::expected<void, EncoderError> H264Encoder::open(ID3D11Device* device, const EncoderConfig& config) {
+    auto hardware = open_hardware(device, config);
+    if (hardware.has_value()) {
+        return {};
+    }
+    spdlog::info("encoder: not with a graphics card ({}), so with the processor", to_string(hardware.error()));
+    impl_ = std::make_unique<Impl>();
+    return open_software(device, config);
+}
+
+std::expected<void, EncoderError> H264Encoder::open_software(ID3D11Device* device, const EncoderConfig& asked) {
+    EncoderConfig config = asked;
+    config.fps = std::min(config.fps, software_fps);
+    impl_->width = config.width;
+    impl_->height = config.height;
+    impl_->fps = config.fps;
+    impl_->quarter_turns = config.quarter_turns;
+    impl_->stream = stream_size(config.width, config.height);
+    device->GetImmediateContext(&impl_->context);
+
+    HRESULT hresult = MFStartup(MF_VERSION, MFSTARTUP_FULL);
+    if (FAILED(hresult)) {
+        return std::unexpected(make_error(EncoderError::Code::mf_startup_failed, hresult, "MFStartup"));
+    }
+    impl_->mf_started = true;
+
+    auto transform = activate_software_h264_encoder();
+    if (!transform.has_value()) {
+        return std::unexpected(transform.error());
+    }
+    impl_->transform = std::move(*transform);
+
+    // Before the output type: this encoder takes some of them only then.
+    if (SUCCEEDED(impl_->transform.As(&impl_->codec_api))) {
+        enable_low_latency_mode(*impl_->codec_api.Get());
+        const auto set = [&](const GUID& what, ULONG value) {
+            VARIANT variant{};
+            variant.vt = VT_UI4;
+            variant.ulVal = value;
+            impl_->codec_api->SetValue(&what, &variant);
+        };
+        set(CODECAPI_AVEncCommonRateControlMode, eAVEncCommonRateControlMode_CBR);
+        set(CODECAPI_AVEncCommonMeanBitRate, config.bitrate_bps);
+        // Somebody who joins waits for the next keyframe: two seconds at most.
+        set(CODECAPI_AVEncMPVGOPSize, config.fps * 2);
+        set(CODECAPI_AVEncCommonQualityVsSpeed, 0);  // the quickest
+    }
+    if (auto result = configure_output_type(*impl_->transform.Get(), config); !result.has_value()) {
+        return std::unexpected(result.error());
+    }
+    if (auto result = configure_input_type(*impl_->transform.Get(), config); !result.has_value()) {
+        return std::unexpected(result.error());
+    }
+    if (impl_->codec_api.Get() != nullptr) {
+        log_rate_control(*impl_->codec_api.Get());
+    }
+
+    MFT_OUTPUT_STREAM_INFO stream_info{};
+    hresult = impl_->transform->GetOutputStreamInfo(0, &stream_info);
+    if (FAILED(hresult)) {
+        return std::unexpected(make_error(EncoderError::Code::configure_failed, hresult, "GetOutputStreamInfo"));
+    }
+    impl_->mft_provides_output_samples = (stream_info.dwFlags & static_cast<DWORD>(MFT_OUTPUT_STREAM_PROVIDES_SAMPLES)) != 0;
+    impl_->output_stream_size = stream_info.cbSize;
+
+    impl_->transform->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0);
+    impl_->transform->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
+    return {};
+}
+
+std::expected<void, EncoderError> H264Encoder::open_hardware(ID3D11Device* device, const EncoderConfig& config) {
     impl_->width = config.width;
     impl_->height = config.height;
     impl_->fps = config.fps;
@@ -748,7 +937,7 @@ std::expected<void, EncoderError> H264Encoder::open(ID3D11Device* device, const 
 }
 
 std::expected<std::vector<EncodedPacket>, EncoderError> H264Encoder::encode(
-    ID3D11Texture2D* bgra_texture, std::chrono::microseconds timestamp) {
+    ID3D11Texture2D* bgra_texture, std::chrono::microseconds timestamp, bool changed) {
     std::vector<EncodedPacket> packets;
 
     // An async MFT only accepts input it has asked for, and only hands out
@@ -790,7 +979,7 @@ std::expected<std::vector<EncodedPacket>, EncoderError> H264Encoder::encode(
     }
 
     if (!is_async || impl_->pending_input_requests > 0) {
-        auto submitted = impl_->submit_frame(bgra_texture, timestamp);
+        auto submitted = impl_->submit_frame(bgra_texture, timestamp, changed);
         if (!submitted.has_value()) {
             return std::unexpected(submitted.error());
         }

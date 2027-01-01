@@ -256,6 +256,14 @@ target_compile_definitions(hawk-config-test PRIVATE UNICODE _UNICODE NOMINMAX WI
 target_link_libraries(hawk-config-test PRIVATE fmt::fmt spdlog::spdlog glaze::glaze advapi32 bcrypt crypt32 wtsapi32)
 target_set_warning(hawk-config-test OFF)
 
+# Pictures converted without a graphics card: `hawk-picture-test`, by CI.
+add_executable(hawk-picture-test EXCLUDE_FROM_ALL
+    tests/picture.cpp
+    capture/picture.cpp
+)
+target_include_directories(hawk-picture-test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_set_warning(hawk-picture-test OFF)
+
 # Standalone per-session helper: captures the desktop via DXGI Desktop
 # Duplication and replays the viewer's input with SendInput. Must run as an
 # ordinary process in the interactive user's own session — a Session 0
@@ -266,6 +274,7 @@ add_executable(hawk-capture
     capture/main.cpp
     capture/duplication.cpp
     capture/encoder.cpp
+    capture/picture.cpp
     capture/input.cpp
     capture/composite.cpp
     capture/desktop.cpp
@@ -316,6 +325,7 @@ if(MINGW)
     target_link_options(hawk-agent PRIVATE -static)
     target_link_options(hawk-capture PRIVATE -static)
     target_link_options(hawk-folder-test PRIVATE -static)
+    target_link_options(hawk-picture-test PRIVATE -static)
     target_link_options(hawk-alerts-test PRIVATE -static)
     target_link_options(hawk-inventory-test PRIVATE -static)
     target_link_options(hawk-scripts-test PRIVATE -static)
