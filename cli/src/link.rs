@@ -48,6 +48,8 @@ pub struct Link {
     pub state: State,
     /// The newest change known of each fleet's list.
     pub seen: HashMap<String, u64>,
+    /// The keys first seen, in base64, by their account's address.
+    pub owners: BTreeMap<String, String>,
     /// Those made here for new machines, by what the relay knows them by.
     pub codes: BTreeMap<String, Code>,
     news: mpsc::Receiver<News>,
@@ -61,8 +63,8 @@ impl Link {
     pub fn start(account: Account) -> Self {
         let Account { api, identity, email, kept, store } = account;
         let relay = api.relay().to_string();
-        let owners = kept.owners.get(&relay).into_iter().flatten();
-        let owners = owners.map(|(email, key)| (email.clone(), from_base64(key).unwrap_or_default())).collect();
+        let met = kept.owners.get(&relay).cloned().unwrap_or_default();
+        let owners = met.iter().map(|(email, key)| (email.clone(), from_base64(key).unwrap_or_default())).collect();
         let lists: HashMap<_, _> = kept.lists.get(&relay).cloned().unwrap_or_default().into_iter().collect();
         let codes = kept.codes(&relay, crate::now());
         let seen = lists.clone();
@@ -77,6 +79,7 @@ impl Link {
             listed: false,
             state: State::Connecting,
             seen,
+            owners: met,
             codes,
             news,
             over: None,
@@ -164,8 +167,9 @@ impl Link {
                 self.machines = machines;
             }
             Some(News::OwnerSeen { email, key }) => {
-                let relay = self.relay.clone();
-                self.keep(move |kept| kept.owner_seen(&relay, &email, to_base64(&key)));
+                let (relay, key) = (self.relay.clone(), to_base64(&key));
+                self.owners.entry(email.clone()).or_insert_with(|| key.clone());
+                self.keep(move |kept| kept.owner_seen(&relay, &email, key));
                 return None;
             }
             Some(News::ListSeen { fleet, number }) => {
@@ -184,6 +188,14 @@ impl Link {
             Some(News::Frame(_)) => return None,
         }
         Some(Heard::Changed)
+    }
+
+    /// Someone's key (base64), seen for the first time or confirmed by them.
+    pub fn met(&mut self, email: &str, key: String) {
+        self.client.trust(email, from_base64(&key).unwrap_or_default());
+        let confirmed = self.owners.insert(email.to_owned(), key.clone()).is_some();
+        let (relay, email) = (self.relay.clone(), email.to_owned());
+        self.keep(move |kept| if confirmed { kept.owner_confirmed(&relay, &email, key) } else { kept.owner_seen(&relay, &email, key) });
     }
 
     pub fn code_made(&mut self, hash: &str, code: Code) {

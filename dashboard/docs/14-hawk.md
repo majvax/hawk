@@ -60,6 +60,7 @@ For a script, type a command, or go down to one you [saved](/docs/using#scripts)
 - **Hardware** and **Programs**: what it's made of and what's installed on it.
 - **Settings**: [below](#change-something-on-it).
 - **Alerts**: [what it tells you about](#alerts) with nobody looking.
+- **Access**: [who it's shared with](#share-a-machine), and the groups that reach it.
 - **Activity**: what was done on it, and by whom. If you may not see everyone's, it's what you did.
 
 `/` searches a list, `t`, `n` and `s` are as above, and `Esc` goes back. Looking at a machine's
@@ -133,6 +134,44 @@ In the full window, press `a`:
 
 For many machines at once, make [one setup file for all of them](/docs/machine#many-machines) in the
 dashboard or the app.
+
+## Share a machine
+
+```
+hawk share build-1 sam@example.com --may health --for 2h
+```
+
+It gives [one person one machine](/docs/sharing), in place of what you shared with them there before.
+They need an account on the relay, and to have signed in once.
+
+| | |
+|---|---|
+| `--may health` | What they may do: `watch`, `control`, `terminal`, `health`, `full` or `everything`, as [in the dashboard](/docs/sharing#what-they-may-do) |
+| `--for 2h` | For how long: `30m`, `2h`, `3d`, `1w`. Until you take it back, if you don't say |
+| `--until 18:00` | Or until when. With a day, it's `"2027-03-01 18:00"` |
+| `--from 09:00` | From when, if that's later |
+| `--once` | For one visit |
+
+`hawk access build-1` lists who has it, by a share or a group, and `hawk unshare build-1 sam@example.com`
+takes a share back.
+
+Instead of one of those words, `--may` takes each thing by its name, with commas between them:
+`--may power.restart,terminal.open@account:web`. What they need comes along, and a name that
+doesn't exist lists all there are.
+
+In the full window, it's under **Access** on the machine's page:
+
+![Who a machine is shared with, what they may do and until when, and the groups that reach it](images/hawk-access.png)
+
+`Enter` on someone changes what they have, gives them an hour longer, or takes it back. On **Share with
+someone**, type their email, then choose what they may do and for how long. **Custom** has a tick for
+each thing, and for each of the computer's accounts.
+
+- **The first time**, `hawk` remembers their key and shows its fingerprint. Compare it with the one in
+  their **Settings**, over the phone, say. If it ever changes, `hawk` shows both and shares nothing
+  until you say that they confirmed the new one.
+- With two-factor, it asks for a fresh code when your last one is too old.
+- **Groups and fleets** are changed in the dashboard or the app.
 
 ## A terminal on a machine
 

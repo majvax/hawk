@@ -2278,6 +2278,7 @@ version = "1.0.0-rc.11"
 dependencies = [
  "clap",
  "hawk-client",
+ "jiff",
  "libc",
  "ratatui",
  "regex",

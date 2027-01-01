@@ -227,7 +227,7 @@ fn unable(machine: &Machine, language: &str, account: &str) -> Option<String> {
 }
 
 /// From the person, wherever the script came from. None if nobody is there.
-async fn ask(question: String) -> Option<String> {
+pub async fn ask(question: String) -> Option<String> {
     let ask = move || {
         let mut terminal = std::fs::File::options().read(true).write(true).open("/dev/tty").ok()?;
         write!(terminal, "{question}").ok()?;

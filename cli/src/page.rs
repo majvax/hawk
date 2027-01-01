@@ -16,6 +16,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Paragraph, Row, Sparkline, Table, TableState, Wrap};
 use serde_json::{Value, json};
 
+use crate::access::{Access, Then};
 use crate::activity::{self, Happening};
 use crate::add::{self, Doing};
 use crate::alerts::{self, Alerts, Answer, Ask, Key};
@@ -23,6 +24,7 @@ use crate::change::{Change, Next, Panel, powers};
 use crate::config::{self, Config, Draft, Kind};
 use crate::health::{Health, Now, Point, Process, whole};
 use crate::machines::{ago, clean, no_terminal, size, state};
+use crate::sharing;
 use crate::ui::{BOLD, DIM, Effect, Search, WARN, draw_titled, hints, step, steps};
 
 const BUSIEST: usize = 6;
@@ -37,6 +39,7 @@ pub enum Tab {
     Programs,
     Settings,
     Alerts,
+    Access,
     Activity,
 }
 
@@ -49,6 +52,7 @@ impl Tab {
             Self::Programs => "Programs",
             Self::Settings => "Settings",
             Self::Alerts => "Alerts",
+            Self::Access => "Access",
             Self::Activity => "Activity",
         }
     }
@@ -63,6 +67,7 @@ impl Tab {
             (Self::Programs, has(may::PROGRAMS)),
             (Self::Settings, machine.fleet.is_some() && machine.has_config() && machine.permissions.has(may::CONFIG_SEE)),
             (Self::Alerts, alerts::there(machine)),
+            (Self::Access, sharing::there(machine)),
             // Everyone's doings, for those who may see them; for the others, their own.
             (Self::Activity, true),
         ];
@@ -149,6 +154,7 @@ pub struct Page {
     /// What the relay recommends, once it's asked.
     relay: Option<Said>,
     alerts: Alerts,
+    pub access: Access,
     /// For the relay, while it isn't in a fleet.
     doing: Option<Doing>,
 }
@@ -182,6 +188,7 @@ impl Page {
             unanswered: false,
             relay: None,
             alerts: Alerts::default(),
+            access: Access::default(),
             doing: None,
         }
     }
@@ -272,6 +279,20 @@ impl Page {
         self.take_note();
     }
 
+    /// What the relay is to be asked about who has it.
+    pub fn access_asks(&mut self) -> Vec<sharing::Ask> {
+        self.access.asks(self.tab == Tab::Access)
+    }
+
+    pub fn access_answered(&mut self, answer: sharing::Answer) {
+        match self.access.answered(answer) {
+            Some(Then::Code(ask)) => self.wants_code(Change::Access(ask)),
+            Some(Then::Sure(panel)) => self.panel = Some(panel),
+            None => {}
+        }
+        self.take_note();
+    }
+
     pub fn doing(&mut self) -> Option<Doing> {
         self.doing.take()
     }
@@ -286,7 +307,7 @@ impl Page {
     }
 
     fn take_note(&mut self) {
-        if let Some(note) = self.alerts.note.take() {
+        if let Some(note) = self.alerts.note.take().or_else(|| self.access.note.take()) {
             self.note = Some(note);
         }
     }
@@ -330,6 +351,7 @@ impl Page {
             Change::Power(action) => Say::Power(action),
             Change::Update => Say::Update,
             Change::Way(ask) => return self.alerts.push(ask),
+            Change::Access(ask) => return self.access.push(ask),
             Change::Machine(doing) => {
                 self.doing = Some(doing);
                 return;
@@ -403,6 +425,7 @@ impl Page {
     fn retry(&mut self) {
         (self.looking, self.unanswered) = (false, false);
         self.alerts.retry();
+        self.access.retry();
         if self.unread.take().is_some() {
             self.next = Some(None);
             self.events.clear();
@@ -480,8 +503,8 @@ impl Page {
             let next = panel.key(key);
             return Ok(self.on_panel(next));
         }
-        if self.tab == Tab::Alerts {
-            let did = self.alerts.key(key);
+        if matches!(self.tab, Tab::Alerts | Tab::Access) {
+            let did = if self.tab == Tab::Alerts { self.alerts.key(key) } else { self.access.key(key, machine) };
             self.take_note();
             match did {
                 Key::Other => {}
@@ -554,7 +577,7 @@ impl Page {
                 lines.iter().filter(|line| matches!(line, config::Line::Setting(_))).count()
             }
             Tab::Activity => self.happenings().count(),
-            Tab::Overview | Tab::Hardware | Tab::Alerts => 0,
+            Tab::Overview | Tab::Hardware | Tab::Alerts | Tab::Access => 0,
         }
     }
 
@@ -601,6 +624,7 @@ impl Page {
         match self.tab {
             Tab::Settings => self.draw_settings(frame, body, machine),
             Tab::Alerts => self.alerts.draw(frame, body, now),
+            Tab::Access => self.access.draw(frame, body, machine, now),
             Tab::Overview => self.draw_overview(frame, body, machine, now),
             Tab::Processes => self.draw_processes(frame, body, machine),
             Tab::Hardware => self.draw_hardware(frame, body, machine),
@@ -884,8 +908,8 @@ impl Page {
                 return hints(&all);
             }
         }
-        if self.tab == Tab::Alerts {
-            match self.alerts.hints() {
+        if matches!(self.tab, Tab::Alerts | Tab::Access) {
+            match if self.tab == Tab::Alerts { self.alerts.hints() } else { self.access.hints() } {
                 Ok(line) => return line,
                 Err(more) => all.extend(more),
             }
@@ -911,7 +935,7 @@ impl Page {
         if matches!(self.tab, Tab::Processes | Tab::Programs | Tab::Activity) {
             all.push(("/", "search"));
         }
-        if self.health.error.is_some() || self.unread.is_some() || self.alerts.unread.is_some() || self.unanswered {
+        if self.health.error.is_some() || self.unread.is_some() || self.alerts.unread.is_some() || self.access.unread.is_some() || self.unanswered {
             all.push(("r", "try again"));
         }
         all.push(("Esc", if self.search.text.is_empty() { "back" } else { "show all" }));

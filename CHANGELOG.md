@@ -58,6 +58,9 @@ Each release's section becomes its release notes (see
   which ways, and what happened lately. Ways to be told are added, tested and removed there too.
 - **Adding machines from a terminal.** `hawk add` makes a code, shows the command to install the machine
   with, waits for it, checks its key and puts it in the fleet. `a` does it in the full window.
+- **Sharing machines from a terminal.** `hawk share` gives someone a machine, with what they may do and
+  for how long, `hawk access` lists who has it, and `hawk unshare` takes it back. A machine's page has
+  the same under **Access**.
 - **Fixed on Windows:** no PC could be added with a setup file for many machines. An install that
   failed midway, as it did with `hawk-setup`'s window open since the last one, left the agent
   stopped: now it runs again whatever happens.

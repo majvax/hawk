@@ -697,11 +697,22 @@ impl Fleet {
         self.works(key, time).then_some((id.as_str(), key))
     }
 
+    /// The groups that reach a place, by id. Shares aren't among them.
+    pub fn reaching<'a>(&'a self, place: &'a Place) -> impl Iterator<Item = (&'a str, &'a Group)> {
+        let named = self.groups.iter().filter(|(_, group)| matches!(group.kind, Kind::Group { .. }));
+        named.filter(|(id, group)| self.reaches(id, &group.covers, place)).map(|(id, group)| (id.as_str(), group))
+    }
+
     /// Whether `by` could only propose this at `time`.
     pub fn takes_another(&self, by: &str, time: i64, kind: &str, fields: &[(&str, &str)]) -> bool {
+        self.allows(by, time, kind, fields) == Err(Refused::SecondPerson)
+    }
+
+    /// Whether `by` could do this alone at `time`, or why not.
+    pub fn allows(&self, by: &str, time: i64, kind: &str, fields: &[(&str, &str)]) -> Result<(), Refused> {
         let fields = fields.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect();
         let proposal = Proposal { by: by.into(), time, kind: kind.into(), fields };
-        self.clone().apply(&proposal.change(by, time, self.number + 1), false) == Err(Refused::SecondPerson)
+        self.clone().apply(&proposal.change(by, time, self.number + 1), false)
     }
 
     /// Whether `by` could agree to a proposal at `time`, or drop it.
