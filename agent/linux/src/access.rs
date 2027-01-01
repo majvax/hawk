@@ -61,6 +61,11 @@ pub struct Waiting {
     /// What's new for whom, by address, and the settings as the list has them.
     pub people: BTreeMap<String, String>,
     pub settings: String,
+    /// All of it was taken back since, so it's nothing to show. It holds back
+    /// what it did until its time all the same: given again, it waits by its
+    /// own change, and whatever else there is to get around this doesn't.
+    #[serde(default)]
+    pub gone: bool,
 }
 
 pub struct Access {
@@ -198,6 +203,12 @@ impl Access {
             // Whoever had it can't hold up everyone from here on.
             self.notes.newest = self.notes.newest.min(self.fleet.number);
         }
+        for (waiting, before) in self.notes.waiting.iter_mut().zip(&self.before).filter(|(waiting, _)| !waiting.gone) {
+            let left = self.fleet.gains(before, &self.machine);
+            let settings = Settings::parse(&waiting.settings).unwrap_or_default();
+            waiting.gone = !waiting.people.keys().any(|address| left.people.contains_key(address))
+                && !settings.iter().any(|(key, _)| left.settings.get(key).is_some());
+        }
         let Some(before) = before else { return true };
         let Gains { people, settings } = self.fleet.gains(&before, &self.machine);
         let by = statement::parse(&change.statement, "hawk-fleet-v1").and_then(|fields| self.fleet.address(fields.get("by")?));
@@ -209,6 +220,7 @@ impl Access {
             by: by.unwrap_or("someone who isn't in it any more").to_owned(),
             people: people.into_iter().map(|(address, permissions)| (address, permissions.to_string())).collect(),
             settings: settings.to_string(),
+            gone: false,
         };
         if self.waits(&waiting, now) {
             self.notes.waiting.push(waiting);
@@ -260,6 +272,11 @@ impl Access {
         let joins = !self.notes.joined && self.fleet.machines.get(&self.machine).is_some_and(|listed| listed.key == self.key);
         self.notes.joined |= joins;
         joins
+    }
+
+    /// What waits, and what of it is still to come.
+    pub fn waiting(&self) -> impl Iterator<Item = &Waiting> {
+        self.notes.waiting.iter().filter(|waiting| !waiting.gone)
     }
 
     /// When this one counts; None if that's for someone here to say.
@@ -427,10 +444,15 @@ pub mod tests {
             assert_eq!(self.access.take(vec![change], NOW).len(), 1);
         }
 
+        /// The id of what's shared with somebody.
+        pub fn share_of(with: &Identity) -> String {
+            to_base64(&hawk_client::crypto::sha256(key(with).as_bytes())).replace(['+', '/', '='], "-")
+        }
+
         /// With some of the usual fields replaced.
         pub fn share(&mut self, with: &Identity, permissions: &str, changes: &[(&str, &str)]) {
             let (person, machine) = (key(with), key(&self.machine));
-            let id = to_base64(&hawk_client::crypto::sha256(person.as_bytes())).replace(['+', '/', '='], "-");
+            let id = Self::share_of(with);
             let mut fields = [
                 ("id", id.as_str()),
                 ("machine", "m1"),
@@ -601,8 +623,31 @@ pub mod tests {
         assert_eq!(home.access.who(&person, NOW), Err(TOO_NEW));
         home.share(&guest, "screen.watch", &[]);
         assert_eq!(home.access.who(&person, NOW), Err(TOO_NEW));
-        assert_eq!(home.access.notes.waiting.len(), 2);
+        let shown: Vec<_> = home.access.waiting().map(|waiting| waiting.people["g@example.com"].as_str()).collect();
+        assert_eq!((home.access.notes.waiting.len(), shown), (2, vec!["screen.watch"]), "the first is for nothing now");
         assert!(home.access.who(&person, NOW + 100).is_ok());
+    }
+
+    /// It isn't said to wait any more, and still holds back what it did.
+    #[test]
+    fn what_is_taken_back_is_not_shown() {
+        let mut home = waiting(Takes::Later, Takes::Later);
+        let shown = |home: &Home| home.access.waiting().map(|waiting| waiting.settings.clone()).collect::<Vec<_>>();
+        home.change("settings", &[("id", "home"), ("settings", "+files.enabled=true")]);
+        home.change("settings", &[("id", "home"), ("settings", "+files.enabled=true,+shell.enabled=true")]);
+        assert_eq!(shown(&home), ["+files.enabled=true", "+shell.enabled=true"]);
+        home.change("settings", &[("id", "home"), ("settings", "files.enabled=false,+shell.enabled=true")]);
+        assert_eq!(shown(&home), ["+shell.enabled=true"], "the other one still waits");
+        home.change("settings", &[("id", "home"), ("settings", "+files.enabled=true,+shell.enabled=true")]);
+        assert_eq!(shown(&home), ["+shell.enabled=true", "+files.enabled=true"], "and given again it's new");
+        assert_eq!(home.access.above(NOW).new.len(), 2);
+        // Somebody's, with the longer one given meanwhile.
+        let guest = Identity::generate();
+        home.share(&guest, "screen.watch", &[("until", &(NOW + 1000).to_string())]);
+        home.share(&guest, "screen.watch", &[]);
+        assert_eq!((home.access.waiting().count(), home.access.who(&key(&guest), NOW)), (4, Err(TOO_NEW)));
+        home.change("remove-group", &[("id", &Home::share_of(&guest))]);
+        assert_eq!(home.access.waiting().count(), 2);
     }
 
     #[test]

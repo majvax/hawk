@@ -21,6 +21,9 @@ struct Change {
     by: String,
     people: BTreeMap<String, String>,
     settings: String,
+    /// It was taken back since.
+    #[serde(default)]
+    gone: bool,
 }
 
 /// One of them, to show.
@@ -46,7 +49,7 @@ pub fn read(notes: &str, accept: bool, hours: i64, now: i64) -> Result<Vec<Waiti
         true => "owns the fleet, and may do everything".to_owned(),
         false => format!("gets {}", permissions.replace(',', ", ")),
     };
-    let shown = |Change { number, seen, by, people, settings }| {
+    let shown = |Change { number, seen, by, people, settings, gone: _ }| {
         let lets_nobody_in = people.is_empty();
         let mut lines: Vec<String> =
             people.iter().map(|(person, permissions)| format!("{person} {}", given(permissions))).collect();
@@ -56,7 +59,7 @@ pub fn read(notes: &str, accept: bool, hours: i64, now: i64) -> Result<Vec<Waiti
         let left = (lets_nobody_in || !accept).then(|| (seen + hours * 3600 - now).max(0));
         Waiting { number, by, lines, people, settings, left }
     };
-    Ok(waiting.into_iter().map(shown).collect())
+    Ok(waiting.into_iter().filter(|change| !change.gone).map(shown).collect())
 }
 
 impl Waiting {
@@ -77,6 +80,7 @@ mod tests {
         let notes = r#"{"visits":{},"newest":4,"joined":true,"waiting":[
             {"number":3,"seen":1000,"by":"kim@example.com","people":{"ana@example.com":"files.get@user,screen.watch"},"settings":""},
             {"number":4,"seen":1000,"by":"lou@example.com","people":{"lou@example.com":"*,*@*"},"settings":""},
+            {"number":4,"seen":1000,"by":"kim@example.com","people":{},"settings":"+audio.enabled=true","gone":true},
             {"number":5,"seen":1000,"by":"kim@example.com","people":{},"settings":"+files.enabled=true,+shell.enabled=true"}]}"#;
         let all = read(notes, true, 24, 1000 + 3660).unwrap();
         assert_eq!(all[0].lines, ["ana@example.com gets files.get@user, screen.watch"]);

@@ -121,6 +121,11 @@ public:
         // them.
         std::map<std::string, std::string> people;
         std::string                        settings;
+        // All of it was taken back since, so it's nothing to show. It holds
+        // back what it did until its time all the same: given again, it waits
+        // by its own change, and whatever else there is to get around this
+        // doesn't.
+        bool                               gone = false;
     };
     // The same as the relay is told it.
     struct Told {

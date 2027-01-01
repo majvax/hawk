@@ -208,7 +208,7 @@ void what_waits() {
     check(all.has_value() && all->may_as(may::terminal, {}) && home.access.settle(kNow + 100), "for as long");
     home.share(guest, "power.lock");
     home.share(guest, "screen.watch");
-    check(refuses(home.access.who(guest.name, kNow), "waits a while") && home.access.waiting().size() == 2,
+    check(refuses(home.access.who(guest.name, kNow), "waits a while") && home.access.waiting().size() == 1,
           "taken away it's gone, and given back it's new");
 
     // Out of the fleet, and in again.
@@ -224,6 +224,27 @@ void what_waits() {
     home.access.settle(kNow + 100);
     home.access.take({home.changes.end() - 2, home.changes.end()}, {}, 5);
     check(home.access.waiting().size() == 1 && home.access.waiting()[0].until == kNow - 1000 + 100, "by the fleet's own time then");
+}
+
+void what_is_taken_back() {
+    Home       home;
+    const auto set = [&](const std::string& settings) { home.change("settings", {{"id", "home"}, {"settings", settings}}); };
+    const auto shown = [&] {
+        std::string all;
+        for (const auto& waiting : home.access.waiting()) {
+            all += waiting.settings + ";";
+        }
+        return all;
+    };
+    home.access.go_by({.access = Takes::later, .looser = Takes::later, .wait = 100});
+    set("+files.enabled=true");
+    set("+files.enabled=true,+shell.enabled=true");
+    check(shown() == "+files.enabled=true;+shell.enabled=true;", "both wait");
+    set("files.enabled=false,+shell.enabled=true");
+    check(shown() == "+shell.enabled=true;", "what's taken back isn't said to wait");
+    set("+files.enabled=true,+shell.enabled=true");
+    check(shown() == "+shell.enabled=true;+files.enabled=true;", "given again it's new");
+    check(home.access.above(kNow).fresh.size() == 2, "and none of it counts yet");
 }
 
 // Hands the fleet to `next`, who takes it.
@@ -419,6 +440,7 @@ int main() {
     one_visit(place / "visit");
     what_is_kept(place / "kept");
     what_waits();
+    what_is_taken_back();
     a_new_owner();
     whoever_had_it(place / "owner");
     a_visit_that_waits();

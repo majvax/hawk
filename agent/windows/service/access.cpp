@@ -267,6 +267,7 @@ void Access::take(const std::vector<SignedStatement>& changes, const Each& each,
     std::vector<SignedStatement> fresh;
     const auto                   count = before_.size();
     const auto                   newest = notes_.newest;
+    bool                         news = false;
     for (const auto& change : changes) {
         auto       before = notes_.joined ? std::optional(fleet_->about(machine_)) : std::nullopt;
         const auto owner = fleet_->owner;
@@ -275,6 +276,20 @@ void Access::take(const std::vector<SignedStatement>& changes, const Each& each,
             continue;
         }
         fresh.push_back(change);
+        for (std::size_t i = 0; i < before_.size(); ++i) {
+            auto& waiting = notes_.waiting[i];
+            if (waiting.gone) {
+                continue;
+            }
+            const auto left = fleet_->gains(before_[i], machine_);
+            const auto settings = parse_fleet_settings(waiting.settings).value_or(FleetSettings{});
+            const auto still_there = [](const auto& all) {
+                return [&all](const auto& entry) { return all.contains(entry.first); };
+            };
+            waiting.gone = std::ranges::none_of(waiting.people, still_there(left.people)) &&
+                           std::ranges::none_of(settings, still_there(left.settings));
+            news |= waiting.gone;
+        }
         if (fleet_->owner != owner) {
             // Whoever had it can't hold up everyone from here on.
             notes_.newest = std::min(notes_.newest, fleet_->number);
@@ -289,7 +304,8 @@ void Access::take(const std::vector<SignedStatement>& changes, const Each& each,
                                .by = fleet_->address(fields.has_value() ? field(*fields, "by") : "")
                                          .value_or("someone who isn't in it any more"),
                                .people = {},
-                               .settings = to_string(gains.settings)};
+                               .settings = to_string(gains.settings),
+                               .gone = false};
             for (const auto& [address, permissions] : gains.people) {
                 waiting.people.emplace(address, permissions.to_string());
             }
@@ -306,7 +322,7 @@ void Access::take(const std::vector<SignedStatement>& changes, const Each& each,
         return;
     }
     // First that they wait, or they wouldn't after a restart.
-    if (before_.size() != count || notes_.newest != newest) {
+    if (before_.size() != count || notes_.newest != newest || news) {
         save_notes();
     }
     // They count all the same: some may take something away. What isn't kept
@@ -351,6 +367,9 @@ std::vector<Access::Told> Access::waiting() const {
     const std::lock_guard lock(mutex_);
     std::vector<Told>     all;
     for (const auto& waiting : notes_.waiting) {
+        if (waiting.gone) {
+            continue;
+        }
         const bool accept = !waiting.people.empty() && terms_.access == Takes::here;
         Told       told{.number = waiting.number,
                         .until = accept ? std::nullopt : std::optional(waiting.seen + terms_.wait),

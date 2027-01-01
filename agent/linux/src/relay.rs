@@ -570,7 +570,7 @@ impl Agent {
 
     /// Tells the relay what doesn't count yet, for those who can stop it.
     async fn say_waiting(&self, views: &mut Views, link: &mut Link) -> Result<(), Ended> {
-        let changes: Vec<_> = self.access.notes.waiting.iter().map(|waiting| {
+        let changes: Vec<_> = self.access.waiting().map(|waiting| {
             let people: Vec<_> = waiting.people.keys().take(MOST_PEOPLE).collect();
             json!({
                 "number": waiting.number, "until": self.access.until(waiting), "by": waiting.by, "people": people,
