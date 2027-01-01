@@ -15,6 +15,7 @@ and Opus packets. Decoding and drawing them is the app's job.
 | `src/client.rs` | The connection and its view, kept up across dropped links: what an app talks to |
 | `src/socket.rs`, `src/view.rs` | One connection, and what to do with its events |
 | `src/tls.rs` | Public certificates, or a pinned key |
+| `src/files.rs` | Files to and from a machine, picked up after a dropped link, with the feature `files` |
 | `src/vault.rs` | Secrets in the system's keyring, with the feature `vault` |
 
 How the encryption works is in [docs/003-encryption.md](../docs/003-encryption.md).

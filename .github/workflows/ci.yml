@@ -47,7 +47,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --locked -p hawk-relay -p hawk-update -p hawk-setup
       - run: cargo build --locked -p hawk-relay
-      - run: cargo test --locked -p hawk-client -- --include-ignored
+      - run: cargo test --locked -p hawk-client --features files -- --include-ignored
         env:
           HAWK_RELAY_BIN: target/debug/hawk-relay
       # The Linux agent, with shells opened through that relay, and the screen
@@ -164,7 +164,7 @@ jobs:
           bun run build:setup
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked -p hawk-update -p hawk-setup -p hawk-client
+      - run: cargo test --locked -p hawk-update -p hawk-setup -p hawk-client --features hawk-client/files
       - run: cargo build --locked -p hawk-setup --features gui
       # Without this in its manifest, Windows takes a program called "setup" for
       # an installer and won't start it without an administrator.
@@ -288,6 +288,8 @@ jobs:
         run: |
           CARGO_TARGET_DIR=build/rust cargo test --locked --release -p hawk-bridge -- \
             --include-ignored --skip video::windows
+          CARGO_TARGET_DIR=build/rust cargo test --locked --release -p hawk-client --features files,vault --lib -- \
+            --include-ignored
       - name: It needs no Visual C++ runtime
         shell: bash
         run: |
