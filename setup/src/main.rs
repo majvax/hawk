@@ -57,6 +57,7 @@ mod windows;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
 use crate::release::Overrides;
@@ -141,6 +142,10 @@ enum InstallPart {
         /// fleet already stays in it.
         #[arg(long, value_name = "FILE", conflicts_with_all = ["relay", "pins", "code"])]
         setup_file: Option<PathBuf>,
+        /// What this PC is for, which fills in the settings below that aren't given. As
+        /// recommended on a new machine; a repair keeps what's set.
+        #[arg(long, value_parser = profiles())]
+        profile: Option<&'static recommended::Profile>,
         /// What the machine may do about updates on its own.
         #[arg(long, value_enum)]
         updates: Option<Policy>,
@@ -258,6 +263,12 @@ enum InstallPart {
         #[command(flatten)]
         source: SourceArgs,
     },
+}
+
+/// The names a PC's `--profile` takes, each with what it is.
+fn profiles() -> impl TypedValueParser<Value = &'static recommended::Profile> {
+    let names = recommended::PROFILES.iter().map(|one| PossibleValue::new(one.name).help(one.about));
+    PossibleValuesParser::new(names).map(|name| recommended::Profile::named(&name).expect("it's one of them"))
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -494,7 +505,7 @@ fn unsupported(what: &str) -> String {
 fn install(part: InstallPart, report: &Report) -> Result<(), String> {
     match part {
         #[cfg(windows)]
-        InstallPart::Agent { relay, pins, code, setup_file, updates, files, shell, system, screens, clipboard, loosen_from_afar, new_access, wait, unsigned_from, source } => {
+        InstallPart::Agent { relay, pins, code, setup_file, profile, updates, files, shell, system, screens, clipboard, loosen_from_afar, new_access, wait, unsigned_from, source } => {
             let (relay, pins, code, at_first) = match setup_file {
                 None => (relay, pins, code, recommended::Said::new()),
                 Some(path) => {
@@ -523,6 +534,7 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                     relay,
                     pins,
                     code,
+                    profile,
                     settings: chosen.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?.to_owned()))).collect(),
                     at_first,
                     overrides: source.overrides(),

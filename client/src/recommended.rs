@@ -115,6 +115,70 @@ pub const CHOICES: &[Choice] = &[
     },
 ];
 
+/// What a machine is for: it fills its settings in, and is nothing more. The
+/// machine only ever knows of the settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Profile {
+    /// For a command line.
+    pub name: &'static str,
+    pub label: &'static str,
+    pub about: &'static str,
+    /// Where it's otherwise than Hawk recommends.
+    pub values: &'static [(&'static str, &'static str)],
+}
+
+pub const PROFILES: &[Profile] = &[
+    Profile {
+        name: "recommended",
+        label: "Recommended",
+        about: "Its screen, mouse and keyboard, and little else.",
+        values: &[],
+    },
+    Profile {
+        name: "personal",
+        label: "Personal",
+        about: "Your own computer: its terminals and files too.",
+        values: &[("shell.enabled", "true"), ("files.enabled", "true")],
+    },
+    Profile {
+        name: "server",
+        label: "Server",
+        about: "One with nobody at it: terminals as System and files too, and its fleet can turn on more, a day later.",
+        values: &[("shell.enabled", "true"), ("shell.system", "true"), ("files.enabled", "true"), ("remote.loosen", "wait")],
+    },
+    Profile {
+        name: "family",
+        label: "Family PC",
+        about: "Someone else's, that you help with: as recommended, but it updates by itself, and people you share it with wait a day.",
+        values: &[("update.policy", "auto"), ("remote.access", "wait")],
+    },
+];
+
+impl Profile {
+    pub fn named(name: &str) -> Option<&'static Self> {
+        PROFILES.iter().find(|one| one.name == name)
+    }
+
+    /// What it says itself. Where that's stricter than Hawk, a relay may be
+    /// stricter still.
+    pub fn own(&self, relay: &Said) -> Said {
+        let value = |(key, value): &(&str, &str)| {
+            let choice = CHOICES.iter().find(|choice| choice.key == *key)?;
+            let mut at = choice.place(value)?;
+            if at > choice.hawk() {
+                at = at.max(choice.recommended(relay));
+            }
+            Some(((*key).to_owned(), choice.values[at].value.to_owned()))
+        };
+        self.values.iter().filter_map(value).collect()
+    }
+
+    /// Every setting: the rest is as recommended.
+    pub fn settings(&self, relay: &Said) -> Said {
+        recommended(relay).into_iter().chain(self.own(relay)).collect()
+    }
+}
+
 /// Something that lets people do more than is recommended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Looser {
@@ -211,6 +275,18 @@ mod tests {
             let now: Said = recommended(&Said::new()).into_iter().chain(said(&case["now"])).collect();
             let found = looser(&now, &relay).into_iter().map(|one| serde_json::json!([one.key, one.recommended, one.by_relay]));
             assert_eq!(Json::Array(found.collect()), case["looser"], "{name}");
+        }
+        let profiles = examples["profiles"].as_array().unwrap();
+        assert_eq!(profiles.len(), PROFILES.len());
+        for (one, theirs) in PROFILES.iter().zip(profiles) {
+            assert_eq!([one.name, one.label, one.about], ["name", "label", "about"].map(|name| theirs[name].as_str().unwrap()));
+            let values: Said = one.values.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect();
+            assert!(values.iter().all(|(key, value)| can_be(key, value)));
+            assert_eq!(values, said(&theirs["values"]), "{}", one.name);
+        }
+        for case in examples["profileCases"].as_array().unwrap() {
+            let profile = Profile::named(case["profile"].as_str().unwrap()).unwrap();
+            assert_eq!(profile.settings(&said(&case["relay"])), said(&case["settings"]), "{}", case["name"]);
         }
     }
 }

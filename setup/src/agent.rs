@@ -18,7 +18,7 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
 use crate::agent_config::{self, UpdateSettings};
 use crate::probe::{self, RelayAddress};
-use crate::recommended::{self, CHOICES, Said};
+use crate::recommended::{self, CHOICES, Profile, Said};
 use crate::release::{Overrides, Release, Staging};
 use crate::report::Report;
 use crate::setup_contents;
@@ -677,6 +677,8 @@ pub struct InstallOptions {
     pub relay: Option<String>,
     pub pins: Vec<String>,
     pub code: Option<String>,
+    /// What this PC is for, which fills in every setting that wasn't chosen.
+    pub profile: Option<&'static Profile>,
     /// What was chosen, by the names the config has (client/src/recommended.rs).
     /// The rest stays as the config says, and on a new machine it's as
     /// recommended.
@@ -774,6 +776,10 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     if is_new {
         agent_config::choose(&mut config, &recommended::recommended(&by_relay));
         agent_config::choose(&mut config, &options.at_first);
+    }
+    if let Some(profile) = options.profile {
+        agent_config::choose(&mut config, &profile.settings(&by_relay));
+        report.detail(format!("What it's for: {}", profile.label));
     }
     agent_config::choose(&mut config, &options.settings);
     write_atomically(&config_path(), &config.to_string())?;

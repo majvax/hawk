@@ -92,6 +92,8 @@ fn install_agent(app: AppHandle, form: AgentForm) -> Result<(), String> {
             relay: Some(form.relay),
             pins,
             code: Some(form.code).filter(|code| !code.trim().is_empty()),
+            // The window shows what it fills in, and has it in those.
+            profile: None,
             settings: form.settings,
             // The window shows what the setup file says, and has it in those.
             at_first: Said::new(),
