@@ -27,6 +27,26 @@ parse, an unknown value, or the same table written twice turns that
 feature **off**, and the log says why
 (`C:\ProgramData\HawkAgent\hawk-agent.log`, lines starting `config:`).
 
+## At the machine
+
+What your [fleet](/docs/fleets#settings) sets counts more than this file. To see what really
+applies, and who decided it:
+
+```sh
+hawk-setup status
+sudo hawk-agent status
+```
+
+The first is for Windows, as an administrator; the second for Linux. Both say, for example,
+`Terminals and scripts: On (set by Paris)`.
+
+On Windows, `hawk-setup`'s window shows it too, under **Change relay, features or enroll again**:
+
+![What this PC allows, in hawk-setup's window: terminals are on, set by the fleet Paris, which says how to decide it here](images/setup-by-fleet.png)
+
+Whoever is at the machine has the last word on what lets people do more: with **Turning these on
+from afar** on **Never**, what the fleet turned on no longer counts. What it turned off stays off.
+
 ## On Linux
 
 A [Linux machine](/docs/machine#linux-machines) has the same file, with the

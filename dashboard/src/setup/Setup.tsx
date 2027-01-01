@@ -11,6 +11,7 @@ import { Fragment, type FormEvent, type JSX, type ReactNode, useCallback, useEff
 import { ProfilePicker } from "../pages/ProfilePicker.js";
 import { CHOICES, type Said, looser, nameOf, profileNamed, profileOf, settingsOf, stricter } from "../recommended.js";
 import { Alert, ConfirmButton, Corners, Dot, Logo, Segmented, Tag, type Tone, errorMessage } from "../ui.js";
+import { type ByFleet, asShown, counting, withFleets } from "./byFleet.js";
 import { type Waiting, told } from "./waits.js";
 
 interface ServiceStatus {
@@ -29,6 +30,7 @@ interface Status {
     relay: string | null;
     // By the names the config has (recommended.ts).
     settings: Said;
+    by_fleet: Record<string, ByFleet>;
   };
   status_text: string | null;
   app: string | null;
@@ -250,7 +252,9 @@ function Home({
     );
   };
 
-  const more = looser(agent.settings, {});
+  const more = looser(withFleets(agent.settings, agent.by_fleet), {});
+  const byFleet = counting(agent.settings, agent.by_fleet);
+  const fleetsOf = [...new Set(more.flatMap(({ key }) => byFleet[key]?.by ?? []))];
   const linked = agent.status?.state === "connected" || agent.status?.state === "enrolled";
   const tone: Tone = agent.service !== "running" ? "err" : linked ? "ok" : "warn";
 
@@ -277,6 +281,7 @@ function Home({
               {more.length === 0
                 ? "No more than recommended"
                 : `More than recommended: ${more.map(({ label }) => label.toLowerCase()).join(", ")}`}
+              {fleetsOf.length > 0 && `. Some of it is set by ${fleetsOf.join(" and ")}`}
             </dd>
           </dl>
           {status.waiting.length > 0 && <Waits waiting={status.waiting} onAccepted={onChange} />}
@@ -507,7 +512,10 @@ function MachineForm({
   const byFile = from?.settings ?? {};
   const hasFile = Object.keys(byFile).length > 0;
   const ready = checks !== null && checks.every((item) => item.ok);
-  const more = looser(form.settings, byRelay);
+  // The fleet's count, whatever is picked here.
+  const byFleet = counting(form.settings, status.agent.by_fleet);
+  const now = withFleets(form.settings, status.agent.by_fleet);
+  const more = looser(now, byRelay);
   const [picked, setPicked] = useState(hasFile ? FILE : "recommended");
 
   if (step === "profile") {
@@ -583,16 +591,23 @@ function MachineForm({
             onPick={(profile) => profile !== undefined && set({ settings: settingsOf(profile, byRelay) })}
           />
         </div>
-        {CHOICES.filter(({ key }) => key !== "shell.system" || form.settings["shell.enabled"] === "true").map(({ key, label }) => (
+        {CHOICES.filter(({ key }) => key !== "shell.system" || now["shell.enabled"] === "true").map(({ key, label }) => (
           <div key={key} className="field">
             <span className="label">{label}</span>
             <Segmented
               label={label}
               options={optionsOf(key)}
-              value={form.settings[key] ?? ""}
+              value={now[key] ?? ""}
+              disabled={byFleet[key] !== undefined}
               onChange={(value) => set({ settings: { ...form.settings, [key]: value } })}
             />
             <span className="field-hint">{HINTS[key]}</span>
+            {byFleet[key] !== undefined && (
+              <span className="setup-opens">
+                Set by {byFleet[key].by}, and changed on the dashboard's Fleets page.
+                {byFleet[key].looser && " To decide it here, pick “Never” under “Turning these on from afar”."}
+              </span>
+            )}
             {more
               .filter((one) => one.key === key)
               .map((one) => (
@@ -628,6 +643,7 @@ function MachineForm({
                 <li key={key}>
                   <strong>
                     {label}: {name.toLowerCase()}
+                    {byFleet[key] !== undefined && `, set by ${byFleet[key].by}`}
                   </strong>
                   <span>{opens}</span>
                 </li>
@@ -639,7 +655,11 @@ function MachineForm({
           <button type="button" className="btn btn-ghost" onClick={() => setStep("choose")}>
             Back
           </button>
-          <button type="button" className="btn btn-primary" onClick={() => onInstall(form)}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => onInstall({ ...form, settings: asShown(form.settings, status.agent.by_fleet) })}
+          >
             {installed ? "Apply" : "Install"}
           </button>
         </div>

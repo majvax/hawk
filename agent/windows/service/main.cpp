@@ -373,6 +373,29 @@ struct ServiceStatus {
 };
 
 const std::filesystem::path kStatusPath = R"(C:\ProgramData\HawkAgent\status.json)";
+const std::filesystem::path kByFleetPath = R"(C:\ProgramData\HawkAgent\by-fleet.json)";
+
+// All of it or none: hawk-setup may be reading it.
+bool ReplaceText(const std::filesystem::path& path, std::string_view text) {
+    auto temporary = path;
+    temporary += L".tmp";
+    {
+        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+        if (!file || !(file << text) || !file.flush()) {
+            return false;
+        }
+    }
+    return MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != FALSE;
+}
+
+// Says what the fleets decide here, for whoever is at this PC.
+void KeepByFleets(const svc::MachineConfig& config) {
+    static std::string kept;
+    auto               said = svc::by_fleets(config);
+    if (said != kept && ReplaceText(kByFleetPath, said)) {
+        kept = std::move(said);
+    }
+}
 
 void WriteStatus(std::string_view state, std::string_view detail = {}) {
     const ServiceStatus status{.state = std::string(state),
@@ -385,16 +408,7 @@ void WriteStatus(std::string_view state, std::string_view detail = {}) {
     if (!json.has_value()) {
         return;
     }
-    auto temporary = kStatusPath;
-    temporary += L".tmp";
-    {
-        std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-        if (!file) {
-            return;
-        }
-        file << *json;
-    }
-    MoveFileExW(temporary.c_str(), kStatusPath.c_str(), MOVEFILE_REPLACE_EXISTING);
+    static_cast<void>(ReplaceText(kStatusPath, *json));
 }
 
 // What one connection authenticates with. A pending enrollment code wins
@@ -1014,6 +1028,7 @@ void Settle(Connection& connection) {
     connection.access.settle();
     ReportWaiting(connection);
     const auto next = svc::within(connection.file, connection.access.above());
+    KeepByFleets(next);
     connection.updater.follow(next.update);
     if (RunsOtherwise(connection.config, next)) {
         connection.settled = false;
@@ -1538,6 +1553,7 @@ void RelayLoop(const std::stop_token& stop_token, std::atomic<net::WebSocketClie
         Tighten(file, access.above());
         access.go_by(svc::terms(file));
         auto       next = svc::within(file, access.above());
+        KeepByFleets(next);
         const bool same = built && next.metrics.enabled == config.metrics.enabled &&
                           next.metrics.history_days == config.metrics.history_days;
         built = true;
@@ -1858,7 +1874,7 @@ int RemoveIdentity() {
     }
     static constexpr std::array kFiles{L"machine.txt",    L"fleet.jsonl",    L"access.json", L"accepted", L"enroll-code.txt",
                                        L"relay-pins.txt", L"credential.bin", L"status.json",
-                                       L"alerts.json"};
+                                       L"by-fleet.json", L"alerts.json"};
     const std::filesystem::path data = R"(C:\ProgramData\HawkAgent)";
     for (const auto* file : kFiles) {
         std::error_code ignored;

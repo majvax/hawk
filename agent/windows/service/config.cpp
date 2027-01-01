@@ -3,6 +3,7 @@
 #include "common/clipboard_pipe.hpp"
 #include "win_util.hpp"
 
+#include <glaze/json.hpp>
 #include <glaze/toml.hpp>
 #include <spdlog/spdlog.h>
 
@@ -866,6 +867,23 @@ constexpr std::array kSettings{
 };
 
 // How far on a choice is, or a number.
+// See by_fleets().
+struct ByFleet {
+    std::string value;
+    std::string by;
+    bool        looser = false;
+};
+
+[[nodiscard]] std::string in_words(const SettingValue& value) {
+    if (const auto* on = std::get_if<bool>(&value)) {
+        return *on ? "true" : "false";
+    }
+    if (const auto* number = std::get_if<std::uint64_t>(&value)) {
+        return std::to_string(*number);
+    }
+    return std::get<std::string>(value);
+}
+
 [[nodiscard]] std::uint64_t how_far(const Setting& setting, const SettingValue& value) {
     const auto* number = std::get_if<std::uint64_t>(&value);
     return number != nullptr ? *number : place(setting.choices, value);
@@ -989,6 +1007,21 @@ MachineConfig within(const MachineConfig& file, const Above& above) {
         }
     }
     return config;
+}
+
+std::string by_fleets(const MachineConfig& config) {
+    std::map<std::string, ByFleet> said;
+    for (const auto& [key, fleet] : config.fleets) {
+        const Setting* setting = find_setting(key);
+        if (setting == nullptr) {
+            continue;
+        }
+        const auto value = setting->value(config);
+        said.emplace(key, ByFleet{.value = in_words(value),
+                                  .by = fleet,
+                                  .looser = setting->afar == Afar::stricter && value == loosest(*setting)});
+    }
+    return glz::write_json(said).value_or("{}");
 }
 
 ConfigChanges onwards(const MachineConfig& file, const Above& above) {

@@ -3,6 +3,7 @@
 //! settings and keys in ProgramData (readable and writable by SYSTEM and
 //! administrators only).
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1103,7 +1104,36 @@ pub struct Summary {
     /// Whether the settings below could be read: that takes an administrator.
     pub settings_read: bool,
     pub relay: Option<String>,
+    /// As the PC's own config has them.
     pub settings: Said,
+    /// What its fleets decide of them, which counts instead.
+    pub by_fleet: BTreeMap<String, ByFleet>,
+}
+
+/// A setting a fleet decides, as the agent keeps it (by_fleets in
+/// agent/windows/service/config.hpp).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ByFleet {
+    pub value: String,
+    /// The fleet's name.
+    pub by: String,
+    /// It lets people do more, and only counts while this PC takes that from afar.
+    pub looser: bool,
+}
+
+impl Summary {
+    /// What the PC goes by, a line for each.
+    pub fn allows(&self) -> Vec<String> {
+        let said = self.by_fleet.iter().map(|(key, said)| (key.clone(), said.value.clone()));
+        let now = self.settings.clone().into_iter().chain(said).collect();
+        let by = self.by_fleet.iter().map(|(key, said)| (key.clone(), said.by.clone())).collect();
+        recommended::in_lines(&now, &by)
+    }
+}
+
+fn by_fleet() -> BTreeMap<String, ByFleet> {
+    let said = fs::read_to_string(data_dir().join("by-fleet.json")).ok();
+    said.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
 }
 
 pub fn summary() -> Summary {
@@ -1116,6 +1146,7 @@ pub fn summary() -> Summary {
         settings_read: config.is_some(),
         relay: config.as_ref().and_then(agent_config::relay_url),
         settings: config.as_ref().map(agent_config::chosen).unwrap_or_default(),
+        by_fleet: by_fleet(),
     }
 }
 
