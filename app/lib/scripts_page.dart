@@ -1738,8 +1738,8 @@ class _GroupEntryState extends State<_GroupEntry> {
     }
     final (lines, before) = lastLines(result.output, _previewLines);
     if (lines.isNotEmpty) return _Output([if (before > 0 || result.cut) '…', ...lines].join('\n'));
-    final heard = result.phase != Phase.refused && result.phase != Phase.left && result.bucket != Bucket.running;
-    final silent = result.loaded && heard;
+    const never = {Phase.refused, Phase.failed, Phase.left};
+    final silent = result.loaded && !never.contains(result.phase) && result.bucket != Bucket.running;
     return silent ? _note('It printed nothing.') : const SizedBox.shrink();
   }
 
