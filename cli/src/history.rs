@@ -28,7 +28,7 @@ use crate::link::Link;
 use crate::machines::clean;
 use crate::results::{Bucket, Outcome, Phase, report, summary, to_json};
 use crate::run::{Driver, Until, confirm, count, language_name};
-use crate::runner::{Order, Runner};
+use crate::runner::{Order, Runner, op};
 use crate::times;
 
 /// How many copies are read at a time.
@@ -137,7 +137,7 @@ impl Past {
 }
 
 /// How one machine, or a copy of what it said, tells of a run.
-fn outcome(machine: &Machine, run: &Value) -> Option<Outcome> {
+pub fn outcome(machine: &Machine, run: &Value) -> Option<Outcome> {
     let number = |name: &str| run[name].as_i64();
     Some(Outcome {
         code: number("code"),
@@ -414,7 +414,7 @@ pub async fn leave(link: &Link, order: &Order, machines: &[(&Machine, &Mailbox)]
     all
 }
 
-fn may_ask(machine: &Machine) -> bool {
+pub fn may_ask(machine: &Machine) -> bool {
     machine.online && !machine.single_view && !machine.scripts.is_empty() && machine.permissions.has_as_any(may::SCRIPTS)
 }
 
@@ -424,12 +424,13 @@ pub async fn ask(link: &mut Link, all: Vec<Past>) -> Result<Vec<Past>, String> {
     if machines.is_empty() {
         return Ok(all);
     }
-    let runner = Runner::list(&machines.iter().collect::<Vec<_>>(), Instant::now());
+    let question = |machine| (machine, vec![(op::RUNS, json!({ "id": "runs" }), Vec::new())]);
+    let runner = Runner::asking("runs", machines.iter().map(question).collect(), Instant::now());
     let followed = Driver::new(link, runner, Until::Left, Vec::new()).follow(false, false).await?;
     if followed.left {
         return Err("nothing was asked any further".into());
     }
-    Ok(with_told(all, &machines, followed.runner.listed()))
+    Ok(with_told(all, &machines, followed.runner.answers()))
 }
 
 fn with_told(mut all: Vec<Past>, machines: &[Machine], told: Vec<(Outcome, Vec<Value>)>) -> Vec<Past> {

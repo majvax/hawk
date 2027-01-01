@@ -48,6 +48,10 @@ Each release's section becomes its release notes (see
 - **Earlier scripts from a terminal, and for machines that are off.** `hawk run --wait 1d` leaves a
   script for those until they're back. `hawk runs` lists what you ran and what still waits, shows
   what it printed, stops it or takes it back.
+- **Schedules from a terminal.** `hawk schedule new web-1 db backup.sh --every day --at 03:00` has
+  machines run a script by themselves. `hawk schedules` lists them, with when each is next and how
+  it went last, and `hawk schedule` shows, changes, pauses and removes one. In `hawk`'s full window,
+  they're behind `h` and then `s`.
 - **Files from a terminal.** `hawk send office report.pdf photos` puts files and folders in a
   machine's drop folder, `hawk get` fetches them and `hawk files` lists them. They go on where they
   were after a dropped connection.

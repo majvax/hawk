@@ -33,6 +33,8 @@ use crate::machines::{HEADER, cells, clean, no_terminal};
 use crate::page::{Page, Say, can_look};
 use crate::pick::Pick;
 use crate::run::{self, Saved};
+use crate::schedule_page::Schedules;
+use crate::schedules::{self, Act};
 use crate::runs::{self, Runs, Told};
 use crate::sharing::{self, Desk, Signer};
 use crate::shell::{self, Ended, Wanted};
@@ -45,7 +47,7 @@ const REDRAW: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
 struct Screen {
-    chosen: TableState,
+    at: TableState,
     /// The machine the cursor is on: others come and go around it.
     on: Option<String>,
     /// Those to run a script on together.
@@ -56,6 +58,8 @@ struct Screen {
     /// Likewise.
     fleets: Option<Fleets>,
     runs: Option<Runs>,
+    /// Over those, which they're reached from.
+    schedules: Option<Schedules>,
     /// Instead of any of those.
     pick: Option<Pick>,
     /// Or of any of them.
@@ -104,14 +108,20 @@ impl Screen {
     /// Keeps the cursor on its machine, or near where it was.
     fn settle(&mut self, found: &[&Machine]) {
         let at = self.on.as_ref().and_then(|on| found.iter().position(|machine| machine.id == *on));
-        let at = at.or_else(|| Some(self.chosen.selected().unwrap_or(0).min(found.len().checked_sub(1)?)));
-        self.chosen.select(at);
+        let at = at.or_else(|| Some(self.at.selected().unwrap_or(0).min(found.len().checked_sub(1)?)));
+        self.at.select(at);
         self.on = at.map(|at| found[at].id.clone());
     }
 
     fn step(&mut self, found: &[&Machine], by: isize) {
-        step(&mut self.chosen, found.len(), by);
-        self.on = self.chosen.selected().map(|at| found[at].id.clone());
+        step(&mut self.at, found.len(), by);
+        self.on = self.at.selected().map(|at| found[at].id.clone());
+    }
+
+    /// Those that are ticked, or else the one the cursor is on.
+    fn chosen(&self, machines: &[Machine]) -> Vec<String> {
+        let has = |machine: &&Machine| if self.ticked.is_empty() { self.on.as_ref() == Some(&machine.id) } else { self.ticked.contains(&machine.id) };
+        machines.iter().filter(has).map(|machine| machine.id.clone()).collect()
     }
 
     fn key(&mut self, key: KeyEvent, machines: &[Machine]) -> Effect {
@@ -134,6 +144,13 @@ impl Screen {
                 self.fleets = None;
             }
             return Effect::None;
+        }
+        if let Some(schedules) = &mut self.schedules {
+            let Some(effect) = schedules.key(key.code, machines) else { return Effect::None };
+            if effect == Effect::None {
+                self.schedules = None;
+            }
+            return effect;
         }
         if let Some(runs) = &mut self.runs {
             let Some(effect) = runs.key(key.code) else { return Effect::None };
@@ -182,10 +199,7 @@ impl Screen {
                 }
                 self.step(&found, 1);
             }
-            KeyCode::Char('s') => {
-                let ticked: Vec<_> = machines.iter().filter(|one| self.ticked.contains(&one.id)).map(|one| one.id.clone()).collect();
-                return Effect::Pick(if ticked.is_empty() { vec![machine.id.clone()] } else { ticked });
-            }
+            KeyCode::Char('s') => return Effect::Pick(self.chosen(machines)),
             KeyCode::Esc => self.ticked.clear(),
             KeyCode::Char('a') => return Effect::New,
             KeyCode::Char('f') => return Effect::Fleets(None),
@@ -220,13 +234,15 @@ impl Screen {
             _ if self.choose.is_some() => self.choose.iter_mut().for_each(|choose| choose.draw(frame, body)),
             (Some(pick), _, _) => pick.draw(frame, body),
             _ if self.fleets.is_some() => self.fleets.iter_mut().for_each(|fleets| fleets.draw(frame, body, seen.machines, seen.now)),
+            _ if self.schedules.is_some() => self.schedules.iter_mut().for_each(|all| all.draw(frame, body, seen.machines, seen.now)),
             _ if self.runs.is_some() => self.runs.iter_mut().for_each(|runs| runs.draw(frame, body, seen.now)),
             (None, Some(page), Some(machine)) => page.draw(frame, body, machine, seen.now),
             _ => self.draw_machines(frame, body, seen),
         }
         let on_fleets = self.fleets.as_ref().and_then(|fleets| fleets.note.as_ref());
         let on_runs = self.runs.as_ref().and_then(|runs| runs.note.as_ref());
-        let note = self.note.as_ref().or(on_fleets).or(on_runs).or_else(|| self.page.as_ref()?.note.as_ref());
+        let on_schedules = self.schedules.as_ref().and_then(|schedules| schedules.note.as_ref());
+        let note = self.note.as_ref().or(on_fleets).or(on_schedules).or(on_runs).or_else(|| self.page.as_ref()?.note.as_ref());
         let note = match (note, seen.state) {
             (Some(note), _) => Span::styled(note.as_str(), WARN),
             (None, State::Lost(reason)) => Span::styled(format!("Trying again: {reason}"), WARN),
@@ -237,6 +253,7 @@ impl Screen {
             _ if self.choose.is_some() => self.choose.as_ref().map(Choose::hints).unwrap_or_default(),
             (Some(_), _, _) => Pick::hints(),
             _ if self.fleets.is_some() => self.fleets.as_ref().map(Fleets::hints).unwrap_or_default(),
+            _ if self.schedules.is_some() => self.schedules.as_ref().map(Schedules::hints).unwrap_or_default(),
             _ if self.runs.is_some() => self.runs.as_ref().map(Runs::hints).unwrap_or_default(),
             (None, Some(page), Some(machine)) => page.hints(machine),
             _ => self.hints(seen, keys.width),
@@ -297,7 +314,7 @@ impl Screen {
             .header(Row::new(HEADER).style(DIM))
             .column_spacing(2)
             .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
-        frame.render_stateful_widget(table, area, &mut self.chosen);
+        frame.render_stateful_widget(table, area, &mut self.at);
     }
 
     /// From something that had the machine to itself.
@@ -394,6 +411,11 @@ impl Around<'_> {
                 (Fetched::Done { machine, doing, done }, _, _) => self.done(screen, &machine, doing, done),
                 (Fetched::Activity { machine, page: events }, Some(page), _) if page.machine == machine => page.happened(events),
                 (Fetched::Saved(saved), _, Some(pick)) => pick.loaded(saved),
+                (Fetched::Saved(saved), _, None) => {
+                    if let Some(schedules) = &mut screen.schedules {
+                        schedules.loaded(saved);
+                    }
+                }
                 (Fetched::Code { machine, checked }, Some(page), _) if page.machine == machine => page.code(checked),
                 (Fetched::Recommended { machine, said }, Some(page), _) if page.machine == machine => page.recommends(&said),
                 (Fetched::Access { machine, mut answer }, page, _) => {
@@ -567,9 +589,13 @@ impl Around<'_> {
         self.link.client.stop();
     }
 
-    fn pick(&self, machines: Vec<String>) -> Pick {
+    fn saved(&self) {
         let (api, identity, fetch) = (Arc::clone(&self.link.api), self.link.identity.clone(), self.fetch.clone());
         self.runtime.spawn(async move { fetch.send(Fetched::Saved(run::saved(&api, &identity).await)) });
+    }
+
+    fn pick(&self, machines: Vec<String>) -> Pick {
+        self.saved();
         let chosen: Vec<_> = machines.iter().filter_map(|id| self.link.machine(id)).collect();
         let names = chosen.iter().map(|machine| clean(&machine.name)).collect();
         let off = chosen.iter().filter(|machine| !machine.online).map(|machine| clean(&machine.name)).collect();
@@ -637,6 +663,12 @@ fn main_loop(runtime: &Runtime, link: &mut Link, terminal: &mut DefaultTerminal)
             Input::Key(key) if key.kind != KeyEventKind::Release => screen.key(key, &link.machines),
             _ => Effect::None,
         };
+        let effect = if effect == Effect::Schedules {
+            screen.schedules = Some(Schedules::new(screen.chosen(&link.machines)));
+            Effect::Schedule(Act::Look)
+        } else {
+            effect
+        };
         match effect {
             Effect::None => {}
             Effect::Quit => return Ok(()),
@@ -686,6 +718,16 @@ fn main_loop(runtime: &Runtime, link: &mut Link, terminal: &mut DefaultTerminal)
                 *terminal = start().map_err(broken)?;
                 screen.back();
             }
+            Effect::Schedules => {}
+            Effect::Schedule(act) => {
+                let Some(schedules) = &mut screen.schedules else { continue };
+                ratatui::try_restore().map_err(broken)?;
+                around.link.client.stop();
+                schedules.told(runtime.block_on(schedules::act(around.link, act)));
+                *terminal = start().map_err(broken)?;
+                screen.back();
+            }
+            Effect::Saved => around.saved(),
             Effect::Show(run) => {
                 ratatui::try_restore().map_err(broken)?;
                 let shown = around.as_command(async |link| history::show(link, Some(&run), true, false).await.map(drop));

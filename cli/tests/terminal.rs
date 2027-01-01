@@ -583,7 +583,8 @@ async fn earlier_runs_through_a_real_relay() {
     assert!(!prints(&world, &["runs"]).contains(run));
     until(&world, &["runs", "--ask"], "Running");
     let mut person = Person::start(world.hawk(&["runs", "show", run]));
-    person.sees("on");
+    // What it printed, not its name.
+    person.sees("on\r\n");
     person.types("\x03");
     person.ends_with(130);
     let stopped = world.said(&["runs", "stop", run], "");
@@ -647,6 +648,116 @@ async fn earlier_runs_through_a_real_relay() {
 }
 
 /// To a machine's folder and back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
+async fn schedules_through_a_real_relay() {
+    let mut world = World::signed_in().await;
+    let prints = |world: &World, arguments: &[&str]| text(&world.said(arguments, "").stdout);
+    let shown = |world: &World, name: &str| -> Value { serde_json::from_str(&prints(world, &["schedule", "show", name, "--json"])).unwrap() };
+    assert!(text(&world.said(&["schedules"], "").stderr).contains("None of the machines"));
+
+    // One that comes within a bit more than a minute.
+    let soon = jiff::Zoned::now() + Duration::from_secs(75);
+    let script = world.folder.join("backup.sh");
+    // More than goes in one part.
+    std::fs::write(&script, format!("echo backed''up\n# {}\n", "x".repeat(40_000))).unwrap();
+    let script = script.to_str().unwrap().to_owned();
+    let at = format!(":{:02}", soon.minute());
+    let made = world.said(&["schedule", "new", "this-pc", "server", &script, "--every", "hour", "--at", &at, "--name", "Hourly"], "");
+    assert!(made.status.success() && text(&made.stderr).contains("server: next "), "{made:?}");
+
+    let wrong = world.said(&["schedule", "new", "this-pc", "-c", "true", "--every", "5h"], "");
+    assert!(!wrong.status.success() && text(&wrong.stderr).contains("isn't how often"), "{wrong:?}");
+    let made = world.said(&["schedule", "new", "this-pc", "-c", "echo weekly", "--every", "mon,thu", "--at", "07:30", "--skip-missed"], "");
+    assert!(made.status.success(), "{made:?}");
+    let listed = prints(&world, &["schedules"]);
+    for expected in ["Hourly", "server, this-pc", "echo weekly", "Mon, Thu at 07:30"] {
+        assert!(listed.contains(expected), "{expected:?} in {listed}");
+    }
+
+    // Changed: its time, its script and its machines, and nothing else.
+    let weekly = shown(&world, "echo weekly");
+    assert_eq!((&weekly["script"], &weekly["missedRuns"]), (&json!("echo weekly"), &json!(false)));
+    assert!(!world.said(&["schedule", "change", "echo weekly"], "").status.success());
+    let changes = ["schedule", "change", "echo weekly", "--every", "month", "--day", "31", "--script", "-", "--name", "Monthly", "--add", "server", "--drop", "this-pc"];
+    let changed = world.said(&changes, "echo monthly\n");
+    assert!(changed.status.success() && text(&changed.stderr).contains("this-pc: removed"), "{changed:?}");
+    let monthly = shown(&world, "monthly");
+    assert_eq!((&monthly["schedule"], &monthly["script"], &monthly["missedRuns"]), (&weekly["schedule"], &json!("echo monthly\n"), &json!(false)));
+    assert_eq!((&monthly["when"]["day"], &monthly["when"]["hour"], &monthly["when"]["minute"]), (&json!(31), &json!(7), &json!(30)));
+    assert_eq!(monthly["machines"].as_array().unwrap().iter().map(|one| &one["machine"]).collect::<Vec<_>>(), ["server"]);
+
+    let paused = world.said(&["schedule", "pause", "Monthly"], "");
+    assert!(paused.status.success() && text(&paused.stderr).contains("server: paused"), "{paused:?}");
+    assert!(shown(&world, "Monthly")["machines"][0]["next"].is_null());
+    let resumed = world.said(&["schedule", "resume", "Monthly"], "");
+    assert!(resumed.status.success() && text(&resumed.stderr).contains("server: next "), "{resumed:?}");
+
+    // In the window: another is made, paused and removed.
+    let mut person = Person::start(world.hawk(&[]));
+    let pause = || std::thread::sleep(Duration::from_millis(300));
+    person.sees("server");
+    person.types("h");
+    person.sees("machines too");
+    person.types("s");
+    person.sees("Monthly");
+    person.types("n");
+    person.sees("choose");
+    person.types("\r");
+    person.sees("command");
+    person.types("\r");
+    person.sees(">");
+    person.types("echo window\r");
+    person.sees("leave");
+    person.types("w");
+    person.sees("Saved.");
+    // By name, it's before the others.
+    pause();
+    person.types("\r");
+    person.sees("remove");
+    person.types("p");
+    person.sees("resume");
+    let window = shown(&world, "echo window");
+    assert_eq!((&window["machines"][0]["paused"], &window["when"]["hour"]), (&json!(true), &json!(3)));
+    person.types("d");
+    person.sees("yes");
+    person.types("y");
+    person.sees("Removed.");
+    person.types("\x03");
+    person.ends_with(0);
+    assert!(!prints(&world, &["schedules"]).contains("echo window"));
+
+    // Its turn came on both, as one run.
+    let end = Instant::now() + Duration::from_secs(90);
+    let ran = |hourly: &Value| hourly["machines"].as_array().unwrap().iter().all(|one| one["latest"]["state"] == "done");
+    let hourly = loop {
+        let hourly = shown(&world, "Hourly");
+        if ran(&hourly) {
+            break hourly;
+        }
+        assert!(Instant::now() < end, "its turn never came: {hourly}");
+        std::thread::sleep(Duration::from_millis(500));
+    };
+    let run = hourly["machines"][0]["latest"]["run"].as_str().unwrap();
+    assert_eq!(hourly["machines"][1]["latest"]["run"], run);
+    let printed = prints(&world, &["runs", "show", run, "--ask"]);
+    assert_eq!(printed.trim_end(), "== server, this-pc: Done\nbackedup");
+
+    // One that's off can't be given any, and isn't asked.
+    let mut off = world.agents.pop().unwrap();
+    off.kill().unwrap();
+    off.wait().unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !text(&world.said(&["schedules"], "").stderr).contains("Off now, so what they have isn't here: server.") {
+        assert!(Instant::now() < end, "it never went off");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let refused = world.said(&["schedule", "new", "server", "-c", "true", "--every", "day", "--language", "shell"], "");
+    assert!(!refused.status.success() && text(&refused.stderr).contains("server: it's offline"), "{refused:?}");
+    let removed = world.said(&["schedule", "remove", "Hourly", "--yes"], "");
+    assert!(removed.status.success() && text(&removed.stderr).contains("this-pc: removed"), "{removed:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
 async fn files_through_a_real_relay() {

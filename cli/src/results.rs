@@ -49,7 +49,7 @@ impl Phase {
         })
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Sending => "sending",
             Self::Refused => "refused",

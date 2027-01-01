@@ -21,10 +21,17 @@ pub mod op {
     pub const ACK: u8 = 35;
     pub const STOP: u8 = 36;
     pub const RUNS: u8 = 37;
+    pub const SCHEDULE: u8 = 38;
+    pub const SCHEDULES: u8 = 39;
+    pub const UNSCHEDULE: u8 = 40;
+    pub const PAUSE: u8 = 41;
+    pub const SCRIPT: u8 = 42;
     pub const STATE: u8 = 48;
     pub const OUTPUT: u8 = 49;
     pub const LISTED: u8 = 50;
     pub const ERROR: u8 = 51;
+    pub const SCHEDULED: u8 = 52;
+    pub const TEXT: u8 = 53;
 }
 
 pub const MAX_SCRIPT: usize = 64 * 1024;
@@ -33,10 +40,8 @@ const PART: usize = 16 * 1024;
 const KEEP: usize = 256 * 1024;
 /// A machine that's out of reach for this long isn't waited for.
 const PATIENCE: Duration = Duration::from_secs(120);
-/// Likewise, for what it ran before.
-const PATIENCE_FOR_A_LIST: Duration = Duration::from_secs(15);
-/// What an answer with those goes by.
-const LIST: &str = "runs";
+/// Likewise, for the answer to a question.
+const PATIENCE_FOR_AN_ANSWER: Duration = Duration::from_secs(15);
 /// How long one code does for all machines; the relay takes it a bit longer.
 const CODE_LASTS: Duration = Duration::from_secs(60);
 
@@ -53,8 +58,23 @@ enum Work {
     Run(Order),
     /// How one goes that the machines have already, by its id.
     Watch(String),
-    /// What they ran before.
-    List,
+    /// Something each answers once, by the id the answers have. Asked twice,
+    /// it comes to the same.
+    Ask(String),
+}
+
+/// What to say: the op, what goes with it, and the data.
+pub type Line = (u8, Value, Vec<u8>);
+
+/// The first line with a script's start, and the rest of it.
+pub fn in_parts(op: u8, header: Value, script: &str) -> Vec<Line> {
+    let id = header["id"].clone();
+    let mut header = Some(header);
+    let parts = script.as_bytes().chunks(PART).enumerate();
+    parts.map(|(number, part)| match header.take() {
+        Some(header) => (op, header, part.to_vec()),
+        None => (op::PART, json!({ "id": id, "offset": number * PART }), part.to_vec()),
+    }).collect()
 }
 
 /// Something to send. Without an op, it's for what's said to get through,
@@ -91,7 +111,8 @@ struct Job {
     /// Nothing more is expected.
     over: bool,
     away_since: Option<Instant>,
-    /// What it ran before, as it tells it.
+    /// What it's asked, and what it has listed in answer.
+    question: Vec<Line>,
     listed: Vec<Value>,
 }
 
@@ -108,8 +129,13 @@ impl Job {
             received: 0,
             length: None,
             away_since: Some(now),
+            question: Vec::new(),
             listed: Vec::new(),
         }
+    }
+
+    fn answered(&mut self) {
+        (self.over, self.result.phase, self.result.code) = (true, Phase::Done, Some(0));
     }
 
     fn is_ready(&self) -> bool {
@@ -148,9 +174,10 @@ impl Runner {
         Self::on(Work::Watch(id), machines.into_iter().map(|result| Job::new(result, true, now)).collect(), printed)
     }
 
-    /// What each of them ran before: [`Self::listed`].
-    pub fn list(machines: &[&Machine], now: Instant) -> Self {
-        Self::on(Work::List, machines.iter().map(|machine| Job::new(Outcome::new(machine, Phase::Sending), false, now)).collect(), false)
+    /// Asks each of them something: [`Self::answers`].
+    pub fn asking(id: &str, machines: Vec<(&Machine, Vec<Line>)>, now: Instant) -> Self {
+        let job = |(machine, question)| Job { question, ..Job::new(Outcome::new(machine, Phase::Sending), false, now) };
+        Self::on(Work::Ask(id.to_owned()), machines.into_iter().map(job).collect(), false)
     }
 
     fn on(work: Work, jobs: Vec<Job>, printed: bool) -> Self {
@@ -160,13 +187,12 @@ impl Runner {
     fn id(&self) -> &str {
         match &self.work {
             Work::Run(order) => &order.id,
-            Work::Watch(id) => id,
-            Work::List => LIST,
+            Work::Watch(id) | Work::Ask(id) => id,
         }
     }
 
-    /// By machine, or why it didn't say.
-    pub fn listed(self) -> Vec<(Outcome, Vec<Value>)> {
+    /// What each listed, or why it didn't. Text it sent is its output.
+    pub fn answers(self) -> Vec<(Outcome, Vec<Value>)> {
         self.jobs.into_iter().map(|job| (job.result, job.listed)).collect()
     }
 
@@ -181,6 +207,13 @@ impl Runner {
     /// The machines that still owe something.
     pub fn wanted(&self) -> HashSet<String> {
         self.jobs.iter().filter(|job| !job.over).map(|job| job.result.id.clone()).collect()
+    }
+
+    /// For a question, which isn't a script that runs: who hasn't answered.
+    pub fn waits_for(&self) -> Option<String> {
+        let (left, all) = (self.jobs.iter().filter(|job| !job.over).count(), self.jobs.len());
+        let all = if all == 1 { "the machine".into() } else { format!("{left} of {all} machines") };
+        matches!(self.work, Work::Ask(_)).then(|| format!("Waiting for {all}…"))
     }
 
     /// Every machine has it, or never will.
@@ -240,7 +273,7 @@ impl Runner {
 
     /// Stops waiting for those that have been gone too long.
     pub fn give_up(&mut self, now: Instant) {
-        let patience = if matches!(self.work, Work::List) { PATIENCE_FOR_A_LIST } else { PATIENCE };
+        let patience = if matches!(self.work, Work::Ask(_)) { PATIENCE_FOR_AN_ANSWER } else { PATIENCE };
         for at in 0..self.jobs.len() {
             let job = &self.jobs[at];
             if !job.over && job.away_since.is_some_and(|since| now - since >= patience) {
@@ -319,9 +352,14 @@ impl Runner {
         (job.away_since, job.result.away) = (None, false);
         let id = self.id().to_owned();
         match &self.work {
-            Work::List => {
-                self.jobs[at].listed.clear();
-                return self.say(at, op::RUNS, json!({ "id": id }), &[]);
+            Work::Ask(_) => {
+                let job = &mut self.jobs[at];
+                job.listed.clear();
+                job.result.output.clear();
+                for (op, header, data) in job.question.clone() {
+                    self.say(at, op, header, &data);
+                }
+                return;
             }
             Work::Run(order) if !self.jobs[at].known => {
                 let mut header = json!({
@@ -335,11 +373,8 @@ impl Runner {
                 if let Some(handed) = &self.jobs[at].handed {
                     header["copy"] = json!(handed);
                 }
-                let script = order.script.clone().into_bytes();
-                let mut parts = script.chunks(PART);
-                self.say(at, op::RUN, header, parts.next().unwrap_or_default());
-                for (number, part) in parts.enumerate() {
-                    self.say(at, op::PART, json!({ "id": id, "offset": (number + 1) * PART }), part);
+                for (op, header, part) in in_parts(op::RUN, header, &order.script) {
+                    self.say(at, op, header, &part);
                 }
             }
             Work::Run(_) | Work::Watch(_) => {
@@ -389,10 +424,19 @@ impl Runner {
                 let received = job.received;
                 self.say(at, op::ACK, json!({ "id": self.id(), "received": received }), &[]);
             }
-            op::LISTED => {
+            op::LISTED | op::SCHEDULED => {
                 let page: Vec<Value> = serde_json::from_slice(data).unwrap_or_default();
                 job.listed.extend(page);
-                job.over = header["last"] == true;
+                if header["last"] == true {
+                    job.answered();
+                }
+                return;
+            }
+            op::TEXT => {
+                job.result.output.extend(data);
+                if header["length"].as_u64().is_some_and(|length| job.result.output.len() as u64 >= length) {
+                    job.answered();
+                }
                 return;
             }
             op::ERROR => {
@@ -576,7 +620,10 @@ mod tests {
         hear(&mut runner, "id-A", op::OUTPUT, json!({ "offset": 0 }), b"hi");
         assert_eq!((runner.take_printed().as_slice(), runner.wanted().len()), (b"hi".as_slice(), 0));
 
-        let mut runner = Runner::list(&[&pc], Instant::now());
+        let question = vec![(op::RUNS, json!({ "id": "runs" }), Vec::new())];
+        let two = Runner::asking("runs", vec![(&pc, question.clone()), (&machine("B", true), question.clone())], Instant::now());
+        assert_eq!(two.waits_for().unwrap(), "Waiting for 2 of 2 machines…");
+        let mut runner = Runner::asking("runs", vec![(&pc, question)], Instant::now());
         let_in(&mut runner, "id-A");
         assert_eq!(ops(&mut runner), [Some(op::RUNS)]);
         for (last, name) in [(false, "one"), (true, "two")] {
@@ -586,6 +633,6 @@ mod tests {
             runner.hear("id-A", Numbers::Message(message), Instant::now());
         }
         assert!(runner.wanted().is_empty());
-        assert_eq!(runner.listed()[0].1, [json!("one"), json!("two")]);
+        assert_eq!(runner.answers()[0].1, [json!("one"), json!("two")]);
     }
 }

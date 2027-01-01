@@ -9,6 +9,7 @@ use ratatui::widgets::{Row, Table, TableState};
 
 use crate::add::Place;
 use crate::run::What;
+use crate::schedules::Act;
 
 pub const DIM: Style = Style::new().fg(Color::DarkGray);
 pub const KEY: Style = Style::new().fg(Color::Cyan);
@@ -37,6 +38,12 @@ pub enum Effect {
     AskRuns,
     /// How one goes that its machines tell of, by its id.
     Show(String),
+    /// The scripts that run by themselves.
+    Schedules,
+    /// Has the machines do something with those, and say which they have.
+    Schedule(Act),
+    /// The scripts that were saved, for the form of one.
+    Saved,
     /// Choose what a new machine is for.
     New,
     /// Without a place, to their own fleet.
