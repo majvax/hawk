@@ -10,6 +10,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Row, Table, TableState, Wrap};
 
+use crate::alerts::Ask;
 use crate::config::Draft;
 use crate::health::Process;
 use crate::machines::clean;
@@ -87,13 +88,15 @@ pub enum Change {
     Update,
     End { pid: u64, started: i64 },
     Save(Draft),
+    /// By which the account is told things. The relay asks for a code itself.
+    Way(Ask),
 }
 
 impl Change {
     /// Whether it waits for a fresh code. An update is the machine's own
     /// business: it only installs what Hawk signed.
     pub fn needs_code(&self) -> bool {
-        *self != Self::Update
+        !matches!(self, Self::Update | Self::Way(_))
     }
 
     /// What to say once it's sent, where nothing answers.
@@ -101,7 +104,7 @@ impl Change {
         match self {
             Self::Power(action) => POWER.iter().find(|power| power.action == *action).map(|power| format!("{name} {}", power.done)),
             Self::Update => Some(format!("{name} checks the release's signature, installs it and restarts its agent.")),
-            Self::End { .. } | Self::Save(_) => None,
+            Self::End { .. } | Self::Save(_) | Self::Way(_) => None,
         }
     }
 }

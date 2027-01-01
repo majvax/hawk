@@ -1,15 +1,18 @@
 //! What the screens share.
 
+use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
-use ratatui::style::{Color, Style};
+use ratatui::layout::{Constraint, Rect};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::TableState;
+use ratatui::widgets::{Row, Table, TableState};
 
 use crate::run::What;
 
 pub const DIM: Style = Style::new().fg(Color::DarkGray);
 pub const KEY: Style = Style::new().fg(Color::Cyan);
 pub const WARN: Style = Style::new().fg(Color::Yellow);
+pub const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 
 /// What a key asks for that a screen can't do itself.
 #[derive(Debug, PartialEq, Eq)]
@@ -81,6 +84,20 @@ pub fn steps(key: KeyCode) -> Option<isize> {
 pub fn step(table: &mut TableState, len: usize, by: isize) {
     let at = table.selected().unwrap_or(0).saturating_add_signed(by);
     table.select(len.checked_sub(1).map(|last| at.min(last)));
+}
+
+/// A list with titles in it, which the cursor skips. Each row says whether
+/// it stops there; `chosen` counts only those.
+pub fn draw_titled(frame: &mut Frame, area: Rect, rows: Vec<(bool, Row)>, widths: &[Constraint], chosen: usize, scroll: &mut TableState) {
+    scroll.select(rows.iter().enumerate().filter(|(_, (stops, _))| *stops).nth(chosen).map(|(at, _)| at));
+    if chosen == 0 {
+        // The first one's title, too.
+        *scroll.offset_mut() = 0;
+    }
+    let table = Table::new(rows.into_iter().map(|(_, row)| row), widths)
+        .column_spacing(2)
+        .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
+    frame.render_stateful_widget(table, area, scroll);
 }
 
 pub fn hints(all: &[(&'static str, &'static str)]) -> Line<'static> {
