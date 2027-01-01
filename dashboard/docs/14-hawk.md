@@ -58,6 +58,7 @@ For a script, type a command, or go down to one you [saved](/docs/using#scripts)
 - **Processes**: all of them. `o` puts them in order by processor, memory or name.
 - **Hardware** and **Programs**: what it's made of and what's installed on it.
 - **Settings**: [below](#change-something-on-it).
+- **Alerts**: [what it tells you about](#alerts) with nobody looking.
 - **Activity**: what was done on it, and by whom. If you may not see everyone's, it's what you did.
 
 `/` searches a list, `t`, `n` and `s` are as above, and `Esc` goes back. Looking at a machine's
@@ -81,7 +82,18 @@ the rest as the machine's [config](/docs/machine-config) has them. `Enter` chang
 on, and nothing is sent until you press `w`: it then shows every change, and what to heed, to
 say yes to. `Esc` drops them. What's greyed out can't be changed from here; go to it to see who can.
 
-To choose what a machine tells you about, its alerts, use the dashboard or the app.
+### Alerts
+
+![A machine's alerts: what it tells and by which ways, the ways themselves, and what happened lately](images/hawk-alerts.png)
+
+These are the [same alerts](/docs/analytics#alerts) as in the dashboard. `Enter` opens one, to turn it
+on, set its limit, and choose who's told. Nothing changes until you press `w`; `Esc` drops it.
+
+**Ways to tell you** are your account's, for all your machines: email, ntfy, a text message,
+Discord, Slack or a webhook. **Add a way** adds one, and opening one sends a test or removes it. With
+two-factor, adding and removing ask for a fresh code. A phone adds itself, in Hawk's app.
+
+On a machine shared with you, you see what its owner is told about if you may, and not by which ways.
 
 ## A terminal on a machine
 

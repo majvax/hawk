@@ -17,16 +17,16 @@ use ratatui::widgets::{Cell, Paragraph, Row, Sparkline, Table, TableState, Wrap}
 use serde_json::{Value, json};
 
 use crate::activity::{self, Happening};
+use crate::alerts::{self, Alerts, Answer, Ask, Key};
 use crate::change::{Change, Next, Panel, powers};
 use crate::config::{self, Config, Draft, Kind};
 use crate::health::{Health, Now, Point, Process, whole};
 use crate::machines::{ago, clean, no_terminal, size, state};
-use crate::ui::{DIM, Effect, Search, WARN, hints, step, steps};
+use crate::ui::{BOLD, DIM, Effect, Search, WARN, draw_titled, hints, step, steps};
 
 const BUSIEST: usize = 6;
 /// How long a machine gets to answer about its settings.
 const PATIENCE: Duration = Duration::from_secs(10);
-const BOLD: Style = Style::new().add_modifier(Modifier::BOLD);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -35,6 +35,7 @@ pub enum Tab {
     Hardware,
     Programs,
     Settings,
+    Alerts,
     Activity,
 }
 
@@ -46,6 +47,7 @@ impl Tab {
             Self::Hardware => "Hardware",
             Self::Programs => "Programs",
             Self::Settings => "Settings",
+            Self::Alerts => "Alerts",
             Self::Activity => "Activity",
         }
     }
@@ -59,6 +61,7 @@ impl Tab {
             (Self::Hardware, has(may::HARDWARE)),
             (Self::Programs, has(may::PROGRAMS)),
             (Self::Settings, machine.fleet.is_some() && machine.has_config() && machine.permissions.has(may::CONFIG_SEE)),
+            (Self::Alerts, alerts::there(machine)),
             // Everyone's doings, for those who may see them; for the others, their own.
             (Self::Activity, true),
         ];
@@ -144,6 +147,7 @@ pub struct Page {
     unanswered: bool,
     /// What the relay recommends, once it's asked.
     relay: Option<Said>,
+    alerts: Alerts,
 }
 
 impl Page {
@@ -174,6 +178,7 @@ impl Page {
             waiting: None,
             unanswered: false,
             relay: None,
+            alerts: Alerts::default(),
         }
     }
 
@@ -181,12 +186,18 @@ impl Page {
         match update {
             Update::Accepted { permissions, answer } => {
                 (self.ready, self.config, self.unanswered) = (true, None, false);
+                self.alerts.start(answer.analytics);
                 self.health = if answer.analytics { Health::start(permissions) } else { Health::default() };
                 if !answer.analytics {
                     self.health.error = Some("its settings keep its numbers to itself".into());
                 }
             }
-            Update::Message(Reply::Metrics, message) => self.health.hear(&message),
+            Update::Message(Reply::Metrics, message) => {
+                if !self.alerts.hear(&message) {
+                    self.health.hear(&message);
+                }
+                self.take_note();
+            }
             Update::Message(Reply::Config, message) => self.described(&message.header),
             Update::ProcessEnded(ended) => self.note = Some(how_it_ended(&ended)),
             Update::Elevated(elevated) => {
@@ -212,10 +223,12 @@ impl Page {
         self.health.stop();
         (self.ready, self.elevated) = (false, None);
         let saving = self.waiting.take().is_some_and(|(_, sent)| sent.is_some());
-        if self.held.take().is_some() || saving {
+        // A way to be told is the relay's: that goes on.
+        let held = self.held.take_if(|held| !matches!(held, Change::Way(_))).is_some();
+        if self.alerts.stop() || held || saving {
             self.note = Some("The connection was lost before that was done. Try again once it's back.".into());
         }
-        if matches!(self.panel, Some(Panel::Code { .. })) {
+        if self.held.is_none() && matches!(self.panel, Some(Panel::Code { .. })) {
             self.panel = None;
         }
     }
@@ -233,11 +246,32 @@ impl Page {
             self.waiting = Some((Instant::now(), None));
             says.push(Say::ConfigGet);
         }
+        let asks = self.alerts.says(self.tab == Tab::Alerts, Instant::now());
+        says.extend(asks.into_iter().map(|(op, header)| Say::Metrics(op, header)));
+        self.take_note();
         if let Some((_, sent)) = self.waiting.take_if(|(since, _)| since.elapsed() >= PATIENCE) {
             self.unanswered = sent.is_none();
             self.note = Some(format!("{} didn't answer.", self.name));
         }
         says
+    }
+
+    /// What the relay is to be asked about its alerts.
+    pub fn asks(&mut self) -> Vec<Ask> {
+        self.alerts.asks(self.tab == Tab::Alerts)
+    }
+
+    pub fn answered(&mut self, answer: Answer) {
+        if let Some(ask) = self.alerts.answered(answer) {
+            (self.held, self.panel) = (Some(Change::Way(ask)), Some(Panel::code(None)));
+        }
+        self.take_note();
+    }
+
+    fn take_note(&mut self) {
+        if let Some(note) = self.alerts.note.take() {
+            self.note = Some(note);
+        }
     }
 
     /// Its settings, asked for or after a change.
@@ -278,6 +312,7 @@ impl Page {
         self.says.push(match change {
             Change::Power(action) => Say::Power(action),
             Change::Update => Say::Update,
+            Change::Way(ask) => return self.alerts.push(ask),
             Change::End { pid, started } => Say::End(json!({ "pid": pid, "started": started }).to_string()),
             Change::Save(draft) => {
                 let Some(config) = &self.config else { return };
@@ -297,7 +332,13 @@ impl Page {
         match checked {
             Ok(()) => {
                 self.panel = None;
-                self.says.push(Say::Elevate);
+                if let Some(Change::Way(ask)) = self.held.take_if(|held| matches!(held, Change::Way(_))) {
+                    self.alerts.push(ask);
+                }
+                // It counts for the machine, too.
+                if self.ready {
+                    self.says.push(Say::Elevate);
+                }
             }
             Err(why) => self.panel = Some(Panel::code(Some(why))),
         }
@@ -340,6 +381,7 @@ impl Page {
     /// Asks again for what was refused or didn't come.
     fn retry(&mut self) {
         (self.looking, self.unanswered) = (false, false);
+        self.alerts.retry();
         if self.unread.take().is_some() {
             self.next = Some(None);
             self.events.clear();
@@ -412,9 +454,22 @@ impl Page {
 
     pub fn key(&mut self, key: KeyCode, machine: &Machine) -> Result<Effect, String> {
         (self.note, self.name) = (None, clean(&machine.name));
+        self.alerts.of(machine);
         if let Some(panel) = &mut self.panel {
             let next = panel.key(key);
             return Ok(self.on_panel(next));
+        }
+        if self.tab == Tab::Alerts {
+            let did = self.alerts.key(key);
+            self.take_note();
+            match did {
+                Key::Other => {}
+                Key::Done => return Ok(Effect::None),
+                Key::Sure(panel) => {
+                    self.panel = Some(panel);
+                    return Ok(Effect::None);
+                }
+            }
         }
         if matches!(self.tab, Tab::Processes | Tab::Programs | Tab::Activity) && self.search.takes(key) {
             (self.table, self.on) = (TableState::default(), None);
@@ -476,7 +531,7 @@ impl Page {
                 lines.iter().filter(|line| matches!(line, config::Line::Setting(_))).count()
             }
             Tab::Activity => self.happenings().count(),
-            Tab::Overview | Tab::Hardware => 0,
+            Tab::Overview | Tab::Hardware | Tab::Alerts => 0,
         }
     }
 
@@ -516,11 +571,13 @@ impl Page {
         };
         frame.render_widget(tabs.iter().flat_map(tab).collect::<Line>(), names);
         self.name = clean(&machine.name);
+        self.alerts.of(machine);
         if let Some(panel) = &mut self.panel {
             return panel.draw(frame, body);
         }
         match self.tab {
             Tab::Settings => self.draw_settings(frame, body, machine),
+            Tab::Alerts => self.alerts.draw(frame, body, now),
             Tab::Overview => self.draw_overview(frame, body, machine, now),
             Tab::Processes => self.draw_processes(frame, body, machine),
             Tab::Hardware => self.draw_hardware(frame, body, machine),
@@ -698,12 +755,12 @@ impl Page {
         let lines = config.lines(&self.draft);
         let settings = lines.iter().filter(|line| matches!(line, config::Line::Setting(_))).count();
         let chosen = self.table.selected().unwrap_or(0).min(settings.saturating_sub(1));
-        let (mut seen, mut row, mut notes) = (0, 0, Vec::new());
+        let (mut seen, mut notes) = (0, Vec::new());
         let mut rows = Vec::new();
-        for (at, line) in lines.iter().enumerate() {
+        for line in &lines {
             let setting = match line {
                 config::Line::Title(title) => {
-                    rows.push(Row::new([Line::styled(title.clone(), BOLD)]));
+                    rows.push((false, Row::new([Line::styled(title.clone(), BOLD)])));
                     continue;
                 }
                 config::Line::Setting(at) => &config.settings[*at],
@@ -711,9 +768,9 @@ impl Page {
             let value = setting.shown(config.now(&self.draft, setting));
             let mark = if self.draft.contains_key(&setting.key) { "changed" } else { "" };
             let style = if setting.is_fixed() { DIM } else { Style::new() };
-            rows.push(Row::new([Line::raw(format!("  {}", setting.label())), Line::raw(value), Line::styled(mark, WARN)]).style(style));
+            let cells = [Line::raw(format!("  {}", setting.label())), Line::raw(value), Line::styled(mark, WARN)];
+            rows.push((true, Row::new(cells).style(style)));
             if seen == chosen {
-                row = at;
                 let heed = config.warning(setting, &self.draft, &relay).map(|text| Line::styled(text, WARN));
                 notes = [Some(Line::raw(setting.about())), config.decided_by(setting).map(Line::raw), heed].into_iter().flatten().collect();
             }
@@ -721,15 +778,7 @@ impl Page {
         }
         let [list, _, below] = Layout::vertical([Constraint::Min(0), Constraint::Length(1), Constraint::Length(4)]).areas(area);
         self.table.select(Some(chosen));
-        // The first one's title, too.
-        self.lines.select(Some(row));
-        if chosen == 0 {
-            *self.lines.offset_mut() = 0;
-        }
-        let table = Table::new(rows, [Constraint::Fill(3), Constraint::Fill(3), Constraint::Length(8)])
-            .column_spacing(2)
-            .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
-        frame.render_stateful_widget(table, list, &mut self.lines);
+        draw_titled(frame, list, rows, &[Constraint::Fill(3), Constraint::Fill(3), Constraint::Length(8)], chosen, &mut self.lines);
         frame.render_widget(Paragraph::new(notes).style(DIM).wrap(Wrap { trim: true }), below);
     }
 
@@ -809,6 +858,12 @@ impl Page {
                 return hints(&all);
             }
         }
+        if self.tab == Tab::Alerts {
+            match self.alerts.hints() {
+                Ok(line) => return line,
+                Err(more) => all.extend(more),
+            }
+        }
         if no_terminal(machine).is_none() {
             all.push(("t", "terminal"));
         }
@@ -830,7 +885,7 @@ impl Page {
         if matches!(self.tab, Tab::Processes | Tab::Programs | Tab::Activity) {
             all.push(("/", "search"));
         }
-        if self.health.error.is_some() || self.unread.is_some() || self.unanswered {
+        if self.health.error.is_some() || self.unread.is_some() || self.alerts.unread.is_some() || self.unanswered {
             all.push(("r", "try again"));
         }
         all.push(("Esc", if self.search.text.is_empty() { "back" } else { "show all" }));
@@ -933,6 +988,7 @@ mod tests {
 
         assert_eq!(page.wants_activity(), None);
         page.key(KeyCode::Right, &pc).unwrap();
+        page.key(KeyCode::Right, &pc).unwrap();
         says(&drawn(&mut page, &pc), &["Asking the relay"]);
         assert_eq!((page.wants_activity(), page.wants_activity()), (Some(None), None));
         let event = json!({ "at": 1_000, "kind": "shell_used", "userEmail": "sam@example.com", "details": {} });
@@ -948,8 +1004,10 @@ mod tests {
     #[test]
     fn only_what_they_may_see() {
         let names = |machine: &Machine| Tab::all(machine).into_iter().map(Tab::name).collect::<Vec<_>>();
-        assert_eq!(names(&pc("screen.watch")), ["Overview", "Activity"]);
-        assert_eq!(names(&pc("health.numbers,health.programs")), ["Overview", "Programs", "Activity"]);
+        assert_eq!(names(&pc("health.numbers,health.programs")), ["Overview", "Programs", "Alerts", "Activity"]);
+        let mut shared = pc("screen.watch");
+        shared.owner = false;
+        assert_eq!(names(&shared), ["Overview", "Activity"]);
         assert!(no_numbers(&pc("screen.watch")).unwrap().contains("may not"));
         let mut once = pc(ALL);
         once.single_view = true;
@@ -1114,6 +1172,36 @@ mod tests {
         says(page.note.as_ref().unwrap(), &["Process 8 wasn't ended: it's not yours"]);
     }
 
+    #[test]
+    fn a_way_to_be_told_waits_for_a_code_too() {
+        let may = "alerts.see,alerts.change";
+        let pc = pc(may);
+        let mut page = Page::new(pc.id.clone());
+        let_in(&mut page, may);
+        page.hear(Update::Elevated(false));
+        press(&mut page, &pc, ">");
+        assert_eq!(page.asks(), [Ask::Look]);
+        page.answered(alerts::tests::looked());
+        says(&drawn(&mut page, &pc), &["Tell me when", "5 min", "My phone", "Asking the machine", "Ways to tell you", "Add a way"]);
+        page.hear(Update::Message(Reply::Metrics, alerts::tests::told(&alerts::tests::rules())));
+        says(&drawn(&mut page, &pc), &["90% for 60 s", "nobody yet", "Told without details"]);
+        press(&mut page, &pc, "vvvvvvvv\n");
+        says(&drawn(&mut page, &pc), &["ntfy", "Send a test", "Remove it"]);
+        press(&mut page, &pc, "v\n");
+        says(&drawn(&mut page, &pc), &["Remove ntfy?"]);
+        press(&mut page, &pc, "y");
+        let remove = Ask::Remove("w2".into());
+        assert_eq!(page.asks(), std::slice::from_ref(&remove));
+        page.answered(Answer::wants_code(remove.clone()));
+        says(&drawn(&mut page, &pc), &["Code from your authenticator app"]);
+        // That the machine is gone is nothing to the relay.
+        page.lost();
+        assert_eq!(press(&mut page, &pc, "123456\n"), Effect::Code("123456".into()));
+        page.code(Ok(()));
+        assert_eq!(page.asks(), [remove]);
+        assert!(page.panel.is_none() && page.held.is_none());
+    }
+
     /// However small the window.
     #[test]
     fn it_fits_anywhere() {
@@ -1122,6 +1210,7 @@ mod tests {
         let mut page = Page::new("id-PC".into());
         page.health = example();
         page.hear(told(&crate::config::tests::example()));
+        page.answered(alerts::tests::looked());
         for _ in Tab::all(&pc) {
             for (width, height) in [(1, 1), (10, 3), (40, 8), (250, 70)] {
                 let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();

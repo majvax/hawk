@@ -419,6 +419,18 @@ async fn terminals_through_a_real_relay() {
     person.types(&format!("{}\r", recovery(3)));
     person.sees("Saved.");
     assert!(files(&config()).starts_with("enabled = false"), "{}", config());
+    // A way to be told, which the relay wants a code for.
+    world.forget_codes();
+    person.types("\t");
+    person.sees("way…");
+    person.types("jjjjjj\r\r");
+    person.sees("address");
+    person.types("https://ntfy.example.com/mine\r");
+    person.sees("name");
+    person.types("\r");
+    person.sees("authenticator");
+    person.types(&format!("{}\r", recovery(4)));
+    person.sees("Added.");
     person.types("\x03");
     person.ends_with(0);
 
@@ -607,6 +619,39 @@ async fn pages_through_a_real_relay() {
     person.sees("programs");
     person.types("\t");
     person.sees("Terminals");
+
+    // What it tells: memory is always over 1%. It's only written down, so
+    // that nothing is called from here.
+    person.types("\t");
+    person.sees("Temperature");
+    person.sees("way…");
+    person.types("jjjjjj\r\r");
+    person.sees("address");
+    person.types("https://ntfy.example.com/mine\r");
+    person.sees("name");
+    person.types("\r");
+    person.sees("test,");
+    person.types("g\r\rjjj\r");
+    person.sees("Yes");
+    person.types("\x1b");
+    // By itself, or it's the start of another key.
+    person.sees("drop");
+    person.types("jj\r\rj\r\x7f\x7f1\rj\r\x7f\x7f1\r");
+    person.sees("For");
+    std::thread::sleep(Duration::from_millis(300));
+    person.types("\x1b");
+    person.sees("drop");
+    person.types("w");
+    person.sees("Saved.");
+    let rules = std::fs::read_to_string(world.folder.join("this-pc").join("alerts.json")).unwrap();
+    let memory = &serde_json::from_str::<Value>(&rules).unwrap()["rules"]["memory"];
+    assert_eq!(memory, &json!({ "enabled": true, "limit": 1.0, "seconds": 1, "tell": [] }));
+    let offline: String = rusqlite::Connection::open(world.folder.join("hawk.db"))
+        .and_then(|db| db.query_row("SELECT offline_rule FROM machines WHERE offline_rule IS NOT NULL", [], |row| row.get(0)))
+        .unwrap();
+    let offline: Value = serde_json::from_str(&offline).unwrap();
+    assert!(offline["enabled"] == true && offline["tell"].as_array().unwrap().len() == 1, "{offline}");
+    person.sees("(now");
     person.types("\t");
     person.sees("enrolled");
 
@@ -615,7 +660,7 @@ async fn pages_through_a_real_relay() {
     person.sees("F12 leaves it running");
     person.types("exit\r");
     person.sees("Activity");
-    person.types("\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D");
+    person.types("\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D");
     person.sees("Busiest");
     world.restart_relay();
     person.sees("Trying");

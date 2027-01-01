@@ -21,6 +21,7 @@ use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 
 use crate::activity;
+use crate::alerts::{self, Answer};
 use crate::link::{Heard, Link, State};
 use crate::machines::{HEADER, cells, clean, no_terminal};
 use crate::page::{Page, Say, can_look};
@@ -56,6 +57,7 @@ enum Fetched {
     Saved(Result<Vec<Saved>, String>),
     Code { machine: String, checked: Result<(), String> },
     Recommended { machine: String, said: Said },
+    Alerts { machine: String, answer: Answer },
 }
 
 /// What's drawn of the [`Link`].
@@ -315,6 +317,7 @@ impl Around<'_> {
                 (Fetched::Saved(saved), _, Some(pick)) => pick.loaded(saved),
                 (Fetched::Code { machine, checked }, Some(page), _) if page.machine == machine => page.code(checked),
                 (Fetched::Recommended { machine, said }, Some(page), _) if page.machine == machine => page.recommends(&said),
+                (Fetched::Alerts { machine, answer }, Some(page), _) if page.machine == machine => page.answered(answer),
                 _ => {}
             }
         }
@@ -352,6 +355,13 @@ impl Around<'_> {
                     Say::ConfigSet(change) => view.request(Request::ConfigSet, change.as_bytes()),
                     Say::Elevate | Say::Update => Ok(Command::elevate(view.machine_id())),
                 }),
+            });
+        }
+        for ask in page.asks() {
+            let (api, machine, fetch) = (Arc::clone(&self.link.api), page.machine.clone(), self.fetch.clone());
+            self.runtime.spawn(async move {
+                let answer = alerts::ask(&api, &machine, ask).await;
+                let _ = fetch.send(Fetched::Alerts { machine, answer });
             });
         }
         if page.wants_recommended() {

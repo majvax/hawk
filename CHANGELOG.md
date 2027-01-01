@@ -54,6 +54,8 @@ Each release's section becomes its release notes (see
 - **Changing machines from a terminal.** On a machine's page in `hawk`: its settings, in plain words
   and with what to heed; power, installing an update, and ending a process. What can't be undone asks
   first.
+- **Alerts from a terminal.** A machine's page in `hawk` has its alerts: what it tells you about, by
+  which ways, and what happened lately. Ways to be told are added, tested and removed there too.
 - **Fixed on Windows:** no PC could be added with a setup file for many machines. An install that
   failed midway, as it did with `hawk-setup`'s window open since the last one, left the agent
   stopped: now it runs again whatever happens.

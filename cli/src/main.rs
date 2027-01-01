@@ -7,6 +7,8 @@ mod account;
 #[cfg(target_os = "linux")]
 mod activity;
 #[cfg(target_os = "linux")]
+mod alerts;
+#[cfg(target_os = "linux")]
 mod change;
 #[cfg(target_os = "linux")]
 mod config;
