@@ -40,6 +40,7 @@ whoever breaks into it could open your machines. To manage the relay there, use
 | `n` | Open a new one, even if you left one |
 | `Space` | Tick it, to run a script on several. `Esc` unticks them all |
 | `s` | Run a script on those that are ticked, or else on the one you're on |
+| `h` | [What ran before](#what-ran-before), and what waits for a machine that's off |
 | `a` | [Add a new machine](#add-a-machine) |
 | `f` | [Fleets](#fleets), [groups](#groups), and changes that [wait for a second person](#a-second-person) |
 | `/` | Search names, owners and tags. `Esc` shows all again |
@@ -318,15 +319,54 @@ Updated 14 packages in 3.2 s
 | `--as system` | As SYSTEM on Windows and root on Linux, or as an account by its name. Otherwise as whoever is signed in |
 | `--language powershell` | What it's written in: `shell`, `powershell`, `pwsh` or `cmd`. Otherwise the file's name tells, or what the machines run |
 | `--minutes 30` | How long it may take on each machine: 10 unless you say |
-| `--detach` | Ends once the machines have it, without waiting for the results |
+| `--wait 1d` | Leaves it for machines that are [off](#when-a-machine-is-off), for that long at most |
+| `--detach` | Ends once the machines have it, without waiting for the results. It says how to see them later |
 | `--json` | The results for programs |
 
 `Ctrl+C` stops the script on the machines. If the connection drops, they go on, and `hawk` picks
-up where it was; it stops waiting for a machine that's gone for two minutes. What it ran is on
-the dashboard's [Scripts](/docs/using#scripts) page too.
+up where it was; it stops waiting for a machine that's gone for two minutes.
 
-A machine that's off doesn't get it, and counts as failed. To leave a script for one until it's
-back, or to run one on a schedule, use the dashboard or the app.
+To run one on a schedule, use the dashboard or the app for now.
+
+### When a machine is off
+
+It doesn't get the script, and counts as failed. Unless you add `--wait`:
+
+```
+hawk run --tag server --wait 1d update.sh
+```
+
+The machines that are on run it now. For the others it [waits on your
+relay](/docs/using#when-a-machine-is-off), which can't read it, and runs once they're back: within a
+day here, and `1w` at most. In the full window, `s` says which of the machines are off, and `Tab`
+chooses whether they get it later.
+
+### What ran before
+
+`hawk runs` lists what you ran, from the dashboard and the app too, and what still waits:
+
+```
+RUN                NAME            SENT              MACHINES    RESULT
+3f2a91c0           update.sh       14:02             4 machines  1 waiting, 3 done
+9b1e-202703010300  Nightly backup  03:00             3 machines  1 failed, 2 done
+c04d77aa           df -h /         2027-02-28 21:03  web-1       Done
+```
+
+| | |
+|---|---|
+| `hawk runs show update.sh` | What it printed on each machine: the newest of that name, or one by its id. Without either, the newest of all |
+| `hawk runs stop update.sh` | Stops it where it runs, and takes it back where it waits |
+| `hawk runs remove update.sh` | Deletes your relay's [copy of the results](/docs/using#when-a-machine-is-off). The machines keep theirs |
+
+Each machine leaves its results on your relay once its script is over. So what still runs isn't
+listed, unless you add `--ask`: the machines that are on then say what they ran themselves. That can
+take a code from your authenticator app. `hawk runs show` follows one that's still running, and
+`Ctrl+C` leaves it running.
+
+In the full window, `h` has the same. `Enter` opens one, `d` takes it back or deletes the copy, and
+`m` asks the machines.
+
+![What was sent before: a script that still waits for one of its four machines, and under it the earlier ones, with how they went](images/hawk-history.png)
 
 ## Files
 

@@ -555,6 +555,97 @@ async fn scripts_through_a_real_relay() {
     person.ends_with(0);
 }
 
+/// What ran before, and what waits for a machine that's off.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
+async fn earlier_runs_through_a_real_relay() {
+    let mut world = World::signed_in().await;
+    let prints = |world: &World, arguments: &[&str]| text(&world.said(arguments, "").stdout);
+    let until = |world: &World, arguments: &[&str], says: &str| {
+        for _ in 0..100 {
+            if prints(world, arguments).contains(says) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("never {says}: {:?}", world.said(arguments, ""));
+    };
+    let both = world.said(&["run", "this-pc", "server", "-c", "echo up''dated"], "");
+    assert!(both.status.success(), "{both:?}");
+    until(&world, &["runs"], "2 done");
+    let shown = prints(&world, &["runs", "show", "echo up''dated"]);
+    assert!(shown.starts_with("== server, this-pc: Done\nupdated\n"), "{shown}");
+
+    // Left running: the relay knows nothing of it until it's over.
+    let sent = world.said(&["run", "this-pc", "--detach", "-c", "echo on; sleep 60; echo no"], "");
+    let sent = text(&sent.stderr);
+    let run = sent.split("`hawk runs show ").nth(1).and_then(|rest| rest.split('`').next()).unwrap_or_else(|| panic!("{sent}"));
+    assert!(!prints(&world, &["runs"]).contains(run));
+    until(&world, &["runs", "--ask"], "Running");
+    let mut person = Person::start(world.hawk(&["runs", "show", run]));
+    person.sees("on");
+    person.types("\x03");
+    person.ends_with(130);
+    let stopped = world.said(&["runs", "stop", run], "");
+    assert!(stopped.status.success() && text(&stopped.stderr).contains("this-pc: Stopped"), "{stopped:?}");
+    assert!(!world.said(&["runs", "stop", run], "").status.success());
+    until(&world, &["runs", "show", run, "--json"], "\"stopped\"");
+
+    // The second agent goes off.
+    let mut off = world.agents.pop().unwrap();
+    off.kill().unwrap();
+    off.wait().unwrap();
+    for _ in 0..100 {
+        if text(&world.said(&["run", "server", "-c", "true"], "").stderr).contains("it's offline") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let refused = world.said(&["run", "server", "--wait", "8d", "-c", "true"], "");
+    assert!(!refused.status.success() && text(&refused.stderr).contains("a week at most"), "{refused:?}");
+    let left = world.said(&["run", "server", "this-pc", "--wait", "1d", "-c", "echo la''ter"], "");
+    assert!(left.status.success() && text(&left.stderr).contains("1 waiting, 1 done"), "{left:?}");
+    let back = world.said(&["run", "server", "--wait", "2h", "-c", "echo never"], "");
+    assert!(back.status.success() && text(&back.stderr).contains("server: Waits for the machine until"), "{back:?}");
+    let refused = world.said(&["runs", "remove", "echo never", "--yes"], "");
+    assert!(!refused.status.success() && text(&refused.stderr).contains("still waits"), "{refused:?}");
+    let taken = world.said(&["runs", "stop", "echo never"], "");
+    assert!(taken.status.success() && text(&taken.stderr).contains("server won't run it"), "{taken:?}");
+
+    // The same in the window, where one is left for it and taken back.
+    let mut person = Person::start(world.hawk(&[]));
+    person.sees("history");
+    person.types("/server\r");
+    std::thread::sleep(Duration::from_millis(300));
+    person.types("s");
+    person.sees("within");
+    person.types("echo window\r");
+    person.sees("go back.");
+    person.types(" ");
+    person.sees("Network");
+    std::thread::sleep(Duration::from_millis(300));
+    person.types("\x1b");
+    std::thread::sleep(Duration::from_millis(300));
+    person.types("h");
+    person.sees("Waiting");
+    person.types("\r");
+    person.sees("server:");
+    person.types("d");
+    person.sees("yes");
+    person.types("y");
+    person.sees("Taken");
+    person.types("\x03");
+    person.ends_with(0);
+    let listed = prints(&world, &["runs"]);
+    assert!(!listed.contains("echo window") && listed.contains("1 waiting, 1 done"), "{listed}");
+
+    let agent = world.agent("server", &["run", "--as-self"]).spawn().unwrap();
+    world.agents.push(agent);
+    until(&world, &["runs", "show", "echo la''ter"], "== server, this-pc: Done\nlater\n");
+    let removed = world.said(&["runs", "remove", "echo la''ter", "--yes"], "");
+    assert!(removed.status.success() && !prints(&world, &["runs"]).contains("la''ter"), "{removed:?}");
+}
+
 /// To a machine's folder and back.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
