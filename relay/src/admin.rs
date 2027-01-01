@@ -2,6 +2,8 @@
 //! (crate::api, crate::mfa) and the relay's own terminal (crate::terminal)
 //! both come through here, so they check, end and record the same things.
 
+use hawk_client::relay_pages::OpenInvite;
+
 use crate::AppState;
 use crate::audit::{Client, Details, Event, Kind};
 use crate::auth;
@@ -62,6 +64,22 @@ pub async fn create_invite(state: &AppState, actor: Actor<'_>) -> Result<NewInvi
     let details = Details { expires_at: Some(expires_at), ..Details::default() };
     state.audit.record(actor.event(Kind::InviteCreated, details));
     Ok(NewInvite { id, token, expires_at })
+}
+
+/// Those nobody has used yet, but for the first account's own.
+pub async fn invites(state: &AppState) -> Result<Vec<OpenInvite>, ApiError> {
+    let now = auth::now();
+    let invites = state.db.call(move |conn| db::list_pending_invites(conn, now)).await?;
+    let open = invites.into_iter().filter(|invite| !invite.grants_admin);
+    Ok(open.map(|invite| OpenInvite { id: invite.id, created_at: invite.created_at, expires_at: invite.expires_at }).collect())
+}
+
+pub async fn revoke_invite(state: &AppState, actor: Actor<'_>, id: i64) -> Result<(), ApiError> {
+    if !state.db.call(move |conn| db::delete_pending_invite(conn, id)).await? {
+        return Err(ApiError::NotFound);
+    }
+    state.audit.record(actor.event(Kind::InviteRevoked, Details::default()));
+    Ok(())
 }
 
 /// Disabling ends the account's sessions and closes its dashboards. An

@@ -24,6 +24,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum_extra::extract::cookie::CookieJar;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use hawk_client::relay_pages::OpenInvite;
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
@@ -950,25 +951,9 @@ pub async fn set_user_disabled(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InviteView {
-    id: i64,
-    created_at: i64,
-    expires_at: i64,
-}
-
-pub async fn list_invites(State(state): State<AppState>, operator: Operator) -> Result<Json<Vec<InviteView>>, ApiError> {
+pub async fn list_invites(State(state): State<AppState>, operator: Operator) -> Result<Json<Vec<OpenInvite>>, ApiError> {
     operator.may(Permission::AccountsInvite)?;
-    let now = auth::now();
-    let invites = state.db.call(move |conn| db::list_pending_invites(conn, now)).await?;
-    Ok(Json(
-        invites
-            .into_iter()
-            .filter(|invite| !invite.grants_admin)
-            .map(|invite| InviteView { id: invite.id, created_at: invite.created_at, expires_at: invite.expires_at })
-            .collect(),
-    ))
+    Ok(Json(admin::invites(&state).await?))
 }
 
 #[derive(Serialize)]
@@ -997,10 +982,6 @@ pub async fn delete_invite(
     Path(invite_id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
     let actor = operator.acting(Permission::AccountsInvite, &client)?;
-    let deleted = state.db.call(move |conn| db::delete_pending_invite(conn, invite_id)).await?;
-    if !deleted {
-        return Err(ApiError::NotFound);
-    }
-    state.audit.record(actor.event(Kind::InviteRevoked, Details::default()));
+    admin::revoke_invite(&state, actor, invite_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }

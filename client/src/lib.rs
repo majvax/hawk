@@ -15,6 +15,7 @@
 //! - [`may`]: the permissions there are.
 //! - [`recommended`]: what a machine should allow until somebody wants more.
 //! - [`relay_settings`]: what a relay can be set to, and [`network`] its addresses.
+//! - `relay_pages`: running a relay from a terminal, with the feature of that name.
 //! - [`company`]: what a new relay is told of the company it's for.
 //! - [`session`]: one encrypted view of a machine.
 //! - [`socket`]: the live connection, and [`view`] what to do with it.
@@ -41,6 +42,8 @@ pub mod may;
 pub mod network;
 pub mod protocol;
 pub mod recommended;
+#[cfg(feature = "relay-pages")]
+pub mod relay_pages;
 pub mod relay_settings;
 pub mod results;
 pub mod saved;

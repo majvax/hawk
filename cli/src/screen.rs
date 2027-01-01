@@ -32,6 +32,7 @@ use crate::link::{Heard, Link, State};
 use crate::machines::{HEADER, cells, clean, no_terminal};
 use crate::page::{Page, Say, can_look};
 use crate::pick::Pick;
+use crate::relay;
 use crate::run::{self, Saved};
 use crate::schedule_page::Schedules;
 use crate::schedules::{self, Act};
@@ -64,6 +65,8 @@ struct Screen {
     pick: Option<Pick>,
     /// Or of any of them.
     choose: Option<Choose>,
+    /// This account has a part in running the relay.
+    runs_relay: bool,
     /// How the last thing went, until the next key.
     note: Option<String>,
 }
@@ -82,6 +85,8 @@ enum Fetched {
     Fleets(Result<Box<groups::Answer>, String>),
     /// For a fleet's settings.
     ForFleets(Said),
+    /// What this account may do on the relay itself.
+    May(Vec<String>),
     /// With one that isn't in a fleet. Its code, if that's used up by it.
     Done { machine: Box<Machine>, doing: Doing, done: Result<String, No> },
 }
@@ -180,6 +185,7 @@ impl Screen {
                 KeyCode::Char('a') => Effect::New,
                 KeyCode::Char('f') => Effect::Fleets(None),
                 KeyCode::Char('h') => Effect::Runs,
+                KeyCode::Char('m') => Effect::Relay,
                 KeyCode::Char('q') => Effect::Quit,
                 KeyCode::Char('r') => Effect::Retry,
                 _ => Effect::None,
@@ -204,6 +210,7 @@ impl Screen {
             KeyCode::Char('a') => return Effect::New,
             KeyCode::Char('f') => return Effect::Fleets(None),
             KeyCode::Char('h') => return Effect::Runs,
+            KeyCode::Char('m') => return Effect::Relay,
             KeyCode::Char('r') => return Effect::Retry,
             KeyCode::Char('q') => return Effect::Quit,
             _ => {}
@@ -269,6 +276,9 @@ impl Screen {
         let lost = matches!(seen.state, State::Lost(_));
         if self.ticked.is_empty() && !lost {
             all.extend([("h", "history"), ("a", "add"), ("f", "fleets")]);
+            if self.runs_relay {
+                all.push(("m", "relay"));
+            }
         }
         if !self.search.text.is_empty() {
             all.push(("Esc", "show all"));
@@ -401,6 +411,7 @@ impl Around<'_> {
                         fleets.answered(*answer);
                     }
                 }
+                (Fetched::May(may), _, _) => screen.runs_relay = !may.is_empty(),
                 (Fetched::ForFleets(said), _, _) => screen.fleets.iter_mut().for_each(|fleets| fleets.recommends(said.clone())),
                 (Fetched::Fleets(Err(why)), _, _) => screen.fleets.iter_mut().for_each(|fleets| fleets.wrong_code(why.clone())),
                 (Fetched::Runs(told), _, _) => {
@@ -576,6 +587,38 @@ impl Around<'_> {
         }
     }
 
+    fn may(&self) {
+        let (api, fetch) = (Arc::clone(&self.link.api), self.fetch.clone());
+        self.runtime.spawn(async move {
+            if let Ok(may) = relay::may(&api).await {
+                let _ = fetch.send(Fetched::May(may));
+            }
+        });
+    }
+
+    /// The relay's own pages, in this window, with machines going on beside.
+    fn relay(&mut self, terminal: &mut DefaultTerminal) -> Result<Option<String>, String> {
+        let may = match self.runtime.block_on(relay::may(&self.link.api)) {
+            Ok(may) if may.is_empty() => return Ok(Some(relay::NOT_YOURS.into())),
+            Ok(may) => may,
+            Err(why) => return Ok(Some(clean(&why))),
+        };
+        let (api, runtime) = (Arc::clone(&self.link.api), self.runtime);
+        let mut over = None;
+        let heard = || {
+            let _inside = runtime.enter();
+            while let Some(heard) = self.link.try_next() {
+                if let Heard::Over(reason) = heard {
+                    over = Some(reason);
+                    return false;
+                }
+            }
+            true
+        };
+        relay::pages(terminal, runtime.handle(), &api, may, heard).map_err(|error| format!("the terminal: {error}"))?;
+        over.map_or(Ok(None), Err)
+    }
+
     fn check(&self, machine: String, code: String) {
         let (api, fetch) = (Arc::clone(&self.link.api), self.fetch.clone());
         self.runtime.spawn(async move {
@@ -637,6 +680,7 @@ fn main_loop(runtime: &Runtime, link: &mut Link, terminal: &mut DefaultTerminal)
     let mut around = Around { runtime, link, fetched, fetch, met: HashSet::new() };
     let mut screen = Screen::default();
     let mut drawn: Option<Instant> = None;
+    around.may();
     loop {
         if around.news(&mut screen)? {
             drawn = None;
@@ -718,6 +762,7 @@ fn main_loop(runtime: &Runtime, link: &mut Link, terminal: &mut DefaultTerminal)
                 *terminal = start().map_err(broken)?;
                 screen.back();
             }
+            Effect::Relay => screen.note = around.relay(terminal)?,
             Effect::Schedules => {}
             Effect::Schedule(act) => {
                 let Some(schedules) = &mut screen.schedules else { continue };

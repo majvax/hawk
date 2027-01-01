@@ -53,6 +53,8 @@ mod progress;
 #[cfg(target_os = "linux")]
 mod results;
 #[cfg(target_os = "linux")]
+mod relay;
+#[cfg(target_os = "linux")]
 mod run;
 #[cfg(target_os = "linux")]
 mod runner;
@@ -91,7 +93,7 @@ mod command {
     use crate::link::Link;
     use crate::machines::{clean, find, no_terminal, table, to_json};
     use crate::shell::{self, Ended, Wanted};
-    use crate::{account, add, files, fleet, groups, history, kept, now, run, schedules, screen, setup_files, sharing};
+    use crate::{account, add, files, fleet, groups, history, kept, now, relay, run, schedules, screen, setup_files, sharing};
 
     #[derive(Parser)]
     #[command(name = "hawk", version, about = "Your machines, from a terminal", long_about = None)]
@@ -173,6 +175,11 @@ mod command {
         /// Make a setup file for many machines, or stop one
         #[command(subcommand)]
         SetupFile(setup_files::Task),
+        /// Run the relay itself, for an account that may: on its own, all of it on one screen
+        Relay {
+            #[command(subcommand)]
+            task: Option<relay::Task>,
+        },
         /// Move a machine to another fleet
         Move(fleet::Move),
         /// Rename a machine
@@ -211,6 +218,7 @@ mod command {
         let runtime = tokio::runtime::Runtime::new().expect("it starts threads");
         let done = match arguments.command {
             None => everything(&runtime),
+            Some(Task::Relay { task: None }) => the_relay(&runtime),
             Some(task) => runtime.block_on(one(task)),
         };
         // Not waiting for what's still reading the terminal.
@@ -223,10 +231,21 @@ mod command {
         })
     }
 
-    fn everything(runtime: &tokio::runtime::Runtime) -> Result<ExitCode, String> {
-        if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
-            return Err("this needs a terminal to run in. `hawk --help` lists the commands".into());
+    fn needs_a_terminal(help: &str) -> Result<(), String> {
+        if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+            return Ok(());
         }
+        Err(format!("this needs a terminal to run in. `{help} --help` lists the commands"))
+    }
+
+    fn the_relay(runtime: &tokio::runtime::Runtime) -> Result<ExitCode, String> {
+        needs_a_terminal("hawk relay")?;
+        let account = runtime.block_on(account::current())?;
+        relay::open(runtime.handle(), &account.api)
+    }
+
+    fn everything(runtime: &tokio::runtime::Runtime) -> Result<ExitCode, String> {
+        needs_a_terminal("hawk")?;
         let mut link = runtime.block_on(async { account::current().await.map(Link::start) })?;
         let ended = screen::run(runtime, &mut link);
         runtime.block_on(link.close());
@@ -277,6 +296,9 @@ mod command {
             Task::Unshare(wanted) => return with_link(async |link| sharing::take(link, wanted).await).await,
             Task::Fleets => return with_link(async |link| fleet::list(link).await).await,
             Task::Fleet(task) => return with_link(async |link| fleet::one(link, task).await).await,
+            Task::Relay { task: Some(task) } => return relay::one(account::current().await?.api, task).await,
+            // By `main`, outside of this.
+            Task::Relay { task: None } => {}
             Task::SetupFiles => return with_link(async |link| setup_files::list(link).await).await,
             Task::SetupFile(task) => return with_link(async |link| setup_files::one_of(link, task).await).await,
             Task::Move(wanted) => return with_link(async |link| fleet::goes(link, wanted).await).await,

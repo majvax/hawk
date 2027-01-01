@@ -6,6 +6,7 @@
 
 use axum::Json;
 use axum::extract::State;
+use hawk_client::relay_pages::MachineLine;
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
@@ -49,20 +50,6 @@ impl Sight {
             row.details = None;
         }
     }
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct MachineLine {
-    pub name: String,
-    pub owner: String,
-    pub online: bool,
-    /// None if it's online now, or never was.
-    pub last_seen_at: Option<i64>,
-    /// Its release, while it's online.
-    pub version: Option<String>,
-    /// None when what's done on machines isn't shown.
-    pub viewers: Option<usize>,
 }
 
 /// Every machine; None when they aren't shown.

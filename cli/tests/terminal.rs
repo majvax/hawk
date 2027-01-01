@@ -489,6 +489,27 @@ async fn terminals_through_a_real_relay() {
     person.types("\x03");
     person.ends_with(0);
 
+    // And changing something on the relay, as a command and on its pages.
+    world.forget_codes();
+    let mut person = Person::start(world.hawk(&["relay", "disable", SAM]));
+    person.sees("authenticator app: ");
+    person.types(&format!("{}\r", recovery(7)));
+    person.sees("can't sign in");
+    person.ends_with(0);
+    world.forget_codes();
+    let mut person = Person::start(world.hawk(&["relay"]));
+    person.sees("Certificate");
+    person.types("i");
+    person.sees("Sure?");
+    person.types("y");
+    person.sees("authenticator");
+    person.types("000000\r");
+    person.sees("right");
+    person.types(&format!("{}\r", recovery(8)));
+    person.sees("/invite/");
+    person.types("\rq");
+    person.ends_with(0);
+
     let out = world.said(&["logout"], "");
     assert!(out.status.success(), "{out:?}");
     assert!(!std::fs::read_to_string(world.folder.join("kept")).unwrap().contains("privateKey"));
@@ -1406,4 +1427,89 @@ async fn a_fleet_for_many_through_a_real_relay() {
     // Still there for who had it, who can't take it back.
     assert_eq!(text(&world.said(&["machines"], "").stdout).lines().count(), 4);
     refuses(&world, &["fleet", "hand-over", EMAIL, SAM, "--yes"], "only its owner can");
+}
+
+/// Running the relay from afar: its commands and pages, for what each may.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
+async fn running_the_relay_from_afar() {
+    let world = World::signed_in().await;
+    world.signs_in_sam();
+    let relay = |arguments: &[&str]| world.said(&[&["relay"], arguments].concat(), "");
+    let prints = |arguments: &[&str]| {
+        let done = relay(arguments);
+        assert!(done.status.success(), "{done:?}");
+        text(&done.stdout)
+    };
+    let refuses = |arguments: &[&str], why: &str| {
+        let refused = relay(arguments);
+        assert!(!refused.status.success() && text(&refused.stderr).contains(why), "{refused:?}");
+    };
+    assert!(prints(&["status"]).contains("2 online of 2"));
+    let users = prints(&["users"]);
+    assert!(users.contains(EMAIL) && users.contains(SAM) && users.contains("Administrators"), "{users}");
+    let invite = prints(&["invite"]);
+    assert!(invite.contains(&format!("{}/invite/", world.address)), "{invite}");
+    let open: Value = serde_json::from_str(&prints(&["invites", "--json"])).unwrap();
+    let id = open[0]["id"].to_string();
+    assert!(prints(&["revoke", &id]).contains("doesn't work any more"));
+    assert!(prints(&["invites"]).contains("No open invites"));
+    assert!(prints(&["disable", SAM]).contains("can't sign in"));
+    assert!(prints(&["users"]).contains("disabled"));
+    assert!(prints(&["enable", SAM]).contains("can sign in again"));
+    refuses(&["disable", "nobody@example.com"], "no account");
+    refuses(&["disable", EMAIL], "your own account");
+    refuses(&["approve", SAM], "isn't waiting");
+    refuses(&["backup"], "backups are off");
+    assert!(prints(&["limit", SAM, "limits.views", "5"]).contains("5 machines"));
+    assert!(prints(&["limits", SAM]).contains("everyone's is"));
+    assert!(prints(&["limit", SAM, "limits.views", "relay"]).contains("as everyone's"));
+    assert!(prints(&["set", "keeping.activity", "365"]).contains("365 days"));
+    assert!(prints(&["settings"]).contains("365 days"));
+    prints(&["unset", "keeping.activity"]);
+    refuses(&["set", "keeping.activity", "soon"], "isn't a number");
+    assert!(prints(&["machines"]).contains("hawk relay set operators.machines on"));
+    prints(&["set", "operators.machines", "on"]);
+    assert!(prints(&["machines"]).contains("this-pc"));
+    let happened = prints(&["activity"]);
+    assert!(happened.contains("user disabled") && happened.contains(SAM), "{happened}");
+
+    // Somebody with no part in it, who then gets one. Disabling signed them out.
+    world.signs_in_sam();
+    let refused = world.sams(&["relay", "users"]).output().unwrap();
+    assert!(!refused.status.success() && text(&refused.stderr).contains("may not do that"), "{refused:?}");
+    let mut person = Person::start(world.sams(&[]));
+    person.sees("yet");
+    person.types("m");
+    person.sees("running");
+    person.types("\x03");
+    person.ends_with(0);
+    refuses(&["add-to-group", SAM, "Nobody"], "no group");
+    assert!(prints(&["add-to-group", SAM, "administrators"]).contains("is in administrators"));
+    assert!(text(&world.sams(&["relay", "groups"]).output().unwrap().stdout).contains(SAM));
+    assert!(prints(&["take-out", SAM, "Administrators"]).contains("no longer"));
+    refuses(&["take-out", SAM, "Administrators"], "isn't in");
+
+    // The pages, and back to the machines.
+    let mut person = Person::start(world.hawk(&[]));
+    person.sees("server");
+    person.types("m");
+    person.sees("Certificate");
+    person.types("7");
+    person.sees("open");
+    person.types("i");
+    person.sees("Sure?");
+    person.types("y");
+    person.sees("/invite/");
+    person.types("\r");
+    person.sees("revoke");
+    person.types("x");
+    person.sees("working.");
+    person.types("y");
+    person.sees("Done");
+    person.types("\rq");
+    person.sees("script");
+    person.types("\x03");
+    person.ends_with(0);
+    assert!(prints(&["invites"]).contains("No open invites"));
 }
