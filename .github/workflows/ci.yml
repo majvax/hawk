@@ -164,6 +164,14 @@ jobs:
           if (-not (Select-String -Path target/debug/hawk-setup.exe -Pattern 'level="asInvoker"' -SimpleMatch -Quiet)) {
             throw "hawk-setup.exe has no asInvoker manifest"
           }
+      # To try on a real PC: see docs/011-testing-an-install.md.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hawk-windows-x64
+          path: |
+            out/hawk-agent.exe
+            out/hawk-capture.exe
+            target/debug/hawk-setup.exe
 
   app-android:
     # The app (app/). The APK is there to try, signed with a debug
