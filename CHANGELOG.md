@@ -48,6 +48,9 @@ Each release's section becomes its release notes (see
 - **Files from a terminal.** `hawk send office report.pdf photos` puts files and folders in a
   machine's drop folder, `hawk get` fetches them and `hawk files` lists them. They go on where they
   were after a dropped connection.
+- **Machines' pages in a terminal.** In `hawk`, `Enter` opens a machine's page: its numbers over the
+  last hour, its processes, hardware, programs and activity. `Space` ticks machines, and `s` runs a
+  script on them. A terminal is `t` now.
 - **Fixed on Windows:** no PC could be added with a setup file for many machines. An install that
   failed midway, as it did with `hawk-setup`'s window open since the last one, left the agent
   stopped: now it runs again whatever happens.

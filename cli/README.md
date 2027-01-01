@@ -16,6 +16,9 @@ administrator. `hawk` holds an account's key, so it must not run there.
 | `src/run.rs` | `hawk run`: which machines, what to run, and showing it |
 | `src/runner.rs` | One script on several machines: what's said and heard, without a network |
 | `src/results.rs` | What they said, the same together, as on the dashboard |
+| `src/page.rs`, `src/pick.rs` | In the full window: a machine's page, and choosing a script |
+| `src/health.rs`, `src/activity.rs` | How a machine is doing, as it says, and what happened on it, as the relay does |
+| `src/ui.rs` | What the screens share |
 | `src/files.rs` | `hawk files`, `send` and `get`, with what the client has for that |
 | `src/progress.rs` | The line on how it goes |
 | `src/tty.rs` | This terminal: what's typed, F12, and putting it back as it was |

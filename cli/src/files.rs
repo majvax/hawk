@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::link::{Heard, Link};
-use crate::machines::{ago, clean, find};
+use crate::machines::{ago, clean, find, size};
 use crate::progress::Progress;
 use crate::run::confirm;
 use crate::shell;
@@ -475,29 +475,9 @@ fn how_far(transfers: &[Transfer], speed: &mut Speed) -> String {
     format!("{what}: {percent}% of {}{rate}", size(all))
 }
 
-pub fn size(bytes: u64) -> String {
-    let mut unit = "B";
-    let mut of = 1;
-    for (next, name) in [(1_000, "KB"), (1_000_000, "MB"), (1_000_000_000, "GB"), (1_000_000_000_000, "TB")] {
-        if bytes >= next {
-            (of, unit) = (next, name);
-        }
-    }
-    let tenths = bytes / (of / 10).max(1);
-    if of == 1 || tenths >= 100 { format!("{} {unit}", bytes / of) } else { format!("{}.{} {unit}", tenths / 10, tenths % 10) }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sizes_are_short() {
-        let all = [(0, "0 B"), (999, "999 B"), (1_000, "1.0 KB"), (1_250_000, "1.2 MB"), (43_900_000, "43 MB"), (7_500_000_000, "7.5 GB")];
-        for (bytes, shown) in all {
-            assert_eq!(size(bytes), shown);
-        }
-    }
 
     #[test]
     fn nothing_here_is_replaced_by_accident() {

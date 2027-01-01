@@ -184,7 +184,7 @@ pub async fn run(link: &mut Link, machine: &str, wanted: &Wanted) -> Ended {
         Err(error) => return Ended::Failed(error),
     };
     let name = link.machine(machine).map(|machine| clean(&machine.name)).unwrap_or_default();
-    link.client.open(machine, Wants::Tools);
+    link.open(machine, Wants::Tools).await;
     let mut terminal = Terminal {
         link,
         tty,

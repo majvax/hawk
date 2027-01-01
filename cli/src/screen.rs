@@ -1,46 +1,58 @@
-//! `hawk` on its own: the machines on one screen, kept up to date, and a way
-//! to each. [`Screen`] holds what's shown and decides what a key does,
-//! without touching a terminal; [`run`] is the loop around it.
+//! `hawk` on its own: the machines on one screen, kept up to date, a page for
+//! each, and a way to run something on them. [`Screen`] holds what's shown and
+//! decides what a key does, without touching a terminal; [`run`] is the loop
+//! around it.
 
+use std::collections::HashSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hawk_client::protocol::Machine;
+use hawk_client::protocol::{Machine, Wants};
+use hawk_client::session::Request;
 use ratatui::crossterm::event::{self, Event as Input, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Row, Table, TableState, Wrap};
 use ratatui::{DefaultTerminal, Frame};
 use tokio::runtime::Runtime;
+use tokio::sync::mpsc;
 
+use crate::activity;
 use crate::link::{Heard, Link, State};
-use crate::machines::{HEADER, cells, no_terminal};
+use crate::machines::{HEADER, cells, clean, no_terminal};
+use crate::page::{Page, no_numbers};
+use crate::pick::Pick;
+use crate::run::{self, Saved, What};
 use crate::shell::{self, Ended, Wanted};
+use crate::ui::{DIM, Effect, Search, WARN, hints, step, steps};
 
 /// How long it waits for a key before looking for news.
 const TICK: Duration = Duration::from_millis(100);
 /// How often it's drawn with nothing new, for how long ago things were.
 const REDRAW: Duration = Duration::from_secs(20);
-const DIM: Style = Style::new().fg(Color::DarkGray);
-
-#[derive(Debug, PartialEq, Eq)]
-enum Effect {
-    None,
-    Quit,
-    /// Skips the rest of the wait for the relay.
-    Retry,
-    Terminal { machine: String, new: bool },
-}
 
 #[derive(Default)]
 struct Screen {
     chosen: TableState,
     /// The machine the cursor is on: others come and go around it.
     on: Option<String>,
-    search: String,
-    searching: bool,
+    /// Those to run a script on together.
+    ticked: HashSet<String>,
+    search: Search,
+    /// Instead of the list.
+    page: Option<Page>,
+    /// Instead of either.
+    pick: Option<Pick>,
     /// How the last thing went, until the next key.
     note: Option<String>,
+}
+
+/// What was asked of the relay meanwhile.
+enum Fetched {
+    Activity { machine: String, page: Result<activity::Page, String> },
+    Saved(Result<Vec<Saved>, String>),
 }
 
 /// What's drawn of the [`Link`].
@@ -55,11 +67,9 @@ struct Seen<'a> {
 
 impl Screen {
     fn found<'a>(&self, machines: &'a [Machine]) -> Vec<&'a Machine> {
-        let words: Vec<String> = self.search.to_lowercase().split_whitespace().map(str::to_owned).collect();
         let matches = |machine: &&Machine| {
             let tags = machine.tags.as_deref().unwrap_or_default().join(" ");
-            let text = format!("{} {} {} {tags}", machine.name, machine.hostname, machine.owner_email).to_lowercase();
-            words.iter().all(|word| text.contains(word))
+            self.search.finds(&format!("{} {} {} {tags}", machine.name, machine.hostname, machine.owner_email))
         };
         machines.iter().filter(matches).collect()
     }
@@ -73,9 +83,8 @@ impl Screen {
     }
 
     fn step(&mut self, found: &[&Machine], by: isize) {
-        let at = self.chosen.selected().unwrap_or(0).saturating_add_signed(by).min(found.len().saturating_sub(1));
-        self.on = found.get(at).map(|machine| machine.id.clone());
-        self.settle(found);
+        step(&mut self.chosen, found.len(), by);
+        self.on = self.chosen.selected().map(|at| found[at].id.clone());
     }
 
     fn key(&mut self, key: KeyEvent, machines: &[Machine]) -> Effect {
@@ -83,37 +92,58 @@ impl Screen {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return if key.code == KeyCode::Char('c') { Effect::Quit } else { Effect::None };
         }
+        if let Some(pick) = &mut self.pick {
+            let Some(effect) = pick.key(key.code) else { return Effect::None };
+            self.pick = None;
+            return effect;
+        }
+        if let Some(page) = &mut self.page {
+            let Some(machine) = machines.iter().find(|machine| machine.id == page.machine) else { return Effect::Close };
+            return page.key(key.code, machine).unwrap_or_else(|why| {
+                self.note = Some(why);
+                Effect::None
+            });
+        }
+        if self.search.takes(key.code) {
+            return Effect::None;
+        }
         let found = self.found(machines);
         self.settle(&found);
+        if let Some(by) = steps(key.code) {
+            self.step(&found, by);
+            return Effect::None;
+        }
+        let Some(machine) = found.iter().find(|machine| Some(&machine.id) == self.on.as_ref()) else {
+            return match key.code {
+                KeyCode::Char('q') => Effect::Quit,
+                KeyCode::Char('r') => Effect::Retry,
+                _ => Effect::None,
+            };
+        };
         match key.code {
-            KeyCode::Down => self.step(&found, 1),
-            KeyCode::Up => self.step(&found, -1),
-            KeyCode::PageDown => self.step(&found, 10),
-            KeyCode::PageUp => self.step(&found, -10),
-            KeyCode::Enter => {
-                self.searching = false;
-                return self.terminal(&found, false);
+            KeyCode::Enter => return Effect::Open(machine.id.clone()),
+            KeyCode::Char(key @ ('t' | 'n')) => {
+                self.note = no_terminal(machine);
+                if self.note.is_none() {
+                    return Effect::Terminal { machine: machine.id.clone(), new: key == 'n' };
+                }
             }
-            KeyCode::Esc => (self.searching, self.search) = (false, String::new()),
-            KeyCode::Backspace if self.searching => drop(self.search.pop()),
-            KeyCode::Char(typed) if self.searching => self.search.push(typed),
-            KeyCode::Char('j') => self.step(&found, 1),
-            KeyCode::Char('k') => self.step(&found, -1),
-            KeyCode::Home | KeyCode::Char('g') => self.step(&found, isize::MIN),
-            KeyCode::End | KeyCode::Char('G') => self.step(&found, isize::MAX),
-            KeyCode::Char('/') => self.searching = true,
-            KeyCode::Char('n') => return self.terminal(&found, true),
+            KeyCode::Char(' ') => {
+                if !self.ticked.remove(&machine.id) {
+                    self.ticked.insert(machine.id.clone());
+                }
+                self.step(&found, 1);
+            }
+            KeyCode::Char('s') => {
+                let ticked: Vec<_> = machines.iter().filter(|one| self.ticked.contains(&one.id)).map(|one| one.id.clone()).collect();
+                return Effect::Pick(if ticked.is_empty() { vec![machine.id.clone()] } else { ticked });
+            }
+            KeyCode::Esc => self.ticked.clear(),
             KeyCode::Char('r') => return Effect::Retry,
             KeyCode::Char('q') => return Effect::Quit,
             _ => {}
         }
         Effect::None
-    }
-
-    fn terminal(&mut self, found: &[&Machine], new: bool) -> Effect {
-        let Some(machine) = found.iter().find(|machine| Some(&machine.id) == self.on.as_ref()) else { return Effect::None };
-        self.note = no_terminal(machine);
-        if self.note.is_some() { Effect::None } else { Effect::Terminal { machine: machine.id.clone(), new } }
     }
 
     fn draw(&mut self, frame: &mut Frame, seen: &Seen) {
@@ -134,29 +164,41 @@ impl Screen {
             Span::styled(format!("  {}", seen.email), DIM),
         ]);
         frame.render_widget(title, top);
-        self.draw_machines(frame, body, seen);
+        let on_page = self.page.as_ref().and_then(|page| seen.machines.iter().find(|machine| machine.id == page.machine));
+        match (&mut self.pick, &mut self.page, on_page) {
+            (Some(pick), _, _) => pick.draw(frame, body),
+            (None, Some(page), Some(machine)) => page.draw(frame, body, machine, seen.now),
+            _ => self.draw_machines(frame, body, seen),
+        }
         let note = match (&self.note, seen.state) {
-            (Some(note), _) => Span::styled(note.as_str(), Style::new().fg(Color::Yellow)),
-            (None, State::Lost(reason)) => Span::styled(format!("Trying again: {reason}"), Style::new().fg(Color::Yellow)),
+            (Some(note), _) => Span::styled(note.as_str(), WARN),
+            (None, State::Lost(reason)) => Span::styled(format!("Trying again: {reason}"), WARN),
             _ => Span::raw(""),
         };
         frame.render_widget(Line::from(note), state);
-        if self.searching {
-            frame.render_widget(Line::from(vec![Span::styled("/", Style::new().fg(Color::Cyan)), Span::raw(format!("{}_", self.search))]), keys);
-            return;
+        let line = match (&self.pick, &self.page, on_page) {
+            (Some(_), _, _) => Pick::hints(),
+            (None, Some(page), Some(machine)) => page.hints(machine),
+            _ => self.hints(seen),
+        };
+        frame.render_widget(line, keys);
+    }
+
+    fn hints(&self, seen: &Seen) -> Line<'_> {
+        if let Some(typed) = self.search.line() {
+            return typed;
         }
-        let mut hints = vec![("Enter", "terminal"), ("n", "new terminal"), ("/", "search")];
-        if !self.search.is_empty() {
-            hints.push(("Esc", "show all"));
+        let mut all = vec![("Enter", "open"), ("t", "terminal"), ("s", "script"), ("Space", "tick"), ("/", "search")];
+        if !self.search.text.is_empty() {
+            all.push(("Esc", "show all"));
+        } else if !self.ticked.is_empty() {
+            all.push(("Esc", "untick"));
         }
         if matches!(seen.state, State::Lost(_)) {
-            hints.push(("r", "try now"));
+            all.push(("r", "try now"));
         }
-        hints.push(("q", "quit"));
-        let hints = hints.into_iter().flat_map(|(key, does)| {
-            [Span::styled(key, Style::new().fg(Color::Cyan)), Span::styled(format!(" {does}   "), DIM)]
-        });
-        frame.render_widget(Line::from_iter(hints), keys);
+        all.push(("q", "quit"));
+        hints(&all)
     }
 
     fn draw_machines(&mut self, frame: &mut Frame, area: Rect, seen: &Seen) {
@@ -174,7 +216,15 @@ impl Screen {
             return;
         }
         self.settle(&found);
-        let cells: Vec<_> = found.iter().map(|machine| (cells(machine, seen.now), machine.online)).collect();
+        let ticks = !self.ticked.is_empty();
+        let cells = found.iter().map(|machine| {
+            let mut cells = cells(machine, seen.now);
+            if ticks {
+                cells[0].insert_str(0, if self.ticked.contains(&machine.id) { "* " } else { "  " });
+            }
+            (cells, machine.online)
+        });
+        let cells: Vec<_> = cells.collect();
         let version = cells.iter().map(|([.., version], _)| version.chars().count()).max().unwrap_or(0).max(HEADER[4].len());
         let version = Constraint::Length(u16::try_from(version).unwrap_or(u16::MAX).min(30));
         let widths = [Constraint::Fill(3), Constraint::Length(21), Constraint::Fill(2), Constraint::Fill(2), version];
@@ -184,6 +234,14 @@ impl Screen {
             .column_spacing(2)
             .row_highlight_style(Style::new().add_modifier(Modifier::REVERSED));
         frame.render_stateful_widget(table, area, &mut self.chosen);
+    }
+
+    /// From something that had the machine to itself.
+    fn back(&mut self) {
+        if let Some(page) = &mut self.page {
+            page.lost();
+            page.looking = false;
+        }
     }
 
     /// What's worth saying of a terminal once it's left.
@@ -222,21 +280,115 @@ pub fn run(runtime: &Runtime, link: &mut Link) -> Result<(), String> {
     ended
 }
 
+/// What goes on beside the keys.
+struct Around<'a> {
+    runtime: &'a Runtime,
+    link: &'a mut Link,
+    fetched: mpsc::UnboundedReceiver<Fetched>,
+    fetch: mpsc::UnboundedSender<Fetched>,
+}
+
+impl Around<'_> {
+    /// Takes what's new. True if there was anything.
+    fn news(&mut self, screen: &mut Screen) -> Result<bool, String> {
+        // What's kept of it is stored in the background.
+        let _inside = self.runtime.enter();
+        let mut new = false;
+        while let Some(heard) = self.link.try_next() {
+            new = true;
+            match (heard, &mut screen.page) {
+                (Heard::Over(reason), _) => return Err(reason),
+                (Heard::View(update), Some(page)) => page.hear(update),
+                (Heard::Refused(reason), Some(page)) => page.refused(reason),
+                (Heard::Changed, Some(page)) if !self.link.is_connected() => page.lost(),
+                _ => {}
+            }
+        }
+        while let Ok(fetched) = self.fetched.try_recv() {
+            new = true;
+            match (fetched, &mut screen.page, &mut screen.pick) {
+                (Fetched::Activity { machine, page: events }, Some(page), _) if page.machine == machine => page.happened(events),
+                (Fetched::Saved(saved), _, Some(pick)) => pick.loaded(saved),
+                _ => {}
+            }
+        }
+        self.follow(screen);
+        Ok(new)
+    }
+
+    /// Asks for what the open page shows.
+    fn follow(&mut self, screen: &mut Screen) {
+        let Some(page) = &mut screen.page else { return };
+        let Some(machine) = self.link.machine(&page.machine) else {
+            if self.link.is_connected() {
+                screen.note = Some("That machine was removed, or your access to it ended.".into());
+                self.close(screen);
+            }
+            return;
+        };
+        if !page.looking && no_numbers(machine).is_none() {
+            page.looking = true;
+            self.link.client.open(&machine.id, Wants::Numbers);
+        }
+        for (op, header) in page.asks() {
+            // It's on its way; this would only wait for the answer.
+            drop(self.link.client.act(move |view| view.message(Request::Metrics, op, &header, &[])));
+        }
+        if let Some(before) = page.wants_activity() {
+            let (api, machine, fetch) = (Arc::clone(&self.link.api), page.machine.clone(), self.fetch.clone());
+            self.runtime.spawn(async move {
+                let page = activity::load(&api, &machine, before).await;
+                let _ = fetch.send(Fetched::Activity { machine, page });
+            });
+        }
+    }
+
+    fn close(&self, screen: &mut Screen) {
+        screen.page = None;
+        self.link.client.stop();
+    }
+
+    fn pick(&self, machines: Vec<String>) -> Pick {
+        let (api, identity, fetch) = (Arc::clone(&self.link.api), self.link.identity.clone(), self.fetch.clone());
+        self.runtime.spawn(async move { fetch.send(Fetched::Saved(run::saved(&api, &identity).await)) });
+        let names = machines.iter().filter_map(|id| self.link.machine(id)).map(|machine| clean(&machine.name)).collect();
+        Pick::new(machines, names)
+    }
+
+    /// As `hawk run`, in the window that was there before.
+    fn script(&mut self, machines: Vec<String>, what: What) -> std::io::Result<()> {
+        // It reaches them by itself, and beside a page that would come twice.
+        self.link.client.stop();
+        match self.runtime.block_on(run::run(self.link, run::Wanted::on(machines, what))) {
+            Ok(_) => {}
+            Err(why) => eprintln!("{}", clean(&why)),
+        }
+        eprint!("\nPress a key to go back.");
+        enable_raw_mode()?;
+        let pressed = loop {
+            match event::read() {
+                Ok(Input::Key(key)) if key.kind != KeyEventKind::Release => break Ok(()),
+                Ok(_) => {}
+                Err(error) => break Err(error),
+            }
+        };
+        disable_raw_mode()?;
+        eprintln!();
+        pressed
+    }
+}
+
 fn main_loop(runtime: &Runtime, link: &mut Link, terminal: &mut DefaultTerminal) -> Result<(), String> {
     let broken = |error: std::io::Error| format!("the terminal: {error}");
+    let (fetch, fetched) = mpsc::unbounded_channel();
+    let mut around = Around { runtime, link, fetched, fetch };
     let mut screen = Screen::default();
     let mut drawn: Option<Instant> = None;
     loop {
-        {
-            // What's kept of it is stored in the background.
-            let _inside = runtime.enter();
-            while let Some(heard) = link.try_next() {
-                drawn = None;
-                if let Heard::Over(reason) = heard {
-                    return Err(reason);
-                }
-            }
+        if around.news(&mut screen)? {
+            drawn = None;
         }
+        let link = &around.link;
         if drawn.is_none_or(|drawn| drawn.elapsed() >= REDRAW) {
             let seen = Seen {
                 relay: &link.relay,
@@ -262,12 +414,24 @@ fn main_loop(runtime: &Runtime, link: &mut Link, terminal: &mut DefaultTerminal)
             Effect::None => {}
             Effect::Quit => return Ok(()),
             Effect::Retry => link.client.retry_now(),
+            Effect::Open(machine) => screen.page = Some(Page::new(machine)),
+            Effect::Close => around.close(&mut screen),
+            Effect::Pick(machines) => screen.pick = Some(around.pick(machines)),
             Effect::Terminal { machine, new } => {
-                let name = link.machine(&machine).map(|machine| crate::machines::clean(&machine.name)).unwrap_or_default();
+                let name = link.machine(&machine).map(|machine| clean(&machine.name)).unwrap_or_default();
                 ratatui::try_restore().map_err(broken)?;
-                let ended = runtime.block_on(shell::run(link, &machine, &Wanted { new, ..Wanted::default() }));
+                let ended = runtime.block_on(shell::run(around.link, &machine, &Wanted { new, ..Wanted::default() }));
                 screen.left(&name, ended);
                 *terminal = start().map_err(broken)?;
+                screen.back();
+            }
+            Effect::Run { machines, what } => {
+                ratatui::try_restore().map_err(broken)?;
+                let ran = around.script(machines, what);
+                *terminal = start().map_err(broken)?;
+                ran.map_err(broken)?;
+                screen.ticked.clear();
+                screen.back();
             }
         }
     }
@@ -298,7 +462,7 @@ mod tests {
         let mut machines = vec![machine("B", true), machine("C", true)];
         let mut screen = Screen::default();
         press(&mut screen, KeyCode::Down, &machines);
-        let on_c = Effect::Terminal { machine: "id-C".into(), new: false };
+        let on_c = Effect::Open("id-C".into());
         assert_eq!(press(&mut screen, KeyCode::Enter, &machines), on_c);
         machines.insert(0, machine("A", true));
         assert_eq!(press(&mut screen, KeyCode::Enter, &machines), on_c);
@@ -317,11 +481,32 @@ mod tests {
         }
         let shown = drawn(&mut screen, &machines, &State::Connected);
         assert!(shown.contains("Quiet office") && !shown.contains("Living room") && shown.contains("/qui_"), "{shown}");
-        assert_eq!(press(&mut screen, KeyCode::Enter, &machines), Effect::None);
+        assert_eq!(press(&mut screen, KeyCode::Enter, &machines), Effect::Open("id-Quiet office".into()));
+        assert_eq!(press(&mut screen, KeyCode::Char('t'), &machines), Effect::None);
         assert!(drawn(&mut screen, &machines, &State::Connected).contains("Quiet office is offline"));
         press(&mut screen, KeyCode::Esc, &machines);
         assert!(drawn(&mut screen, &machines, &State::Connected).contains("Living room"));
         assert_eq!(press(&mut screen, KeyCode::Char('q'), &machines), Effect::Quit);
+    }
+
+    #[test]
+    fn a_script_goes_to_those_that_are_ticked() {
+        let machines = [machine("A", true), machine("B", true), machine("C", true)];
+        let mut screen = Screen::default();
+        assert_eq!(press(&mut screen, KeyCode::Char('s'), &machines), Effect::Pick(vec!["id-A".into()]));
+        press(&mut screen, KeyCode::Char(' '), &machines);
+        press(&mut screen, KeyCode::Char('j'), &machines);
+        press(&mut screen, KeyCode::Char(' '), &machines);
+        let shown = drawn(&mut screen, &machines, &State::Connected);
+        assert!(shown.contains("* A") && shown.contains("  B") && shown.contains("* C") && shown.contains("Esc untick"), "{shown}");
+        assert_eq!(press(&mut screen, KeyCode::Char('s'), &machines), Effect::Pick(vec!["id-A".into(), "id-C".into()]));
+        screen.pick = Some(Pick::new(vec!["id-A".into(), "id-C".into()], vec!["A".into(), "C".into()]));
+        assert!(drawn(&mut screen, &machines, &State::Connected).contains("Run on 2 machines: A, C"));
+        press(&mut screen, KeyCode::Char('w'), &machines);
+        let run = Effect::Run { machines: vec!["id-A".into(), "id-C".into()], what: What::Command("w".into()) };
+        assert_eq!(press(&mut screen, KeyCode::Enter, &machines), run);
+        press(&mut screen, KeyCode::Esc, &machines);
+        assert!(screen.ticked.is_empty());
     }
 
     #[test]
