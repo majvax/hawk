@@ -846,7 +846,8 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     watch(&version, code.as_deref(), before.as_deref(), options.wait, report)
 }
 
-fn existing_pins() -> Vec<String> {
+/// The relay keys this PC already trusts.
+pub fn existing_pins() -> Vec<String> {
     read_checked(&data_dir().join("relay-pins.txt"))
         .ok()
         .flatten()

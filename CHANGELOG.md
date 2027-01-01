@@ -36,7 +36,8 @@ Each release's section becomes its release notes (see
   failed midway, as it did with `hawk-setup`'s window open since the last one, left the agent
   stopped: now it runs again whatever happens.
   Setup's window stayed empty when another account's password allowed it, as on a PC whose
-  user isn't an administrator.
+  user isn't an administrator. It also said the relay's key wasn't checked, on a PC
+  that had it pinned.
 - **What waits at a PC to be accepted** is in plain words in `hawk-setup`'s window, and shows up
   while that's open. Someone whose terminal is taken away reads that, not that it comes back.
   What was taken back before it counted isn't listed as waiting any more.
