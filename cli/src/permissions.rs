@@ -22,15 +22,34 @@ enum Part {
     Health,
 }
 
-impl Part {
-    fn is_on(self, machine: &Machine) -> bool {
-        match self {
-            Self::Any => true,
-            Self::Screen => machine.has_screen(),
-            Self::Files => machine.has_files(),
-            Self::Shell => machine.has_shell(),
-            Self::Health => machine.has_metrics(),
+/// What they're for: one machine, by what it has, or a group.
+#[derive(Clone, Copy)]
+pub enum Where<'a> {
+    Machine(&'a Machine),
+    /// With what's of use on a whole fleet only, if it covers one.
+    Group { fleets: bool },
+}
+
+impl<'a> From<&'a Machine> for Where<'a> {
+    fn from(machine: &'a Machine) -> Self {
+        Self::Machine(machine)
+    }
+}
+
+impl Where<'_> {
+    fn has(self, part: Part) -> bool {
+        let Self::Machine(machine) = self else { return true };
+        match part {
+            Part::Any => true,
+            Part::Screen => machine.has_screen(),
+            Part::Files => machine.has_files(),
+            Part::Shell => machine.has_shell(),
+            Part::Health => machine.has_metrics(),
         }
+    }
+
+    fn is_wide(self) -> bool {
+        matches!(self, Self::Group { fleets: true })
     }
 }
 
@@ -194,14 +213,15 @@ fn plain(known: &Known) -> Tick {
     Tick { id: known.id.into(), label: known.label, hint: known.hint, needs: known.needs.into() }
 }
 
-/// What there is to tick on a machine, by what it has. `names` are the
+/// What there is to tick. `names` are the
 /// accounts there are ticks for by name.
-pub fn sections(machine: &Machine, names: &BTreeSet<String>) -> Vec<Section> {
-    let fits = |part: Part| part.is_on(machine);
+pub fn sections<'a>(on: impl Into<Where<'a>>, names: &BTreeSet<String>) -> Vec<Section> {
+    let on = on.into();
+    let fits = |part: Part| on.has(part);
     let of_all = KNOWN.iter().filter(|(_, part, _)| fits(*part)).map(|(name, _, all)| Section {
         name: (*name).into(),
         hint: "",
-        ticks: all.iter().filter(|known| !known.wide && fits(known.part)).map(plain).collect(),
+        ticks: all.iter().filter(|known| (on.is_wide() || !known.wide) && fits(known.part)).map(plain).collect(),
     });
     let about = |name: &str, hint, whose: &str| Section { name: name.into(), hint, ticks: account_ticks(whose, fits) };
     let by_name = names.iter().map(|name| {
@@ -311,14 +331,15 @@ impl Set {
 }
 
 /// The sets there are for it, without what it doesn't have.
-pub fn sets(machine: &Machine) -> Vec<(&'static Set, Ticks)> {
-    let there: Ticks = sections(machine, &BTreeSet::new()).into_iter().flat_map(|section| section.ticks).map(|tick| tick.id).collect();
+pub fn sets<'a>(on: impl Into<Where<'a>>) -> Vec<(&'static Set, Ticks)> {
+    let on = on.into();
+    let there: Ticks = sections(on, &BTreeSet::new()).into_iter().flat_map(|section| section.ticks).map(|tick| tick.id).collect();
     let fitting = |set: &'static Set| {
         let mut all = set.all();
         all.retain(|id| id.starts_with('*') || there.contains(id));
         (set, all)
     };
-    SETS.iter().filter(|set| set.part.is_on(machine)).map(fitting).filter(|(_, all)| !all.is_empty()).collect()
+    SETS.iter().filter(|set| on.has(set.part)).map(fitting).filter(|(_, all)| !all.is_empty()).collect()
 }
 
 pub fn permissions(ticks: &Ticks) -> Permissions {
@@ -332,12 +353,12 @@ pub fn ticks(permissions: &Permissions) -> Ticks {
 
 /// What's chosen at first, for somebody who has `most` to give: nothing that
 /// opens a terminal.
-pub fn first(machine: &Machine, most: &Permissions) -> Ticks {
+pub fn first<'a>(on: impl Into<Where<'a>>, most: &Permissions) -> Ticks {
     let fits = |(_, all): &(&Set, Ticks)| {
         let all = permissions(all);
         !all.has_as_any("terminal.open") && most.includes(&all)
     };
-    sets(machine).into_iter().find(fits).map(|(_, all)| all).unwrap_or_default()
+    sets(on).into_iter().find(fits).map(|(_, all)| all).unwrap_or_default()
 }
 
 /// Every one there is, each by itself.
@@ -427,9 +448,9 @@ const PARTS: [(&str, &[&str]); 7] = [
 ];
 
 /// In a word or two: the set it is, or the parts there's something of.
-pub fn summary(ticks: &Ticks, machine: &Machine) -> String {
+pub fn summary<'a>(ticks: &Ticks, on: impl Into<Where<'a>>) -> String {
     let whole = SETS.iter().find(|set| set.all() == *ticks);
-    let set = whole.or_else(|| sets(machine).into_iter().find(|(_, all)| all == ticks).map(|(set, _)| set));
+    let set = whole.or_else(|| sets(on).into_iter().find(|(_, all)| all == ticks).map(|(set, _)| set));
     if let Some(set) = set {
         return set.label.into();
     }
@@ -456,17 +477,19 @@ pub fn summary(ticks: &Ticks, machine: &Machine) -> String {
 
 /// What's typed after `--may`: a set's name, or those to tick with commas
 /// between them. What they need comes along.
-pub fn parse(text: &str, machine: &Machine) -> Result<Ticks, String> {
+pub fn parse<'a>(text: &str, on: impl Into<Where<'a>>) -> Result<Ticks, String> {
+    let on = on.into();
     if let Some(set) = SETS.iter().find(|set| set.name == text.trim()) {
-        let there = sets(machine).into_iter().find(|(one, _)| one.name == set.name);
-        return there.map(|(_, all)| all).ok_or_else(|| format!("{} has nothing of \"{}\"", clean(&machine.name), set.label));
+        let there = sets(on).into_iter().find(|(one, _)| one.name == set.name);
+        let name = if let Where::Machine(machine) = on { clean(&machine.name) } else { "a group".into() };
+        return there.map(|(_, all)| all).ok_or_else(|| format!("{name} has nothing of \"{}\"", set.label));
     }
     let mut all = Ticks::new();
     for id in text.split(',').map(str::trim).filter(|id| !id.is_empty()) {
         let bad_name = id.split_once('@').and_then(|(_, whose)| named(whose)).and_then(name_problem);
         if find(id).is_none() || bad_name.is_some() {
             let names = SETS.map(|set| set.name).join(", ");
-            let plain: Vec<_> = KNOWN.iter().flat_map(|(.., all)| *all).filter(|known| !known.wide).map(|known| known.id).collect();
+            let plain: Vec<_> = KNOWN.iter().flat_map(|(.., all)| *all).filter(|known| on.is_wide() || !known.wide).map(|known| known.id).collect();
             let accounts: Vec<_> = AS_ACCOUNT.iter().map(|known| known.id).collect();
             return Err(format!(
                 "there's nothing called {id} to allow. It's one of {names}; or some of these, with commas between them: {}; \

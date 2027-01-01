@@ -21,6 +21,8 @@ administrator. `hawk` holds an account's key, so it must not run there.
 | `src/config.rs` | A machine's settings: what each can be, who decides, and what to heed |
 | `src/add.rs` | New machines: the code, what to install them with, and checking their key |
 | `src/sharing.rs`, `src/access.rs` | Who has a machine: `hawk access`, `share` and `unshare`, and the same on its page |
+| `src/groups.rs`, `src/fleets.rs` | Groups, and what waits for a second person: `hawk group`, `proposals`, `agree` and `refuse`, and the same on one screen |
+| `src/form.rs` | What a share and a group both ask for: what they may do, and for how long |
 | `src/permissions.rs`, `src/times.rs` | What there is to allow, as the dashboard has it, and until when |
 | `src/alerts.rs` | What a machine tells its owner with nobody looking, and by which ways |
 | `src/change.rs` | What changes a machine: it asks first, and waits for a fresh code |

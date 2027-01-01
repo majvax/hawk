@@ -1,7 +1,6 @@
 //! Who a machine is shared with, on its page, and the form to give it to
 //! someone. What's asked of the relay is in sharing.rs.
 
-use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use hawk_client::fleet::Permissions;
@@ -12,38 +11,20 @@ use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Row, TableState, Wrap};
 
 use crate::alerts::Key;
 use crate::change::{Change, Panel};
 use crate::machines::clean;
-use crate::permissions::{self, SETS, Section, Ticks, accounts, permissions, summary, ticked, ticks};
-use crate::sharing::{Answer, Ask, No, Shared, Terms, another_key, check_limits, print_of};
+use crate::form::{Clock, Did, Picker, Typed, When, email, first, head, is_back, is_enter};
+use crate::permissions::{self, SETS, Ticks, permissions, summary, ticks};
+use crate::sharing::{Answer, Ask, No, Shared, Terms, another_key, print_of};
 use crate::times;
-use crate::ui::{BOLD, DIM, KEY, WARN, draw_titled, hints, step, steps};
+use crate::ui::{BOLD, DIM, WARN, draw_titled, hints, step, steps};
 
 /// Shares get used up, and are changed on other devices.
 const AGAIN: Duration = Duration::from_secs(30);
-
-const LASTS: [(&str, i64); 6] = [
-    ("For 30 minutes", 1800),
-    ("For 1 hour", 3600),
-    ("For 2 hours", 7200),
-    ("For 8 hours", 28_800),
-    ("For 1 day", 86_400),
-    ("For 1 week", 604_800),
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Term {
-    /// As it was.
-    Same(Option<i64>),
-    Forever,
-    /// One of [`LASTS`].
-    For(usize),
-    Until(i64),
-}
 
 /// What a line of the list is about.
 #[derive(Debug, Clone, PartialEq)]
@@ -62,21 +43,10 @@ enum Item {
     Take,
 }
 
-/// What's being typed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Into {
-    Until,
-    From,
-    Account,
-}
-
 enum Step {
     Lines,
-    Sets(TableState),
-    Ticks { at: usize, scroll: TableState },
-    Lasts(TableState),
-    Starts(TableState),
-    Type { into: Into, text: String, why: Option<String> },
+    May(Picker),
+    When(Clock),
 }
 
 struct Form {
@@ -84,10 +54,7 @@ struct Form {
     /// In place of one there is.
     before: bool,
     may: Ticks,
-    /// Accounts there are ticks for, perhaps none of them ticked.
-    names: BTreeSet<String>,
-    term: Term,
-    from: Option<i64>,
+    when: When,
     once: bool,
     at: usize,
     step: Step,
@@ -103,10 +70,7 @@ enum Open {
         share: String,
         at: TableState,
     },
-    Who {
-        text: String,
-        why: Option<String>,
-    },
+    Who(Typed),
     Form(Box<Form>),
 }
 
@@ -134,36 +98,14 @@ fn yes_no(yes: bool) -> String {
     if yes { "Yes" } else { "No" }.into()
 }
 
-fn ticks_in(sections: &[Section]) -> impl Iterator<Item = (&permissions::Tick, &Section)> {
-    sections.iter().flat_map(|section| section.ticks.iter().map(move |tick| (tick, section)))
-}
-
 impl Form {
-    fn new(email: String, machine: &Machine, most: &Permissions) -> Self {
+    fn new(email: String, before: Option<&Share>, machine: &Machine, most: &Permissions) -> Self {
         Self {
             email,
-            before: false,
-            may: permissions::first(machine, most),
-            names: BTreeSet::new(),
-            term: Term::Forever,
-            from: None,
-            once: false,
-            at: 0,
-            step: Step::Lines,
-            sent: false,
-        }
-    }
-
-    fn of(share: &Share) -> Self {
-        let may = ticks(&share.permissions);
-        Self {
-            email: share.address.clone(),
-            before: true,
-            names: accounts(&may),
-            may,
-            term: Term::Same(share.until),
-            from: share.from,
-            once: share.once,
+            before: before.is_some(),
+            may: before.map_or_else(|| permissions::first(machine, most), |share| ticks(&share.permissions)),
+            when: before.map_or(When::ALWAYS, |share| When::same(share.from, share.until)),
+            once: before.is_some_and(|share| share.once),
             at: 0,
             step: Step::Lines,
             sent: false,
@@ -171,29 +113,11 @@ impl Form {
     }
 
     fn terms(&self, now: i64) -> Result<Terms, String> {
-        let until = match self.term {
-            Term::Same(until) => until,
-            Term::Forever => None,
-            Term::For(at) => Some(self.from.unwrap_or(0).max(now) + LASTS[at].1),
-            Term::Until(until) => Some(until),
-        };
-        check_limits(self.from, until, now)?;
+        let (from, until) = self.when.limits(now)?;
         if self.may.is_empty() {
             return Err("choose what they may do".into());
         }
-        Ok(Terms { email: self.email.clone(), may: permissions(&self.may), from: self.from, until, once: self.once })
-    }
-
-    fn lasts(&self, now: i64) -> String {
-        match self.term {
-            Term::Same(None) | Term::Forever => "Until revoked".into(),
-            Term::For(at) => LASTS[at].0.into(),
-            Term::Same(Some(until)) | Term::Until(until) => format!("Until {}", times::shown(until, now)),
-        }
-    }
-
-    fn starts(&self, now: i64) -> String {
-        self.from.filter(|from| *from > now).map_or_else(|| "Now".into(), |from| times::shown(from, now))
+        Ok(Terms { email: self.email.clone(), may: permissions(&self.may), from, until, once: self.once })
     }
 
     fn lines(&self, machine: &Machine, now: i64) -> [(&'static str, String); 5] {
@@ -204,245 +128,71 @@ impl Form {
         };
         [
             ("What they may do", summary(&self.may, machine)),
-            ("For how long", self.lasts(now)),
-            ("Starts", self.starts(now)),
+            ("For how long", self.when.lasts(now)),
+            ("Starts", self.when.starts(now)),
             ("One visit only", yes_no(self.once)),
             (send, String::new()),
         ]
     }
 
-    /// Of what's open, for the cursor.
-    fn len(&self, machine: &Machine) -> usize {
-        match &self.step {
-            Step::Lines => 5,
-            Step::Sets(_) => permissions::sets(machine).len() + 1,
-            // And another account.
-            Step::Ticks { .. } => ticks_in(&permissions::sections(machine, &self.names)).count() + 1,
-            Step::Lasts(_) => LASTS.len() + 2,
-            Step::Starts(_) => 2,
-            Step::Type { .. } => 0,
-        }
-    }
-
-    fn typing(into: Into) -> Step {
-        Step::Type { into, text: String::new(), why: None }
-    }
-
-    /// Done with what's open.
-    fn back(&mut self) {
-        self.step = match &self.step {
-            Step::Type { into: Into::Account, .. } => Step::Ticks { at: 0, scroll: TableState::default() },
-            _ => Step::Lines,
-        };
-    }
-
-    fn type_in(&mut self, key: KeyCode, machine: &Machine, now: i64) {
-        let Step::Type { into, text, why } = &mut self.step else { return };
-        match key {
-            KeyCode::Esc => self.back(),
-            KeyCode::Char(one) => text.push(one),
-            KeyCode::Backspace => drop(text.pop()),
-            KeyCode::Enter if *into == Into::Account => {
-                let name = text.trim().to_owned();
-                if let Some(problem) = permissions::name_problem(&name) {
-                    *why = Some(problem.into());
-                    return;
-                }
-                let whose = format!("@account:{name}");
-                self.names.insert(name);
-                // At the first of its own.
-                let sections = permissions::sections(machine, &self.names);
-                let at = ticks_in(&sections).position(|(tick, _)| tick.id.ends_with(&whose)).unwrap_or(0);
-                self.step = Step::Ticks { at, scroll: TableState::default() };
-            }
-            KeyCode::Enter => match times::at(text, now) {
-                Ok(at) if at <= now => *why = Some("That's over already.".into()),
-                Ok(at) => {
-                    if *into == Into::Until {
-                        self.term = Term::Until(at);
-                    } else {
-                        self.from = Some(at);
-                    }
-                    self.step = Step::Lines;
-                }
-                Err(problem) => *why = Some(problem),
-            },
-            _ => {}
-        }
-    }
-
     /// What's to be sent, or what to say.
     fn key(&mut self, key: KeyCode, machine: &Machine, most: &Permissions, now: i64) -> Result<Option<Ask>, String> {
-        if matches!(self.step, Step::Type { .. }) {
-            self.type_in(key, machine, now);
-            return Ok(None);
-        }
-        let len = self.len(machine);
-        if let Some(by) = steps(key) {
-            match &mut self.step {
-                Step::Lines => self.at = self.at.saturating_add_signed(by).min(len - 1),
-                Step::Ticks { at, .. } => *at = at.saturating_add_signed(by).min(len - 1),
-                Step::Sets(at) | Step::Lasts(at) | Step::Starts(at) => step(at, len, by),
-                Step::Type { .. } => {}
-            }
-            return Ok(None);
-        }
-        if matches!(key, KeyCode::Esc | KeyCode::Backspace | KeyCode::Left) {
-            self.back();
-            return Ok(None);
-        }
-        if !matches!(key, KeyCode::Enter | KeyCode::Char(' ')) || self.sent {
-            return Ok(None);
-        }
-        let first = || TableState::default().with_selected(Some(0));
         match &mut self.step {
-            Step::Lines => match self.at {
-                0 => {
-                    let at = permissions::sets(machine).iter().position(|(_, all)| *all == self.may);
-                    let at = at.unwrap_or(len.min(permissions::sets(machine).len()));
-                    self.step = Step::Sets(TableState::default().with_selected(Some(at)));
-                }
-                1 => self.step = Step::Lasts(first()),
-                2 => self.step = Step::Starts(first()),
-                3 => self.once ^= true,
-                _ => {
-                    let terms = self.terms(now)?;
-                    self.sent = true;
-                    return Ok(Some(Ask::Give { terms, trust: None }));
-                }
-            },
-            Step::Sets(at) => match permissions::sets(machine).into_iter().nth(at.selected().unwrap_or(0)) {
-                Some((_, all)) if !most.includes(&permissions(&all)) => return Err("That's more than you have yourself.".into()),
-                Some((_, all)) => {
-                    self.may = all;
+            Step::May(picker) => match picker.key(key, machine.into(), most) {
+                Did::Stay => {}
+                Did::Say(why) => return Err(why.into()),
+                Did::Done => {
+                    self.may = std::mem::take(&mut picker.may);
                     self.step = Step::Lines;
                 }
-                None => self.step = Step::Ticks { at: 0, scroll: TableState::default() },
             },
-            Step::Ticks { at, .. } => {
-                let sections = permissions::sections(machine, &self.names);
-                let Some((tick, _)) = ticks_in(&sections).nth(*at) else {
-                    self.step = Self::typing(Into::Account);
-                    return Ok(None);
-                };
-                let on = permissions::has(&self.may, &tick.id);
-                if permissions::implied(&self.may, &tick.id) {
-                    return Err("It's in \"As any account\", and goes with that.".into());
+            Step::When(clock) => {
+                if clock.key(key, &mut self.when, now) {
+                    self.step = Step::Lines;
                 }
-                let next = ticked(&self.may, &tick.id, !on);
-                // What it needs comes along.
-                if !on && !most.includes(&permissions(&next)) && !most.has(&tick.id) {
-                    return Err("That's more than you have yourself.".into());
-                }
-                self.may = next;
             }
-            Step::Lasts(at) => {
-                let at = at.selected().unwrap_or(0);
-                match at.checked_sub(1) {
-                    None => self.term = Term::Forever,
-                    Some(at) if at < LASTS.len() => self.term = Term::For(at),
-                    Some(_) => {
-                        self.step = Self::typing(Into::Until);
-                        return Ok(None);
+            Step::Lines => {
+                if let Some(by) = steps(key) {
+                    self.at = self.at.saturating_add_signed(by).min(4);
+                } else if is_enter(key) && !self.sent {
+                    match self.at {
+                        0 => self.step = Step::May(Picker::new(&self.may, machine.into())),
+                        1 => self.step = Step::When(Clock::Lasts(first())),
+                        2 => self.step = Step::When(Clock::Starts(first())),
+                        3 => self.once ^= true,
+                        _ => {
+                            let terms = self.terms(now)?;
+                            self.sent = true;
+                            return Ok(Some(Ask::Give { terms, trust: None }));
+                        }
                     }
                 }
-                self.step = Step::Lines;
             }
-            Step::Starts(at) => {
-                if at.selected() == Some(1) {
-                    self.step = Self::typing(Into::From);
-                } else {
-                    (self.from, self.step) = (None, Step::Lines);
-                }
-            }
-            Step::Type { .. } => {}
         }
         Ok(None)
     }
 
     fn draw(&mut self, frame: &mut Frame, area: Rect, machine: &Machine, shared: &Shared, now: i64) {
-        let most = shared.most(now);
-        let title = format!("{} with {}", if self.before { "Shared" } else { "Share it" }, clean(&self.email));
+        match &mut self.step {
+            Step::May(picker) => return picker.draw(frame, area, machine.into(), &shared.most(now)),
+            Step::When(clock) => return clock.draw(frame, area),
+            Step::Lines => {}
+        }
         let [list, _, below] = Layout::vertical([Constraint::Min(0), Constraint::Length(1), Constraint::Length(3)]).areas(area);
-        let one = |label: String| (true, Row::new([label, String::new()]));
-        let head = |text: &str| (false, Row::new([Line::styled(text.to_owned(), BOLD)]));
-        let mut whole = TableState::default();
-        let (rows, chosen, scroll, about) = match &mut self.step {
-            Step::Type { into, text, why } => {
-                let (title, hint) = match into {
-                    Into::Until => ("Until when", "Like 18:00, or 2027-03-01 18:00."),
-                    Into::From => ("From when", "Like 18:00, or 2027-03-01 18:00."),
-                    Into::Account => ("Another of the computer's accounts", "Like kim, or CORP\\kim."),
-                };
-                return draw_typing(frame, area, title, hint, text, why.as_deref());
+        let mut rows = vec![head(&format!("{} with {}", if self.before { "Shared" } else { "Share it" }, clean(&self.email)))];
+        let lines = self.lines(machine, now);
+        rows.extend(lines.into_iter().map(|(label, value)| (true, Row::new([format!("  {label}"), value]))));
+        draw_titled(frame, list, rows, &[Constraint::Fill(1), Constraint::Fill(1)], self.at, &mut TableState::default());
+        let about = match self.terms(now) {
+            Err(why) => Line::styled(format!("Not yet: {why}."), WARN),
+            Ok(terms) if shared.takes_another(&terms, now) => {
+                Line::styled("It's only proposed: a second person has to agree to it.", WARN)
             }
-            Step::Lines => {
-                let mut rows = vec![head(&title)];
-                let lines = self.lines(machine, now);
-                rows.extend(lines.into_iter().map(|(label, value)| (true, Row::new([format!("  {label}"), value]))));
-                let terms = self.terms(now);
-                let about = match terms {
-                    Err(why) => vec![Line::styled(format!("Not yet: {why}."), WARN)],
-                    Ok(terms) if shared.takes_another(&terms, now) => {
-                        vec![Line::styled("A second person has to agree to it, under Fleets in the dashboard.", WARN)]
-                    }
-                    Ok(_) if self.at == 3 => vec![Line::styled("It's over once they leave for more than a minute.", DIM)],
-                    Ok(_) => vec![Line::styled("They need an account on this relay. What the machine allows still has the last word.", DIM)],
-                };
-                (rows, self.at, &mut whole, about)
-            }
-            Step::Sets(at) => {
-                let sets = permissions::sets(machine);
-                let chosen = at.selected().unwrap_or(0);
-                let about = sets.get(chosen).map_or("Each thing by itself, and as which of the computer's accounts.", |(set, _)| set.hint);
-                let mut rows = vec![head("What they may do")];
-                rows.extend(sets.iter().map(|(set, all)| {
-                    let style = if most.includes(&permissions(all)) { Style::new() } else { DIM };
-                    (true, Row::new([format!("  {}", set.label)]).style(style))
-                }));
-                rows.push(one("  Custom…".into()));
-                (rows, chosen, &mut whole, vec![Line::styled(about, DIM)])
-            }
-            Step::Ticks { at, scroll } => {
-                let sections = permissions::sections(machine, &self.names);
-                let about = ticks_in(&sections).nth(*at).map_or_else(
-                    || vec![Line::styled("One by its name, signed in or not. On a server, where nobody is signed in, name one.", DIM)],
-                    |(tick, section)| vec![Line::raw(tick.hint), Line::styled(section.hint, DIM)],
-                );
-                let mut rows = Vec::new();
-                for section in &sections {
-                    rows.push(head(&section.name));
-                    rows.extend(section.ticks.iter().map(|tick| {
-                        let on = permissions::has(&self.may, &tick.id);
-                        let fixed = permissions::implied(&self.may, &tick.id) || !on && !most.has(&tick.id);
-                        let style = if fixed { DIM } else { Style::new() };
-                        (true, Row::new([format!("  [{}] {}", if on { "x" } else { " " }, tick.label)]).style(style))
-                    }));
-                }
-                rows.push(one("Another account…".into()));
-                (rows, *at, scroll, about)
-            }
-            Step::Lasts(at) => {
-                let mut rows = vec![head("For how long"), one("  Until revoked".into())];
-                rows.extend(LASTS.iter().map(|(label, _)| one(format!("  {label}"))));
-                rows.push(one("  Until a set time…".into()));
-                (rows, at.selected().unwrap_or(0), &mut whole, Vec::new())
-            }
-            Step::Starts(at) => {
-                let rows = vec![head("Starts"), one("  Now".into()), one("  Later…".into())];
-                (rows, at.selected().unwrap_or(0), &mut whole, Vec::new())
-            }
+            Ok(_) if self.at == 3 => Line::styled("It's over once they leave for more than a minute.", DIM),
+            Ok(_) => Line::styled("They need an account on this relay. What the machine allows still has the last word.", DIM),
         };
-        draw_titled(frame, list, rows, &[Constraint::Fill(1), Constraint::Fill(1)], chosen, scroll);
         frame.render_widget(Paragraph::new(about).wrap(Wrap { trim: true }), below);
     }
-}
-
-fn draw_typing(frame: &mut Frame, area: Rect, title: &str, hint: &str, text: &str, why: Option<&str>) {
-    let typed = Line::from(vec![Span::styled("> ", KEY), Span::raw(clean(text)), Span::raw("_")]);
-    let mut lines = vec![Line::styled(title, BOLD), Line::styled(hint, DIM), Line::raw(""), typed];
-    lines.extend(why.iter().flat_map(|why| [Line::raw(""), Line::styled(*why, WARN)]));
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
 }
 
 impl Access {
@@ -565,12 +315,12 @@ impl Access {
     fn about(&self, on: &On) -> Vec<Line<'static>> {
         match on {
             On::Share(id) => self.share(id).map(|share| about_share(&share)).unwrap_or_default(),
-            On::New => vec![Line::styled("One person, on this machine. For a team, make a group under Fleets in the dashboard.", DIM)],
+            On::New => vec![Line::styled("One person, on this machine. For a team, make a group: f on the list of machines.", DIM)],
             On::Group(at) => {
                 let people = self.shared.as_ref().and_then(|shared| shared.groups().into_iter().nth(*at)).map(|group| group.people);
                 let people: Vec<_> = people.iter().flatten().map(|one| clean(one)).collect();
                 let people = if people.is_empty() { "Nobody is in it.".into() } else { people.join(", ") };
-                vec![Line::styled(people, DIM), Line::styled("It's changed under Fleets in the dashboard.", DIM)]
+                vec![Line::styled(people, DIM), Line::styled("It's changed under fleets: f on the list of machines.", DIM)]
             }
             On::Waiting => vec![Line::styled(
                 "The machine waits with new access. To have it now, someone there accepts it: hawk-setup on Windows, sudo hawk-agent waiting on Linux.",
@@ -584,8 +334,8 @@ impl Access {
         let Some(shared) = &self.shared else { return Key::Other };
         match std::mem::take(&mut self.open) {
             Open::List => self.list_key(key, machine, now),
-            Open::Who { text, why } => {
-                self.open = who_key(key, text, why, shared, machine, now);
+            Open::Who(typed) => {
+                self.open = who_key(key, typed, shared, machine, now);
                 Key::Done
             }
             Open::Menu { share: id, mut at } => {
@@ -593,18 +343,18 @@ impl Access {
                 let items = self.items(&share, now);
                 if let Some(by) = steps(key) {
                     step(&mut at, items.len(), by);
-                } else if matches!(key, KeyCode::Enter | KeyCode::Char(' ')) {
+                } else if is_enter(key) {
                     if let Some((item, _)) = items.get(at.selected().unwrap_or(0)) {
-                        return self.choose(*item, &share, now);
+                        return self.choose(*item, &share, machine, now);
                     }
-                } else if matches!(key, KeyCode::Esc | KeyCode::Backspace | KeyCode::Left) {
+                } else if is_back(key) {
                     return Key::Done;
                 }
                 self.open = Open::Menu { share: id, at };
                 Key::Done
             }
             Open::Form(mut form) => {
-                if matches!(form.step, Step::Lines) && matches!(key, KeyCode::Esc | KeyCode::Backspace | KeyCode::Left) {
+                if matches!(form.step, Step::Lines) && is_back(key) {
                     return Key::Done;
                 }
                 match form.key(key, machine, &shared.most(now), now) {
@@ -623,20 +373,20 @@ impl Access {
             self.at = self.at.saturating_add_signed(by).min(lines.len().saturating_sub(1));
             return Key::Done;
         }
-        if !matches!(key, KeyCode::Enter | KeyCode::Char(' ')) {
+        if !is_enter(key) {
             return Key::Other;
         }
         match lines.get(self.at) {
-            Some(On::Share(id)) => self.open = Open::Menu { share: id.clone(), at: TableState::default().with_selected(Some(0)) },
-            Some(On::New) => self.open = Open::Who { text: String::new(), why: None },
+            Some(On::Share(id)) => self.open = Open::Menu { share: id.clone(), at: first() },
+            Some(On::New) => self.open = Open::Who(Typed::default()),
             _ => {}
         }
         Key::Done
     }
 
-    fn choose(&mut self, item: Item, share: &Share, now: i64) -> Key {
+    fn choose(&mut self, item: Item, share: &Share, machine: &Machine, now: i64) -> Key {
         match item {
-            Item::Change => self.open = Open::Form(Box::new(Form::of(share))),
+            Item::Change => self.open = Open::Form(Box::new(Form::new(share.address.clone(), Some(share), machine, &Permissions::default()))),
             Item::Longer => {
                 let terms = Terms {
                     email: share.address.clone(),
@@ -665,9 +415,8 @@ impl Access {
         let [list, _, below] = Layout::vertical([Constraint::Min(0), Constraint::Length(1), Constraint::Length(4)]).areas(area);
         match &mut self.open {
             Open::List => {}
-            Open::Who { text, why } => {
-                let hint = "They need an account on this relay, and to have signed in once.";
-                return draw_typing(frame, area, "Their account's email", hint, text, why.as_deref());
+            Open::Who(typed) => {
+                return typed.draw(frame, area, "Their account's email", "They need an account on this relay, and to have signed in once.");
             }
             Open::Form(form) => return form.draw(frame, area, machine, shared, now),
             Open::Menu { share, at } => {
@@ -704,37 +453,30 @@ impl Access {
             Open::List if self.shared.is_some() => return Err(vec![("Enter", "open")]),
             Open::List => return Err(Vec::new()),
             Open::Menu { .. } => hints(&choose),
-            Open::Who { .. } => hints(&[("Enter", "done"), ("Esc", "cancel")]),
-            Open::Form(form) => match form.step {
-                Step::Type { .. } => hints(&[("Enter", "done"), ("Esc", "cancel")]),
-                Step::Ticks { .. } => hints(&[("Space", "tick"), ("Esc", "done")]),
-                _ => hints(&choose),
+            Open::Who(_) => hints(&[("Enter", "done"), ("Esc", "cancel")]),
+            Open::Form(form) => match &form.step {
+                Step::Lines => hints(&choose),
+                Step::May(picker) => picker.hints(),
+                Step::When(clock) => clock.hints(),
             },
         })
     }
 }
 
-fn who_key(key: KeyCode, mut text: String, why: Option<String>, shared: &Shared, machine: &Machine, now: i64) -> Open {
-    match key {
-        KeyCode::Esc => return Open::List,
-        KeyCode::Char(one) => text.push(one),
-        KeyCode::Backspace => drop(text.pop()),
-        KeyCode::Enter => {
-            let email = text.trim().to_lowercase();
-            let problem = if !email.contains('@') {
-                "Type the whole address, like sam@example.com."
-            } else if email == shared.list.fleet.owner_address {
-                "That's the fleet's owner, who may do everything already."
-            } else {
-                let before = shared.shares().into_iter().find(|share| share.address == email);
-                let form = before.map_or_else(|| Form::new(email, machine, &shared.most(now)), |share| Form::of(&share));
-                return Open::Form(Box::new(form));
-            };
-            return Open::Who { text, why: Some(problem.into()) };
-        }
-        _ => {}
+fn who_key(key: KeyCode, mut typed: Typed, shared: &Shared, machine: &Machine, now: i64) -> Open {
+    if key == KeyCode::Esc {
+        return Open::List;
     }
-    Open::Who { text, why }
+    match typed.key(key).map(|text| email(&text)) {
+        None => {}
+        Some(Err(why)) => typed.why = Some(why),
+        Some(Ok(email)) if email == shared.list.fleet.owner_address => typed.why = Some("That's the fleet's owner, who may do everything already.".into()),
+        Some(Ok(email)) => {
+            let before = shared.shares().into_iter().find(|share| share.address == email);
+            return Open::Form(Box::new(Form::new(email, before.as_ref(), machine, &shared.most(now))));
+        }
+    }
+    Open::Who(typed)
 }
 
 /// All of it, and the key to compare.
@@ -804,7 +546,7 @@ mod tests {
             assert!(text.contains(line), "{line}:\n{text}");
         }
         press(&mut access, "jjj");
-        assert!(drawn(&mut access, 110, 16).contains("under Fleets"));
+        assert!(drawn(&mut access, 110, 16).contains("under fleets"));
         for keys in ["", "g\n", "^jj\n", "a@b\n", "\n", "jjjjjj\n", "GG"] {
             press(&mut access, keys);
             for (width, height) in [(1, 1), (20, 5), (200, 60)] {
@@ -874,21 +616,5 @@ mod tests {
         let Key::Sure(Panel::Sure { title, change, .. }) = access.key(KeyCode::Enter, &owned()) else { panic!("it doesn't ask") };
         assert!(title.contains("sam@example.com"));
         assert_eq!(change, Change::Access(Ask::Take { share: "s".into() }));
-    }
-
-    #[test]
-    fn nobody_gives_more_than_they_have() {
-        let (pc, mut form) = (owned(), Form::new("a@b".into(), &owned(), &Permissions::parse("power.lock").unwrap()));
-        let most = Permissions::parse("power.lock").unwrap();
-        assert!(form.may.is_empty());
-        assert!(form.terms(0).is_err());
-        form.step = Step::Sets(TableState::default().with_selected(Some(0)));
-        assert!(form.key(KeyCode::Enter, &pc, &most, 0).unwrap_err().contains("more than you"));
-        form.step = Step::Ticks { at: 0, scroll: TableState::default() };
-        assert!(form.key(KeyCode::Enter, &pc, &most, 0).unwrap_err().contains("more than you"));
-        let lock = ticks_in(&permissions::sections(&pc, &BTreeSet::new())).position(|(tick, _)| tick.id == "power.lock").unwrap();
-        form.step = Step::Ticks { at: lock, scroll: TableState::default() };
-        assert_eq!(form.key(KeyCode::Enter, &pc, &most, 0), Ok(None));
-        assert_eq!(form.terms(0).unwrap().may, most);
     }
 }

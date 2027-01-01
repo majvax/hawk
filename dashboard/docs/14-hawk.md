@@ -41,6 +41,7 @@ whoever breaks into it could open your machines. To manage the relay there, use
 | `Space` | Tick it, to run a script on several. `Esc` unticks them all |
 | `s` | Run a script on those that are ticked, or else on the one you're on |
 | `a` | [Add a new machine](#add-a-machine) |
+| `f` | [Groups](#groups), and changes that [wait for a second person](#a-second-person) |
 | `/` | Search names, owners and tags. `Esc` shows all again |
 | `r` | Try the relay again now, when it can't be reached |
 | `q` | Quit |
@@ -171,7 +172,45 @@ each thing, and for each of the computer's accounts.
   their **Settings**, over the phone, say. If it ever changes, `hawk` shows both and shares nothing
   until you say that they confirmed the new one.
 - With two-factor, it asks for a fresh code when your last one is too old.
-- **Groups and fleets** are changed in the dashboard or the app.
+- For a team, or more than a few machines, make a [group](#groups).
+
+## Groups
+
+```
+hawk group new "Paris technicians" --covers Paris --may terminal
+hawk group put "Paris technicians" kim@example.com --for 1w
+```
+
+A [group](/docs/fleets#groups) lets all its people do the same, on everything it covers.
+
+| | |
+|---|---|
+| `hawk groups` | Every group: what its people may do, and where |
+| `hawk group show NAME` | One of them, with who is in it and until when |
+| `hawk group new NAME` | Makes one. `--covers` is a fleet, with all that's inside it, or a machine, and can be there several times. `--may` is as for [a share](#share-a-machine), with what's for a whole fleet too |
+| `hawk group change NAME` | `--name`, `--covers` and `--may` each replace what it had |
+| `hawk group remove NAME` | It asks first; `--yes` skips that |
+| `hawk group put NAME EMAIL` | Puts someone in it, or changes for how long: `--for`, `--until` and `--from` are as for a share |
+| `hawk group take NAME EMAIL` | Takes them out |
+
+If two fleets are called the same, name one with those it's in: `--covers "Example Ltd / Paris"`.
+
+In the full window, `f` has all of it:
+
+![The groups of Example Ltd, what they may do and where, and a change that waits for a second person](images/hawk-fleets.png)
+
+- **Before you save**, a sentence says what it comes to, and for how many machines.
+- **New people's keys** are checked as [for a share](#share-a-machine).
+- Making fleets, moving machines and a fleet's settings are in the dashboard or the app for now.
+
+### A second person
+
+If your fleet asks for [a second person](/docs/fleets#a-second-person), a large change is only
+proposed: `hawk` says so, and nothing is different until somebody else agrees.
+
+`hawk proposals` lists what waits, each with its number, and what it would let whom do.
+`hawk agree 12` agrees to one, and `hawk refuse 12` turns it down or takes your own back. Both show
+it and ask first. In the full window they're at the top of `f`: `Enter` on one, then `a` or `d`.
 
 ## A terminal on a machine
 

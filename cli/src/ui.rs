@@ -36,6 +36,8 @@ pub enum Effect {
     Add { place: Option<Place>, profile: &'static str, setup_file: bool },
     /// Whether the open page's machine is theirs, to add it.
     Vouch,
+    /// The fleets, with their groups.
+    Fleets,
     /// Check this one, for the open page.
     Code(String),
 }

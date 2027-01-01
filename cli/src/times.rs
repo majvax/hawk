@@ -9,11 +9,21 @@ const HOUR: i64 = 3600;
 const TYPED: &str = "%Y-%m-%d %H:%M";
 
 /// "30m", "2h", "3d", "1w", in seconds.
-pub fn duration(text: &str) -> Result<i64, String> {
+fn duration(text: &str) -> Result<i64, String> {
     let text = text.trim();
     let units = [('m', 60), ('h', HOUR), ('d', 24 * HOUR), ('w', 7 * 24 * HOUR)];
     let read = units.iter().find_map(|(unit, seconds)| text.strip_suffix(*unit)?.parse::<u32>().ok().map(|count| i64::from(count) * seconds));
     read.filter(|seconds| *seconds > 0).ok_or_else(|| format!("{text} isn't a duration: type one like 30m, 2h, 3d or 1w"))
+}
+
+/// What's typed after `--from`, `--for` and `--until`, in unix seconds.
+pub fn read(from: Option<&str>, lasts: Option<&str>, until: Option<&str>, now: i64) -> Result<(Option<i64>, Option<i64>), String> {
+    let from = from.map(|from| at(from, now)).transpose()?;
+    let until = match lasts {
+        Some(lasts) => Some(from.unwrap_or(now) + duration(lasts)?),
+        None => until.map(|until| at(until, now)).transpose()?,
+    };
+    Ok((from, until))
 }
 
 /// "18:00" is the next one there is.

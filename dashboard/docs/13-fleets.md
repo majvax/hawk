@@ -7,6 +7,8 @@ few machines, use the **Fleets** page:
   inside.
 - A **group** holds people. It says what they may do, and where.
 
+From a terminal, groups are [`hawk group`](/docs/hawk#groups).
+
 A fleet's page has its **People**, its **Machines** and its **Settings**.
 
 ## Who may do what

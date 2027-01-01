@@ -61,6 +61,9 @@ Each release's section becomes its release notes (see
 - **Sharing machines from a terminal.** `hawk share` gives someone a machine, with what they may do and
   for how long, `hawk access` lists who has it, and `hawk unshare` takes it back. A machine's page has
   the same under **Access**.
+- **Groups from a terminal.** `hawk group` makes them, changes them, and puts people in them or takes
+  them out; `hawk groups` lists them. `hawk proposals` shows the large changes that wait for a second
+  person, and `hawk agree` and `hawk refuse` settle them. `f` has all of it in the full window.
 - **Fixed on Windows:** no PC could be added with a setup file for many machines. An install that
   failed midway, as it did with `hawk-setup`'s window open since the last one, left the agent
   stopped: now it runs again whatever happens.

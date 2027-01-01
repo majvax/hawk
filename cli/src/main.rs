@@ -19,6 +19,12 @@ mod config;
 #[cfg(target_os = "linux")]
 mod files;
 #[cfg(target_os = "linux")]
+mod fleets;
+#[cfg(target_os = "linux")]
+mod form;
+#[cfg(target_os = "linux")]
+mod groups;
+#[cfg(target_os = "linux")]
 mod health;
 #[cfg(target_os = "linux")]
 mod kept;
@@ -63,7 +69,7 @@ mod command {
     use crate::link::Link;
     use crate::machines::{clean, find, no_terminal, table, to_json};
     use crate::shell::{self, Ended, Wanted};
-    use crate::{account, add, files, kept, now, run, screen, sharing};
+    use crate::{account, add, files, groups, kept, now, run, screen, sharing};
 
     #[derive(Parser)]
     #[command(name = "hawk", version, about = "Your machines, from a terminal", long_about = None)]
@@ -124,6 +130,17 @@ mod command {
         Share(sharing::Give),
         /// Take back what was shared with someone
         Unshare(sharing::Take),
+        /// List the groups: who may do the same, and where
+        Groups,
+        /// Make a group, change it, and put people in it
+        #[command(subcommand)]
+        Group(groups::Task),
+        /// List the large changes that wait for a second person
+        Proposals,
+        /// Agree to one of them, as the second person
+        Agree(groups::Settle),
+        /// Turn one of them down, or take your own back
+        Refuse(groups::Settle),
         /// List the files in a machine's drop folder
         Files(files::List),
         /// Send files and folders to a machine's drop folder
@@ -219,6 +236,36 @@ mod command {
             Task::Unshare(wanted) => {
                 let mut link = Link::start(account::current().await?);
                 let ended = sharing::take(&mut link, wanted).await;
+                link.close().await;
+                return ended;
+            }
+            Task::Groups => {
+                let mut link = Link::start(account::current().await?);
+                let ended = groups::list(&mut link).await;
+                link.close().await;
+                return ended;
+            }
+            Task::Group(task) => {
+                let mut link = Link::start(account::current().await?);
+                let ended = groups::one(&mut link, task).await;
+                link.close().await;
+                return ended;
+            }
+            Task::Proposals => {
+                let mut link = Link::start(account::current().await?);
+                let ended = groups::proposed(&mut link).await;
+                link.close().await;
+                return ended;
+            }
+            Task::Agree(wanted) => {
+                let mut link = Link::start(account::current().await?);
+                let ended = groups::answer(&mut link, wanted, true).await;
+                link.close().await;
+                return ended;
+            }
+            Task::Refuse(wanted) => {
+                let mut link = Link::start(account::current().await?);
+                let ended = groups::answer(&mut link, wanted, false).await;
                 link.close().await;
                 return ended;
             }

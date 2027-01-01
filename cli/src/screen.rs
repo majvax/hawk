@@ -24,12 +24,14 @@ use crate::activity;
 use crate::add::{self, Check, Choose, Doing, No, Place};
 use crate::alerts::{self, Answer};
 use crate::change::Change;
+use crate::fleets::{Fleets, Want};
+use crate::groups;
 use crate::link::{Heard, Link, State};
 use crate::machines::{HEADER, cells, clean, no_terminal};
 use crate::page::{Page, Say, can_look};
 use crate::pick::Pick;
 use crate::run::{self, Saved};
-use crate::sharing::{self, Desk};
+use crate::sharing::{self, Desk, Signer};
 use crate::shell::{self, Ended, Wanted};
 use crate::ui::{DIM, Effect, Search, WARN, hints, step, steps};
 
@@ -48,7 +50,9 @@ struct Screen {
     search: Search,
     /// Instead of the list.
     page: Option<Page>,
-    /// Instead of either.
+    /// Likewise.
+    fleets: Option<Fleets>,
+    /// Instead of any of those.
     pick: Option<Pick>,
     /// Or of any of them.
     choose: Option<Choose>,
@@ -65,6 +69,8 @@ enum Fetched {
     Alerts { machine: String, answer: Answer },
     Access { machine: String, answer: Box<sharing::Answer> },
     Places(Result<Vec<Place>, String>),
+    /// Or why the code that was typed for it is wrong.
+    Fleets(Result<Box<groups::Answer>, String>),
     /// With one that isn't in a fleet. Its code, if that's used up by it.
     Done { machine: Box<Machine>, doing: Doing, done: Result<String, No> },
 }
@@ -116,6 +122,12 @@ impl Screen {
             self.choose = None;
             return effect;
         }
+        if let Some(fleets) = &mut self.fleets {
+            if fleets.key(key.code, machines) {
+                self.fleets = None;
+            }
+            return Effect::None;
+        }
         if let Some(page) = &mut self.page {
             let Some(machine) = machines.iter().find(|machine| machine.id == page.machine) else { return Effect::Close };
             return page.key(key.code, machine).unwrap_or_else(|why| {
@@ -135,6 +147,7 @@ impl Screen {
         let Some(machine) = found.iter().find(|machine| Some(&machine.id) == self.on.as_ref()) else {
             return match key.code {
                 KeyCode::Char('a') => Effect::New,
+                KeyCode::Char('f') => Effect::Fleets,
                 KeyCode::Char('q') => Effect::Quit,
                 KeyCode::Char('r') => Effect::Retry,
                 _ => Effect::None,
@@ -160,6 +173,7 @@ impl Screen {
             }
             KeyCode::Esc => self.ticked.clear(),
             KeyCode::Char('a') => return Effect::New,
+            KeyCode::Char('f') => return Effect::Fleets,
             KeyCode::Char('r') => return Effect::Retry,
             KeyCode::Char('q') => return Effect::Quit,
             _ => {}
@@ -189,10 +203,12 @@ impl Screen {
         match (&mut self.pick, &mut self.page, on_page) {
             _ if self.choose.is_some() => self.choose.iter_mut().for_each(|choose| choose.draw(frame, body)),
             (Some(pick), _, _) => pick.draw(frame, body),
+            _ if self.fleets.is_some() => self.fleets.iter_mut().for_each(|fleets| fleets.draw(frame, body, seen.machines, seen.now)),
             (None, Some(page), Some(machine)) => page.draw(frame, body, machine, seen.now),
             _ => self.draw_machines(frame, body, seen),
         }
-        let note = self.note.as_ref().or_else(|| self.page.as_ref()?.note.as_ref());
+        let on_fleets = self.fleets.as_ref().and_then(|fleets| fleets.note.as_ref());
+        let note = self.note.as_ref().or(on_fleets).or_else(|| self.page.as_ref()?.note.as_ref());
         let note = match (note, seen.state) {
             (Some(note), _) => Span::styled(note.as_str(), WARN),
             (None, State::Lost(reason)) => Span::styled(format!("Trying again: {reason}"), WARN),
@@ -202,6 +218,7 @@ impl Screen {
         let line = match (&self.pick, &self.page, on_page) {
             _ if self.choose.is_some() => self.choose.as_ref().map(Choose::hints).unwrap_or_default(),
             (Some(_), _, _) => Pick::hints(),
+            _ if self.fleets.is_some() => self.fleets.as_ref().map(Fleets::hints).unwrap_or_default(),
             (None, Some(page), Some(machine)) => page.hints(machine),
             _ => self.hints(seen),
         };
@@ -212,7 +229,7 @@ impl Screen {
         if let Some(typed) = self.search.line() {
             return typed;
         }
-        let mut all = vec![("Enter", "open"), ("t", "terminal"), ("s", "script"), ("Space", "tick"), ("/", "search"), ("a", "add")];
+        let mut all = vec![("Enter", "open"), ("t", "terminal"), ("s", "script"), ("Space", "tick"), ("/", "search"), ("a", "add"), ("f", "fleets")];
         if !self.search.text.is_empty() {
             all.push(("Esc", "show all"));
         } else if !self.ticked.is_empty() {
@@ -335,6 +352,16 @@ impl Around<'_> {
             new = true;
             match (fetched, &mut screen.page, &mut screen.pick) {
                 (Fetched::Places(places), _, _) => screen.choose.iter_mut().for_each(|choose| choose.loaded(places.clone())),
+                (Fetched::Fleets(Ok(mut answer)), _, _) => {
+                    if let Some((email, key)) = answer.met.take() {
+                        self.link.met(&email, key);
+                    }
+                    answer.all.iter().flat_map(|all| &all.lists).for_each(|list| self.link.client.learn(list.clone()));
+                    if let Some(fleets) = &mut screen.fleets {
+                        fleets.answered(*answer);
+                    }
+                }
+                (Fetched::Fleets(Err(why)), _, _) => screen.fleets.iter_mut().for_each(|fleets| fleets.wrong_code(why.clone())),
                 (Fetched::Done { machine, doing, done }, _, _) => self.done(screen, &machine, doing, done),
                 (Fetched::Activity { machine, page: events }, Some(page), _) if page.machine == machine => page.happened(events),
                 (Fetched::Saved(saved), _, Some(pick)) => pick.loaded(saved),
@@ -402,6 +429,22 @@ impl Around<'_> {
 
     /// Asks for what the open page shows.
     fn follow(&mut self, screen: &mut Screen) {
+        if let Some(fleets) = &mut screen.fleets {
+            for Want { ask, code } in fleets.wants() {
+                let (signer, known, fetch) = (Signer::new(self.link), fleets.known(), self.fetch.clone());
+                self.runtime.spawn(async move {
+                    let checked = match code {
+                        Some(code) => signer.api.step_up(&code).await.map_err(|error| error.to_string()),
+                        None => Ok(()),
+                    };
+                    let answer = match checked {
+                        Ok(()) => Ok(Box::new(groups::ask(signer, known, ask).await)),
+                        Err(why) => Err(why),
+                    };
+                    let _ = fetch.send(Fetched::Fleets(answer));
+                });
+            }
+        }
         let Some(page) = &mut screen.page else { return };
         let Some(machine) = self.link.machine(&page.machine) else {
             if self.link.is_connected() {
@@ -573,6 +616,7 @@ fn main_loop(runtime: &Runtime, link: &mut Link, terminal: &mut DefaultTerminal)
                 screen.back();
             }
             Effect::New => screen.choose = Some(around.choose()),
+            Effect::Fleets => screen.fleets = Some(Fleets::default()),
             Effect::Add { place, profile, setup_file } => {
                 ratatui::try_restore().map_err(broken)?;
                 let profile = Profile::named(profile).unwrap_or(&PROFILES[0]);
