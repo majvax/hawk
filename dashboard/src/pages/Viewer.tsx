@@ -1367,7 +1367,7 @@ function signalFor({
   if (picture === null) {
     return (
       <Signal label="Awaiting signal" searching>
-        Waiting for the first keyframe from {viewing.name}.
+        <NoPictureYet key={viewing.id} name={viewing.name} />
       </Signal>
     );
   }
@@ -1379,6 +1379,20 @@ function signalFor({
     );
   }
   return null;
+}
+
+// Past this, something's wrong on the machine, rather than slow.
+const PICTURE_TAKES_MS = 10_000;
+
+function NoPictureYet({ name }: { name: string }): ReactNode {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), PICTURE_TAKES_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return late
+    ? `${name} still hasn't sent a picture. Its screen may be off, or can't be captured. Its terminal and files don't need it.`
+    : `Waiting for the first picture from ${name}.`;
 }
 
 // Why the open view can't go ahead securely, if it can't.

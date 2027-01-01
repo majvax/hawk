@@ -177,6 +177,10 @@ class _ViewPageState extends State<ViewPage> {
   /// Until pictures show again: decoding is tried again by itself.
   String? _videoFailure;
 
+  // No picture a while after it was asked for.
+  Timer? _awaiting;
+  bool _noPicture = false;
+
   /// There's something here that takes a fresh code, other than control.
   bool get _waits =>
       widget.machine.canPower ||
@@ -235,6 +239,7 @@ class _ViewPageState extends State<ViewPage> {
   void dispose() {
     _picturePasted?.complete('the view was closed');
     _asked?.cancel();
+    _awaiting?.cancel();
     _sasAsked?.cancel();
     _dropSignIns();
     _lifecycle.dispose();
@@ -323,6 +328,7 @@ class _ViewPageState extends State<ViewPage> {
     if (_opened && _texture != null && _streaming != screen) {
       _streaming = screen;
       widget.client.showScreen(machine: widget.machine.id, shown: screen);
+      _awaitPicture();
     }
     // What it had when the view began may be old by now.
     if (files && _watching && _filesOn && _elevated) widget.client.listFiles();
@@ -356,6 +362,7 @@ class _ViewPageState extends State<ViewPage> {
           _watching = true;
           _connectShells();
         });
+        _awaitPicture();
       case AppEvent_Elevated(:final elevated):
         setState(() {
           _elevated = elevated;
@@ -393,7 +400,11 @@ class _ViewPageState extends State<ViewPage> {
       case AppEvent_Stats(:final stats):
         setState(() {
           _stats = stats;
-          if (stats.shown > 0) _videoFailure = null;
+          if (stats.shown > 0) {
+            _videoFailure = null;
+            _noPicture = false;
+            _awaiting?.cancel();
+          }
         });
       case AppEvent_VideoFailed(:final reason):
         setState(() => _videoFailure = 'This device can\'t show the video: $reason');
@@ -434,8 +445,18 @@ class _ViewPageState extends State<ViewPage> {
     }
   }
 
+  /// Past ten seconds something's wrong on the machine, rather than slow.
+  void _awaitPicture() {
+    _awaiting?.cancel();
+    _noPicture = false;
+    if (!_streaming) return;
+    _awaiting = Timer(const Duration(seconds: 10), () => setState(() => _noPicture = true));
+  }
+
   void _stopped(String notice) => setState(() {
     _notice = notice;
+    _awaiting?.cancel();
+    _noPicture = false;
     // The next view says again whether it's confirmed, before or after it's
     // let in.
     _watching = _elevated = _clipboard = _pictures = false;
@@ -842,7 +863,10 @@ class _ViewPageState extends State<ViewPage> {
   @override
   Widget build(BuildContext context) {
     final controlling = _canControl && _elevated;
-    final notice = _notice ?? _noScreen ?? _videoFailure;
+    final late =
+        '${widget.machine.name} still hasn\'t sent a picture. Its screen may be off, or can\'t be captured. '
+        'Its terminal and files don\'t need it.';
+    final notice = _notice ?? _noScreen ?? _videoFailure ?? (_noPicture && _onScreen ? late : null);
     return Scaffold(
       backgroundColor: Hawk.rail,
       body: DropTarget(
