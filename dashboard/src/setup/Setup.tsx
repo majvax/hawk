@@ -6,11 +6,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { type FormEvent, type JSX, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, type FormEvent, type JSX, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { ProfilePicker } from "../pages/ProfilePicker.js";
 import { CHOICES, type Said, looser, nameOf, profileNamed, profileOf, settingsOf, stricter } from "../recommended.js";
 import { Alert, ConfirmButton, Corners, Dot, Logo, Segmented, Tag, type Tone, errorMessage } from "../ui.js";
+import { type Waiting, told } from "./waits.js";
 
 interface ServiceStatus {
   state: string;
@@ -37,14 +38,6 @@ interface Status {
 }
 
 // What's new in the PC's fleet and doesn't count yet (setup/src/waiting.rs).
-interface Waiting {
-  number: number;
-  by: string;
-  lines: string[];
-  // Seconds until it counts; null if that's for someone here to accept.
-  left: number | null;
-}
-
 interface Check {
   name: string;
   ok: boolean;
@@ -94,6 +87,8 @@ const optionsOf = (key: string): [string, string][] => {
   return [...(key === "update.policy" ? [["off", "Never"] as [string, string]] : []), ...values.reverse()];
 };
 
+const LOOK_AGAIN_MS = 5000;
+
 const nameIn = (key: string, value: string): string => optionsOf(key).find(([one]) => one === value)?.[1] ?? value;
 
 const inHowLong = (seconds: number): string =>
@@ -115,7 +110,14 @@ export function Setup(): JSX.Element {
     invoke<Status>("status").then(setStatus, (caught: unknown) => setLoadError(errorMessage(caught)));
   }, []);
 
-  useEffect(refresh, [refresh]);
+  // Again while it's on the first page: what waits here may come meanwhile.
+  const home = screen.kind === "home";
+  useEffect(() => {
+    refresh();
+    if (!home) return;
+    const timer = window.setInterval(refresh, LOOK_AGAIN_MS);
+    return () => window.clearInterval(timer);
+  }, [refresh, home]);
 
   useEffect(() => {
     const unlisten = listen<Line>("progress", (event) => setLines((previous) => [...previous, event.payload]));
@@ -414,10 +416,13 @@ function Waits({ waiting, onAccepted }: { waiting: Waiting[]; onAccepted: () => 
     <div className="setup-waits" role="region" aria-label="Waiting">
       <span className="label">New here, and waiting</span>
       <ul>
-        {left.map(({ number, by, lines, left: seconds }) => (
+        {left.map(({ number, by, people, settings, left: seconds }) => (
           <li key={number}>
-            {lines.map((line) => (
-              <span key={line}>{line}</span>
+            {told({ people, settings }).map(({ text, detail }) => (
+              <Fragment key={text}>
+                <span>{text}</span>
+                {detail !== null && <span className="field-hint">{detail}</span>}
+              </Fragment>
             ))}
             <span className="field-hint">
               From {by}. {seconds === null ? "It waits until you accept it." : `It counts ${inHowLong(seconds)}.`}

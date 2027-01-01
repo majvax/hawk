@@ -30,6 +30,10 @@ pub struct Waiting {
     pub by: String,
     /// What it does, a line for each.
     pub lines: Vec<String>,
+    /// The same as it was signed, for the window to put in words: who gets
+    /// what, and the settings.
+    pub people: BTreeMap<String, String>,
+    pub settings: String,
     /// Seconds until it counts; None if it's for someone here to accept.
     pub left: Option<i64>,
 }
@@ -38,19 +42,19 @@ pub struct Waiting {
 /// this many hours.
 pub fn read(notes: &str, accept: bool, hours: i64, now: i64) -> Result<Vec<Waiting>, String> {
     let Notes { waiting } = serde_json::from_str(notes).map_err(|error| format!("access.json: {error}"))?;
-    let given = |permissions: String| match permissions.split(',').any(|one| one == "*@*") {
+    let given = |permissions: &str| match permissions.split(',').any(|one| one == "*@*") {
         true => "owns the fleet, and may do everything".to_owned(),
         false => format!("gets {}", permissions.replace(',', ", ")),
     };
     let shown = |Change { number, seen, by, people, settings }| {
         let lets_nobody_in = people.is_empty();
         let mut lines: Vec<String> =
-            people.into_iter().map(|(person, permissions)| format!("{person} {}", given(permissions))).collect();
+            people.iter().map(|(person, permissions)| format!("{person} {}", given(permissions))).collect();
         if !settings.is_empty() {
             lines.push(format!("Turned on: {}", settings.replace('+', "").replace(',', ", ")));
         }
         let left = (lets_nobody_in || !accept).then(|| (seen + hours * 3600 - now).max(0));
-        Waiting { number, by, lines, left }
+        Waiting { number, by, lines, people, settings, left }
     };
     Ok(waiting.into_iter().map(shown).collect())
 }
@@ -78,6 +82,7 @@ mod tests {
         assert_eq!(all[0].lines, ["ana@example.com gets files.get@user, screen.watch"]);
         assert_eq!((all[0].number, all[0].when().as_str()), (3, "It waits until it's accepted here."));
         assert_eq!(all[1].lines, ["lou@example.com owns the fleet, and may do everything"]);
+        assert_eq!(all[0].people["ana@example.com"], "files.get@user,screen.watch");
         assert_eq!(all[2].lines, ["Turned on: files.enabled=true, shell.enabled=true"]);
         assert_eq!(all[2].when(), "It counts in 22 h 59 min.");
         assert_eq!(read(notes, false, 24, i64::MAX / 2).unwrap()[0].left, Some(0));
