@@ -1,0 +1,25 @@
+[package]
+name = "hawk-cli"
+description = "hawk: machines from a terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "hawk"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+clap = { version = "4", features = ["derive"] }
+hawk-client = { path = "../client", features = ["vault"] }
+libc = "0.2"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+rpassword = "7"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+tokio = { version = "1.53.2", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+ring = "0.17"
+rusqlite = { version = "0.40.2", features = ["bundled"] }

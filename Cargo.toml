@@ -1,9 +1,9 @@
 # The Rust side of Hawk: the relay, the shared update client, hawk-setup,
-# the app's own half, the client and the Linux agent. One lockfile, and one version
+# the app's own half, the client, `hawk` and the Linux agent. One lockfile, and one version
 # taken from VERSION (scripts/bump-version keeps the two in step).
 [workspace]
 resolver = "3"
-members = ["relay", "updater", "setup", "client", "app/rust", "agent/linux"]
+members = ["relay", "updater", "setup", "client", "app/rust", "agent/linux", "cli"]
 
 [workspace.package]
 version = "1.0.0-rc.11"

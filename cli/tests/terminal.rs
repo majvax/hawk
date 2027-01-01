@@ -1,0 +1,367 @@
+//! The real `hawk` in a terminal of its own, with a real relay and the real
+//! agent: signing in, the list, a terminal, leaving it and coming back.
+//!
+//!   cargo build -p hawk-relay -p hawk-agent
+//!   HAWK_RELAY_BIN=target/debug/hawk-relay HAWK_AGENT_BIN=target/debug/hawk-agent cargo test -p hawk-cli -- --ignored
+#![cfg(target_os = "linux")]
+
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use hawk_client::account::Identity;
+use hawk_client::api::{Api, LogIn, RelayAddress, SignUp};
+use hawk_client::enrollment::Code;
+use hawk_client::fleets;
+use hawk_client::protocol::{Event, Machine};
+use hawk_client::socket::{self, Incoming};
+use serde_json::{Value, json};
+
+const CODE: &str = "0123456789ABCDEFGHJKMNPQR";
+const EMAIL: &str = "me@example.com";
+const PASSWORD: &str = "a long enough password";
+const F12: &str = "\x1b[24~";
+
+fn now() -> i64 {
+    std::time::UNIX_EPOCH.elapsed().unwrap().as_secs().cast_signed()
+}
+
+fn built(name: &str) -> PathBuf {
+    PathBuf::from("..").join(std::env::var(name).unwrap_or_else(|_| panic!("set {name} to what was built")))
+}
+
+/// A relay, and an account on it with this computer, called `this-pc`.
+struct World {
+    folder: PathBuf,
+    address: String,
+    port: u16,
+    relay: Child,
+    agent: Option<Child>,
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        for process in self.agent.iter_mut().chain([&mut self.relay]) {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+impl World {
+    async fn start() -> Self {
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let folder = std::env::temp_dir().join(format!("hawk-cli-{}-{port}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let address = format!("http://localhost:{port}");
+        let mut relay = Self::relay(&folder, port);
+        let mut lines = BufReader::new(relay.stdout.take().unwrap()).lines();
+        let invite = lines
+            .by_ref()
+            .map_while(Result::ok)
+            .find_map(|line| line.split_once("/invite/").map(|(_, token)| token.trim().to_owned()))
+            .expect("the relay prints an invite for its first account");
+        std::thread::spawn(move || lines.for_each(drop));
+        let mut world = Self { folder, address, port, relay, agent: None };
+        world.answers();
+        let api = Api::new(RelayAddress::parse(&world.address).unwrap(), None, None).unwrap();
+        let SignUp::Done(me) = api.sign_up(Some(&invite), EMAIL, PASSWORD, None).await.unwrap() else { panic!("it waits") };
+        world.enroll(&api, &me.identity).await;
+        world
+    }
+
+    fn relay(folder: &std::path::Path, port: u16) -> Child {
+        Command::new(built("HAWK_RELAY_BIN"))
+            .env_clear()
+            .env("HOST", "127.0.0.1")
+            .env("PORT", port.to_string())
+            .env("PUBLIC_URL", format!("http://localhost:{port}"))
+            .env("HAWK_SERVER_ROOT", folder)
+            .env("HAWK_DB_PATH", folder.join("hawk.db"))
+            .env("NO_COLOR", "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap()
+    }
+
+    fn answers(&self) {
+        for _ in 0..100 {
+            if TcpStream::connect(("127.0.0.1", self.port)).is_ok() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("the relay doesn't answer");
+    }
+
+    /// As after an update, or a crash.
+    fn restart_relay(&mut self) {
+        self.relay.kill().unwrap();
+        self.relay.wait().unwrap();
+        self.relay = Self::relay(&self.folder, self.port);
+        let lines = BufReader::new(self.relay.stdout.take().unwrap()).lines();
+        std::thread::spawn(move || lines.for_each(drop));
+        self.answers();
+    }
+
+    fn agent(&self, arguments: &[&str]) -> Command {
+        let mut agent = Command::new(built("HAWK_AGENT_BIN"));
+        // Never the desktop this runs on, nor its user's history.
+        agent.env_remove("WAYLAND_DISPLAY").env_remove("XDG_RUNTIME_DIR").env("HISTFILE", "/dev/null").env("PS1", "$ ");
+        agent.arg("--state").arg(self.folder.join("agent")).args(arguments);
+        agent
+    }
+
+    async fn enroll(&mut self, api: &Api, me: &Identity) {
+        let (code, mut list) = (Code::parse(CODE), fleets::own(api, me, EMAIL, now()).await.unwrap());
+        let _: Value = fleets::register(api, &list, &list.fleet.id, &code).await.unwrap();
+        let done = self.agent(&["enroll", "--relay", &self.address, "--code", CODE, "--shell", "on"]).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        self.agent = Some(self.agent(&["run", "--as-self"]).spawn().unwrap());
+        let (_sender, mut receiver) = socket::connect(api).await.unwrap();
+        let machine: Machine = loop {
+            if let Incoming::Event(event) = receiver.next().await.unwrap()
+                && let Event::Snapshot { mut machines, .. } = *event
+            {
+                break machines.pop().unwrap();
+            }
+        };
+        let into = list.fleet.id.clone();
+        fleets::add_machine(api, me, &mut list, now(), &machine, &code, &into).await.unwrap();
+        let path = format!("/api/machines/{}", machine.id);
+        let _ = api.submit(hawk_client::api::Method::PATCH, &path, &json!({ "name": "this-pc" })).await;
+    }
+
+    fn hawk(&self, arguments: &[&str]) -> Command {
+        let mut hawk = Command::new(env!("CARGO_BIN_EXE_hawk"));
+        hawk.env("HAWK_KEEP_IN", self.folder.join("kept")).env("TERM", "xterm-256color").args(arguments);
+        hawk
+    }
+
+    fn said(&self, arguments: &[&str], typed: &str) -> Output {
+        let mut hawk = self.hawk(arguments);
+        let mut hawk = hawk.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        hawk.stdin.take().unwrap().write_all(typed.as_bytes()).unwrap();
+        hawk.wait_with_output().unwrap()
+    }
+}
+
+/// `hawk` in a terminal, as a person has it.
+struct Person {
+    hawk: Child,
+    terminal: File,
+    shown: Arc<Mutex<String>>,
+}
+
+impl Person {
+    fn start(mut hawk: Command) -> Self {
+        let (mut ours, mut theirs) = (0, 0);
+        let size = libc::winsize { ws_row: 24, ws_col: 90, ws_xpixel: 0, ws_ypixel: 0 };
+        // SAFETY: both are written before they're read, and owned once each below.
+        let (terminal, side) = unsafe {
+            assert_eq!(libc::openpty(&mut ours, &mut theirs, std::ptr::null_mut(), std::ptr::null(), &size), 0);
+            libc::fcntl(ours, libc::F_SETFD, libc::FD_CLOEXEC);
+            (File::from_raw_fd(ours), File::from_raw_fd(theirs))
+        };
+        hawk.stdin(side.try_clone().unwrap()).stdout(side.try_clone().unwrap()).stderr(side.try_clone().unwrap());
+        // SAFETY: only system calls, which may be made there.
+        unsafe {
+            hawk.pre_exec(|| {
+                if libc::setsid() < 0 || libc::ioctl(0, libc::TIOCSCTTY, 0) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        let hawk = hawk.spawn().unwrap();
+        drop(side);
+        let shown = Arc::new(Mutex::new(String::new()));
+        let (mut reading, into) = (terminal.try_clone().unwrap(), Arc::clone(&shown));
+        std::thread::spawn(move || {
+            let mut buffer = [0; 4096];
+            while let Ok(read @ 1..) = reading.read(&mut buffer) {
+                into.lock().unwrap_or_else(PoisonError::into_inner).push_str(&String::from_utf8_lossy(&buffer[..read]));
+            }
+        });
+        Self { hawk, terminal, shown }
+    }
+
+    fn types(&mut self, text: &str) {
+        self.terminal.write_all(text.as_bytes()).unwrap();
+    }
+
+    /// Waits for it, and forgets all that came until then.
+    fn sees(&self, text: &str) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end {
+            let mut shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(at) = shown.find(text) {
+                shown.drain(..at + text.len());
+                return;
+            }
+            drop(shown);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let shown = self.shown.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        panic!("never saw {text:?}, but {:?}", shown.chars().take(1500).collect::<String>());
+    }
+
+    fn resizes(&self, cols: u16, rows: u16) {
+        let size = libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 };
+        // SAFETY: it only reads the size.
+        assert_eq!(unsafe { libc::ioctl(self.terminal.as_raw_fd(), libc::TIOCSWINSZ, &size) }, 0);
+    }
+
+    fn ends_with(mut self, code: i32) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end {
+            if let Some(status) = self.hawk.try_wait().unwrap() {
+                assert_eq!(status.code(), Some(code), "{:?}", self.shown.lock().unwrap_or_else(PoisonError::into_inner));
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let _ = self.hawk.kill();
+        panic!("it didn't end, but showed {:?}", self.shown.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+}
+
+/// What an authenticator app shows for a base32 secret.
+fn totp(secret: &str) -> String {
+    let (mut bits, mut buffer, mut key) = (0, 0u32, Vec::new());
+    for symbol in secret.bytes().filter(u8::is_ascii_alphanumeric) {
+        let value = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".iter().position(|known| *known == symbol).unwrap();
+        buffer = (buffer << 5) | u32::try_from(value).unwrap();
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            key.push(((buffer >> bits) & 0xff) as u8);
+        }
+    }
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &key);
+    let tag = ring::hmac::sign(&key, &(now() / 30).to_be_bytes());
+    let at = usize::from(tag.as_ref()[19] & 0xf);
+    let number = u32::from_be_bytes(tag.as_ref()[at..at + 4].try_into().unwrap()) & 0x7fff_ffff;
+    format!("{:06}", number % 1_000_000)
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
+async fn hawk_through_a_real_relay() {
+    let mut world = World::start().await;
+
+    // Not signed in, a wrong password, then the right one.
+    let refused = world.said(&["machines"], "");
+    assert!(!refused.status.success() && text(&refused.stderr).contains("hawk login"), "{refused:?}");
+    let address = world.address.clone();
+    let login = ["login", &address, "--email", EMAIL];
+    let refused = world.said(&login, "another password\n");
+    assert!(!refused.status.success(), "{refused:?}");
+    let signed_in = world.said(&login, &format!("{PASSWORD}\n"));
+    assert!(signed_in.status.success() && text(&signed_in.stderr).contains("as me@example.com"), "{signed_in:?}");
+
+    let list = world.said(&["machines"], "");
+    assert!(text(&list.stdout).contains("online"), "{list:?}");
+    let list: Value = serde_json::from_slice(&world.said(&["machines", "--json"], "").stdout).unwrap();
+    assert_eq!((&list[0]["online"], &list[0]["mine"]), (&Value::from(true), &Value::from(true)));
+    let name = list[0]["name"].as_str().unwrap().to_owned();
+    let refused = world.said(&["shell", "nowhere"], "");
+    assert!(text(&refused.stderr).contains("no machine called nowhere"), "{refused:?}");
+
+    // A terminal as big as this one, which grows with it.
+    let mut person = Person::start(world.hawk(&["shell", &name]));
+    person.sees("F12 leaves it running");
+    person.types("stty size; echo ma''rk-1\r");
+    person.sees("24 90");
+    person.sees("mark-1");
+    person.resizes(100, 30);
+    std::thread::sleep(Duration::from_millis(300));
+    person.types("stty size\r");
+    person.sees("30 100");
+    // Ctrl+C is for the program there, not for hawk.
+    person.types("sh -c 'echo run\"\"ning; exec sleep 100'\r");
+    person.sees("running");
+    person.types("\x03");
+    person.types("kept=ye''s; echo ma''rk-2\r");
+    person.sees("mark-2");
+    person.types(F12);
+    person.sees("goes on for");
+    person.ends_with(0);
+
+    // Back in the same one, with what was there, and through a restart of the relay.
+    let mut person = Person::start(world.hawk(&["shell", &name]));
+    person.sees("Back in the");
+    person.sees("mark-2");
+    std::thread::sleep(Duration::from_millis(500));
+    person.types("echo $kept-ma''rk-3\r");
+    person.sees("yes-mark-3");
+    world.restart_relay();
+    person.sees("Waiting for it to come back");
+    person.sees("mark-3");
+    std::thread::sleep(Duration::from_millis(500));
+    person.types("echo $kept-ma''rk-4\r");
+    person.sees("yes-mark-4");
+    person.types("exit 7\r");
+    person.ends_with(7);
+
+    // All of it on one screen.
+    let mut person = Person::start(world.hawk(&[]));
+    person.sees("online");
+    person.types("\r");
+    person.sees("F12 leaves it running");
+    person.types("echo ma''rk-5\r");
+    person.sees("mark-5");
+    person.types(F12);
+    person.sees("without you");
+    person.types("q");
+    person.ends_with(0);
+
+    // With a second factor: for signing in, and for a terminal once that was a while ago.
+    let api = Api::new(RelayAddress::parse(&world.address).unwrap(), None, None).unwrap();
+    let Ok(LogIn::Done(_)) = api.log_in(EMAIL, PASSWORD).await else { panic!("it asks for a code already") };
+    let setup: Value = api.post("/api/account/mfa/totp/setup", &json!({})).await.unwrap();
+    let secret = setup["secret"].as_str().unwrap();
+    let added = json!({
+        "secret": secret, "code": totp(secret), "label": "test",
+        "password": api.auth_key(EMAIL, PASSWORD).await.unwrap().as_str(),
+    });
+    let added: Value = api.post("/api/account/mfa/totp", &added).await.unwrap();
+    let recovery = |index: usize| added["recoveryCodes"][index].as_str().unwrap();
+    let mut person = Person::start(world.hawk(&login));
+    person.sees("Password: ");
+    person.types(&format!("{PASSWORD}\r"));
+    person.sees("recovery code: ");
+    person.types(&format!("{}\r", recovery(0)));
+    person.sees("as me@example.com");
+    person.ends_with(0);
+
+    let db = rusqlite::Connection::open(world.folder.join("hawk.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    db.execute("UPDATE sessions SET step_up_at = step_up_at - 3600", []).unwrap();
+    drop(db);
+    let mut person = Person::start(world.hawk(&["shell", &name]));
+    person.sees("Code from your authenticator app: ");
+    person.types("000000\r");
+    person.sees("Code from your authenticator app: ");
+    person.types(&format!("{}\r", recovery(1)));
+    person.sees("Back in the");
+    person.sees("mark-5");
+    std::thread::sleep(Duration::from_millis(500));
+    person.types("exit\r");
+    person.ends_with(0);
+    let out = world.said(&["logout"], "");
+    assert!(out.status.success(), "{out:?}");
+    assert!(!std::fs::read_to_string(world.folder.join("kept")).unwrap().contains("privateKey"));
+    assert!(!world.said(&["machines"], "").status.success());
+}

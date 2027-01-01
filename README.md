@@ -49,7 +49,8 @@ Releases aren't signed with a Windows code-signing certificate, so SmartScreen w
 | [relay/](relay/README.md) | The server browsers and machines connect to | Rust |
 | [dashboard/](dashboard/README.md) | The web UI, the user docs, and the setup window's page | TypeScript, React |
 | [agent/](agent/README.md) | `hawk-agent`, what runs on a machine: [for Windows](agent/windows/README.md) and [for Linux](agent/linux/README.md) | C++, Rust |
-| [client/](client/README.md) | The client side without a UI, for the app | Rust |
+| [client/](client/README.md) | The client side without a UI, for the app and `hawk` | Rust |
+| [cli/](cli/README.md) | `hawk`, the client in a terminal | Rust |
 | [app/](app/README.md) | The app: Windows, Linux and Android | Dart (Flutter), Rust |
 | [setup/](setup/README.md) | `hawk-setup`, both command line and window | Rust, Tauri |
 | [updater/](updater/README.md) | The signed-update library | Rust |

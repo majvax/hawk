@@ -1,0 +1,30 @@
+# `hawk`
+
+The client in a terminal: it signs in to a relay as an account, as the
+dashboard and the app do, and runs on that person's own computer. How to use it
+is in [dashboard/docs/14-hawk.md](../dashboard/docs/14-hawk.md); what it will do
+is in [issue #113](https://github.com/majvax/hawk/issues/113).
+
+It's not `hawk-relay manage`, which runs on the relay's server as its
+administrator. `hawk` holds an account's key, so it must not run there.
+
+| | |
+|---|---|
+| `src/main.rs` | The commands |
+| `src/screen.rs` | `hawk` alone: the machines on one screen |
+| `src/shell.rs` | A terminal on a machine, in this one |
+| `src/tty.rs` | This terminal: what's typed, F12, and putting it back as it was |
+| `src/link.rs` | The connection to the relay, over [`client/`](../client/README.md) |
+| `src/account.rs`, `src/kept.rs` | Signing in, and what's kept in the keyring |
+| `src/machines.rs` | Finding and listing machines |
+
+It builds everywhere, and runs on Linux only for now.
+
+```
+cargo test -p hawk-cli
+cargo build -p hawk-relay -p hawk-agent
+HAWK_RELAY_BIN=target/debug/hawk-relay HAWK_AGENT_BIN=target/debug/hawk-agent cargo test -p hawk-cli -- --ignored
+```
+
+The last one runs `hawk` in a terminal of its own with a real relay and agent.
+It opens shells as you, on this computer.

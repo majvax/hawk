@@ -25,6 +25,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY updater updater
 COPY setup setup
 COPY client client
+COPY cli cli
 COPY app/rust app/rust
 COPY agent/linux agent/linux
 COPY relay relay

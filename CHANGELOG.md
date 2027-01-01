@@ -38,6 +38,10 @@ Each release's section becomes its release notes (see
 - **A machine you can't use any more is said**, where its view or its page was: it was removed, or
   your access ended. Before, the list came back without a word.
 - **The sound button says *No sound*** when the machine doesn't send any, rather than *Sound on*.
+- **Your machines from a terminal, with `hawk`.** It signs in to your relay from your own Linux
+  computer, lists your machines, and opens a terminal on one without a browser or the app. `F12`
+  leaves it running there, to go on with later, here or in the dashboard. It isn't in the releases
+  yet: see *From a terminal* in the docs to build it.
 - **Fixed on Windows:** no PC could be added with a setup file for many machines. An install that
   failed midway, as it did with `hawk-setup`'s window open since the last one, left the agent
   stopped: now it runs again whatever happens.
