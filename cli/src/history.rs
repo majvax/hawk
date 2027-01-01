@@ -391,8 +391,10 @@ pub async fn leave(link: &Link, order: &Order, machines: &[(&Machine, &Mailbox)]
     };
     let mut confirmed = true;
     let mut all = Vec::new();
+    // To the millisecond, as machines have it: the list is in that order.
+    let sent = jiff::Timestamp::now().as_millisecond();
     for (machine, mailbox) in machines {
-        let sealed = waiting::leave(&link.identity, mailbox, &order.id, &header, order.script.as_bytes(), crate::now() * 1000, until);
+        let sealed = waiting::leave(&link.identity, mailbox, &order.id, &header, order.script.as_bytes(), sent, until);
         let Ok(sealed) = sealed else {
             all.push(Outcome::refused(machine, "it couldn't be sealed for that machine".into()));
             continue;
