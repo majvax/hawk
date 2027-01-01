@@ -462,6 +462,7 @@ export class FileManager {
       upload.state = "done";
       upload.moved = upload.size;
       upload.savedAs = header.name ?? upload.name;
+      this.list();
       this.schedule();
     }
   }

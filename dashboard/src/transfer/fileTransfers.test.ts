@@ -54,6 +54,15 @@ test("files go together where they were let go, once all are there", async () =>
   expect(manager.snapshot().map(({ placed }) => placed)).toEqual(["there", "there", null]);
 });
 
+test("the list is asked for again once a file is there", async () => {
+  const { manager, sent } = machine(false);
+  await settled();
+  const before = sent(FILE_OP.list).length;
+  manager.upload(files("a"));
+  await settled();
+  expect(sent(FILE_OP.list).length).toBe(before + 1);
+});
+
 test("files that can't go there stay in the drop folder", async () => {
   const { manager } = machine(true, false);
   await settled();
