@@ -1357,6 +1357,9 @@ void HandleRelayCommand(std::string_view text, Connection& connection) {
         if (!settled) {
             return;
         }
+        if (metrics != nullptr) {
+            metrics->relay_ready();
+        }
         if (scripts != nullptr) {
             scripts->relay_ready();
         } else if (!std::exchange(mailbox_closed, true)) {

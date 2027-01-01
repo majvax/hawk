@@ -108,6 +108,10 @@ public:
     MetricsChannel(MetricsChannel&&) = delete;
     MetricsChannel& operator=(MetricsChannel&&) = delete;
 
+    // The relay has let this PC in: alerts can go to it. Before that it takes
+    // any other message for a broken handshake, and hangs up.
+    void relay_ready();
+
     // A message the hub opened for this viewer.
     void handle(std::uint64_t viewer, ChannelMessage message);
 
