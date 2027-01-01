@@ -12,6 +12,7 @@ use hawk_client::api::{Api, ApiError, LogIn, Method, PendingLogIn, RelayAddress,
 use hawk_client::client::{Client as Connection, Settings};
 use hawk_client::crypto::{fingerprint, from_base64, to_base64};
 use hawk_client::enrollment::Code;
+use hawk_client::files::{Files, write_whole};
 use hawk_client::fleet::{Kind, Permissions};
 use hawk_client::fleets::{self, FleetError, KeyTerms, List};
 use hawk_client::protocol::{self, Command, InputEvent};
@@ -26,7 +27,7 @@ use hawk_client::vault;
 use hawk_client::waiting::{self, Header, Mailbox};
 use serde_json::json;
 
-use crate::files::{self, Files};
+use crate::files;
 use crate::frb_generated::StreamSink;
 use crate::pictures;
 use crate::update;
@@ -1412,7 +1413,7 @@ impl Client {
 
     /// Writes a whole file, over one that's there.
     pub async fn write_file(&self, to: LocalFile, text: String) -> Result<()> {
-        files::write_whole(to, text.as_bytes())
+        write_whole(files::local(to)?, text.as_bytes())
     }
 
     /// Puts a machine in the fleet `into`, in the top one `fleet`; `key` is
@@ -1758,12 +1759,12 @@ impl Client {
     /// Transfers last until the view is left. It goes to the account that's
     /// chosen, or else to this one. Gives back the transfer's id.
     pub fn upload(&self, name: String, from: LocalFile, account: Option<String>) -> Result<String> {
-        lock(&self.screen).files.as_ref().context("the machine isn't connected")?.upload(name, from, account)
+        lock(&self.screen).files.as_ref().context("the machine isn't connected")?.upload(name, files::local(from)?, account)
     }
 
     /// Of a file in the drop folder. Gives back the transfer's id.
     pub fn download(&self, name: String, size: i64, to: LocalFile) -> Result<String> {
-        lock(&self.screen).files.as_ref().context("the machine isn't connected")?.download(name, size, to)
+        lock(&self.screen).files.as_ref().context("the machine isn't connected")?.download(name, size.try_into()?, files::local(to)?)
     }
 
     #[frb(sync)]

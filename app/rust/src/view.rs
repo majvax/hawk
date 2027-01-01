@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use hawk_client::api::Compatibility;
 use hawk_client::client::{Client as Connection, News, Numbers};
 use hawk_client::crypto::to_base64;
+use hawk_client::files::{AIM, Files};
 use hawk_client::fleet::Permissions;
 use hawk_client::may;
 use hawk_client::protocol::{self, ClipboardAccess, Command};
@@ -18,7 +19,7 @@ use tokio::sync::mpsc::Receiver;
 use tokio::time::MissedTickBehavior;
 
 use crate::api::{AppEvent, Machine, PcDisplay, ScriptEvent, SoundOutput, WaitingChange, lock};
-use crate::files::{self, Files};
+use crate::files;
 use crate::pictures::Pictures;
 use crate::sound::Sound;
 use crate::video::{Picture, Video};
@@ -181,13 +182,13 @@ pub async fn run(
         let (connection, tell) = (connection.clone(), tell.clone());
         let send = move |op, mut header: Value, data: Vec<u8>| {
             act(&connection, move |view| {
-                if op == files::AIM {
+                if op == AIM {
                     header["display"] = json!(view.display());
                 }
                 view.message(Request::File, op, &header, &data)
             });
         };
-        Files::start(Box::new(send), account, move |files| drop(tell.send(AppEvent::Files { files })))
+        Files::start(Box::new(send), account, move |now| drop(tell.send(AppEvent::Files { files: files::for_dart(now) })))
     };
     let start_pictures = || {
         let connection = connection.clone();

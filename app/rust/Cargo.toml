@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 anyhow = "1"
 flutter_rust_bridge = "=2.13.0"
-hawk-client = { path = "../../client", features = ["vault"] }
+hawk-client = { path = "../../client", features = ["files", "vault"] }
 hawk-update = { path = "../../updater" }
 log = "0.4"
 opusic-sys = "0.7.9"

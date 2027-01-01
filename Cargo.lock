@@ -2293,6 +2293,7 @@ dependencies = [
 name = "hawk-client"
 version = "1.0.0-rc.11"
 dependencies = [
+ "anyhow",
  "base64 0.23.1",
  "bytes",
  "futures-util",

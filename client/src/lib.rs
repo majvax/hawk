@@ -22,6 +22,7 @@
 //! - [`results`]: how scripts went, as machines leave it there.
 //! - [`waiting`]: scripts left there for machines that are off.
 //! - [`alerts`]: what a phone hears with the app closed.
+//! - `files`: sending and fetching them, with the feature of that name.
 //! - `vault`: the system's store for secrets, with the feature of that name.
 //! - [`client`]: both of those kept up across dropped links. Apps start here.
 
@@ -32,6 +33,8 @@ pub mod client;
 pub mod company;
 pub mod crypto;
 pub mod enrollment;
+#[cfg(feature = "files")]
+pub mod files;
 pub mod fleet;
 pub mod fleets;
 pub mod may;
