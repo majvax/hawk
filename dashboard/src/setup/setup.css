@@ -154,12 +154,8 @@
 }
 
 .auth-foot .link {
-  padding: 0;
-  border: 0;
-  background: none;
   color: var(--accent);
-  font: inherit;
-  cursor: pointer;
+  text-decoration: none;
 }
 
 .auth-foot .link:hover {

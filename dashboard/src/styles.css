@@ -1107,19 +1107,23 @@ select {
   padding: 18px 0 6px;
 }
 
-.page-halves .link {
+/* A button that reads as part of a sentence. */
+.link {
   padding: 0;
   border: 0;
   background: none;
   color: var(--fg-2);
   font: inherit;
-  font-size: 12px;
   text-decoration: underline;
   cursor: pointer;
 }
 
-.page-halves .link:hover {
+.link:hover {
   color: var(--fg);
+}
+
+.page-halves .link {
+  font-size: 12px;
 }
 
 .busiest {
@@ -2438,13 +2442,7 @@ select {
 }
 
 .table .link {
-  padding: 0;
-  border: 0;
-  background: none;
   color: var(--fg);
-  font: inherit;
-  text-decoration: underline;
-  cursor: pointer;
 }
 
 /* People by machines. The names stay while the machines go by. */
