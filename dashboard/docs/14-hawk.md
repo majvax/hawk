@@ -1,8 +1,8 @@
 # From a terminal
 
-`hawk` is Hawk without a window: your machines, a terminal on each, scripts on many, and
-files to and from them, from the terminal you're in. It signs in to your relay like the dashboard and the app do. Use it on **your own
-computer**, for now on Linux.
+`hawk` is Hawk without a window: your machines and how they're doing, a terminal on each,
+scripts on many, and files to and from them, from the terminal you're in. It signs in to your
+relay like the dashboard and the app do. Use it on **your own computer**, for now on Linux.
 
 ![hawk with five machines: their state, whose they are, their tags and their version, with the keys to use at the bottom](images/hawk.png)
 
@@ -35,11 +35,33 @@ whoever breaks into it could open your machines. To manage the relay there, use
 | Key | |
 |---|---|
 | `↑` `↓` | Choose a machine |
-| `Enter` | Open a terminal on it, or go back to the one you left there |
+| `Enter` | Open [its page](#a-machines-page) |
+| `t` | Open a terminal on it, or go back to the one you left there |
 | `n` | Open a new one, even if you left one |
+| `Space` | Tick it, to run a script on several. `Esc` unticks them all |
+| `s` | Run a script on those that are ticked, or else on the one you're on |
 | `/` | Search names, owners and tags. `Esc` shows all again |
 | `r` | Try the relay again now, when it can't be reached |
 | `q` | Quit |
+
+For a script, type a command, or go down to one you [saved](/docs/using#scripts). It runs as
+[`hawk run`](#run-a-script) would.
+
+### A machine's page
+
+![A machine's page: its processor, memory and network over the last hour, its busiest processes, its disks, temperatures and name](images/hawk-machine.png)
+
+`←` and `→` go between what you may see of it:
+
+- **Overview**: its processor, memory and network now and over the last hour, its busiest
+  processes, its disks and temperatures.
+- **Processes**: all of them. `o` puts them in order by processor, memory or name.
+- **Hardware** and **Programs**: what it's made of and what's installed on it.
+- **Activity**: what was done on it, and by whom. If you may not see everyone's, it's what you did.
+
+`/` searches a list, `t`, `n` and `s` are as above, and `Esc` goes back. Looking at a machine's
+page doesn't count as watching it. To end a process or change something, use the dashboard or
+the app.
 
 ## A terminal on a machine
 

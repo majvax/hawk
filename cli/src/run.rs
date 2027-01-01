@@ -34,7 +34,7 @@ const WORTH_SAYING: Duration = Duration::from_secs(3);
 pub const LANGUAGES: [(&str, &str); 4] =
     [("shell", "shell"), ("powershell", "Windows PowerShell"), ("pwsh", "PowerShell 7"), ("cmd", "Command Prompt")];
 
-#[derive(Debug, clap::Args)]
+#[derive(Debug, Default, clap::Args)]
 pub struct Wanted {
     /// The machines, by name or the start of one, then the script's file ("-" reads it from stdin)
     #[arg(value_name = "MACHINES… FILE")]
@@ -69,6 +69,23 @@ pub struct Wanted {
     /// Don't ask before running it on the machines of --tag or --all
     #[arg(short, long)]
     yes: bool,
+}
+
+impl Wanted {
+    /// On these, by their ids.
+    pub fn on(machines: Vec<String>, what: What) -> Self {
+        let (command, saved) = match what {
+            What::Command(text) => (Some(text), None),
+            What::Saved(name) => (None, Some(name)),
+        };
+        Self { words: machines, command, saved, ..Self::default() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum What {
+    Command(String),
+    Saved(String),
 }
 
 /// One that the account keeps on the relay.
@@ -221,8 +238,8 @@ async fn ask(question: String) -> Option<String> {
     tokio::task::spawn_blocking(ask).await.ok()?
 }
 
-pub async fn run(link: &mut Link, identity: &Identity, mut wanted: Wanted) -> Result<ExitCode, String> {
-    let script = script(&mut wanted, &link.api, identity).await?;
+pub async fn run(link: &mut Link, mut wanted: Wanted) -> Result<ExitCode, String> {
+    let script = script(&mut wanted, &link.api, &link.identity).await?;
     if script.text.trim().is_empty() {
         return Err("the script is empty".into());
     }
@@ -271,7 +288,7 @@ pub async fn run(link: &mut Link, identity: &Identity, mut wanted: Wanted) -> Re
         .map(|machine| {
             let sent = match unable(machine, &order.language, &order.account) {
                 Some(why) => Err(why),
-                None => Ok(keeps.then(|| Handed::new(identity, &machine.id))),
+                None => Ok(keeps.then(|| Handed::new(&link.identity, &machine.id))),
             };
             (machine, sent)
         })
@@ -304,7 +321,9 @@ impl<'a> Driver<'a> {
     }
 
     async fn run(mut self, wanted: &Wanted, alone: bool) -> Result<ExitCode, String> {
-        let left = self.follow(alone, wanted.json).await?;
+        let followed = self.follow(alone, wanted.json).await;
+        self.link.client.watch_numbers(false);
+        let left = followed?;
         self.progress.show(None);
         let results = self.runner.results();
         if wanted.json {

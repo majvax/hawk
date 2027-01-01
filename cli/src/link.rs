@@ -3,10 +3,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use hawk_client::account::Identity;
 use hawk_client::api::Api;
 use hawk_client::client::{Client, News, Numbers, Settings};
 use hawk_client::crypto::{from_base64, to_base64};
-use hawk_client::protocol::Machine;
+use hawk_client::protocol::{Command, Machine, Wants};
 use hawk_client::view::Update;
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinSet;
@@ -37,6 +38,7 @@ pub enum Heard {
 
 pub struct Link {
     pub api: Arc<Api>,
+    pub identity: Identity,
     pub client: Client,
     pub email: String,
     pub relay: String,
@@ -45,6 +47,8 @@ pub struct Link {
     pub listed: bool,
     pub state: State,
     news: mpsc::Receiver<News>,
+    /// Why it's over, if that came while nobody listened.
+    over: Option<String>,
     store: Arc<Mutex<Store>>,
     storing: JoinSet<Result<(), String>>,
 }
@@ -56,9 +60,10 @@ impl Link {
         let owners = kept.owners.get(&relay).into_iter().flatten();
         let owners = owners.map(|(email, key)| (email.clone(), from_base64(key).unwrap_or_default())).collect();
         let lists: HashMap<_, _> = kept.lists.get(&relay).cloned().unwrap_or_default().into_iter().collect();
-        let (client, news) = Client::start(Arc::clone(&api), identity, Settings { owners, lists, ..Settings::default() });
+        let (client, news) = Client::start(Arc::clone(&api), identity.clone(), Settings { owners, lists, ..Settings::default() });
         Self {
             api,
+            identity,
             client,
             email,
             relay,
@@ -66,6 +71,7 @@ impl Link {
             listed: false,
             state: State::Connecting,
             news,
+            over: None,
             store: Arc::new(Mutex::new(store)),
             storing: JoinSet::new(),
         }
@@ -79,7 +85,35 @@ impl Link {
         self.machines.iter().find(|machine| machine.id == id)
     }
 
+    /// Opens this machine, after which nothing of the one before is heard:
+    /// "you're in" would be taken for this one's.
+    pub async fn open(&mut self, machine: &str, wants: Wants) {
+        self.client.stop();
+        // Answered once it has stopped, and all it had to say is here.
+        let stopped = self.client.act(|view| Ok(Command::elevate(view.machine_id())));
+        tokio::pin!(stopped);
+        loop {
+            let news = tokio::select! {
+                _ = &mut stopped => break,
+                news = self.news.recv() => news,
+            };
+            if let Some(Heard::Over(reason)) = self.take(news) {
+                self.over = Some(reason);
+                return;
+            }
+        }
+        while let Ok(news) = self.news.try_recv() {
+            if let Some(Heard::Over(reason)) = self.take(Some(news)) {
+                self.over = Some(reason);
+            }
+        }
+        self.client.open(machine, wants);
+    }
+
     pub async fn next(&mut self) -> Heard {
+        if let Some(reason) = self.over.take() {
+            return Heard::Over(reason);
+        }
         loop {
             let news = self.news.recv().await;
             if let Some(heard) = self.take(news) {
@@ -90,6 +124,9 @@ impl Link {
 
     /// Without waiting.
     pub fn try_next(&mut self) -> Option<Heard> {
+        if let Some(reason) = self.over.take() {
+            return Some(Heard::Over(reason));
+        }
         loop {
             let news = match self.news.try_recv() {
                 Ok(news) => Some(news),

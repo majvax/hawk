@@ -342,7 +342,7 @@ async fn terminals_through_a_real_relay() {
     // All of it on one screen.
     let mut person = Person::start(world.hawk(&[]));
     person.sees("online");
-    person.types("/this\r");
+    person.types("/this\rt");
     person.sees("F12 leaves it running");
     person.types("echo ma''rk-5\r");
     person.sees("mark-5");
@@ -476,7 +476,7 @@ async fn files_through_a_real_relay() {
     let path = |name: &str| here.join(name).to_str().unwrap().to_owned();
 
     let sent = world.said(&["send", name, &path("report.pdf"), &path("photos")], "");
-    assert!(sent.status.success() && text(&sent.stderr).contains("report.pdf: sent, 3.0 MB"), "{sent:?}");
+    assert!(sent.status.success() && text(&sent.stderr).contains("report.pdf: sent, 2.9 MB"), "{sent:?}");
     assert_eq!(std::fs::read(there.join("report.pdf")).unwrap(), data);
     assert_eq!(std::fs::read(there.join("photos/2026/one.jpg")).unwrap(), b"a picture");
     assert!(there.join("photos/2026/empty").is_dir());
@@ -487,7 +487,7 @@ async fn files_through_a_real_relay() {
     let mut names: Vec<_> = list.as_array().unwrap().iter().map(|file| file["name"].as_str().unwrap()).collect();
     names.sort_unstable();
     assert_eq!(names, ["report (1).pdf", "report.pdf"]);
-    assert!(text(&world.said(&["files", name], "").stdout).contains("3.0 MB  just now"));
+    assert!(text(&world.said(&["files", name], "").stdout).contains("2.9 MB  just now"));
 
     let get = |names: &[&str], more: &[&str]| world.said(&[&["get", name], names, &["--to", &path("")], more].concat(), "");
     let refused = get(&["report.pdf"], &[]);
@@ -510,22 +510,22 @@ async fn files_through_a_real_relay() {
     let large: Vec<u8> = (0..60_000_000_u32).map(|at| (at * 31 % 241) as u8).collect();
     std::fs::write(here.join("large"), &large).unwrap();
     let person = Person::start(world.hawk(&["send", name, &path("large")]));
-    person.sees("% of 60 MB");
+    person.sees("% of 57.2 MB");
     world.restart_relay();
     person.sees("Waiting for this-pc to come back");
-    person.sees("large: sent, 60 MB");
+    person.sees("large: sent, 57.2 MB");
     person.ends_with(0);
     assert!(std::fs::read(there.join("large")).unwrap() == large);
     std::fs::remove_file(here.join("large")).unwrap();
     let person = Person::start(world.hawk(&["get", name, "large", "--to", &path("back")]));
-    person.sees("% of 60 MB");
+    person.sees("% of 57.2 MB");
     world.restart_relay();
-    person.sees("large: here, 60 MB");
+    person.sees("large: here, 57.2 MB");
     person.ends_with(0);
     assert!(std::fs::read(here.join("back")).unwrap() == large);
     // Ctrl+C leaves nothing of it here.
     let mut person = Person::start(world.hawk(&["get", name, "large", "--to", &path("left")]));
-    person.sees("% of 60 MB");
+    person.sees("% of 57.2 MB");
     person.types("\x03");
     person.ends_with(130);
     assert_eq!(std::fs::read_dir(&here).unwrap().count(), 4);
@@ -533,7 +533,7 @@ async fn files_through_a_real_relay() {
     let other: Vec<u8> = large.iter().map(|byte| byte ^ 1).collect();
     std::fs::write(here.join("other"), &other).unwrap();
     let mut person = Person::start(world.hawk(&["send", name, &path("other")]));
-    person.sees("% of 60 MB");
+    person.sees("% of 57.2 MB");
     std::thread::sleep(Duration::from_millis(300));
     person.types("\x03");
     person.ends_with(130);
@@ -543,4 +543,63 @@ async fn files_through_a_real_relay() {
     assert!((1..60_000_000).contains(&had), "{had}");
     let sent = world.said(&["send", name, &path("other")], "");
     assert!(sent.status.success() && std::fs::read(there.join("other")).unwrap() == other, "{sent:?}");
+}
+
+/// Each machine's page, and a script on those that are ticked.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
+async fn pages_through_a_real_relay() {
+    let mut world = World::signed_in().await;
+    let mut person = Person::start(world.hawk(&[]));
+    person.sees("online");
+    // Words come one by one: a space is only skipped over.
+    person.types("/this\r");
+    person.sees("Overview");
+    person.sees("Processor");
+    person.sees("cores,");
+    person.sees("Busiest");
+    person.types("\t/hawk-agent\r");
+    person.sees("PID");
+    person.sees("hawk-agent");
+    person.types("\x1b");
+    person.sees("pages");
+    person.types("\t");
+    person.sees("Firmware");
+    person.types("\t");
+    person.sees("programs");
+    person.types("\t");
+    person.sees("enrolled");
+
+    // A terminal takes the window, and the page is back after it.
+    person.types("t");
+    person.sees("F12 leaves it running");
+    person.types("exit\r");
+    person.sees("Activity");
+    person.types("\x1b[D\x1b[D\x1b[D\x1b[D");
+    person.sees("Busiest");
+    world.restart_relay();
+    person.sees("Trying");
+    person.sees("cores,");
+
+    // On both at once, and back again.
+    std::thread::sleep(Duration::from_millis(100));
+    person.types("\x1b");
+    person.sees("Version");
+    person.types("\x1b");
+    person.sees("server");
+    person.types("g ");
+    person.sees("untick");
+    person.types(" s");
+    person.sees("machines:");
+    person.types("echo to''gether\r");
+    person.sees("server, this-pc");
+    person.sees("together");
+    person.sees("Press a key to go back.");
+    person.types("x");
+    person.sees("Version");
+    // What's ticked is forgotten, and Ctrl+C ends it wherever it is.
+    person.types("s");
+    person.sees("saved");
+    person.types("\x03");
+    person.ends_with(0);
 }

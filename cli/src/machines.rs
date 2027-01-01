@@ -55,6 +55,18 @@ pub fn ago(seconds: i64) -> String {
     }
 }
 
+/// As the dashboard has it: "15.9 GB".
+pub fn size(bytes: u64) -> String {
+    let (mut of, mut unit) = (1, "B");
+    for name in ["KB", "MB", "GB", "TB"] {
+        if bytes / of >= 1024 {
+            (of, unit) = (of * 1024, name);
+        }
+    }
+    let tenths = bytes / of * 10 + (bytes % of * 10 + of / 2) / of;
+    if of == 1 || tenths >= 1000 { format!("{} {unit}", (tenths + 5) / 10) } else { format!("{}.{} {unit}", tenths / 10, tenths % 10) }
+}
+
 pub fn state(machine: &Machine, now: i64) -> String {
     match machine.last_seen_at {
         _ if machine.fleet.is_none() => "not added".into(),
@@ -144,6 +156,14 @@ pub mod tests {
         assert_eq!(lines[0], "Machine   State             Whose            Tags  Version");
         assert_eq!(lines[1], "PC        online            yours            home  1.0.0");
         assert_eq!(lines[2], "Evil [2J  offline, 2 h ago  sam@example.com  home  1.0.0");
+    }
+
+    #[test]
+    fn sizes_are_short() {
+        let all = [(0, "0 B"), (1_023, "1023 B"), (1_536, "1.5 KB"), (150 << 20, "150 MB"), (17_072_495_001, "15.9 GB"), (3 << 50, "3072 TB")];
+        for (bytes, shown) in all {
+            assert_eq!(size(bytes), shown);
+        }
     }
 
     #[test]

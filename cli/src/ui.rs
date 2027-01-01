@@ -1,0 +1,86 @@
+//! What the screens share.
+
+use ratatui::crossterm::event::KeyCode;
+use ratatui::style::{Color, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::TableState;
+
+use crate::run::What;
+
+pub const DIM: Style = Style::new().fg(Color::DarkGray);
+pub const KEY: Style = Style::new().fg(Color::Cyan);
+pub const WARN: Style = Style::new().fg(Color::Yellow);
+
+/// What a key asks for that a screen can't do itself.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Effect {
+    None,
+    Quit,
+    /// Skips the rest of the wait for the relay.
+    Retry,
+    /// A machine's page.
+    Open(String),
+    /// Back from it.
+    Close,
+    Terminal { machine: String, new: bool },
+    /// Choose a script for these.
+    Pick(Vec<String>),
+    Run { machines: Vec<String>, what: What },
+}
+
+/// Narrows a list down to what has all the words.
+#[derive(Debug, Default)]
+pub struct Search {
+    pub text: String,
+    pub typing: bool,
+}
+
+impl Search {
+    /// Whether it was for this.
+    pub fn takes(&mut self, key: KeyCode) -> bool {
+        match key {
+            KeyCode::Char('/') if !self.typing => self.typing = true,
+            KeyCode::Char(typed) if self.typing => self.text.push(typed),
+            KeyCode::Backspace if self.typing => drop(self.text.pop()),
+            KeyCode::Esc if self.typing || !self.text.is_empty() => *self = Self::default(),
+            KeyCode::Enter => {
+                self.typing = false;
+                return false;
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn finds(&self, text: &str) -> bool {
+        let text = text.to_lowercase();
+        self.text.to_lowercase().split_whitespace().all(|word| text.contains(word))
+    }
+
+    /// Instead of the keys, while it's typed.
+    pub fn line(&self) -> Option<Line<'_>> {
+        self.typing.then(|| Line::from(vec![Span::styled("/", KEY), Span::raw(&self.text), Span::raw("_")]))
+    }
+}
+
+/// How far a key goes in a list.
+pub fn steps(key: KeyCode) -> Option<isize> {
+    Some(match key {
+        KeyCode::Down | KeyCode::Char('j') => 1,
+        KeyCode::Up | KeyCode::Char('k') => -1,
+        KeyCode::PageDown => 10,
+        KeyCode::PageUp => -10,
+        KeyCode::Home | KeyCode::Char('g') => isize::MIN,
+        KeyCode::End | KeyCode::Char('G') => isize::MAX,
+        _ => return None,
+    })
+}
+
+pub fn step(table: &mut TableState, len: usize, by: isize) {
+    let at = table.selected().unwrap_or(0).saturating_add_signed(by);
+    table.select(len.checked_sub(1).map(|last| at.min(last)));
+}
+
+pub fn hints(all: &[(&'static str, &'static str)]) -> Line<'static> {
+    all.iter().flat_map(|(key, does)| [Span::styled(*key, KEY), Span::styled(format!(" {does}   "), DIM)]).collect()
+}

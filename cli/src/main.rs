@@ -5,13 +5,21 @@
 #[cfg(target_os = "linux")]
 mod account;
 #[cfg(target_os = "linux")]
+mod activity;
+#[cfg(target_os = "linux")]
 mod files;
+#[cfg(target_os = "linux")]
+mod health;
 #[cfg(target_os = "linux")]
 mod kept;
 #[cfg(target_os = "linux")]
 mod link;
 #[cfg(target_os = "linux")]
 mod machines;
+#[cfg(target_os = "linux")]
+mod page;
+#[cfg(target_os = "linux")]
+mod pick;
 #[cfg(target_os = "linux")]
 mod progress;
 #[cfg(target_os = "linux")]
@@ -26,6 +34,8 @@ mod screen;
 mod shell;
 #[cfg(target_os = "linux")]
 mod tty;
+#[cfg(target_os = "linux")]
+mod ui;
 
 #[cfg(target_os = "linux")]
 mod command {
@@ -161,10 +171,8 @@ mod command {
                 return ended;
             }
             Task::Run(wanted) => {
-                let account = account::current().await?;
-                let identity = account.identity.clone();
-                let mut link = Link::start(account);
-                let ended = run::run(&mut link, &identity, wanted).await;
+                let mut link = Link::start(account::current().await?);
+                let ended = run::run(&mut link, wanted).await;
                 link.close().await;
                 return ended;
             }
