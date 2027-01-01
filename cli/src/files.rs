@@ -198,7 +198,7 @@ fn places(names: &[String], to: &Path, force: bool) -> Result<Vec<PathBuf>, Stri
 fn no_files(machine: &Machine) -> Option<String> {
     let name = clean(&machine.name);
     if machine.fleet.is_none() {
-        Some(format!("{name} hasn't been added to a fleet yet: add it in the dashboard or the app"))
+        Some(format!("{name} hasn't been added to a fleet yet: open it in `hawk` and press a"))
     } else if !machine.has_files() || !machine.permissions.has_files() {
         Some(format!("you may not use files on {name}"))
     } else if !machine.online {

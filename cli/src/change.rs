@@ -10,6 +10,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Row, Table, TableState, Wrap};
 
+use crate::add::Doing;
 use crate::alerts::Ask;
 use crate::config::Draft;
 use crate::health::Process;
@@ -90,13 +91,20 @@ pub enum Change {
     Save(Draft),
     /// By which the account is told things. The relay asks for a code itself.
     Way(Ask),
+    /// One that isn't in a fleet. So is this.
+    Machine(Doing),
 }
 
 impl Change {
+    /// It's nothing to the machine, connected or not.
+    pub fn is_the_relays(&self) -> bool {
+        matches!(self, Self::Way(_) | Self::Machine(_))
+    }
+
     /// Whether it waits for a fresh code. An update is the machine's own
     /// business: it only installs what Hawk signed.
     pub fn needs_code(&self) -> bool {
-        !matches!(self, Self::Update | Self::Way(_))
+        *self != Self::Update && !self.is_the_relays()
     }
 
     /// What to say once it's sent, where nothing answers.
@@ -104,7 +112,7 @@ impl Change {
         match self {
             Self::Power(action) => POWER.iter().find(|power| power.action == *action).map(|power| format!("{name} {}", power.done)),
             Self::Update => Some(format!("{name} checks the release's signature, installs it and restarts its agent.")),
-            Self::End { .. } | Self::Save(_) | Self::Way(_) => None,
+            Self::End { .. } | Self::Save(_) | Self::Way(_) | Self::Machine(_) => None,
         }
     }
 }
