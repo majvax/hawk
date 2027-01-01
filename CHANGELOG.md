@@ -37,6 +37,7 @@ Each release's section becomes its release notes (see
   stopped: now it runs again whatever happens.
 - **What waits at a PC to be accepted** is in plain words in `hawk-setup`'s window, and shows up
   while that's open. Someone whose terminal is taken away reads that, not that it comes back.
+  What was taken back before it counted isn't listed as waiting any more.
 - **Who may do what, in one table.** A fleet's page has tabs now, and **People** is a table of
   people by machines: press a cell to see why someone may do something, change it or take it
   back. **Share with someone** covers several machines at once. In the dashboard and the app.
