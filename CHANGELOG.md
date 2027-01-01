@@ -21,6 +21,10 @@ Each release's section becomes its release notes (see
   may change that from afar, alerts, updates and its name. Each says when a fleet or someone at
   the machine decides it, and what it opens where it's more than recommended. The rest of its
   config file is under **Advanced**. In the dashboard and the app.
+- **Say what a machine is for**, and its settings fill themselves in: *Recommended*, *Personal*,
+  *Server* or *Family PC*. Choose it when you add a machine, in `hawk-setup`, with `--profile`,
+  on a machine's **Settings**, or on a fleet's for all of its machines at once. Nothing counts
+  until you save, and each setting can still be changed.
 - **Who may do what, in one table.** A fleet's page has tabs now, and **People** is a table of
   people by machines: press a cell to see why someone may do something, change it or take it
   back. **Share with someone** covers several machines at once. In the dashboard and the app.
@@ -166,8 +170,8 @@ Each release's section becomes its release notes (see
   `hawk-relay manage`, and in the native app. Update the relay and the app together. See
   [Who runs the relay](/docs/accounts#who-runs-the-relay).
 - **Setup recommends safe settings.** Installing starts with little: terminals, files and
-  System are off, and nothing can be turned on from afar. **Install as recommended** is one
-  button. Or choose yourself, and each looser choice says what it lets someone do before
+  System are off, and nothing can be turned on from afar, unless
+  you say what the machine is for. Or choose yourself, and each looser choice says what it lets someone do before
   anything is installed. A relay's admin can recommend stricter settings, never looser, under
   **Admin → New machines**. A machine's Config tab lists what's looser than recommended, with a
   button to set it back; what its fleet decides isn't listed. New when installing: `--system`

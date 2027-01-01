@@ -104,7 +104,7 @@ The machine's **Settings** put the few that matter first, in plain words, with w
 or the machine itself decides marked under each. Everything else in this file is under
 **Advanced**, by the names it has here.
 
-![A machine's settings: terminals off, set by its fleet, files, screens, clipboard and sound, then who decides on changes from afar](images/machine-settings.png)
+![A machine's settings: what it's for, then terminals off, set by its fleet, files, screens, clipboard and sound, then who decides on changes from afar](images/machine-settings.png)
 
 They need a live connection to the machine.
 
@@ -123,6 +123,29 @@ They need a live connection to the machine.
   meanwhile, and can't be changed here.
 - If the file was edited on the machine since the page loaded it, the
   change is refused and the page shows the file as it is now.
+
+### What it's for
+
+Above them, **What it's for** fills these settings in at once. Nothing changes until you save,
+and you can still change each one.
+
+| | What it allows |
+|---|---|
+| **Recommended** | Its screen, mouse and keyboard, and little else. As Hawk and your [relay](/docs/relay#recommend-settings-for-new-machines) recommend. |
+| **Personal** | Your own computer: terminals and files too. |
+| **Server** | One with nobody at it: terminals as System and files too. If you turn something off, its fleet can [turn it on again](#letting-people-do-more-from-afar) a day later. |
+| **Family PC** | Someone else's, that you help with: as recommended, but it updates by itself, and people you share it with wait a day. |
+
+What a choice doesn't mention is as recommended, so going from *Server* to *Personal* turns
+System off.
+
+- **From here it can't turn on** what only someone at the machine can, as on most machines. It
+  says which those are. So choose when you [add the machine](/docs/machine#2-get-an-enrollment-code):
+  the setup file, `hawk-setup` and `--profile` all have the same choices.
+- **For several machines**, put them in a [fleet](/docs/fleets#settings): its **Settings** have
+  the same choices.
+- **The machine doesn't know which it is.** It only has the settings. Change one, and it's none
+  of these any more.
 
 ### More than recommended
 
