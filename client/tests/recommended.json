@@ -19,5 +19,18 @@
     {"name": "stricter still than the relay", "relay": {"remote.access": "wait"}, "counts": {"remote.access": "wait"}, "now": {"remote.access": "accept"}, "looser": []},
     {"name": "a relay that would open computers", "relay": {"shell.enabled": "true", "remote.loosen": "auto", "clipboard.mode": "sync", "update.policy": "auto"}, "counts": {}, "now": {"shell.enabled": "true"}, "looser": [["shell.enabled", "false", false]]},
     {"name": "what isn't known", "relay": {"remote.access": "never", "screen.off": "yes", "displays.shareable": "primary"}, "counts": {"displays.shareable": "primary"}, "now": {"update.policy": "off", "clipboard.mode": "?"}, "looser": [["displays.shareable", "primary", true]]}
+  ],
+  "profiles": [
+    {"name": "recommended", "label": "Recommended", "about": "Its screen, mouse and keyboard, and little else.", "values": {}},
+    {"name": "personal", "label": "Personal", "about": "Your own computer: its terminals and files too.", "values": {"shell.enabled": "true", "files.enabled": "true"}},
+    {"name": "server", "label": "Server", "about": "One with nobody at it: terminals as System and files too, and its fleet can turn on more, a day later.", "values": {"shell.enabled": "true", "shell.system": "true", "files.enabled": "true", "remote.loosen": "wait"}},
+    {"name": "family", "label": "Family PC", "about": "Someone else's, that you help with: as recommended, but it updates by itself, and people you share it with wait a day.", "values": {"update.policy": "auto", "remote.access": "wait"}}
+  ],
+  "profileCases": [
+    {"name": "nothing but what Hawk recommends", "profile": "recommended", "relay": {}, "settings": {"shell.enabled": "false", "shell.system": "false", "files.enabled": "false", "displays.shareable": "all", "clipboard.mode": "pull", "update.policy": "notify", "remote.loosen": "machine", "remote.access": "auto"}},
+    {"name": "a server", "profile": "server", "relay": {}, "settings": {"shell.enabled": "true", "shell.system": "true", "files.enabled": "true", "displays.shareable": "all", "clipboard.mode": "pull", "update.policy": "notify", "remote.loosen": "wait", "remote.access": "auto"}},
+    {"name": "what it doesn't say is as the relay recommends", "profile": "personal", "relay": {"clipboard.mode": "off", "shell.enabled": "false"}, "settings": {"shell.enabled": "true", "shell.system": "false", "files.enabled": "true", "displays.shareable": "all", "clipboard.mode": "off", "update.policy": "notify", "remote.loosen": "machine", "remote.access": "auto"}},
+    {"name": "a relay stricter than what it's strict about", "profile": "family", "relay": {"remote.access": "accept", "update.policy": "notify"}, "settings": {"shell.enabled": "false", "shell.system": "false", "files.enabled": "false", "displays.shareable": "all", "clipboard.mode": "pull", "update.policy": "auto", "remote.loosen": "machine", "remote.access": "accept"}},
+    {"name": "a relay can't loosen it", "profile": "family", "relay": {"remote.access": "auto", "files.enabled": "true"}, "settings": {"shell.enabled": "false", "shell.system": "false", "files.enabled": "false", "displays.shareable": "all", "clipboard.mode": "pull", "update.policy": "auto", "remote.loosen": "machine", "remote.access": "wait"}}
   ]
 }

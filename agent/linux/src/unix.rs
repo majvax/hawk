@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use hawk_client::api::{Api, RelayAddress};
 use hawk_client::crypto::fingerprint;
 use hawk_client::enrollment::Key;
-use hawk_client::recommended::{self, Said};
+use hawk_client::recommended::{self, PROFILES, Profile, Said};
 use hawk_client::setup_file::{self, Contents};
 use hawk_client::tls::Pin;
 use tokio::signal::unix::{SignalKind, signal};
@@ -82,6 +83,10 @@ struct Setup {
     /// machines can be used on each of them, and again: what's in the fleet already stays as it is
     #[arg(long, value_name = "FILE", conflicts_with_all = ["relay", "pin", "code"])]
     setup_file: Option<PathBuf>,
+    /// What this machine is for, which fills in the settings below that aren't given. As
+    /// recommended on a new machine; left as it is otherwise
+    #[arg(long, value_parser = profiles())]
+    profile: Option<&'static Profile>,
     /// Shells and scripts, for the owner and "terminal only" shares. Off on a new
     /// machine; left as it is otherwise
     #[arg(long)]
@@ -109,6 +114,12 @@ struct Setup {
     /// and once stricter only set back here; left as it is otherwise
     #[arg(long)]
     new_access: Option<NewAccess>,
+}
+
+/// The names a machine's `--profile` takes, each with what it is.
+fn profiles() -> impl TypedValueParser<Value = &'static Profile> {
+    let names = PROFILES.iter().map(|one| PossibleValue::new(one.name).help(one.about));
+    PossibleValuesParser::new(names).map(|name| Profile::named(&name).expect("it's one of them"))
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -242,6 +253,9 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
     let mut settings = if file.is_new() { recommended::recommended(&by_relay) } else { Said::new() };
     if file.is_new() {
         settings.extend(by_file);
+    }
+    if let Some(profile) = setup.profile {
+        settings.extend(profile.settings(&by_relay));
     }
     settings.extend(setup.settings());
     let text = file.set_up(&Wanted { relay: relay.clone(), settings })?;

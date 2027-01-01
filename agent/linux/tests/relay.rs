@@ -355,6 +355,13 @@ async fn computers_add_themselves_with_one_file() {
     assert!(config.contains("loosen = \"auto\"") && config.contains("[[shell]]\nenabled = true"), "{config}");
 
     assert!(done(desk(1).0.output().unwrap()).contains("in that fleet already"));
+    // What it's for fills in what isn't said, on one that was set up before.
+    let (mut agent, folder) = (Process::new(env!("CARGO_BIN_EXE_hawk-agent")), desk(1).1);
+    agent.args(["enroll", "--profile", "server", "--files", "off", "--state"]).arg(&folder);
+    assert!(done(agent.output().unwrap()).contains("Terminals as System: on."));
+    let config = std::fs::read_to_string(folder.join("config.toml")).unwrap();
+    assert!(config.contains("loosen = \"wait\"") && config.contains("system = true"), "{config}");
+    assert!(config.split("[[files]]").nth(1).unwrap().trim_start().starts_with("enabled = false"), "{config}");
     list = fleets::read(&api, &list.fleet.id, None, 0).await.unwrap();
     assert_eq!((list.fleet.machines.len(), list.fleet.keys.values().next().unwrap().used), (2, 2));
     // Somebody removed them, and one is set up again: that's the last.
