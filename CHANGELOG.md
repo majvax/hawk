@@ -31,6 +31,11 @@ Each release's section becomes its release notes (see
 - **Fixed:** an alert that waited for the relay could get lost on a slow connection, a file just
   sent wasn't in the dashboard's list until it was opened again, and a terminal as SYSTEM
   wasn't offered while the machine's default shell was chosen.
+- **Fixed on Windows:** no PC could be added with a setup file for many machines. An install that
+  failed midway, as it did with `hawk-setup`'s window open since the last one, left the agent
+  stopped: now it runs again whatever happens.
+- **What waits at a PC to be accepted** is in plain words in `hawk-setup`'s window, and shows up
+  while that's open. Someone whose terminal is taken away reads that, not that it comes back.
 - **Who may do what, in one table.** A fleet's page has tabs now, and **People** is a table of
   people by machines: press a cell to see why someone may do something, change it or take it
   back. **Share with someone** covers several machines at once. In the dashboard and the app.
