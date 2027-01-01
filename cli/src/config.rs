@@ -113,12 +113,6 @@ fn plainly(value: &Value) -> String {
     value.as_str().map_or_else(|| value.to_string(), str::to_owned)
 }
 
-/// A setting of a fleet: "Terminals: on".
-pub fn setting_words(key: &str, value: &str) -> String {
-    let known = CHOICES.iter().find(|choice| choice.key == key);
-    known.map_or_else(|| clean(&format!("{key}: {value}")), |choice| clean(&format!("{}: {}", choice.label, choice.name_of(value))))
-}
-
 fn words_for(key: &str) -> Option<&'static str> {
     PLAIN.iter().flat_map(|(_, all)| *all).find(|(known, _)| *known == key).map(|(_, hint)| *hint)
 }
@@ -237,7 +231,7 @@ impl Config {
     /// Who decides it, if that isn't whoever looks.
     pub fn decided_by(&self, setting: &Setting) -> Option<String> {
         if let Some(fleet) = &setting.fleet {
-            return Some(format!("Set by {fleet}: it's changed on the dashboard's Fleets page."));
+            return Some(format!("Set by {fleet}: it's changed in the fleet's settings."));
         }
         if setting.locked {
             return Some("Only someone at the machine can change it.".into());

@@ -546,6 +546,7 @@ impl Page {
             KeyCode::Char('w') if self.tab == Tab::Settings => self.save(),
             KeyCode::Esc if self.tab == Tab::Settings && !self.draft.is_empty() => self.draft.clear(),
             KeyCode::Char('a') if machine.fleet.is_none() => return Ok(Effect::Vouch),
+            KeyCode::Char('f') if can_arrange(machine) => return Ok(Effect::Fleets(Some(machine.id.clone()))),
             KeyCode::Char('x') if machine.fleet.is_none() => self.panel = Some(add::remove_panel(machine)),
             KeyCode::Char('p') if !powers(machine).is_empty() => self.panel = Some(Panel::powers(machine)),
             KeyCode::Char('u') => self.panel = Panel::update(machine),
@@ -923,6 +924,10 @@ impl Page {
         if !powers(machine).is_empty() {
             all.push(("p", "power"));
         }
+        // It's there on the others too, where the line is full.
+        if self.tab == Tab::Overview && can_arrange(machine) {
+            all.push(("f", "its fleet"));
+        }
         if Panel::update(machine).is_some() {
             all.push(("u", "update"));
         }
@@ -941,6 +946,11 @@ impl Page {
         all.push(("Esc", if self.search.text.is_empty() { "back" } else { "show all" }));
         hints(&all)
     }
+}
+
+/// Whether anything can be done with it in its fleet.
+fn can_arrange(machine: &Machine) -> bool {
+    machine.fleet.is_some() && [may::MACHINES_MOVE, may::RENAME, may::MACHINES_REMOVE].iter().any(|one| machine.permissions.has(one))
 }
 
 fn can_end(machine: &Machine) -> bool {

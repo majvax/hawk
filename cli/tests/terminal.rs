@@ -866,7 +866,7 @@ async fn groups_through_a_real_relay() {
     person.sees("Everything");
     person.types("G\r");
     person.sees("made.");
-    person.types("g\r");
+    person.types("g\x1b[B\r");
     person.sees("yet.");
     person.types("\r");
     person.sees("account's");
@@ -918,6 +918,91 @@ async fn groups_through_a_real_relay() {
     person.ends_with(0);
     does(&["group", "remove", "Admins", "--yes"], "is removed");
     assert!(!has().contains("this-pc"));
+}
+
+/// Fleets, the machines in them, and what they say of their settings.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
+async fn fleets_through_a_real_relay() {
+    let world = World::signed_in().await;
+    let does = |arguments: &[&str], says: &str| {
+        let done = world.said(arguments, "");
+        assert!(done.status.success() && text(&done.stderr).contains(says), "{done:?}");
+    };
+    let refuses = |arguments: &[&str], why: &str| {
+        let refused = world.said(arguments, "");
+        assert!(!refused.status.success() && text(&refused.stderr).contains(why), "{refused:?}");
+    };
+    let prints = |arguments: &[&str]| text(&world.said(arguments, "").stdout);
+    refuses(&["fleet", "new", "Paris", "--in", "Nowhere"], "no fleet called");
+    refuses(&["move", "this-pc", "Nowhere"], "no fleet called");
+    does(&["fleet", "new", "Pariss"], "Pariss is made");
+    does(&["fleet", "rename", "pariss", "Paris"], "is called Paris now");
+    does(&["move", "this-pc", "Paris"], "this-pc is in Paris now");
+    refuses(&["move", "this-pc", "Paris"], "already");
+    refuses(&["fleet", "remove", "Paris", "--yes"], "isn't empty");
+    let shown = prints(&["fleet", "show", "Paris"]);
+    assert!(shown.contains("me@example.com / Paris: 1 machine") && shown.contains("this-pc") && shown.contains("None"), "{shown}");
+    assert!(prints(&["fleets"]).contains("  Paris"));
+    // What opens something isn't done without a yes.
+    refuses(&["fleet", "set", "Paris", "terminals=perhaps"], "on, off");
+    refuses(&["fleet", "set", "Paris", "--for", "personal"], "--yes");
+    does(&["fleet", "set", "Paris", "--for", "personal", "files=off", "--yes"], "Terminals on, for 1 machine.");
+    let shown = prints(&["fleet", "show", "Paris"]);
+    assert!(shown.contains("Terminals on") && shown.contains("Files off"), "{shown}");
+    does(&["fleet", "set", "Paris", "terminals=", "--yes"], "each machine's own");
+    assert!(!prints(&["fleet", "show", "Paris"]).contains("Terminals on"));
+    does(&["rename", "server", "web"], "called web now");
+    assert!(prints(&["machines"]).contains("web"));
+
+    // A machine from its page, back to the top one.
+    let mut person = Person::start(world.hawk(&[]));
+    person.sees("online");
+    person.types("/this\r");
+    person.sees("Busiest");
+    person.types("f");
+    person.sees("another");
+    person.types("\r");
+    person.sees("same");
+    person.types("\r");
+    person.sees("now.");
+    assert!(!prints(&["fleet", "show", "Paris"]).contains("this-pc"));
+    std::thread::sleep(Duration::from_millis(300));
+    person.types("\x1b");
+    person.sees("Busiest");
+    std::thread::sleep(Duration::from_millis(300));
+    person.types("\x1b");
+    std::thread::sleep(Duration::from_millis(300));
+    // Then Paris: what its machines do with something new, and its end.
+    person.types("f");
+    person.sees("group…");
+    person.types("g\x1b[B\r");
+    person.sees("Settings…");
+    person.types("g\r");
+    person.sees("largest");
+    person.types("G\r");
+    person.sees("days");
+    person.types("G\r");
+    person.sees("changed");
+    person.types("w");
+    person.sees("decides");
+    person.types("y");
+    person.sees("saved.");
+    assert!(prints(&["fleet", "show", "Paris"]).contains("The wait “A week”"));
+    person.types("G\r");
+    person.sees("empty:");
+    person.types("y");
+    person.sees("removed.");
+    assert!(!prints(&["fleets"]).contains("Paris"));
+    // The rule for large changes, which then holds for itself.
+    does(&["fleet", "second-person", EMAIL, "--from", "10", "--alone-after", "3d"], "rule for large changes is saved");
+    does(&["fleet", "second-person", EMAIL, "--off"], "Proposed");
+    assert!(prints(&["proposals"]).contains("One person is enough"));
+    person.types("\x03");
+    person.ends_with(0);
+    refuses(&["remove", "web"], "--yes");
+    does(&["remove", "web", "--yes"], "web is removed");
+    assert!(!prints(&["machines"]).contains("web"));
 }
 
 /// Each machine's page, and a script on those that are ticked.

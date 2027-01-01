@@ -47,6 +47,13 @@ pub fn one<'a>(label: &str) -> (bool, Row<'a>) {
     (true, Row::new([format!("  {label}")]))
 }
 
+/// A line over the list that isn't cut to its columns. What's left below it.
+pub fn heading(frame: &mut Frame, area: Rect, text: String) -> Rect {
+    let [top, rest] = Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(area);
+    frame.render_widget(Line::styled(text, BOLD), top);
+    rest
+}
+
 /// A line that's typed in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Typed {

@@ -6,18 +6,19 @@ use std::collections::BTreeSet;
 use std::process::ExitCode;
 
 use clap::Subcommand;
+use hawk_client::api::Method;
 use hawk_client::crypto::to_base64;
-use hawk_client::fleet::{Fleet, Group, Kind, Member, Permissions, Place, Proposal, Refused, Settings};
+use hawk_client::fleet::{Fleet, Group, Kind, Member, Permissions, Place, Proposal, Refused, SecondPerson, Settings};
 use hawk_client::fleets::{self, List, Made, new_id};
 use hawk_client::may;
 use hawk_client::protocol::Machine;
+use serde_json::json;
 
-use crate::config::setting_words;
 use crate::link::Link;
 use crate::machines::clean;
 use crate::permissions::{Ticks, Where, accounts, parse, permissions, summary, ticks};
 use crate::sharing::{No, Signer, check_limits, settle};
-use crate::{now, run, times};
+use crate::{fleet, now, run, settings, times};
 
 pub type Covers = BTreeSet<Place>;
 
@@ -35,6 +36,8 @@ pub enum Ask {
     /// Any change to a top fleet's list, with what to say once it's made.
     Change { fleet: String, kind: &'static str, fields: Vec<(&'static str, String)>, done: String },
     /// With the key they confirmed, if it isn't the one first seen.
+    /// What a machine is called, which isn't the list's.
+    Rename { machine: String, name: String },
     Put { fleet: String, group: String, who: Who, from: Option<i64>, until: Option<i64>, trust: Option<String> },
 }
 
@@ -89,6 +92,10 @@ async fn act(signer: &mut Signer, known: Vec<List>, ask: &Ask, met: &mut Option<
     let (fleet, kind, fields, done) = match ask {
         Ask::Look => return Ok((all, String::new())),
         Ask::Change { fleet, kind, fields, done } => (fleet, *kind, fields.clone(), done.clone()),
+        Ask::Rename { machine, name } => {
+            signer.api.submit(Method::PATCH, &format!("/api/machines/{machine}"), &json!({ "name": name })).await?;
+            return Ok((all, format!("It's called {} now.", clean(name))));
+        }
         Ask::Put { fleet, group, who, from, until, trust } => {
             let (address, key) = match who {
                 Who::In { key, address } => (address.clone(), key.clone()),
@@ -243,7 +250,7 @@ pub fn people_count(count: usize) -> String {
 }
 
 /// "Paris, Lyon and 2 machines".
-fn listed(all: &[String]) -> String {
+pub fn listed(all: &[String]) -> String {
     match all {
         [] => String::new(),
         [one] => one.clone(),
@@ -368,8 +375,8 @@ pub fn proposal_text(fleet: &Fleet, proposal: &Proposal, machines: &[Machine]) -
         "settings" => {
             let before = fleet.fleets.get(get("id")).map(|inner| inner.settings.clone()).unwrap_or_default();
             let after = Settings::parse(get("settings")).unwrap_or_default();
-            let set = after.iter().filter(|(key, one)| before.get(key) != Some(one)).map(|(key, one)| setting_words(key, &one.value));
-            let gone = before.iter().filter(|(key, _)| after.get(key).is_none()).map(|(key, one)| format!("no longer {}", setting_words(key, &one.value)));
+            let set = after.iter().filter(|(key, one)| before.get(key) != Some(one)).map(|(key, one)| settings::words(key, &one.value));
+            let gone = before.iter().filter(|(key, _)| after.get(key).is_none()).map(|(key, one)| format!("no longer {}", settings::words(key, &one.value)));
             format!("The settings of {}: {}.", fleet_name(get("id")), set.chain(gone).collect::<Vec<_>>().join("; "))
         }
         "move-machine" => {
@@ -403,12 +410,11 @@ pub fn proposal_text(fleet: &Fleet, proposal: &Proposal, machines: &[Machine]) -
             let then = if get("stays").is_empty() { "can't reach it any more" } else { "stays as an administrator, until the new owner says otherwise" };
             format!("Hand {} over to {address}, with {machines}. Once they take it, {owner} {then}.", top_name(fleet))
         }
-        "second-person" if get("machines") == "-" => "Change the rule for large changes: one person is enough for anything they may do.".into(),
-        "second-person" => format!(
-            "Change the rule for large changes: a second person has to agree from {} on, or the owner alone after {} hours.",
-            counted(get("machines").parse().unwrap_or(0), "machine", "machines"),
-            clean(get("hours")),
-        ),
+        "second-person" => {
+            let rule = get("machines").parse().ok().zip(get("hours").parse().ok());
+            let rule = rule.map(|(machines, hours)| SecondPerson { machines, hours });
+            format!("Change the rule for large changes. {}", settings::rule_text(rule))
+        }
         // A newer Hawk's: nobody agrees to what they can't read.
         kind => format!("Something this hawk doesn't know: {}.", clean(kind)),
     }
@@ -498,7 +504,7 @@ pub struct Settle {
 }
 
 /// Asks the person for what it takes, until it's done.
-async fn done(link: &mut Link, mut wanted: Ask) -> Result<(All, String), String> {
+pub async fn done(link: &mut Link, mut wanted: Ask) -> Result<(All, String), String> {
     loop {
         let Answer { ask: asked, all, met, done } = ask(Signer::new(link), Vec::new(), wanted).await;
         link.learn_person(met);
@@ -514,7 +520,7 @@ async fn done(link: &mut Link, mut wanted: Ask) -> Result<(All, String), String>
     }
 }
 
-async fn look(link: &mut Link) -> Result<All, String> {
+pub async fn look(link: &mut Link) -> Result<All, String> {
     // The machines' names are from there.
     link.ready().await?;
     let (all, _) = done(link, Ask::Look).await?;
@@ -524,7 +530,7 @@ async fn look(link: &mut Link) -> Result<All, String> {
     Ok(all)
 }
 
-async fn sure(question: &str, yes: bool) -> Result<(), String> {
+pub async fn sure(question: &str, yes: bool) -> Result<(), String> {
     if yes || run::ask(format!("{question} Type yes: ")).await.as_deref() == Some("yes") { Ok(()) } else { Err("nothing was changed".into()) }
 }
 
@@ -543,27 +549,33 @@ fn find<'a>(all: &'a All, name: &str) -> Result<(&'a Fleet, &'a str, &'a Group),
     }
 }
 
+/// Every fleet and machine of this name, with its whole one. A fleet that is
+/// wholly called that is the only one.
+pub fn named<'a>(all: &'a All, name: &str, machines: &[Machine]) -> Vec<(&'a Fleet, Place, String)> {
+    let tidy = |text: &str| text.split('/').map(str::trim).collect::<Vec<_>>().join(" / ").to_lowercase();
+    let wanted = tidy(name);
+    let mut found: Vec<(&Fleet, Place, String)> = Vec::new();
+    for fleet in all.lists.iter().map(|list| &list.fleet) {
+        for (id, last, _, _) in tree(fleet) {
+            let whole = fleet::path(fleet, &id);
+            if tidy(&whole) == wanted || tidy(&last) == wanted {
+                found.push((fleet, Place::Fleet(id), whole));
+            }
+        }
+        let called = fleet.machines.keys().filter(|id| machines.iter().any(|one| one.id == **id && (**id == name || tidy(&clean(&one.name)) == wanted)));
+        found.extend(called.map(|id| (fleet, Place::Machine(id.clone()), format!("{id}, the machine"))));
+    }
+    if found.iter().filter(|(.., whole)| tidy(whole) == wanted).count() == 1 {
+        found.retain(|(.., whole)| tidy(whole) == wanted);
+    }
+    found
+}
+
 /// What's named after `--covers`, and the top fleet that all of it is in.
 fn find_covers<'a>(all: &'a All, names: &[String], machines: &[Machine]) -> Result<(&'a Fleet, Covers), String> {
-    let tidy = |text: &str| text.split('/').map(str::trim).collect::<Vec<_>>().join(" / ").to_lowercase();
     let mut covers: Option<(&Fleet, Covers)> = None;
     for name in names {
-        let wanted = tidy(name);
-        let mut found: Vec<(&Fleet, Place, String)> = Vec::new();
-        for fleet in all.lists.iter().map(|list| &list.fleet) {
-            for (id, _, _, _) in tree(fleet) {
-                let mut path: Vec<_> = fleet.upwards(&id).map(|(_, inner)| clean(&inner.name)).collect();
-                path.reverse();
-                if tidy(&path.join(" / ")) == wanted || path.last().is_some_and(|last| tidy(last) == wanted) {
-                    found.push((fleet, Place::Fleet(id), path.join(" / ")));
-                }
-            }
-            let named = fleet.machines.keys().filter(|id| *id == name || tidy(&machine_name(machines, id)) == wanted);
-            found.extend(named.map(|id| (fleet, Place::Machine(id.clone()), format!("{id}, the machine"))));
-        }
-        if found.iter().filter(|(.., whole)| tidy(whole) == wanted).count() == 1 {
-            found.retain(|(.., whole)| tidy(whole) == wanted);
-        }
+        let found = named(all, name, machines);
         let (fleet, place) = match &found[..] {
             [(fleet, place, _)] => (*fleet, place.clone()),
             [] => return Err(format!("there's no fleet or machine called {name}")),
@@ -594,7 +606,7 @@ pub fn where_of(draft: &Draft) -> Where<'static> {
 }
 
 /// As columns.
-fn columns(rows: &[Vec<String>]) -> String {
+pub fn columns(rows: &[Vec<String>]) -> String {
     let widths: Vec<_> = (0..rows.first().map_or(0, Vec::len)).map(|at| rows.iter().map(|row| row[at].chars().count()).max().unwrap_or(0)).collect();
     let line = |row: &Vec<String>| row.iter().zip(&widths).map(|(cell, width)| format!("{cell:width$}  ")).collect::<String>();
     rows.iter().map(|row| format!("{}\n", line(row).trim_end())).collect()
@@ -765,7 +777,7 @@ pub async fn answer(link: &mut Link, wanted: Settle, agree: bool) -> Result<Exit
 #[cfg(test)]
 pub mod tests {
     use hawk_client::account::Identity;
-    use hawk_client::fleet;
+    use hawk_client::fleet::create;
 
     use super::*;
     use crate::machines::tests::machine;
@@ -777,7 +789,7 @@ pub mod tests {
         let me = Identity::generate();
         let key = |one: &Identity| to_base64(one.public_key());
         let (mine, kim) = (key(&me), key(&Identity::generate()));
-        let mut all = vec![me.sign(fleet::create("top", &mine, "me@example.com", "Company", 0))];
+        let mut all = vec![me.sign(create("top", &mine, "me@example.com", "Company", 0))];
         let mut add = |kind: &str, fields: &[(&str, &str)]| {
             let fleet = Fleet::read(&all).0.unwrap();
             all.push(me.sign(fleet.next(&mine, 1, kind, fields)));
@@ -868,10 +880,10 @@ pub mod tests {
         assert_eq!(other("own", &[("place", "machine:id-laptop"), ("on", "0"), ("kept", "")]), "Let IT reach laptop, which has only permissions of its own.");
         assert_eq!(other("move-machine", &[("id", "id-PC"), ("into", "paris")]), "Move PC to Paris, whose settings let people do more.");
         let terminals = other("settings", &[("id", "paris"), ("settings", "+shell.enabled=true")]);
-        assert!(terminals.contains("Paris: Terminal"), "{terminals}");
+        assert!(terminals.contains("Paris: Terminals on"), "{terminals}");
         assert!(other("group", &[("id", "it"), ("name", "IT"), ("permissions", "*"), ("covers", "fleet:top")]).contains("lets 1 person"));
         assert!(other("offer", &[("address", "ana@example.com"), ("stays", "")]).contains("can't reach it any more"));
-        assert!(other("second-person", &[("machines", "-"), ("hours", "-")]).contains("one person is enough"));
+        assert!(other("second-person", &[("machines", "-"), ("hours", "-")]).contains("One person is enough"));
         assert!(other("something", &[]).contains("doesn't know"));
     }
 }

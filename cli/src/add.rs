@@ -57,7 +57,7 @@ pub struct Wanted {
     setup_file: bool,
 }
 
-fn profiles() -> impl TypedValueParser<Value = &'static Profile> {
+pub fn profiles() -> impl TypedValueParser<Value = &'static Profile> {
     let names = PROFILES.iter().map(|one| PossibleValue::new(one.name).help(one.about));
     PossibleValuesParser::new(names).map(|name| Profile::named(&name).expect("it's one of them"))
 }
@@ -122,13 +122,8 @@ pub async fn places(api: &Api, identity: &Identity, seen: &Seen) -> Result<Vec<P
 }
 
 fn places_in(fleet: &fleet::Fleet, me: &str, now: i64) -> Vec<Place> {
-    let path = |id: &str| {
-        let mut names: Vec<_> = fleet.upwards(id).map(|(_, inner)| clean(&inner.name)).collect();
-        names.reverse();
-        names.join(" / ")
-    };
     let may_add = |id: &&String| fleet.permissions(me, &fleet::Place::Fleet((*id).clone()), now.max(fleet.time)).has(may::MACHINES_ADD);
-    let place = |id: &String| Place { fleet: fleet.id.clone(), into: id.clone(), name: path(id) };
+    let place = |id: &String| Place { fleet: fleet.id.clone(), into: id.clone(), name: crate::fleet::path(fleet, id) };
     let mut places: Vec<_> = fleet.fleets.keys().filter(may_add).map(place).collect();
     places.sort_by_cached_key(|place| (place.into != fleet.id, place.name.to_lowercase()));
     places

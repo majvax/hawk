@@ -9,7 +9,7 @@ const HOUR: i64 = 3600;
 const TYPED: &str = "%Y-%m-%d %H:%M";
 
 /// "30m", "2h", "3d", "1w", in seconds.
-fn duration(text: &str) -> Result<i64, String> {
+pub fn duration(text: &str) -> Result<i64, String> {
     let text = text.trim();
     let units = [('m', 60), ('h', HOUR), ('d', 24 * HOUR), ('w', 7 * 24 * HOUR)];
     let read = units.iter().find_map(|(unit, seconds)| text.strip_suffix(*unit)?.parse::<u32>().ok().map(|count| i64::from(count) * seconds));
