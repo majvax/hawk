@@ -312,7 +312,7 @@ impl Terminal<'_> {
                 Heard::View(Update::Rejected(reason)) | Heard::Refused(reason) | Heard::Over(reason) => {
                     return Err(Ended::Failed(reason));
                 }
-                Heard::View(_) => {}
+                Heard::View(_) | Heard::Machine(..) => {}
             }
         }
     }
@@ -327,7 +327,7 @@ impl Terminal<'_> {
                 Err(Stop::Ended(Ended::Failed(reason)))
             }
             // It asks for a code when the view starts over.
-            Heard::Changed | Heard::View(_) => Ok(None),
+            Heard::Changed | Heard::View(_) | Heard::Machine(..) => Ok(None),
         }
     }
 

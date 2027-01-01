@@ -42,6 +42,9 @@ Each release's section becomes its release notes (see
   computer, lists your machines, and opens a terminal on one without a browser or the app. `F12`
   leaves it running there, to go on with later, here or in the dashboard. It isn't in the releases
   yet: see *From a terminal* in the docs to build it.
+- **Scripts from a terminal.** `hawk run office clean-up.ps1` runs one on a machine as if it were
+  here, with its output and its exit code. On several, by name or with `--tag`, it shows what
+  failed first and puts those that said the same together. It runs the ones you saved, too.
 - **Fixed on Windows:** no PC could be added with a setup file for many machines. An install that
   failed midway, as it did with `hawk-setup`'s window open since the last one, left the agent
   stopped: now it runs again whatever happens.

@@ -16,14 +16,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use hawk_client::account::Identity;
-use hawk_client::api::{Api, LogIn, RelayAddress, SignUp};
+use hawk_client::api::{Api, LogIn, Method, RelayAddress, SignUp};
+use hawk_client::crypto::to_base64;
 use hawk_client::enrollment::Code;
 use hawk_client::fleets;
 use hawk_client::protocol::{Event, Machine};
+use hawk_client::saved;
 use hawk_client::socket::{self, Incoming};
 use serde_json::{Value, json};
 
-const CODE: &str = "0123456789ABCDEFGHJKMNPQR";
 const EMAIL: &str = "me@example.com";
 const PASSWORD: &str = "a long enough password";
 const F12: &str = "\x1b[24~";
@@ -36,18 +37,19 @@ fn built(name: &str) -> PathBuf {
     PathBuf::from("..").join(std::env::var(name).unwrap_or_else(|_| panic!("set {name} to what was built")))
 }
 
-/// A relay, and an account on it with this computer, called `this-pc`.
+/// A relay, and an account on it with this computer, twice: `this-pc` and
+/// `server`.
 struct World {
     folder: PathBuf,
     address: String,
     port: u16,
     relay: Child,
-    agent: Option<Child>,
+    agents: Vec<Child>,
 }
 
 impl Drop for World {
     fn drop(&mut self) {
-        for process in self.agent.iter_mut().chain([&mut self.relay]) {
+        for process in self.agents.iter_mut().chain([&mut self.relay]) {
             let _ = process.kill();
             let _ = process.wait();
         }
@@ -69,11 +71,12 @@ impl World {
             .find_map(|line| line.split_once("/invite/").map(|(_, token)| token.trim().to_owned()))
             .expect("the relay prints an invite for its first account");
         std::thread::spawn(move || lines.for_each(drop));
-        let mut world = Self { folder, address, port, relay, agent: None };
+        let mut world = Self { folder, address, port, relay, agents: Vec::new() };
         world.answers();
         let api = Api::new(RelayAddress::parse(&world.address).unwrap(), None, None).unwrap();
         let SignUp::Done(me) = api.sign_up(Some(&invite), EMAIL, PASSWORD, None).await.unwrap() else { panic!("it waits") };
-        world.enroll(&api, &me.identity).await;
+        world.enroll(&api, &me.identity, "this-pc", "0123456789ABCDEFGHJKMNPQR").await;
+        world.enroll(&api, &me.identity, "server", "RQPNMKJHGFEDCBA9876543210").await;
         world
     }
 
@@ -111,32 +114,39 @@ impl World {
         self.answers();
     }
 
-    fn agent(&self, arguments: &[&str]) -> Command {
+    /// As if the last one was entered an hour ago.
+    fn forget_codes(&self) {
+        let db = rusqlite::Connection::open(self.folder.join("hawk.db")).unwrap();
+        db.busy_timeout(Duration::from_secs(5)).unwrap();
+        db.execute("UPDATE sessions SET step_up_at = step_up_at - 3600", []).unwrap();
+    }
+
+    fn agent(&self, name: &str, arguments: &[&str]) -> Command {
         let mut agent = Command::new(built("HAWK_AGENT_BIN"));
         // Never the desktop this runs on, nor its user's history.
         agent.env_remove("WAYLAND_DISPLAY").env_remove("XDG_RUNTIME_DIR").env("HISTFILE", "/dev/null").env("PS1", "$ ");
-        agent.arg("--state").arg(self.folder.join("agent")).args(arguments);
+        agent.arg("--state").arg(self.folder.join(name)).args(arguments);
         agent
     }
 
-    async fn enroll(&mut self, api: &Api, me: &Identity) {
-        let (code, mut list) = (Code::parse(CODE), fleets::own(api, me, EMAIL, now()).await.unwrap());
+    async fn enroll(&mut self, api: &Api, me: &Identity, name: &str, typed: &str) {
+        let (code, mut list) = (Code::parse(typed), fleets::own(api, me, EMAIL, now()).await.unwrap());
         let _: Value = fleets::register(api, &list, &list.fleet.id, &code).await.unwrap();
-        let done = self.agent(&["enroll", "--relay", &self.address, "--code", CODE, "--shell", "on"]).output().unwrap();
+        let done = self.agent(name, &["enroll", "--relay", &self.address, "--code", typed, "--shell", "on"]).output().unwrap();
         assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
-        self.agent = Some(self.agent(&["run", "--as-self"]).spawn().unwrap());
+        self.agents.push(self.agent(name, &["run", "--as-self"]).spawn().unwrap());
         let (_sender, mut receiver) = socket::connect(api).await.unwrap();
         let machine: Machine = loop {
             if let Incoming::Event(event) = receiver.next().await.unwrap()
-                && let Event::Snapshot { mut machines, .. } = *event
+                && let Event::Snapshot { machines, .. } = *event
             {
-                break machines.pop().unwrap();
+                break machines.into_iter().find(|machine| machine.fleet.is_none()).unwrap();
             }
         };
         let into = list.fleet.id.clone();
         fleets::add_machine(api, me, &mut list, now(), &machine, &code, &into).await.unwrap();
         let path = format!("/api/machines/{}", machine.id);
-        let _ = api.submit(hawk_client::api::Method::PATCH, &path, &json!({ "name": "this-pc" })).await;
+        let _ = api.submit(Method::PATCH, &path, &json!({ "name": name })).await;
     }
 
     fn hawk(&self, arguments: &[&str]) -> Command {
@@ -275,12 +285,13 @@ async fn hawk_through_a_real_relay() {
     assert!(text(&list.stdout).contains("online"), "{list:?}");
     let list: Value = serde_json::from_slice(&world.said(&["machines", "--json"], "").stdout).unwrap();
     assert_eq!((&list[0]["online"], &list[0]["mine"]), (&Value::from(true), &Value::from(true)));
-    let name = list[0]["name"].as_str().unwrap().to_owned();
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    let name = "this-pc";
     let refused = world.said(&["shell", "nowhere"], "");
     assert!(text(&refused.stderr).contains("no machine called nowhere"), "{refused:?}");
 
     // A terminal as big as this one, which grows with it.
-    let mut person = Person::start(world.hawk(&["shell", &name]));
+    let mut person = Person::start(world.hawk(&["shell", name]));
     person.sees("F12 leaves it running");
     person.types("stty size; echo ma''rk-1\r");
     person.sees("24 90");
@@ -300,7 +311,7 @@ async fn hawk_through_a_real_relay() {
     person.ends_with(0);
 
     // Back in the same one, with what was there, and through a restart of the relay.
-    let mut person = Person::start(world.hawk(&["shell", &name]));
+    let mut person = Person::start(world.hawk(&["shell", name]));
     person.sees("Back in the");
     person.sees("mark-2");
     std::thread::sleep(Duration::from_millis(500));
@@ -315,10 +326,17 @@ async fn hawk_through_a_real_relay() {
     person.types("exit 7\r");
     person.ends_with(7);
 
+    scripts(&world, name);
+    let person = Person::start(world.hawk(&["run", name, "-c", "echo be''fore; sleep 3; echo af''ter"]));
+    person.sees("before");
+    world.restart_relay();
+    person.sees("after");
+    person.ends_with(0);
+
     // All of it on one screen.
     let mut person = Person::start(world.hawk(&[]));
     person.sees("online");
-    person.types("\r");
+    person.types("/this\r");
     person.sees("F12 leaves it running");
     person.types("echo ma''rk-5\r");
     person.sees("mark-5");
@@ -329,7 +347,13 @@ async fn hawk_through_a_real_relay() {
 
     // With a second factor: for signing in, and for a terminal once that was a while ago.
     let api = Api::new(RelayAddress::parse(&world.address).unwrap(), None, None).unwrap();
-    let Ok(LogIn::Done(_)) = api.log_in(EMAIL, PASSWORD).await else { panic!("it asks for a code already") };
+    let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("it asks for a code already") };
+    let header = json!({ "name": "Backup", "language": "shell", "minutes": 5, "account": "user", "at": 0 });
+    let sealed = to_base64(&saved::seal(&me.identity, "0123456789abcdef", &header.to_string(), "echo backed up"));
+    let kept = json!({ "sealed": sealed, "replaces": null });
+    api.text(Method::PUT, "/api/account/scripts/0123456789abcdef", Some(&kept)).await.unwrap();
+    assert!(text(&world.said(&["scripts"], "").stdout).starts_with("Backup  shell"));
+    assert_eq!(text(&world.said(&["run", name, "--saved", "backup"], "").stdout), "backed up\n");
     let setup: Value = api.post("/api/account/mfa/totp/setup", &json!({})).await.unwrap();
     let secret = setup["secret"].as_str().unwrap();
     let added = json!({
@@ -346,11 +370,8 @@ async fn hawk_through_a_real_relay() {
     person.sees("as me@example.com");
     person.ends_with(0);
 
-    let db = rusqlite::Connection::open(world.folder.join("hawk.db")).unwrap();
-    db.busy_timeout(Duration::from_secs(5)).unwrap();
-    db.execute("UPDATE sessions SET step_up_at = step_up_at - 3600", []).unwrap();
-    drop(db);
-    let mut person = Person::start(world.hawk(&["shell", &name]));
+    world.forget_codes();
+    let mut person = Person::start(world.hawk(&["shell", name]));
     person.sees("Code from your authenticator app: ");
     person.types("000000\r");
     person.sees("Code from your authenticator app: ");
@@ -360,8 +381,66 @@ async fn hawk_through_a_real_relay() {
     std::thread::sleep(Duration::from_millis(500));
     person.types("exit\r");
     person.ends_with(0);
+    world.forget_codes();
+    let mut person = Person::start(world.hawk(&["run", name, "server", "-c", "echo ma''rk-6"]));
+    person.sees("Code from your authenticator app: ");
+    person.types(&format!("{}\r", recovery(2)));
+    person.sees("server, this-pc: Done");
+    person.sees("mark-6");
+    person.ends_with(0);
+
     let out = world.said(&["logout"], "");
     assert!(out.status.success(), "{out:?}");
     assert!(!std::fs::read_to_string(world.folder.join("kept")).unwrap().contains("privateKey"));
     assert!(!world.said(&["machines"], "").status.success());
+}
+
+/// On one machine, as if it ran here; on two, together.
+fn scripts(world: &World, name: &str) {
+    let file = world.folder.join("try.sh");
+    std::fs::write(&file, "echo \"$((40 + 2))\"; echo no >&2; exit 3\n").unwrap();
+    let file = file.to_str().unwrap();
+    let one = world.said(&["run", name, file], "");
+    assert_eq!((one.status.code(), text(&one.stdout).as_str()), (Some(3), "42\nno\n"), "{one:?}");
+    let typed = world.said(&["run", name, "-"], "#!/bin/sh\necho from stdin\n");
+    assert_eq!((typed.status.code(), text(&typed.stdout).as_str()), (Some(0), "from stdin\n"), "{typed:?}");
+
+    // Longer than one message, and more than is on its way at once.
+    let long = format!("# {}\nseq 1 60000\n", "x".repeat(40_000));
+    let long = world.said(&["run", name, "-"], &long);
+    assert!(long.status.success() && text(&long.stdout).ends_with("\n59999\n60000\n"), "{:?}", long.status);
+    assert_eq!(text(&long.stdout).lines().count(), 60_000);
+
+    let both = world.said(&["run", "--all", "--yes", "-c", "echo same; echo $RANDOM"], "");
+    let said = text(&both.stdout);
+    assert!(both.status.success() && said.starts_with("== server, this-pc: Done\n(on server;"), "{both:?}");
+    let both = world.said(&["run", name, "server", "--json", "-c", "exit 4"], "");
+    let results: Value = serde_json::from_slice(&both.stdout).unwrap();
+    assert_eq!(both.status.code(), Some(1));
+    assert_eq!((&results[0]["code"], &results[1]["state"]), (&json!(4), &json!("done")));
+
+    for (wrong, why) in [
+        (&["run", name, "--language", "cmd", "-c", "dir"][..], "it doesn't run Command Prompt scripts"),
+        (&["run", name, "--as", "system", "-c", "id"], "as root"),
+        (&["run", "-c", "id"], "on which machines"),
+        (&["run", name, "missing.sh"], "missing.sh can't be read"),
+        (&["run", name, "--saved", "Backup"], "no saved script called Backup"),
+    ] {
+        let refused = world.said(wrong, "");
+        assert!(!refused.status.success() && text(&refused.stderr).contains(why), "{refused:?}");
+    }
+
+    // Asked first, when it's for all of them. Ctrl+C stops it there.
+    let mut person = Person::start(world.hawk(&["run", "--all", "-c", "echo on; sleep 100"]));
+    person.sees("on 2 machines: server, this-pc? [y/N] ");
+    person.types("y\r");
+    person.sees("2 running");
+    std::thread::sleep(Duration::from_millis(500));
+    person.types("\x03");
+    person.sees("server, this-pc: Stopped");
+    person.sees("2 failed");
+    person.ends_with(1);
+
+    let sent = world.said(&["run", name, "--detach", "-c", "sleep 1"], "");
+    assert!(sent.status.success() && text(&sent.stderr).contains("Sent to 1 machine"), "{sent:?}");
 }
