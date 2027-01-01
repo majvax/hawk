@@ -319,6 +319,12 @@ struct Terms {
 // What the machine goes by, with what its fleets say.
 [[nodiscard]] MachineConfig within(const MachineConfig& file, const Above& above);
 
+// What the fleets decide of that, for whoever is at the machine, as JSON by
+// setting: {"value": "true", "by": "Paris", "looser": true}. What's looser
+// counts only while the machine takes that from afar. hawk-setup reads it
+// (setup/src/agent.rs).
+[[nodiscard]] std::string by_fleets(const MachineConfig& config);
+
 // What they make stricter for good: see Afar::onwards.
 [[nodiscard]] ConfigChanges onwards(const MachineConfig& file, const Above& above);
 

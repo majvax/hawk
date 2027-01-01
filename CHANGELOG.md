@@ -32,6 +32,9 @@ Each release's section becomes its release notes (see
 - **Fixed:** an alert that waited for the relay could get lost on a slow connection, a file just
   sent wasn't in the dashboard's list until it was opened again, and a terminal as SYSTEM
   wasn't offered while the machine's default shell was chosen.
+- **Read at the machine what really applies there**, and which fleet decided it: in `hawk-setup`'s
+  window, with `hawk-setup status`, and with the new `sudo hawk-agent status` on Linux. Before,
+  `hawk-setup` said terminals were off while the fleet had them on.
 - **Fixed on Windows:** no PC could be added with a setup file for many machines. An install that
   failed midway, as it did with `hawk-setup`'s window open since the last one, left the agent
   stopped: now it runs again whatever happens.

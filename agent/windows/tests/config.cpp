@@ -85,6 +85,12 @@ void from_the_fleet() {
     config = within(parse(loose), {{paris, company}});
     check(config.shell.enabled && config.files.enabled && !config.metrics.enabled, "the nearest one's counts");
     check(config.fleets.at("shell.enabled") == "Paris" && config.fleets.at("metrics.enabled") == "Company", "by name");
+    const auto said = by_fleets(within(parse(loose), {{paris, company}}));
+    check(said.contains(R"("shell.enabled":{"value":"true","by":"Paris","looser":true})") &&
+              said.contains(R"("metrics.enabled":{"value":"false","by":"Company","looser":false})") &&
+              said.contains(R"("shell.keep_minutes":{"value":"5","by":"Paris","looser":false})"),
+          "hawk-setup can say so: " + said);
+    check(by_fleets(within(parse(""), {{fleet("Paris", "+shell.enabled=true")}})) == "{}", "but not what doesn't count");
     check(!within(parse(on), {{company}}).shell.enabled, "off always counts");
 
     for (const std::string_view said : {"shell.enabled=true", "shell.enabled=yes", "+shell.enabled=yes"}) {

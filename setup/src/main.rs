@@ -708,9 +708,11 @@ fn status(json: bool) -> Result<(), String> {
             }
             if agent.settings_read || windows::is_admin() {
                 println!("  relay     {}", agent.relay.as_deref().unwrap_or("not set"));
-                for choice in recommended::CHOICES {
-                    let now = agent.settings.get(choice.key).map_or("", String::as_str);
-                    println!("  {}: {}", choice.label, choice.name_of(now));
+                for line in agent.allows() {
+                    println!("  {line}");
+                }
+                if agent.by_fleet.keys().any(|key| agent.settings.contains_key(key)) {
+                    println!("  What a fleet sets is changed on the dashboard's Fleets page.");
                 }
             } else {
                 println!("  settings  run this as an administrator to see them");
