@@ -41,7 +41,7 @@ whoever breaks into it could open your machines. To manage the relay there, use
 | `Space` | Tick it, to run a script on several. `Esc` unticks them all |
 | `s` | Run a script on those that are ticked, or else on the one you're on |
 | `a` | [Add a new machine](#add-a-machine) |
-| `f` | [Groups](#groups), and changes that [wait for a second person](#a-second-person) |
+| `f` | [Fleets](#fleets), [groups](#groups), and changes that [wait for a second person](#a-second-person) |
 | `/` | Search names, owners and tags. `Esc` shows all again |
 | `r` | Try the relay again now, when it can't be reached |
 | `q` | Quit |
@@ -174,6 +174,46 @@ each thing, and for each of the computer's accounts.
 - With two-factor, it asks for a fresh code when your last one is too old.
 - For a team, or more than a few machines, make a [group](#groups).
 
+## Fleets
+
+```
+hawk fleet new Paris
+hawk move build-1 Paris
+hawk fleet set Paris terminals=on files=on
+```
+
+A [fleet](/docs/fleets#fleets) holds machines, and other fleets.
+
+| | |
+|---|---|
+| `hawk fleets` | Your fleets, with how many machines are in each |
+| `hawk fleet show NAME` | What's in one, and its settings |
+| `hawk fleet new NAME` | Makes one in your own top fleet, or in another with `--in` |
+| `hawk fleet rename FLEET NAME` | |
+| `hawk fleet remove FLEET` | Once it's empty |
+| `hawk move MACHINE FLEET` | Moves a machine. It says which groups reach it there, and which no longer do |
+| `hawk rename MACHINE NAME` | As it's listed; on its network it stays the same |
+| `hawk remove MACHINE` | Ends everyone's access to it. It needs a new code to come back |
+
+In the full window they're all behind `f`. On a machine's page, `f` moves, renames or removes that
+machine.
+
+![The fleets and groups of Example Ltd, and a change that waits for a second person](images/hawk-fleets.png)
+
+### Settings for a whole fleet
+
+`hawk fleet set` sets something for [every machine in a fleet](/docs/fleets#settings), those added later
+included. It says what that does and asks first; `--yes` skips that.
+
+- **`terminals=on`** takes a setting and its value. With nothing after the `=`, each machine goes by
+  its own again. Without any, `hawk fleet set Paris` lists what there is.
+- **`--for server`** fills several in, as for [one machine](/docs/machine-config#what-its-for):
+  `recommended`, `personal`, `server` or `family`.
+
+![The settings of the fleet Paris, filled in as Server, with what's changed and not saved yet](images/hawk-fleet-settings.png)
+
+In the full window, `Enter` changes one, `w` saves, and `Esc` drops what you changed.
+
 ## Groups
 
 ```
@@ -195,13 +235,10 @@ A [group](/docs/fleets#groups) lets all its people do the same, on everything it
 
 If two fleets are called the same, name one with those it's in: `--covers "Example Ltd / Paris"`.
 
-In the full window, `f` has all of it:
-
-![The groups of Example Ltd, what they may do and where, and a change that waits for a second person](images/hawk-fleets.png)
+In the full window, they're under `f` too.
 
 - **Before you save**, a sentence says what it comes to, and for how many machines.
 - **New people's keys** are checked as [for a share](#share-a-machine).
-- Making fleets, moving machines and a fleet's settings are in the dashboard or the app for now.
 
 ### A second person
 
@@ -211,6 +248,17 @@ proposed: `hawk` says so, and nothing is different until somebody else agrees.
 `hawk proposals` lists what waits, each with its number, and what it would let whom do.
 `hawk agree 12` agrees to one, and `hawk refuse 12` turns it down or takes your own back. Both show
 it and ask first. In the full window they're at the top of `f`: `Enter` on one, then `a` or `d`.
+
+To ask for a second person from ten machines on, or for the owner to wait three days:
+
+```
+hawk fleet second-person "Example Ltd" --from 10 --alone-after 3d
+```
+
+`--off` ends it, which takes a second person itself.
+
+Three things are in the dashboard or the app for now: a setup file for many machines, [own permissions
+only](/docs/fleets#own-permissions-only), and [handing a fleet over](/docs/fleets#hand-a-fleet-over).
 
 ## A terminal on a machine
 

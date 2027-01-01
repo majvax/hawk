@@ -24,6 +24,7 @@ use crate::activity;
 use crate::add::{self, Check, Choose, Doing, No, Place};
 use crate::alerts::{self, Answer};
 use crate::change::Change;
+use crate::fleet;
 use crate::fleets::{Fleets, Want};
 use crate::groups;
 use crate::link::{Heard, Link, State};
@@ -71,6 +72,8 @@ enum Fetched {
     Places(Result<Vec<Place>, String>),
     /// Or why the code that was typed for it is wrong.
     Fleets(Result<Box<groups::Answer>, String>),
+    /// For a fleet's settings.
+    ForFleets(Said),
     /// With one that isn't in a fleet. Its code, if that's used up by it.
     Done { machine: Box<Machine>, doing: Doing, done: Result<String, No> },
 }
@@ -147,7 +150,7 @@ impl Screen {
         let Some(machine) = found.iter().find(|machine| Some(&machine.id) == self.on.as_ref()) else {
             return match key.code {
                 KeyCode::Char('a') => Effect::New,
-                KeyCode::Char('f') => Effect::Fleets,
+                KeyCode::Char('f') => Effect::Fleets(None),
                 KeyCode::Char('q') => Effect::Quit,
                 KeyCode::Char('r') => Effect::Retry,
                 _ => Effect::None,
@@ -173,7 +176,7 @@ impl Screen {
             }
             KeyCode::Esc => self.ticked.clear(),
             KeyCode::Char('a') => return Effect::New,
-            KeyCode::Char('f') => return Effect::Fleets,
+            KeyCode::Char('f') => return Effect::Fleets(None),
             KeyCode::Char('r') => return Effect::Retry,
             KeyCode::Char('q') => return Effect::Quit,
             _ => {}
@@ -361,6 +364,7 @@ impl Around<'_> {
                         fleets.answered(*answer);
                     }
                 }
+                (Fetched::ForFleets(said), _, _) => screen.fleets.iter_mut().for_each(|fleets| fleets.recommends(said.clone())),
                 (Fetched::Fleets(Err(why)), _, _) => screen.fleets.iter_mut().for_each(|fleets| fleets.wrong_code(why.clone())),
                 (Fetched::Done { machine, doing, done }, _, _) => self.done(screen, &machine, doing, done),
                 (Fetched::Activity { machine, page: events }, Some(page), _) if page.machine == machine => page.happened(events),
@@ -430,6 +434,10 @@ impl Around<'_> {
     /// Asks for what the open page shows.
     fn follow(&mut self, screen: &mut Screen) {
         if let Some(fleets) = &mut screen.fleets {
+            if fleets.wants_recommended() {
+                let (api, fetch) = (Arc::clone(&self.link.api), self.fetch.clone());
+                self.runtime.spawn(async move { fetch.send(Fetched::ForFleets(fleet::recommended(&api).await)) });
+            }
             for Want { ask, code } in fleets.wants() {
                 let (signer, known, fetch) = (Signer::new(self.link), fleets.known(), self.fetch.clone());
                 self.runtime.spawn(async move {
@@ -616,7 +624,7 @@ fn main_loop(runtime: &Runtime, link: &mut Link, terminal: &mut DefaultTerminal)
                 screen.back();
             }
             Effect::New => screen.choose = Some(around.choose()),
-            Effect::Fleets => screen.fleets = Some(Fleets::default()),
+            Effect::Fleets(machine) => screen.fleets = Some(machine.map_or_else(Fleets::default, Fleets::of)),
             Effect::Add { place, profile, setup_file } => {
                 ratatui::try_restore().map_err(broken)?;
                 let profile = Profile::named(profile).unwrap_or(&PROFILES[0]);

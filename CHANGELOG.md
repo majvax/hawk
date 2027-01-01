@@ -61,6 +61,8 @@ Each release's section becomes its release notes (see
 - **Sharing machines from a terminal.** `hawk share` gives someone a machine, with what they may do and
   for how long, `hawk access` lists who has it, and `hawk unshare` takes it back. A machine's page has
   the same under **Access**.
+- **Fleets from a terminal.** `hawk fleet` makes, renames and removes them, and sets something for all the
+  machines in one, such as `terminals=on`. `hawk move`, `rename` and `remove` are for one machine.
 - **Groups from a terminal.** `hawk group` makes them, changes them, and puts people in them or takes
   them out; `hawk groups` lists them. `hawk proposals` shows the large changes that wait for a second
   person, and `hawk agree` and `hawk refuse` settle them. `f` has all of it in the full window.

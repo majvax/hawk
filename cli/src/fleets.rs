@@ -1,6 +1,6 @@
 //! The fleets on one screen: the large changes that wait for a second person,
-//! and the groups, with who is in them. What a change is, and whether it may
-//! be made, is in groups.rs.
+//! each fleet with its machines, and the groups with who is in them. What a
+//! change is, and whether it may be made, is in groups.rs and fleet.rs.
 
 use std::time::{Duration, Instant};
 
@@ -8,6 +8,7 @@ use hawk_client::fleet::{Fleet, Group, Kind, Member, Permissions, Place, Refused
 use hawk_client::fleets::{List, new_id};
 use hawk_client::may;
 use hawk_client::protocol::Machine;
+use hawk_client::recommended::Said;
 use ratatui::Frame;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -15,12 +16,15 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Row, TableState, Wrap};
 
-use crate::form::{Clock, Did, Picker, Typed, When, email, first, head, is_back, is_enter};
+use crate::fleet;
+use crate::fleet_forms::{Next, RuleForm, SettingsForm};
+use crate::form::{Clock, Did, Picker, Typed, When, email, first, head, heading, is_back, is_enter, one};
 use crate::groups::{self, All, Answer, Ask, Covers, Draft, Who, can, covers_text, may_make, name_of, people_count, put_fields, top_name};
 use crate::machines::clean;
+use crate::settings;
 use crate::sharing::{No, another_key, print_of};
 use crate::times;
-use crate::ui::{BOLD, DIM, KEY, Search, WARN, draw_titled, hints, steps};
+use crate::ui::{BOLD, DIM, KEY, Search, WARN, draw_titled, hints, step, steps};
 
 /// Others change them too.
 const AGAIN: Duration = Duration::from_secs(30);
@@ -35,8 +39,15 @@ pub struct Want {
 #[derive(Debug, Clone, PartialEq)]
 enum On {
     Proposal(String, u64),
+    Fleet(String, String),
     Group(String, String),
     New(String),
+    Machine(String),
+    Settings,
+    Rule,
+    NewInside,
+    RenameFleet,
+    RemoveFleet,
     Person(String),
     Put,
     Change,
@@ -48,6 +59,11 @@ enum On {
 enum At {
     #[default]
     Everything,
+    /// One of those in the top one `fleet`, or that itself.
+    Fleet {
+        fleet: String,
+        id: String,
+    },
     Group {
         fleet: String,
         id: String,
@@ -84,8 +100,29 @@ struct PutForm {
     sent: bool,
 }
 
-/// Instead of the list, or the group.
+/// What a name is typed for.
+enum Naming {
+    /// By its id; so is this.
+    Fleet(String),
+    Inside(String),
+    Machine(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Item {
+    Move,
+    Rename,
+    Remove,
+}
+
+/// Instead of the list, or what's open.
 enum Over {
+    /// Of the top one `fleet`.
+    Name { fleet: String, of: Naming, typed: Typed },
+    Machine { fleet: String, id: String, at: TableState },
+    Move { fleet: String, id: String, at: TableState },
+    Settings(Box<SettingsForm>),
+    Rule(Box<RuleForm>),
     Who(Typed),
     Put(Box<PutForm>),
     Group(Box<GroupForm>),
@@ -103,19 +140,19 @@ pub struct Fleets {
     wants: Vec<Want>,
     at: At,
     line: usize,
-    /// The line of the group that's open, in the list behind it.
-    behind: usize,
+    /// What's behind that, each with the line it was on.
+    behind: Vec<(At, usize)>,
+    /// The machine whose page it was opened from, until the lists are there.
+    machine: Option<String>,
+    /// What the relay recommends, once asked.
+    recommended: Option<Said>,
+    asked_recommended: bool,
     scroll: TableState,
     over: Option<Over>,
+    /// Esc from the machine it was opened for.
+    left: bool,
     /// How the last thing went, until the next key.
     pub note: Option<String>,
-}
-
-/// A line over the list that isn't cut to its columns. What's left below it.
-fn heading(frame: &mut Frame, area: Rect, text: String) -> Rect {
-    let [top, rest] = Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(area);
-    frame.render_widget(Line::styled(text, BOLD), top);
-    rest
 }
 
 type Lines = Vec<(Option<On>, [String; 3])>;
@@ -425,6 +462,20 @@ impl PutForm {
 }
 
 impl Fleets {
+    /// On one machine, to change it.
+    pub fn of(machine: String) -> Self {
+        Self { machine: Some(machine), ..Self::default() }
+    }
+
+    /// Whether to ask the relay what it recommends. Once.
+    pub fn wants_recommended(&mut self) -> bool {
+        !std::mem::replace(&mut self.asked_recommended, true)
+    }
+
+    pub fn recommends(&mut self, said: Said) {
+        self.recommended = Some(said);
+    }
+
     /// What to ask the relay now.
     pub fn wants(&mut self) -> Vec<Want> {
         if self.asked.is_none_or(|asked| asked.elapsed() >= AGAIN) {
@@ -467,6 +518,8 @@ impl Fleets {
             match &mut self.over {
                 Some(Over::Group(form)) => form.sent = false,
                 Some(Over::Put(form)) => form.sent = false,
+                Some(Over::Settings(form)) => form.sent = false,
+                Some(Over::Rule(form)) => form.sent = false,
                 _ => {}
             }
         }
@@ -488,43 +541,125 @@ impl Fleets {
             }
             (Err(No::Key { .. }), _) => {}
         }
-        // What's open may be gone.
-        let gone = match &self.at {
-            At::Everything => false,
-            At::Group { fleet, id } => self.fleet(fleet).is_none_or(|fleet| !fleet.groups.contains_key(id)),
-        };
-        if gone {
-            (self.at, self.line) = (At::Everything, self.behind);
-            if matches!(self.over, Some(Over::Who(_) | Over::Put(_) | Over::Group(_))) {
+        if let Some(machine) = self.machine.take() {
+            let list = self.all.iter().flat_map(|all| &all.lists).map(|list| &list.fleet).find(|fleet| fleet.machines.contains_key(&machine));
+            if let Some(fleet) = list {
+                self.at = At::Fleet { fleet: fleet.id.clone(), id: fleet.machines[&machine].fleet.clone() };
+                self.over = Some(Over::Machine { fleet: fleet.id.clone(), id: machine, at: first() });
+            } else if self.all.is_some() {
+                self.note = Some("That machine isn't in a fleet of yours.".into());
+            } else {
+                self.machine = Some(machine);
+            }
+        }
+        self.tidy();
+    }
+
+    fn is_there(&self, at: &At) -> bool {
+        match at {
+            At::Everything => true,
+            At::Fleet { fleet, id } => self.fleet(fleet).is_some_and(|fleet| fleet.fleets.contains_key(id)),
+            At::Group { fleet, id } => self.fleet(fleet).is_some_and(|fleet| fleet.groups.contains_key(id)),
+        }
+    }
+
+    /// What's open may be gone meanwhile.
+    fn tidy(&mut self) {
+        while !self.is_there(&self.at) {
+            (self.at, self.line) = self.behind.pop().unwrap_or_default();
+            if !matches!(self.over, Some(Over::Sure { .. } | Over::Code { .. })) {
                 self.over = None;
             }
         }
     }
 
+    fn goes_to(&mut self, at: At) {
+        self.behind.push((std::mem::replace(&mut self.at, at), std::mem::take(&mut self.line)));
+    }
+
     fn everything(all: &All, machines: &[Machine]) -> Lines {
         let mut rows = Lines::new();
+        let several = all.lists.len() > 1;
         for fleet in all.lists.iter().map(|list| &list.fleet) {
             let (proposals, shown) = (groups::proposals(fleet, &all.me), groups::groups(fleet, &all.me));
             let may_make = fleet.fleets.keys().any(|id| groups::holds(fleet, &all.me, &Place::Fleet(id.clone()), may::GROUPS));
-            if proposals.is_empty() && shown.is_empty() && !may_make {
-                continue;
-            }
-            if !rows.is_empty() {
-                rows.push(title(""));
-            }
-            let whose = if fleet.owner == all.me { String::new() } else { format!(", of {}", clean(&fleet.owner_address)) };
-            rows.push(title(format!("{}{whose}", top_name(fleet))));
-            rows.extend(proposals.into_iter().map(|(number, one)| {
+            let inside = fleet::shown(fleet, &all.me);
+            let whose = match (fleet.owner == all.me, several) {
+                (false, _) => format!(" of {}", clean(&fleet.owner_address)),
+                (true, true) => format!(" in {}", top_name(fleet)),
+                (true, false) => String::new(),
+            };
+            let mut section = |name: &str, lines: Lines| {
+                if lines.is_empty() {
+                    return;
+                }
+                if !rows.is_empty() {
+                    rows.push(title(""));
+                }
+                rows.push(title(format!("{name}{whose}")));
+                rows.extend(lines);
+            };
+            let waits = proposals.into_iter().map(|(number, one)| {
                 let by = if one.by == all.me { "you".into() } else { clean(fleet.address(&one.by).unwrap_or("someone")) };
                 let what = format!("  {}", proposal_name(fleet, &one.kind, &one.fields));
                 line(On::Proposal(fleet.id.clone(), number), [what, format!("proposed by {by}"), "second person".into()])
-            }));
-            rows.extend(shown.into_iter().map(|(id, group)| {
-                let what = format!("{} on {}", groups::may_text(&Draft::of(group)), covers_text(fleet, &group.covers, machines));
-                line(On::Group(fleet.id.clone(), id.to_owned()), [format!("  {}", name_of(group)), what, people_count(group.people.len())])
-            }));
+            });
+            section("Proposed", waits.collect());
+            let those = inside.into_iter().map(|(id, name, depth, count)| {
+                let set = fleet::settings_of(fleet, &id).iter().count();
+                let set = if set == 0 { String::new() } else { groups::counted(set, "setting", "settings") };
+                let name = format!("  {}{name}", "  ".repeat(depth));
+                line(On::Fleet(fleet.id.clone(), id), [name, groups::counted(count, "machine", "machines"), set])
+            });
+            section("Fleets", those.collect());
+            let mut those: Lines = shown.into_iter().map(|(id, group)| group_line(fleet, id, group, machines)).collect();
             if may_make {
-                rows.push(line(On::New(fleet.id.clone()), ["  New group…".into(), String::new(), String::new()]));
+                those.push(line(On::New(fleet.id.clone()), ["  New group…".into(), String::new(), String::new()]));
+            }
+            section("Groups", those);
+        }
+        rows
+    }
+
+    fn one_fleet(fleet: &Fleet, id: &str, me: &str, machines: &[Machine]) -> Lines {
+        let count = groups::tree(fleet).into_iter().find(|(one, ..)| one == id).map_or(0, |(.., count)| count);
+        let mut rows = vec![title(format!("{}: {}", fleet::path(fleet, id), groups::counted(count, "machine", "machines")))];
+        let place = Place::Fleet(id.to_owned());
+        let own = fleet::machines_in(fleet, id, machines);
+        if own.is_empty() {
+            rows.push(title(if count > 0 { "  No machines of its own; the fleets inside have theirs." } else { "  No machines yet." }));
+        }
+        rows.extend(own.into_iter().map(|(id, name)| {
+            let state = machines.iter().find(|one| one.id == id).map_or("", |one| if one.online { "online" } else { "offline" });
+            line(On::Machine(id.to_owned()), [format!("  {name}"), state.into(), String::new()])
+        }));
+        let action = |on, label: &str, value: String| line(on, [format!("  {label}"), value, String::new()]);
+        let set = match fleet::settings_of(fleet, id).iter().count() {
+            0 => "none set here".into(),
+            set => format!("{set} set here"),
+        };
+        rows.extend([title(""), title("The fleet"), action(On::Settings, "Settings…", set)]);
+        if id == fleet.id && (fleet.second.is_some() || groups::holds(fleet, me, &place, "*")) {
+            let rule = fleet.second.map_or_else(|| "one person is enough".into(), |rule| {
+                format!("a second person {}", settings::from_text(rule.machines).to_lowercase())
+            });
+            rows.push(action(On::Rule, "Large changes…", rule));
+        }
+        if groups::holds(fleet, me, &place, may::FLEETS_CREATE) {
+            rows.push(action(On::NewInside, "New fleet inside…", String::new()));
+        }
+        if fleet::may_rename(fleet, me, id) {
+            rows.push(action(On::RenameFleet, "Rename it…", String::new()));
+        }
+        if can(may_make(fleet, me, "remove-fleet", &[("id", id.to_owned())])) {
+            rows.push(action(On::RemoveFleet, "Remove it…", String::new()));
+        }
+        if groups::holds(fleet, me, &place, may::ACCESS_SEE) {
+            let reach = |(id, group): &(&str, &Group)| fleet.reaches(id, &group.covers, &place);
+            let those: Lines = groups::groups(fleet, me).into_iter().filter(reach).map(|(id, group)| group_line(fleet, id, group, machines)).collect();
+            if !those.is_empty() {
+                rows.extend([title(""), title("Groups that reach it")]);
+                rows.extend(those);
             }
         }
         rows
@@ -563,6 +698,7 @@ impl Fleets {
         let Some(all) = &self.all else { return Lines::new() };
         match &self.at {
             At::Everything => Self::everything(all, machines),
+            At::Fleet { fleet, id } => self.fleet(fleet).map(|fleet| Self::one_fleet(fleet, id, &all.me, machines)).unwrap_or_default(),
             At::Group { fleet, id } => {
                 let found = self.fleet(fleet).and_then(|fleet| Some((fleet, fleet.groups.get(id)?)));
                 found.map(|(fleet, group)| Self::one_group(fleet, id, group, &all.me, machines, now)).unwrap_or_default()
@@ -575,7 +711,7 @@ impl Fleets {
         let dim = |text: String| Line::styled(text, DIM);
         let open = match &self.at {
             At::Group { fleet, id } => self.fleet(fleet).and_then(|fleet| Some((fleet, id, fleet.groups.get(id)?))),
-            At::Everything => None,
+            At::Everything | At::Fleet { .. } => None,
         };
         let lets = |fleet: &Fleet, id: &str, group: &Group| {
             let who = if group.people.is_empty() { "whoever is put in it".into() } else { people_count(group.people.len()) };
@@ -591,6 +727,17 @@ impl Fleets {
                 let found = self.fleet(fleet).and_then(|fleet| Some((fleet, fleet.groups.get(id)?)));
                 found.map(|(fleet, group)| lets(fleet, id, group)).unwrap_or_default()
             }
+            (On::Fleet(fleet, id), _) => {
+                let path = self.fleet(fleet).map(|fleet| fleet::path(fleet, id)).unwrap_or_default();
+                vec![dim(format!("{path}: its machines, its settings, and the groups that reach it."))]
+            }
+            (On::Machine(_), _) => vec![dim("Enter moves it to another fleet, renames it or removes it.".into())],
+            (On::Settings, _) => vec![dim("What holds for every machine in it, those added later included.".into())],
+            (On::Rule, _) => {
+                let At::Fleet { fleet, .. } = &self.at else { return Vec::new() };
+                vec![dim(settings::rule_text(self.fleet(fleet).and_then(|fleet| fleet.second)))]
+            }
+            (On::NewInside, _) => vec![dim("Its settings start as this one's, and the groups that reach this one reach it too.".into())],
             (On::New(_), _) => vec![dim("People who may all do the same, on what the group covers: a team for every machine, or for one office's.".into())],
             (On::Person(key), _) => vec![dim(format!("Their key, which is under Settings in their dashboard: {}", print_of(key)))],
             (_, Some((fleet, id, group))) => lets(fleet, id, group),
@@ -604,16 +751,14 @@ impl Fleets {
         self.note = None;
         if let Some(over) = self.over.take() {
             self.over = self.over_key(over, key, machines, now);
-            return false;
+            return self.left;
         }
         let lines: Vec<On> = self.rows(machines, now).into_iter().filter_map(|(on, _)| on).collect();
         if let Some(by) = steps(key) {
             self.line = self.line.saturating_add_signed(by).min(lines.len().saturating_sub(1));
         } else if is_back(key) {
-            if self.at == At::Everything {
-                return true;
-            }
-            (self.at, self.line) = (At::Everything, self.behind);
+            let Some((at, line)) = self.behind.pop() else { return true };
+            (self.at, self.line) = (at, line);
         } else if key == KeyCode::Char('r') {
             self.asked = None;
         } else if let (true, Some(on)) = (is_enter(key), lines.into_iter().nth(self.line)) {
@@ -627,8 +772,25 @@ impl Fleets {
         match (on, self.at.clone()) {
             (On::Proposal(fleet, number), _) => self.over = Some(Over::Proposal { fleet, number }),
             (On::Group(fleet, id), _) => {
-                self.behind = std::mem::take(&mut self.line);
-                self.at = At::Group { fleet, id };
+                self.goes_to(At::Group { fleet, id });
+            }
+            (On::Fleet(fleet, id), _) => self.goes_to(At::Fleet { fleet, id }),
+            (On::Machine(id), At::Fleet { fleet, .. }) => self.over = Some(Over::Machine { fleet, id, at: first() }),
+            (On::Settings, At::Fleet { fleet, id }) => {
+                self.over = self.fleet(&fleet).map(|fleet| Over::Settings(Box::new(SettingsForm::new(fleet, &id))));
+            }
+            (On::Rule, At::Fleet { fleet, .. }) => self.over = self.fleet(&fleet).map(|fleet| Over::Rule(Box::new(RuleForm::new(fleet)))),
+            (On::NewInside, At::Fleet { fleet, id }) => self.over = Some(Over::Name { fleet, of: Naming::Inside(id), typed: Typed::default() }),
+            (On::RenameFleet, At::Fleet { fleet, id }) => {
+                let typed = Typed::with(self.fleet(&fleet).and_then(|fleet| fleet.fleets.get(&id)).map_or("", |inner| &inner.name));
+                self.over = Some(Over::Name { fleet, of: Naming::Fleet(id), typed });
+            }
+            (On::RemoveFleet, At::Fleet { fleet, id }) => {
+                self.over = self.fleet(&fleet).map(|fleet| Over::Sure {
+                    title: format!("Remove {}?", fleet::name(fleet, &id)),
+                    lines: vec!["It's empty: no machine and no fleet is in it. Setup files for it stop working.".into()],
+                    ask: fleet::remove(fleet, &id),
+                });
             }
             (On::New(fleet), _) => self.over = self.fleet(&fleet).map(|fleet| form(fleet, &new_id())),
             (On::Put, _) => self.over = Some(Over::Who(Typed::default())),
@@ -658,6 +820,76 @@ impl Fleets {
         let me = self.all.as_ref().map(|all| all.me.clone()).unwrap_or_default();
         let ask = |ask| Want { ask, code: None };
         match over {
+            Over::Name { fleet, of, mut typed } => {
+                if key == KeyCode::Esc {
+                    return None;
+                }
+                let Some(name) = typed.key(key) else { return Some(Over::Name { fleet, of, typed }) };
+                if let Some(why) = groups::name_problem(&name) {
+                    typed.why = Some(why.into());
+                    return Some(Over::Name { fleet, of, typed });
+                }
+                let list = self.fleet(&fleet)?;
+                let asked = match &of {
+                    Naming::Fleet(id) => fleet::rename(list, id, &name),
+                    Naming::Inside(id) => fleet::make(list, id, &name),
+                    Naming::Machine(id) => Ask::Rename { machine: id.clone(), name },
+                };
+                self.wants.push(ask(asked));
+                self.note = Some("Signing…".into());
+                None
+            }
+            Over::Machine { fleet, id, mut at } => {
+                let list = self.fleet(&fleet)?;
+                let items = items(list, &me, &id, machines);
+                if let Some(by) = steps(key) {
+                    step(&mut at, items.len(), by);
+                } else if is_back(key) {
+                    if self.behind.is_empty() {
+                        // Back to its page.
+                        self.left = true;
+                    }
+                    return None;
+                } else if let (true, Some((item, _))) = (is_enter(key), at.selected().and_then(|at| items.get(at))) {
+                    let called = groups::machine_name(machines, &id);
+                    return Some(match item {
+                        Item::Move => Over::Move { fleet, id, at: first() },
+                        Item::Rename => {
+                            let typed = Typed::with(machines.iter().find(|one| one.id == id).map_or("", |one| &one.name));
+                            Over::Name { fleet, of: Naming::Machine(id), typed }
+                        }
+                        Item::Remove => Over::Sure {
+                            title: format!("Remove {called}?"),
+                            lines: vec![fleet::REMOVING.into()],
+                            ask: fleet::remove_machine(list, &id, &called),
+                        },
+                    });
+                }
+                Some(Over::Machine { fleet, id, at })
+            }
+            Over::Move { fleet, id, mut at } => {
+                let list = self.fleet(&fleet)?;
+                let targets = fleet::targets(list, &me, &id);
+                if let Some(by) = steps(key) {
+                    step(&mut at, targets.len(), by);
+                } else if is_back(key) {
+                    return Some(Over::Machine { fleet, id, at: first() });
+                } else if let (true, Some(into)) = (is_enter(key), at.selected().and_then(|at| targets.get(at))) {
+                    let asked = fleet::move_machine(list, &id, &groups::machine_name(machines, &id), into);
+                    self.wants.push(ask(asked));
+                    self.note = Some("Signing…".into());
+                    return None;
+                }
+                Some(Over::Move { fleet, id, at })
+            }
+            Over::Settings(mut form) => {
+                let next = form.press(key, self.fleet(&form.fleet)?, &me, &self.recommended.clone().unwrap_or_default());
+                self.after(next).then_some(Over::Settings(form))
+            }
+            Over::Rule(mut form) => {
+                let next = form.press(key, self.fleet(&form.fleet)?, &me);
+                self.after(next).then_some(Over::Rule(form))
+            }
             Over::Who(mut typed) => {
                 if key == KeyCode::Esc {
                     return None;
@@ -739,6 +971,17 @@ impl Fleets {
         }
     }
 
+    /// Whether it stays open.
+    fn after(&mut self, next: Next) -> bool {
+        match next {
+            Next::Stay => {}
+            Next::Say(why) => self.note = Some(why),
+            Next::Close => return false,
+            Next::Do(ask) => self.wants.push(Want { ask, code: None }),
+        }
+        true
+    }
+
     pub fn draw(&mut self, frame: &mut Frame, area: Rect, machines: &[Machine], now: i64) {
         let Some(all) = &self.all else {
             let text = self.unread.as_ref().map_or_else(|| "Asking the relay…".into(), |why| format!("The relay can't be asked for the fleets: {why}"));
@@ -752,6 +995,51 @@ impl Fleets {
         };
         match &mut self.over {
             None => {}
+            Some(Over::Name { fleet, of, typed }) => {
+                let (title, hint) = match of {
+                    Naming::Inside(id) => (format!("A new fleet in {}", fleet_of(fleet).map(|fleet| fleet::name(fleet, id)).unwrap_or_default()), "What it's called, like Paris."),
+                    Naming::Fleet(_) => ("What the fleet is called".into(), ""),
+                    Naming::Machine(_) => ("What the machine is called".into(), "As it's listed here. On its network it stays the same."),
+                };
+                return typed.draw(frame, area, &title, hint);
+            }
+            Some(Over::Machine { fleet, id, at }) => {
+                if let Some(fleet) = fleet_of(fleet) {
+                    let (items, called) = (items(fleet, &me, id, machines), groups::machine_name(machines, id));
+                    let into = fleet.machines.get(id).map(|one| fleet::path(fleet, &one.fleet)).unwrap_or_default();
+                    let list = heading(frame, area, format!("{called}, in {into}"));
+                    if items.is_empty() {
+                        return frame.render_widget("You may not move, rename or remove it.", list);
+                    }
+                    let rows = items.iter().map(|(_, label)| one(label)).collect();
+                    return draw_titled(frame, list, rows, &[Constraint::Fill(1)], at.selected().unwrap_or(0), &mut TableState::default());
+                }
+            }
+            Some(Over::Move { fleet, id, at }) => {
+                if let Some(fleet) = fleet_of(fleet) {
+                    let [list, _, below] = Layout::vertical([Constraint::Min(0), Constraint::Length(1), Constraint::Length(4)]).areas(area);
+                    let list = heading(frame, list, format!("Move {} to", groups::machine_name(machines, id)));
+                    let targets = fleet::targets(fleet, &me, id);
+                    let chosen = at.selected().unwrap_or(0).min(targets.len().saturating_sub(1));
+                    let rows = targets.iter().map(|into| one(&fleet::path(fleet, into))).collect();
+                    draw_titled(frame, list, rows, &[Constraint::Fill(1)], chosen, &mut TableState::default());
+                    let about = targets.get(chosen).map(|into| {
+                        let why = verdict(fleet, &me, "move-machine", &[("id", id.clone()), ("into", into.clone())]);
+                        [Line::raw(fleet::moved_text(fleet, id, into))].into_iter().chain(why.map(|why| Line::styled(why, WARN))).collect::<Vec<_>>()
+                    });
+                    return frame.render_widget(Paragraph::new(about.unwrap_or_default()).wrap(Wrap { trim: true }), below);
+                }
+            }
+            Some(Over::Settings(form)) => {
+                if let Some(fleet) = fleet_of(&form.fleet) {
+                    return form.draw(frame, area, fleet, &me, &self.recommended.clone().unwrap_or_default());
+                }
+            }
+            Some(Over::Rule(form)) => {
+                if let Some(fleet) = fleet_of(&form.fleet) {
+                    return form.draw(frame, area, fleet, &me);
+                }
+            }
             Some(Over::Who(typed)) => {
                 return typed.draw(frame, area, "Their account's email", "They need an account on this relay, and to have signed in once.");
             }
@@ -793,7 +1081,7 @@ impl Fleets {
         }
         let all = self.rows(machines, now);
         if all.is_empty() {
-            let text = "No groups yet. A group lets people in, all with the same permissions. You can make one once you have a machine of your own.";
+            let text = "No fleet yet. A fleet holds machines, and its groups say who may do what there. Yours is made with your first machine: a on the list of machines adds one.";
             return frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), area);
         }
         let [list, _, below] = Layout::vertical([Constraint::Min(0), Constraint::Length(1), Constraint::Length(4)]).areas(area);
@@ -811,11 +1099,12 @@ impl Fleets {
         // A group's title is a whole sentence.
         let widths = match self.at {
             At::Everything => [Constraint::Fill(1), Constraint::Fill(1), Constraint::Length(13)],
+            At::Fleet { .. } => [Constraint::Fill(1), Constraint::Fill(1), Constraint::Length(9)],
             At::Group { .. } => [Constraint::Fill(3), Constraint::Fill(3), Constraint::Length(9)],
         };
         let mut rows: Vec<_> = rows.collect();
         let mut list = list;
-        if let At::Group { .. } = self.at {
+        if self.at != At::Everything {
             list = heading(frame, list, all[0].1[0].clone());
             rows.remove(0);
         }
@@ -828,7 +1117,10 @@ impl Fleets {
             None if self.all.is_none() && self.unread.is_some() => hints(&[("r", "try again"), ("Esc", "back")]),
             None if self.all.is_none() => hints(&[("Esc", "back")]),
             None => hints(&[("Enter", "open"), ("Esc", "back")]),
-            Some(Over::Who(_)) => hints(&[("Enter", "done"), ("Esc", "cancel")]),
+            Some(Over::Machine { .. } | Over::Move { .. }) => hints(&[("Enter", "choose"), ("Esc", "back")]),
+            Some(Over::Settings(form)) => form.hints(self.fleet(&form.fleet)),
+            Some(Over::Rule(_)) => RuleForm::hints(),
+            Some(Over::Who(_) | Over::Name { .. }) => hints(&[("Enter", "done"), ("Esc", "cancel")]),
             Some(Over::Code { .. }) => hints(&[("Enter", "send"), ("Esc", "cancel")]),
             Some(Over::Put(form)) => form.clock.as_ref().map_or_else(|| hints(&[("Enter", "choose"), ("Esc", "back")]), Clock::hints),
             Some(Over::Group(form)) => form.hints(),
@@ -836,6 +1128,23 @@ impl Fleets {
             Some(Over::Sure { .. }) => hints(&[("y", "yes"), ("n", "no")]),
         }
     }
+}
+
+/// What someone may do with a machine here.
+fn items(fleet: &Fleet, me: &str, id: &str, machines: &[Machine]) -> Vec<(Item, &'static str)> {
+    let renames = machines.iter().any(|one| one.id == id && one.permissions.has(may::RENAME));
+    let removes = can(may_make(fleet, me, "remove-machine", &[("id", id.to_owned())]));
+    let all = [
+        (!fleet::targets(fleet, me, id).is_empty(), Item::Move, "Move it to another fleet…"),
+        (renames, Item::Rename, "Rename it…"),
+        (removes, Item::Remove, "Remove it…"),
+    ];
+    all.into_iter().filter(|(may, ..)| *may).map(|(_, item, label)| (item, label)).collect()
+}
+
+fn group_line(fleet: &Fleet, id: &str, group: &Group, machines: &[Machine]) -> (Option<On>, [String; 3]) {
+    let what = format!("{} on {}", groups::may_text(&Draft::of(group)), covers_text(fleet, &group.covers, machines));
+    line(On::Group(fleet.id.clone(), id.to_owned()), [format!("  {}", name_of(group)), what, people_count(group.people.len())])
 }
 
 /// In a few words, for the list: the whole of it is below.
@@ -926,7 +1235,7 @@ mod tests {
     fn people_in_and_out() {
         use KeyCode::{Char, Down, End, Enter, Esc};
         let (mut fleets, machines, kim) = open();
-        press(&mut fleets, &machines, &[Char('g'), Enter]);
+        press(&mut fleets, &machines, &[Char('g'), Down, Down, Enter]);
         let text = drawn(&mut fleets, &machines);
         assert!(text.contains("IT: ") && text.contains("on Company") && text.contains("kim@example.com") && text.contains("Their key"), "{text}");
         // Somebody new.
@@ -981,6 +1290,90 @@ mod tests {
         // Somebody with no say in it sees none of this.
         all.me = kim;
         fleets.answered(Answer { ask: Ask::Look, all: Some(all), met: None, done: Ok(String::new()) });
-        assert!(drawn(&mut fleets, &machines).contains("No groups yet"));
+        assert!(drawn(&mut fleets, &machines).contains("No fleet yet"));
+    }
+
+    #[test]
+    fn a_fleet_and_its_settings() {
+        use KeyCode::{Char, Down, End, Enter, Esc};
+        let (mut fleets, machines, _) = open();
+        assert!(fleets.wants_recommended() && !fleets.wants_recommended());
+        press(&mut fleets, &machines, &[Down, Enter]);
+        let text = drawn(&mut fleets, &machines);
+        for part in ["Company / Paris: 1 machine", "laptop", "online", "none set here", "Rename it", "New fleet inside", "Technicians"] {
+            assert!(text.contains(part), "no {part} in {text}");
+        }
+        // It has a machine, and the rule is the top one's.
+        assert!(!text.contains("Remove it") && !text.contains("Large changes"), "{text}");
+        press(&mut fleets, &machines, &[Down, Enter]);
+        assert!(drawn(&mut fleets, &machines).contains("Each machine's own"));
+        press(&mut fleets, &machines, &[Char('w')]);
+        assert!(fleets.note.as_ref().unwrap().contains("Nothing"));
+        // What it's for fills it in; then one by itself.
+        press(&mut fleets, &machines, &[Enter, Down, Enter]);
+        assert!(drawn(&mut fleets, &machines).contains("Personal"));
+        press(&mut fleets, &machines, &[Down, Enter, End, Enter]);
+        let text = drawn(&mut fleets, &machines);
+        assert!(text.contains("changed") && !text.contains("Personal"), "{text}");
+        press(&mut fleets, &machines, &[Char('w')]);
+        let text = drawn(&mut fleets, &machines);
+        assert!(text.contains("Terminals off, for 1 machine.") && text.contains("Files on, for 1 machine.") && text.contains("only proposed"), "{text}");
+        press(&mut fleets, &machines, &[Char('n'), Char('w'), Char('y'), Char('y')]);
+        let [Want { ask: Ask::Change { kind: "settings", fields, .. }, .. }] = &fleets.wants[..] else { panic!("it's saved once") };
+        assert!(fields[1].1.contains("+files.enabled=true") && fields[1].1.contains(",shell.enabled=false"), "{fields:?}");
+        // The first Esc drops what's changed.
+        press(&mut fleets, &machines, &[Char('n'), Esc]);
+        assert!(!drawn(&mut fleets, &machines).contains("changed"));
+        press(&mut fleets, &machines, &[Esc, Down, Enter]);
+        typed(&mut fleets, &machines, "Workshop");
+        assert!(matches!(&fleets.wants[1].ask, Ask::Change { kind: "add-fleet", fields, .. } if fields[1].1 == "Workshop" && fields[2].1 == "paris"));
+        press(&mut fleets, &machines, &[Esc]);
+        assert!(fleets.key(Esc, &machines));
+    }
+
+    #[test]
+    fn the_rule_for_large_changes() {
+        use KeyCode::{Char, Down, End, Enter};
+        let (mut fleets, machines, _) = open();
+        press(&mut fleets, &machines, &[Enter, Down, Down]);
+        assert!(drawn(&mut fleets, &machines).contains("access to any machine"));
+        press(&mut fleets, &machines, &[Enter, End, Enter]);
+        assert!(fleets.note.as_ref().unwrap().contains("Nothing"));
+        press(&mut fleets, &machines, &[Char('g'), Enter, Down, Enter]);
+        let text = drawn(&mut fleets, &machines);
+        // Making it weaker takes two, as long as there is one.
+        assert!(text.contains("access to 2 machines") && text.contains("only proposed"), "{text}");
+        press(&mut fleets, &machines, &[End, Enter]);
+        assert!(matches!(&fleets.wants[..], [Want { ask: Ask::Change { kind: "second-person", fields, .. }, .. }] if fields[0].1 == "2"));
+    }
+
+    #[test]
+    fn one_machine() {
+        use KeyCode::{Char, Down, End, Enter, Esc};
+        let (all, mut machines, _) = company();
+        machines.iter_mut().for_each(|one| one.permissions = Permissions::everything());
+        let mut fleets = Fleets::of("id-PC".into());
+        let answer = || Answer { ask: Ask::Look, all: Some(all.clone()), met: None, done: Ok(String::new()) };
+        fleets.answered(answer());
+        let text = drawn(&mut fleets, &machines);
+        assert!(text.contains("PC, in Company") && text.contains("Move it") && text.contains("Remove it"), "{text}");
+        press(&mut fleets, &machines, &[Enter]);
+        let text = drawn(&mut fleets, &machines);
+        assert!(text.contains("Company / Paris") && text.contains("Technicians reaches it there"), "{text}");
+        press(&mut fleets, &machines, &[Enter]);
+        assert!(matches!(&fleets.wants[..], [Want { ask: Ask::Change { kind: "move-machine", fields, .. }, .. }] if fields[1].1 == "paris"));
+        // What its page was left for is gone; the fleet it's in is there.
+        press(&mut fleets, &machines, &[Char('g'), Enter, Down, Enter]);
+        typed(&mut fleets, &machines, " 2");
+        assert_eq!(fleets.wants[1].ask, Ask::Rename { machine: "id-PC".into(), name: "PC 2".into() });
+        press(&mut fleets, &machines, &[Enter, End, Enter, Char('y')]);
+        assert!(matches!(&fleets.wants[2].ask, Ask::Change { kind: "remove-machine", .. }));
+        // And back to its page.
+        let mut fleets = Fleets::of("id-PC".into());
+        fleets.answered(answer());
+        assert!(fleets.key(Esc, &machines));
+        let mut fleets = Fleets::of("another".into());
+        fleets.answered(answer());
+        assert!(fleets.note.is_some());
     }
 }

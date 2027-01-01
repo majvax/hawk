@@ -19,6 +19,10 @@ mod config;
 #[cfg(target_os = "linux")]
 mod files;
 #[cfg(target_os = "linux")]
+mod fleet;
+#[cfg(target_os = "linux")]
+mod fleet_forms;
+#[cfg(target_os = "linux")]
 mod fleets;
 #[cfg(target_os = "linux")]
 mod form;
@@ -49,6 +53,8 @@ mod runner;
 #[cfg(target_os = "linux")]
 mod screen;
 #[cfg(target_os = "linux")]
+mod settings;
+#[cfg(target_os = "linux")]
 mod sharing;
 #[cfg(target_os = "linux")]
 mod shell;
@@ -69,7 +75,7 @@ mod command {
     use crate::link::Link;
     use crate::machines::{clean, find, no_terminal, table, to_json};
     use crate::shell::{self, Ended, Wanted};
-    use crate::{account, add, files, groups, kept, now, run, screen, sharing};
+    use crate::{account, add, files, fleet, groups, kept, now, run, screen, sharing};
 
     #[derive(Parser)]
     #[command(name = "hawk", version, about = "Your machines, from a terminal", long_about = None)]
@@ -130,6 +136,17 @@ mod command {
         Share(sharing::Give),
         /// Take back what was shared with someone
         Unshare(sharing::Take),
+        /// List the fleets
+        Fleets,
+        /// Make a fleet, rename it, and set something for all its machines
+        #[command(subcommand)]
+        Fleet(fleet::Task),
+        /// Move a machine to another fleet
+        Move(fleet::Move),
+        /// Rename a machine
+        Rename(fleet::Rename),
+        /// Remove a machine, and with it everyone's access to it
+        Remove(fleet::Remove),
         /// List the groups: who may do the same, and where
         Groups,
         /// Make a group, change it, and put people in it
@@ -184,6 +201,13 @@ mod command {
         ended.map(|()| ExitCode::SUCCESS)
     }
 
+    async fn with_link(work: impl AsyncFnOnce(&mut Link) -> Result<ExitCode, String>) -> Result<ExitCode, String> {
+        let mut link = Link::start(account::current().await?);
+        let ended = work(&mut link).await;
+        link.close().await;
+        ended
+    }
+
     async fn one(task: Task) -> Result<ExitCode, String> {
         match task {
             Task::Login { relay, pin, email } => {
@@ -215,84 +239,24 @@ mod command {
                 link.close().await;
                 return ended;
             }
-            Task::Add(wanted) => {
-                let mut link = Link::start(account::current().await?);
-                let ended = add::run(&mut link, wanted).await;
-                link.close().await;
-                return ended;
-            }
-            Task::Access(wanted) => {
-                let mut link = Link::start(account::current().await?);
-                let ended = sharing::look(&mut link, wanted).await;
-                link.close().await;
-                return ended;
-            }
-            Task::Share(wanted) => {
-                let mut link = Link::start(account::current().await?);
-                let ended = sharing::give(&mut link, wanted).await;
-                link.close().await;
-                return ended;
-            }
-            Task::Unshare(wanted) => {
-                let mut link = Link::start(account::current().await?);
-                let ended = sharing::take(&mut link, wanted).await;
-                link.close().await;
-                return ended;
-            }
-            Task::Groups => {
-                let mut link = Link::start(account::current().await?);
-                let ended = groups::list(&mut link).await;
-                link.close().await;
-                return ended;
-            }
-            Task::Group(task) => {
-                let mut link = Link::start(account::current().await?);
-                let ended = groups::one(&mut link, task).await;
-                link.close().await;
-                return ended;
-            }
-            Task::Proposals => {
-                let mut link = Link::start(account::current().await?);
-                let ended = groups::proposed(&mut link).await;
-                link.close().await;
-                return ended;
-            }
-            Task::Agree(wanted) => {
-                let mut link = Link::start(account::current().await?);
-                let ended = groups::answer(&mut link, wanted, true).await;
-                link.close().await;
-                return ended;
-            }
-            Task::Refuse(wanted) => {
-                let mut link = Link::start(account::current().await?);
-                let ended = groups::answer(&mut link, wanted, false).await;
-                link.close().await;
-                return ended;
-            }
-            Task::Run(wanted) => {
-                let mut link = Link::start(account::current().await?);
-                let ended = run::run(&mut link, wanted).await;
-                link.close().await;
-                return ended;
-            }
-            Task::Files(wanted) => {
-                let mut link = Link::start(account::current().await?);
-                let ended = files::list(&mut link, wanted).await;
-                link.close().await;
-                return ended;
-            }
-            Task::Send(wanted) => {
-                let mut link = Link::start(account::current().await?);
-                let ended = files::send(&mut link, wanted).await;
-                link.close().await;
-                return ended;
-            }
-            Task::Get(wanted) => {
-                let mut link = Link::start(account::current().await?);
-                let ended = files::get(&mut link, wanted).await;
-                link.close().await;
-                return ended;
-            }
+            Task::Add(wanted) => return with_link(async |link| add::run(link, wanted).await).await,
+            Task::Access(wanted) => return with_link(async |link| sharing::look(link, wanted).await).await,
+            Task::Share(wanted) => return with_link(async |link| sharing::give(link, wanted).await).await,
+            Task::Unshare(wanted) => return with_link(async |link| sharing::take(link, wanted).await).await,
+            Task::Fleets => return with_link(async |link| fleet::list(link).await).await,
+            Task::Fleet(task) => return with_link(async |link| fleet::one(link, task).await).await,
+            Task::Move(wanted) => return with_link(async |link| fleet::goes(link, wanted).await).await,
+            Task::Rename(wanted) => return with_link(async |link| fleet::renames(link, wanted).await).await,
+            Task::Remove(wanted) => return with_link(async |link| fleet::removes(link, wanted).await).await,
+            Task::Groups => return with_link(async |link| groups::list(link).await).await,
+            Task::Group(task) => return with_link(async |link| groups::one(link, task).await).await,
+            Task::Proposals => return with_link(async |link| groups::proposed(link).await).await,
+            Task::Agree(wanted) => return with_link(async |link| groups::answer(link, wanted, true).await).await,
+            Task::Refuse(wanted) => return with_link(async |link| groups::answer(link, wanted, false).await).await,
+            Task::Run(wanted) => return with_link(async |link| run::run(link, wanted).await).await,
+            Task::Files(wanted) => return with_link(async |link| files::list(link, wanted).await).await,
+            Task::Send(wanted) => return with_link(async |link| files::send(link, wanted).await).await,
+            Task::Get(wanted) => return with_link(async |link| files::get(link, wanted).await).await,
             Task::Scripts { json } => run::list(json).await?,
         }
         Ok(ExitCode::SUCCESS)

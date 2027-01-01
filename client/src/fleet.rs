@@ -236,6 +236,17 @@ impl Settings {
         self.0.is_empty()
     }
 
+    /// With one changed, or without it.
+    #[must_use]
+    pub fn with(&self, key: &str, setting: Option<Setting>) -> Self {
+        let mut all = self.0.clone();
+        match setting {
+            Some(setting) => drop(all.insert(key.to_owned(), setting)),
+            None => drop(all.remove(key)),
+        }
+        Self(all)
+    }
+
     /// Those said to let people do more, that `before` didn't say.
     #[must_use]
     pub fn looser_than(&self, before: &Self) -> Self {
