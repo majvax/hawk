@@ -28,6 +28,7 @@ Each release's section becomes its release notes (see
 - **The screen of a Windows PC without a graphics card**, such as a virtual machine or a server:
   it encodes with the processor, at up to 30 frames a second. Before, no picture came at all.
   When none comes from a machine, the dashboard and the app now say so after ten seconds.
+  The app on Windows shows machines there too: without a graphics card it only said it couldn't.
 - **Fixed:** an alert that waited for the relay could get lost on a slow connection, a file just
   sent wasn't in the dashboard's list until it was opened again, and a terminal as SYSTEM
   wasn't offered while the machine's default shell was chosen.

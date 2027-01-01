@@ -1,5 +1,6 @@
-//! Media Foundation on the graphics card, converted to a shared texture that
-//! Flutter draws (app/windows/runner/video_texture.cpp).
+//! Media Foundation, on the graphics card if there's one that can, converted
+//! to a shared texture that Flutter draws
+//! (app/windows/runner/video_texture.cpp).
 
 use std::ffi::c_void;
 use std::mem::ManuallyDrop;
@@ -20,6 +21,7 @@ use windows::Win32::System::Com::{
 };
 use windows::core::{Error, GUID, Interface, Result};
 
+use super::rgb::{Nv12, to_bgra};
 use super::{Picture, Pictures, Progress};
 
 /// Microsoft's H.264 decoder, on every Windows but the N editions.
@@ -121,11 +123,29 @@ struct Decoder {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     transform: IMFTransform,
+    /// Where the decoder puts a picture when the processor does it all, as in
+    /// most virtual machines. On a graphics card it brings its own.
+    sample: Option<IMFSample>,
+    on_card: bool,
     converter: Option<Converter>,
 }
 
+enum Converter {
+    Card(CardConverter),
+    Processor(ProcessorConverter),
+}
+
+/// The same as `CardConverter` without a card, for one size.
+struct ProcessorConverter {
+    texture: ID3D11Texture2D,
+    picture: RECT,
+    stride: usize,
+    rows: usize,
+    pixels: Vec<u8>,
+}
+
 /// From the decoder's YUV to a texture Flutter can draw, for one size.
-struct Converter {
+struct CardConverter {
     video: ID3D11VideoContext,
     device: ID3D11VideoDevice,
     enumerator: ID3D11VideoProcessorEnumerator,
@@ -135,6 +155,10 @@ struct Converter {
 
 impl Decoder {
     fn new() -> Result<Self> {
+        Self::open(true).or_else(|_| Self::open(false))
+    }
+
+    fn open(on_card: bool) -> Result<Self> {
         // SAFETY: plain calls into the system, each result checked; every
         // pointer is to something that outlives its call.
         unsafe {
@@ -143,7 +167,11 @@ impl Decoder {
                 None,
                 D3D_DRIVER_TYPE_HARDWARE,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                if on_card {
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT
+                } else {
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT
+                },
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut device),
@@ -154,21 +182,24 @@ impl Decoder {
             // The decoder uses the device from threads of its own.
             let _ = device.cast::<ID3D10Multithread>()?.SetMultithreadProtected(true);
 
-            let (mut token, mut manager) = (0, None);
-            MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
-            let manager = found(manager)?;
-            manager.ResetDevice(&device, token)?;
-
             let transform: IMFTransform = CoCreateInstance(&H264_DECODER, None, CLSCTX_INPROC_SERVER)?;
             // Pictures out as soon as they're in: the stream has nothing to
             // reorder.
             transform.GetAttributes()?.SetUINT32(&MF_LOW_LATENCY, 1)?;
-            transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
+            if on_card {
+                // Converting needs these, and a card may have neither.
+                let _: (ID3D11VideoDevice, ID3D11VideoContext) = (device.cast()?, context.cast()?);
+                let (mut token, mut manager) = (0, None);
+                MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+                let manager = found(manager)?;
+                manager.ResetDevice(&device, token)?;
+                transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize)?;
+            }
             let input = MFCreateMediaType()?;
             input.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             input.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)?;
             transform.SetInputType(0, &input, 0)?;
-            let decoder = Self { device, context, transform, converter: None };
+            let mut decoder = Self { device, context, transform, sample: None, on_card, converter: None };
             decoder.choose_output()?;
             decoder.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             decoder.transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
@@ -178,8 +209,8 @@ impl Decoder {
 
     /// NV12, at whatever size the stream turned out to be. Gives back the
     /// part of the buffer that's the picture.
-    fn choose_output(&self) -> Result<RECT> {
-        // SAFETY: as in `new`.
+    fn choose_output(&mut self) -> Result<RECT> {
+        // SAFETY: as in `open`.
         unsafe {
             for index in 0.. {
                 // Fails once there are no more.
@@ -188,6 +219,11 @@ impl Decoder {
                     continue;
                 }
                 self.transform.SetOutputType(0, &offered, 0)?;
+                if !self.on_card {
+                    let sample = MFCreateSample()?;
+                    sample.AddBuffer(&MFCreateMemoryBuffer(self.transform.GetOutputStreamInfo(0)?.cbSize)?)?;
+                    self.sample = Some(sample);
+                }
                 let mut aperture = MFVideoArea::default();
                 let bytes = std::slice::from_raw_parts_mut((&raw mut aperture).cast(), size_of::<MFVideoArea>());
                 if offered.GetBlob(&MF_MT_MINIMUM_DISPLAY_APERTURE, bytes, None).is_ok() {
@@ -203,7 +239,7 @@ impl Decoder {
     }
 
     fn decode(&mut self, picture: &Picture, progress: &Progress) -> Result<()> {
-        // SAFETY: as in `new`; the buffer is as long as what's copied to it.
+        // SAFETY: as in `open`; the buffer is as long as what's copied to it.
         unsafe {
             let length = u32::try_from(picture.data.len()).map_err(|_| Error::from(MF_E_BUFFERTOOSMALL))?;
             let buffer = MFCreateMemoryBuffer(length)?;
@@ -236,10 +272,18 @@ impl Decoder {
     /// None when the decoder wants more first.
     fn next_output(&mut self) -> Result<Option<IMFSample>> {
         loop {
-            let mut output = [MFT_OUTPUT_DATA_BUFFER::default()];
+            if let Some(sample) = &self.sample {
+                // What was in it has been shown by now, and it only takes a
+                // picture when it's empty.
+                // SAFETY: nothing else uses it.
+                unsafe { sample.GetBufferByIndex(0)?.SetCurrentLength(0)? };
+            }
+            let mut output =
+                [MFT_OUTPUT_DATA_BUFFER { pSample: ManuallyDrop::new(self.sample.clone()), ..Default::default() }];
             let mut status = 0;
             // SAFETY: with a device manager set, the decoder brings its own
-            // samples, and what it leaves in `output` is released here.
+            // samples, without one it has ours, and what's in `output` after
+            // is released here.
             let (result, sample) = unsafe {
                 let result = self.transform.ProcessOutput(0, &mut output, &mut status);
                 let [output] = output;
@@ -251,7 +295,11 @@ impl Decoder {
                 Err(error) if error.code() == MF_E_TRANSFORM_NEED_MORE_INPUT => return Ok(None),
                 Err(error) if error.code() == MF_E_TRANSFORM_STREAM_CHANGE => {
                     let picture = self.choose_output()?;
-                    self.converter = Some(Converter::new(&self.device, &self.context, picture)?);
+                    self.converter = Some(if self.on_card {
+                        Converter::Card(CardConverter::new(&self.device, &self.context, picture)?)
+                    } else {
+                        Converter::Processor(ProcessorConverter::new(&self.device, &self.transform, picture)?)
+                    });
                 }
                 Err(error) => return Err(error),
             }
@@ -259,15 +307,19 @@ impl Decoder {
     }
 
     fn show(&mut self, decoded: &IMFSample) -> Result<()> {
-        // SAFETY: as in `new`.
+        // SAFETY: as in `open`.
         unsafe {
-            let buffer: IMFDXGIBuffer = decoded.GetBufferByIndex(0)?.cast()?;
-            let mut texture = None;
-            buffer.GetResource(&ID3D11Texture2D::IID, (&raw mut texture).cast())?;
-            let texture: ID3D11Texture2D = found(texture)?;
-            let slice = buffer.GetSubresourceIndex()?;
-            let converter = self.converter.as_ref().ok_or_else(|| Error::from(MF_E_TRANSFORM_TYPE_NOT_SET))?;
-            converter.convert(&texture, slice)?;
+            let buffer = decoded.GetBufferByIndex(0)?;
+            match self.converter.as_mut().ok_or_else(|| Error::from(MF_E_TRANSFORM_TYPE_NOT_SET))? {
+                Converter::Card(converter) => {
+                    let buffer: IMFDXGIBuffer = buffer.cast()?;
+                    let mut texture = None;
+                    buffer.GetResource(&ID3D11Texture2D::IID, (&raw mut texture).cast())?;
+                    let texture: ID3D11Texture2D = found(texture)?;
+                    converter.convert(&texture, buffer.GetSubresourceIndex()?)?;
+                }
+                Converter::Processor(converter) => converter.convert(&self.context, &buffer)?,
+            }
             // Nothing else would send it to the card before Flutter draws it.
             self.context.Flush();
         }
@@ -275,14 +327,24 @@ impl Decoder {
     }
 }
 
-impl Converter {
-    /// Also makes the shared texture, and has Flutter use it from now on.
-    fn new(device: &ID3D11Device, context: &ID3D11DeviceContext, picture: RECT) -> Result<Self> {
-        let width = (picture.right - picture.left).unsigned_abs();
-        let height = (picture.bottom - picture.top).unsigned_abs();
-        // SAFETY: as in `Decoder::new`.
+fn size(picture: &RECT) -> (u32, u32) {
+    ((picture.right - picture.left).unsigned_abs(), (picture.bottom - picture.top).unsigned_abs())
+}
+
+/// A texture Flutter can open, which it isn't told of yet.
+struct Shared {
+    handle: HANDLE,
+    width: u32,
+    height: u32,
+    texture: ID3D11Texture2D,
+}
+
+impl Shared {
+    fn new(device: &ID3D11Device, picture: &RECT) -> Result<Self> {
+        let (width, height) = size(picture);
+        let mut texture = None;
+        // SAFETY: as in `Decoder::open`.
         unsafe {
-            let mut texture = None;
             device.CreateTexture2D(
                 &D3D11_TEXTURE2D_DESC {
                     Width: width,
@@ -303,7 +365,68 @@ impl Converter {
             )?;
             let texture = found(texture)?;
             let handle = texture.cast::<IDXGIResource>()?.GetSharedHandle()?;
+            Ok(Self { handle, width, height, texture })
+        }
+    }
 
+    /// Has Flutter use it from now on.
+    fn publish(self) {
+        let Self { handle, width, height, texture } = self;
+        let mut output = OUTPUT.lock().unwrap_or_else(PoisonError::into_inner);
+        let previous = output.surface.take().map(|surface| surface.texture);
+        output.surface = Some(Surface { handle, width, height, texture, _previous: previous });
+    }
+}
+
+impl ProcessorConverter {
+    /// Also makes the shared texture, and has Flutter use it from now on.
+    fn new(device: &ID3D11Device, transform: &IMFTransform, picture: RECT) -> Result<Self> {
+        let shared = Shared::new(device, &picture)?;
+        // SAFETY: as in `Decoder::open`.
+        let (whole, stride) = unsafe {
+            let chosen = transform.GetOutputCurrentType(0)?;
+            (chosen.GetUINT64(&MF_MT_FRAME_SIZE)?, chosen.GetUINT32(&MF_MT_DEFAULT_STRIDE))
+        };
+        #[allow(clippy::cast_possible_truncation)]
+        let (across, rows) = ((whole >> 32) as u32, whole as u32 as usize);
+        let texture = shared.texture.clone();
+        let pixels = vec![0; shared.width as usize * shared.height as usize * 4];
+        shared.publish();
+        Ok(Self { texture, picture, stride: stride.unwrap_or(across) as usize, rows, pixels })
+    }
+
+    fn convert(&mut self, context: &ID3D11DeviceContext, buffer: &IMFMediaBuffer) -> Result<()> {
+        let (width, _) = size(&self.picture);
+        // SAFETY: as in `Decoder::open`; the buffer is read while it's locked,
+        // and the texture is as large as `pixels`.
+        unsafe {
+            let (mut from, mut length) = (std::ptr::null_mut(), 0);
+            buffer.Lock(&mut from, None, Some(&mut length))?;
+            let whole = Nv12 {
+                bytes: std::slice::from_raw_parts(from, length as usize),
+                stride: self.stride,
+                rows: self.rows,
+                left: self.picture.left.unsigned_abs() as usize,
+                top: self.picture.top.unsigned_abs() as usize,
+            };
+            let done = to_bgra(&whole, width as usize, &mut self.pixels);
+            buffer.Unlock()?;
+            if !done {
+                return Err(MF_E_BUFFERTOOSMALL.into());
+            }
+            context.UpdateSubresource(&self.texture, 0, None, self.pixels.as_ptr().cast(), width * 4, 0);
+        }
+        Ok(())
+    }
+}
+
+impl CardConverter {
+    /// Also makes the shared texture, and has Flutter use it from now on.
+    fn new(device: &ID3D11Device, context: &ID3D11DeviceContext, picture: RECT) -> Result<Self> {
+        let (width, height) = size(&picture);
+        let shared = Shared::new(device, &picture)?;
+        // SAFETY: as in `Decoder::open`.
+        unsafe {
             let (video_device, video): (ID3D11VideoDevice, ID3D11VideoContext) = (device.cast()?, context.cast()?);
             let rate = DXGI_RATIONAL { Numerator: 60, Denominator: 1 };
             let enumerator = video_device.CreateVideoProcessorEnumerator(&D3D11_VIDEO_PROCESSOR_CONTENT_DESC {
@@ -335,7 +458,7 @@ impl Converter {
             video.VideoProcessorSetStreamAutoProcessingMode(&processor, 0, false);
             let mut target = None;
             video_device.CreateVideoProcessorOutputView(
-                &texture,
+                &shared.texture,
                 &enumerator,
                 &D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
                     ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
@@ -344,16 +467,13 @@ impl Converter {
                 Some(&mut target),
             )?;
             let target = found(target)?;
-            let mut output = OUTPUT.lock().unwrap_or_else(PoisonError::into_inner);
-            let previous = output.surface.take().map(|surface| surface.texture);
-            output.surface = Some(Surface { handle, width, height, texture, _previous: previous });
-            drop(output);
+            shared.publish();
             Ok(Self { video, device: video_device, enumerator, processor, target })
         }
     }
 
     fn convert(&self, texture: &ID3D11Texture2D, slice: u32) -> Result<()> {
-        // SAFETY: as in `Decoder::new`; the view handed over in `stream` is
+        // SAFETY: as in `Decoder::open`; the view handed over in `stream` is
         // released after the call.
         unsafe {
             let mut view = None;
@@ -394,7 +514,7 @@ mod tests {
     /// Red, green and blue at the middle of each of the picture's six
     /// columns, a little above the bottom.
     fn columns(device: &ID3D11Device, texture: &ID3D11Texture2D) -> Vec<[u8; 3]> {
-        // SAFETY: as in `Decoder::new`; what's read is within the picture.
+        // SAFETY: as in `Decoder::open`; what's read is within the picture.
         unsafe {
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             texture.GetDesc(&mut desc);
@@ -427,7 +547,7 @@ mod tests {
     ///     -pix_fmt yuv420p -tune zerolatency -colorspace bt709 -vf scale=out_color_matrix=bt709 \
     ///     -x264-params aud=1 bars.h264
     #[test]
-    #[ignore = "needs a graphics card, and a video in HAWK_TEST_VIDEO"]
+    #[ignore = "needs a video in HAWK_TEST_VIDEO"]
     fn decodes_into_a_texture_another_device_can_open() {
         let file = std::fs::read(std::env::var_os("HAWK_TEST_VIDEO").unwrap()).unwrap();
         let mut starts: Vec<_> = (0..file.len() - 4).filter(|at| file[*at..].starts_with(&[0, 0, 0, 1, 9])).collect();
@@ -440,14 +560,16 @@ mod tests {
         }
         drop(sender);
         let progress = Progress::default();
+        let start = Instant::now();
         decode(&pictures, &progress);
         let (failure, shown) = progress.with(|counts| (counts.failure.take(), counts.shown));
         assert_eq!(failure, None);
-        println!("{shown} of {} pictures", starts.len() - 1);
+        let each = start.elapsed().as_secs_f64() * 1000.0 / f64::from(shown);
+        println!("{shown} of {} pictures, {each:.2} ms each", starts.len() - 1);
 
         let output = OUTPUT.lock().unwrap();
         let surface = output.surface.as_ref().unwrap();
-        // SAFETY: as in `Decoder::new`.
+        // SAFETY: as in `Decoder::open`.
         let (ours, theirs) = unsafe {
             let ours = columns(&surface.texture.GetDevice().unwrap(), &surface.texture);
             let mut other = None;

@@ -278,7 +278,7 @@ jobs:
       - run: flutter build windows --release
       - name: It keeps secrets for this user
         shell: bash
-        # The decoder's test wants a graphics card and a video.
+        # The decoder's test wants a video.
         run: |
           CARGO_TARGET_DIR=build/rust cargo test --locked --release -p hawk-bridge -- \
             --include-ignored --skip video::windows

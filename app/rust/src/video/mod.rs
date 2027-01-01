@@ -27,6 +27,8 @@ use linux as platform;
 mod none;
 #[cfg(any(target_os = "android", test))]
 mod pace;
+#[cfg(any(windows, test))]
+mod rgb;
 #[cfg(not(any(windows, target_os = "android", target_os = "linux")))]
 use none as platform;
 
