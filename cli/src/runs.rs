@@ -181,6 +181,7 @@ impl Runs {
                 None
             }
             KeyCode::Char('m') => Some(Effect::AskRuns),
+            KeyCode::Char('s') => Some(Effect::Schedules),
             _ if is_back(key) => Some(Effect::None),
             _ => None,
         }
@@ -228,7 +229,7 @@ impl Runs {
             Some(Open { sure: Some(_), .. }) => hints(&[("y", "yes"), ("n", "no")]),
             Some(open) if open.past.is_left() => hints(&[("↑ ↓", "scroll"), ("d", "take it back"), ("Esc", "back")]),
             Some(_) => hints(&[("↑ ↓", "scroll"), ("d", "delete the relay's copy"), ("Esc", "back")]),
-            None => hints(&[("Enter", "open"), ("m", "ask the machines too"), ("Esc", "back")]),
+            None => hints(&[("Enter", "open"), ("m", "ask the machines too"), ("s", "schedules"), ("Esc", "back")]),
         }
     }
 }

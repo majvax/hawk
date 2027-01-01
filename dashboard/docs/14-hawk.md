@@ -326,7 +326,7 @@ Updated 14 packages in 3.2 s
 `Ctrl+C` stops the script on the machines. If the connection drops, they go on, and `hawk` picks
 up where it was; it stops waiting for a machine that's gone for two minutes.
 
-To run one on a schedule, use the dashboard or the app for now.
+To have one run by itself, give it a [schedule](#on-a-schedule).
 
 ### When a machine is off
 
@@ -367,6 +367,50 @@ In the full window, `h` has the same. `Enter` opens one, `d` takes it back or de
 `m` asks the machines.
 
 ![What was sent before: a script that still waits for one of its four machines, and under it the earlier ones, with how they went](images/hawk-history.png)
+
+### On a schedule
+
+```
+hawk schedule new web-1 web-2 db backup.sh --every day --at 03:00
+hawk schedule new --tag server update.sh --every mon,thu --at 04:30 --as system
+```
+
+The machines keep the schedule and run the script themselves, by their own clocks, also while
+you're signed out or your relay is down. So they have to be **on** when you make, change or remove
+one, and you need [*Schedules*](/docs/using#on-a-schedule) on them.
+
+| `--every` | Runs |
+|---|---|
+| `day`, `weekday` | Every day, or Monday to Friday |
+| `mon,thu` | On those days of the week |
+| `month` | Once a month: on the first, or with `--day 15` on that day. In a month that's shorter, on its last |
+| `hour`, `6h` | Every hour, or every 2, 3, 4, 6, 8 or 12, counted from midnight. `--at :30` is the minute |
+
+It's at 03:00 unless you add `--at`. A turn that comes while a machine is off runs once it's back;
+`--skip-missed` leaves it out. What to run, on which machines and as whom is said as for
+[`hawk run`](#run-a-script).
+
+`hawk schedules` lists them, also those made in the dashboard or the app:
+
+```
+SCHEDULE  NAME            WHEN                            MACHINES      NEXT              LAST
+1f09ce52  Nightly backup  Every day at 03:00              3 machines    2027-03-02 03:00  1 failed, 2 done
+77ab03de  Renew certs     On day 1 of the month at 04:00  web-1, web-2  2027-04-01 04:00  2 done
+```
+
+| | |
+|---|---|
+| `hawk schedule show "Nightly backup"` | When it's next and how it went last on each machine, and its script |
+| `hawk schedule change "Nightly backup" --at 04:00` | Changes that and keeps the rest. `--script FILE`, `--add` and `--drop` a machine, and everything a new one takes |
+| `hawk schedule pause`, `resume` | Keeps it without running it, until you resume it |
+| `hawk schedule remove` | Removes it. How it went before stays |
+
+What it printed is with [what ran before](#what-ran-before): `hawk runs show "Nightly backup"`.
+
+In the full window, they're behind `h` and then `s`. `n` makes one for the machines that are ticked,
+and `Enter` opens one, to change, pause or remove it, or to see its last run on a machine.
+
+![Three schedules: how often each runs, on which machines, how it went the last time, and when it's next](images/hawk-schedules.png)
 
 ## Files
 

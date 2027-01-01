@@ -14,8 +14,9 @@ administrator. `hawk` holds an account's key, so it must not run there.
 | `src/screen.rs` | `hawk` alone: the machines on one screen |
 | `src/shell.rs` | A terminal on a machine, in this one |
 | `src/run.rs` | `hawk run`: which machines, what to run, and showing it |
-| `src/runner.rs` | One script on several machines, or what they ran before: what's said and heard, without a network |
+| `src/runner.rs` | One script on several machines, or a question to them: what's said and heard, without a network |
 | `src/history.rs`, `src/runs.rs` | What ran before, and what waits for machines that are off: `hawk runs`, and the same on a screen |
+| `src/schedules.rs`, `src/schedule_page.rs`, `src/schedule_form.rs` | Scripts that run by themselves: `hawk schedule`, and the same on a screen |
 | `src/results.rs` | What they said, the same together, as on the dashboard |
 | `src/page.rs`, `src/pick.rs` | In the full window: a machine's page, and choosing a script |
 | `src/health.rs`, `src/activity.rs` | How a machine is doing, as it says, and what happened on it, as the relay does |

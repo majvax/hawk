@@ -32,12 +32,16 @@ const BYTES_PER_SECOND: u64 = 512 * 1024;
 /// One machine that's busy with another script: when it's worth saying.
 const WORTH_SAYING: Duration = Duration::from_secs(3);
 
+/// How long one may take, unless they say.
+pub const MINUTES: u32 = 10;
+
 /// The kinds, in the order they're tried.
 pub const LANGUAGES: [(&str, &str); 4] =
     [("shell", "shell"), ("powershell", "Windows PowerShell"), ("pwsh", "PowerShell 7"), ("cmd", "Command Prompt")];
 
+/// A script, and the machines it's for.
 #[derive(Debug, Default, clap::Args)]
-pub struct Wanted {
+pub struct Chosen {
     /// The machines, by name or the start of one, then the script's file ("-" reads it from stdin)
     #[arg(value_name = "MACHINES… FILE")]
     words: Vec<String>,
@@ -58,10 +62,19 @@ pub struct Wanted {
     account: Option<String>,
     /// What it's written in, if its name doesn't tell
     #[arg(long, value_parser = LANGUAGES.map(|(id, _)| id))]
-    language: Option<String>,
+    pub language: Option<String>,
     /// How long it may take on each [default: 10]
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1440))]
-    minutes: Option<u32>,
+    pub minutes: Option<u32>,
+    /// Don't ask first about the machines of --tag or --all
+    #[arg(short, long)]
+    yes: bool,
+}
+
+#[derive(Debug, Default, clap::Args)]
+pub struct Wanted {
+    #[command(flatten)]
+    chosen: Chosen,
     /// Leave it on the relay for machines that are off, to run if they're back within this long: 1d, 3d or 1w
     #[arg(long, value_name = "TIME")]
     wait: Option<String>,
@@ -71,9 +84,18 @@ pub struct Wanted {
     /// For programs to read
     #[arg(long)]
     json: bool,
-    /// Don't ask before running it on the machines of --tag or --all
-    #[arg(short, long)]
-    yes: bool,
+}
+
+impl Chosen {
+    /// Each once.
+    pub fn targets<'a>(&self, machines: &'a [Machine]) -> Result<Vec<&'a Machine>, String> {
+        targets(machines, &self.words, &self.tag, self.all)
+    }
+
+    /// As it goes to the machines. `saved` is the script's own, if it has one.
+    pub fn account(&self, saved: Option<String>) -> String {
+        self.account.as_deref().map(crate::shell::account).or(saved).unwrap_or_else(|| "user".into())
+    }
 }
 
 impl Wanted {
@@ -83,7 +105,8 @@ impl Wanted {
             What::Command(text) => (Some(text), None),
             What::Saved(name) => (None, Some(name)),
         };
-        Self { words: machines, command, saved, wait: wait.map(str::to_owned), ..Self::default() }
+        let chosen = Chosen { words: machines, command, saved, ..Chosen::default() };
+        Self { chosen, wait: wait.map(str::to_owned), ..Self::default() }
     }
 }
 
@@ -94,7 +117,7 @@ pub enum What {
 }
 
 /// One that the account keeps on the relay.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Saved {
     #[serde(default)]
     pub name: String,
@@ -131,12 +154,12 @@ pub fn language_name(id: &str) -> &str {
 
 /// What to run, as far as it's known without the machines.
 #[derive(Debug)]
-struct Script {
-    text: String,
-    name: String,
-    language: Option<String>,
-    minutes: Option<u32>,
-    account: Option<String>,
+pub struct Script {
+    pub text: String,
+    pub name: String,
+    pub language: Option<String>,
+    pub minutes: Option<u32>,
+    pub account: Option<String>,
 }
 
 /// By the end of the file's name.
@@ -149,7 +172,7 @@ fn language_of(path: &str) -> Option<&'static str> {
     }
 }
 
-async fn script(wanted: &mut Wanted, api: &Api, identity: &Identity) -> Result<Script, String> {
+async fn read(wanted: &mut Chosen, api: &Api, identity: &Identity) -> Result<Script, String> {
     if let Some(text) = wanted.command.take() {
         return Ok(Script { name: name_of(&text), text, language: None, minutes: None, account: None });
     }
@@ -161,18 +184,23 @@ async fn script(wanted: &mut Wanted, api: &Api, identity: &Identity) -> Result<S
         return Ok(Script { text: script, name, language, minutes, account });
     }
     let path = wanted.words.pop().ok_or("say on which machines, and then the script's file. `hawk run --help` has more")?;
+    from_file(&path).map_err(|why| format!("the script's file comes last, and {why}"))
+}
+
+/// A file, or stdin if it's "-".
+pub fn from_file(path: &str) -> Result<Script, String> {
     let text = if path == "-" {
         let mut text = Vec::new();
         std::io::stdin().lock().read_to_end(&mut text).map(|_| text)
     } else {
-        std::fs::read(&path)
+        std::fs::read(path)
     };
-    let text = text.map_err(|error| format!("the script's file comes last, and {path} can't be read: {error}"))?;
+    let text = text.map_err(|error| format!("{path} can't be read: {error}"))?;
     let text = String::from_utf8(text).map_err(|_| format!("{path} isn't text"))?;
-    let name = std::path::Path::new(&path).file_name().filter(|_| path != "-");
+    let name = std::path::Path::new(path).file_name().filter(|_| path != "-");
     let name = name.map_or_else(|| name_of(&text), |name| name.to_string_lossy().chars().take(60).collect());
     // Its first line says what runs it, and only there does that count.
-    let language = if text.starts_with("#!") { Some("shell") } else { language_of(&path) };
+    let language = if text.starts_with("#!") { Some("shell") } else { language_of(path) };
     Ok(Script { text, name, language: language.map(str::to_owned), minutes: None, account: None })
 }
 
@@ -199,7 +227,7 @@ fn targets<'a>(machines: &'a [Machine], names: &[String], tags: &[String], all: 
 }
 
 /// The first kind that all of those run.
-fn guessed<'a>(kinds: impl Iterator<Item = &'a [String]>) -> Result<&'static str, String> {
+pub fn guessed<'a>(kinds: impl Iterator<Item = &'a [String]>) -> Result<&'static str, String> {
     let on: Vec<_> = kinds.filter(|kinds| !kinds.is_empty()).collect();
     let all = |id: &str| on.iter().all(|kinds| kinds.iter().any(|one| one == id));
     LANGUAGES.iter().map(|(id, _)| *id).find(|id| all(id)).ok_or_else(|| {
@@ -209,7 +237,7 @@ fn guessed<'a>(kinds: impl Iterator<Item = &'a [String]>) -> Result<&'static str
 
 /// The kinds a machine runs, now or once it's back, or why it doesn't get
 /// any. `boxes` is where to leave one for those that are off, if it may wait.
-fn kinds<'a>(machine: &'a Machine, boxes: Option<&'a HashMap<String, Mailbox>>) -> Result<&'a [String], String> {
+pub fn kinds<'a>(machine: &'a Machine, boxes: Option<&'a HashMap<String, Mailbox>>) -> Result<&'a [String], String> {
     if machine.fleet.is_none() {
         Err("it hasn't been added to a fleet yet".into())
     } else if !machine.permissions.has_as_any(may::SCRIPTS) {
@@ -227,7 +255,7 @@ fn kinds<'a>(machine: &'a Machine, boxes: Option<&'a HashMap<String, Mailbox>>) 
 }
 
 /// Why a machine can't be sent it.
-fn unable(machine: &Machine, kinds: Result<&[String], String>, language: &str, account: &str) -> Option<String> {
+pub fn unable(machine: &Machine, kinds: Result<&[String], String>, language: &str, account: &str) -> Option<String> {
     let has = |permission: String| machine.permissions.has(&permission);
     let kinds = match kinds {
         Ok(kinds) => kinds,
@@ -260,59 +288,79 @@ pub async fn ask(question: String) -> Option<String> {
     tokio::task::spawn_blocking(ask).await.ok()?
 }
 
+/// What to run, if machines take one like that.
+pub async fn script(chosen: &mut Chosen, api: &Api, identity: &Identity) -> Result<Script, String> {
+    let script = read(chosen, api, identity).await?;
+    fits(&script.text).map(|()| script)
+}
+
+pub fn fits(script: &str) -> Result<(), String> {
+    if script.trim().is_empty() {
+        Err("the script is empty".into())
+    } else if script.len() > MAX_SCRIPT {
+        Err("the script is too long: machines take 64 KB".into())
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether the relay keeps copies of the results, for the dashboard and the
+/// app too.
+pub async fn keeps_copies(api: &Api) -> Result<bool, String> {
+    match api.get::<Value>("/api/account/results").await {
+        Ok(_) => Ok(true),
+        Err(ApiError::Refused { .. }) => Ok(false),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Names the machines of a tag, or all of them, before it's done. False if
+/// they'd rather not.
+pub async fn sure_of(chosen: &Chosen, does: &str, name: &str, able: &[&Machine]) -> Result<bool, String> {
+    if !chosen.all && chosen.tag.is_empty() || chosen.yes || able.is_empty() {
+        return Ok(true);
+    }
+    let names = able.iter().map(|machine| {
+        let name = clean(&machine.name);
+        if machine.online { name } else { format!("{name} (off, once it's back)") }
+    });
+    let question = format!("{does} {} on {}: {}? [y/N] ", clean(name), count(able.len()), names.collect::<Vec<_>>().join(", "));
+    let answer = ask(question).await.ok_or("nobody is there to ask whether that's for all of those: add --yes")?;
+    Ok(matches!(answer.to_lowercase().as_str(), "y" | "yes"))
+}
+
 pub async fn run(link: &mut Link, mut wanted: Wanted) -> Result<ExitCode, String> {
-    let script = script(&mut wanted, &link.api, &link.identity).await?;
-    if script.text.trim().is_empty() {
-        return Err("the script is empty".into());
-    }
-    if script.text.len() > MAX_SCRIPT {
-        return Err("the script is too long: machines take 64 KB".into());
-    }
+    let chosen = &mut wanted.chosen;
+    let script = script(chosen, &link.api, &link.identity).await?;
     link.ready().await?;
     let until = wanted.wait.as_deref().map(history::waits).transpose()?;
     let all = link.machines.clone();
-    let machines = targets(&all, &wanted.words, &wanted.tag, wanted.all)?;
+    let machines = chosen.targets(&all)?;
     let boxes = match until {
         Some(_) if machines.iter().any(|machine| !machine.online) => Some(history::mailboxes(link, &machines).await?),
         Some(_) => Some(HashMap::new()),
         None => None,
     };
     let takes: Vec<_> = machines.into_iter().map(|machine| (machine, kinds(machine, boxes.as_ref()))).collect();
-    let language = match wanted.language.clone().or(script.language) {
+    let language = match chosen.language.clone().or(script.language) {
         Some(language) => language,
         None => guessed(takes.iter().filter_map(|(_, kinds)| kinds.as_deref().ok()))?.to_owned(),
     };
-    let account = wanted.account.as_deref().map(crate::shell::account).or(script.account).unwrap_or_else(|| "user".into());
+    let account = chosen.account(script.account);
     let alone = takes.len() == 1;
     let takes: Vec<(&Machine, Option<String>)> =
         takes.into_iter().map(|(machine, kinds)| (machine, unable(machine, kinds, &language, &account))).collect();
 
     let able: Vec<_> = takes.iter().filter(|(_, why)| why.is_none()).map(|(machine, _)| *machine).collect();
-    if (wanted.all || !wanted.tag.is_empty()) && !wanted.yes && !able.is_empty() {
-        let names = able.iter().map(|machine| {
-            let name = clean(&machine.name);
-            if machine.online { name } else { format!("{name} (off, once it's back)") }
-        });
-        let names = names.collect::<Vec<_>>().join(", ");
-        let question = format!("Run {} on {}: {names}? [y/N] ", clean(&script.name), count(able.len()));
-        match ask(question).await {
-            None => return Err("nobody is there to ask whether to run it on all of those: add --yes".into()),
-            Some(answer) if !matches!(answer.to_lowercase().as_str(), "y" | "yes") => return Ok(ExitCode::FAILURE),
-            Some(_) => {}
-        }
+    if !sure_of(chosen, "Run", &script.name, &able).await? {
+        return Ok(ExitCode::FAILURE);
     }
-    // A copy of the results on the relay, for the dashboard and the app too,
-    // unless it keeps none.
-    let keeps = match link.api.get::<Value>("/api/account/results").await {
-        Ok(_) => true,
-        Err(ApiError::Refused { .. }) => false,
-        Err(error) => return Err(error.to_string()),
-    };
+    let keeps = keeps_copies(&link.api).await?;
     let order = Order {
         id: random::<16>().iter().map(|byte| format!("{byte:02x}")).collect(),
         name: script.name,
         language,
-        minutes: wanted.minutes.or(script.minutes).unwrap_or(10),
+        minutes: chosen.minutes.or(script.minutes).unwrap_or(MINUTES),
         account,
         script: script.text,
     };
@@ -479,7 +527,8 @@ impl<'a> Driver<'a> {
             if alone && !told && !quiet && started.elapsed() > WORTH_SAYING {
                 told = self.say_why_it_waits();
             } else if !alone && !quiet && asking.is_none() {
-                self.progress.show(Some(summary(&[self.runner.results(), self.others.clone()].concat())));
+                let how = self.runner.waits_for().unwrap_or_else(|| summary(&[self.runner.results(), self.others.clone()].concat()));
+                self.progress.show(Some(how));
             }
         }
         Ok(false)

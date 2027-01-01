@@ -497,7 +497,8 @@ opens what every machine printed, as for a script you sent.
 **Change** opens it in the form again. Machines you untick there lose it. One
 that's off keeps what it had: change it again when it's back. **Pause** keeps the
 schedule but doesn't run it, and **Remove** takes it off the machines, not what
-it already printed.
+it already printed. From a terminal, [`hawk schedule`](/docs/hawk#on-a-schedule)
+does the same.
 
 - **By each machine's own clock.** 03:00 is 03:00 where the machine is.
 - **It doesn't wake a machine.** One that was off or asleep runs it once when
