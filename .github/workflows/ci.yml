@@ -103,11 +103,15 @@ jobs:
         shell: msys2 {0}
         run: |
           cmake -S agent/windows -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_RUNTIME_OUTPUT_DIRECTORY="$PWD/out"
-          cmake --build build --target all hawk-folder-test hawk-alerts-test hawk-inventory-test hawk-scripts-test hawk-accounts-test hawk-fleet-test hawk-access-test hawk-hub-test hawk-config-test
+          cmake --build build --target all hawk-folder-test hawk-picture-test hawk-alerts-test hawk-inventory-test hawk-scripts-test hawk-accounts-test hawk-fleet-test hawk-access-test hawk-hub-test hawk-config-test
           ./out/hawk-agent.exe --version
       - name: Folders unpack, and only where they should
         run: |
           ./out/hawk-folder-test.exe
+          if ($LASTEXITCODE) { throw 'failed' }
+      - name: Pictures are converted without a graphics card
+        run: |
+          ./out/hawk-picture-test.exe
           if ($LASTEXITCODE) { throw 'failed' }
       - name: Alerts fire when they should
         run: |

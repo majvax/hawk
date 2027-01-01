@@ -535,14 +535,16 @@ int main(int argc, char* argv[]) {
                 return EXIT_FAILURE;
             }
             encoder_ready = true;
-            spdlog::info("capture: hardware H.264 encoder ready ({}x{}, turned {}°, {} kbps, {} fps)", last_frame->width,
-                         last_frame->height, last_frame->quarter_turns * 90, encoding.bitrate_bps / 1000, encoding.fps);
+            frame_interval = std::chrono::microseconds{1'000'000 / encoder.fps()};
+            spdlog::info("capture: H.264 encoder ready, with the {} ({}x{}, turned {}°, {} kbps, {} fps)",
+                         encoder.uses_processor() ? "processor" : "graphics card", last_frame->width,
+                         last_frame->height, last_frame->quarter_turns * 90, encoding.bitrate_bps / 1000, encoder.fps());
         }
 
         const auto now = std::chrono::steady_clock::now();
         const auto timestamp = std::chrono::duration_cast<std::chrono::microseconds>(now - stream_start);
 
-        auto packets = encoder.encode(last_frame->texture, timestamp);
+        auto packets = encoder.encode(last_frame->texture, timestamp, frame.has_value());
         if (!packets.has_value()) {
             spdlog::error("capture: encode failed: {}", capture::to_string(packets.error()));
             return EXIT_FAILURE;

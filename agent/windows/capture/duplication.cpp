@@ -5,6 +5,8 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 
+#include <spdlog/spdlog.h>
+
 #include <array>
 #include <cstdint>
 #include <format>
@@ -197,6 +199,15 @@ std::expected<void, CaptureError> DesktopDuplicator::open(std::string_view displ
         hresult = D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, device_flags, feature_levels.data(),
                           static_cast<UINT>(feature_levels.size()), D3D11_SDK_VERSION, &impl_->device,
                           &obtained_level, &impl_->context);
+        if (FAILED(hresult)) {
+            // No graphics card, as in most virtual machines: Windows draws
+            // with the processor then, and H264Encoder encodes with it.
+            spdlog::info("capture: no graphics card that handles video (HRESULT 0x{:08X})",
+                         static_cast<std::uint32_t>(hresult));
+            hresult = D3D11CreateDevice(adapter, D3D_DRIVER_TYPE_UNKNOWN, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                                        feature_levels.data(), static_cast<UINT>(feature_levels.size()),
+                                        D3D11_SDK_VERSION, &impl_->device, &obtained_level, &impl_->context);
+        }
     }
     release(adapter);
     if (FAILED(hresult)) {
