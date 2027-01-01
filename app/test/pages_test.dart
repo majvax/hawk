@@ -846,6 +846,49 @@ void main() {
     expect(find.text('Turn the sound off'), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('a machine that\'s gone while in use is said, but not to who removed it', (tester) async {
+    final gone = find.textContaining('You can\'t use Living room PC any more');
+    final client = await open(tester, phone, few);
+    final others = [
+      for (final machine in few)
+        if (machine.name != 'Living room PC') machine,
+    ];
+    client.events.add(AppEvent.machines(machines: others));
+    await tester.pumpAndSettle();
+    expect(gone, findsNothing); // it wasn't in use
+
+    Future<void> use() async {
+      client.events.add(AppEvent.machines(machines: few));
+      await tester.pumpAndSettle();
+      await press(tester, 'Living room PC');
+    }
+
+    await use();
+    client.events.add(AppEvent.machines(machines: others));
+    await tester.pumpAndSettle();
+    await picture(tester, 'machine-gone');
+    expect(gone, findsOneWidget);
+    await press(tester, 'OK');
+    expect(gone, findsNothing);
+
+    await use();
+    await press(tester, 'CONNECT');
+    client.events.add(const AppEvent.machines(machines: []));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Disconnect').first);
+    await tester.pumpAndSettle();
+    expect(gone, findsOneWidget);
+    expect(find.text('No machines yet'), findsOneWidget);
+
+    await use();
+    final id = few.firstWhere((machine) => machine.name == 'Living room PC').id;
+    removing.add(id);
+    addTearDown(() => removing.remove(id));
+    client.events.add(AppEvent.machines(machines: others));
+    await tester.pumpAndSettle();
+    expect(gone, findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('the clipboard, both ways', (tester) async {
     String? mine = 'from here';
     tester.binding.defaultBinaryMessenger
