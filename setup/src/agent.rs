@@ -727,6 +727,7 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     clean_leftovers();
     secure_data_dir(report)?;
     let is_new = read_checked(&config_path())?.is_none();
+    let before = machine_id();
     let mut config = read_config()?;
     let relay_text = options.relay.clone().or_else(|| agent_config::relay_url(&config));
     let Some(relay_text) = relay_text else {
@@ -842,7 +843,7 @@ pub fn install(options: InstallOptions, report: &Report) -> Result<(), String> {
     clean_leftovers_soon();
 
     report.step(if code.is_some() { "Enrolling" } else { "Connecting" });
-    watch(&version, code.as_deref(), options.wait, report)
+    watch(&version, code.as_deref(), before.as_deref(), options.wait, report)
 }
 
 fn existing_pins() -> Vec<String> {
@@ -853,9 +854,23 @@ fn existing_pins() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Which machine this PC is for its relay.
+fn machine_id() -> Option<String> {
+    let text = read_checked(&data_dir().join("machine.txt")).ok()??;
+    text.lines().next().map(str::to_owned)
+}
+
 /// Follows the service's status until it's connected (and enrolled, when
-/// a code was given), it fails for good, or `wait` runs out.
-fn watch(version: &str, code: Option<&str>, wait: Duration, report: &Report) -> Result<(), String> {
+/// a code was given), it fails for good, or `wait` runs out. `before` is the
+/// machine this PC was: another one is new, also if it's connected already by
+/// the time this looks.
+fn watch(
+    version: &str,
+    code: Option<&str>,
+    before: Option<&str>,
+    wait: Duration,
+    report: &Report,
+) -> Result<(), String> {
     let enrolling = code.is_some();
     let deadline = Instant::now() + wait;
     let mut last = String::new();
@@ -865,7 +880,7 @@ fn watch(version: &str, code: Option<&str>, wait: Duration, report: &Report) -> 
         {
             last = status.state.clone();
             match status.state.as_str() {
-                "enrolled" => {
+                "enrolled" | "connected" if enrolling && before != Some(&status.detail) => {
                     report.ok("Enrolled. The machine is in your dashboard: open it there to check its key.");
                     return Ok(());
                 }
