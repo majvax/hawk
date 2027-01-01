@@ -4294,6 +4294,34 @@ void main() {
     expect(client.calls, ['show the screen of Living room PC']);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  testWidgets('a screen that never comes is explained', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('hawk/video'), (_) async => 1);
+    final client = await open(tester, desktop, [machine('Living room PC')]);
+    await press(tester, 'Living room PC');
+    await press(tester, 'CONNECT');
+    client.events.add(
+      const AppEvent.watching(
+        permissions: owners,
+        shell: true,
+        clipboard: true,
+        pictures: true,
+        files: true,
+        metrics: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    final late = find.textContaining('still hasn\'t sent a picture');
+    await tester.pump(const Duration(seconds: 9));
+    expect(late, findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    expect(late, findsOneWidget);
+    const stats = Stats(received: 60, shown: 60, kbps: 8200, decodeMs: 1.2, roundTripMs: 24);
+    client.events.add(const AppEvent.stats(stats: stats));
+    await tester.pump();
+    await tester.pump();
+    expect(late, findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('beside the screen: a terminal, then its health', (tester) async {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('hawk/video'), (_) async => 1);
     final client = await open(tester, desktop, few);
