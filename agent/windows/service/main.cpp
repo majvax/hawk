@@ -281,7 +281,8 @@ struct glz::meta<PongMessage> {
 template <>
 struct glz::meta<ProofMessage> {
     using T                     = ProofMessage;
-    static constexpr auto value = object("type", &T::type, "signature", &T::signature);
+    static constexpr auto value = object("type", &T::type, "signature", &T::signature,
+                                         "key_signature", &T::key_signature);
 };
 
 template <>
@@ -307,6 +308,22 @@ struct glz::meta<UpdateStatusMessage> {
 };
 
 namespace {
+
+// A field that's missing above is left out of the message without a word.
+template <typename T>
+constexpr bool kAllThere = glz::reflect<T>::size == glz::detail::count_members<T>;
+static_assert(kAllThere<HelloMessage> &&
+              kAllThere<AudioDeviceEntry> &&
+              kAllThere<AudioDevicesReply> &&
+              kAllThere<GoingDownMessage> &&
+              kAllThere<QualityMessage> &&
+              kAllThere<DisplayEntry> &&
+              kAllThere<DisplaysMessage> &&
+              kAllThere<PongMessage> &&
+              kAllThere<ProofMessage> &&
+              kAllThere<RelayCommand> &&
+              kAllThere<MailboxMessage> &&
+              kAllThere<UpdateStatusMessage>);
 
 // Bundles everything ServiceCtrlHandlerEx needs so it can be reached through
 // RegisterServiceCtrlHandlerExW's lpContext parameter instead of through
