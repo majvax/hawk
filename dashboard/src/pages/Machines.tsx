@@ -1,9 +1,10 @@
 // The machines: all of them, one's own page, or the open one.
 import { type JSX, useEffect, useState } from "react";
 
-import { type EnrollmentCode, formatTime } from "../api.js";
+import { type EnrollmentCode, formatTime, getRecommended } from "../api.js";
 import { useAlerts } from "../analytics/useAlerts.js";
 import type { Machine } from "../protocol.js";
+import { PROFILES, type Profile, type Said, ownOf } from "../recommended.js";
 import { docsUrl, relayHost } from "../relay.js";
 import { createEnrollment } from "../security/e2e.js";
 import type { Identity } from "../security/keys.js";
@@ -14,12 +15,14 @@ import { AlertToasts, AlertsDialog } from "./Alerts.js";
 import { MachinePage } from "./MachinePage.js";
 import { MachinesHome } from "./MachinesHome.js";
 import { OperatorsSeeMachine } from "./OperatorsSee.js";
+import { ProfilePicker } from "./ProfilePicker.js";
 import { type Part, Session, type Tool, partsOf } from "./Session.js";
 
 // a script or a terminal.
-function installCommand(enrollment: EnrollmentCode, program = "hawk-setup install agent"): string {
+function installCommand(enrollment: EnrollmentCode, profile: Profile, program = "hawk-setup install agent"): string {
   const pin = enrollment.relayPin === null ? "" : ` --pin ${enrollment.relayPin}`;
-  return `${program} --relay ${relayHost()}${pin} --code ${enrollment.code}`;
+  const is = profile === PROFILES[0] ? "" : ` --profile ${profile.name}`;
+  return `${program} --relay ${relayHost()}${pin} --code ${enrollment.code}${is}`;
 }
 
 export function MachinesPage({
@@ -159,6 +162,11 @@ export function Enrollment({
   into?: string;
   onDone: () => void;
 }): JSX.Element {
+  const [profile, setProfile] = useState<Profile>(PROFILES[0]!);
+  const [byRelay, setByRelay] = useState<Said>({});
+  useEffect(() => {
+    getRecommended().then(setByRelay, () => {});
+  }, []);
   return (
     <div className="enroll" role="region" aria-label="Add a machine">
       <div className="block-head">
@@ -189,11 +197,18 @@ export function Enrollment({
         </li>
         <li>
           <span>
+            What the machine is for. It fills in what it allows from the start, in the file and the commands below. Someone at
+            the machine can change all of it.
+          </span>
+          <ProfilePicker value={profile.name} onPick={(next) => next !== undefined && setProfile(next)} />
+        </li>
+        <li>
+          <span>
             On the PC, put this file in the same folder as <span className="mono">hawk-setup.exe</span> from the
             release, and run it: the values below are filled in. Until the code is used or expires, whoever has the
             file can add a machine to your fleet.
           </span>
-          <button type="button" className="btn btn-primary" onClick={() => saveSetupFile(enrollment, relayHost())}>
+          <button type="button" className="btn btn-primary" onClick={() => saveSetupFile(enrollment, relayHost(), ownOf(profile, byRelay))}>
             Save the setup file
           </button>
           <span className="field-hint">
@@ -217,12 +232,11 @@ export function Enrollment({
           <span className="field-hint">
             Or from an elevated terminal, for a script or a PC without a screen:
           </span>
-          <CodeBlock value={installCommand(enrollment)} />
+          <CodeBlock value={installCommand(enrollment, profile)} />
           <span className="field-hint">
-            On Linux, in the folder with <code>hawk-agent</code>. Shells and files are off unless you add{" "}
-            <code>--shell on</code>, <code>--files on</code>:
+            On Linux, in the folder with <code>hawk-agent</code>:
           </span>
-          <CodeBlock value={installCommand(enrollment, "sudo ./hawk-agent install")} />
+          <CodeBlock value={installCommand(enrollment, profile, "sudo ./hawk-agent install")} />
           {enrollment.relayPin !== null && (
             <span className="field-hint">
               The pin makes the machine accept only this relay's TLS key, even from a certificate it would otherwise

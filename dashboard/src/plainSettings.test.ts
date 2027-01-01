@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 
 import { type MachineRules, rulesText } from "./analytics/machineAlerts.js";
 import { type ConfigSetting, type SettingValue, parseConfig } from "./machineConfig.js";
-import { ALLOWS, DECIDES, UPDATES, advancedOf, decidedBy, fromText, optionsOf, shownOf, warningOf } from "./plainSettings.js";
+import { ALLOWS, DECIDES, UPDATES, advancedOf, decidedBy, filled, fromText, optionsOf, profileIn, shownOf, warningOf } from "./plainSettings.js";
+import { profileNamed } from "./recommended.js";
 
 const setting = (key: string, value: SettingValue, more: object = {}): ConfigSetting =>
   parseConfig({
@@ -91,4 +92,34 @@ test("what the alerts tell of, in a line", () => {
   expect(rulesText(offline, rules, true)).toBe("Offline for 5 min · A drive's free space under 10% · Temperature over 85 °C");
   expect(rulesText(null, rules, false)).toStartWith("CPU over 95% · ");
   expect(rulesText({ ...offline, enabled: false }, null, true)).toBe("");
+});
+
+describe("what it's for", () => {
+  const files = setting("files.enabled", false);
+  const server = profileNamed("server")!;
+
+  test("fills in what the machine has, to save later", () => {
+    const all = [shell(false), system, files, clipboard, quality];
+    const { draft, left } = filled(server, all, {});
+    expect(draft).toEqual({ "shell.enabled": true, "shell.system": true, "files.enabled": true, "clipboard.mode": "pull" });
+    expect(left).toEqual([]);
+    expect(profileIn(all, {}, {})?.name).toBe("recommended");
+    expect(profileIn(all, draft, {})?.name).toBe("server");
+    expect(profileIn(all, { ...draft, "clipboard.mode": "off" }, {})).toBeUndefined();
+    expect(profileIn(all, { ...draft, "clipboard.mode": "off" }, { "clipboard.mode": "off" })?.name).toBe("server");
+  });
+
+  test("says what it can't change from here", () => {
+    const held = [shell(false, { refused: [true] }), setting("shell.system", false, { refused: [true] }), setting("files.enabled", false, { fleet: "Paris" })];
+    expect(filled(server, [...held, policy], {})).toEqual({
+      draft: { "shell.enabled": false, "shell.system": false, "files.enabled": false, "update.policy": "notify" },
+      left: ["Terminals and scripts", "Files"],
+    });
+    expect(filled(profileNamed("family")!, [policy], {})).toEqual({ draft: { "update.policy": "notify" }, left: ["New versions of Hawk"] });
+  });
+
+  test("turns off what it doesn't have", () => {
+    const all = [shell(true), setting("shell.system", true), files];
+    expect(filled(profileNamed("personal")!, all, {}).draft).toEqual({ "shell.enabled": true, "shell.system": false, "files.enabled": true });
+  });
 });

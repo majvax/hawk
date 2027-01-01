@@ -133,3 +133,72 @@ export function looser(now: Said, relay: Said): Looser[] {
 // "Off": what a value is called.
 export const nameOf = (key: string, value: string): string =>
   CHOICES.find((choice) => choice.key === key)?.values.find(([one]) => one === value)?.[1] ?? value;
+
+// What a machine is for: it fills its settings in, and is nothing more. The
+// machine only ever knows of the settings.
+export interface Profile {
+  // For a command line.
+  name: string;
+  label: string;
+  about: string;
+  // Where it's otherwise than Hawk recommends.
+  values: Said;
+}
+
+export const PROFILES: readonly Profile[] = [
+  {
+    name: "recommended",
+    label: "Recommended",
+    about: "Its screen, mouse and keyboard, and little else.",
+    values: {},
+  },
+  {
+    name: "personal",
+    label: "Personal",
+    about: "Your own computer: its terminals and files too.",
+    values: { "shell.enabled": "true", "files.enabled": "true" },
+  },
+  {
+    name: "server",
+    label: "Server",
+    about: "One with nobody at it: terminals as System and files too, and its fleet can turn on more, a day later.",
+    values: { "shell.enabled": "true", "shell.system": "true", "files.enabled": "true", "remote.loosen": "wait" },
+  },
+  {
+    name: "family",
+    label: "Family PC",
+    about: "Someone else's, that you help with: as recommended, but it updates by itself, and people you share it with wait a day.",
+    values: { "update.policy": "auto", "remote.access": "wait" },
+  },
+];
+
+export const profileNamed = (name: string): Profile | undefined => PROFILES.find((one) => one.name === name);
+
+// What it says itself. Where that's stricter than Hawk, a relay may be stricter
+// still.
+export const ownOf = (profile: Profile, relay: Said): Record<string, string> =>
+  Object.fromEntries(
+    CHOICES.flatMap((choice) => {
+      const says = place(choice, profile.values[choice.key]);
+      if (says < 0) return [];
+      const is = says > place(choice, choice.hawk) ? Math.max(says, at(choice, relay)) : says;
+      return [[choice.key, choice.values[is]![0]]];
+    }),
+  );
+
+// Every setting: the rest is as recommended.
+export const settingsOf = (profile: Profile, relay: Said): Record<string, string> => ({
+  ...recommended(relay),
+  ...ownOf(profile, relay),
+});
+
+// The one these are as, of those there are; none if they're somebody's own.
+export function profileOf(now: Said, relay: Said): Profile | undefined {
+  const counts = CHOICES.filter(
+    ({ key }) => now[key] !== undefined && (key !== "shell.system" || now["shell.enabled"] === "true"),
+  );
+  return PROFILES.find((profile) => {
+    const wanted = settingsOf(profile, relay);
+    return counts.length > 0 && counts.every(({ key }) => now[key] === wanted[key]);
+  });
+}

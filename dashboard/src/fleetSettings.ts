@@ -3,6 +3,7 @@
 // agent/windows/service/config.cpp): one they don't know, or a value they
 // don't take, changes nothing there. What's here is what there is to pick.
 import { counted } from "./groups.js";
+import { PROFILES, type Profile, type Said as Recommended, looser, ownOf, settingsOf } from "./recommended.js";
 import { type Fleet, type Setting, type Settings, loosens, readSettings } from "./security/fleet.js";
 
 export interface FleetSetting {
@@ -200,3 +201,30 @@ export function settingsText(text: string): string {
   if (settings === null || settings.size === 0) return "nothing said any more";
   return [...settings].map(([key, { value }]) => words(key, value)).join(", ");
 }
+
+// What a fleet can say of a profile. Not what its machines would keep for
+// good, unless being strict about that is what the profile is for.
+function saidIn(profile: Profile, byRelay: Recommended): Map<string, string> {
+  const own = ownOf(profile, byRelay);
+  return new Map(
+    Object.entries(settingsOf(profile, byRelay)).filter(([key, value]) => {
+      const setting = find(key);
+      if (setting?.values.some(([one]) => one === value) !== true) return false;
+      return setting.forGood !== true || (key in own && !looser({ [key]: value }, {}).some((one) => one.key === key));
+    }),
+  );
+}
+
+// With all of it said, over what was.
+export function withProfile(settings: Settings, profile: Profile, byRelay: Recommended): Settings {
+  let next = settings;
+  for (const [key, value] of saidIn(profile, byRelay)) next = withSetting(next, key, value);
+  return next;
+}
+
+// The profile a fleet's settings are as, if they say all of it.
+export const profileSaid = (settings: Settings, byRelay: Recommended): Profile | undefined =>
+  // The one that says the most, where one says no more than another.
+  PROFILES.map((profile) => ({ profile, said: saidIn(profile, byRelay) }))
+    .filter(({ said }) => [...said].every(([key, value]) => settings.get(key)?.value === value))
+    .sort((one, other) => other.said.size - one.said.size)[0]?.profile;

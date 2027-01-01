@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { FLEET_SETTINGS, inherited, others, reachedBy, saidOf, settingsText, withSetting } from "./fleetSettings.js";
+import { FLEET_SETTINGS, inherited, others, profileSaid, reachedBy, saidOf, settingsText, withProfile, withSetting } from "./fleetSettings.js";
+import { PROFILES, profileNamed } from "./recommended.js";
 import { exportPublicKey, generateSigningKey, sign, toBase64 } from "./security/crypto.js";
 import { Fleet, type Settings, createFleet, readSettings, writeSettings } from "./security/fleet.js";
 
@@ -73,5 +74,31 @@ describe("a fleet's settings", () => {
   test("are told in the log", () => {
     expect(settingsText("+shell.enabled=true,stream.quality=low")).toBe("Terminals on, Quality “Low”");
     expect(settingsText("")).toBe("nothing said any more");
+  });
+});
+
+describe("a fleet's machines are for something", () => {
+  const said = (name: string, before = "", relay = {}): string => writeSettings(withProfile(read(before), profileNamed(name)!, relay));
+
+  test("it says what a fleet can, and only what's strict on purpose for good", () => {
+    expect(said("recommended")).toBe("clipboard.mode=pull,+displays.shareable=all,files.enabled=false,shell.enabled=false,shell.system=false");
+    expect(said("server")).toBe("clipboard.mode=pull,+displays.shareable=all,+files.enabled=true,+shell.enabled=true,+shell.system=true");
+    expect(said("family")).toBe(said("recommended").replace("shell.enabled", "remote.access=wait,shell.enabled"));
+    // What a relay recommends, but not for good.
+    expect(said("personal", "", { "clipboard.mode": "off", "remote.access": "accept" })).toBe(
+      "clipboard.mode=off,+displays.shareable=all,+files.enabled=true,+shell.enabled=true,shell.system=false",
+    );
+  });
+
+  test("the rest stays as it was", () => {
+    expect(said("personal", "+shell.system=true,stream.quality=low,future.thing=1")).toBe(
+      "clipboard.mode=pull,+displays.shareable=all,+files.enabled=true,future.thing=1,+shell.enabled=true,shell.system=false,stream.quality=low",
+    );
+  });
+
+  test("and it's known again", () => {
+    for (const profile of PROFILES) expect(profileSaid(withProfile(new Map(), profile, {}), {})?.name).toBe(profile.name);
+    expect(profileSaid(new Map(), {})).toBeUndefined();
+    expect(profileSaid(read("+shell.enabled=true"), {})).toBeUndefined();
   });
 });

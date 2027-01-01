@@ -8,7 +8,8 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { type FormEvent, type JSX, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
-import { CHOICES, type Looser, type Said, looser, nameOf, recommended, stricter } from "../recommended.js";
+import { ProfilePicker } from "../pages/ProfilePicker.js";
+import { CHOICES, type Said, looser, nameOf, profileNamed, profileOf, settingsOf, stricter } from "../recommended.js";
 import { Alert, ConfirmButton, Corners, Dot, Logo, Segmented, Tag, type Tone, errorMessage } from "../ui.js";
 
 interface ServiceStatus {
@@ -440,9 +441,12 @@ interface Form {
   settings: Record<string, string>;
 }
 
-// The relay and the code; Hawk's recommendation, to take as it is; every
+// The relay and the code; what the PC is for, to take as it is; every
 // setting; and what's looser than recommended, before anything is installed.
-type Step = "relay" | "recommended" | "choose" | "last";
+type Step = "relay" | "profile" | "choose" | "last";
+
+// In place of a profile: as the setup file says.
+const FILE = "file";
 
 function MachineForm({
   status,
@@ -499,57 +503,66 @@ function MachineForm({
   const hasFile = Object.keys(byFile).length > 0;
   const ready = checks !== null && checks.every((item) => item.ok);
   const more = looser(form.settings, byRelay);
+  const [picked, setPicked] = useState(hasFile ? FILE : "recommended");
 
-  if (step === "recommended") {
-    const settings = { ...recommended(byRelay), ...byFile };
+  if (step === "profile") {
+    const asFile = picked === FILE;
+    const settings = { ...settingsOf(profileNamed(asFile ? "recommended" : picked)!, byRelay), ...(asFile && byFile) };
     return (
       <Panel title="What this PC allows">
         <p className="prose">
-          {hasFile
-            ? "This is what the setup file says, and otherwise what Hawk recommends. Whoever's fleet this PC goes in can see and control it either way."
-            : "Hawk recommends starting with little. You can allow more later, at this PC. Your own access to its screen, mouse and keyboard works either way."}
+          What is this PC for? {hasFile ? "Whoever's fleet it goes in can see and control it" : "You can see and control it"}{" "}
+          either way, and it can all be changed later, at this PC.
         </p>
+        <div className="field">
+          <ProfilePicker
+            value={picked}
+            more={hasFile ? [[FILE, "Setup file"]] : []}
+            none="What the setup file says, and otherwise what Hawk recommends."
+            onPick={(_, name) => setPicked(name)}
+          />
+        </div>
         <dl className="setup-facts wide">
           {CHOICES.filter(({ key }) => key !== "shell.system").map(({ key, label }) => (
             <Fact key={key} label={label}>
-              {nameOf(key, settings[key] ?? "")} {byFile[key] !== undefined ? (
+              {nameOf(key, settings[key] ?? "")} {asFile && byFile[key] !== undefined ? (
                 <Tag title="The setup file says so">Setup file</Tag>
               ) : (
-                byRelay[key] !== undefined && <Tag title="This relay recommends it">Your relay</Tag>
+                byRelay[key] !== undefined && settings[key] === byRelay[key] && <Tag title="This relay recommends it">Your relay</Tag>
               )}
             </Fact>
           ))}
         </dl>
-        {looser(settings, byRelay).length === 0 ? (
-          <button type="button" className="btn btn-primary btn-block" onClick={() => onInstall({ ...form, settings })}>
-            {hasFile ? "Install like this" : "Install as recommended"}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="btn btn-primary btn-block"
-            onClick={() => {
-              set({ settings });
-              setStep("last");
-            }}
-          >
-            Next
-          </button>
-        )}
-        <button
-          type="button"
-          className="btn btn-block"
-          onClick={() => {
-            set({ settings });
-            setStep("choose");
-          }}
-        >
-          Choose myself
-        </button>
         <div className="setup-actions">
           <button type="button" className="btn btn-ghost" onClick={() => setStep("relay")}>
             Back
           </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              set({ settings });
+              setStep("choose");
+            }}
+          >
+            Choose myself
+          </button>
+          {looser(settings, byRelay).length === 0 ? (
+            <button type="button" className="btn btn-primary" onClick={() => onInstall({ ...form, settings })}>
+              Install
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                set({ settings });
+                setStep("last");
+              }}
+            >
+              Next
+            </button>
+          )}
         </div>
       </Panel>
     );
@@ -558,6 +571,13 @@ function MachineForm({
   if (step === "choose") {
     return (
       <Panel title="What this PC allows" wide>
+        <div className="field">
+          <span className="label">What it's for</span>
+          <ProfilePicker
+            value={profileOf(form.settings, byRelay)?.name}
+            onPick={(profile) => profile !== undefined && set({ settings: settingsOf(profile, byRelay) })}
+          />
+        </div>
         {CHOICES.filter(({ key }) => key !== "shell.system" || form.settings["shell.enabled"] === "true").map(({ key, label }) => (
           <div key={key} className="field">
             <span className="label">{label}</span>
@@ -579,14 +599,9 @@ function MachineForm({
           </div>
         ))}
         <div className="setup-actions">
-          <button type="button" className="btn btn-ghost" onClick={() => setStep(installed ? "relay" : "recommended")}>
+          <button type="button" className="btn btn-ghost" onClick={() => setStep(installed ? "relay" : "profile")}>
             Back
           </button>
-          {more.length > 0 && (
-            <button type="button" className="btn" onClick={() => set({ settings: tightened(form.settings, more) })}>
-              As recommended
-            </button>
-          )}
           <button type="button" className="btn btn-primary" onClick={() => setStep("last")}>
             Next
           </button>
@@ -681,7 +696,7 @@ function MachineForm({
           Back
         </button>
         {ready ? (
-          <button type="button" className="btn btn-primary" onClick={() => setStep(installed ? "choose" : "recommended")}>
+          <button type="button" className="btn btn-primary" onClick={() => setStep(installed ? "choose" : "profile")}>
             Next
           </button>
         ) : (
@@ -693,11 +708,6 @@ function MachineForm({
     </form>
   );
 }
-
-const tightened = (settings: Said, more: Looser[]): Record<string, string> => ({
-  ...settings,
-  ...Object.fromEntries(more.map((one) => [one.key, one.recommended])),
-});
 
 function Fact({ label, children }: { label: string; children: ReactNode }): JSX.Element {
   return (
