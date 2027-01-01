@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -1458,6 +1459,7 @@ struct MetricsChannel::Impl {
     std::condition_variable_any                          wake;
     std::deque<std::pair<std::uint64_t, ChannelMessage>> requests;
     std::set<std::uint64_t>                              subscribed;
+    std::atomic<bool>                                    ready = false;  // the relay takes alerts
     std::jthread                                         thread;
 
     Impl(MetricsRecorder& source, ViewerHub& viewers, std::function<bool(const std::string&)> tell)
@@ -1572,8 +1574,10 @@ struct MetricsChannel::Impl {
             }
             const auto latest = recorder.sequence();
             // Whatever waited for a connection goes first, a few a second.
-            if (const auto notice = recorder.waiting_alert(); notice.has_value() && tell_relay(*notice)) {
-                recorder.alert_told();
+            if (ready) {
+                if (const auto notice = recorder.waiting_alert(); notice.has_value() && tell_relay(*notice)) {
+                    recorder.alert_told();
+                }
             }
             if (latest != sent && !watching.empty()) {
                 const auto body = recorder.sample_json();
@@ -1593,6 +1597,10 @@ MetricsChannel::MetricsChannel(MetricsRecorder& recorder, ViewerHub& hub,
     : impl_(std::make_unique<Impl>(recorder, hub, std::move(tell_relay))) {}
 
 MetricsChannel::~MetricsChannel() = default;
+
+void MetricsChannel::relay_ready() {
+    impl_->ready = true;
+}
 
 void MetricsChannel::handle(std::uint64_t viewer, ChannelMessage message) {
     {
