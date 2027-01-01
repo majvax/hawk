@@ -392,6 +392,7 @@ class _ShellDialogState extends State<_ShellDialog> {
     final choices = widget.choices;
     final (:shell, :account, :bits) = _choice;
     final option = choices.shells.firstWhere((option) => option.id == shell);
+    final others = choices.withAnotherShell(_choice);
     final keep = choices.keepMinutes;
     return HawkDialog(
       title: 'New shell',
@@ -403,10 +404,21 @@ class _ShellDialogState extends State<_ShellDialog> {
             children: [
               for (final option in choices.shells)
                 _row(option.name, option.id == shell, (shell: option.id, account: account, bits: bits)),
-              if (option.accounts.length > 1 || widget.any || widget.signIn != null || account != 'user') ...[
+              if (option.accounts.length > 1 ||
+                  others.isNotEmpty ||
+                  widget.any ||
+                  widget.signIn != null ||
+                  account != 'user') ...[
                 _heading('Run as'),
                 for (final one in [...option.accounts, if (!option.accounts.contains(account)) account])
                   _row(accountLabel(one, choices.accounts), one == account, (shell: shell, account: one, bits: bits)),
+                for (final other in others)
+                  _row(
+                    '${accountLabel(other.account, choices.accounts)}, in '
+                    '${choices.shells.firstWhere((option) => option.id == other.shell).name}',
+                    false,
+                    other,
+                  ),
               ],
               if (widget.any)
                 Padding(

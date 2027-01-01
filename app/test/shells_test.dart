@@ -108,6 +108,32 @@ void main() {
     expect(shells.choices!.settle(null)!.account, 'system');
   });
 
+  test('whoever can\'t have this shell is shown with one they can have', () {
+    final choices = ShellChoices.parse({
+      'accounts': [
+        {'id': 'user', 'name': 'ana'},
+        {'id': 'system', 'name': 'SYSTEM'},
+      ],
+      'shells': [
+        {
+          'id': 'default',
+          'name': 'Machine\'s default',
+          'accounts': ['user'],
+          'bits': <int>[],
+        },
+        {
+          'id': 'cmd',
+          'name': 'Command Prompt',
+          'accounts': ['user', 'system'],
+          'bits': [64],
+        },
+      ],
+    })!;
+    final first = choices.settle(null)!;
+    expect(choices.withAnotherShell(first), [(shell: 'cmd', account: 'system', bits: null)]);
+    expect(choices.withAnotherShell((shell: 'cmd', account: 'user', bits: 64)), isEmpty);
+  });
+
   test('nor somebody\'s, unless it was picked before or is the only one', () {
     ShellChoices people(List<String> names) => ShellChoices.parse({
       'accounts': [

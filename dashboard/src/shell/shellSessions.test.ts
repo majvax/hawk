@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { accountLabel, asWhom, named } from "../accounts.js";
-import { automaticChoice, choiceName, describeMinutes, parseChoices, settleChoice, type ShellChoices } from "./shellChoices.js";
+import { automaticChoice, choiceName, describeMinutes, parseChoices, settleChoice, withAnotherShell, type ShellChoices } from "./shellChoices.js";
 import { SIGNED_IN, SIGN_IN } from "../signIn.js";
 import { type OutputSink, SHELL_OP, ShellManager } from "./shellSessions.js";
 
@@ -55,6 +55,12 @@ describe("shell choices", () => {
 
   test("with nobody signed in, SYSTEM is all there is", () => {
     expect(settleChoice({ shell: "cmd", account: "user", bits: 64 }, signedOut)?.account).toBe("system");
+  });
+
+  test("whoever can't have this shell is shown with one they can have", () => {
+    const names = (shell: string) => withAnotherShell(shell, both).map((other) => `${other.account} in ${other.shell.name}`);
+    expect(names("default").at(-1)).toBe("system in Windows PowerShell");
+    expect(names("powershell")).toEqual([]);
   });
 
   test("a shell that opens by itself is never SYSTEM", () => {

@@ -84,6 +84,16 @@ export function settleChoice(wanted: ShellChoice | null, choices: ShellChoices, 
   return { shell: option.id, account, bits };
 }
 
+// Accounts this shell can't be opened as, but another one can: SYSTEM never
+// gets the machine's default. Each with the first that has it.
+export function withAnotherShell(shell: string, choices: ShellChoices): { account: Account; shell: ShellOption }[] {
+  const here = choices.shells.find(({ id }) => id === shell)?.accounts ?? [];
+  return choices.accounts.flatMap(({ id }) => {
+    const other = here.includes(id) ? undefined : choices.shells.find(({ accounts }) => accounts.includes(id));
+    return other === undefined ? [] : [{ account: id, shell: other }];
+  });
+}
+
 // What the terminal opens by itself: the last pick, the signed-in user or the
 // only account there is, but never SYSTEM, which takes a click. Null when
 // that leaves nothing.
