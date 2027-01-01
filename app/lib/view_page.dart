@@ -360,7 +360,7 @@ class _ViewPageState extends State<ViewPage> {
           _metricsOn = metrics;
           _notice = null;
           _watching = true;
-          _connectShells();
+          _canShell ? _connectShells() : _shells.turnedOff();
         });
         _awaitPicture();
       case AppEvent_Elevated(:final elevated):
@@ -1243,7 +1243,9 @@ class _ViewPageState extends State<ViewPage> {
 
   Widget _shell() => _guarded(
     allowed: _canShell,
-    off: 'This machine doesn\'t allow shells. Its owner can turn them on in its config.',
+    off: hasAsAny(_permissions, 'terminal.open')
+        ? 'This machine doesn\'t allow shells. Its owner can turn them on in its config.'
+        : 'You may not open terminals on this machine.',
     locked: 'Opening a shell needs a fresh code from your authenticator.',
     child: ColoredBox(
       color: const Color(0xFF050606),
@@ -1280,7 +1282,9 @@ class _ViewPageState extends State<ViewPage> {
 
   Widget _filesPane() => _guarded(
     allowed: _filesOn,
-    off: 'This machine doesn\'t allow file transfer. Its owner can turn it on in its config.',
+    off: widget.machine.canUseFiles
+        ? 'This machine doesn\'t allow file transfer. Its owner can turn it on in its config.'
+        : 'You may not use files on this machine.',
     locked: 'Transferring files needs a fresh code from your authenticator.',
     child: FilesPane(
       client: widget.client,

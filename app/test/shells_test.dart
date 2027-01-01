@@ -248,6 +248,15 @@ void main() {
     expect(sent().single.$1, ShellOp.resize);
   });
 
+  test('terminals turned off for them end theirs, and nothing is said to come back', () {
+    final shell = opened();
+    shells.turnedOff();
+    expect(
+      (shell.state, shell.message),
+      (ShellState.exited, 'Terminals were turned off for you here, which ended it.'),
+    );
+  });
+
   test('a shell that ended meanwhile says so', () {
     final shell = opened();
     shells

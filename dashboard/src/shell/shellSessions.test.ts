@@ -185,6 +185,13 @@ describe("shell sessions", () => {
     expect(manager.snapshot()[0]).toMatchObject({ state: "exited", message: "the connection to the machine dropped" });
   });
 
+  test("terminals turned off for them end theirs, and nothing is said to come back", () => {
+    const { manager } = opened();
+    manager.turnedOff();
+    expect(manager.snapshot()[0]).toMatchObject({ state: "exited", message: "Terminals were turned off for you here, which ended it." });
+    expect(manager.connected).toBe(false);
+  });
+
   test("the past is written at its own size, and nothing is typed meanwhile", () => {
     const { resent, manager, id, reconnect } = opened();
     const { calls, finish, sink } = recorder();

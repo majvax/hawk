@@ -204,7 +204,11 @@ function FilesTool({
         <NotConnected dashboard={dashboard} machine={machine} onConnect={onConnect} />
       )}
       {isSecured(dashboard, machine, dashboard.viewingId) && !dashboard.files.enabled && (
-        <div className="empty">This machine doesn't allow file transfer. Its owner can turn it on in its config.</div>
+        <div className="empty">
+          {mayUseFiles(machine)
+            ? "This machine doesn't allow file transfer. Its owner can turn it on in its config."
+            : "You may not use files on this machine."}
+        </div>
       )}
       {isSecured(dashboard, machine, dashboard.viewingId) && dashboard.files.enabled && !dashboard.elevated && (
         <StepUpNeeded dashboard={dashboard} what="Transferring files" />
@@ -234,7 +238,11 @@ function ShellTool({
     <div className="tool-wrap" hidden={!shown}>
       {!secured && <NotConnected dashboard={dashboard} machine={machine} onConnect={onConnect} />}
       {secured && !shells.enabled && (
-        <div className="empty">This machine doesn't allow shells. Its owner can turn them on in its config.</div>
+        <div className="empty">
+          {mayOpenTerminals(machine)
+            ? "This machine doesn't allow shells. Its owner can turn them on in its config."
+            : "You may not open terminals on this machine."}
+        </div>
       )}
       {secured && shells.enabled && !dashboard.elevated && <StepUpNeeded dashboard={dashboard} what="Opening a shell" />}
       {(live || shells.shells.length > 0) && (

@@ -108,8 +108,17 @@ machine** shows, in the same folder:
 scp target/test-release/hawk-agent root@machine.example.com:
 ```
 
-**On Windows**, the agent has to be built there: see
-[agent/windows](../agent/windows/README.md) and
+**On Windows**, take the programs from GitHub: on the commit's **windows** run
+under *Actions*, the artifact `hawk-windows-x64` has the agent and a
+`hawk-setup.exe` with its window. They aren't signed, so setup has to be told
+where they are, in a terminal opened as an administrator, with what **Add
+machine** shows:
+
+```powershell
+.\hawk-setup.exe install agent --relay … --pin … --code … --unsigned-from .
+```
+
+Or build them on a PC: see [agent/windows](../agent/windows/README.md) and
 [scripts](../scripts/README.md). An agent of rc.9 or before doesn't work with
 this relay.
 

@@ -106,6 +106,19 @@ export class ShellManager {
     this.onChange();
   }
 
+  // The view is there, but terminals aren't, or not for us any more: the
+  // machine has ended what we had, and nothing comes back.
+  turnedOff(): void {
+    this.attach(null);
+    for (const shell of this.shells.values()) {
+      if (shell.state !== "away" && shell.state !== "elsewhere" && !shell.lost) continue;
+      shell.lost = false;
+      shell.state = "exited";
+      shell.message = "Terminals were turned off for you here, which ended it.";
+    }
+    this.onChange();
+  }
+
   get connected(): boolean {
     return this.sender !== null;
   }
