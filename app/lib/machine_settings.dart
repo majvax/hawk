@@ -772,6 +772,9 @@ class _KeyState extends State<_Key> {
   );
 }
 
+/// Machines being removed from here: whoever does it isn't told they're gone.
+final removing = <String>{};
+
 class _Remove extends StatefulWidget {
   const _Remove({required this.client, required this.machine});
 
@@ -789,9 +792,15 @@ class _RemoveState extends State<_Remove> with Asking {
   void _remove() => unawaited(
     doing(() async {
       final Machine(:fleet, :id) = widget.machine;
-      fleet == null
-          ? await client.send('DELETE', '/api/machines/${Uri.encodeComponent(id)}')
-          : await client.removeMachine(fleet: fleet, machine: id);
+      removing.add(id);
+      try {
+        fleet == null
+            ? await client.send('DELETE', '/api/machines/${Uri.encodeComponent(id)}')
+            : await client.removeMachine(fleet: fleet, machine: id);
+      } catch (_) {
+        removing.remove(id);
+        rethrow;
+      }
     }),
   );
 

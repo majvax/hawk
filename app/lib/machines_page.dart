@@ -18,6 +18,7 @@ import 'kept.dart';
 import 'machine_filter.dart';
 import 'machine_groups.dart';
 import 'machine_page.dart';
+import 'machine_settings.dart' show removing;
 import 'notifications.dart';
 import 'main.dart';
 import 'phone_alerts.dart';
@@ -211,7 +212,14 @@ class _MachinesPageState extends State<MachinesPage> {
     _select(machine.id);
   });
 
+  /// The one whose view is open.
+  String? _viewed;
+
+  /// It was on show, and can't be used any more.
+  Machine? _gone;
+
   void _select(String? id) {
+    _gone = null;
     if (id != _selected) _machinePage = GlobalKey();
     _selected = id;
     _namesOf = null;
@@ -279,7 +287,14 @@ class _MachinesPageState extends State<MachinesPage> {
         case AppEvent_Reconnecting():
           _connected.value = false;
         case AppEvent_Machines(:final machines):
-          setState(() => _machines = machines);
+          setState(() {
+            // The one on show, here or in its view.
+            final used = _machine(_viewed ?? _selected);
+            _machines = machines;
+            // It's back.
+            if (_machine(_gone?.id) != null) _gone = null;
+            if (used != null && _machine(used.id) == null && !removing.contains(used.id)) _gone = used;
+          });
           _openAsked();
           machines.forEach(_checkKey);
         case AppEvent_OwnerSeen(:final email, :final key):
@@ -397,7 +412,7 @@ class _MachinesPageState extends State<MachinesPage> {
     setState(() => _viewing = true);
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;
-    _alerts.watched = machine.id;
+    _alerts.watched = _viewed = machine.id;
     final page = MaterialPageRoute<void>(
       builder: (_) => ViewPage(
         client: widget.client,
@@ -409,6 +424,7 @@ class _MachinesPageState extends State<MachinesPage> {
     );
     unawaited(Navigator.push(context, page));
     await page.completed;
+    _viewed = null;
     if (!mounted) return;
     await WidgetsBinding.instance.endOfFrame;
     if (mounted) setState(() => _viewing = false);
@@ -680,6 +696,11 @@ class _MachinesPageState extends State<MachinesPage> {
     return ListView(
       padding: EdgeInsets.zero,
       children: [
+        if (_gone case final gone?)
+          Notice(
+            'You can\'t use ${gone.name} any more. It was removed, or your access to it ended.',
+            actions: [HawkButton('OK', small: true, onPressed: () => setState(() => _select(null)))],
+          ),
         if (wide && _code != null) _addMachine(),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),

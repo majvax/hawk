@@ -383,7 +383,7 @@ fn on_news(
         }
         News::Removed => {
             screen.stop();
-            Some(AppEvent::Refused { reason: "this machine isn't yours to view any more".into() })
+            Some(AppEvent::Refused { reason: "You can't use this machine any more. It was removed, or your access to it ended.".into() })
         }
         News::Reconnecting { reason, .. } => {
             screen.stop();

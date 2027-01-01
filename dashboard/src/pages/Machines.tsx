@@ -1,8 +1,9 @@
 // The machines: all of them, one's own page, or the open one.
-import { type JSX, useEffect, useState } from "react";
+import { type JSX, useEffect, useRef, useState } from "react";
 
 import { type EnrollmentCode, formatTime, getRecommended } from "../api.js";
 import { useAlerts } from "../analytics/useAlerts.js";
+import { lost, lostText } from "../lostMachines.js";
 import type { Machine } from "../protocol.js";
 import { PROFILES, type Profile, type Said, ownOf } from "../recommended.js";
 import { docsUrl, relayHost } from "../relay.js";
@@ -56,13 +57,25 @@ export function MachinesPage({
   const selected = machines.find((machine) => machine.id === selectedId) ?? null;
   useEffect(() => onWhole(onOpenOne), [onWhole, onOpenOne]);
 
+  // Its view closes and its page goes away: why is said in their place.
+  const [gone, setGone] = useState<Machine | null>(null);
+  const used = useRef<Machine[]>([]);
+  useEffect(() => {
+    const was = lost(used.current, machines);
+    // Or it's back.
+    setGone((before) => was ?? (machines.some(({ id }) => id === before?.id) ? null : before));
+    used.current = [open, selected].filter((machine) => machine !== null);
+  }, [machines, open, selected]);
+
   const select = (id: string | null): void => {
+    setGone(null);
     setSelectedId(id);
     setInside(false);
   };
 
   // With no part named, what it's opened for first; or, if it's open, as it was.
   const enter = (machine: Machine, part?: Part): void => {
+    setGone(null);
     setSelectedId(machine.id);
     setInside(true);
     const isOpen = machine.id === sessionId;
@@ -89,6 +102,14 @@ export function MachinesPage({
         {error !== null && (
           <div style={{ padding: "14px 14px 0" }}>
             <Alert>{error}</Alert>
+          </div>
+        )}
+        {gone !== null && (
+          <div className="banner" role="alert">
+            <span>{lostText(gone.name)}</span>
+            <button type="button" className="btn btn-sm" onClick={() => select(null)}>
+              OK
+            </button>
           </div>
         )}
         {enrollment !== null && selected === null && (

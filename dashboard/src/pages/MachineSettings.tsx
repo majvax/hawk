@@ -17,6 +17,7 @@ import {
   isOneWay,
   settingName,
 } from "../machineConfig.js";
+import { whileRemoving } from "../lostMachines.js";
 import { may } from "../permissions.js";
 import {
   ALLOWS,
@@ -700,7 +701,7 @@ function Remove({ machine, identity, onRemoved }: { machine: Machine; identity: 
   const remove = async (): Promise<void> => {
     setError(null);
     try {
-      await removeMachine(identity, machine);
+      await whileRemoving(machine.id, () => removeMachine(identity, machine));
       onRemoved();
     } catch (caught) {
       setError(errorMessage(caught));
