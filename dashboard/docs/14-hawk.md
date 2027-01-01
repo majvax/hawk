@@ -1,7 +1,7 @@
 # From a terminal
 
-`hawk` is Hawk without a window: your machines, a terminal on each, and scripts on many, from
-the terminal you're in. It signs in to your relay like the dashboard and the app do. Use it on **your own
+`hawk` is Hawk without a window: your machines, a terminal on each, scripts on many, and
+files to and from them, from the terminal you're in. It signs in to your relay like the dashboard and the app do. Use it on **your own
 computer**, for now on Linux.
 
 ![hawk with five machines: their state, whose they are, their tags and their version, with the keys to use at the bottom](images/hawk.png)
@@ -108,6 +108,31 @@ the dashboard's [Scripts](/docs/using#scripts) page too.
 
 A machine that's off doesn't get it, and counts as failed. To leave a script for one until it's
 back, or to run one on a schedule, use the dashboard or the app.
+
+## Files
+
+Each machine has a drop folder: `Hawk` in the downloads of whoever is signed in there, unless
+its [config](/docs/machine-config) says otherwise. `hawk` reaches that folder and nothing else on
+the machine, as the dashboard does.
+
+```
+hawk files office
+hawk send office report.pdf photos
+hawk get office report.pdf --to ~/Documents
+```
+
+- **`hawk files`** lists the folder, and `--json` lists it for programs. Folders in it aren't
+  listed.
+- **`hawk send`** takes files, and folders with all that's in them. A file with a name that's
+  there already gets another, and `hawk` says which.
+- **`hawk get`** puts files in the folder you're in, or where `--to` says. It doesn't replace any
+  unless you add `--force`.
+
+Each file is checked once it's there. If the connection drops, `hawk` waits up to two minutes and
+goes on where it was. If you stop a `send`, sending the same file again goes on from there, for
+about a week; a `get` starts over.
+
+With `--as kim` it's the folder of the account `kim`, if you may.
 
 ## In scripts
 

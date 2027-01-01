@@ -5,11 +5,15 @@
 #[cfg(target_os = "linux")]
 mod account;
 #[cfg(target_os = "linux")]
+mod files;
+#[cfg(target_os = "linux")]
 mod kept;
 #[cfg(target_os = "linux")]
 mod link;
 #[cfg(target_os = "linux")]
 mod machines;
+#[cfg(target_os = "linux")]
+mod progress;
 #[cfg(target_os = "linux")]
 mod results;
 #[cfg(target_os = "linux")]
@@ -33,7 +37,7 @@ mod command {
     use crate::link::Link;
     use crate::machines::{clean, find, no_terminal, table, to_json};
     use crate::shell::{self, Ended, Wanted};
-    use crate::{account, kept, now, run, screen};
+    use crate::{account, files, kept, now, run, screen};
 
     #[derive(Parser)]
     #[command(name = "hawk", version, about = "Your machines, from a terminal", long_about = None)]
@@ -82,6 +86,14 @@ mod command {
         /// On one, its output comes as it's printed, and hawk ends with its exit code. On several,
         /// it's shown once they're done: what failed first, and those that said the same together.
         Run(run::Wanted),
+        /// List the files in a machine's drop folder
+        Files(files::List),
+        /// Send files and folders to a machine's drop folder
+        ///
+        /// One that was interrupted goes on where it stopped, if you send it again.
+        Send(files::Send),
+        /// Get files from a machine's drop folder
+        Get(files::Get),
         /// List the scripts you saved, for `hawk run --saved`
         Scripts {
             /// For programs to read, with the scripts themselves
@@ -153,6 +165,24 @@ mod command {
                 let identity = account.identity.clone();
                 let mut link = Link::start(account);
                 let ended = run::run(&mut link, &identity, wanted).await;
+                link.close().await;
+                return ended;
+            }
+            Task::Files(wanted) => {
+                let mut link = Link::start(account::current().await?);
+                let ended = files::list(&mut link, wanted).await;
+                link.close().await;
+                return ended;
+            }
+            Task::Send(wanted) => {
+                let mut link = Link::start(account::current().await?);
+                let ended = files::send(&mut link, wanted).await;
+                link.close().await;
+                return ended;
+            }
+            Task::Get(wanted) => {
+                let mut link = Link::start(account::current().await?);
+                let ended = files::get(&mut link, wanted).await;
                 link.close().await;
                 return ended;
             }

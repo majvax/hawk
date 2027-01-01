@@ -1,7 +1,7 @@
 //! `hawk run`: a script on one machine or many, and what came of it.
 
 use std::collections::HashSet;
-use std::io::{BufRead, IsTerminal, Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ use tokio::time::sleep_until;
 use crate::account;
 use crate::link::{Heard, Link, State};
 use crate::machines::{clean, find};
+use crate::progress::Progress;
 use crate::results::{Bucket, Phase, name_of, report, summary, to_json};
 use crate::runner::{MAX_SCRIPT, Order, Runner, Said};
 
@@ -290,13 +291,12 @@ struct Driver<'a> {
     detach: bool,
     /// When the next may be sent.
     free: Instant,
-    /// The line on how it goes, on stderr.
-    progress: Option<String>,
+    progress: Progress,
 }
 
 impl<'a> Driver<'a> {
     fn new(link: &'a mut Link, runner: Runner, detach: bool) -> Self {
-        Self { link, runner, detach, free: Instant::now(), progress: None }
+        Self { link, runner, detach, free: Instant::now(), progress: Progress::default() }
     }
 
     fn is_over(&self) -> bool {
@@ -305,7 +305,7 @@ impl<'a> Driver<'a> {
 
     async fn run(mut self, wanted: &Wanted, alone: bool) -> Result<ExitCode, String> {
         let left = self.follow(alone, wanted.json).await?;
-        self.show_progress(None);
+        self.progress.show(None);
         let results = self.runner.results();
         if wanted.json {
             crate::print(&format!("{:#}\n", to_json(&results)));
@@ -339,7 +339,6 @@ impl<'a> Driver<'a> {
     /// Until there's nothing more to come; true if the person left before.
     async fn follow(&mut self, alone: bool, quiet: bool) -> Result<bool, String> {
         let started = Instant::now();
-        let shows = !quiet && std::io::stderr().is_terminal();
         let (mut reach, mut stopped, mut told) = (HashSet::new(), false, false);
         let mut asking = None;
         let mut interrupted = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;
@@ -351,7 +350,7 @@ impl<'a> Driver<'a> {
                 self.link.client.watch_shells(wanted);
             }
             if self.runner.needs_code() && asking.is_none() {
-                self.show_progress(None);
+                self.progress.show(None);
                 asking = Some(tokio::spawn(confirm(Arc::clone(&self.link.api))));
             }
             tokio::select! {
@@ -375,7 +374,7 @@ impl<'a> Driver<'a> {
                         return Ok(true);
                     }
                     stopped = true;
-                    self.show_progress(None);
+                    self.progress.show(None);
                     eprintln!("Stopping it. Ctrl+C again to leave now.");
                     self.runner.stop();
                 }
@@ -384,8 +383,8 @@ impl<'a> Driver<'a> {
             self.show_printed();
             if alone && !told && !quiet && started.elapsed() > WORTH_SAYING {
                 told = self.say_why_it_waits();
-            } else if !alone && shows && asking.is_none() {
-                self.show_progress(Some(summary(&self.runner.results())));
+            } else if !alone && !quiet && asking.is_none() {
+                self.progress.show(Some(summary(&self.runner.results())));
             }
         }
         Ok(false)
@@ -418,18 +417,10 @@ impl<'a> Driver<'a> {
             }
         }
     }
-
-    /// In place of the one before.
-    fn show_progress(&mut self, text: Option<String>) {
-        if text != self.progress {
-            eprint!("\r\x1b[K{}", text.as_deref().unwrap_or_default());
-            self.progress = text;
-        }
-    }
 }
 
 /// A fresh code, if somebody is there to enter one.
-async fn confirm(api: Arc<Api>) -> bool {
+pub async fn confirm(api: Arc<Api>) -> bool {
     while let Some(code) = ask("Code from your authenticator app: ".into()).await.filter(|code| !code.is_empty()) {
         match api.step_up(&code).await {
             Ok(()) => return true,
