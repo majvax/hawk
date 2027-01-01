@@ -382,7 +382,7 @@ without a click.
 
 **Scripts**, at the top, runs one script on as many machines as you choose and
 shows what came of it on one page. It's there once you have a machine you may
-run scripts on.
+run scripts on. From a terminal, [`hawk run`](/docs/hawk#run-a-script) does the same.
 
 ![The Scripts page: a script and the machines it's for, and the results, with what failed first and the machines that said the same in one entry](images/scripts.png)
 

@@ -2280,6 +2280,7 @@ dependencies = [
  "hawk-client",
  "libc",
  "ratatui",
+ "regex",
  "ring",
  "rpassword",
  "rusqlite",

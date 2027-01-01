@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use hawk_client::api::Api;
-use hawk_client::client::{Client, News, Settings};
+use hawk_client::client::{Client, News, Numbers, Settings};
 use hawk_client::crypto::{from_base64, to_base64};
 use hawk_client::protocol::Machine;
 use hawk_client::view::Update;
@@ -27,6 +27,8 @@ pub enum State {
 pub enum Heard {
     Changed,
     View(Update),
+    /// One of several that were asked for scripts.
+    Machine(String, Numbers),
     /// The open machine doesn't let us in, and why.
     Refused(String),
     /// Nothing follows.
@@ -131,7 +133,8 @@ impl Link {
             Some(News::Removed) => {
                 return Some(Heard::Refused("you can't use it any more: it was removed, or your access ended".into()));
             }
-            Some(News::Frame(_) | News::Numbers { .. }) => return None,
+            Some(News::Numbers { machine, numbers }) => return Some(Heard::Machine(machine, numbers)),
+            Some(News::Frame(_)) => return None,
         }
         Some(Heard::Changed)
     }

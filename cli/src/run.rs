@@ -1,0 +1,521 @@
+//! `hawk run`: a script on one machine or many, and what came of it.
+
+use std::collections::HashSet;
+use std::io::{BufRead, IsTerminal, Read, Write};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use hawk_client::account::Identity;
+use hawk_client::api::{Api, ApiError};
+use hawk_client::crypto::{from_base64, random};
+use hawk_client::may;
+use hawk_client::protocol::Machine;
+use hawk_client::results::Handed;
+use hawk_client::saved;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::signal::unix::{SignalKind, signal};
+use tokio::time::sleep_until;
+
+use crate::account;
+use crate::link::{Heard, Link, State};
+use crate::machines::{clean, find};
+use crate::results::{Bucket, Phase, name_of, report, summary, to_json};
+use crate::runner::{MAX_SCRIPT, Order, Runner, Said};
+
+/// Under what the relay takes from one connection, over which it drops.
+const BYTES_PER_SECOND: u64 = 512 * 1024;
+/// One machine that's busy with another script: when it's worth saying.
+const WORTH_SAYING: Duration = Duration::from_secs(3);
+
+/// The kinds, in the order they're tried.
+pub const LANGUAGES: [(&str, &str); 4] =
+    [("shell", "shell"), ("powershell", "Windows PowerShell"), ("pwsh", "PowerShell 7"), ("cmd", "Command Prompt")];
+
+#[derive(Debug, clap::Args)]
+pub struct Wanted {
+    /// The machines, by name or the start of one, then the script's file ("-" reads it from stdin)
+    #[arg(value_name = "MACHINES… FILE")]
+    words: Vec<String>,
+    /// This instead of a file
+    #[arg(short, long, conflicts_with = "saved")]
+    command: Option<String>,
+    /// A script you saved, instead of a file: `hawk scripts` lists them
+    #[arg(long, value_name = "NAME")]
+    saved: Option<String>,
+    /// The machines with this tag too
+    #[arg(long, value_name = "TAG")]
+    tag: Vec<String>,
+    /// Every machine you may run scripts on
+    #[arg(long)]
+    all: bool,
+    /// As whom: user (whoever is signed in there), system, or an account's name
+    #[arg(long = "as", value_name = "ACCOUNT")]
+    account: Option<String>,
+    /// What it's written in, if its name doesn't tell
+    #[arg(long, value_parser = LANGUAGES.map(|(id, _)| id))]
+    language: Option<String>,
+    /// How long it may take on each [default: 10]
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1440))]
+    minutes: Option<u32>,
+    /// Don't wait for it: only until the machines have it
+    #[arg(long)]
+    detach: bool,
+    /// For programs to read
+    #[arg(long)]
+    json: bool,
+    /// Don't ask before running it on the machines of --tag or --all
+    #[arg(short, long)]
+    yes: bool,
+}
+
+/// One that the account keeps on the relay.
+#[derive(Debug, Deserialize)]
+pub struct Saved {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub minutes: Option<u32>,
+    #[serde(default)]
+    pub account: Option<String>,
+    #[serde(skip)]
+    pub script: String,
+}
+
+/// By name. What another key sealed isn't there.
+pub async fn saved(api: &Api, identity: &Identity) -> Result<Vec<Saved>, String> {
+    #[derive(Deserialize)]
+    struct Row {
+        id: String,
+        sealed: String,
+    }
+    let rows: Vec<Row> = api.get("/api/account/scripts").await.map_err(|error| error.to_string())?;
+    let open = |Row { id, sealed }| {
+        let (header, script) = saved::open(identity, &id, &from_base64(&sealed).ok()?).ok()?;
+        Some(Saved { script, ..serde_json::from_str(&header).ok()? })
+    };
+    let mut all: Vec<Saved> = rows.into_iter().filter_map(open).collect();
+    all.sort_by_key(|saved| saved.name.to_lowercase());
+    Ok(all)
+}
+
+pub fn language_name(id: &str) -> &str {
+    LANGUAGES.iter().find(|(known, _)| *known == id).map_or(id, |(_, name)| name)
+}
+
+/// What to run, as far as it's known without the machines.
+#[derive(Debug)]
+struct Script {
+    text: String,
+    name: String,
+    language: Option<String>,
+    minutes: Option<u32>,
+    account: Option<String>,
+}
+
+/// By the end of the file's name.
+fn language_of(path: &str) -> Option<&'static str> {
+    match path.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+        "sh" | "bash" | "py" | "pl" | "rb" => Some("shell"),
+        "ps1" => Some("powershell"),
+        "bat" | "cmd" => Some("cmd"),
+        _ => None,
+    }
+}
+
+async fn script(wanted: &mut Wanted, api: &Api, identity: &Identity) -> Result<Script, String> {
+    if let Some(text) = wanted.command.take() {
+        return Ok(Script { name: name_of(&text), text, language: None, minutes: None, account: None });
+    }
+    if let Some(name) = &wanted.saved {
+        let mut all = saved(api, identity).await?;
+        let at = all.iter().position(|saved| saved.name.to_lowercase() == name.to_lowercase());
+        let at = at.ok_or_else(|| format!("you have no saved script called {name}: `hawk scripts` lists them"))?;
+        let Saved { name, language, minutes, account, script } = all.swap_remove(at);
+        return Ok(Script { text: script, name, language, minutes, account });
+    }
+    let path = wanted.words.pop().ok_or("say on which machines, and then the script's file. `hawk run --help` has more")?;
+    let text = if path == "-" {
+        let mut text = Vec::new();
+        std::io::stdin().lock().read_to_end(&mut text).map(|_| text)
+    } else {
+        std::fs::read(&path)
+    };
+    let text = text.map_err(|error| format!("the script's file comes last, and {path} can't be read: {error}"))?;
+    let text = String::from_utf8(text).map_err(|_| format!("{path} isn't text"))?;
+    let name = std::path::Path::new(&path).file_name().filter(|_| path != "-");
+    let name = name.map_or_else(|| name_of(&text), |name| name.to_string_lossy().chars().take(60).collect());
+    // Its first line says what runs it, and only there does that count.
+    let language = if text.starts_with("#!") { Some("shell") } else { language_of(&path) };
+    Ok(Script { text, name, language: language.map(str::to_owned), minutes: None, account: None })
+}
+
+/// Those asked for, each once.
+fn targets<'a>(machines: &'a [Machine], names: &[String], tags: &[String], all: bool) -> Result<Vec<&'a Machine>, String> {
+    let mut found: Vec<&Machine> = Vec::new();
+    for name in names {
+        found.push(find(machines, name)?);
+    }
+    for tag in tags {
+        let has = |machine: &&Machine| machine.tags.iter().flatten().any(|one| one.to_lowercase() == tag.to_lowercase());
+        let before = found.len();
+        found.extend(machines.iter().filter(has));
+        if found.len() == before {
+            return Err(format!("no machine has the tag {tag}"));
+        }
+    }
+    if all {
+        found.extend(machines.iter().filter(|machine| machine.permissions.has_as_any(may::SCRIPTS)));
+    }
+    let mut seen = HashSet::new();
+    found.retain(|machine| seen.insert(&machine.id));
+    if found.is_empty() { Err("say on which machines: by name, with --tag, or --all".into()) } else { Ok(found) }
+}
+
+/// The first kind that all of those run which are on.
+fn guessed(machines: &[&Machine]) -> Result<&'static str, String> {
+    let on: Vec<_> = machines.iter().filter(|machine| machine.online && !machine.scripts.is_empty()).collect();
+    let all = |id: &str| on.iter().all(|machine| machine.scripts.iter().any(|one| one == id));
+    LANGUAGES.iter().map(|(id, _)| *id).find(|id| all(id)).ok_or_else(|| {
+        "these machines run different kinds of script, so say which this is, with --language: the others won't get it".into()
+    })
+}
+
+/// Why a machine can't be sent it.
+fn unable(machine: &Machine, language: &str, account: &str) -> Option<String> {
+    let has = |permission: String| machine.permissions.has(&permission);
+    if machine.fleet.is_none() {
+        Some("it hasn't been added to a fleet yet".into())
+    } else if !machine.permissions.has_as_any(may::SCRIPTS) {
+        Some("you may not run scripts on it".into())
+    } else if !machine.online {
+        Some("it's offline".into())
+    } else if machine.scripts.is_empty() {
+        Some("scripts are off there".into())
+    } else if !machine.scripts.iter().any(|one| one == language) {
+        Some(format!("it doesn't run {} scripts", language_name(language)))
+    } else if has(format!("{}@{account}", may::SCRIPTS)) {
+        None
+    } else if account.starts_with("account:") && has(format!("{}@password", may::SCRIPTS)) {
+        Some("it takes that account's password, which hawk can't send yet: use the dashboard".into())
+    } else if account == "user" {
+        Some("you may only run them as another account there: say which with --as".into())
+    } else {
+        Some("you may not run them as that account there".into())
+    }
+}
+
+/// From the person, wherever the script came from. None if nobody is there.
+async fn ask(question: String) -> Option<String> {
+    let ask = move || {
+        let mut terminal = std::fs::File::options().read(true).write(true).open("/dev/tty").ok()?;
+        write!(terminal, "{question}").ok()?;
+        let mut line = String::new();
+        std::io::BufReader::new(terminal).read_line(&mut line).ok().filter(|read| *read > 0)?;
+        Some(line.trim().to_owned())
+    };
+    tokio::task::spawn_blocking(ask).await.ok()?
+}
+
+pub async fn run(link: &mut Link, identity: &Identity, mut wanted: Wanted) -> Result<ExitCode, String> {
+    let script = script(&mut wanted, &link.api, identity).await?;
+    if script.text.trim().is_empty() {
+        return Err("the script is empty".into());
+    }
+    if script.text.len() > MAX_SCRIPT {
+        return Err("the script is too long: machines take 64 KB".into());
+    }
+    link.ready().await?;
+    let machines = targets(&link.machines, &wanted.words, &wanted.tag, wanted.all)?;
+    let language = match wanted.language.clone().or(script.language) {
+        Some(language) => language,
+        None => guessed(&machines)?.to_owned(),
+    };
+    let account = wanted.account.as_deref().map(crate::shell::account).or(script.account).unwrap_or_else(|| "user".into());
+
+    let able: Vec<String> = machines
+        .iter()
+        .filter(|machine| unable(machine, &language, &account).is_none())
+        .map(|machine| clean(&machine.name))
+        .collect();
+    if (wanted.all || !wanted.tag.is_empty()) && !wanted.yes && !able.is_empty() {
+        let question = format!("Run {} on {}: {}? [y/N] ", clean(&script.name), count(able.len()), able.join(", "));
+        match ask(question).await {
+            None => return Err("nobody is there to ask whether to run it on all of those: add --yes".into()),
+            Some(answer) if !matches!(answer.to_lowercase().as_str(), "y" | "yes") => return Ok(ExitCode::FAILURE),
+            Some(_) => {}
+        }
+    }
+    // A copy of the results on the relay, for the dashboard and the app too,
+    // unless it keeps none.
+    let keeps = match link.api.get::<Value>("/api/account/results").await {
+        Ok(_) => true,
+        Err(ApiError::Refused { .. }) => false,
+        Err(error) => return Err(error.to_string()),
+    };
+    let order = Order {
+        id: random::<16>().iter().map(|byte| format!("{byte:02x}")).collect(),
+        name: script.name,
+        language,
+        minutes: wanted.minutes.or(script.minutes).unwrap_or(10),
+        account,
+        script: script.text,
+    };
+    let alone = machines.len() == 1;
+    let sent = machines
+        .into_iter()
+        .map(|machine| {
+            let sent = match unable(machine, &order.language, &order.account) {
+                Some(why) => Err(why),
+                None => Ok(keeps.then(|| Handed::new(identity, &machine.id))),
+            };
+            (machine, sent)
+        })
+        .collect();
+    let runner = Runner::new(order, sent, alone && !wanted.json && !wanted.detach, Instant::now());
+    Driver::new(link, runner, wanted.detach).run(&wanted, alone).await
+}
+
+fn count(machines: usize) -> String {
+    if machines == 1 { "1 machine".into() } else { format!("{machines} machines") }
+}
+
+/// Says what the runner has to say, and the other way around.
+struct Driver<'a> {
+    link: &'a mut Link,
+    runner: Runner,
+    detach: bool,
+    /// When the next may be sent.
+    free: Instant,
+    /// The line on how it goes, on stderr.
+    progress: Option<String>,
+}
+
+impl<'a> Driver<'a> {
+    fn new(link: &'a mut Link, runner: Runner, detach: bool) -> Self {
+        Self { link, runner, detach, free: Instant::now(), progress: None }
+    }
+
+    fn is_over(&self) -> bool {
+        self.runner.wanted().is_empty() || self.detach && self.runner.is_sent()
+    }
+
+    async fn run(mut self, wanted: &Wanted, alone: bool) -> Result<ExitCode, String> {
+        let left = self.follow(alone, wanted.json).await?;
+        self.show_progress(None);
+        let results = self.runner.results();
+        if wanted.json {
+            crate::print(&format!("{:#}\n", to_json(&results)));
+        } else if self.detach && !left {
+            let failed: Vec<_> = results.iter().filter(|result| result.bucket() == Bucket::Failed).cloned().collect();
+            crate::print(&report(&failed));
+            eprintln!("Sent to {}. How it goes is under Scripts in the dashboard.", count(results.len() - failed.len()));
+        } else if alone {
+            self.show_printed();
+            let result = &results[0];
+            if let (Bucket::Failed, false) = (result.bucket(), result.phase == Phase::Done) {
+                let why = result.message.as_ref().map_or_else(String::new, |why| format!(": {}", clean(why)));
+                eprintln!("{}: {}{why}", clean(&result.machine), result.title());
+            }
+        } else {
+            crate::print(&report(&results));
+            eprintln!("{}", summary(&results));
+        }
+        if left {
+            return Ok(ExitCode::from(130));
+        }
+        let code = match (&results[..], alone) {
+            // As with ssh, its own.
+            ([only], true) if only.phase == Phase::Done => only.code.and_then(|code| u8::try_from(code).ok()),
+            _ if results.iter().any(|result| result.bucket() == Bucket::Failed) => None,
+            _ => Some(0),
+        };
+        Ok(code.map_or(ExitCode::FAILURE, ExitCode::from))
+    }
+
+    /// Until there's nothing more to come; true if the person left before.
+    async fn follow(&mut self, alone: bool, quiet: bool) -> Result<bool, String> {
+        let started = Instant::now();
+        let shows = !quiet && std::io::stderr().is_terminal();
+        let (mut reach, mut stopped, mut told) = (HashSet::new(), false, false);
+        let mut asking = None;
+        let mut interrupted = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;
+        let mut tick = tokio::time::interval(Duration::from_millis(500));
+        while !self.is_over() {
+            let wanted = self.runner.wanted();
+            if wanted != reach {
+                reach.clone_from(&wanted);
+                self.link.client.watch_shells(wanted);
+            }
+            if self.runner.needs_code() && asking.is_none() {
+                self.show_progress(None);
+                asking = Some(tokio::spawn(confirm(Arc::clone(&self.link.api))));
+            }
+            tokio::select! {
+                heard = self.link.next() => match heard {
+                    Heard::Machine(machine, numbers) => self.runner.hear(&machine, numbers, Instant::now()),
+                    Heard::Changed if matches!(self.link.state, State::Lost(_)) => self.runner.lost(Instant::now()),
+                    Heard::Over(reason) => return Err(reason),
+                    _ => {}
+                },
+                () = sleep_until(self.free.into()), if self.runner.has_said() => {
+                    if let Some(said) = self.runner.next_said() {
+                        self.send(said);
+                    }
+                }
+                given = async { asking.as_mut().expect("it's asked").await }, if asking.is_some() => {
+                    asking = None;
+                    self.runner.code(given.unwrap_or(false), Instant::now());
+                }
+                _ = interrupted.recv() => {
+                    if stopped || self.detach {
+                        return Ok(true);
+                    }
+                    stopped = true;
+                    self.show_progress(None);
+                    eprintln!("Stopping it. Ctrl+C again to leave now.");
+                    self.runner.stop();
+                }
+                _ = tick.tick() => self.runner.give_up(Instant::now()),
+            }
+            self.show_printed();
+            if alone && !told && !quiet && started.elapsed() > WORTH_SAYING {
+                told = self.say_why_it_waits();
+            } else if !alone && shows && asking.is_none() {
+                self.show_progress(Some(summary(&self.runner.results())));
+            }
+        }
+        Ok(false)
+    }
+
+    fn say_why_it_waits(&self) -> bool {
+        let Some(only) = self.runner.first().filter(|only| only.phase == Phase::Waiting) else { return false };
+        let why = only.message.as_ref().map_or_else(|| "another script runs there first".to_owned(), |why| clean(why));
+        eprintln!("{}: {why}", clean(&only.machine));
+        true
+    }
+
+    fn send(&mut self, Said { machine, op, header, data }: Said) {
+        // Sealed and as text, it's a third longer.
+        let bytes = (data.len() as u64 + 200) * 4 / 3;
+        self.free = self.free.max(Instant::now()) + Duration::from_micros(bytes * 1_000_000 / BYTES_PER_SECOND);
+        match op {
+            Some(op) => self.link.client.tell_shells(&machine, op, header, data),
+            None => self.link.client.elevate(&machine),
+        }
+    }
+
+    fn show_printed(&mut self) {
+        let printed = self.runner.take_printed();
+        if !printed.is_empty() {
+            let mut out = std::io::stdout().lock();
+            // Whoever read it may have had enough, as with `| head`.
+            if out.write_all(&printed).and_then(|()| out.flush()).is_err() {
+                self.runner.stop();
+            }
+        }
+    }
+
+    /// In place of the one before.
+    fn show_progress(&mut self, text: Option<String>) {
+        if text != self.progress {
+            eprint!("\r\x1b[K{}", text.as_deref().unwrap_or_default());
+            self.progress = text;
+        }
+    }
+}
+
+/// A fresh code, if somebody is there to enter one.
+async fn confirm(api: Arc<Api>) -> bool {
+    while let Some(code) = ask("Code from your authenticator app: ".into()).await.filter(|code| !code.is_empty()) {
+        match api.step_up(&code).await {
+            Ok(()) => return true,
+            Err(error) => eprintln!("{}", clean(&error.to_string())),
+        }
+    }
+    false
+}
+
+/// `hawk scripts`.
+pub async fn list(as_json: bool) -> Result<(), String> {
+    let account = account::current().await?;
+    let all = saved(&account.api, &account.identity).await?;
+    if as_json {
+        let one = |saved: &Saved| {
+            json!({
+                "name": saved.name, "language": saved.language, "minutes": saved.minutes, "account": saved.account,
+                "script": saved.script,
+            })
+        };
+        crate::print(&format!("{:#}\n", all.iter().map(one).collect::<Value>()));
+    } else if all.is_empty() {
+        eprintln!("No saved scripts. Save one on the dashboard's Scripts page, or the app's.");
+    } else {
+        let width = all.iter().map(|saved| saved.name.chars().count()).max().unwrap_or(0);
+        for saved in &all {
+            let language = language_name(saved.language.as_deref().unwrap_or("shell"));
+            crate::print(&format!("{:width$}  {language}\n", clean(&saved.name)));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use hawk_client::fleet::Permissions;
+
+    use super::*;
+    use crate::machines::tests::machine;
+
+    fn runs(name: &str, languages: &[&str], may: &str) -> Machine {
+        let mut machine = machine(name, true);
+        machine.scripts = languages.iter().map(|one| (*one).to_owned()).collect();
+        machine.permissions = Permissions::read(may).unwrap();
+        machine
+    }
+
+    #[test]
+    fn machines_by_name_tag_or_all_and_each_once() {
+        let mut none = machine("Watched", true);
+        none.tags = None;
+        let machines = [runs("A", &["shell"], "scripts.run@user"), runs("B", &["cmd"], "scripts.run@user"), none];
+        let names = |names: &[&str], tags: &[&str], all| {
+            let owned = |all: &[&str]| all.iter().map(|one| (*one).to_owned()).collect::<Vec<_>>();
+            targets(&machines, &owned(names), &owned(tags), all)
+                .map(|found| found.iter().map(|machine| machine.name.clone()).collect::<Vec<_>>())
+        };
+        assert_eq!(names(&["b"], &["HOME"], false).unwrap(), ["B", "A"]);
+        assert_eq!(names(&[], &[], true).unwrap(), ["A", "B"]);
+        assert!(names(&[], &["work"], false).unwrap_err().contains("the tag work"));
+        assert!(names(&[], &[], false).unwrap_err().contains("on which machines"));
+    }
+
+    #[test]
+    fn the_kind_is_what_all_of_them_run() {
+        let linux = runs("A", &["shell"], "scripts.run@user");
+        let windows = runs("B", &["powershell", "cmd"], "scripts.run@user");
+        assert_eq!(guessed(&[&linux]), Ok("shell"));
+        assert_eq!(guessed(&[&windows]), Ok("powershell"));
+        assert!(guessed(&[&linux, &windows]).is_err());
+        assert_eq!(language_of("a/Clean Up.PS1"), Some("powershell"));
+        assert_eq!(language_of("run.bat"), Some("cmd"));
+        assert_eq!(language_of("run"), None);
+    }
+
+    #[test]
+    fn why_a_machine_doesnt_get_it() {
+        let pc = runs("PC", &["shell"], "scripts.run@user");
+        assert_eq!(unable(&pc, "shell", "user"), None);
+        assert_eq!(unable(&pc, "cmd", "user").unwrap(), "it doesn't run Command Prompt scripts");
+        assert_eq!(unable(&pc, "shell", "system").unwrap(), "you may not run them as that account there");
+        let root = runs("PC", &["shell"], "scripts.run@system");
+        assert!(unable(&root, "shell", "user").unwrap().contains("--as"));
+        let password = runs("PC", &["shell"], "scripts.run@password");
+        assert!(unable(&password, "shell", "account:kim").unwrap().contains("password"));
+        assert_eq!(unable(&runs("PC", &[], "scripts.run@user"), "shell", "user").unwrap(), "scripts are off there");
+        assert_eq!(unable(&runs("PC", &["shell"], "screen.watch"), "shell", "user").unwrap(), "you may not run scripts on it");
+    }
+}

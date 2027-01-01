@@ -1,7 +1,7 @@
 # From a terminal
 
-`hawk` is Hawk without a window: your machines, and a terminal on each, from the terminal
-you're in. It signs in to your relay like the dashboard and the app do. Use it on **your own
+`hawk` is Hawk without a window: your machines, a terminal on each, and scripts on many, from
+the terminal you're in. It signs in to your relay like the dashboard and the app do. Use it on **your own
 computer**, for now on Linux.
 
 ![hawk with five machines: their state, whose they are, their tags and their version, with the keys to use at the bottom](images/hawk.png)
@@ -66,9 +66,52 @@ asks which. To choose:
 
 What's allowed is the same as [in the dashboard](/docs/using#terminal).
 
+## Run a script
+
+```
+hawk run office clean-up.ps1
+hawk run web-1 web-2 update.sh
+hawk run --tag server -c "df -h /"
+```
+
+The machines come first and the script's file last. `-` reads the script from `hawk`'s input,
+and `-c` takes it right there.
+
+On **one machine**, what it prints comes as it's printed, and `hawk` ends with the script's exit
+code. On **several**, you get it once they're done: what failed first, and machines that said
+the same thing together.
+
+```
+== db: Exit code 2
+tar: /srv: No space left on device
+
+== web-1, web-2: Done
+(on web-1; the others differ only in names and numbers)
+Updated 14 packages in 3.2 s
+
+1 failed, 2 done
+```
+
+| | |
+|---|---|
+| `--tag server`, `--all` | The machines with that tag, or all you may run scripts on. It names them and asks first; `--yes` skips that |
+| `--saved NAME` | A script you [saved](/docs/using#scripts), instead of a file. `hawk scripts` lists them |
+| `--as system` | As SYSTEM on Windows and root on Linux, or as an account by its name. Otherwise as whoever is signed in |
+| `--language powershell` | What it's written in: `shell`, `powershell`, `pwsh` or `cmd`. Otherwise the file's name tells, or what the machines run |
+| `--minutes 30` | How long it may take on each machine: 10 unless you say |
+| `--detach` | Ends once the machines have it, without waiting for the results |
+| `--json` | The results for programs |
+
+`Ctrl+C` stops the script on the machines. If the connection drops, they go on, and `hawk` picks
+up where it was; it stops waiting for a machine that's gone for two minutes. What it ran is on
+the dashboard's [Scripts](/docs/using#scripts) page too.
+
+A machine that's off doesn't get it, and counts as failed. To leave a script for one until it's
+back, or to run one on a schedule, use the dashboard or the app.
+
 ## In scripts
 
-`hawk machines` prints the list, and `hawk machines --json` prints it for programs:
+`hawk run` fails unless it went well on every machine. `hawk machines` prints the list, and `hawk machines --json` prints it for programs:
 
 ```
 hawk machines --json | jq -r '.[] | select(.online | not) | .name'

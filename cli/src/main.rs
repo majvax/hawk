@@ -11,6 +11,12 @@ mod link;
 #[cfg(target_os = "linux")]
 mod machines;
 #[cfg(target_os = "linux")]
+mod results;
+#[cfg(target_os = "linux")]
+mod run;
+#[cfg(target_os = "linux")]
+mod runner;
+#[cfg(target_os = "linux")]
 mod screen;
 #[cfg(target_os = "linux")]
 mod shell;
@@ -27,7 +33,7 @@ mod command {
     use crate::link::Link;
     use crate::machines::{clean, find, no_terminal, table, to_json};
     use crate::shell::{self, Ended, Wanted};
-    use crate::{account, kept, now, screen};
+    use crate::{account, kept, now, run, screen};
 
     #[derive(Parser)]
     #[command(name = "hawk", version, about = "Your machines, from a terminal", long_about = None)]
@@ -71,6 +77,17 @@ mod command {
             #[arg(long)]
             new: bool,
         },
+        /// Run a script on one machine, or many
+        ///
+        /// On one, its output comes as it's printed, and hawk ends with its exit code. On several,
+        /// it's shown once they're done: what failed first, and those that said the same together.
+        Run(run::Wanted),
+        /// List the scripts you saved, for `hawk run --saved`
+        Scripts {
+            /// For programs to read, with the scripts themselves
+            #[arg(long)]
+            json: bool,
+        },
     }
 
     pub fn main() -> ExitCode {
@@ -78,7 +95,7 @@ mod command {
         let runtime = tokio::runtime::Runtime::new().expect("it starts threads");
         let done = match arguments.command {
             None => everything(&runtime),
-            Some(task) => runtime.block_on(run(task)),
+            Some(task) => runtime.block_on(one(task)),
         };
         // Not waiting for what's still reading the terminal.
         runtime.shutdown_background();
@@ -100,7 +117,7 @@ mod command {
         ended.map(|()| ExitCode::SUCCESS)
     }
 
-    async fn run(task: Task) -> Result<ExitCode, String> {
+    async fn one(task: Task) -> Result<ExitCode, String> {
         match task {
             Task::Login { relay, pin, email } => {
                 let account = account::log_in(kept::Store::new(), relay, pin, email).await?;
@@ -117,11 +134,11 @@ mod command {
                 link.close().await;
                 ready?;
                 if json {
-                    println!("{:#}", to_json(&machines));
+                    crate::print(&format!("{:#}\n", to_json(&machines)));
                 } else if machines.is_empty() {
                     eprintln!("No machines yet.");
                 } else {
-                    print!("{}", table(&machines, now()));
+                    crate::print(&table(&machines, now()));
                 }
             }
             Task::Shell { machine, account, shell, new } => {
@@ -131,6 +148,15 @@ mod command {
                 link.close().await;
                 return ended;
             }
+            Task::Run(wanted) => {
+                let account = account::current().await?;
+                let identity = account.identity.clone();
+                let mut link = Link::start(account);
+                let ended = run::run(&mut link, &identity, wanted).await;
+                link.close().await;
+                return ended;
+            }
+            Task::Scripts { json } => run::list(json).await?,
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -153,6 +179,14 @@ mod command {
             Ended::Failed(why) => Err(why),
         }
     }
+}
+
+/// Whoever reads it may have had enough, as with `| head`.
+#[cfg(target_os = "linux")]
+fn print(text: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
 }
 
 #[cfg(target_os = "linux")]

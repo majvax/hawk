@@ -13,6 +13,9 @@ administrator. `hawk` holds an account's key, so it must not run there.
 | `src/main.rs` | The commands |
 | `src/screen.rs` | `hawk` alone: the machines on one screen |
 | `src/shell.rs` | A terminal on a machine, in this one |
+| `src/run.rs` | `hawk run`: which machines, what to run, and showing it |
+| `src/runner.rs` | One script on several machines: what's said and heard, without a network |
+| `src/results.rs` | What they said, the same together, as on the dashboard |
 | `src/tty.rs` | This terminal: what's typed, F12, and putting it back as it was |
 | `src/link.rs` | The connection to the relay, over [`client/`](../client/README.md) |
 | `src/account.rs`, `src/kept.rs` | Signing in, and what's kept in the keyring |
@@ -27,4 +30,4 @@ HAWK_RELAY_BIN=target/debug/hawk-relay HAWK_AGENT_BIN=target/debug/hawk-agent ca
 ```
 
 The last one runs `hawk` in a terminal of its own with a real relay and agent.
-It opens shells as you, on this computer.
+It opens shells and runs scripts as you, on this computer.
