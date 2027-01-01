@@ -1,10 +1,10 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use hawk_client::api::{Api, RelayAddress};
-use hawk_client::crypto::fingerprint;
+use hawk_client::crypto::{fingerprint, to_base64};
 use hawk_client::enrollment::Key;
 use hawk_client::recommended::{self, PROFILES, Profile, Said};
 use hawk_client::setup_file::{self, Contents};
@@ -12,13 +12,13 @@ use hawk_client::tls::Pin;
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::account::{Account, Accounts};
-use crate::access::{Notes, unix_seconds};
-use crate::config::{ConfigFile, Takes, Wanted};
+use crate::access::{Access, Notes, unix_seconds};
+use crate::config::{Config, ConfigFile, Takes, Wanted};
 use crate::desk::{self, Desk};
 use crate::relay::{self, Agent, features};
 use crate::service;
 use crate::transfers;
-use crate::state::{Folder, Paths};
+use crate::state::{Folder, Machine, Paths, SERVICE_STATE};
 
 /// Makes this computer a machine in its owner's Hawk: its screen, shells and health, for them and whoever they share it with.
 #[derive(Parser)]
@@ -52,6 +52,8 @@ enum Command {
         #[arg(long, hide = true)]
         as_self: bool,
     },
+    /// Shows what this machine allows, and what of it its fleet decides
+    Status,
     /// Shows this machine's key fingerprint, to compare with the dashboard
     Fingerprint,
     /// Shows who was given access here, and what else lets people do more, that doesn't count yet
@@ -309,6 +311,45 @@ fn hours(seconds: i64) -> String {
     }
 }
 
+/// The machine this computer is, also while the agent runs: [`Folder::open`]
+/// would refuse then.
+fn enrolled(paths: &Paths) -> Result<Machine, String> {
+    let why = if rustix::process::geteuid().is_root() {
+        "this computer isn't enrolled yet"
+    } else {
+        "you haven't enrolled this computer yourself; for the service's, run this with sudo"
+    };
+    Folder::peek(&paths.state)?.ok_or_else(|| why.to_owned())
+}
+
+/// What the machine goes by: its config, with what its fleets say.
+fn effective(paths: &Paths, machine: &Machine) -> Result<Config, String> {
+    let (file, changes) = (ConfigFile(paths.config.clone()).load(), Folder::peek_changes(&paths.state)?);
+    let key = to_base64(machine.key.public_key());
+    let access = Access::new(machine.id.clone(), key, &changes, Folder::peek_notes(&paths.state)?, file.terms())
+        .map_err(|why| format!("what's kept of its fleet doesn't hold up ({why}); enroll again"))?;
+    Ok(file.within(&access.above(unix_seconds())))
+}
+
+fn status(paths: &Paths) -> Result<(), String> {
+    let machine = enrolled(paths)?;
+    let config = effective(paths, &machine)?;
+    println!("version   {}", env!("CARGO_PKG_VERSION"));
+    if paths.state == Path::new(SERVICE_STATE) {
+        println!("service   {}", if service::is_running() { "running" } else { "not running" });
+    }
+    println!("relay     {}", config.relay().map_or_else(|| "not set".to_owned(), |relay| relay.to_string()));
+    let by = config.by_fleets();
+    let now = config.chosen();
+    for line in recommended::in_lines(&now, &by) {
+        println!("{line}");
+    }
+    if now.keys().any(|key| by.contains_key(key)) {
+        println!("What a fleet sets is changed on the dashboard's Fleets page.");
+    }
+    Ok(())
+}
+
 /// What doesn't count yet, and has it accepted.
 fn waiting(paths: &Paths, accept: bool) -> Result<(), String> {
     let notes: Notes = Folder::peek_notes(&paths.state)?;
@@ -369,15 +410,10 @@ fn start(cli: Cli) -> Result<(), String> {
         }
         Command::Run { no_screen, as_self } => run(&paths()?, no_screen, as_self),
         Command::Fingerprint => {
-            // Not through Folder: that would refuse while the agent runs.
-            let machine = Folder::peek(&paths()?.state)?.ok_or(if rustix::process::geteuid().is_root() {
-                "this computer isn't enrolled yet"
-            } else {
-                "you haven't enrolled this computer yourself; for the service's, run this with sudo"
-            })?;
-            println!("{}", fingerprint(machine.key.public_key()));
+            println!("{}", fingerprint(enrolled(&paths()?)?.key.public_key()));
             Ok(())
         }
+        Command::Status => status(&paths()?),
         Command::Waiting { accept } => waiting(&paths()?, accept),
         Command::Desktop => runtime()?.block_on(desk::help()),
         Command::Files => runtime()?.block_on(transfers::help()),

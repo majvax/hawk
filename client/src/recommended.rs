@@ -251,11 +251,35 @@ pub fn looser(now: &Said, relay: &Said) -> Vec<Looser> {
     all.filter_map(looser).collect()
 }
 
+/// What a machine allows, a line for each, with the fleet that decides it where
+/// one does (`by`, by setting).
+pub fn in_lines(now: &Said, by: &BTreeMap<String, String>) -> Vec<String> {
+    let terminals = now.get("shell.enabled").is_some_and(|on| on == "true");
+    let all = CHOICES.iter().filter(|choice| terminals || choice.key != "shell.system");
+    let line = |choice: &Choice| {
+        let by = by.get(choice.key).map(|fleet| format!(" (set by {fleet})")).unwrap_or_default();
+        Some(format!("{}: {}{by}", choice.label, choice.name_of(now.get(choice.key)?)))
+    };
+    all.filter_map(line).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::Value as Json;
 
     use super::*;
+
+    #[test]
+    fn who_decides_is_said() {
+        let pairs = |all: &[(&str, &str)]| all.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect();
+        let now = pairs(&[("shell.enabled", "true"), ("shell.system", "true"), ("files.enabled", "false")]);
+        let by = pairs(&[("shell.enabled", "Paris")]);
+        let lines = ["Terminals and scripts: On (set by Paris)", "Terminals as System: On", "Files: Off"];
+        assert_eq!(in_lines(&now, &by), lines);
+        // As System takes terminals.
+        let now = pairs(&[("shell.enabled", "false"), ("shell.system", "true")]);
+        assert_eq!(in_lines(&now, &by), ["Terminals and scripts: Off (set by Paris)"]);
+    }
 
     #[test]
     fn as_the_dashboard_and_the_app_have_it() {

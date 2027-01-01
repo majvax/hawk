@@ -33,7 +33,7 @@ fn systemctl(arguments: &[&str]) -> Result<(), String> {
     if done.status.success() { Ok(()) } else { Err(why()) }
 }
 
-fn is_running() -> bool {
+pub fn is_running() -> bool {
     systemctl(&["is-active", "--quiet", NAME]).is_ok()
 }
 

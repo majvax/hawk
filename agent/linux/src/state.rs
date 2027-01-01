@@ -56,7 +56,7 @@ pub struct Paths {
 }
 
 /// The service's.
-const SERVICE_STATE: &str = "/var/lib/hawk-agent";
+pub const SERVICE_STATE: &str = "/var/lib/hawk-agent";
 pub const SERVICE_CONFIG: &str = "/etc/hawk-agent";
 
 pub struct Folder {
@@ -188,7 +188,12 @@ impl Folder {
     /// be read: one cut off as it was written, say. The relay has the rest.
     /// With none at all there's no telling whose this machine is.
     pub fn changes(&self) -> Result<Vec<Signed>, String> {
-        let path = self.path.join(FLEET);
+        Self::peek_changes(&self.path)
+    }
+
+    /// Those kept at `path`, whether or not the agent is running.
+    pub fn peek_changes(path: &Path) -> Result<Vec<Signed>, String> {
+        let path = path.join(FLEET);
         let text = fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         let whole = text.split_inclusive(|&byte| byte == b'\n').filter(|line| line.ends_with(b"\n"));
         let changes: Vec<Signed> = whole.map_while(|line| serde_json::from_slice(line).ok()).collect();
