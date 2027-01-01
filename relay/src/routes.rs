@@ -109,7 +109,8 @@ impl Claim {
 /// Why a device connection is refused.
 enum Refusal {
     Malformed,
-    Unknown,
+    /// Why, for the log: whoever it is isn't told more.
+    Unknown(&'static str),
     /// Its owner has as many machines as they may (crate::limits).
     Full,
     /// Too many add themselves at once.
@@ -138,7 +139,7 @@ async fn resolve_claim(state: &AppState, hello: HelloClaim) -> Result<Claim, Ref
     let HelloClaim { machine, enroll_code_hash, enroll_key, fleet, public_key, key_storage, binding } = hello;
     if let Some(public_id) = machine {
         let lookup = public_id.clone();
-        let key = state.db.call(move |conn| db::machine_key(conn, &lookup)).await?.ok_or(Refusal::Unknown)?;
+        let key = state.db.call(move |conn| db::machine_key(conn, &lookup)).await?.ok_or(Refusal::Unknown("there is no such machine"))?;
         return Ok(Claim::Existing { public_id, owner_id: key.owner_id, public_key: key.public_key });
     }
 
@@ -156,7 +157,7 @@ async fn resolve_claim(state: &AppState, hello: HelloClaim) -> Result<Claim, Ref
         return if state.db.call(works).await? {
             Ok(Claim::Join { fleet, with, public_key, key_storage })
         } else {
-            Err(Refusal::Unknown)
+            Err(Refusal::Unknown("its setup file's key isn't in the fleet, is over, was stopped or has added as many as it may"))
         };
     }
     let (Some(code_hash), Some(binding)) = (enroll_code_hash, binding) else { return Err(Refusal::Malformed) };
@@ -170,7 +171,7 @@ async fn resolve_claim(state: &AppState, hello: HelloClaim) -> Result<Claim, Ref
     }
     // Checked now so a bad code fails fast; consumed only after the proof.
     let (lookup, now) = (code_hash.clone(), auth::now());
-    state.db.call(move |conn| db::enrollment_code_owner(conn, &lookup, now)).await?.ok_or(Refusal::Unknown)?;
+    state.db.call(move |conn| db::enrollment_code_owner(conn, &lookup, now)).await?.ok_or(Refusal::Unknown("no such enrollment code, or it is over"))?;
     Ok(Claim::Enroll { code_hash, public_key, key_storage, binding })
 }
 
@@ -259,7 +260,7 @@ async fn join(
                 Err(setup_keys::Refused::Full) => return Err(Refusal::Full),
                 Err(setup_keys::Refused::No(why)) => {
                     warn!(?why, "relay: a machine couldn't add itself");
-                    return Err(Refusal::Unknown);
+                    return Err(Refusal::Unknown("it couldn't be added with its setup file"));
                 }
                 // Somebody changed the fleet meanwhile.
                 Err(setup_keys::Refused::Again) => {}
@@ -303,7 +304,7 @@ async fn authenticate_device(
     };
     if protocol.unwrap_or(0) < FLEETS_PROTOCOL {
         warn!(protocol, "relay: refusing a machine that knows nothing of fleets: update its agent");
-        return Err(Refusal::Unknown);
+        return Err(Refusal::Unknown("it knows nothing of fleets"));
     }
     if protocol.is_some_and(|protocol| protocol > PROTOCOL_VERSION) {
         warn!(protocol, "relay: a machine speaks a newer protocol than this relay: update the relay");
@@ -328,14 +329,14 @@ async fn authenticate_device(
     let signature = BASE64.decode(signature).map_err(|_| Refusal::Malformed)?;
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, claim.public_key())
         .verify(&machine_auth_message(&nonce), &signature)
-        .map_err(|_| Refusal::Unknown)?;
+        .map_err(|_| Refusal::Unknown("it couldn't prove its own key"))?;
     // Whoever only knows a key's public half isn't sent the fleet's list.
     if let Claim::Join { with, .. } = &claim {
         let signature = BASE64.decode(key_signature.unwrap_or_default()).map_err(|_| Refusal::Malformed)?;
         let with = BASE64.decode(with).map_err(|_| Refusal::Malformed)?;
         UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, with)
             .verify(&machine_auth_message(&nonce), &signature)
-            .map_err(|_| Refusal::Unknown)?;
+            .map_err(|_| Refusal::Unknown("it couldn't prove its setup file's key"))?;
     }
 
     let now = auth::now();
@@ -366,7 +367,7 @@ async fn authenticate_device(
                 .await?
                 .ok_or(Refusal::Full)?
                 // The code was used by another connection while this one signed.
-                .ok_or(Refusal::Unknown)?;
+                .ok_or(Refusal::Unknown("its enrollment code was used meanwhile"))?;
             let (machine, owner) = enrolled;
             Ok((machine, Some(owner), info))
         }
@@ -393,8 +394,8 @@ async fn handle_device(socket: WebSocket, state: AppState, peer: SocketAddr, add
             let _ = sink.send(close(1003, "invalid handshake")).await;
             return;
         }
-        Err(Refusal::Unknown) => {
-            warn!("relay: rejected a device: unknown machine, bad enrollment code, or failed key proof");
+        Err(Refusal::Unknown(why)) => {
+            warn!("relay: rejected a device: {why}");
             let _ = sink.send(close(1008, "unknown machine")).await;
             return;
         }
