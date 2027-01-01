@@ -2273,6 +2273,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "hawk-cli"
+version = "1.0.0-rc.11"
+dependencies = [
+ "clap",
+ "hawk-client",
+ "libc",
+ "ratatui",
+ "ring",
+ "rpassword",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "hawk-client"
 version = "1.0.0-rc.11"
 dependencies = [

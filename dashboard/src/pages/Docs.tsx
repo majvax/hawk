@@ -9,6 +9,7 @@ import machine from "../../docs/03-machine.md";
 import machineConfig from "../../docs/04-machine-config.md";
 import accounts from "../../docs/05-accounts.md";
 import usage from "../../docs/06-using.md";
+import hawk from "../../docs/14-hawk.md";
 import sharing from "../../docs/07-sharing.md";
 import security from "../../docs/08-security.md";
 import troubleshooting from "../../docs/09-troubleshooting.md";
@@ -29,6 +30,7 @@ const PAGES: { slug: string; doc: Doc }[] = [
   { slug: "machine-config", doc: machineConfig },
   { slug: "accounts", doc: accounts },
   { slug: "using", doc: usage },
+  { slug: "hawk", doc: hawk },
   { slug: "sharing", doc: sharing },
   { slug: "fleets", doc: fleets },
   { slug: "analytics", doc: analytics },

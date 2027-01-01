@@ -370,6 +370,8 @@ recent output. One that's open somewhere else asks before it moves:
 in PowerShell and in programs like Claude Code. Command Prompt has no such
 thing and ignores it.
 
+From a terminal of your own, [`hawk shell`](/docs/hawk) opens the same ones.
+
 Shells are off unless the machine's
 [config file](/docs/machine-config#shell) turns them on. The same file can
 allow them **as SYSTEM**, or as **root** on Linux, to the owner and those they ticked

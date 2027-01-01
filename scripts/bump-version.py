@@ -25,7 +25,7 @@ CARGO = ROOT / "Cargo.toml"
 CARGO_VERSION = re.compile(r'(?m)^(\[workspace\.package\][^\[]*?^version = ")([^"]*)(")', re.S)
 # The workspace's own entries in Cargo.lock, which CI's --locked builds check.
 LOCK = ROOT / "Cargo.lock"
-LOCK_VERSION = re.compile(r'(?m)^(name = "hawk-(?:agent|bridge|client|relay|setup|update)"\nversion = ")([^"]*)(")')
+LOCK_VERSION = re.compile(r'(?m)^(name = "hawk-(?:agent|bridge|cli|client|relay|setup|update)"\nversion = ")([^"]*)(")')
 
 
 def current() -> dict[str, str]:
@@ -49,8 +49,8 @@ def set_version(version: str) -> None:
         sys.exit("Cargo.toml: no version under [workspace.package]")
     CARGO.write_text(cargo, newline="\n")
     lock, count = LOCK_VERSION.subn(lambda m: m.group(1) + version + m.group(3), LOCK.read_text())
-    if count != 6:
-        sys.exit(f"Cargo.lock: found {count} of the 6 workspace packages")
+    if count != 7:
+        sys.exit(f"Cargo.lock: found {count} of the 7 workspace packages")
     LOCK.write_text(lock, newline="\n")
     text = PACKAGE.read_text()
     text, count = re.subn(r'(?m)^(  "version": ")[^"]*(")', lambda m: m.group(1) + version + m.group(2), text, 1)

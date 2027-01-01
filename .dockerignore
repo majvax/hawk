@@ -7,6 +7,7 @@
 !updater
 !setup
 !client
+!cli
 !agent/linux
 !app/rust
 !relay
