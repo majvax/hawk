@@ -16,6 +16,8 @@ administrator. `hawk` holds an account's key, so it must not run there.
 | `src/run.rs` | `hawk run`: which machines, what to run, and showing it |
 | `src/runner.rs` | One script on several machines: what's said and heard, without a network |
 | `src/results.rs` | What they said, the same together, as on the dashboard |
+| `src/files.rs` | `hawk files`, `send` and `get`, with what the client has for that |
+| `src/progress.rs` | The line on how it goes |
 | `src/tty.rs` | This terminal: what's typed, F12, and putting it back as it was |
 | `src/link.rs` | The connection to the relay, over [`client/`](../client/README.md) |
 | `src/account.rs`, `src/kept.rs` | Signing in, and what's kept in the keyring |

@@ -45,6 +45,9 @@ Each release's section becomes its release notes (see
 - **Scripts from a terminal.** `hawk run office clean-up.ps1` runs one on a machine as if it were
   here, with its output and its exit code. On several, by name or with `--tag`, it shows what
   failed first and puts those that said the same together. It runs the ones you saved, too.
+- **Files from a terminal.** `hawk send office report.pdf photos` puts files and folders in a
+  machine's drop folder, `hawk get` fetches them and `hawk files` lists them. They go on where they
+  were after a dropped connection.
 - **Fixed on Windows:** no PC could be added with a setup file for many machines. An install that
   failed midway, as it did with `hawk-setup`'s window open since the last one, left the agent
   stopped: now it runs again whatever happens.

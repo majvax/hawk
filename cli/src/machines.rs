@@ -46,7 +46,7 @@ fn whose(machine: &Machine) -> String {
 }
 
 /// How long ago, roughly.
-fn ago(seconds: i64) -> String {
+pub fn ago(seconds: i64) -> String {
     match seconds.max(0) {
         0..60 => "just now".into(),
         minutes @ 60..3600 => format!("{} min ago", minutes / 60),

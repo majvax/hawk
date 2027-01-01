@@ -80,6 +80,13 @@ impl World {
         world
     }
 
+    async fn signed_in() -> Self {
+        let world = Self::start().await;
+        let signed_in = world.said(&["login", &world.address, "--email", EMAIL], &format!("{PASSWORD}\n"));
+        assert!(signed_in.status.success(), "{signed_in:?}");
+        world
+    }
+
     fn relay(folder: &std::path::Path, port: u16) -> Child {
         Command::new(built("HAWK_RELAY_BIN"))
             .env_clear()
@@ -132,8 +139,14 @@ impl World {
     async fn enroll(&mut self, api: &Api, me: &Identity, name: &str, typed: &str) {
         let (code, mut list) = (Code::parse(typed), fleets::own(api, me, EMAIL, now()).await.unwrap());
         let _: Value = fleets::register(api, &list, &list.fleet.id, &code).await.unwrap();
-        let done = self.agent(name, &["enroll", "--relay", &self.address, "--code", typed, "--shell", "on"]).output().unwrap();
+        let done = self.agent(name, &["enroll", "--relay", &self.address, "--code", typed, "--shell", "on", "--files", "on"]).output().unwrap();
         assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+        // Not the real user's downloads.
+        let config = self.folder.join(name).join("config.toml");
+        let written = std::fs::read_to_string(&config).unwrap();
+        assert!(written.contains("drop_dir = \"\""));
+        let drop = format!("drop_dir = \"{}\"", self.folder.join(name).join("drop").display());
+        std::fs::write(&config, written.replace("drop_dir = \"\"", &drop)).unwrap();
         self.agents.push(self.agent(name, &["run", "--as-self"]).spawn().unwrap());
         let (_sender, mut receiver) = socket::connect(api).await.unwrap();
         let machine: Machine = loop {
@@ -268,7 +281,7 @@ fn text(bytes: &[u8]) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
-async fn hawk_through_a_real_relay() {
+async fn terminals_through_a_real_relay() {
     let mut world = World::start().await;
 
     // Not signed in, a wrong password, then the right one.
@@ -325,13 +338,6 @@ async fn hawk_through_a_real_relay() {
     person.sees("yes-mark-4");
     person.types("exit 7\r");
     person.ends_with(7);
-
-    scripts(&world, name);
-    let person = Person::start(world.hawk(&["run", name, "-c", "echo be''fore; sleep 3; echo af''ter"]));
-    person.sees("before");
-    world.restart_relay();
-    person.sees("after");
-    person.ends_with(0);
 
     // All of it on one screen.
     let mut person = Person::start(world.hawk(&[]));
@@ -396,7 +402,11 @@ async fn hawk_through_a_real_relay() {
 }
 
 /// On one machine, as if it ran here; on two, together.
-fn scripts(world: &World, name: &str) {
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
+async fn scripts_through_a_real_relay() {
+    let mut world = World::signed_in().await;
+    let name = "this-pc";
     let file = world.folder.join("try.sh");
     std::fs::write(&file, "echo \"$((40 + 2))\"; echo no >&2; exit 3\n").unwrap();
     let file = file.to_str().unwrap();
@@ -443,4 +453,94 @@ fn scripts(world: &World, name: &str) {
 
     let sent = world.said(&["run", name, "--detach", "-c", "sleep 1"], "");
     assert!(sent.status.success() && text(&sent.stderr).contains("Sent to 1 machine"), "{sent:?}");
+
+    let person = Person::start(world.hawk(&["run", name, "-c", "echo be''fore; sleep 3; echo af''ter"]));
+    person.sees("before");
+    world.restart_relay();
+    person.sees("after");
+    person.ends_with(0);
+}
+
+/// To a machine's folder and back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
+async fn files_through_a_real_relay() {
+    let mut world = World::signed_in().await;
+    let name = "this-pc";
+    let here = world.folder.join("here");
+    let there = world.folder.join(name).join("drop");
+    std::fs::create_dir_all(here.join("photos/2026/empty")).unwrap();
+    std::fs::write(here.join("photos/2026/one.jpg"), "a picture").unwrap();
+    let data: Vec<u8> = (0..3_000_000_u32).map(|at| (at * 31 % 251) as u8).collect();
+    std::fs::write(here.join("report.pdf"), &data).unwrap();
+    let path = |name: &str| here.join(name).to_str().unwrap().to_owned();
+
+    let sent = world.said(&["send", name, &path("report.pdf"), &path("photos")], "");
+    assert!(sent.status.success() && text(&sent.stderr).contains("report.pdf: sent, 3.0 MB"), "{sent:?}");
+    assert_eq!(std::fs::read(there.join("report.pdf")).unwrap(), data);
+    assert_eq!(std::fs::read(there.join("photos/2026/one.jpg")).unwrap(), b"a picture");
+    assert!(there.join("photos/2026/empty").is_dir());
+    let again = world.said(&["send", name, &path("report.pdf")], "");
+    assert!(text(&again.stderr).contains("report.pdf: sent as report (1).pdf"), "{again:?}");
+
+    let list: Value = serde_json::from_slice(&world.said(&["files", name, "--json"], "").stdout).unwrap();
+    let mut names: Vec<_> = list.as_array().unwrap().iter().map(|file| file["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["report (1).pdf", "report.pdf"]);
+    assert!(text(&world.said(&["files", name], "").stdout).contains("3.0 MB  just now"));
+
+    let get = |names: &[&str], more: &[&str]| world.said(&[&["get", name], names, &["--to", &path("")], more].concat(), "");
+    let refused = get(&["report.pdf"], &[]);
+    assert!(text(&refused.stderr).contains("is here already"), "{refused:?}");
+    std::fs::write(here.join("report.pdf"), "something else").unwrap();
+    let got = get(&["report.pdf", "report (1).pdf"], &["--force"]);
+    assert!(got.status.success(), "{got:?}");
+    for name in ["report.pdf", "report (1).pdf"] {
+        assert_eq!(std::fs::read(here.join(name)).unwrap(), data);
+    }
+    // One that's there, and one that isn't: nothing is left of it here.
+    std::fs::remove_file(here.join("report.pdf")).unwrap();
+    let some = get(&["missing", "report.pdf"], &[]);
+    assert!(!some.status.success() && here.join("report.pdf").exists(), "{some:?}");
+    assert_eq!(std::fs::read_dir(&here).unwrap().count(), 3);
+    let missing = world.said(&["send", name, &path("missing")], "");
+    assert!(!missing.status.success() && text(&missing.stderr).contains("No such file"), "{missing:?}");
+
+    // A large one each way, while the relay restarts.
+    let large: Vec<u8> = (0..60_000_000_u32).map(|at| (at * 31 % 241) as u8).collect();
+    std::fs::write(here.join("large"), &large).unwrap();
+    let person = Person::start(world.hawk(&["send", name, &path("large")]));
+    person.sees("% of 60 MB");
+    world.restart_relay();
+    person.sees("Waiting for this-pc to come back");
+    person.sees("large: sent, 60 MB");
+    person.ends_with(0);
+    assert!(std::fs::read(there.join("large")).unwrap() == large);
+    std::fs::remove_file(here.join("large")).unwrap();
+    let person = Person::start(world.hawk(&["get", name, "large", "--to", &path("back")]));
+    person.sees("% of 60 MB");
+    world.restart_relay();
+    person.sees("large: here, 60 MB");
+    person.ends_with(0);
+    assert!(std::fs::read(here.join("back")).unwrap() == large);
+    // Ctrl+C leaves nothing of it here.
+    let mut person = Person::start(world.hawk(&["get", name, "large", "--to", &path("left")]));
+    person.sees("% of 60 MB");
+    person.types("\x03");
+    person.ends_with(130);
+    assert_eq!(std::fs::read_dir(&here).unwrap().count(), 4);
+    // And what was sent stays there, to go on with.
+    let other: Vec<u8> = large.iter().map(|byte| byte ^ 1).collect();
+    std::fs::write(here.join("other"), &other).unwrap();
+    let mut person = Person::start(world.hawk(&["send", name, &path("other")]));
+    person.sees("% of 60 MB");
+    std::thread::sleep(Duration::from_millis(300));
+    person.types("\x03");
+    person.ends_with(130);
+    let parts = std::fs::read_dir(&there).unwrap().map(Result::unwrap);
+    let parts = parts.filter(|file| file.file_name().to_string_lossy().starts_with(".hawk-"));
+    let had: u64 = parts.map(|file| file.metadata().unwrap().len()).sum();
+    assert!((1..60_000_000).contains(&had), "{had}");
+    let sent = world.said(&["send", name, &path("other")], "");
+    assert!(sent.status.success() && std::fs::read(there.join("other")).unwrap() == other, "{sent:?}");
 }
