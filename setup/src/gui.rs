@@ -65,6 +65,7 @@ fn status() -> Status {
 fn preflight(relay: String, pins: Vec<String>) -> Result<Vec<agent::Check>, String> {
     let address = crate::probe::RelayAddress::parse(&relay)?;
     let pins: Vec<String> = pins.into_iter().map(|pin| pin.trim().to_owned()).filter(|pin| !pin.is_empty()).collect();
+    let pins = if pins.is_empty() { agent::existing_pins() } else { pins };
     Ok(agent::preflight(Some(&address), &pins))
 }
 
