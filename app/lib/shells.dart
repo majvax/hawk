@@ -276,6 +276,20 @@ class Shells extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The view is there, but terminals aren't, or not for us any more: the
+  /// machine has ended what we had, and nothing comes back.
+  void turnedOff() {
+    connected = false;
+    for (final shell in _shells.values) {
+      if (shell.state != ShellState.away && shell.state != ShellState.elsewhere && !shell._lost) continue;
+      shell
+        .._lost = false
+        ..state = ShellState.exited
+        ..message = 'Terminals were turned off for you here, which ended it.';
+    }
+    notifyListeners();
+  }
+
   /// The terminal is in front. The first time, with no shell there, one opens
   /// by itself. Not before: the relay logs the first message as a shell used.
   void show(String machine) {

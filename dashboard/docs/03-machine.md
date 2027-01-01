@@ -7,6 +7,12 @@ Windows service that starts at boot. When someone watches, it launches `hawk-cap
 into the signed-in user's session, which captures the screen and replays
 the viewer's mouse and keyboard.
 
+It encodes the screen with the graphics card if it can, otherwise with the
+processor, at up to 30 frames a second: a virtual machine or a server works
+too. Windows' **N** editions and some of Windows Server come without the video
+encoder it needs then: add the *Media Feature Pack* or the *Media Foundation*
+feature.
+
 ## 1. Get hawk-setup
 
 Download `hawk-setup-<version>-windows-x64.exe` from the project's

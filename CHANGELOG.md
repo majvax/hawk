@@ -25,6 +25,12 @@ Each release's section becomes its release notes (see
   *Server* or *Family PC*. Choose it when you add a machine, in `hawk-setup`, with `--profile`,
   on a machine's **Settings**, or on a fleet's for all of its machines at once. Nothing counts
   until you save, and each setting can still be changed.
+- **The screen of a Windows PC without a graphics card**, such as a virtual machine or a server:
+  it encodes with the processor, at up to 30 frames a second. Before, no picture came at all.
+  When none comes from a machine, the dashboard and the app now say so after ten seconds.
+- **Fixed:** an alert that waited for the relay could get lost on a slow connection, a file just
+  sent wasn't in the dashboard's list until it was opened again, and a terminal as SYSTEM
+  wasn't offered while the machine's default shell was chosen.
 - **Who may do what, in one table.** A fleet's page has tabs now, and **People** is a table of
   people by machines: press a cell to see why someone may do something, change it or take it
   back. **Share with someone** covers several machines at once. In the dashboard and the app.

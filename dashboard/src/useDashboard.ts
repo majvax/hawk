@@ -1153,9 +1153,8 @@ export function useDashboard(identity: Identity, onSessionEnded: () => void): Da
                   if (payload.files === true) manager.list();
                 }
                 shellsEnabledRef.current = payload.shell === true;
-                shellManagerRef.current?.attach(
-                  payload.shell === true ? shellSender(session, payload.deviceId) : null,
-                );
+                if (payload.shell === true) shellManagerRef.current?.attach(shellSender(session, payload.deviceId));
+                else shellManagerRef.current?.turnedOff();
                 metricsManagerRef.current?.attach(
                   payload.analytics === true ? metricsSender(session, payload.deviceId) : null,
                 );
