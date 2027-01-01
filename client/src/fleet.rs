@@ -594,7 +594,7 @@ impl Fleet {
 
     /// What a place says of those from above, and where that is; none for the
     /// top fleet, or if it isn't there.
-    fn own(&self, place: &Place) -> Option<(&Own, &str)> {
+    pub fn own(&self, place: &Place) -> Option<(&Own, &str)> {
         match place {
             Place::Fleet(id) => self.fleets.get(id).and_then(|inner| Some((&inner.own, inner.parent.as_deref()?))),
             Place::Machine(id) => self.machines.get(id).map(|machine| (&machine.own, machine.fleet.as_str())),

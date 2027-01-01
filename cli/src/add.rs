@@ -271,8 +271,14 @@ pub fn remove_panel(machine: &Machine) -> Panel {
 }
 
 /// As hawk-setup takes it.
-fn host(relay: &str) -> &str {
+pub fn host(relay: &str) -> &str {
     relay.trim_start_matches("https://").trim_start_matches("http://")
+}
+
+/// What hawk-setup looks for. A port's colon can't be in it.
+pub fn file_name(relay: &str) -> String {
+    let safe: String = relay.chars().map(|one| if one.is_ascii_alphanumeric() || ".-".contains(one) { one } else { '-' }).collect();
+    format!("hawk-setup-{safe}.json")
 }
 
 fn command(program: &str, relay: &str, new: &New, profile: &Profile) -> String {
@@ -333,8 +339,7 @@ pub async fn add(link: &mut Link, place: Option<Place>, profile: &Profile, setup
         let settings = profile.own(&stricter(&said.settings));
         let relay = host(&link.relay);
         let file = Contents::new(relay.to_owned(), new.pin.clone(), new.kept.code.clone(), new.expires_at, settings);
-        let safe: String = relay.chars().map(|one| if one.is_ascii_alphanumeric() || ".-".contains(one) { one } else { '-' }).collect();
-        let name = format!("hawk-setup-{safe}.json");
+        let name = file_name(relay);
         save(&name, &file.text())?;
         eprintln!("On a PC, put {name} from this folder beside hawk-setup.exe, and run that.");
         eprintln!("Whoever has the file can add a machine in your place until the code is used or over.\n");

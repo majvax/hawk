@@ -17,11 +17,14 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Row, TableState, Wrap};
 
 use crate::fleet;
+use crate::hand_over;
 use crate::fleet_forms::{Next, RuleForm, SettingsForm};
 use crate::form::{Clock, Did, Picker, Typed, When, email, first, head, heading, is_back, is_enter, one};
 use crate::groups::{self, All, Answer, Ask, Covers, Draft, Who, can, covers_text, may_make, name_of, people_count, put_fields, top_name};
 use crate::machines::clean;
+use crate::own::{self, OwnForm};
 use crate::settings;
+use crate::setup_files::{self, FileForm};
 use crate::sharing::{No, another_key, print_of};
 use crate::times;
 use crate::ui::{BOLD, DIM, KEY, Search, WARN, draw_titled, hints, step, steps};
@@ -45,6 +48,14 @@ enum On {
     Machine(String),
     Settings,
     Rule,
+    /// Who reaches it from above.
+    Own,
+    Owner,
+    /// A setup file, by its key's id.
+    File(String),
+    NewFile,
+    /// A top one that's offered to this account.
+    Offered(String),
     NewInside,
     RenameFleet,
     RemoveFleet,
@@ -110,6 +121,7 @@ enum Naming {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
+    Own,
     Move,
     Rename,
     Remove,
@@ -123,6 +135,14 @@ enum Over {
     Move { fleet: String, id: String, at: TableState },
     Settings(Box<SettingsForm>),
     Rule(Box<RuleForm>),
+    Own(Box<OwnForm>),
+    File(Box<FileForm>),
+    /// To whom, then whether they stay.
+    NewOwner { fleet: String, typed: Typed },
+    Stays { fleet: String, email: String, at: TableState },
+    Offered { fleet: String },
+    /// What came of it, where that's more than a line.
+    Told(String),
     Who(Typed),
     Put(Box<PutForm>),
     Group(Box<GroupForm>),
@@ -166,7 +186,7 @@ fn line(on: On, cells: [String; 3]) -> (Option<On>, [String; 3]) {
 }
 
 /// Whether it can't be done, or not by one person.
-fn verdict(fleet: &Fleet, me: &str, kind: &str, fields: &[(&'static str, String)]) -> Option<&'static str> {
+pub fn verdict(fleet: &Fleet, me: &str, kind: &str, fields: &[(&'static str, String)]) -> Option<&'static str> {
     match may_make(fleet, me, kind, fields) {
         Ok(()) => None,
         Err(Refused::SecondPerson) => Some("It's only proposed: a second person has to agree to it."),
@@ -520,16 +540,19 @@ impl Fleets {
                 Some(Over::Put(form)) => form.sent = false,
                 Some(Over::Settings(form)) => form.sent = false,
                 Some(Over::Rule(form)) => form.sent = false,
+                Some(Over::Own(form)) => form.sent = false,
+                Some(Over::File(form)) => form.sent = false,
                 _ => {}
             }
         }
         match (done, ask) {
             (Ok(_), Ask::Look) => {}
+            (Ok(said), Ask::SetupFile(_)) => self.over = Some(Over::Told(said)),
             (Ok(said), _) => (self.over, self.note) = (None, Some(said)),
             (Err(No::Code), ask) => self.over = Some(Over::Code { ask, typed: Typed::default(), sent: false }),
-            (Err(No::Key { email, first, now }), Ask::Put { fleet, group, who, from, until, .. }) => {
+            (Err(No::Key { email, first, now }), ask) => {
                 let lines = another_key(&email, &first, &now);
-                let ask = Ask::Put { fleet, group, who, from, until, trust: Some(now) };
+                let ask = ask.trusting(Some(now));
                 self.over = Some(Over::Sure { title: "Did they confirm the new key?".into(), lines, ask });
             }
             (Err(No::Because(why)), Ask::Look) => self.unread = Some(why),
@@ -539,7 +562,6 @@ impl Fleets {
                 }
                 self.note = Some(format!("Not done: {why}."));
             }
-            (Err(No::Key { .. }), _) => {}
         }
         if let Some(machine) = self.machine.take() {
             let list = self.all.iter().flat_map(|all| &all.lists).map(|list| &list.fleet).find(|fleet| fleet.machines.contains_key(&machine));
@@ -599,6 +621,10 @@ impl Fleets {
                 rows.push(title(format!("{name}{whose}")));
                 rows.extend(lines);
             };
+            if let Some(offer) = hand_over::offer(fleet).filter(|offer| offer.to == all.me) {
+                let until = format!("until {}", hand_over::until(offer));
+                section("Offered to you", vec![line(On::Offered(fleet.id.clone()), [format!("  {}", top_name(fleet)), until, String::new()])]);
+            }
             let waits = proposals.into_iter().map(|(number, one)| {
                 let by = if one.by == all.me { "you".into() } else { clean(fleet.address(&one.by).unwrap_or("someone")) };
                 let what = format!("  {}", proposal_name(fleet, &one.kind, &one.fields));
@@ -645,6 +671,21 @@ impl Fleets {
             });
             rows.push(action(On::Rule, "Large changes…", rule));
         }
+        let own = own::text(fleet, &place);
+        if id != fleet.id && (own.is_some() || own::may_change(fleet, me, &place)) {
+            rows.push(action(On::Own, "Who reaches it from above…", own.unwrap_or_else(|| "groups that cover what it's in".into())));
+        }
+        if id == fleet.id {
+            let offer = hand_over::offer(fleet);
+            let said = match offer {
+                Some(offer) => format!("offered to {}", clean(&offer.address)),
+                None if fleet.owner == me => "you".into(),
+                None => clean(&fleet.owner_address),
+            };
+            if fleet.owner == me || offer.is_some() && groups::holds(fleet, me, &place, may::ACCESS_SEE) {
+                rows.push(action(On::Owner, "Owner…", said));
+            }
+        }
         if groups::holds(fleet, me, &place, may::FLEETS_CREATE) {
             rows.push(action(On::NewInside, "New fleet inside…", String::new()));
         }
@@ -653,6 +694,14 @@ impl Fleets {
         }
         if can(may_make(fleet, me, "remove-fleet", &[("id", id.to_owned())])) {
             rows.push(action(On::RemoveFleet, "Remove it…", String::new()));
+        }
+        if setup_files::may_add(fleet, me, id) {
+            rows.extend([title(""), title("Setup files for many machines")]);
+            rows.extend(setup_files::of(fleet, id).into_iter().map(|(id, key)| {
+                let how = format!("{}, {}", setup_files::added(key), setup_files::state(fleet, key));
+                line(On::File(id.to_owned()), [format!("  {}", clean(&key.name)), how, String::new()])
+            }));
+            rows.push(action(On::NewFile, "New setup file…", String::new()));
         }
         if groups::holds(fleet, me, &place, may::ACCESS_SEE) {
             let reach = |(id, group): &(&str, &Group)| fleet.reaches(id, &group.covers, &place);
@@ -731,12 +780,17 @@ impl Fleets {
                 let path = self.fleet(fleet).map(|fleet| fleet::path(fleet, id)).unwrap_or_default();
                 vec![dim(format!("{path}: its machines, its settings, and the groups that reach it."))]
             }
-            (On::Machine(_), _) => vec![dim("Enter moves it to another fleet, renames it or removes it.".into())],
+            (On::Machine(_), _) => vec![dim("Enter moves it to another fleet, says who reaches it, renames it or removes it.".into())],
             (On::Settings, _) => vec![dim("What holds for every machine in it, those added later included.".into())],
             (On::Rule, _) => {
                 let At::Fleet { fleet, .. } = &self.at else { return Vec::new() };
                 vec![dim(settings::rule_text(self.fleet(fleet).and_then(|fleet| fleet.second)))]
             }
+            (On::Own, _) => vec![dim("With only permissions of its own, groups that cover what it's in don't reach it, but for those you choose.".into())],
+            (On::Owner, _) => vec![dim("The owner may do everything in it, and nobody can take that away. It can be handed over to somebody else.".into())],
+            (On::File(_), _) => vec![dim("It adds machines to this fleet by themselves. Enter stops it: those it added stay.".into())],
+            (On::NewFile, _) => vec![dim("One file adds many machines, for a deployment tool or an image.".into())],
+            (On::Offered(_), _) => vec![dim("Somebody offers you a whole fleet. Enter shows what's in it, to take it over or turn it down.".into())],
             (On::NewInside, _) => vec![dim("Its settings start as this one's, and the groups that reach this one reach it too.".into())],
             (On::New(_), _) => vec![dim("People who may all do the same, on what the group covers: a team for every machine, or for one office's.".into())],
             (On::Person(key), _) => vec![dim(format!("Their key, which is under Settings in their dashboard: {}", print_of(key)))],
@@ -780,6 +834,28 @@ impl Fleets {
                 self.over = self.fleet(&fleet).map(|fleet| Over::Settings(Box::new(SettingsForm::new(fleet, &id))));
             }
             (On::Rule, At::Fleet { fleet, .. }) => self.over = self.fleet(&fleet).map(|fleet| Over::Rule(Box::new(RuleForm::new(fleet)))),
+            (On::Own, At::Fleet { fleet, id }) => {
+                self.over = self.fleet(&fleet).map(|fleet| Over::Own(Box::new(OwnForm::new(fleet, Place::Fleet(id)))));
+            }
+            (On::Owner, At::Fleet { fleet, .. }) => {
+                self.over = self.fleet(&fleet).map(|list| match hand_over::offer(list) {
+                    None => Over::NewOwner { fleet: fleet.clone(), typed: Typed::default() },
+                    Some(offer) => {
+                        let lines = vec![format!("{} can take it over until {}. Nothing is different until they do.", clean(&offer.address), hand_over::until(offer))];
+                        Over::Sure { title: "Take the offer back?".into(), lines, ask: hand_over::end(list) }
+                    }
+                });
+            }
+            (On::File(key), At::Fleet { fleet, .. }) => {
+                let found = self.fleet(&fleet).and_then(|fleet| Some((fleet, fleet.keys.get(&key)?)));
+                self.over = found.map(|(fleet, one)| Over::Sure {
+                    title: format!("Stop {}?", clean(&one.name)),
+                    lines: vec![setup_files::STOPPING.into()],
+                    ask: setup_files::stop(fleet, &key, one),
+                });
+            }
+            (On::NewFile, At::Fleet { fleet, id }) => self.over = self.fleet(&fleet).map(|fleet| Over::File(Box::new(FileForm::new(fleet, &id)))),
+            (On::Offered(fleet), _) => self.over = Some(Over::Offered { fleet }),
             (On::NewInside, At::Fleet { fleet, id }) => self.over = Some(Over::Name { fleet, of: Naming::Inside(id), typed: Typed::default() }),
             (On::RenameFleet, At::Fleet { fleet, id }) => {
                 let typed = Typed::with(self.fleet(&fleet).and_then(|fleet| fleet.fleets.get(&id)).map_or("", |inner| &inner.name));
@@ -853,6 +929,7 @@ impl Fleets {
                 } else if let (true, Some((item, _))) = (is_enter(key), at.selected().and_then(|at| items.get(at))) {
                     let called = groups::machine_name(machines, &id);
                     return Some(match item {
+                        Item::Own => Over::Own(Box::new(OwnForm::new(list, Place::Machine(id)))),
                         Item::Move => Over::Move { fleet, id, at: first() },
                         Item::Rename => {
                             let typed = Typed::with(machines.iter().find(|one| one.id == id).map_or("", |one| &one.name));
@@ -890,6 +967,56 @@ impl Fleets {
                 let next = form.press(key, self.fleet(&form.fleet)?, &me);
                 self.after(next).then_some(Over::Rule(form))
             }
+            Over::Own(mut form) => {
+                let next = form.press(key, self.fleet(&form.fleet)?, &me, machines);
+                self.after(next).then_some(Over::Own(form))
+            }
+            Over::File(mut form) => {
+                let next = form.press(key);
+                self.after(next).then_some(Over::File(form))
+            }
+            Over::NewOwner { fleet, mut typed } => {
+                if key == KeyCode::Esc {
+                    return None;
+                }
+                match typed.key(key).map(|text| email(&text)) {
+                    None => {}
+                    Some(Err(why)) => typed.why = Some(why),
+                    Some(Ok(email)) => return Some(Over::Stays { fleet, email, at: first() }),
+                }
+                Some(Over::NewOwner { fleet, typed })
+            }
+            Over::Stays { fleet, email, mut at } => {
+                if let Some(by) = steps(key) {
+                    step(&mut at, STAYS.len(), by);
+                } else if is_back(key) {
+                    return Some(Over::NewOwner { fleet, typed: Typed::with(&email) });
+                } else if is_enter(key) {
+                    let (list, stays) = (self.fleet(&fleet)?, at.selected() == Some(1));
+                    return Some(Over::Sure {
+                        title: format!("Offer {} to {}?", top_name(list), clean(&email)),
+                        lines: hand_over::offering(list, stays),
+                        ask: hand_over::give(list, &email, stays),
+                    });
+                }
+                Some(Over::Stays { fleet, email, at })
+            }
+            Over::Offered { fleet } => {
+                let list = self.fleet(&fleet)?;
+                let asked = match key {
+                    KeyCode::Char('t') => {
+                        let lines = vec!["You own it then, and only you can give it back.".into()];
+                        return Some(Over::Sure { title: format!("Take {} over?", top_name(list)), lines, ask: hand_over::take(list) });
+                    }
+                    KeyCode::Char('d') => hand_over::end(list),
+                    key if is_back(key) => return None,
+                    _ => return Some(Over::Offered { fleet }),
+                };
+                self.wants.push(ask(asked));
+                self.note = Some("Signing…".into());
+                None
+            }
+            Over::Told(text) => (!is_back(key) && key != KeyCode::Enter).then_some(Over::Told(text)),
             Over::Who(mut typed) => {
                 if key == KeyCode::Esc {
                     return None;
@@ -1009,7 +1136,7 @@ impl Fleets {
                     let into = fleet.machines.get(id).map(|one| fleet::path(fleet, &one.fleet)).unwrap_or_default();
                     let list = heading(frame, area, format!("{called}, in {into}"));
                     if items.is_empty() {
-                        return frame.render_widget("You may not move, rename or remove it.", list);
+                        return frame.render_widget("There's nothing you may change here.", list);
                     }
                     let rows = items.iter().map(|(_, label)| one(label)).collect();
                     return draw_titled(frame, list, rows, &[Constraint::Fill(1)], at.selected().unwrap_or(0), &mut TableState::default());
@@ -1039,6 +1166,40 @@ impl Fleets {
                 if let Some(fleet) = fleet_of(&form.fleet) {
                     return form.draw(frame, area, fleet, &me);
                 }
+            }
+            Some(Over::Own(form)) => {
+                if let Some(fleet) = fleet_of(&form.fleet) {
+                    return form.draw(frame, area, fleet, &me, machines);
+                }
+            }
+            Some(Over::File(form)) => {
+                if let Some(fleet) = fleet_of(&form.fleet) {
+                    return form.draw(frame, area, fleet);
+                }
+            }
+            Some(Over::NewOwner { fleet, typed }) => {
+                let title = format!("Hand {} over to", fleet_of(fleet).map(top_name).unwrap_or_default());
+                return typed.draw(frame, area, &title, "Their account's email. They need to have signed in once.");
+            }
+            Some(Over::Stays { fleet, at, .. }) => {
+                if let Some(fleet) = fleet_of(fleet) {
+                    let [list, _, below] = Layout::vertical([Constraint::Min(0), Constraint::Length(1), Constraint::Length(4)]).areas(area);
+                    let (list, at) = (heading(frame, list, "What you keep then".into()), at.selected().unwrap_or(0));
+                    draw_titled(frame, list, STAYS.iter().map(|label| one(label)).collect(), &[Constraint::Fill(1)], at, &mut TableState::default());
+                    let about: Vec<_> = hand_over::offering(fleet, at == 1).into_iter().map(Line::raw).collect();
+                    return frame.render_widget(Paragraph::new(about).wrap(Wrap { trim: true }), below);
+                }
+            }
+            Some(Over::Offered { fleet }) => {
+                if let Some((fleet, offer)) = fleet_of(fleet).and_then(|fleet| Some((fleet, hand_over::offer(fleet)?))) {
+                    let lines = hand_over::offered(fleet, offer).into_iter().flat_map(|line| [Line::raw(line), Line::raw("")]);
+                    let keys = Line::from(vec![Span::styled("t", KEY), Span::raw("  take it over     "), Span::styled("d", KEY), Span::raw("  no thanks")]);
+                    return plain(frame, "Offered to you", lines.chain([keys]).collect());
+                }
+            }
+            Some(Over::Told(text)) => {
+                let lines: Vec<_> = text.lines().map(|line| Line::raw(line.to_owned())).collect();
+                return frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
             }
             Some(Over::Who(typed)) => {
                 return typed.draw(frame, area, "Their account's email", "They need an account on this relay, and to have signed in once.");
@@ -1120,7 +1281,11 @@ impl Fleets {
             Some(Over::Machine { .. } | Over::Move { .. }) => hints(&[("Enter", "choose"), ("Esc", "back")]),
             Some(Over::Settings(form)) => form.hints(self.fleet(&form.fleet)),
             Some(Over::Rule(_)) => RuleForm::hints(),
-            Some(Over::Who(_) | Over::Name { .. }) => hints(&[("Enter", "done"), ("Esc", "cancel")]),
+            Some(Over::Own(form)) => form.hints(self.fleet(&form.fleet)),
+            Some(Over::File(form)) => form.hints(),
+            Some(Over::Stays { .. }) => hints(&[("Enter", "choose"), ("Esc", "back")]),
+            Some(Over::Offered { .. } | Over::Told(_)) => hints(&[("Esc", "back")]),
+            Some(Over::Who(_) | Over::Name { .. } | Over::NewOwner { .. }) => hints(&[("Enter", "done"), ("Esc", "cancel")]),
             Some(Over::Code { .. }) => hints(&[("Enter", "send"), ("Esc", "cancel")]),
             Some(Over::Put(form)) => form.clock.as_ref().map_or_else(|| hints(&[("Enter", "choose"), ("Esc", "back")]), Clock::hints),
             Some(Over::Group(form)) => form.hints(),
@@ -1130,12 +1295,16 @@ impl Fleets {
     }
 }
 
+/// What an owner keeps once it's somebody else's.
+const STAYS: [&str; 2] = ["Nothing", "Everything, as an administrator"];
+
 /// What someone may do with a machine here.
 fn items(fleet: &Fleet, me: &str, id: &str, machines: &[Machine]) -> Vec<(Item, &'static str)> {
     let renames = machines.iter().any(|one| one.id == id && one.permissions.has(may::RENAME));
     let removes = can(may_make(fleet, me, "remove-machine", &[("id", id.to_owned())]));
     let all = [
         (!fleet::targets(fleet, me, id).is_empty(), Item::Move, "Move it to another fleet…"),
+        (own::may_change(fleet, me, &Place::Machine(id.to_owned())), Item::Own, "Who reaches it from above…"),
         (renames, Item::Rename, "Rename it…"),
         (removes, Item::Remove, "Remove it…"),
     ];
@@ -1199,6 +1368,23 @@ mod tests {
     fn typed(fleets: &mut Fleets, machines: &[Machine], text: &str) {
         text.chars().for_each(|one| press(fleets, machines, &[KeyCode::Char(one)]));
         press(fleets, machines, &[KeyCode::Enter]);
+    }
+
+    /// To the line that says this, and in.
+    fn goes(fleets: &mut Fleets, machines: &[Machine], label: &str) {
+        press(fleets, machines, &[KeyCode::Char('g')]);
+        for _ in 0..40 {
+            let mut terminal = Terminal::new(TestBackend::new(110, 40)).unwrap();
+            terminal.draw(|frame| fleets.draw(frame, frame.area(), machines, crate::now())).unwrap();
+            let buffer = terminal.backend().buffer();
+            let line = |y| (0..110).map(|x| buffer[(x, y)].symbol()).collect::<String>();
+            let marked = |y: &u16| (0..110).any(|x| buffer[(x, *y)].modifier.contains(ratatui::style::Modifier::REVERSED));
+            if (0..40).filter(marked).any(|y| line(y).contains(label)) {
+                return press(fleets, machines, &[KeyCode::Enter]);
+            }
+            press(fleets, machines, &[KeyCode::Down]);
+        }
+        panic!("no line says {label}");
     }
 
     #[test]
@@ -1324,7 +1510,8 @@ mod tests {
         // The first Esc drops what's changed.
         press(&mut fleets, &machines, &[Char('n'), Esc]);
         assert!(!drawn(&mut fleets, &machines).contains("changed"));
-        press(&mut fleets, &machines, &[Esc, Down, Enter]);
+        press(&mut fleets, &machines, &[Esc]);
+        goes(&mut fleets, &machines, "New fleet inside");
         typed(&mut fleets, &machines, "Workshop");
         assert!(matches!(&fleets.wants[1].ask, Ask::Change { kind: "add-fleet", fields, .. } if fields[1].1 == "Workshop" && fields[2].1 == "paris"));
         press(&mut fleets, &machines, &[Esc]);
@@ -1349,7 +1536,7 @@ mod tests {
 
     #[test]
     fn one_machine() {
-        use KeyCode::{Char, Down, End, Enter, Esc};
+        use KeyCode::{Char, End, Enter, Esc};
         let (all, mut machines, _) = company();
         machines.iter_mut().for_each(|one| one.permissions = Permissions::everything());
         let mut fleets = Fleets::of("id-PC".into());
@@ -1363,7 +1550,8 @@ mod tests {
         press(&mut fleets, &machines, &[Enter]);
         assert!(matches!(&fleets.wants[..], [Want { ask: Ask::Change { kind: "move-machine", fields, .. }, .. }] if fields[1].1 == "paris"));
         // What its page was left for is gone; the fleet it's in is there.
-        press(&mut fleets, &machines, &[Char('g'), Enter, Down, Enter]);
+        press(&mut fleets, &machines, &[Char('g'), Enter]);
+        goes(&mut fleets, &machines, "Rename it");
         typed(&mut fleets, &machines, " 2");
         assert_eq!(fleets.wants[1].ask, Ask::Rename { machine: "id-PC".into(), name: "PC 2".into() });
         press(&mut fleets, &machines, &[Enter, End, Enter, Char('y')]);
@@ -1375,5 +1563,103 @@ mod tests {
         let mut fleets = Fleets::of("another".into());
         fleets.answered(answer());
         assert!(fleets.note.is_some());
+    }
+
+    #[test]
+    fn setup_files_for_many_machines() {
+        use KeyCode::{Char, Down, Enter, Esc};
+        let (all, machines, _) = crate::setup_files::tests::with_files();
+        let mut fleets = Fleets::default();
+        fleets.answered(Answer { ask: Ask::Look, all: Some(all), met: None, done: Ok(String::new()) });
+        goes(&mut fleets, &machines, "Paris");
+        let text = drawn(&mut fleets, &machines);
+        assert!(text.contains("Laptops") && text.contains("3 of 500 machines, until") && text.contains("used up"), "{text}");
+        goes(&mut fleets, &machines, "Laptops");
+        assert!(drawn(&mut fleets, &machines).contains("Those it added stay"));
+        press(&mut fleets, &machines, &[Char('y')]);
+        assert!(matches!(&fleets.wants[..], [Want { ask: Ask::Change { kind: "remove-key", fields, .. }, .. }] if fields[0].1 == "one"));
+        goes(&mut fleets, &machines, "New setup file");
+        press(&mut fleets, &machines, &[Enter]);
+        typed(&mut fleets, &machines, "Screens");
+        press(&mut fleets, &machines, &[Down, Enter]);
+        typed(&mut fleets, &machines, "20");
+        press(&mut fleets, &machines, &[KeyCode::End, Enter, Enter, Char('w')]);
+        let asked = fleets.wants.remove(1).ask;
+        assert!(matches!(&asked, Ask::SetupFile(_)), "{asked:?}");
+        // What's wrong leaves it open, to try again.
+        fleets.answered(Answer { ask: asked.clone(), all: None, met: None, done: Err(No::Because("it's there already".into())) });
+        press(&mut fleets, &machines, &[Char('w')]);
+        assert_eq!(fleets.wants.remove(1).ask, asked);
+        fleets.answered(Answer { ask: asked, all: None, met: None, done: Ok("Screens is ready\nwith it".into()) });
+        assert!(drawn(&mut fleets, &machines).contains("Screens is ready"));
+        press(&mut fleets, &machines, &[Esc]);
+        assert!(drawn(&mut fleets, &machines).contains("New setup file"));
+    }
+
+    #[test]
+    fn own_permissions_only() {
+        use KeyCode::{Char, Esc};
+        let (mut fleets, machines, _) = open();
+        press(&mut fleets, &machines, &[KeyCode::Down, KeyCode::Enter]);
+        goes(&mut fleets, &machines, "Who reaches it from above");
+        press(&mut fleets, &machines, &[Char(' '), Char('w'), Char('w')]);
+        let asked = fleets.wants.remove(0).ask;
+        assert!(matches!(&asked, Ask::Change { kind: "own", fields, .. } if fields[0].1 == "fleet:paris") && fleets.wants.is_empty());
+        fleets.answered(Answer { ask: asked, all: None, met: None, done: Err(No::Code) });
+        press(&mut fleets, &machines, &[Esc]);
+        // The same for one machine.
+        let (all, machines, _) = company();
+        let mut fleets = Fleets::of("id-laptop".into());
+        fleets.answered(Answer { ask: Ask::Look, all: Some(all), met: None, done: Ok(String::new()) });
+        goes(&mut fleets, &machines, "Who reaches it from above");
+        let text = drawn(&mut fleets, &machines);
+        assert!(text.contains("[x] Own permissions only") && text.contains("[ ] IT") && text.contains("[x] Technicians"), "{text}");
+    }
+
+    #[test]
+    fn a_fleet_for_somebody_else() {
+        use KeyCode::{Char, Down, Enter, Esc};
+        let (mut fleets, machines, _) = open();
+        goes(&mut fleets, &machines, "Company");
+        goes(&mut fleets, &machines, "Owner…");
+        typed(&mut fleets, &machines, "kim");
+        assert!(drawn(&mut fleets, &machines).contains("whole address"));
+        typed(&mut fleets, &machines, "@example.com");
+        assert!(drawn(&mut fleets, &machines).contains("you can't reach it any more"));
+        press(&mut fleets, &machines, &[Down, Enter]);
+        assert!(drawn(&mut fleets, &machines).contains("you stay as an administrator"));
+        press(&mut fleets, &machines, &[Char('y')]);
+        let asked = fleets.wants.remove(0).ask;
+        assert!(matches!(&asked, Ask::Offer { email, stays: true, trust: None, .. } if email == "kim@example.com"), "{asked:?}");
+        let no = No::Key { email: "kim@example.com".into(), first: "a".repeat(44), now: "b".repeat(44) };
+        fleets.answered(Answer { ask: asked, all: None, met: None, done: Err(no) });
+        press(&mut fleets, &machines, &[Char('y')]);
+        assert!(matches!(&fleets.wants.remove(0).ask, Ask::Offer { trust: Some(_), .. }));
+
+        // Once it's held out, it can be taken back.
+        let (mut all, machines, kim) = crate::hand_over::tests::held_out();
+        let answer = |all: &All| Answer { ask: Ask::Look, all: Some(all.clone()), met: None, done: Ok(String::new()) };
+        let mut fleets = Fleets::default();
+        fleets.answered(answer(&all));
+        goes(&mut fleets, &machines, "Company");
+        assert!(drawn(&mut fleets, &machines).contains("offered to kim@example.com"));
+        goes(&mut fleets, &machines, "Owner…");
+        press(&mut fleets, &machines, &[Char('y')]);
+        assert!(matches!(&fleets.wants[..], [Want { ask: Ask::Change { kind: "end-offer", .. }, .. }]));
+
+        // And they see it, though they may do nothing else in it.
+        all.me = kim;
+        let mut fleets = Fleets::default();
+        fleets.answered(answer(&all));
+        let text = drawn(&mut fleets, &machines);
+        assert!(text.contains("Offered to you") && !text.contains("No fleet yet"), "{text}");
+        press(&mut fleets, &machines, &[Char('g'), Enter]);
+        let text = drawn(&mut fleets, &machines);
+        assert!(text.contains("me@example.com offers you the fleet Company") && text.contains("no thanks"), "{text}");
+        press(&mut fleets, &machines, &[Char('x'), Char('t'), Char('y')]);
+        assert!(matches!(&fleets.wants[..], [Want { ask: Ask::TakeOver { .. }, .. }]));
+        press(&mut fleets, &machines, &[Char('g'), Enter, Char('d')]);
+        assert!(matches!(&fleets.wants[1].ask, Ask::Change { kind: "end-offer", .. }));
+        press(&mut fleets, &machines, &[Char('g'), Enter, Esc]);
     }
 }

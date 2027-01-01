@@ -52,6 +52,11 @@ Each release's section becomes its release notes (see
   machines run a script by themselves. `hawk schedules` lists them, with when each is next and how
   it went last, and `hawk schedule` shows, changes, pauses and removes one. In `hawk`'s full window,
   they're behind `h` and then `s`.
+- **Whole fleets from a terminal.** `hawk setup-file new Paris --machines 50 --later a-day-later`
+  makes one setup file for many machines, and `hawk setup-files` lists them. `hawk fleet own-only`
+  lets only its own groups reach a fleet or a machine, and `hawk fleet hand-over` offers a fleet to
+  its next owner, who takes it with `take-over` or turns it down with `decline`. All of it is
+  behind `f` in the full window too.
 - **Files from a terminal.** `hawk send office report.pdf photos` puts files and folders in a
   machine's drop folder, `hawk get` fetches them and `hawk files` lists them. They go on where they
   were after a dropped connection.

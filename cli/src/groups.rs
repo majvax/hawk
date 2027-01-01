@@ -18,7 +18,7 @@ use crate::link::Link;
 use crate::machines::clean;
 use crate::permissions::{Ticks, Where, accounts, parse, permissions, summary, ticks};
 use crate::sharing::{No, Signer, check_limits, settle};
-use crate::{fleet, now, run, settings, times};
+use crate::{fleet, now, run, settings, setup_files, times};
 
 pub type Covers = BTreeSet<Place>;
 
@@ -35,10 +35,27 @@ pub enum Ask {
     Look,
     /// Any change to a top fleet's list, with what to say once it's made.
     Change { fleet: String, kind: &'static str, fields: Vec<(&'static str, String)>, done: String },
-    /// With the key they confirmed, if it isn't the one first seen.
     /// What a machine is called, which isn't the list's.
     Rename { machine: String, name: String },
+    /// With the key they confirmed, if it isn't the one first seen.
     Put { fleet: String, group: String, who: Who, from: Option<i64>, until: Option<i64>, trust: Option<String> },
+    /// Likewise. The top one, to its next owner.
+    Offer { fleet: String, email: String, stays: bool, trust: Option<String> },
+    /// From its owner, whose key is checked like that too.
+    TakeOver { fleet: String, trust: Option<String> },
+    /// A setup file for many machines.
+    SetupFile(setup_files::File),
+}
+
+impl Ask {
+    /// The same, with a key that they confirmed.
+    #[must_use]
+    pub fn trusting(mut self, key: Option<String>) -> Self {
+        if let (Self::Put { trust, .. } | Self::Offer { trust, .. } | Self::TakeOver { trust, .. }, Some(_)) = (&mut self, &key) {
+            *trust = key;
+        }
+        self
+    }
 }
 
 /// Every top fleet there's a list of, this account's own first.
@@ -108,6 +125,28 @@ async fn act(signer: &mut Signer, known: Vec<List>, ask: &Ask, met: &mut Option<
             let name = list.and_then(|list| list.fleet.groups.get(group)).map(name_of).unwrap_or_default();
             let done = format!("{} is in {name}, {}.", clean(&address), times::limits(*from, *until, false, now()));
             (fleet, "put", put_fields(group, &key, &address, *from, *until), done)
+        }
+        Ask::Offer { fleet, email, stays, trust } => {
+            let (address, key) = signer.person(email, trust.as_deref(), met).await?;
+            if key == all.me {
+                return Err(No::Because("it's yours already".into()));
+            }
+            let done = format!("Offered to {}, who can take it over for 30 days. Nothing is different until they do.", clean(&address));
+            let stays = if *stays { fleets::new_id() } else { String::new() };
+            (fleet, "offer", vec![("person", key), ("address", address), ("stays", stays)], done)
+        }
+        Ask::TakeOver { fleet, trust } => {
+            // The relay says whose it is, and it could be somebody else's.
+            if let Some(list) = all.lists.iter().find(|list| list.fleet.id == *fleet) {
+                signer.is_theirs(&list.fleet.owner_address, &list.fleet.owner, trust.as_deref(), met)?;
+            }
+            (fleet, "take-over", Vec::new(), "It's yours now.".to_owned())
+        }
+        Ask::SetupFile(file) => {
+            let list = all.lists.iter_mut().find(|list| list.fleet.id == file.fleet);
+            let list = list.ok_or_else(|| No::Because("that fleet isn't there any more".into()))?;
+            let said = setup_files::make(signer, list, file).await?;
+            return Ok((all, said));
         }
     };
     let list = all.lists.iter_mut().find(|list| list.fleet.id == *fleet).ok_or_else(|| No::Because("that fleet isn't there any more".into()))?;
@@ -234,7 +273,7 @@ pub fn machine_name(machines: &[Machine], id: &str) -> String {
     known.unwrap_or_else(|| format!("Machine {}", id.chars().take(8).collect::<String>()))
 }
 
-fn place_name(fleet: &Fleet, place: &Place, machines: &[Machine]) -> String {
+pub fn place_name(fleet: &Fleet, place: &Place, machines: &[Machine]) -> String {
     match place {
         Place::Fleet(id) => fleet.fleets.get(id).map(|inner| clean(&inner.name)).unwrap_or_default(),
         Place::Machine(id) => machine_name(machines, id),
@@ -513,10 +552,7 @@ pub async fn done(link: &mut Link, mut wanted: Ask) -> Result<(All, String), Str
             (Err(no), _) => settle(link, no).await?,
             (Ok(_), None) => return Err("the relay didn't say".into()),
         };
-        wanted = match asked {
-            Ask::Put { fleet, group, who, from, until, trust } => Ask::Put { fleet, group, who, from, until, trust: trusted.or(trust) },
-            other => other,
-        };
+        wanted = asked.trusting(trusted);
     }
 }
 

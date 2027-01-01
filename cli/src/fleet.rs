@@ -16,7 +16,7 @@ use crate::groups::{self, All, Ask, can, columns, counted, holds, look, may_make
 use crate::link::Link;
 use crate::machines::{clean, find};
 use crate::settings::{self, SETTINGS};
-use crate::{add, times};
+use crate::{add, hand_over, own, times};
 
 /// What it takes for a fleet to be of any use to someone here.
 const USES: [&str; 6] =
@@ -166,6 +166,22 @@ pub enum Task {
         #[arg(long)]
         yes: bool,
     },
+    /// Let only its own groups reach a fleet or a machine, and not those from above
+    ///
+    /// Groups that cover what it's in don't reach it then, nor do those made
+    /// later. Its owner always does, and its settings still come from above.
+    OwnOnly(own::Wanted),
+    /// Offer a top fleet to its next owner, or take that back
+    HandOver(hand_over::Give),
+    /// Take over a fleet that's offered to you
+    TakeOver {
+        fleet: String,
+        /// Without asking
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Turn down a fleet that's offered to you
+    Decline { fleet: String },
     /// Say when a large change takes a second person
     SecondPerson {
         /// A top fleet
@@ -183,7 +199,7 @@ pub enum Task {
 }
 
 /// A fleet by its name, or its whole one where several have that.
-fn called<'a>(all: &'a All, wanted: &str) -> Result<(&'a Fleet, String), String> {
+pub fn called<'a>(all: &'a All, wanted: &str) -> Result<(&'a Fleet, String), String> {
     let found = groups::named(all, wanted, &[]);
     match &found[..] {
         [(fleet, Place::Fleet(id), _)] => Ok((fleet, id.clone())),
@@ -206,17 +222,22 @@ pub async fn list(link: &mut Link) -> Result<ExitCode, String> {
             vec![format!("{}{name}", "  ".repeat(depth)), count.to_string(), set, clean(&fleet.owner_address)]
         }));
     }
-    if rows.len() == 1 {
-        eprintln!("No fleets yet: `hawk add` makes one with your first machine.");
-    } else {
+    let notices = hand_over::notices(&all);
+    if rows.len() > 1 {
         crate::print(&columns(&rows));
+    } else if notices.is_empty() {
+        eprintln!("No fleets yet: `hawk add` makes one with your first machine.");
     }
+    notices.iter().for_each(|one| eprintln!("{one}"));
     Ok(ExitCode::SUCCESS)
 }
 
 fn show(fleet: &Fleet, id: &str, me: &str, machines: &[Machine]) -> String {
     let inside = tree(fleet).into_iter().find(|(one, ..)| one == id).map_or(0, |(.., count)| count);
     let mut text = format!("{}: {}\n", path(fleet, id), counted(inside, "machine", "machines"));
+    if id == fleet.id {
+        text += &format!("\nOwner\n  {}\n", if fleet.owner == me { "you".into() } else { clean(&fleet.owner_address) });
+    }
     let indent = |line: &str| format!("  {line}\n");
     let own = machines_in(fleet, id, machines);
     if !own.is_empty() {
@@ -234,6 +255,13 @@ fn show(fleet: &Fleet, id: &str, me: &str, machines: &[Machine]) -> String {
         .collect();
     text += "\nSettings\n";
     text += &if rows.is_empty() { indent("None: each machine has its own") } else { columns(&rows) };
+    if let Some(own) = own::text(fleet, &Place::Fleet(id.to_owned())) {
+        text += &format!("\nGroups that reach it\n  {own}\n");
+    }
+    let only: Vec<_> = own.iter().filter_map(|(id, name)| Some(format!("  {name}: {}\n", own::text(fleet, &Place::Machine((*id).to_owned()))?))).collect();
+    if !only.is_empty() {
+        text += &format!("\nMachines with permissions of their own\n{}", only.concat());
+    }
     if id == fleet.id && holds(fleet, me, &Place::Fleet(id.to_owned()), may::ACCESS_SEE) {
         text += &format!("\nLarge changes\n  {}\n", settings::rule_text(fleet.second));
     }
@@ -268,7 +296,7 @@ fn read(text: &str) -> Result<(&'static str, Option<&'static str>), String> {
 }
 
 /// Said before it's signed; `yes` to whatever it asks.
-async fn agreed(text: &[String], question: &str, yes: bool) -> Result<(), String> {
+pub async fn agreed(text: &[String], question: &str, yes: bool) -> Result<(), String> {
     eprintln!("{}", text.join("\n"));
     if !yes && !std::io::stdin().is_terminal() {
         return Err("nothing was changed: it takes --yes where nobody can be asked".into());
@@ -347,11 +375,15 @@ pub async fn one(link: &mut Link, task: Task) -> Result<ExitCode, String> {
             eprintln!("{}", settings::rule_text(rule));
             set_rule(fleet, rule)
         }
+        Task::OwnOnly(wanted) => return own::run(link, &all, &wanted).await,
+        Task::HandOver(wanted) => return hand_over::gives(link, &all, wanted).await,
+        Task::TakeOver { fleet, yes } => return hand_over::takes(link, &all, &fleet, yes).await,
+        Task::Decline { fleet } => return hand_over::declines(link, &all, &fleet).await,
     };
     say(link, ask).await
 }
 
-async fn say(link: &mut Link, ask: Ask) -> Result<ExitCode, String> {
+pub async fn say(link: &mut Link, ask: Ask) -> Result<ExitCode, String> {
     let (_, said) = groups::done(link, ask).await?;
     eprintln!("{said}");
     Ok(ExitCode::SUCCESS)
@@ -452,7 +484,7 @@ mod tests {
         let (all, machines, kim) = company();
         let fleet = &all.lists[0].fleet;
         let text = show(fleet, "top", &all.me, &machines);
-        assert!(text.starts_with("Company: 2 machines\n\nMachines\n  PC\n") && text.contains("None: each"), "{text}");
+        assert!(text.starts_with("Company: 2 machines\n\nOwner\n  you\n\nMachines\n  PC\n") && text.contains("None: each"), "{text}");
         assert!(text.contains("access to any machine") && !show(fleet, "paris", &all.me, &machines).contains("Large changes"), "{text}");
         assert_eq!(shown(fleet, &all.me).len(), 2);
         assert!(shown(fleet, &kim).is_empty());
