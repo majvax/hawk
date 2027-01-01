@@ -132,8 +132,9 @@ before they sign in.
   `0600`, and the relay asks the kernel for the peer's uid and answers only
   root and its own. The actions are the Admin tab's, from `admin.rs`, and
   are audited with `terminal: true` and no account. `manage`
-  (`terminal/screen.rs`, ratatui) is a screen over the same requests. `clear-networks` opens
-  the database itself, so it also works with the relay stopped. Unix only.
+  (`client/src/relay_pages`, ratatui) is a screen over the same requests, and
+  `hawk relay` shows it over the API. `clear-networks` opens the database
+  itself, so it also works with the relay stopped. Unix only.
 - **Shutdown** on SIGTERM/SIGINT (Ctrl+C on Windows): listeners stop
   accepting and drain for up to 5 s, `/readyz` turns 503, every machine
   and dashboard socket is closed with 1001 (2 s for them to go, then

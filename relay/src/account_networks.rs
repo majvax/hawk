@@ -150,7 +150,11 @@ pub async fn admin_clear(
     operator: Operator,
     Path(user_id): Path<i64>,
 ) -> Result<StatusCode, ApiError> {
-    let actor = operator.acting(Permission::AccountsNetworks, &client)?;
+    lift(&state, operator.acting(Permission::AccountsNetworks, &client)?, user_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn lift(state: &AppState, actor: Actor<'_>, user_id: i64) -> Result<(), ApiError> {
     let powers = actor.powers();
     let email = state
         .db
@@ -163,8 +167,8 @@ pub async fn admin_clear(
         })
         .await??;
     state.audit.record(actor.event(Kind::NetworksChanged, Details::default()).about(user_id));
-    notify(&state, &email, "Someone who runs this relay removed the limits on which networks your account can be used from.");
-    Ok(StatusCode::NO_CONTENT)
+    notify(state, &email, "Someone who runs this relay removed the limits on which networks your account can be used from.");
+    Ok(())
 }
 
 /// `hawk-relay clear-networks <email>`: for whoever runs the relay, locked

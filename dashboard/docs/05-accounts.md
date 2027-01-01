@@ -61,6 +61,7 @@ several groups may do what any of them allows.
 | **Accounts** | See them, invite people, approve or refuse [those who ask](#letting-people-join), disable and enable them, reset their two-factor, lift their [limits on addresses](#limit-where-your-account-works), give one [limits of its own](/docs/relay#limits-for-each-account) |
 | **Activity** | See sign-ins and what's done on the relay itself, see what's done on machines, see names of machines and which are online. The last two only as far as the relay's settings [show them](/docs/relay#what-operators-see) |
 | **Settings** | See them, change each part of them: who can join, security, what new machines are recommended, what operators see, limits, alerts, how long things are kept |
+| **The relay itself** | See its version, address, certificate and backups, and how much it does; back it up now. For [`hawk relay`](/docs/hawk#the-relay) |
 | **Groups** | See them and who is in them, put people in them and take them out, make, change and remove them |
 
 *Everything* also covers whatever a later Hawk adds. **Administrators** has it, and is there

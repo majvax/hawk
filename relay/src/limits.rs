@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use axum::Json;
 use axum::extract::{Path, State};
+use hawk_client::relay_pages::SettingView;
 use rusqlite::{Connection, params};
 use tokio::time::Instant;
 
@@ -22,7 +23,7 @@ use crate::auth::Operator;
 use crate::db::{self, Db, EnrollmentOwner, MachineAuth, NewMachine};
 use crate::error::ApiError;
 use crate::relay_groups::{self, Permission};
-use crate::settings::{self, Now, SettingView, Settings};
+use crate::settings::{self, Now, Settings};
 
 pub use hawk_client::relay_settings::{
     LIMIT_BANDWIDTH as BANDWIDTH, LIMIT_MACHINES as MACHINES, LIMIT_RESULTS as RESULTS, LIMIT_VIEWS as VIEWS,

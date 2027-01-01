@@ -80,6 +80,8 @@ permissions! {
     SettingsLimits = "settings.limits", "Settings", "Change each account's limits", Some(Self::SettingsSee);
     SettingsAlerts = "settings.alerts", "Settings", "Change where alerts may go", Some(Self::SettingsSee);
     SettingsKeeping = "settings.keeping", "Settings", "Change how long activity and backups are kept", Some(Self::SettingsSee);
+    RelayStatus = "relay.status", "The relay itself", "See its version, address, certificate and backups, and how much it does", None;
+    RelayBackup = "relay.backup", "The relay itself", "Back it up now", None;
     GroupsSee = "groups.see", "Groups", "See them, and who is in them", None;
     GroupsPeople = "groups.people", "Groups", "Put people in them, and take them out", Some(Self::GroupsSee);
     GroupsChange = "groups.change", "Groups", "Make, change and remove them", Some(Self::GroupsSee);

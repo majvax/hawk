@@ -6,7 +6,7 @@ is in [dashboard/docs/14-hawk.md](../dashboard/docs/14-hawk.md); what it will do
 is in [issue #113](https://github.com/majvax/hawk/issues/113).
 
 It's not `hawk-relay manage`, which runs on the relay's server as its
-administrator. `hawk` holds an account's key, so it must not run there.
+administrator, though `hawk relay` shows the same pages to an account that may. `hawk` holds an account's key, so it must not run there.
 
 | | |
 |---|---|
@@ -27,6 +27,7 @@ administrator. `hawk` holds an account's key, so it must not run there.
 | `src/groups.rs` | Groups, and what waits for a second person: `hawk group`, `proposals`, `agree` and `refuse` |
 | `src/setup_files.rs`, `src/own.rs`, `src/hand_over.rs` | For a whole fleet: setup files that add many machines, who reaches it from above, and its next owner |
 | `src/fleets.rs`, `src/fleet_forms.rs` | All of that on one screen |
+| `src/relay.rs` | Running the relay from afar: `hawk relay`. The pages are shared with `hawk-relay manage`, in [`client/src/relay_pages`](../client/src/relay_pages) |
 | `src/form.rs` | What a share and a group both ask for: what they may do, and for how long |
 | `src/permissions.rs`, `src/times.rs` | What there is to allow, as the dashboard has it, and until when |
 | `src/alerts.rs` | What a machine tells its owner with nobody looking, and by which ways |

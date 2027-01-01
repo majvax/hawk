@@ -26,7 +26,8 @@ keyring they're forgotten when `hawk` ends. To keep them in a file that only you
 
 **Don't sign in on the relay's server.** Your account's key would be beside the relay, and
 whoever breaks into it could open your machines. To manage the relay there, use
-[`hawk-relay manage`](/docs/relay#manage-it-from-the-terminal).
+[`hawk-relay manage`](/docs/relay#manage-it-from-the-terminal); from your own computer, it's
+[`hawk relay`](#the-relay).
 
 ## All on one screen
 
@@ -43,6 +44,7 @@ whoever breaks into it could open your machines. To manage the relay there, use
 | `h` | [What ran before](#what-ran-before), and what waits for a machine that's off |
 | `a` | [Add a new machine](#add-a-machine) |
 | `f` | [Fleets](#fleets), [groups](#groups), and changes that [wait for a second person](#a-second-person) |
+| `m` | [The relay itself](#the-relay), if your account may run it |
 | `/` | Search names, owners and tags. `Esc` shows all again |
 | `r` | Try the relay again now, when it can't be reached |
 | `q` | Quit |
@@ -479,6 +481,29 @@ goes on where it was. If you stop a `send`, sending the same file again goes on 
 about a week; a `get` starts over.
 
 With `--as kim` it's the folder of the account `kim`, if you may.
+
+## The relay
+
+```
+hawk relay
+hawk relay approve sam@example.com
+hawk relay set keeping.activity 365
+```
+
+If your account has [a part in running the relay](/docs/accounts#who-runs-the-relay), this does from your
+own computer what [`hawk-relay`](/docs/relay#manage-it-from-the-terminal) does on the relay's. `hawk relay`
+alone has it all on one screen, as `m` does in the full window:
+
+![The relay's accounts, and the keys to change one](images/hawk-relay.png)
+
+- **You see the tabs your account may see**, and the keys at the bottom are what you may do on each.
+  An account that may do more than yours can't be changed from here.
+- **Everything asks first**, and with two-factor it takes a fresh code when your last one is too old.
+- **The commands are the same** as `hawk-relay`'s: `status`, `users`, `machines`, `activity`, `invite`,
+  `asking`, `approve` and the [others](/docs/relay#manage-it-from-the-terminal). Those that list
+  something take `--json`. Commands don't ask first.
+- **A backup** is taken on the relay and stays there. From here, one can be taken an hour after the
+  last one. Updating the relay is done on its own computer.
 
 ## In scripts
 

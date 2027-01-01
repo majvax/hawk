@@ -16,9 +16,10 @@ use std::sync::Arc;
 use axum::Json;
 use axum::extract::State;
 use hawk_client::recommended::{CHOICES, Said};
+use hawk_client::relay_pages::SettingView;
 use hawk_client::relay_settings::{self, ALL, DASHBOARD, DENIED, Kind, Part, RECOMMENDED, Setting, Start, Values};
 use rusqlite::{Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tokio::sync::{Mutex, watch};
 use tracing::{error, warn};
 
@@ -294,24 +295,6 @@ pub fn read_limit(id: &str, value: Option<String>) -> Result<ReadLimit, ApiError
 }
 
 // ---- for the pages and the terminal ------------------------------------------
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SettingView {
-    pub id: String,
-    pub part: String,
-    pub label: String,
-    pub hint: String,
-    pub kind: Kind,
-    pub value: String,
-    /// For people.
-    pub shown: String,
-    /// What it is until somebody changes it, for people.
-    pub start: String,
-    pub changed: bool,
-    /// Whether whoever asked may change it.
-    pub may: bool,
-}
 
 #[derive(Serialize)]
 pub struct PartView {

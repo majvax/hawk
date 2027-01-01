@@ -11,7 +11,8 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use serde::{Deserialize, Serialize};
+use hawk_client::relay_pages::AskingView;
+use serde::Serialize;
 
 use crate::AppState;
 use crate::admin::Actor;
@@ -166,18 +167,6 @@ pub async fn waits(state: &AppState, user: &User) -> Result<Waits, ApiError> {
 }
 
 // ---- for those who approve ---------------------------------------------------
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AskingView {
-    pub id: i64,
-    pub email: String,
-    /// What they say about themselves.
-    pub note: Option<String>,
-    pub asked_at: i64,
-    /// Their address is, or doesn't have to be.
-    pub confirmed: bool,
-}
 
 /// Those who can be answered first, then the longest waiting.
 pub async fn asking(state: &AppState) -> Result<Vec<AskingView>, ApiError> {

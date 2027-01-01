@@ -568,8 +568,11 @@ sudo /opt/hawk/hawk-relay status
 
 In Docker: `docker compose exec relay hawk-relay status`.
 
+From your own computer, [`hawk relay`](/docs/hawk#the-relay) has the same pages and commands, for an
+account that may.
+
 **`hawk-relay manage`** puts all of it on one screen that keeps itself up to
-date: an overview, the users, the machines, what happened lately, the groups, the settings and those who ask to join. The keys are
+date: an overview, the users, the machines, what happened lately, the groups, the settings, and those who ask to join with the open invites. The keys are
 at the bottom: invite someone, approve someone, disable an account, reset someone's
 two-factor, put someone in a group, change an account's limits, back up, update. It asks before it changes anything.
 
@@ -585,6 +588,7 @@ two-factor, put someone in a group, change an account's limits, back up, update.
 | `machines` | Every machine, whose it is, whether it's online and its release, if the settings [show them](#what-operators-see). |
 | `activity` | The last 100 things that happened, as far as the settings [show them](#what-operators-see). The dashboard's **Admin → Activity** has the rest. |
 | `invite` | Makes an invite link, for one new account. |
+| `invites`, `revoke <invite>` | The links nobody has used yet, and stopping one by its number. |
 | `asking` | Those who [asked for an account](/docs/accounts#letting-people-join) and wait for an answer. |
 | `approve <email>`, `refuse <email>` | Lets one of them in, or not, which deletes what they entered. |
 | `disable <email>`, `enable <email>` | Signs someone out and keeps them out, or lets them back in. Not the last one who may do everything. |
@@ -595,8 +599,8 @@ two-factor, put someone in a group, change an account's limits, back up, update.
 | `backup` | Backs up the database now, into the [backups' folder](#scheduled-backups). It counts as one of those kept. |
 | `update`, `update --check` | Installs the newest release, or only looks for one. For a relay installed by hawk-setup. |
 
-`status`, `users`, `limits`, `asking`, `groups`, `settings`, `machines`, `activity`, `invite` and `backup`
-take `--json`, for scripts. A command that fails says why and exits with something other
+`status`, `users`, `limits`, `asking`, `groups`, `settings`, `machines`, `activity`, `invite`, `invites`
+and `backup` take `--json`, for scripts. A command that fails says why and exits with something other
 than 0.
 
 These are the Admin tab's own actions: open dashboards close at once, and

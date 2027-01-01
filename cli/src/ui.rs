@@ -52,6 +52,8 @@ pub enum Effect {
     Vouch,
     /// The fleets, with their groups; or one machine there.
     Fleets(Option<String>),
+    /// The relay's own pages.
+    Relay,
     /// Check this one, for the open page.
     Code(String),
 }

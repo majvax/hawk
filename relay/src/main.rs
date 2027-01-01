@@ -34,6 +34,7 @@ mod registry;
 mod relay_groups;
 mod e2e;
 mod routes;
+mod running;
 mod saved_scripts;
 mod script_results;
 mod settings;
@@ -53,6 +54,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use axum::extract::Extension;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::routing::{delete, get, post, put};
@@ -563,20 +565,20 @@ async fn run() -> Result<(), String> {
         None => info!("scheduled backups are off (set HAWK_BACKUP_DIR)"),
     }
 
+    let running = Arc::new(running::Running {
+        state: state.clone(),
+        base_url: base_url.clone(),
+        started_at: auth::now(),
+        certificate: match &certificates {
+            Some(certificates) => running::Certificate::Automatic(Arc::clone(certificates)),
+            None => running::Certificate::File(cert_expires_at(&config.tls_cert)),
+        },
+        db_path: config.db_path.clone(),
+        backup_dir: config.backup_dir.clone(),
+    });
     #[cfg(unix)]
     if let Some(path) = terminal::socket_path(std::env::var("HAWK_ADMIN_SOCKET").ok().as_deref(), &config.db_path) {
-        let relay = terminal::Relay {
-            state: state.clone(),
-            base_url: base_url.clone(),
-            started_at: auth::now(),
-            certificate: match &certificates {
-                Some(certificates) => terminal::Certificate::Automatic(Arc::clone(certificates)),
-                None => terminal::Certificate::File(cert_expires_at(&config.tls_cert)),
-            },
-            db_path: config.db_path.clone(),
-            backup_dir: config.backup_dir.clone(),
-        };
-        terminal::spawn(relay, &path);
+        terminal::spawn(Arc::clone(&running), &path);
     }
 
     // Told to stop, every listener stops taking connections and drains.
@@ -652,6 +654,8 @@ async fn run() -> Result<(), String> {
         .route("/api/sessions/revoke-others", post(api::revoke_other_sessions))
         .route("/api/sessions/{id}", delete(api::revoke_session))
         .route("/api/audit", get(audit::list))
+        .route("/api/admin/status", get(running::get))
+        .route("/api/admin/backup", post(running::take_backup))
         .route("/api/admin/audit", get(audit::admin_list))
         .route("/api/admin/machines", get(sight::list_machines))
         .route("/api/admin/users", get(api::list_users))
@@ -698,6 +702,7 @@ async fn run() -> Result<(), String> {
             Arc::new(access::Gate::new(Arc::clone(&state.settings), Arc::clone(&state.audit))),
             access::enforce,
         ))
+        .layer(Extension(running))
         .layer(axum::middleware::from_fn(metrics::track))
         .layer(cors)
         .layer(axum::middleware::from_fn(logs::track))
