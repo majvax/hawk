@@ -1207,8 +1207,13 @@ select {
   cursor: pointer;
 }
 
-.session-bar button:hover {
+.session-bar button:hover:not(:disabled) {
   background: var(--hover);
+}
+
+.session-bar button:disabled {
+  color: var(--fg-3);
+  cursor: default;
 }
 
 .session-bar > .session-back {

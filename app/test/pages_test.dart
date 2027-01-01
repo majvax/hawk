@@ -783,6 +783,69 @@ void main() {
     expect(client.sound, false);
   }, variant: both);
 
+  testWidgets('a machine that sends no sound says so, until it does', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('hawk/video'),
+      (call) async => call.method == 'texture' ? 1 : null,
+    );
+    final client = await open(tester, desktop, few);
+    await press(tester, 'Living room PC');
+    await press(tester, 'CONNECT');
+    client.events.add(
+      const AppEvent.watching(
+        permissions: owners,
+        shell: false,
+        clipboard: true,
+        pictures: true,
+        files: false,
+        metrics: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(client.calls.last, 'outputs');
+    AppEvent answer({required bool sound}) =>
+        AppEvent.outputs(outputs: const [], selected: '', sound: sound, error: '');
+    final none = find.bySemanticsLabel('No sound: this machine doesn\'t send it');
+    expect(none, findsNothing);
+    client.events.add(answer(sound: false));
+    await tester.pumpAndSettle();
+    expect(none, findsWidgets);
+    expect(find.bySemanticsLabel('Sound on'), findsNothing);
+
+    // Its stream starts over when that changes: it's asked again.
+    client.calls.clear();
+    client.events.add(const AppEvent.displays(displays: [], current: ''));
+    await tester.pumpAndSettle();
+    expect(client.calls, ['outputs']);
+    client.events.add(answer(sound: true));
+    await tester.pumpAndSettle();
+    expect(none, findsNothing);
+    expect(find.bySemanticsLabel('Sound on'), findsWidgets);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a machine with a screen and no sound says so', (tester) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(const MethodChannel('hawk/video'), (_) async => 1);
+    final client = await open(tester, phone, [machine('Linux desktop', hasSound: false)]);
+    await press(tester, 'Linux desktop');
+    await press(tester, 'CONNECT');
+    client.events.add(
+      const AppEvent.watching(
+        permissions: owners,
+        shell: false,
+        clipboard: false,
+        pictures: false,
+        files: false,
+        metrics: true,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(client.calls, isNot(contains('outputs')));
+    await tester.tap(find.bySemanticsLabel('More').first);
+    await tester.pumpAndSettle();
+    expect(find.text('No sound: this machine doesn\'t send it'), findsOneWidget);
+    expect(find.text('Turn the sound off'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('the clipboard, both ways', (tester) async {
     String? mine = 'from here';
     tester.binding.defaultBinaryMessenger

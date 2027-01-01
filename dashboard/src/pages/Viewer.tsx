@@ -203,6 +203,13 @@ export function Viewer({
   // restarts the stream for a moment.
   const listsDevices = secured && viewing.audioDevices === true && can("screen.sound");
   const canChooseDevice = listsDevices && elevated;
+  // Whether it sends its sound is asked for too, and again each time its
+  // stream starts over (it then says its displays): that may be why.
+  useEffect(() => {
+    if (listsDevices) requestAudioDevices();
+  }, [listsDevices, requestAudioDevices, displays]);
+  // One that has no sound to send, such as a Linux machine, lists none.
+  const silent = secured && can("screen.sound") && (!listsDevices || audioDevices?.sound === false);
   const defaultName = audioDevices?.devices.find((device) => device.default)?.name;
   // The stream's quality preset: whoever controls it picks it for everyone
   // watching. No fresh factor: it only changes how the picture is encoded.
@@ -648,11 +655,13 @@ export function Viewer({
               <button
                 type="button"
                 role="menuitemcheckbox"
-                aria-checked={!sound.muted && !sound.blocked}
+                aria-checked={!silent && !sound.muted && !sound.blocked}
                 className="only-narrow"
+                disabled={silent}
                 onClick={toggleSound}
               >
-                {!sound.muted && !sound.blocked ? "✓ " : ""}Sound
+                {!silent && !sound.muted && !sound.blocked ? "✓ " : ""}
+                {silent ? "No sound: this machine doesn't send it" : "Sound"}
               </button>
             )}
             {onScreen && (
@@ -677,7 +686,7 @@ export function Viewer({
                 </span>
               )}
             </button>
-            {sound.supported && (
+            {sound.supported && !silent && (
               <button
                 type="button"
                 role="menuitemcheckbox"
@@ -888,11 +897,18 @@ export function Viewer({
           <button
             type="button"
             className="only-wide"
-            aria-pressed={!sound.muted && !sound.blocked}
-            title={sound.blocked ? "Your browser holds sound back until you click" : undefined}
+            aria-pressed={!silent && !sound.muted && !sound.blocked}
+            title={
+              silent
+                ? "This machine doesn't send its sound"
+                : sound.blocked
+                  ? "Your browser holds sound back until you click"
+                  : undefined
+            }
+            disabled={silent}
             onClick={toggleSound}
           >
-            {soundText}
+            {silent ? "No sound" : soundText}
           </button>
         )}
         <div className="session-parts" role="group" aria-label="Show">
