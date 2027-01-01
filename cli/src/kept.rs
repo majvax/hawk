@@ -22,7 +22,8 @@ pub struct Kept {
     pub pin: Option<String>,
     pub email: String,
     pub session: Option<Session>,
-    /// By relay, then the owner's address: their key, in base64.
+    /// By relay, then the address of an owner, or of someone given access: their
+    /// key, in base64.
     pub owners: BTreeMap<String, BTreeMap<String, String>>,
     /// By relay, then the fleet's id: the newest change seen.
     pub lists: BTreeMap<String, BTreeMap<String, u64>>,
@@ -59,6 +60,11 @@ impl Kept {
     /// The first key seen is the one to go by.
     pub fn owner_seen(&mut self, relay: &str, email: &str, key: String) {
         self.owners.entry(relay.to_owned()).or_default().entry(email.to_owned()).or_insert(key);
+    }
+
+    /// They confirmed another.
+    pub fn owner_confirmed(&mut self, relay: &str, email: &str, key: String) {
+        self.owners.entry(relay.to_owned()).or_default().insert(email.to_owned(), key);
     }
 
     pub fn list_seen(&mut self, relay: &str, fleet: &str, number: u64) {

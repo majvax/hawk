@@ -13,6 +13,7 @@ path = "src/main.rs"
 [target.'cfg(target_os = "linux")'.dependencies]
 clap = { version = "4", features = ["derive"] }
 hawk-client = { path = "../client", features = ["files", "vault"] }
+jiff = { version = "0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 libc = "0.2"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode-case"] }

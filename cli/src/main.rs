@@ -3,6 +3,8 @@
 //! thing each. It's for one's own computer, where this account's key may be.
 
 #[cfg(target_os = "linux")]
+mod access;
+#[cfg(target_os = "linux")]
 mod account;
 #[cfg(target_os = "linux")]
 mod activity;
@@ -27,6 +29,8 @@ mod machines;
 #[cfg(target_os = "linux")]
 mod page;
 #[cfg(target_os = "linux")]
+mod permissions;
+#[cfg(target_os = "linux")]
 mod pick;
 #[cfg(target_os = "linux")]
 mod progress;
@@ -39,7 +43,11 @@ mod runner;
 #[cfg(target_os = "linux")]
 mod screen;
 #[cfg(target_os = "linux")]
+mod sharing;
+#[cfg(target_os = "linux")]
 mod shell;
+#[cfg(target_os = "linux")]
+mod times;
 #[cfg(target_os = "linux")]
 mod tty;
 #[cfg(target_os = "linux")]
@@ -55,7 +63,7 @@ mod command {
     use crate::link::Link;
     use crate::machines::{clean, find, no_terminal, table, to_json};
     use crate::shell::{self, Ended, Wanted};
-    use crate::{account, add, files, kept, now, run, screen};
+    use crate::{account, add, files, kept, now, run, screen, sharing};
 
     #[derive(Parser)]
     #[command(name = "hawk", version, about = "Your machines, from a terminal", long_about = None)]
@@ -108,6 +116,14 @@ mod command {
         /// On one, its output comes as it's printed, and hawk ends with its exit code. On several,
         /// it's shown once they're done: what failed first, and those that said the same together.
         Run(run::Wanted),
+        /// List who has a machine, and what they may do there
+        Access(sharing::Look),
+        /// Share a machine with someone, or change what they have of it
+        ///
+        /// It takes the place of what was shared with them there before.
+        Share(sharing::Give),
+        /// Take back what was shared with someone
+        Unshare(sharing::Take),
         /// List the files in a machine's drop folder
         Files(files::List),
         /// Send files and folders to a machine's drop folder
@@ -185,6 +201,24 @@ mod command {
             Task::Add(wanted) => {
                 let mut link = Link::start(account::current().await?);
                 let ended = add::run(&mut link, wanted).await;
+                link.close().await;
+                return ended;
+            }
+            Task::Access(wanted) => {
+                let mut link = Link::start(account::current().await?);
+                let ended = sharing::look(&mut link, wanted).await;
+                link.close().await;
+                return ended;
+            }
+            Task::Share(wanted) => {
+                let mut link = Link::start(account::current().await?);
+                let ended = sharing::give(&mut link, wanted).await;
+                link.close().await;
+                return ended;
+            }
+            Task::Unshare(wanted) => {
+                let mut link = Link::start(account::current().await?);
+                let ended = sharing::take(&mut link, wanted).await;
                 link.close().await;
                 return ended;
             }

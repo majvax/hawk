@@ -12,6 +12,7 @@ use ratatui::widgets::{Paragraph, Row, Table, TableState, Wrap};
 
 use crate::add::Doing;
 use crate::alerts::Ask;
+use crate::sharing;
 use crate::config::Draft;
 use crate::health::Process;
 use crate::machines::clean;
@@ -93,12 +94,14 @@ pub enum Change {
     Way(Ask),
     /// One that isn't in a fleet. So is this.
     Machine(Doing),
+    /// And who it's shared with.
+    Access(sharing::Ask),
 }
 
 impl Change {
     /// It's nothing to the machine, connected or not.
     pub fn is_the_relays(&self) -> bool {
-        matches!(self, Self::Way(_) | Self::Machine(_))
+        matches!(self, Self::Way(_) | Self::Machine(_) | Self::Access(_))
     }
 
     /// Whether it waits for a fresh code. An update is the machine's own
@@ -112,7 +115,7 @@ impl Change {
         match self {
             Self::Power(action) => POWER.iter().find(|power| power.action == *action).map(|power| format!("{name} {}", power.done)),
             Self::Update => Some(format!("{name} checks the release's signature, installs it and restarts its agent.")),
-            Self::End { .. } | Self::Save(_) | Self::Way(_) | Self::Machine(_) => None,
+            Self::End { .. } | Self::Save(_) | Self::Way(_) | Self::Machine(_) | Self::Access(_) => None,
         }
     }
 }

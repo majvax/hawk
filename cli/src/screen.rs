@@ -29,6 +29,7 @@ use crate::machines::{HEADER, cells, clean, no_terminal};
 use crate::page::{Page, Say, can_look};
 use crate::pick::Pick;
 use crate::run::{self, Saved};
+use crate::sharing::{self, Desk};
 use crate::shell::{self, Ended, Wanted};
 use crate::ui::{DIM, Effect, Search, WARN, hints, step, steps};
 
@@ -62,6 +63,7 @@ enum Fetched {
     Code { machine: String, checked: Result<(), String> },
     Recommended { machine: String, said: Said },
     Alerts { machine: String, answer: Answer },
+    Access { machine: String, answer: Box<sharing::Answer> },
     Places(Result<Vec<Place>, String>),
     /// With one that isn't in a fleet. Its code, if that's used up by it.
     Done { machine: Box<Machine>, doing: Doing, done: Result<String, No> },
@@ -338,6 +340,17 @@ impl Around<'_> {
                 (Fetched::Saved(saved), _, Some(pick)) => pick.loaded(saved),
                 (Fetched::Code { machine, checked }, Some(page), _) if page.machine == machine => page.code(checked),
                 (Fetched::Recommended { machine, said }, Some(page), _) if page.machine == machine => page.recommends(&said),
+                (Fetched::Access { machine, mut answer }, page, _) => {
+                    if let Some((email, key)) = answer.met.take() {
+                        self.link.met(&email, key);
+                    }
+                    if let Some(shared) = &answer.shared {
+                        self.link.client.learn(shared.list.clone());
+                    }
+                    if let Some(page) = page.as_mut().filter(|page| page.machine == machine) {
+                        page.access_answered(*answer);
+                    }
+                }
                 (Fetched::Alerts { machine, answer }, Some(page), _) if page.machine == machine => page.answered(answer),
                 _ => {}
             }
@@ -427,6 +440,14 @@ impl Around<'_> {
             self.runtime.spawn(async move {
                 let answer = alerts::ask(&api, &machine, ask).await;
                 let _ = fetch.send(Fetched::Alerts { machine, answer });
+            });
+        }
+        for ask in page.access_asks() {
+            let Some(desk) = Desk::new(self.link, machine, page.access.known()) else { continue };
+            let (machine, fetch) = (page.machine.clone(), self.fetch.clone());
+            self.runtime.spawn(async move {
+                let answer = Box::new(desk.ask(ask).await);
+                let _ = fetch.send(Fetched::Access { machine, answer });
             });
         }
         if page.wants_recommended() {

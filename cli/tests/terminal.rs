@@ -26,6 +26,8 @@ use hawk_client::socket::{self, Incoming};
 use serde_json::{Value, json};
 
 const EMAIL: &str = "me@example.com";
+/// Somebody else there.
+const SAM: &str = "sam@example.com";
 const PASSWORD: &str = "a long enough password";
 const F12: &str = "\x1b[24~";
 
@@ -75,6 +77,9 @@ impl World {
         world.answers();
         let api = Api::new(RelayAddress::parse(&world.address).unwrap(), None, None).unwrap();
         let SignUp::Done(me) = api.sign_up(Some(&invite), EMAIL, PASSWORD, None).await.unwrap() else { panic!("it waits") };
+        let invite: Value = api.post("/api/admin/invites", &json!({})).await.unwrap();
+        let sams = Api::new(RelayAddress::parse(&world.address).unwrap(), None, None).unwrap();
+        assert!(matches!(sams.sign_up(invite["token"].as_str(), SAM, PASSWORD, None).await, Ok(SignUp::Done(_))));
         world.enroll(&api, &me.identity, "this-pc", "0123456789ABCDEFGHJKMNPQR").await;
         world.enroll(&api, &me.identity, "server", "RQPNMKJHGFEDCBA9876543210").await;
         world
@@ -453,6 +458,14 @@ async fn terminals_through_a_real_relay() {
     person.types("\x03");
     person.ends_with(0);
 
+    // So does access for someone.
+    world.forget_codes();
+    let mut person = Person::start(world.hawk(&["share", "this-pc", SAM, "--may", "health"]));
+    person.sees("authenticator app: ");
+    person.types(&format!("{}\r", recovery(6)));
+    person.sees("has access until revoked");
+    person.ends_with(0);
+
     // A code for a new machine takes one too.
     world.forget_codes();
     let mut person = Person::start(world.hawk(&["add"]));
@@ -697,6 +710,97 @@ async fn adding_through_a_real_relay() {
     assert_eq!(world.added(), [true; 6]);
 }
 
+/// A machine given to someone, who uses it, and taken back.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
+async fn sharing_through_a_real_relay() {
+    let world = World::signed_in().await;
+    let sams = |arguments: &[&str]| {
+        let mut hawk = world.hawk(arguments);
+        hawk.env("HAWK_KEEP_IN", world.folder.join("sams"));
+        hawk
+    };
+    let mut login = sams(&["login", &world.address, "--email", SAM]).stdin(Stdio::piped()).spawn().unwrap();
+    login.stdin.take().unwrap().write_all(format!("{PASSWORD}\n").as_bytes()).unwrap();
+    assert!(login.wait().unwrap().success());
+    let has = || text(&sams(&["machines"]).output().unwrap().stdout);
+    assert!(!has().contains("this-pc"));
+
+    // The command: everything that's wrong is said before anything is sent.
+    for (arguments, why) in [
+        (&["share", "this-pc", "nobody@example.com", "--may", "health"][..], "no account"),
+        (&["share", "this-pc", EMAIL, "--may", "health"], "owner"),
+        (&["share", "this-pc", SAM, "--may", "all"], "one of watch"),
+        (&["share", "this-pc", SAM, "--may", "health", "--until", "soon"], "isn't a time"),
+        (&["share", "this-pc", SAM, "--may", "watch"], "nothing of"),
+        (&["unshare", "this-pc", SAM], "isn't shared"),
+    ] {
+        let refused = world.said(arguments, "");
+        assert!(!refused.status.success() && text(&refused.stderr).contains(why), "{refused:?}");
+    }
+    let shared = world.said(&["share", "this-pc", SAM, "--may", "terminal.open@user,power.lock", "--for", "2h"], "");
+    let said = text(&shared.stderr);
+    assert!(said.contains("never seen here before") && said.contains("has access until"), "{said}");
+    assert!(has().contains("this-pc"));
+    let listed = text(&world.said(&["access", "this-pc"], "").stdout);
+    assert!(listed.contains("me@example.com (owner)") && listed.contains("Terminal and scripts, Power"), "{listed}");
+    // Theirs is to use, not to share.
+    let refused = sams(&["share", "this-pc", "a@example.com", "--may", "health"]).output().unwrap();
+    assert!(text(&refused.stderr).contains("may not see who has"), "{refused:?}");
+    let taken = world.said(&["unshare", "this-pc", SAM], "");
+    assert!(text(&taken.stderr).contains("taken back"), "{taken:?}");
+    assert!(!has().contains("this-pc"));
+
+    // The same from its page.
+    let mut person = Person::start(world.hawk(&[]));
+    person.sees("online");
+    person.types("/this\r");
+    person.sees("Busiest");
+    person.types("\t\t\t\t\t\t");
+    person.sees("someone…");
+    person.types("\r");
+    person.sees("account's");
+    person.types(&format!("{SAM}\r"));
+    person.sees("visit");
+    person.types("\r");
+    person.sees("Custom…");
+    person.types("G\r");
+    person.sees("[ ]");
+    person.types("G\r");
+    person.sees("CORP");
+    person.types("web\r ");
+    std::thread::sleep(Duration::from_millis(300));
+    person.types("\x1b");
+    std::thread::sleep(Duration::from_millis(300));
+    person.types("G\r");
+    person.sees("revoked.");
+    assert!(has().contains("this-pc"));
+    let listed = text(&world.said(&["access", "this-pc"], "").stdout);
+    assert!(listed.contains("(as web)"), "{listed}");
+
+    // Another key of theirs is refused until they confirm it.
+    let db = rusqlite::Connection::open(world.folder.join("hawk.db")).unwrap();
+    db.busy_timeout(Duration::from_secs(5)).unwrap();
+    let other = Identity::generate();
+    assert_eq!(db.execute("UPDATE users SET public_key = ?1 WHERE email = ?2", (other.public_key(), SAM)).unwrap(), 1);
+    person.types("g\r");
+    person.sees("Change");
+    person.types("\r");
+    person.sees("visit");
+    person.types("G\r");
+    person.sees("confirm");
+    person.sees("First");
+    person.types("y");
+    person.sees("revoked.");
+    person.types("g\rG\r");
+    person.sees("once");
+    person.types("y");
+    person.sees("taken");
+    person.types("\x03");
+    person.ends_with(0);
+    assert!(!text(&world.said(&["access", "this-pc"], "").stdout).contains(SAM));
+}
+
 /// Each machine's page, and a script on those that are ticked.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
@@ -766,6 +870,8 @@ async fn pages_through_a_real_relay() {
     assert!(offline["enabled"] == true && offline["tell"].as_array().unwrap().len() == 1, "{offline}");
     person.sees("(now");
     person.types("\t");
+    person.sees("someone…");
+    person.types("\t");
     person.sees("enrolled");
 
     // A terminal takes the window, and the page is back after it.
@@ -773,7 +879,7 @@ async fn pages_through_a_real_relay() {
     person.sees("F12 leaves it running");
     person.types("exit\r");
     person.sees("Activity");
-    person.types("\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D");
+    person.types(&"\x1b[D".repeat(7));
     person.sees("Busiest");
     world.restart_relay();
     person.sees("Trying");

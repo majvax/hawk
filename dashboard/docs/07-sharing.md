@@ -2,6 +2,7 @@
 
 Share a machine with another account on the same relay from the machine's **Access** tab,
 or several at once from the [table of people and machines](/docs/fleets#who-may-do-what).
+From a terminal, it's [`hawk share`](/docs/hawk#share-a-machine).
 The other person needs an account (the admin invites them) and must have signed in at
 least once.
 
