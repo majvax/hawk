@@ -9,6 +9,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "Hawk Setup",
         "width": 940,
         "height": 640,

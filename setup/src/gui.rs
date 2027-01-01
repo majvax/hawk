@@ -147,6 +147,18 @@ fn release_console() {
     }
 }
 
+/// WebView2 runs as whoever is signed in at the desktop, also when another
+/// account's password started this: it couldn't open its files in that
+/// administrator's folder, and the window stayed empty.
+fn open_window(app: &tauri::App) -> tauri::Result<()> {
+    let config = app.config();
+    let mut window = tauri::WebviewWindowBuilder::from_config(app, &config.app.windows[0])?;
+    if let Some(theirs) = windows::DesktopUser::find().and_then(|user| user.local_data()) {
+        window = window.data_directory(theirs.join(&config.identifier));
+    }
+    window.build().map(|_| ())
+}
+
 pub fn run() -> ExitCode {
     // Installing a service takes an administrator; ask once, up front.
     // Development builds can skip that to look at the window.
@@ -167,6 +179,7 @@ pub fn run() -> ExitCode {
             update_agent,
             uninstall_agent
         ])
+        .setup(|app| Ok(open_window(app)?))
         .run(tauri::generate_context!());
     match result {
         Ok(()) => ExitCode::SUCCESS,

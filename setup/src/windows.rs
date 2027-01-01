@@ -228,7 +228,7 @@ impl DesktopUser {
         use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
         use windows_sys::Win32::Security::{
             DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_SESSIONID,
-            TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY, TOKEN_USER, TokenPrimary, TokenUser,
+            TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY, TOKEN_USER, TokenPrimary, TokenUser,
         };
         use windows_sys::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
@@ -248,7 +248,12 @@ impl DesktopUser {
                 return None;
             }
             let theirs = owned(theirs)?;
-            let rights = TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_SESSIONID;
+            let rights = TOKEN_QUERY
+                | TOKEN_DUPLICATE
+                | TOKEN_IMPERSONATE
+                | TOKEN_ASSIGN_PRIMARY
+                | TOKEN_ADJUST_DEFAULT
+                | TOKEN_ADJUST_SESSIONID;
             let mut token: HANDLE = std::ptr::null_mut();
             let made = DuplicateTokenEx(
                 theirs.as_raw_handle(),
@@ -277,6 +282,28 @@ impl DesktopUser {
             let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, count));
             LocalFree(text.cast());
             Some(Self { token, sid })
+        }
+    }
+
+    /// Their AppData\Local.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    pub fn local_data(&self) -> Option<std::path::PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::System::Com::CoTaskMemFree;
+        use windows_sys::Win32::UI::Shell::{FOLDERID_LocalAppData, SHGetKnownFolderPath};
+
+        let mut path: windows_sys::core::PWSTR = std::ptr::null_mut();
+        // SAFETY: the path ends with a NUL when the call succeeds, and is
+        // freed either way, as it asks for.
+        unsafe {
+            let result = SHGetKnownFolderPath(&FOLDERID_LocalAppData, 0, self.token.as_raw_handle(), &raw mut path);
+            let found = (result >= 0 && !path.is_null()).then(|| {
+                let count = (0..).take_while(|&i| *path.add(i) != 0).count();
+                std::ffi::OsString::from_wide(std::slice::from_raw_parts(path, count)).into()
+            });
+            CoTaskMemFree(path.cast());
+            found
         }
     }
 
@@ -338,6 +365,7 @@ mod tests {
         let system = std::env::var_os("SystemRoot").map(std::path::PathBuf::from).unwrap().join("System32");
         assert_eq!(user.run(&system.join("cmd.exe"), "/d /c exit 7"), Ok(7));
         assert!(user.run(&system.join("hawk-missing.exe"), "").is_err());
+        assert!(user.local_data().unwrap().ends_with(r"AppData\Local"));
     }
 
     #[test]
