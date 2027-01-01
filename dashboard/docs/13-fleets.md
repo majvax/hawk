@@ -107,7 +107,12 @@ A fleet's **Settings** are for every machine in it, those added later included. 
 terminals on for a whole office, keep every history for 30 days, or turn files off
 everywhere, with one change.
 
-![The settings of the fleet Paris: terminals on, files off as in Example Ltd, and what saving would do](images/fleet-settings.png)
+**What they're for** fills several in at once, as for [one machine](/docs/machine-config#what-its-for):
+*Personal* for Paris turns terminals and files on for all its machines. Look at what it says,
+change what you like, then save. It leaves alone whatever machines would keep for good, except
+that *Family PC* makes new access wait a day.
+
+![The settings of the fleet Paris, filled in as Personal: terminals and files on, and what saving would do](images/fleet-settings.png)
 
 - **What the nearest fleet says counts.** Paris can say something else than Example Ltd.
   What no fleet sets is each machine's own, from its [config file](/docs/machine-config).

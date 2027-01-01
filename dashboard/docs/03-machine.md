@@ -30,7 +30,11 @@ Press **Save the setup file** and put the file in the same folder as
 Until the code is used or expires, whoever has the file can add a machine to
 your fleet, so don't leave it anywhere shared. It's useless afterwards.
 
-![Add a machine in the dashboard: the code, Save the setup file, and the same values to copy](images/add-machine.png)
+Say **what the machine is for** first: *Recommended* starts with little, *Personal* and
+*Server* with terminals and files, and *Family PC* is for someone you help. It goes in the file
+and in the commands below it. See [What it's for](/docs/machine-config#what-its-for).
+
+![Add a machine in the dashboard: the code, what the machine is for, Save the setup file, and the same values to copy](images/add-machine.png)
 
 The code is made in your browser, and the relay only ever sees its hash.
 **Leave this browser tab open** until the machine shows up: this browser
@@ -52,15 +56,16 @@ It then checks everything before it changes anything:
 - whether there's a TPM for the machine's key;
 - that the relay answers, **with the key you pinned**.
 
-Then it asks what this PC allows. **Install as recommended** starts with little: you can
-see and use the PC, and terminals, files and System are off until somebody at the PC turns
-them on. What it recommends is listed above the button, and what comes from your
-[relay](/docs/relay#recommend-settings-for-new-machines) is marked.
+Then it asks [what this PC is for](/docs/machine-config#what-its-for), and lists what that
+allows. **Recommended** starts with little: you can see and use the PC, and terminals, files
+and System are off until somebody at the PC turns them on. What comes from your
+[relay](/docs/relay#recommend-settings-for-new-machines) or from the setup file is marked, and
+whoever is at the PC can choose otherwise.
 
-![What Hawk recommends for this PC, with Install as recommended first and Choose myself below](images/setup-recommended.png)
+![What this PC allows as a Personal one: terminals and files on, and the rest as recommended](images/setup-profile.png)
 
-With **Choose myself**, each choice that's looser says what it lets someone do. The last
-page lists them all, before anything is installed.
+With **Choose myself**, each choice that's looser says what it lets someone do. If anything is
+looser than recommended, the last page lists it before anything is installed.
 
 Then it installs to `C:\Program Files\Hawk\Agent`, registers `HawkAgent`
 (LocalSystem, starts at boot, restarts if it ever fails), lets services
@@ -93,7 +98,8 @@ hawk-setup install agent --relay relay.example.com --pin wqsPIpg8...xW0= --code 
 | `--relay` | The relay's address, as the dashboard shows it. |
 | `--pin` | The relay's TLS key pin. Repeat it to also accept the next key ahead of a change. Without one the machine checks only the certificate, which has to be from a CA it trusts. |
 | `--code` | The one-time code. Needed the first time, or to enroll again after removing the machine. |
-| `--setup-file` | The file the dashboard saves, instead of the three above. One [for many machines](#many-machines) can also say what a new machine allows. |
+| `--setup-file` | The file the dashboard saves, instead of the three above. It can also say what a new machine allows. |
+| `--profile` | `recommended`, `personal`, `server` or `family`: [what the PC is for](/docs/machine-config#what-its-for), which fills in the settings below that you leave out. Left out, a new machine is as recommended, and a repair keeps what's set. |
 | `--updates` | `notify` (default), `auto` or `off`. See [Updates](/docs/updates). |
 | `--files` | `on` or `off`: file transfer into and out of one folder. Off on a new machine; left out, a repair keeps what's set. |
 | `--shell` | `on` or `off`: a shell for the owner and those they allow one. Off on a new machine; left out, a repair keeps what's set. |
@@ -133,12 +139,14 @@ send it out with whatever installs programs on your computers, or put it in thei
 
 1. On the [Fleets](/docs/fleets) page, open the fleet they go in. Under **Setup files for
    many machines**, press **New file**.
-2. Say what it's for, how many machines it may add at most, and for how long it works.
-3. Choose whether terminals, files and the rest can be turned on later **from the fleet's
-   settings**, for all of them. New machines start with them off. With *At once*, one change
+2. Give it a name, and say how many machines it may add at most and for how long it works.
+3. Choose [what they're for](/docs/machine-config#what-its-for). That's what they allow from
+   the start.
+4. Choose whether terminals, files and the rest can be turned on later **from the fleet's
+   settings**, for all of them. With *At once*, one change
    does it for all. With *A day later*, there's a day to stop it. With *Never*, somebody has to
    go to each computer, so think about it before you install 500.
-4. Press **Make the file**, then **Save the setup file**. It can't be shown again.
+5. Press **Make the file**, then **Save the setup file**. It can't be shown again.
 
 ![One setup file for up to 4 machines, just made: Save the setup file, and the commands for Windows and Linux](images/setup-file-many.png)
 
@@ -199,8 +207,9 @@ mouse and keyboard. There's no sound or clipboard yet. The agent is one program,
    sudo ./hawk-agent install --relay relay.example.com --pin wqsPIpg8...xW0= --code 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J
    ```
 
-   **Shells, scripts and files are off**, as on Windows. Add `--shell on` or
-   `--files on` to have them, or turn them on later in its
+   **Shells, scripts and files are off**, as on Windows, unless you said it's a personal
+   computer or a server (`--profile personal`, `--profile server`). Add `--shell on` or
+   `--files on` to have only those, or turn them on later in its
    [config file](#its-config-file). With `--loosen-from-afar on`, you can turn
    them on from the dashboard too. `--new-access`, `--system` and `--screens` are
    there as well, as [on Windows](#from-a-terminal). What you leave out is as Hawk and
