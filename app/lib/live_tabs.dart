@@ -14,7 +14,7 @@ import 'machine_settings.dart';
 import 'main.dart';
 import 'metrics.dart';
 import 'processes_pane.dart';
-import 'recommended.dart';
+import 'profile_picker.dart';
 import 'relay.dart';
 import 'permissions.dart';
 import 'src/rust/api.dart';
@@ -296,12 +296,8 @@ class _LiveTabsState extends State<LiveTabs> {
   }
 
   Future<void> _readRecommended() async {
-    try {
-      final answer = await _client.get('/api/recommended');
-      if (mounted && answer is Json) setState(() => _recommended = readRecommended(answer['settings']));
-    } on RelayError {
-      // Hawk's own are enough.
-    }
+    final said = await recommendedBy(_client);
+    if (mounted) setState(() => _recommended = said);
   }
 
   Future<void> _saveConfig(Map<String, Object?> changes) async {

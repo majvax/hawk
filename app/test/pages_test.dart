@@ -2042,9 +2042,14 @@ void main() {
     // The commands, as hawk-setup and the Linux agent take them.
     expect(find.textContaining('hawk-setup install agent --relay relay.example.com --pin '), findsOneWidget);
     expect(find.textContaining('sudo ./hawk-agent install --relay relay.example.com --pin '), findsOneWidget);
+    expect(find.textContaining('--profile'), findsNothing);
+    await press(tester, 'Family PC');
+    expect(find.textContaining('--code 01234-56789-ABCDE-FGHJK-MNPQR --profile family'), findsNWidgets(2));
     await picture(tester, 'add-desktop');
 
     expect(find.bySemanticsLabel(RegExp('Copy the key pin')), findsOneWidget);
+    await tester.ensureVisible(find.text('COPY').first);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('COPY').first);
     await tester.pump();
     expect(copied, ['01234-56789-ABCDE-FGHJK-MNPQR']);
@@ -2056,6 +2061,7 @@ void main() {
       'pin': enrolled['relayPin'],
       'code': '01234-56789-ABCDE-FGHJK-MNPQR',
       'expiresAt': enrolled['expiresAt'],
+      'settings': {'update.policy': 'auto', 'remote.access': 'wait'},
     });
 
     client.events.add(AppEvent.machines(machines: [...few, added()]));
@@ -2199,13 +2205,19 @@ void main() {
       await reveal(find.text('MAKE THE FILE'));
       await press(tester, 'MAKE THE FILE');
       expect(client.changes, isEmpty);
+      await reveal(find.text('Personal'));
+      await press(tester, 'Personal');
       await reveal(find.text('A day later'));
       await press(tester, 'A day later');
       expect(find.textContaining('it counts a day later'), findsOneWidget);
       await picture(tester, 'setup-file-$name');
       await reveal(find.text('MAKE THE FILE'));
       await press(tester, 'MAKE THE FILE');
-      expect(client.changes.removeLast(), startsWith('a setup file "Desks" for 80 in paris on '));
+      expect(
+        client.changes.removeLast(),
+        'a setup file "Desks" for 80 in paris on relay.example.com, '
+        '{shell.enabled: true, files.enabled: true, remote.loosen: wait}',
+      );
       expect(find.textContaining('--setup-file hawk-setup-'), findsNWidgets(2));
       await reveal(find.text('SAVE THE SETUP FILE'));
       await press(tester, 'SAVE THE SETUP FILE');
@@ -2277,6 +2289,14 @@ void main() {
       await picture(tester, 'fleet-settings-$name');
       await press(tester, 'SAVE THE SETTINGS');
       expect(client.changes.removeLast(), 'settings id=paris settings=+shell.enabled=true');
+      await press(tester, 'Personal');
+      expect(find.textContaining('Files on, for 2 machines.'), findsOneWidget);
+      await press(tester, 'SAVE THE SETTINGS');
+      expect(
+        client.changes.removeLast(),
+        'settings id=paris settings=clipboard.mode=pull,+displays.shareable=all,+files.enabled=true,'
+        '+shell.enabled=true,shell.system=false',
+      );
 
       // A new group, for more than Paris.
       await tab(tester, 'PEOPLE');
@@ -3370,6 +3390,18 @@ void main() {
       await picture(tester, 'few-settings-$name');
       await pick(tester, 'Terminals and scripts', 'Off');
       expect(find.byType(SaveBar), findsNothing, reason: 'locked');
+      // What it's for fills them in, as far as it goes from here.
+      await press(tester, 'Server');
+      expect(
+        find.text(
+          'These can\'t be changed to fit it from here: Terminals as System, Screens. Each says below who can.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('One change, not saved yet.'), findsOneWidget);
+      await picture(tester, 'profile-$name');
+      await press(tester, 'DISCARD');
+      expect(find.textContaining('These can\'t be changed'), findsNothing);
       await pick(tester, 'Files', 'Off');
       expect(says('Files', 'From here you can\'t set it back to “On”.'), findsOneWidget);
       expect(find.text('One change, not saved yet.'), findsOneWidget);

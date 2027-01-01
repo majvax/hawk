@@ -1,4 +1,5 @@
 import 'groups.dart';
+import 'recommended.dart';
 import 'src/rust/api.dart';
 
 // What a fleet can say of its machines' settings, as in
@@ -238,4 +239,35 @@ String settingsText(String text) {
       if (one.replaceFirst('+', '').split('=') case [final key, final value]) _words(key, value),
   ];
   return said.isEmpty ? 'nothing said any more' : said.join(', ');
+}
+
+/// What a fleet can say of a profile. Not what its machines would keep for
+/// good, unless being strict about that is what the profile is for.
+Map<String, String> _saidIn(Profile profile, Map<String, String> byRelay) {
+  final own = ownOf(profile, byRelay);
+  bool isStrict(String key, String value) =>
+      own.containsKey(key) && !looserThan({key: value}, const {}).any((one) => one.key == key);
+  return {
+    for (final MapEntry(:key, :value) in settingsOf(profile, byRelay).entries)
+      if (_find(key) case final option? when option.values.any((one) => one.$1 == value))
+        if (!option.forGood || isStrict(key, value)) key: value,
+  };
+}
+
+/// With all of it said, over what was.
+FleetSaid withProfile(FleetSaid said, Profile profile, Map<String, String> byRelay) =>
+    _saidIn(profile, byRelay).entries.fold(said, (said, one) => withSetting(said, one.key, one.value));
+
+/// The profile a fleet's settings are as, if they say all of it: the one that
+/// says the most, where one says no more than another.
+Profile? profileSaid(FleetSaid said, Map<String, String> byRelay) {
+  Profile? found;
+  var most = 0;
+  for (final profile in profiles) {
+    final wanted = _saidIn(profile, byRelay);
+    if (wanted.length > most && wanted.entries.every((one) => said[one.key]?.value == one.value)) {
+      (found, most) = (profile, wanted.length);
+    }
+  }
+  return found;
 }

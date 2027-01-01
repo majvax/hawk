@@ -255,7 +255,7 @@ abstract class RustLibApi extends BaseApi {
     required String name,
     required PlatformInt64 machines,
     required PlatformInt64 until,
-    required String loosen,
+    required Map<String, String> settings,
     required String relay,
   });
 
@@ -1776,7 +1776,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required String name,
     required PlatformInt64 machines,
     required PlatformInt64 until,
-    required String loosen,
+    required Map<String, String> settings,
     required String relay,
   }) {
     return handler.executeNormal(
@@ -1792,7 +1792,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(name, serializer);
           sse_encode_i_64(machines, serializer);
           sse_encode_i_64(until, serializer);
-          sse_encode_String(loosen, serializer);
+          sse_encode_Map_String_String_None(settings, serializer);
           sse_encode_String(relay, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
@@ -1806,7 +1806,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_relay_error,
         ),
         constMeta: kCrateApiClientNewSetupFileConstMeta,
-        argValues: [that, fleet, into, name, machines, until, loosen, relay],
+        argValues: [that, fleet, into, name, machines, until, settings, relay],
         apiImpl: this,
       ),
     );
@@ -1821,7 +1821,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       "name",
       "machines",
       "until",
-      "loosen",
+      "settings",
       "relay",
     ],
   );
@@ -8472,15 +8472,15 @@ class ClientImpl extends RustOpaque implements Client {
   String newId() => RustLib.instance.api.crateApiClientNewId(that: this);
 
   /// Makes a setup file that adds up to `machines` to the fleet `into`, in the
-  /// top one `fleet`, until then. `loosen` is a new machine's `remote.loosen`,
-  /// and `relay` the address as hawk-setup takes it.
+  /// top one `fleet`, until then. `settings` are what a new machine allows, by
+  /// the names its config has, and `relay` the address as hawk-setup takes it.
   Future<SetupFile> newSetupFile({
     required String fleet,
     required String into,
     required String name,
     required PlatformInt64 machines,
     required PlatformInt64 until,
-    required String loosen,
+    required Map<String, String> settings,
     required String relay,
   }) => RustLib.instance.api.crateApiClientNewSetupFile(
     that: this,
@@ -8489,7 +8489,7 @@ class ClientImpl extends RustOpaque implements Client {
     name: name,
     machines: machines,
     until: until,
-    loosen: loosen,
+    settings: settings,
     relay: relay,
   );
 

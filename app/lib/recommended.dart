@@ -151,3 +151,57 @@ String recommendedName(String key, String value) =>
         .firstOrNull
         ?.$2 ??
     value;
+
+/// What a machine is for: it fills its settings in, and is nothing more. The
+/// machine only ever knows of the settings. The name is for a command line,
+/// and the values are where it's otherwise than Hawk recommends.
+typedef Profile = ({String name, String label, String about, Map<String, String> values});
+
+const List<Profile> profiles = [
+  (name: 'recommended', label: 'Recommended', about: 'Its screen, mouse and keyboard, and little else.', values: {}),
+  (
+    name: 'personal',
+    label: 'Personal',
+    about: 'Your own computer: its terminals and files too.',
+    values: {'shell.enabled': 'true', 'files.enabled': 'true'},
+  ),
+  (
+    name: 'server',
+    label: 'Server',
+    about: 'One with nobody at it: terminals as System and files too, and its fleet can turn on more, a day later.',
+    values: {'shell.enabled': 'true', 'shell.system': 'true', 'files.enabled': 'true', 'remote.loosen': 'wait'},
+  ),
+  (
+    name: 'family',
+    label: 'Family PC',
+    about: 'Someone else\'s, that you help with: as recommended, but it updates by itself, and people you share it with wait a day.',
+    values: {'update.policy': 'auto', 'remote.access': 'wait'},
+  ),
+];
+
+/// What it says itself. Where that's stricter than Hawk, a relay may be
+/// stricter still.
+Map<String, String> ownOf(Profile profile, Map<String, String> relay) => {
+  for (final one in recommendations)
+    if (_place(one, profile.values[one.key]) case final says when says >= 0)
+      one.key: one.values[says > _place(one, one.hawk) && _at(one, relay) > says ? _at(one, relay) : says].$1,
+};
+
+/// Every setting: the rest is as recommended.
+Map<String, String> settingsOf(Profile profile, Map<String, String> relay) => {
+  ...recommended(relay),
+  ...ownOf(profile, relay),
+};
+
+/// The one these are as, of those there are; none if they're somebody's own.
+Profile? profileOf(Map<String, String> now, Map<String, String> relay) {
+  final counts = [
+    for (final (:key, label: _, values: _, hawk: _) in recommendations)
+      if (now.containsKey(key) && (key != 'shell.system' || now['shell.enabled'] == 'true')) key,
+  ];
+  if (counts.isEmpty) return null;
+  return profiles.where((profile) {
+    final wanted = settingsOf(profile, relay);
+    return counts.every((key) => now[key] == wanted[key]);
+  }).firstOrNull;
+}

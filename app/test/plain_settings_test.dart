@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hawk/machine_alerts.dart';
 import 'package:hawk/machine_config.dart';
 import 'package:hawk/plain_settings.dart';
+import 'package:hawk/recommended.dart';
 
 Setting _setting(
   String key,
@@ -114,5 +115,44 @@ void main() {
     );
     expect(rulesText(null, alerts, owner: false), startsWith('CPU over 95% · '));
     expect(rulesText({...offline, 'enabled': false}, null, owner: true), '');
+  });
+
+  group('what it\'s for', () {
+    Profile named(String name) => profiles.firstWhere((one) => one.name == name);
+    final files = _setting('files.enabled', false);
+
+    test('fills in what the machine has, to save later', () {
+      final all = [_shell(), system, files, clipboard, quality];
+      final (:draft, :left) = filled(named('server'), all, const {});
+      expect(draft, {'shell.enabled': true, 'shell.system': true, 'files.enabled': true, 'clipboard.mode': 'pull'});
+      expect(left, isEmpty);
+      expect(profileIn(all, const {}, const {})?.name, 'recommended');
+      expect(profileIn(all, draft, const {})?.name, 'server');
+      final off = {...draft, 'clipboard.mode': 'off'};
+      expect(profileIn(all, off, const {}), isNull);
+      expect(profileIn(all, off, const {'clipboard.mode': 'off'})?.name, 'server');
+    });
+
+    test('says what it can\'t change from here', () {
+      final held = [
+        _shell(refused: [true]),
+        _setting('shell.system', false, refused: [true]),
+        _setting('files.enabled', false, fleet: 'Paris'),
+        policy,
+      ];
+      final (:draft, :left) = filled(named('server'), held, const {});
+      expect(draft, {'shell.enabled': false, 'shell.system': false, 'files.enabled': false, 'update.policy': 'notify'});
+      expect(left, ['Terminals and scripts', 'Files']);
+      expect(filled(named('family'), [policy], const {}).left, ['New versions of Hawk']);
+    });
+
+    test('turns off what it doesn\'t have', () {
+      final all = [_shell(on: true), _setting('shell.system', true), files];
+      expect(filled(named('personal'), all, const {}).draft, {
+        'shell.enabled': true,
+        'shell.system': false,
+        'files.enabled': true,
+      });
+    });
   });
 }

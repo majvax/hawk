@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hawk/fleet_settings.dart';
+import 'package:hawk/recommended.dart';
 import 'package:hawk/src/rust/api.dart';
 
 FleetSaid read(String text) => {
@@ -95,5 +96,41 @@ void main() {
     ]);
     expect(settingsText('+shell.enabled=true,stream.quality=low'), 'Terminals on, Quality “Low”');
     expect(settingsText(''), 'nothing said any more');
+  });
+
+  group('its machines are for something', () {
+    Profile named(String name) => profiles.firstWhere((one) => one.name == name);
+    String said(String name, [String before = '', Map<String, String> relay = const {}]) =>
+        writeSettings(withProfile(read(before), named(name), relay));
+
+    test('it says what a fleet can, and only what\'s strict on purpose for good', () {
+      expect(
+        said('recommended'),
+        'clipboard.mode=pull,+displays.shareable=all,files.enabled=false,shell.enabled=false,shell.system=false',
+      );
+      expect(
+        said('server'),
+        'clipboard.mode=pull,+displays.shareable=all,+files.enabled=true,+shell.enabled=true,+shell.system=true',
+      );
+      expect(said('family'), said('recommended').replaceFirst('shell.enabled', 'remote.access=wait,shell.enabled'));
+      // What a relay recommends, but not for good.
+      expect(
+        said('personal', '', {'clipboard.mode': 'off', 'remote.access': 'accept'}),
+        'clipboard.mode=off,+displays.shareable=all,+files.enabled=true,+shell.enabled=true,shell.system=false',
+      );
+    });
+
+    test('the rest stays as it was, and it\'s known again', () {
+      expect(
+        said('personal', '+shell.system=true,stream.quality=low,future.thing=1'),
+        'clipboard.mode=pull,+displays.shareable=all,+files.enabled=true,future.thing=1,+shell.enabled=true,'
+        'shell.system=false,stream.quality=low',
+      );
+      for (final one in profiles) {
+        expect(profileSaid(withProfile(const {}, one, const {}), const {}), one);
+      }
+      expect(profileSaid(const {}, const {}), isNull);
+      expect(profileSaid(read('+shell.enabled=true'), const {}), isNull);
+    });
   });
 }

@@ -338,10 +338,10 @@ class FakeClient implements Client {
     required String name,
     required int machines,
     required int until,
-    required String loosen,
+    required Map<String, String> settings,
     required String relay,
   }) async {
-    await _change('a setup file "$name" for $machines in $into on $relay, loosened $loosen');
+    await _change('a setup file "$name" for $machines in $into on $relay, $settings');
     return SetupFile(text: 'the file', made: large('add-key') ? Made.proposed : Made.now);
   }
 
