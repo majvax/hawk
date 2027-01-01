@@ -549,6 +549,11 @@ async fn a_fleets_settings_through_a_real_relay() {
     let quality = setting(&shown, "stream.quality");
     assert_eq!((&quality["value"], quality["fleet"].is_string()), (&json!("low"), true), "{quality}");
 
+    // Someone at the machine reads the same, and who says so.
+    let status = world.agent(&["status"]).stdout(Stdio::piped()).output().unwrap();
+    let status = String::from_utf8(status.stdout).unwrap();
+    assert!(status.contains("Terminals and scripts: On (set by ") && status.contains("Files: On\n"), "{status}");
+
     // Something else about them leaves an open shell alone.
     let (mut viewer, _, _) = told(&api, &me, viewer, &format!("{on},files.enabled=false")).await;
     viewer.ask(7, json!({ "id": "a" }), &[]).await;

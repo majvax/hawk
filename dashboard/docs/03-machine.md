@@ -324,6 +324,7 @@ sudo systemctl restart hawk-agent
   machine's own clock.
 - **Its key** is in `/var/lib/hawk-agent`, which only root can read. It isn't
   kept in a TPM, so the dashboard shows *Software*.
+- **What it allows**, with what its fleet decides, is what `sudo hawk-agent status` says.
 - **Its fingerprint** is what `sudo hawk-agent fingerprint` says, if the dashboard asks.
 - **It doesn't update itself** yet: download the new one, and run
   `sudo ./hawk-agent install` with nothing else. It stays enrolled, and keeps its

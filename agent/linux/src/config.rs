@@ -415,6 +415,11 @@ impl Config {
         CHOICES.iter().filter_map(|choice| Some((choice.key.to_owned(), text(self.values.get(choice.key)?)))).collect()
     }
 
+    /// The fleets that decide some of them, by setting.
+    pub fn by_fleets(&self) -> BTreeMap<String, String> {
+        self.fleets.iter().map(|(key, name)| ((*key).to_owned(), name.clone())).collect()
+    }
+
     pub fn only_primary(&self) -> bool {
         self.text("displays.shareable") != "all"
     }
