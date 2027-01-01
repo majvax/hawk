@@ -12,6 +12,7 @@ import {
   loadChoice,
   saveChoice,
   settleChoice,
+  withAnotherShell,
   type ShellChoice,
   type ShellChoices,
 } from "../shell/shellChoices.js";
@@ -139,6 +140,14 @@ function ShellMenu({
           accountLabel(account, choices.accounts),
           account === choice.account,
           { ...choice, account },
+        ),
+      )}
+      {withAnotherShell(choice.shell, choices).map(({ account, shell }) =>
+        row(
+          account,
+          `${accountLabel(account, choices.accounts)}, in ${shell.name}`,
+          false,
+          { ...choice, shell: shell.id, account },
         ),
       )}
       {option !== undefined && nameOf(choice.account) !== null && !option.accounts.includes(choice.account) && (

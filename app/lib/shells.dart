@@ -126,6 +126,18 @@ class ShellChoices {
     return (shell: option.id, account: account, bits: bits);
   }
 
+  /// Accounts this shell can't be opened as, but another one can: SYSTEM never
+  /// gets the machine's default. Each with the first that has it.
+  List<ShellChoice> withAnotherShell(ShellChoice choice) {
+    final here = shells.where((shell) => shell.id == choice.shell).firstOrNull?.accounts ?? const [];
+    return [
+      for (final account in accounts)
+        if (!here.contains(account.id))
+          if (shells.where((shell) => shell.accounts.contains(account.id)).firstOrNull case final other?)
+            (shell: other.id, account: account.id, bits: choice.bits),
+    ];
+  }
+
   /// What opens by itself: the last pick, the signed-in user or the only
   /// account there is, but never SYSTEM, which takes a tap.
   ShellChoice? automatic(ShellChoice? wanted, {bool any = false}) {
