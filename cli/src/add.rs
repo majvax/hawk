@@ -238,7 +238,7 @@ pub async fn do_it(api: &Api, identity: &Identity, email: &str, machine: &Machin
     };
     Ok(match made {
         Made::Now => format!("{name} is in the fleet, and can be used."),
-        Made::Proposed => format!("{name} can be used once a second person agrees to it, under Fleets in the dashboard."),
+        Made::Proposed => format!("{name} can be used once a second person agrees to it: they can with `hawk proposals`, or under Fleets in the dashboard."),
     })
 }
 

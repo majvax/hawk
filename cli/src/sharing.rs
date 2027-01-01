@@ -3,7 +3,7 @@
 //! seen, and another later is refused until they confirm it. As
 //! dashboard/src/pages/ShareForm.tsx and People.tsx: change them together.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -193,84 +193,22 @@ pub struct Answer {
     pub done: Result<String, No>,
 }
 
-/// What it takes to ask about a machine.
-pub struct Desk {
-    api: Arc<Api>,
-    identity: Identity,
-    machine: String,
-    fleet: String,
-    seen: u64,
+/// What it takes to read lists and sign changes to them.
+pub struct Signer {
+    pub api: Arc<Api>,
+    pub identity: Identity,
+    /// The newest change known of each list.
+    pub seen: HashMap<String, u64>,
     owners: BTreeMap<String, String>,
-    known: Option<List>,
 }
 
-impl Desk {
-    /// None for one that isn't in a fleet.
-    pub fn new(link: &Link, machine: &Machine, known: Option<List>) -> Option<Self> {
-        let fleet = machine.fleet.clone()?;
-        Some(Self {
-            api: Arc::clone(&link.api),
-            identity: link.identity.clone(),
-            machine: machine.id.clone(),
-            seen: link.seen.get(&fleet).copied().unwrap_or(0),
-            fleet,
-            owners: link.owners.clone(),
-            known,
-        })
-    }
-
-    pub async fn ask(mut self, ask: Ask) -> Answer {
-        let mut met = None;
-        let (shared, done) = match self.act(&ask, &mut met).await {
-            Ok((shared, said)) => (Some(shared), Ok(said)),
-            Err(no) => (None, Err(no)),
-        };
-        Answer { ask, shared, met, done }
-    }
-
-    async fn look(&self) -> Result<Shared, No> {
-        let read = fleets::read(&self.api, &self.fleet, self.known.clone(), self.seen);
-        let (list, all) = tokio::try_join!(read, fleets::all(&self.api))?;
-        let used = all.into_iter().find(|entry| entry.id == self.fleet).map(|entry| entry.used).unwrap_or_default();
-        let me = to_base64(self.identity.public_key());
-        Ok(Shared { list, me, machine: self.machine.clone(), used, owners: self.owners.clone() })
-    }
-
-    async fn act(&mut self, ask: &Ask, met: &mut Option<(String, String)>) -> Result<(Shared, String), No> {
-        let mut shared = self.look().await?;
-        let said = match ask {
-            Ask::Look => return Ok((shared, String::new())),
-            Ask::Give { terms, trust } => {
-                let (address, key) = self.person(&terms.email, trust.as_deref(), met).await?;
-                if key == shared.list.fleet.owner {
-                    return Err(No::Because("that's the fleet's owner, who may do everything already".into()));
-                }
-                let share = shared.share(&Terms { email: address.clone(), ..terms.clone() }, key);
-                let made = fleets::share(&self.api, &self.identity, &mut shared.list, now(), &share).await?;
-                let address = clean(&address);
-                match made {
-                    Made::Now => format!("{address} has access {}.", times::limits(terms.from, terms.until, terms.once, now())),
-                    Made::Proposed => format!("{address} has it once a second person agrees, under Fleets in the dashboard."),
-                }
-            }
-            Ask::Take { share } => {
-                let before = shared.shares().into_iter().find(|one| one.id == *share);
-                let address = before.ok_or_else(|| No::Because("it was taken back already".into()))?.address;
-                let fields = [("id", share.as_str())];
-                fleets::change(&self.api, &self.identity, &mut shared.list, now(), "remove-group", &fields).await?;
-                let still = groups_of(&shared.groups(), &address);
-                let still = still.map_or_else(String::new, |groups| format!(" They still have what their groups give them: {groups}."));
-                format!("{}'s access was taken back.{still}", clean(&address))
-            }
-        };
-        // What was used up may count again.
-        self.seen = shared.list.fleet.number;
-        self.known = Some(shared.list);
-        Ok((self.look().await?, said))
+impl Signer {
+    pub fn new(link: &Link) -> Self {
+        Self { api: Arc::clone(&link.api), identity: link.identity.clone(), seen: link.seen.clone(), owners: link.owners.clone() }
     }
 
     /// Their address and key, if the key is the one first seen for them.
-    async fn person(&mut self, email: &str, trust: Option<&str>, met: &mut Option<(String, String)>) -> Result<(String, String), No> {
+    pub async fn person(&mut self, email: &str, trust: Option<&str>, met: &mut Option<(String, String)>) -> Result<(String, String), No> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Person {
@@ -290,6 +228,71 @@ impl Desk {
             }
         }
         Ok((person.email, key))
+    }
+}
+
+/// What it takes to ask about a machine.
+pub struct Desk {
+    signer: Signer,
+    machine: String,
+    fleet: String,
+    known: Option<List>,
+}
+
+impl Desk {
+    /// None for one that isn't in a fleet.
+    pub fn new(link: &Link, machine: &Machine, known: Option<List>) -> Option<Self> {
+        Some(Self { signer: Signer::new(link), machine: machine.id.clone(), fleet: machine.fleet.clone()?, known })
+    }
+
+    pub async fn ask(mut self, ask: Ask) -> Answer {
+        let mut met = None;
+        let (shared, done) = match self.act(&ask, &mut met).await {
+            Ok((shared, said)) => (Some(shared), Ok(said)),
+            Err(no) => (None, Err(no)),
+        };
+        Answer { ask, shared, met, done }
+    }
+
+    async fn look(&self) -> Result<Shared, No> {
+        let read = fleets::read(&self.signer.api, &self.fleet, self.known.clone(), self.signer.seen.get(&self.fleet).copied().unwrap_or(0));
+        let (list, all) = tokio::try_join!(read, fleets::all(&self.signer.api))?;
+        let used = all.into_iter().find(|entry| entry.id == self.fleet).map(|entry| entry.used).unwrap_or_default();
+        let me = to_base64(self.signer.identity.public_key());
+        Ok(Shared { list, me, machine: self.machine.clone(), used, owners: self.signer.owners.clone() })
+    }
+
+    async fn act(&mut self, ask: &Ask, met: &mut Option<(String, String)>) -> Result<(Shared, String), No> {
+        let mut shared = self.look().await?;
+        let said = match ask {
+            Ask::Look => return Ok((shared, String::new())),
+            Ask::Give { terms, trust } => {
+                let (address, key) = self.signer.person(&terms.email, trust.as_deref(), met).await?;
+                if key == shared.list.fleet.owner {
+                    return Err(No::Because("that's the fleet's owner, who may do everything already".into()));
+                }
+                let share = shared.share(&Terms { email: address.clone(), ..terms.clone() }, key);
+                let made = fleets::share(&self.signer.api, &self.signer.identity, &mut shared.list, now(), &share).await?;
+                let address = clean(&address);
+                match made {
+                    Made::Now => format!("{address} has access {}.", times::limits(terms.from, terms.until, terms.once, now())),
+                    Made::Proposed => format!("{address} has it once a second person agrees to it: they can with `hawk proposals`, or under Fleets in the dashboard."),
+                }
+            }
+            Ask::Take { share } => {
+                let before = shared.shares().into_iter().find(|one| one.id == *share);
+                let address = before.ok_or_else(|| No::Because("it was taken back already".into()))?.address;
+                let fields = [("id", share.as_str())];
+                fleets::change(&self.signer.api, &self.signer.identity, &mut shared.list, now(), "remove-group", &fields).await?;
+                let still = groups_of(&shared.groups(), &address);
+                let still = still.map_or_else(String::new, |groups| format!(" They still have what their groups give them: {groups}."));
+                format!("{}'s access was taken back.{still}", clean(&address))
+            }
+        };
+        // What was used up may count again.
+        self.signer.seen.insert(self.fleet.clone(), shared.list.fleet.number);
+        self.known = Some(shared.list);
+        Ok((self.look().await?, said))
     }
 }
 
@@ -374,33 +377,34 @@ pub fn there(machine: &Machine) -> bool {
     machine.fleet.is_some() && (machine.permissions.has(may::ACCESS_SEE) || machine.permissions.has(may::SHARE))
 }
 
-/// Asks the person for what it takes: a code, or whether a key is theirs.
+/// Asks the person for what it takes: a code, or whether a key is theirs. It's
+/// told then.
+pub async fn settle(link: &Link, no: No) -> Result<Option<String>, String> {
+    match no {
+        No::Code if run::confirm(Arc::clone(&link.api)).await => Ok(None),
+        No::Code => Err("it takes a code from your authenticator app".into()),
+        No::Key { email, first, now } => {
+            eprintln!("{}\n", another_key(&email, &first, &now).join("\n"));
+            let said = run::ask("If they confirmed the new one, type yes: ".into()).await;
+            if said.as_deref() == Some("yes") { Ok(Some(now)) } else { Err("nothing was changed".into()) }
+        }
+        No::Because(why) => Err(why),
+    }
+}
+
 async fn done(link: &mut Link, machine: &Machine, mut ask: Ask) -> Result<(Shared, String), String> {
     loop {
         let desk = Desk::new(link, machine, None).ok_or("it isn't in a fleet")?;
         let Answer { shared, met, done, ask: asked } = desk.ask(ask).await;
-        if let Some((email, key)) = met {
-            let confirmed = link.owners.contains_key(&email);
-            eprintln!("The key of {} is {}.", clean(&email), print_of(&key));
-            if !confirmed {
-                eprintln!("It was never seen here before: compare it with the one under Settings in their dashboard.");
-            }
-            link.met(&email, key);
-        }
-        ask = match (done, shared) {
+        link.learn_person(met);
+        let trusted = match (done, shared) {
             (Ok(said), Some(shared)) => return Ok((shared, said)),
-            (Err(No::Code), _) if run::confirm(Arc::clone(&link.api)).await => asked,
-            (Err(No::Code), _) => return Err("it takes a code from your authenticator app".into()),
-            (Err(No::Key { email, first, now }), _) => {
-                eprintln!("{}\n", another_key(&email, &first, &now).join("\n"));
-                let said = run::ask("If they confirmed the new one, type yes: ".into()).await;
-                let (Some("yes"), Ask::Give { terms, .. }) = (said.as_deref(), asked) else {
-                    return Err("nothing was shared".into());
-                };
-                Ask::Give { terms, trust: Some(now) }
-            }
-            (Err(No::Because(why)), _) => return Err(why),
+            (Err(no), _) => settle(link, no).await?,
             (Ok(_), None) => return Err("the relay didn't say".into()),
+        };
+        ask = match asked {
+            Ask::Give { terms, trust } => Ask::Give { terms, trust: trusted.or(trust) },
+            other => other,
         };
     }
 }
@@ -439,11 +443,7 @@ pub async fn give(link: &mut Link, wanted: Give) -> Result<ExitCode, String> {
     }
     let may = parse(&wanted.may, &machine)?;
     let now = now();
-    let from = wanted.from.map(|from| times::at(&from, now)).transpose()?;
-    let until = match (wanted.lasts, wanted.until) {
-        (Some(lasts), _) => Some(from.unwrap_or(now) + times::duration(&lasts)?),
-        (None, until) => until.map(|until| times::at(&until, now)).transpose()?,
-    };
+    let (from, until) = times::read(wanted.from.as_deref(), wanted.lasts.as_deref(), wanted.until.as_deref(), now)?;
     check_limits(from, until, now)?;
     let terms = Terms { email: wanted.email, may: permissions(&may), from, until, once: wanted.once };
     let (_, said) = done(link, &machine, Ask::Give { terms, trust: None }).await?;
@@ -459,7 +459,7 @@ pub async fn take(link: &mut Link, wanted: Take) -> Result<ExitCode, String> {
     let Some(share) = shared.shares().into_iter().find(|share| share.address == address) else {
         let name = clean(&machine.name);
         return Err(match groups_of(&shared.groups(), &address) {
-            Some(groups) => format!("{address} has {name} by their groups only: {groups}. Change those under Fleets in the dashboard"),
+            Some(groups) => format!("{address} has {name} by their groups only: {groups}. `hawk group take` takes them out of one"),
             None => format!("{name} isn't shared with {address}"),
         });
     };

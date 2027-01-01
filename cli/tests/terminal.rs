@@ -178,6 +178,19 @@ impl World {
         hawk
     }
 
+    /// As the other account.
+    fn sams(&self, arguments: &[&str]) -> Command {
+        let mut hawk = self.hawk(arguments);
+        hawk.env("HAWK_KEEP_IN", self.folder.join("sams"));
+        hawk
+    }
+
+    fn signs_in_sam(&self) {
+        let mut login = self.sams(&["login", &self.address, "--email", SAM]).stdin(Stdio::piped()).spawn().unwrap();
+        login.stdin.take().unwrap().write_all(format!("{PASSWORD}\n").as_bytes()).unwrap();
+        assert!(login.wait().unwrap().success());
+    }
+
     /// Every machine, and whether it's in a fleet.
     fn added(&self) -> Vec<bool> {
         let all: Value = serde_json::from_slice(&self.said(&["machines", "--json"], "").stdout).unwrap();
@@ -715,14 +728,8 @@ async fn adding_through_a_real_relay() {
 #[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
 async fn sharing_through_a_real_relay() {
     let world = World::signed_in().await;
-    let sams = |arguments: &[&str]| {
-        let mut hawk = world.hawk(arguments);
-        hawk.env("HAWK_KEEP_IN", world.folder.join("sams"));
-        hawk
-    };
-    let mut login = sams(&["login", &world.address, "--email", SAM]).stdin(Stdio::piped()).spawn().unwrap();
-    login.stdin.take().unwrap().write_all(format!("{PASSWORD}\n").as_bytes()).unwrap();
-    assert!(login.wait().unwrap().success());
+    world.signs_in_sam();
+    let sams = |arguments: &[&str]| world.sams(arguments);
     let has = || text(&sams(&["machines"]).output().unwrap().stdout);
     assert!(!has().contains("this-pc"));
 
@@ -799,6 +806,118 @@ async fn sharing_through_a_real_relay() {
     person.types("\x03");
     person.ends_with(0);
     assert!(!text(&world.said(&["access", "this-pc"], "").stdout).contains(SAM));
+}
+
+/// Groups and who's in them, and what takes a second person.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
+async fn groups_through_a_real_relay() {
+    let world = World::signed_in().await;
+    world.signs_in_sam();
+    let sams = |arguments: &[&str]| world.sams(arguments);
+    let has = || text(&sams(&["machines"]).output().unwrap().stdout);
+    let does = |arguments: &[&str], says: &str| {
+        let done = world.said(arguments, "");
+        assert!(done.status.success() && text(&done.stderr).contains(says), "{done:?}");
+    };
+    for (arguments, why) in [
+        (&["group", "new", "Night", "--covers", "Nowhere", "--may", "health"][..], "no fleet or machine"),
+        (&["group", "new", "Night", "--covers", "this-pc", "--may", "all"], "one of watch"),
+        (&["group", "show", "Night"], "no group called"),
+        (&["agree", "7"], "no proposal 7"),
+    ] {
+        let refused = world.said(arguments, "");
+        assert!(!refused.status.success() && text(&refused.stderr).contains(why), "{refused:?}");
+    }
+    does(&["group", "new", "Night", "--covers", "this-pc", "--may", "health"], "Night is made");
+    let twice = world.said(&["group", "new", "night", "--covers", "server", "--may", "health"], "");
+    assert!(text(&twice.stderr).contains("already"), "{twice:?}");
+    does(&["group", "put", "Night", SAM, "--for", "2h"], "is in Night, until");
+    assert!(has().contains("this-pc") && !has().contains("server"));
+    does(&["group", "change", "night", "--name", "Nights", "--covers", "server"], "Nights is changed");
+    assert!(!has().contains("this-pc") && has().contains("server"));
+    let shown = text(&world.said(&["group", "show", "Nights"], "").stdout);
+    assert!(shown.contains("server (1 machine)") && shown.contains(SAM), "{shown}");
+    // Theirs is to use, and not to look at who else is in it.
+    assert!(!text(&sams(&["groups"]).output().unwrap().stdout).contains("Nights"));
+    does(&["group", "take", "Nights", SAM], "is out of Nights");
+    assert!(!has().contains("server"));
+
+    // The same on the screen.
+    let mut person = Person::start(world.hawk(&[]));
+    person.sees("online");
+    person.types("f");
+    person.sees("group…");
+    person.types("G\r");
+    person.sees("covers");
+    person.types("\r");
+    person.sees("Paris");
+    person.types("Admins\r");
+    person.types("\x1b[B\r");
+    person.sees("[ ]");
+    person.types(" ");
+    person.sees("[x]");
+    std::thread::sleep(Duration::from_millis(300));
+    person.types("\x1b");
+    std::thread::sleep(Duration::from_millis(300));
+    person.types("\x1b[B\r");
+    person.sees("Custom…");
+    person.types("G\x1b[A\r");
+    person.sees("Everything");
+    person.types("G\r");
+    person.sees("made.");
+    person.types("g\r");
+    person.sees("yet.");
+    person.types("\r");
+    person.sees("account's");
+    person.types(&format!("{SAM}\r"));
+    person.sees("lets");
+    person.types("G\r");
+    person.sees("revoked.");
+    assert!(has().contains("this-pc") && has().contains("server"));
+    let listed = text(&world.said(&["groups"], "").stdout);
+    assert!(listed.contains("Admins") && listed.contains("Everything"), "{listed}");
+
+    // From now on, letting anybody in takes two.
+    let api = Api::new(RelayAddress::parse(&world.address).unwrap(), None, None).unwrap();
+    let Ok(LogIn::Done(me)) = api.log_in(EMAIL, PASSWORD).await else { panic!("it asks for a code") };
+    let entry = fleets::all(&api).await.unwrap().remove(0);
+    let mut list = fleets::read(&api, &entry.id, None, 0).await.unwrap();
+    let rule = [("machines", "1"), ("hours", "24")];
+    fleets::change(&api, &me.identity, &mut list, now(), "second-person", &rule).await.unwrap();
+    let number = |line: &str| line.split_whitespace().next().unwrap().to_owned();
+    does(&["group", "put", "Nights", SAM], "Proposed");
+    let mine = text(&world.said(&["proposals"], "").stdout);
+    assert!(mine.contains("Put sam@example.com in Nights.") && mine.contains("It's yours"), "{mine}");
+    let alone = world.said(&["agree", &number(&mine), "--yes"], "");
+    assert!(!alone.status.success() && text(&alone.stderr).contains("It's yours"), "{alone:?}");
+    does(&["refuse", &number(&mine), "--yes"], "won't be done");
+    assert!(!text(&world.said(&["group", "show", "Nights"], "").stdout).contains(SAM));
+    does(&["group", "put", "Nights", SAM], "Proposed");
+    let theirs = text(&sams(&["proposals"]).output().unwrap().stdout);
+    assert!(theirs.contains("From me@example.com"), "{theirs}");
+    let agreed = sams(&["agree", &number(&theirs), "--yes"]).output().unwrap();
+    assert!(agreed.status.success() && text(&agreed.stderr).contains("counts now"), "{agreed:?}");
+    assert!(text(&world.said(&["group", "show", "Nights"], "").stdout).contains(SAM));
+
+    // And on the screen, where the other one turns it down.
+    let proposed = world.said(&["group", "change", "Nights", "--covers", "this-pc", "--covers", "server"], "");
+    assert!(text(&proposed.stderr).contains("Proposed"), "{proposed:?}");
+    let mut other = Person::start(sams(&[]));
+    other.sees("online");
+    other.types("f");
+    other.sees("proposed");
+    other.types("g\r");
+    other.sees("agree");
+    other.types("d");
+    other.sees("done.");
+    assert!(text(&world.said(&["proposals"], "").stdout).is_empty());
+    other.types("\x03");
+    other.ends_with(0);
+    person.types("\x03");
+    person.ends_with(0);
+    does(&["group", "remove", "Admins", "--yes"], "is removed");
+    assert!(!has().contains("this-pc"));
 }
 
 /// Each machine's page, and a script on those that are ticked.

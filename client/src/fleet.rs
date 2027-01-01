@@ -538,7 +538,7 @@ impl Fleet {
     }
 
     /// Whether a group that covers this gets there.
-    fn reaches(&self, group: &str, covers: &BTreeSet<Place>, place: &Place) -> bool {
+    pub fn reaches(&self, group: &str, covers: &BTreeSet<Place>, place: &Place) -> bool {
         let mut fleet = match place {
             Place::Fleet(id) => Some(id),
             Place::Machine(id) => {
@@ -870,7 +870,7 @@ impl Fleet {
     }
 
     /// With this said there of those from above.
-    fn with_own(&self, place: &Place, own: Own) -> Self {
+    pub fn with_own(&self, place: &Place, own: Own) -> Self {
         let mut after = self.clone();
         match place {
             Place::Fleet(id) => _ = after.fleets.entry(id.clone()).and_modify(|inner| inner.own = own),

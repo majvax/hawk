@@ -14,6 +14,8 @@ use tokio::task::JoinSet;
 
 use crate::account::{Account, incompatible};
 use crate::kept::{Code, Kept, Store};
+use crate::machines::clean;
+use crate::sharing::print_of;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum State {
@@ -188,6 +190,16 @@ impl Link {
             Some(News::Frame(_)) => return None,
         }
         Some(Heard::Changed)
+    }
+
+    /// For a command, which says whose key it is.
+    pub fn learn_person(&mut self, met: Option<(String, String)>) {
+        let Some((email, key)) = met else { return };
+        eprintln!("The key of {} is {}.", clean(&email), print_of(&key));
+        if !self.owners.contains_key(&email) {
+            eprintln!("It was never seen here before: compare it with the one under Settings in their dashboard.");
+        }
+        self.met(&email, key);
     }
 
     /// Someone's key (base64), seen for the first time or confirmed by them.
