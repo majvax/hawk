@@ -12,13 +12,13 @@ use hawk_client::fleet::{Fleet, Group, Kind, Member, Permissions, Place, Proposa
 use hawk_client::fleets::{self, List, Made, new_id};
 use hawk_client::may;
 use hawk_client::protocol::Machine;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::link::Link;
 use crate::machines::clean;
 use crate::permissions::{Ticks, Where, accounts, parse, permissions, summary, ticks};
 use crate::sharing::{No, Signer, check_limits, settle};
-use crate::{fleet, now, run, settings, setup_files, times};
+use crate::{fleet, now, printed, run, settings, setup_files, times};
 
 pub type Covers = BTreeSet<Place>;
 
@@ -474,7 +474,12 @@ pub fn proposal_by(fleet: &Fleet, me: &str, number: u64, proposal: &Proposal) ->
 #[derive(Subcommand)]
 pub enum Task {
     /// Show who is in a group, what they may do and where
-    Show { group: String },
+    Show {
+        group: String,
+        /// For programs to read
+        #[arg(long)]
+        json: bool,
+    },
     /// Make a group
     New {
         /// What it's called, such as "Paris technicians"
@@ -649,8 +654,29 @@ pub fn columns(rows: &[Vec<String>]) -> String {
 }
 
 /// `hawk groups`.
-pub async fn list(link: &mut Link) -> Result<ExitCode, String> {
+fn to_json(fleet: &Fleet, id: &str, group: &Group, machines: &[Machine]) -> Value {
+    let covers = |place: &Place| {
+        let (kind, id) = match place {
+            Place::Fleet(id) => ("fleet", id),
+            Place::Machine(id) => ("machine", id),
+        };
+        json!({ "kind": kind, "id": id, "name": place_name(fleet, place, machines) })
+    };
+    let person = |(_, one): (&String, &Member)| json!({ "email": clean(&one.address), "from": one.from, "until": one.until });
+    json!({
+        "id": id, "name": name_of(group), "fleet": top_name(fleet), "may": group.permissions.iter().collect::<Vec<_>>(),
+        "covers": group.covers.iter().map(covers).collect::<Value>(), "machines": machines_of(fleet, id, &group.covers),
+        "people": people(group).into_iter().map(person).collect::<Value>(),
+    })
+}
+
+pub async fn list(link: &mut Link, as_json: bool) -> Result<ExitCode, String> {
     let all = look(link).await?;
+    if as_json {
+        let of = |fleet| groups(fleet, &all.me).into_iter().map(move |(id, group)| (fleet, id, group));
+        let each = all.lists.iter().flat_map(|list| of(&list.fleet));
+        return printed(&each.map(|(fleet, id, group)| to_json(fleet, id, group, &link.machines)).collect());
+    }
     let mut rows = vec![["GROUP", "MAY", "COVERS", "PEOPLE", "FLEET"].map(str::to_owned).to_vec()];
     for fleet in all.lists.iter().map(|list| &list.fleet) {
         rows.extend(groups(fleet, &all.me).into_iter().map(|(_, group)| {
@@ -689,8 +715,11 @@ pub async fn one(link: &mut Link, task: Task) -> Result<ExitCode, String> {
         Ok(Ask::Change { fleet: fleet.id.clone(), kind: "group", fields: draft.fields(&id), done })
     };
     let ask = match task {
-        Task::Show { group } => {
+        Task::Show { group, json } => {
             let (fleet, id, group) = find(&all, &group)?;
+            if json {
+                return printed(&to_json(fleet, id, group, &machines));
+            }
             crate::print(&show(fleet, id, group, &machines));
             return Ok(ExitCode::SUCCESS);
         }
@@ -762,8 +791,18 @@ pub fn take(fleet: &Fleet, id: &str, group: &Group, key: &str, member: &Member) 
 }
 
 /// `hawk proposals`.
-pub async fn proposed(link: &mut Link) -> Result<ExitCode, String> {
+pub async fn proposed(link: &mut Link, as_json: bool) -> Result<ExitCode, String> {
     let all = look(link).await?;
+    if as_json {
+        let of = |fleet| proposals(fleet, &all.me).into_iter().map(move |(number, one)| (fleet, number, one));
+        let one = |(fleet, number, one): (&Fleet, u64, &Proposal)| {
+            json!({
+                "number": number, "fleet": top_name(fleet), "kind": one.kind, "at": one.time, "ends": one.ends(), "by": fleet.address(&one.by).map(clean),
+                "mine": one.by == all.me, "text": proposal_text(fleet, one, &link.machines),
+            })
+        };
+        return printed(&all.lists.iter().flat_map(|list| of(&list.fleet)).map(one).collect());
+    }
     let mut none = true;
     for fleet in all.lists.iter().map(|list| &list.fleet) {
         for (number, proposal) in proposals(fleet, &all.me) {

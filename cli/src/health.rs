@@ -129,6 +129,11 @@ impl Health {
         Self { may, ready: true, ..Self::default() }
     }
 
+    /// It takes questions at all.
+    pub fn tells(&self) -> bool {
+        self.ready
+    }
+
     /// It's gone. What it told stays until it's back.
     pub fn stop(&mut self) {
         self.ready = false;

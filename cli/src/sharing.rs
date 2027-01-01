@@ -15,12 +15,12 @@ use hawk_client::fleets::{self, FleetError, List, Made, Share};
 use hawk_client::may;
 use hawk_client::protocol::Machine;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::link::Link;
 use crate::machines::{clean, find};
 use crate::permissions::{parse, permissions, summary, ticks};
-use crate::{now, run, times};
+use crate::{now, printed, run, times};
 
 /// What somebody gets, in place of what they were given there by themselves.
 #[derive(Debug, Clone, PartialEq)]
@@ -323,6 +323,9 @@ pub fn another_key(email: &str, first: &str, now: &str) -> Vec<String> {
 pub struct Look {
     /// The machine's name, or the start of it
     machine: String,
+    /// For programs to read
+    #[arg(long)]
+    json: bool,
 }
 
 /// `hawk share`.
@@ -419,8 +422,27 @@ pub async fn look(link: &mut Link, wanted: Look) -> Result<ExitCode, String> {
     link.ready().await?;
     let machine = machine(link, &wanted.machine)?;
     let (shared, _) = done(link, &machine, Ask::Look).await?;
+    if wanted.json {
+        return printed(&to_json(&shared, now()));
+    }
     crate::print(&table(&shared, &machine, now()));
     Ok(ExitCode::SUCCESS)
+}
+
+fn to_json(shared: &Shared, now: i64) -> Value {
+    let may = |permissions: &Permissions| permissions.iter().map(str::to_owned).collect::<Vec<_>>();
+    let share = |one: &Share| {
+        json!({
+            "email": clean(&one.address), "may": may(&one.permissions), "from": one.from, "until": one.until, "once": one.once,
+            "over": shared.is_over(one, now),
+        })
+    };
+    let group = |one: &Through| json!({ "name": one.name, "may": may(&one.may), "through": one.from, "people": one.people.iter().map(|one| clean(one)).collect::<Vec<_>>() });
+    let proposed = |(by, to): &(String, String)| json!({ "by": by, "email": to });
+    json!({
+        "owner": clean(&shared.list.fleet.owner_address), "shares": shared.shares().iter().map(share).collect::<Value>(),
+        "groups": shared.groups().iter().map(group).collect::<Value>(), "proposed": shared.proposals().iter().map(proposed).collect::<Value>(),
+    })
 }
 
 fn table(shared: &Shared, machine: &Machine, now: i64) -> String {

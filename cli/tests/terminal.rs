@@ -489,6 +489,14 @@ async fn terminals_through_a_real_relay() {
     person.types("\x03");
     person.ends_with(0);
 
+    // And one of its settings, as a command.
+    world.forget_codes();
+    let mut person = Person::start(world.hawk(&["set", "this-pc", "metrics.history_days=8", "--yes"]));
+    person.sees("authenticator app: ");
+    person.types(&format!("{}\r", recovery(9)));
+    person.sees("Saved.");
+    person.ends_with(0);
+
     // And changing something on the relay, as a command and on its pages.
     world.forget_codes();
     let mut person = Person::start(world.hawk(&["relay", "disable", SAM]));
@@ -1512,4 +1520,72 @@ async fn running_the_relay_from_afar() {
     person.types("\x03");
     person.ends_with(0);
     assert!(prints(&["invites"]).contains("No open invites"));
+}
+
+/// What's on a machine's page, and every list, as plain commands for scripts.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs HAWK_RELAY_BIN and HAWK_AGENT_BIN"]
+async fn plain_commands_through_a_real_relay() {
+    let world = World::signed_in().await;
+    let prints = |arguments: &[&str]| {
+        let done = world.said(arguments, "");
+        assert!(done.status.success(), "{arguments:?}: {done:?}");
+        text(&done.stdout)
+    };
+    let reads = |arguments: &[&str]| -> Value {
+        let printed = prints(&[arguments, &["--json"]].concat());
+        serde_json::from_str(&printed).unwrap_or_else(|why| panic!("{arguments:?}: {why} in {printed}"))
+    };
+    let refuses = |arguments: &[&str], why: &str| {
+        let refused = world.said(arguments, "");
+        assert!(!refused.status.success() && text(&refused.stderr).contains(why), "{arguments:?}: {refused:?}");
+    };
+    let pc = reads(&["show", "this-pc"]);
+    assert!(pc["numbers"]["memoryTotal"].as_u64() > Some(0) && pc["hardware"]["processor"].is_array(), "{pc}");
+    assert!(prints(&["show", "this-pc"]).contains("Memory"));
+    refuses(&["show", "nowhere"], "no machine called");
+
+    // One that's ours to end.
+    let mut ours = Command::new("sleep").arg("600").spawn().unwrap();
+    let all = reads(&["processes", "this-pc"]);
+    let pid = ours.id().to_string();
+    let found = all.as_array().unwrap().iter().find(|one| one["pid"] == ours.id()).unwrap_or_else(|| panic!("no {pid} in {all}"));
+    assert!(found["name"] == "sleep" && found["startedAt"].as_i64().unwrap() > now() - 300, "{found}");
+    assert!(prints(&["processes", "this-pc", "--by", "name"]).starts_with("PID"));
+    refuses(&["end", "this-pc", &pid], "--yes");
+    refuses(&["end", "this-pc", "4294967", "--yes"], "no process");
+    let ended = world.said(&["end", "this-pc", &pid, "--yes"], "");
+    assert!(ended.status.success() && text(&ended.stderr).contains("sleep was ended"), "{ended:?}");
+    assert!(!ours.wait().unwrap().success());
+    assert!(reads(&["programs", "this-pc"]).is_array());
+
+    let setting = |all: Value, key: &str| all.as_array().unwrap().iter().find(|one| one["key"] == key).unwrap()["value"].clone();
+    assert_eq!(setting(reads(&["settings", "this-pc"]), "files.enabled"), true);
+    assert!(prints(&["settings", "this-pc"]).contains("files.enabled"));
+    refuses(&["set", "this-pc", "files.enabled=off"], "--yes");
+    refuses(&["set", "this-pc", "files.enabled=perhaps", "--yes"], "one of");
+    let saved = world.said(&["set", "this-pc", "files.enabled=off", "--yes"], "");
+    assert!(saved.status.success() && text(&saved.stderr).contains("Saved."), "{saved:?}");
+    assert_eq!(setting(reads(&["settings", "this-pc"]), "files.enabled"), false);
+    assert!(text(&world.said(&["set", "this-pc", "files.enabled=off", "--yes"], "").stderr).contains("already"));
+    let happened = reads(&["activity", "this-pc", "--last", "2"]);
+    assert!(happened.as_array().unwrap().len() == 2 && happened.to_string().contains("end_process"), "{happened}");
+    assert!(prints(&["activity", "this-pc"]).contains("Changed the config"));
+    // This computer has none of it to do from afar.
+    refuses(&["power", "this-pc", "restart", "--yes"], "can't do that");
+    assert!(text(&world.said(&["update", "this-pc"], "").stderr).contains("nothing newer"));
+
+    // And those of fleets.
+    let fleets = reads(&["fleets"]);
+    let (name, count) = (fleets[0]["name"].as_str().unwrap(), fleets[0]["machines"].as_u64().unwrap());
+    assert!(fleets[0]["mine"] == true && count == 2, "{fleets}");
+    let fleet = reads(&["fleet", "show", name]);
+    assert_eq!(fleet["machinesHere"].as_array().unwrap().len(), 2, "{fleet}");
+    assert!(world.said(&["group", "new", "Help desk", "--covers", "this-pc", "--may", "watch"], "").status.success());
+    let groups = reads(&["groups"]);
+    assert!(groups[0]["name"] == "Help desk" && groups[0]["covers"][0]["name"] == "this-pc", "{groups}");
+    assert_eq!(reads(&["group", "show", "Help desk"]), groups[0]);
+    let access = reads(&["access", "this-pc"]);
+    assert!(access["owner"] == EMAIL && access["shares"] == serde_json::json!([]), "{access}");
+    assert_eq!((reads(&["proposals"]), reads(&["setup-files"])), (serde_json::json!([]), serde_json::json!([])));
 }

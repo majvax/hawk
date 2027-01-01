@@ -84,6 +84,16 @@ pub fn powers(machine: &Machine) -> Vec<&'static Power> {
     POWER.iter().filter(|power| there && machine.permissions.has(power.may)).filter(can).collect()
 }
 
+/// What it's called and takes, if it can be done to it now.
+pub fn can(machine: &Machine, action: PowerAction) -> Option<(&'static str, &'static str)> {
+    powers(machine).into_iter().find(|power| power.action == action).map(|power| (power.label, power.may))
+}
+
+/// What it may cost; nothing where nobody has to be asked.
+pub fn warning(action: PowerAction) -> &'static str {
+    POWER.iter().find(|power| power.action == action).map_or("", |power| power.warning)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
     Power(PowerAction),

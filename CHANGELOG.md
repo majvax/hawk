@@ -57,6 +57,9 @@ Each release's section becomes its release notes (see
   lets only its own groups reach a fleet or a machine, and `hawk fleet hand-over` offers a fleet to
   its next owner, who takes it with `take-over` or turns it down with `decline`. All of it is
   behind `f` in the full window too.
+- **A machine's page as commands.** `hawk show`, `processes`, `programs`, `activity` and `settings` print
+  what the page shows, and `hawk set`, `power`, `end` and `update` change it. Every list of `hawk` now
+  takes `--json`: fleets, groups, who has access, proposals and setup files too.
 - **Run the relay from your own terminal.** `hawk relay` has the pages of `hawk-relay manage`, and its
   commands, for an account that may: the accounts, invites, those who ask to join, groups, settings
   and what happened. `m` opens them in `hawk`'s full window. Two new permissions go with it: to see
