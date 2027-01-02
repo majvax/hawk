@@ -29,7 +29,9 @@ active render endpoints (the service enumerates them itself, over a sealed
 `audio` channel with its own session key); control or the owner, elevated,
 can pick one, which restarts hawk-capture with `--audio-device`. The
 choice lasts for the stream and is never saved; a chosen device that goes
-away falls back to the default until it's back. The original plan:
+away falls back to the default until it's back. A Linux machine does all of
+this too, from PulseAudio or PipeWire ([its README](../../agent/linux/README.md#the-sound)).
+The original plan:
 
 * **Capture:** WASAPI loopback (`IAudioClient` with
   `AUDCLNT_STREAMFLAGS_LOOPBACK`) on the default render endpoint, encoded as

@@ -68,10 +68,16 @@ pub struct Capture {
 }
 
 impl Capture {
-    pub fn new(chosen: Option<String>, only_primary: bool, rate: Rate, events: Sender<Event>) -> Result<Self, String> {
+    /// `start` is what the pictures' times count from.
+    pub fn new(
+        chosen: Option<String>,
+        only_primary: bool,
+        rate: Rate,
+        start: Instant,
+        events: Sender<Event>,
+    ) -> Result<Self, String> {
         let desktop = Desktop::open()?;
         let (manager, memory) = (desktop.bind()?, desktop.bind()?);
-        let now = Instant::now();
         Ok(Self {
             desktop,
             manager,
@@ -85,8 +91,8 @@ impl Capture {
             buffers: None,
             layout: None,
             newest: 0,
-            start: now,
-            sent: now,
+            start,
+            sent: Instant::now(),
         })
     }
 

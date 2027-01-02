@@ -76,7 +76,7 @@ const fleetOptions = <({String name, List<FleetOption> settings})>[
         ('balanced', 'Balanced'),
         ('low', 'Low'),
       ], hint: 'Until a viewer picks another'),
-      FleetOption('audio.enabled', 'Sound', _onOff, hint: 'On Windows'),
+      FleetOption('audio.enabled', 'Sound', _onOff),
       FleetOption('clipboard.mode', 'Clipboard', [
         ('sync', 'Every copy is sent to viewers'),
         ('pull', 'Paste in, and read when asked'),

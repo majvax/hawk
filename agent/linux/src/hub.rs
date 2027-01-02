@@ -25,10 +25,13 @@ use crate::config::Clipboard;
 use crate::metrics::Target;
 use crate::power;
 use crate::screen::clipboard::start_of;
+use crate::screen::sound::Outputs;
 
 pub const INPUT: &[u8] = b"hawk-input-v1";
 pub const QUALITY: &[u8] = b"hawk-quality-v1";
 pub const DISPLAY: &[u8] = b"hawk-display-v1";
+pub const OUTPUTS: &[u8] = b"hawk-audio-list-v1";
+pub const OUTPUT: &[u8] = b"hawk-audio-select-v1";
 pub const CONFIG_GET: &[u8] = b"hawk-config-get-v1";
 const CONFIG_SET: &[u8] = b"hawk-config-set-v1";
 /// Text, either way.
@@ -50,6 +53,8 @@ pub enum Channel {
     PicturePut,
     /// And this one only answers.
     PictureReply,
+    /// So does this: what the sound can come from.
+    Sound,
 }
 
 impl Channel {
@@ -62,6 +67,7 @@ impl Channel {
             Self::Picture => b"hawk-clipboard-image-v1",
             Self::PicturePut => b"hawk-clipboard-image-put-v1",
             Self::PictureReply => b"hawk-clipboard-image-reply-v1",
+            Self::Sound => b"hawk-audio-v1",
         }
     }
 
@@ -74,6 +80,7 @@ impl Channel {
             Self::Picture => "clipboard_image",
             Self::PicturePut => "clipboard_image_put",
             Self::PictureReply => "clipboard_image_reply",
+            Self::Sound => "audio",
         }
     }
 }
@@ -96,7 +103,8 @@ impl Replies {
     }
 }
 
-/// What the pictures are sealed under, for everyone watching.
+/// What the pictures are sealed under, for everyone watching; or the sound, for
+/// those who may hear it.
 struct StreamKey {
     id: u32,
     raw: [u8; 32],
@@ -109,6 +117,24 @@ impl StreamKey {
     fn new(id: u32) -> Self {
         let raw = random();
         Self { id, raw, key: AesKey::new(&raw), frames: 0 }
+    }
+
+    /// The pictures' keys have the odd numbers, and the sound's the even ones.
+    fn next(&self) -> Self {
+        Self::new(self.id.wrapping_add(2))
+    }
+
+    /// As docs/003-encryption.md has it.
+    fn seal(&mut self, flags: u8, time: i64, data: &[u8]) -> Vec<u8> {
+        self.frames += 1;
+        let mut frame = vec![2, flags];
+        frame.extend(time.to_le_bytes());
+        frame.extend(self.id.to_be_bytes());
+        let nonce = counter_nonce(self.frames);
+        let sealed = self.key.encrypt(nonce, data, &frame);
+        frame.extend(nonce);
+        frame.extend(sealed);
+        frame
     }
 }
 
@@ -134,11 +160,14 @@ struct Viewer {
     shell: Replies,
     metrics: Replies,
     picture: Replies,
+    sound: Replies,
     config: Replies,
     /// They asked for what's on the clipboard.
     awaits_clipboard: bool,
     /// They can take pictures from it.
     takes_pictures: bool,
+    /// They are to be told what the sound can come from.
+    awaits_outputs: bool,
 }
 
 /// What a viewer wants of the clipboard.
@@ -151,6 +180,11 @@ pub enum ClipboardAsked {
 impl Viewer {
     fn may_watch(&self) -> bool {
         self.admission.may(may::WATCH)
+    }
+
+    /// Sound comes with the picture, or not at all.
+    fn may_hear(&self) -> bool {
+        self.may_watch() && self.admission.may(may::SOUND)
     }
 
     fn has(&self) -> &Permissions {
@@ -172,6 +206,7 @@ pub struct Hub {
     viewers: HashMap<u64, Viewer>,
     /// None when there's no screen to watch.
     stream: Option<StreamKey>,
+    sound: Option<StreamKey>,
     allows: Allows,
 }
 
@@ -190,7 +225,8 @@ pub struct Allows {
 
 impl Hub {
     pub fn new(allows: Allows) -> Self {
-        Self { viewers: HashMap::new(), stream: allows.screen.then(|| StreamKey::new(1)), allows }
+        let key = |id| allows.screen.then(|| StreamKey::new(id));
+        Self { viewers: HashMap::new(), stream: key(1), sound: key(2), allows }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -202,30 +238,37 @@ impl Hub {
         self.stream.is_some() && self.viewers.values().any(Viewer::may_watch)
     }
 
-    /// Moves whoever still watches to a new key, once someone who had the
-    /// old one is gone. To be told before the next picture is sealed.
-    pub fn rekey(&mut self) -> Vec<Value> {
-        let Some(stream) = &mut self.stream else { return Vec::new() };
-        *stream = StreamKey::new(stream.id.wrapping_add(1));
-        self.viewers
-            .iter()
-            .filter(|(_, viewer)| viewer.may_watch())
-            .map(|(id, viewer)| json!({ "type": "stream_key", "viewer": id, "wrapped_key": viewer.wrap(stream) }))
-            .collect()
+    /// Whether anyone who watches may have the sound too.
+    pub fn heard(&self) -> bool {
+        self.sound.is_some() && self.viewers.values().any(Viewer::may_hear)
     }
 
-    /// A picture for everyone watching (docs/003-encryption.md).
+    /// Moves whoever still watches to new keys, once someone who had the old
+    /// ones is gone. To be told before anything else is sealed. The pictures'
+    /// go last: viewers keep the newest three, and what's on its way needs the
+    /// old one.
+    pub fn rekey(&mut self) -> Vec<Value> {
+        let (Some(picture), Some(sound)) = (&mut self.stream, &mut self.sound) else { return Vec::new() };
+        (*picture, *sound) = (picture.next(), sound.next());
+        let hearing = self.viewers.iter().filter(|(_, viewer)| viewer.may_hear()).map(|(id, viewer)| stream_key(*id, viewer, sound));
+        let watching = self.viewers.iter().filter(|(_, viewer)| viewer.may_watch()).map(|(id, viewer)| stream_key(*id, viewer, picture));
+        hearing.chain(watching).collect()
+    }
+
+    /// What opens the sound, for someone just let in who may have it.
+    pub fn sound_key(&self, viewer: u64) -> Option<Value> {
+        let session = self.viewers.get(&viewer).filter(|session| session.may_hear())?;
+        Some(stream_key(viewer, session, self.sound.as_ref()?))
+    }
+
+    /// A picture for everyone watching.
     pub fn seal_picture(&mut self, keyframe: bool, time: i64, picture: &[u8]) -> Option<Vec<u8>> {
-        let stream = self.stream.as_mut()?;
-        stream.frames += 1;
-        let mut frame = vec![2, u8::from(keyframe)];
-        frame.extend(time.to_le_bytes());
-        frame.extend(stream.id.to_be_bytes());
-        let nonce = counter_nonce(stream.frames);
-        let sealed = stream.key.encrypt(nonce, picture, &frame);
-        frame.extend(nonce);
-        frame.extend(sealed);
-        Some(frame)
+        Some(self.stream.as_mut()?.seal(u8::from(keyframe), time, picture))
+    }
+
+    /// An Opus packet, for those of them who may have it.
+    pub fn seal_sound(&mut self, time: i64, packet: &[u8]) -> Option<Vec<u8>> {
+        Some(self.sound.as_mut()?.seal(2, time, packet))
     }
 
     /// Lets a viewer in, or doesn't: what to answer, and whether `access`
@@ -274,7 +317,7 @@ impl Hub {
             EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).map_err(|_| "key exchange failed")?;
         let public = exchange.compute_public_key().map_err(|_| "key exchange failed")?;
         let hash = sha256(request.statement.as_bytes());
-        // Nine keys of 32 bytes, of which this needs eight.
+        // Nine keys of 32 bytes.
         let keys = agree_ephemeral(exchange, &UnparsedPublicKey::new(&ECDH_P256, ephemeral), |shared| {
             hkdf::<288>(shared, &hash, "hawk-session-v1")
         })
@@ -300,9 +343,11 @@ impl Hub {
             shell: Replies::new(nth(4)),
             metrics: Replies::new(nth(5)),
             picture: Replies::new(nth(8)),
+            sound: Replies::new(nth(6)),
             config: Replies::new(nth(7)),
             awaits_clipboard: false,
             takes_pictures: false,
+            awaits_outputs: false,
         };
         let analytics = self.allows.metrics && session.has().has_health();
         let shell = self.allows.shells && session.has().has_shells();
@@ -325,11 +370,11 @@ impl Hub {
 
     /// Goes by what everyone here may do now, and turns away who may do nothing
     /// any more: those, with what to tell the relay, and whether anyone can't
-    /// watch who could.
+    /// watch or hear who could.
     pub fn turn_away(&mut self, access: &Access, now: i64) -> (Vec<(u64, Value)>, bool) {
         let (mut refused, mut fewer) = (Vec::new(), false);
         self.viewers.retain(|id, viewer| {
-            let watched = viewer.may_watch();
+            let (watched, heard) = (viewer.may_watch(), viewer.may_hear());
             match access.again(&viewer.admission, now) {
                 Ok(admission) => viewer.admission = admission,
                 Err(reason) => {
@@ -338,7 +383,7 @@ impl Hub {
                     return false;
                 }
             }
-            fewer |= watched && !viewer.may_watch();
+            fewer |= watched && !viewer.may_watch() || heard && !viewer.may_hear();
             true
         });
         (refused, fewer)
@@ -388,7 +433,7 @@ impl Hub {
             Channel::Picture => self.allows.clipboard.is_some_and(|clipboard| clipboard.pictures) && who.may_use_clipboard(),
             // They're told why, if they may not.
             Channel::PicturePut => true,
-            Channel::Config | Channel::PictureReply => false,
+            Channel::Config | Channel::PictureReply | Channel::Sound => false,
         };
         if !may {
             return None;
@@ -411,6 +456,7 @@ impl Hub {
             Channel::Metrics => &mut session.metrics,
             Channel::Config => &mut session.config,
             Channel::Picture => &mut session.picture,
+            Channel::Sound => &mut session.sound,
             Channel::PicturePut | Channel::PictureReply => &mut session.replies,
         };
         Some(json!({ "type": channel.name(), "viewer": viewer, "sealed": replies.seal(&plain, channel.kind()) }))
@@ -460,6 +506,26 @@ impl Hub {
         Some(json!({ "type": "clipboard", "viewer": viewer, "sealed": sealed }))
     }
 
+    /// They, or everyone who hears it, get the next list of what the sound can
+    /// come from.
+    pub fn await_outputs(&mut self, viewer: Option<u64>) {
+        for (id, session) in &mut self.viewers {
+            session.awaits_outputs |= session.may_hear() && viewer.is_none_or(|viewer| viewer == *id);
+        }
+    }
+
+    pub fn outputs_awaited(&self) -> bool {
+        self.viewers.values().any(|viewer| viewer.awaits_outputs)
+    }
+
+    /// For whoever waits for it. `sound` is whether any is sent at all.
+    pub fn list_outputs(&mut self, outputs: &Outputs, sound: bool) -> Vec<(u64, Message)> {
+        let header = json!({ "devices": outputs.outputs, "selected": outputs.chosen, "sound": sound, "error": outputs.error });
+        let list = Message { op: 0, header: header.to_string().into_bytes(), data: Vec::new() };
+        let waits = |viewer: &mut Viewer| std::mem::take(&mut viewer.awaits_outputs) && viewer.may_hear();
+        self.viewers.iter_mut().filter_map(|(id, viewer)| waits(viewer).then(|| (*id, list.clone()))).collect()
+    }
+
     /// Why this viewer can't paste a picture, if so.
     pub fn refuses_pictures(&self, viewer: u64) -> Option<&'static str> {
         let may = self.admission(viewer).is_some_and(|who| who.may(may::CLIPBOARD_PASTE));
@@ -501,6 +567,10 @@ impl Hub {
     }
 }
 
+fn stream_key(viewer: u64, session: &Viewer, stream: &StreamKey) -> Value {
+    json!({ "type": "stream_key", "viewer": viewer, "wrapped_key": session.wrap(stream) })
+}
+
 fn reject(viewer: u64, reason: &str) -> Value {
     tracing::info!("viewer {viewer} refused: {reason}");
     json!({ "type": "viewer_reject", "viewer": viewer, "reason": reason })
@@ -534,6 +604,9 @@ pub enum Command {
     Quality { viewer: u64, sealed: String },
     /// Another display to show.
     Display { viewer: u64, sealed: String },
+    AudioDevices { viewer: u64, sealed: String },
+    /// Another output to hear.
+    AudioSelect { viewer: u64, sealed: String },
     /// Auto's, from the relay.
     Bitrate { bitrate: u32 },
     Ping { viewer: u64, nonce: String },
@@ -790,11 +863,53 @@ mod tests {
 
         setting.hub.leave(2).unwrap();
         let news = setting.hub.rekey();
-        assert_eq!((news.len(), &news[0]["type"], &news[0]["viewer"]), (1, &json!("stream_key"), &json!(1)));
+        assert_eq!(news.len(), 2, "the sound's, and the pictures'");
+        assert!(news.iter().all(|key| key["type"] == "stream_key" && key["viewer"] == 1));
         let second = setting.hub.seal_picture(false, 8, b"another").unwrap();
         assert!(view.open_frame(&second).is_none(), "the old key doesn't open it");
-        view.add_stream_key(news[0]["wrapped_key"].as_str().unwrap()).unwrap();
+        view.add_stream_key(news[1]["wrapped_key"].as_str().unwrap()).unwrap();
         assert_eq!(view.open_frame(&second).unwrap().data, b"another");
+    }
+
+    #[test]
+    fn the_sound_goes_to_who_may_hear_it() {
+        let mut setting = Setting::new();
+        setting.hub = Hub::new(Allows { screen: true, ..Allows::default() });
+        let guest = Identity::generate();
+        setting.home.share(&guest, "screen.watch", &[]);
+        let mut watcher = setting.view(&guest);
+        let accept = setting.join(2, watcher.join());
+        watcher.accept(&answer(&accept)).unwrap();
+        assert!(setting.hub.sound_key(2).is_none() && setting.hub.watched() && !setting.hub.heard());
+        let mut view = setting.owners_view();
+        let accept = setting.join(1, view.join());
+        view.accept(&answer(&accept)).unwrap();
+        let packet = setting.hub.seal_sound(5, b"opus").unwrap();
+        assert!(view.open_frame(&packet).is_none(), "it has a key of its own");
+        view.add_stream_key(setting.hub.sound_key(1).unwrap()["wrapped_key"].as_str().unwrap()).unwrap();
+        let opened = view.open_frame(&packet).unwrap();
+        assert_eq!((opened.audio, opened.keyframe, opened.timestamp, opened.data.as_slice()), (true, false, 5, b"opus".as_slice()));
+        assert!(setting.hub.heard() && watcher.open_frame(&packet).is_none());
+
+        let output = crate::screen::sound::Output { id: "desk".into(), name: "Desk".into(), default: true };
+        let outputs = Outputs { outputs: vec![output], chosen: "desk".into(), error: String::new() };
+        assert!(setting.hub.list_outputs(&outputs, true).is_empty(), "nobody asked");
+        setting.hub.await_outputs(None);
+        assert!(setting.hub.outputs_awaited());
+        let [(1, list)] = &setting.hub.list_outputs(&outputs, true)[..] else { panic!("not for who can't hear it") };
+        let sealed = setting.hub.seal(1, Channel::Sound, list).unwrap();
+        assert_eq!(sealed["type"], "audio");
+        let shown = view.open_message(Reply::Audio, sealed["sealed"].as_str().unwrap()).unwrap().header;
+        let device = json!({ "id": "desk", "name": "Desk", "default": true });
+        assert_eq!(shown, json!({ "devices": [device], "selected": "desk", "sound": true, "error": "" }));
+
+        // Someone who may still watch but no longer hear has to lose the key.
+        setting.home.share(&guest, "screen.watch,screen.sound", &[]);
+        assert_eq!(setting.hub.turn_away(&setting.home.access, NOW), (Vec::new(), false));
+        assert!(setting.hub.sound_key(2).is_some());
+        setting.home.share(&guest, "screen.watch", &[]);
+        assert_eq!(setting.hub.turn_away(&setting.home.access, NOW), (Vec::new(), true));
+        assert_eq!(setting.hub.rekey().len(), 3);
     }
 
     #[test]

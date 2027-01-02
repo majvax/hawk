@@ -40,7 +40,7 @@ fleet's list in `client/src/fleet.rs`, `dashboard/src/security/fleet.ts` and
   header (keyframe flag, timestamp, key id) stays readable, so the relay can
   still start a viewer on a keyframe, and is authenticated. When a viewer
   leaves, everyone else moves to a new stream key.
-- **Sound** has a stream key of its own on Windows, which only those with
+- **Sound** has a stream key of its own, which only those with
   `screen.sound` get, right after the machine's answer. Someone without it can't open
   the sound, whatever the relay sends them.
 - **Input:** AES-256-GCM under a key only that viewer and the machine

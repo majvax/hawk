@@ -196,7 +196,7 @@ with a window.
 
 On Linux you get a **terminal**, **[files](#files)**, its
 [**analytics**](/docs/analytics), and on some desktops the **screen**, with the
-mouse, keyboard and clipboard. There's no sound yet. The agent is one program,
+mouse, keyboard, clipboard and sound. The agent is one program,
 `hawk-agent`, which runs as a service, as on Windows.
 
 ![A Linux desktop in the app, with two terminals side by side](images/linux-screen.png)
@@ -278,6 +278,8 @@ It needs:
   don't have them, and neither does X11: there you get the rest without it.
 - **`ffmpeg`** 5.1 or later, from your distribution. It encodes with the
   graphics card if it can, otherwise with the processor.
+- **PipeWire or PulseAudio**, for the sound. Most desktops have one of them; with PipeWire,
+  it also needs `pipewire-pulse`.
 
 Its log says which it is: `the screen can be watched`, or why not. It finds the
 desktop by itself once you sign in, within 15 seconds.
@@ -297,6 +299,9 @@ desktop by itself once you sign in, within 15 seconds.
   signed in, and follows when another user takes over the screen.
 - **[The clipboard](/docs/using#clipboard)** is there while someone watches, for text and
   pictures. What you pasted stays until something else is copied there, also after you leave.
+- **[The sound](/docs/using#sound)** is what the signed-in user's output plays, never a
+  microphone. It's only listened to while someone watches who may hear it. Your desktop may
+  show that something records, as it can't tell the two apart.
 - **Several screens** are shown one at a time. *All displays* changes nothing
   yet.
 

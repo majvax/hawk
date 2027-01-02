@@ -18,7 +18,8 @@ done
 # Where cargo built it is where the test looks for the agent.
 podman exec "$box" sh -c "mkdir -p '$(dirname "$PWD")' && ln -s /hawk '$PWD'"
 podman exec -w "$PWD/agent/linux" -e HAWK_RELAY_BIN=target/debug/hawk-relay \
-    -e HAWK_TEST_SERVICE=kim -e HAWK_TEST_SESSION=desk=sam "$box" \
+    -e HAWK_TEST_SERVICE=kim -e HAWK_TEST_SESSION=desk=sam \
+    -e PULSE_COOKIE=/home/sam/.config/pulse/cookie "$box" \
     "/hawk/$test" --include-ignored a_service || {
     podman exec "$box" journalctl --no-pager -o cat -u hawk-agent -u desk
     exit 1

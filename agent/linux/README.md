@@ -35,13 +35,14 @@ What each share may do, and what's on by default, is the same on both.
 | `src/screen/ffmpeg.rs`, `flv.rs` | Encoding them. |
 | `src/screen/input.rs`, `inject.rs`, `keymap.rs` | The mouse and keyboard. |
 | `src/screen/clipboard.rs` | The clipboard. |
+| `src/screen/sound.rs` | What it plays. As in `agent/windows/capture/audio.cpp`: change them together. |
 | `src/pictures.rs` | Pictures on it, to viewers and from them. As in `agent/windows/service/clipboard_images.cpp`: change them together. |
 | `src/power.rs` | Locking, signing out, sleeping, restarting and shutting down, by logind. Only as the service: the tests' agents mustn't do it to your computer. |
 | `src/metrics/` | How busy the computer is, and has been: `read.rs` from `/proc` and `/sys`, `mod.rs` the history. |
 | `src/relay.rs` | Enrolling, and the connection. |
 
 It lists what it has as its features: `shell`, `files`, `metrics`, `config`, and `screen`
-when there's a desktop to show. The relay offers viewers nothing else. Whether
+and `audio` when there's a desktop to show. The relay offers viewers nothing else. Whether
 its config lets anyone use them, it says as each viewer joins.
 
 ## Accounts
@@ -90,6 +91,18 @@ its config lets anyone use them, it says as each viewer joins.
 - **Only while someone watches** is it read, and every copy told only if the config says
   `sync`.
 
+## The sound
+
+- **PulseAudio's own protocol**, over its socket, which PipeWire's `pipewire-pulse` speaks
+  too: a static program can't load either's library. It's encoded here (libopus), as
+  through `ffmpeg` it came 80 ms later.
+- **Never a microphone.** What's recorded is an output's monitor, and the sound server is
+  told never to move that to something else (`no_move`). Once the output goes away the
+  recording ends, and the default one's begins.
+- **Nothing is recorded** unless someone watches who may hear it, and silence isn't sent.
+- **A packet that can't be sent at once is dropped**: the sound has a short queue of its
+  own beside the pictures'.
+
 Closing a shell hangs up on it, as closing a terminal window does. What was
 started to outlive that (`nohup`, `tmux`) does, unlike on Windows.
 
@@ -104,8 +117,8 @@ HAWK_RELAY_BIN=target/debug/hawk-relay cargo test -p hawk-agent -- --include-ign
 ```
 
 The last tests go through a real relay: a shell, as your own user, and the
-screen of a desktop started for it (`tests/relay.rs` says how). They never see
-the desktop you're using.
+screen and sound of a desktop started for it (`tests/relay.rs` says how). They never
+see or hear the one you're using.
 
 `tests/service/run.sh` installs the service in a container with a systemd of its
 own, and has somebody sign in at its screen. It needs `podman`.

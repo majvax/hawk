@@ -1,10 +1,10 @@
 # Non-Windows hosts
 
 **Started:** a Linux computer can be a machine with a terminal and file
-transfer, and with its screen, mouse, keyboard and clipboard on Hyprland, Sway and other wlroots desktops,
+transfer, and with its screen, mouse, keyboard, clipboard and sound on Hyprland, Sway and other wlroots desktops,
 through [`hawk-agent`](../../agent/linux/README.md). A machine lists what it has in
-its hello (`features`), and the relay and dashboard leave out the rest, so
-sound can be added later. Power actions are there, too. It works as a Windows
+its hello (`features`), and the relay and dashboard leave out the rest. Power
+actions are there, too. It works as a Windows
 machine does: the same config file, defaults, locked settings and share levels,
 and a service that starts shells and shows the desktop as the signed-in user.
 Still open: GNOME and KDE, through the portal, and macOS. What follows was written before
