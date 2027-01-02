@@ -616,6 +616,8 @@ pub enum Command {
     /// One left for this computer, base64, and who left it (waiting.rs).
     WaitingScript { run: String, statement: String, signature: String, sealed: String },
     WaitingScriptWithdrawn { run: String, by: String },
+    /// Somebody who may says so. hawk-setup checks the release whoever asked.
+    InstallUpdate {},
     #[serde(untagged)]
     Other(IgnoredAny),
 }

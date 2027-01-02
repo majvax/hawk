@@ -397,15 +397,20 @@ async fn signed_up() -> (World, Api, Identity) {
 
 /// The owner puts the machine that used the code in their fleet.
 async fn add(api: &Api, me: &Identity) {
-    let (_, mut receiver) = socket::connect(api).await.unwrap();
-    let machine: Machine = event(&mut receiver, |event| match event {
-        Event::Snapshot { mut machines, .. } => machines.pop(),
-        _ => None,
-    })
-    .await;
+    let machine = machine(api).await;
     let mut list = fleets::own(api, me, EMAIL, now()).await.unwrap();
     let into = list.fleet.id.clone();
     fleets::add_machine(api, me, &mut list, now(), &machine, &Code::parse(CODE), &into).await.unwrap();
+}
+
+/// The account's only one.
+async fn machine(api: &Api) -> Machine {
+    let (_, mut receiver) = socket::connect(api).await.unwrap();
+    event(&mut receiver, |event| match event {
+        Event::Snapshot { mut machines, .. } => machines.pop(),
+        _ => None,
+    })
+    .await
 }
 
 /// A relay with an account that has this computer, which is running.
@@ -1481,8 +1486,177 @@ async fn a_service_through_a_real_relay() {
         assert!(viewer.typed("j", "user", "id -un").await.contains("nobody is signed in"));
     }
 
-    drop(Service);
-    for left in ["/var/lib/hawk-agent", "/etc/hawk-agent", "/usr/local/bin/hawk-agent", "/etc/systemd/system/hawk-agent.service"] {
+    match std::env::var("HAWK_TEST_RELEASE") {
+        Ok(built) => updates(&api, &PathBuf::from(built)).await,
+        Err(_) => drop(Service),
+    }
+    let unit = "/etc/systemd/system/hawk-agent.service";
+    for left in ["/var/lib/hawk-agent", "/etc/hawk-agent", "/usr/local/bin/hawk-agent", "/usr/local/bin/hawk-setup", unit] {
         assert!(!PathBuf::from(left).exists(), "{left}");
     }
+    assert_eq!(std::fs::read_dir("/usr/local/bin").unwrap().count(), 0);
+}
+
+/// Releases made here, each signed and in the same folder.
+struct Releases {
+    built: PathBuf,
+    folder: PathBuf,
+    keys: minisign::KeyPair,
+}
+
+impl Releases {
+    /// As this build is, but for the version it says it is.
+    fn agent(&self, version: &str) -> Vec<u8> {
+        let mut program = std::fs::read(self.built.join("hawk-agent")).unwrap();
+        let (ours, new) = (env!("CARGO_PKG_VERSION").as_bytes(), version.as_bytes());
+        assert_eq!(ours.len(), new.len());
+        let found: Vec<_> = program.windows(ours.len()).enumerate().filter(|(_, at)| *at == ours).map(|(at, _)| at).collect();
+        assert!(!found.is_empty());
+        found.into_iter().for_each(|at| program[at..at + new.len()].copy_from_slice(new));
+        program
+    }
+
+    /// Puts one out. Its hawk-setup is the real one, looking in the folder in
+    /// place of the internet.
+    fn put_out(&self, version: &str, agent: &[u8]) {
+        let (folder, real) = (self.folder.display(), self.built.join("hawk-setup"));
+        let setup = format!(
+            "#!/bin/sh\ncase $1 in\n--version) echo 'hawk-setup {version}' ;;\n\
+             update) exec '{0}' \"$@\" --from '{folder}' ;;\n*) exec '{0}' \"$@\" ;;\nesac\n",
+            real.display(),
+        );
+        let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+        let mut artifacts = serde_json::Map::new();
+        for (part, program) in [("agent", agent), ("setup", setup.as_bytes())] {
+            let name = format!("hawk-{part}-{version}-linux-{arch}");
+            std::fs::write(self.folder.join(&name), program).unwrap();
+            let hash: String = sha256(program).iter().map(|byte| format!("{byte:02x}")).collect();
+            let artifact = json!({ "url": format!("https://example.com/{name}"), "sha256": hash, "size": program.len() });
+            artifacts.insert(format!("{part}-linux-{arch}"), artifact);
+        }
+        let manifest = json!({
+            "version": version, "channel": "stable", "protocol": 1, "released_at": "2026-10-13T00:00:00Z", "artifacts": artifacts,
+        });
+        let manifest = manifest.to_string();
+        let signed = minisign::sign(Some(&self.keys.pk), &self.keys.sk, manifest.as_bytes(), None, None).unwrap();
+        std::fs::write(self.folder.join("hawk-stable.json"), manifest).unwrap();
+        std::fs::write(self.folder.join("hawk-stable.json.minisig"), signed.to_string()).unwrap();
+    }
+}
+
+/// Until the relay says so of this machine.
+async fn until(api: &Api, what: &str, is_so: impl Fn(&Machine) -> bool) {
+    let (_, mut receiver) = socket::connect(api).await.unwrap();
+    let heard = async {
+        loop {
+            let Incoming::Event(event) = receiver.next().await.unwrap() else { continue };
+            let so = match &*event {
+                Event::Snapshot { machines, .. } => machines.iter().any(&is_so),
+                Event::MachineUpdated { machine } => is_so(machine),
+                _ => false,
+            };
+            if so {
+                return;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), heard).await.unwrap_or_else(|_| panic!("it never was {what}"));
+}
+
+/// The service, with hawk-setup: installed again by it, updated from afar, one
+/// that doesn't work taken back, updated by itself, and removed.
+async fn updates(api: &Api, built: &std::path::Path) {
+    let ours = env!("CARGO_PKG_VERSION");
+    let (next, last) = (format!("8{}", &ours[1..]), format!("9{}", &ours[1..]));
+    let folder = std::env::temp_dir().join("hawk-releases");
+    std::fs::create_dir_all(&folder).unwrap();
+    let keys = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+    let releases = Releases { built: built.to_owned(), folder: folder.clone(), keys };
+    let setup = |arguments: &[&str]| {
+        let done = Process::new("/usr/local/bin/hawk-setup").args(arguments).output().unwrap();
+        let said = [done.stdout, done.stderr].map(|said| String::from_utf8(said).unwrap()).concat();
+        (done.status.success(), said)
+    };
+    let version = || Process::new("/usr/local/bin/hawk-agent").arg("--version").output().unwrap().stdout;
+    let config = "/etc/hawk-agent/config.toml";
+
+    // Not with another key, and nothing changes then.
+    releases.put_out(ours, &releases.agent(ours));
+    let install = |key: &str| {
+        let mut command = Process::new(built.join("hawk-setup"));
+        command.args(["install", "agent", "--updates", "notify", "--files", "off", "--channel", "stable", "--public-key", key]);
+        command.arg("--from").arg(&folder).output().unwrap()
+    };
+    let other = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+    let refused = install(&other.pk.to_base64());
+    assert!(!refused.status.success() && String::from_utf8_lossy(&refused.stderr).contains("signature"), "{refused:?}");
+    assert!(std::fs::read_to_string(config).unwrap().contains("[[files]]\nenabled = true"));
+    let key = releases.keys.pk.to_base64();
+    let installed = install(&key);
+    assert!(installed.status.success() && String::from_utf8_lossy(&installed.stdout).contains("Connected to the relay"), "{installed:?}");
+    let written = std::fs::read_to_string(config).unwrap();
+    assert!(written.contains(&format!("public_key = \"{key}\"")) && written.contains("[[files]]\nenabled = false"), "{written}");
+    let (done, said) = setup(&["update", "agent"]);
+    assert!(done && said.contains("Up to date"), "{said}");
+    let (_, said) = setup(&["status"]);
+    assert!(said.contains(&format!("version   {ours}")) && said.contains("connected to the relay") && said.contains("New versions"), "{said}");
+
+    assert!(setup(&["waiting"]).1.contains("Nothing is waiting"));
+
+    // It finds one, says so, and installs it once somebody far away asks.
+    std::fs::create_dir_all("/etc/systemd/system/hawk-agent.service.d").unwrap();
+    std::fs::write("/etc/systemd/system/hawk-agent.service.d/test.conf", "[Service]\nEnvironment=HAWK_TEST_FIRST_LOOK=1\n").unwrap();
+    Service::systemctl(&["daemon-reload"]);
+    releases.put_out(&next, &releases.agent(&next));
+    Service::systemctl(&["restart", "hawk-agent"]);
+    until(api, "told of the next version", |machine| machine.update_available.as_ref() == Some(&next)).await;
+    let (mut sender, _receiver) = socket::connect(api).await.unwrap();
+    let id = machine(api).await.id;
+    sender.send(&Command::install_update(&id)).await.unwrap();
+    let is = |version: &str, machine: &Machine| machine.online && machine.version.as_deref() == Some(version);
+    until(api, "the next version", |machine| is(&next, machine) && machine.update_available.is_none()).await;
+    // It's good once it has run for a while, and hawk-setup is replaced then.
+    for _ in 0..100 {
+        if setup(&["--version"]).1.contains(&next) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(setup(&["--version"]).1.contains(&next));
+
+    // One that doesn't run for long.
+    let bad = format!(
+        "#!/bin/sh\ncase $1 in\n--version) echo 'hawk-agent {last}' ;;\n\
+         place) cp \"$0\" /usr/local/bin/new && mv /usr/local/bin/new /usr/local/bin/hawk-agent && systemctl restart hawk-agent ;;\n\
+         *) sleep 1; exit 1 ;;\nesac\n"
+    );
+    releases.put_out(&last, bad.as_bytes());
+    let (done, said) = setup(&["update", "agent"]);
+    assert!(!done && said.contains("the service stopped") && said.contains("rolled back"), "{said}");
+    assert_eq!(version(), format!("hawk-agent {next}\n").as_bytes());
+    until(api, "the version before again", |machine| is(&next, machine)).await;
+    // Nor one that isn't what was signed.
+    releases.put_out(&last, &releases.agent(&last));
+    let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
+    let program = folder.join(format!("hawk-agent-{last}-linux-{arch}"));
+    let good = std::fs::read(&program).unwrap();
+    std::fs::write(&program, [&good[1..], b"x"].concat()).unwrap();
+    let (done, said) = setup(&["update", "agent"]);
+    assert!(!done && said.contains("SHA-256"), "{said}");
+    assert_eq!(version(), format!("hawk-agent {next}\n").as_bytes());
+    std::fs::write(&program, good).unwrap();
+
+    // By itself, where that's allowed.
+    let written = std::fs::read_to_string(config).unwrap();
+    std::fs::write(config, written.replacen("policy = \"notify\"", "policy = \"auto\"", 1)).unwrap();
+    Service::systemctl(&["restart", "hawk-agent"]);
+    until(api, "the last version", |machine| is(&last, machine)).await;
+    // Once that's over, all of it goes.
+    while Process::new("systemctl").args(["is-active", "--quiet", "hawk-agent-update"]).status().unwrap().success() {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    std::fs::remove_dir_all("/etc/systemd/system/hawk-agent.service.d").unwrap();
+    let (done, said) = setup(&["uninstall", "agent"]);
+    assert!(done, "{said}");
+    std::fs::remove_dir_all(folder).unwrap();
 }

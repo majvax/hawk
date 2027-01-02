@@ -46,7 +46,7 @@ struct Status {
 #[tauri::command]
 fn status() -> Status {
     let agent = agent::summary();
-    let status_text = agent.status.as_ref().map(agent::describe);
+    let status_text = agent.status.as_ref().map(crate::agent_status::describe);
     Status {
         setup_version: env!("CARGO_PKG_VERSION"),
         agent,

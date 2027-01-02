@@ -255,9 +255,9 @@ export function Enrollment({
           </span>
           <CodeBlock value={installCommand(enrollment, profile)} />
           <span className="field-hint">
-            On Linux, in the folder with <code>hawk-agent</code>:
+            On Linux, in the folder with <code>hawk-setup</code>:
           </span>
-          <CodeBlock value={installCommand(enrollment, profile, "sudo ./hawk-agent install")} />
+          <CodeBlock value={installCommand(enrollment, profile, "sudo ./hawk-setup install agent")} />
           {enrollment.relayPin !== null && (
             <span className="field-hint">
               The pin makes the machine accept only this relay's TLS key, even from a certificate it would otherwise

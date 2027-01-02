@@ -100,13 +100,10 @@ const fleetOptions = <({String name, List<FleetOption> settings})>[
   (
     name: 'Who decides',
     settings: [
-      FleetOption(
-        'update.policy',
-        'New versions of Hawk',
-        [('notify', 'Someone installs them'), ('off', 'None')],
-        hint: 'On Windows',
-        forGood: true,
-      ),
+      FleetOption('update.policy', 'New versions of Hawk', [
+        ('notify', 'Someone installs them'),
+        ('off', 'None'),
+      ], forGood: true),
       FleetOption(
         'remote.loosen',
         'Letting people do more',

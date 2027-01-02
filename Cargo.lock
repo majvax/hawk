@@ -2244,6 +2244,7 @@ dependencies = [
  "futures-util",
  "hawk-client",
  "jiff",
+ "minisign",
  "opusic-sys",
  "p256",
  "pulseaudio",

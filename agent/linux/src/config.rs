@@ -19,6 +19,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use hawk_client::api::RelayAddress;
 use hawk_client::crypto::{sha256, to_base64};
@@ -85,6 +86,9 @@ const ACCESS: &str = "remote.access";
 const WAIT: &str = "remote.wait_hours";
 
 const HERE: &str = "machine";
+
+/// hawk-setup reads it, and the two after it, in the file.
+const CHANNEL: &str = "update.channel";
 
 /// When something new from afar counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -252,6 +256,47 @@ const SETTINGS: &[Setting] = &[
         broken: None,
     },
     Setting {
+        key: "update.policy",
+        kind: Kind::Choice { default: "notify", of: &["auto", "notify", "off"] },
+        description: "New versions of Hawk: auto (installed as they come), notify (whoever may installs them from the \
+                      dashboard) or off. Only someone at the machine can set it back.",
+        live: true,
+        afar: Afar::Onwards,
+        broken: None,
+    },
+    Setting {
+        key: "update.check_hours",
+        kind: Kind::Number { default: 24, min: 1, max: 30 * 24, unit: "hours" },
+        description: "How often to look for one.",
+        live: true,
+        afar: Afar::Any,
+        broken: None,
+    },
+    Setting {
+        key: CHANNEL,
+        kind: Kind::Choice { default: "", of: &["stable", "beta"] },
+        description: "Stable or beta releases. Unset: the channel this build came from.",
+        live: true,
+        afar: Afar::Any,
+        broken: None,
+    },
+    Setting {
+        key: "update.manifest_url",
+        kind: Kind::Text { check: any },
+        description: "Where releases are announced. Empty: the feed this build came from.",
+        live: true,
+        afar: Afar::None,
+        broken: None,
+    },
+    Setting {
+        key: "update.public_key",
+        kind: Kind::Text { check: any },
+        description: "The key releases are signed with. Empty: the one this build trusts.",
+        live: true,
+        afar: Afar::None,
+        broken: None,
+    },
+    Setting {
         key: "relay.url",
         kind: Kind::Text { check: relay },
         description: "The relay this machine connects to.",
@@ -398,6 +443,22 @@ pub struct Clipboard {
     pub most_text: usize,
 }
 
+/// What's done about new versions of Hawk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewVersions {
+    Install,
+    /// Said, to whoever may install them.
+    Tell,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Updates {
+    pub new_versions: NewVersions,
+    /// How often it's looked for one.
+    pub every: Duration,
+}
+
 /// See [`Config::parts`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parts {
@@ -523,6 +584,15 @@ impl Config {
         self.flag("metrics.enabled").then(|| self.number("metrics.history_days").try_into().unwrap_or(1))
     }
 
+    pub fn updates(&self) -> Updates {
+        let new_versions = match self.text("update.policy") {
+            "auto" => NewVersions::Install,
+            "off" => NewVersions::Off,
+            _ => NewVersions::Tell,
+        };
+        Updates { new_versions, every: Duration::from_secs(self.number("update.check_hours") * 3600) }
+    }
+
     /// What the agent has running because of it.
     pub fn parts(&self) -> Parts {
         Parts {
@@ -550,9 +620,8 @@ impl Config {
         let mut config = self.clone();
         for fleet in &above.fleets {
             for (key, said) in fleet.settings.iter() {
-                let Some(setting) = find(key).filter(|setting| matches!(setting.afar, Afar::Any | Afar::Stricter)) else {
-                    continue;
-                };
+                let theirs = |setting: &&Setting| matches!(setting.afar, Afar::Any | Afar::Stricter) && setting.key != CHANNEL;
+                let Some(setting) = find(key).filter(theirs) else { continue };
                 if config.fleets.contains_key(setting.key) || (!self.mistaken && self.is_locked(setting)) {
                     continue;
                 }
@@ -824,6 +893,12 @@ system = false       # as root too, for those who may
 enabled = false
 drop_dir = ""        # empty: Hawk, in the account's downloads
 
+# New versions of Hawk.
+#   policy: "notify" (whoever may installs them from the dashboard), "auto" (installed as
+#     they come) or "off"
+[[update]]
+policy = "notify"
+
 # What can be done here from afar. Turning something off, or taking it away, always can.
 #   loosen: turning on shells, files and the rest that lets people do more: "auto", "wait"
 #     (this machine's fleet can, after wait_hours) or "machine" (only here).
@@ -890,8 +965,7 @@ impl ConfigFile {
             change(find("relay.url").expect("it's a setting"), &Value::Text(relay.machine_socket()))?;
         }
         for (key, said) in &wanted.settings {
-            // Some are for Windows alone.
-            let Some(setting) = find(key) else { continue };
+            let setting = find(key).ok_or_else(|| failed(format!("there's no setting {key}")))?;
             change(setting, &setting.parse(said).ok_or_else(|| failed(format!("{key} can't be {said}")))?)?;
         }
         let text = document.to_string();
@@ -1014,7 +1088,6 @@ mod tests {
         };
         let relay = RelayAddress::parse("relay.example.com:8443").unwrap();
         assert!(file.is_new());
-        // Some of them are for Windows alone.
         let new = set_up(&relay, recommended(&Said::new()));
         assert!(!file.is_new() && looser(&new.chosen(), &Said::new()).is_empty());
         assert!(!new.shells() && new.relay() == Some(relay.clone()));
@@ -1075,6 +1148,32 @@ mod tests {
         fs::set_permissions(&file.0, fs::Permissions::from_mode(0o666)).unwrap();
         assert!(!file.load().shells());
         assert!(file.change(b"{}", Editor { may_loosen: true, running: &config }).is_err());
+    }
+
+    #[test]
+    fn new_versions_are_told_of_until_it_says_otherwise() {
+        let of = |text: &str| Config::read(&document(text).unwrap()).0.updates();
+        let usual = Updates { new_versions: NewVersions::Tell, every: Duration::from_secs(24 * 3600) };
+        assert_eq!(of(""), usual);
+        assert_eq!(of(NEW), usual);
+        let auto = of("[[update]]\npolicy = \"auto\"\ncheck_hours = 2\n");
+        assert_eq!(auto, Updates { new_versions: NewVersions::Install, every: Duration::from_secs(2 * 3600) });
+        for wrong in ["policy = \"yes\"", "policy = \"auto\"\ncheck_hours = 0", "policy = \"auto\"\nchannel = \"nightly\""] {
+            assert_eq!(of(&format!("[[update]]\n{wrong}\n")), usual, "{wrong}");
+        }
+        // Its fleet can only make it stricter, and hawk-setup reads the rest in the file.
+        let config = Config::parse("[[update]]\npolicy = \"notify\"\n").unwrap();
+        let says = |settings: &str| above(&[fleet("Paris", settings)]);
+        assert!(config.onwards(&says("update.policy=auto")).is_empty());
+        assert_eq!(config.onwards(&says("update.policy=off")), changes(json!({ "update.policy": "off" })));
+        let theirs = config.within(&says("update.channel=beta,update.check_hours=6,update.public_key=x"));
+        assert_eq!(theirs.by_fleets().into_keys().collect::<Vec<_>>(), ["update.check_hours"]);
+        assert_eq!(theirs.updates().every, Duration::from_secs(6 * 3600));
+        // Nor can anyone say from afar whose releases it takes.
+        let by = Some(Editor { may_loosen: true, running: &config });
+        for change in [json!({ "update.public_key": "x" }), json!({ "update.manifest_url": "https://evil.example" }), json!({ "update.policy": "auto" })] {
+            assert!(edit("", &changes(change), by).is_err());
+        }
     }
 
     #[test]

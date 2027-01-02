@@ -40,6 +40,7 @@ use crate::shells::{Reply, Shells};
 use crate::sign_in::{self, Checked, SignIns};
 use crate::state::{Folder, Machine};
 use crate::transfers::Files;
+use crate::updater::{self, Updater};
 use crate::waiting::{self, Left};
 
 /// Up to going by its fleet's list. What Windows machines alone have of it, the
@@ -334,6 +335,8 @@ pub struct Agent {
     desk: Desk,
     metrics: Option<Metrics>,
     sign_ins: SignIns,
+    /// The service's alone: somebody running this themselves has it as they like.
+    updater: Option<Updater>,
 }
 
 /// The stream's presets, as in agent/windows/service/quality.hpp.
@@ -519,10 +522,12 @@ impl Agent {
         let shells = Shells::new(accounts.clone(), &config);
         let (built, scripts, files, metrics) = (None, None, None, None);
         let sign_ins = SignIns::default();
+        let updater = matches!(accounts, Accounts::Service).then(|| Updater::start(config.updates()));
         let mut agent = Self {
-            folder, machine, relay, file, config, access, accounts, built, shells, scripts, files, desk, metrics, sign_ins,
+            folder, machine, relay, file, config, access, accounts, built, shells, scripts, files, desk, metrics, sign_ins, updater,
         };
         agent.tighten();
+        agent.folder.say("connecting", "");
         Ok(agent)
     }
 
@@ -584,6 +589,9 @@ impl Agent {
         self.say_waiting(views, link).await?;
         self.config = self.file.within(&self.access.above(now));
         self.shells.follow(&self.config);
+        if let Some(updater) = &self.updater {
+            updater.follow(self.config.updates());
+        }
         if let Some(scripts) = &mut self.scripts {
             scripts.follow(&self.config);
         }
@@ -643,10 +651,12 @@ impl Agent {
                         tracing::error!(
                             "the relay refused this machine: it was removed, or its owner's account is disabled"
                         );
+                        self.folder.say("refused", "");
                         RETRY_REFUSED
                     }
                     Ended::Lost(why) => {
                         tracing::warn!("{why}; trying again in {} s", RETRY.as_secs());
+                        self.folder.say("unreachable", &why);
                         RETRY
                     }
                     Ended::Changed => Duration::ZERO,
@@ -723,6 +733,7 @@ impl Agent {
             "hibernate": sleeps.hibernate, "scripts": if self.scripts.is_some() { &scripts::LANGUAGES[..] } else { &[] },
         })).await?;
         tracing::info!("connected to {}", self.relay);
+        self.folder.say("connected", "");
 
         let (lists, mut listed) = unbounded_channel();
         let (checked, mut passwords) = unbounded_channel();
@@ -730,6 +741,10 @@ impl Agent {
         let mut filed = self.files.as_ref().map(Files::connect);
         let mut samples = self.metrics.as_ref().map(|metrics| metrics.samples.clone());
         let mut noticed = self.metrics.as_ref().map(|metrics| metrics.noticed.clone());
+        let mut newer = self.updater.as_ref().map(|updater| updater.available.clone());
+        if let Some(newer) = &mut newer {
+            newer.mark_changed();
+        }
         // What happened while the relay couldn't be reached.
         self.tell_alerts(&mut link).await?;
         let mut pinged = Instant::now();
@@ -767,6 +782,9 @@ impl Agent {
                     send(&mut link, &mut views.hub, Channel::Metrics, to_all).await?;
                 }
                 () = next_notice(&mut noticed) => self.tell_alerts(&mut link).await?,
+                version = next_version(&mut newer) => {
+                    link.say(&json!({ "type": "update_status", "available": version })).await?;
+                }
                 _ = tick.tick() => {
                     if views.known {
                         self.let_in(&mut views, &mut link).await?;
@@ -1067,6 +1085,13 @@ impl Agent {
                 }
                 Ok(())
             }
+            Command::InstallUpdate {} => {
+                if self.updater.is_some() {
+                    tracing::info!("installing the newest version of Hawk, as somebody who may asked");
+                    updater::install().await;
+                }
+                Ok(())
+            }
             Command::Challenge { .. } | Command::Enrolled { .. } | Command::Join { .. } | Command::Other(_) => Ok(()),
         }
     }
@@ -1291,6 +1316,15 @@ async fn next_notice(noticed: &mut Option<watch::Receiver<()>>) {
         return;
     }
     std::future::pending().await
+}
+
+/// The newer version of Hawk that waits, once that's another, or none any more.
+async fn next_version(newer: &mut Option<watch::Receiver<Option<String>>>) -> Option<String> {
+    let Some(newer) = newer else { return std::future::pending().await };
+    if newer.changed().await.is_err() {
+        return std::future::pending().await;
+    }
+    newer.borrow_and_update().clone()
 }
 
 async fn next_file(filed: &mut Option<Receiver<Reply>>) -> Reply {

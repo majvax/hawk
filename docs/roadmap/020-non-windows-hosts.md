@@ -7,6 +7,7 @@ its hello (`features`), and the relay and dashboard leave out the rest. Power
 actions are there, too. It works as a Windows
 machine does: the same config file, defaults, locked settings and share levels,
 and a service that starts shells and shows the desktop as the signed-in user.
+`hawk-setup` installs and updates it.
 Still open: GNOME and KDE, through the portal, and macOS. What follows was written before
 any of it.
 

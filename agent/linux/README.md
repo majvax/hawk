@@ -15,7 +15,8 @@ What each share may do, and what's on by default, is the same on both.
 | File | |
 |---|---|
 | `src/unix.rs` | The commands. |
-| `src/service.rs`, `hawk-agent.service` | Installing it, and removing it. |
+| `src/service.rs`, `hawk-agent.service` | Installing it, and removing it. `hawk-setup` fetches it and has it do that ([setup/](../../setup/README.md)). |
+| `src/updater.rs` | Newer versions, through `hawk-setup`. As in `agent/windows/service/updater.cpp`: change them together. |
 | `src/account.rs` | Who is signed in, and starting programs as them. |
 | `src/state.rs` | This machine's key and what it remembers, on disk. |
 | `src/config.rs` | What its owner allows (`config.toml`), and changing it from the dashboard. |

@@ -96,7 +96,6 @@ export const FLEET_SETTINGS: readonly { name: string; settings: readonly FleetSe
       {
         key: "update.policy",
         label: "New versions of Hawk",
-        hint: "On Windows",
         values: [["notify", "Someone installs them"], ["off", "None"]],
         forGood: true,
       },

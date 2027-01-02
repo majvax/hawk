@@ -142,9 +142,9 @@ It makes a code and shows the command to run on the new machine, for a PC and fo
 the machine connects, `hawk` checks its key against the code and puts it in your fleet:
 
 ```
-On Linux, in the folder with hawk-agent:
+On Linux, in the folder with hawk-setup:
 
-sudo ./hawk-agent install --relay relay.example.com --code 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J --profile server
+sudo ./hawk-setup install agent --relay relay.example.com --code 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J --profile server
 
 Waiting for it. Ctrl+C stops waiting, and the code still works.
 build-1 connected, and its key matches the code.

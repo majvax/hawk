@@ -23,6 +23,7 @@
 //! - `alerts`: when that's worth telling somebody.
 //! - `relay`: the connection.
 //! - `service`: installing it.
+//! - `updater`: newer versions of it.
 
 #[cfg(target_os = "linux")]
 mod access;
@@ -48,6 +49,7 @@ mod metrics;
 mod pty;
 #[cfg(target_os = "linux")]
 mod pictures;
+#[cfg(target_os = "linux")]
 mod power;
 #[cfg(target_os = "linux")]
 mod relay;
@@ -71,6 +73,8 @@ mod transfers;
 mod unix;
 #[cfg(target_os = "linux")]
 mod unpack;
+#[cfg(target_os = "linux")]
+mod updater;
 #[cfg(target_os = "linux")]
 mod waiting;
 

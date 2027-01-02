@@ -167,7 +167,7 @@ hawk-setup install agent --setup-file hawk-setup-relay.example.com.json
 ```
 
 ```sh
-sudo ./hawk-agent install --setup-file hawk-setup-relay.example.com.json
+sudo ./hawk-setup install agent --setup-file hawk-setup-relay.example.com.json
 ```
 
 It asks nothing, and there's nothing to approve: the machine is in the fleet a few seconds
@@ -203,30 +203,35 @@ mouse, keyboard, clipboard and sound. The agent is one program,
 
 ![A Linux machine's terminal in the dashboard, with a few commands run](images/linux-terminal.png)
 
-1. Download `hawk-agent-<version>-linux-x64` (or `arm64`) from the releases,
+1. Download `hawk-setup-<version>-linux-x64` (or `arm64`) from the releases,
    and in that folder:
 
    ```sh
-   install -m755 hawk-agent-*-linux-x64 hawk-agent
+   install -m755 hawk-setup-*-linux-x64 hawk-setup
    ```
 
 2. In the dashboard, **Machines → Add machine**, and run the Linux command it
    shows, in the same folder:
 
    ```sh
-   sudo ./hawk-agent install --relay relay.example.com --pin wqsPIpg8...xW0= --code 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J
+   sudo ./hawk-setup install agent --relay relay.example.com --pin wqsPIpg8...xW0= --code 7K3QD-WX2MP-4HZ8R-QN1CV-B6T2J
    ```
 
    **Shells, scripts and files are off**, as on Windows, unless you said it's a personal
    computer or a server (`--profile personal`, `--profile server`). Add `--shell on` or
    `--files on` to have only those, or turn them on later in its
    [config file](#its-config-file). With `--loosen-from-afar on`, you can turn
-   them on from the dashboard too. `--new-access`, `--system`, `--screens` and
-   `--clipboard` are there as well, as [on Windows](#from-a-terminal). What you leave out is as Hawk and
+   them on from the dashboard too. The [other options](#from-a-terminal) are the same as on
+   Windows, but that there's one `--pin`, and only with a code. What you leave out is as Hawk and
    your relay recommend, and it says what's looser than that.
 
-That's all: it runs now, and whenever the machine does. It needs systemd, which
+That's all: `hawk-setup` gets the agent from the releases, checks that it's signed, and has it
+run now and whenever the machine does. It needs systemd, which
 most distributions have. Its log is `journalctl -u hawk-agent`.
+
+**To change something** later, run `sudo hawk-setup install agent` with only that, such as
+`--updates auto`, from any folder. It's in `/usr/local/bin` now, and the machine stays
+enrolled. It puts the newest version in place as well.
 
 ### Whose shells they are
 
@@ -256,7 +261,7 @@ there, or press **Send files**. It works without a desktop too.
 
 ![The files of a Linux server: a file and a folder just sent, and the files to download](images/linux-files.png)
 
-They're off until you turn them on: `sudo ./hawk-agent install --files on`, or
+They're off until you turn them on: `sudo hawk-setup install agent --files on`, or
 `enabled = true` under [`[[files]]`](/docs/machine-config#files).
 
 - **Another folder** is `drop_dir`. Only what's directly in it can be downloaded,
@@ -341,12 +346,12 @@ sudo systemctl restart hawk-agent
   kept in a TPM, so the dashboard shows *Software*.
 - **What it allows**, with what its fleet decides, is what `sudo hawk-agent status` says.
 - **Its fingerprint** is what `sudo hawk-agent fingerprint` says, if the dashboard asks.
-- **It doesn't update itself** yet: download the new one, and run
-  `sudo ./hawk-agent install` with nothing else. It stays enrolled, and keeps its
-  config.
-- **Remove it** in the dashboard, then `sudo hawk-agent uninstall`. That deletes
-  the program, its key and its config too.
-- **Without systemd**, enroll it with `sudo ./hawk-agent enroll` and the same
+- **It looks for new versions** once a day, as on Windows, and installs one when somebody
+  presses **Update**, or by itself with `--updates auto`. See [Updates](/docs/updates). That
+  restarts it, which ends its shells.
+- **Remove it** in the dashboard, then `sudo hawk-setup uninstall agent`. That deletes
+  the programs, its key and its config too. `--keep-data` keeps the last two.
+- **Without systemd**, download `hawk-agent-<version>-linux-x64` instead. Enroll it with `sudo ./hawk-agent enroll` and the same
   options, and have your init system start `hawk-agent run` as root. Run as an
   ordinary user, it does everything as that user, and keeps its key and config in
   `~/.local/state/hawk-agent`: whoever has a shell there can change them.

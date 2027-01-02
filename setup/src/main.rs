@@ -1,7 +1,7 @@
 //! hawk-setup: installs, updates and removes Hawk.
 //!
-//! One program for every part: the agent and the app on
-//! Windows, the relay on Linux. Without arguments on Windows it opens a
+//! One program for every part: the agent, the app on Windows and the relay on
+//! Linux. Without arguments on Windows it opens a
 //! window that walks through the same steps; with a command it's a plain
 //! command-line tool that never opens a window, for scripts and servers.
 //!
@@ -12,6 +12,7 @@
 mod archive;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod agent_config;
+mod agent_status;
 mod probe;
 /// Hawk's own recommendations, as every part of it has them.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -46,6 +47,9 @@ mod gui;
 #[cfg(windows)]
 mod agent;
 #[cfg(unix)]
+#[path = "agent_linux.rs"]
+mod agent;
+#[cfg(unix)]
 mod proxy;
 #[cfg(unix)]
 mod relay;
@@ -54,6 +58,8 @@ mod wizard;
 #[cfg(windows)]
 mod windows;
 
+#[cfg(unix)]
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -126,7 +132,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum InstallPart {
-    /// The agent: makes this Windows PC reachable from your relay.
+    /// The agent: makes this computer reachable from your relay.
     Agent {
         /// The relay's address, as the dashboard shows it with the code.
         #[arg(long)]
@@ -544,6 +550,44 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
                 report,
             )
         }
+        #[cfg(unix)]
+        InstallPart::Agent { relay, pins, code, setup_file, profile, updates, files, shell, system, screens, clipboard, loosen_from_afar, new_access, wait, unsigned_from, source } => {
+            if pins.len() > 1 {
+                return Err("on Linux a machine takes one --pin".into());
+            }
+            // The names are the agent's own.
+            fn name(value: impl ValueEnum) -> Option<OsString> {
+                value.to_possible_value().map(|value| value.get_name().into())
+            }
+            let told = [
+                ("--relay", relay.map(Into::into)),
+                ("--pin", pins.into_iter().next().map(Into::into)),
+                ("--code", code.map(Into::into)),
+                ("--setup-file", setup_file.map(Into::into)),
+                ("--profile", profile.map(|profile| profile.name.into())),
+                ("--updates", updates.and_then(name)),
+                ("--files", files.and_then(name)),
+                ("--shell", shell.and_then(name)),
+                ("--system", system.and_then(name)),
+                ("--screens", screens.and_then(name)),
+                ("--clipboard", clipboard.and_then(name)),
+                ("--loosen-from-afar", loosen_from_afar.and_then(name)),
+                ("--new-access", new_access.and_then(name)),
+                ("--channel", source.channel.and_then(name)),
+                ("--feed-url", source.feed_url.clone().map(Into::into)),
+                ("--public-key", source.public_key.clone().map(Into::into)),
+            ];
+            let arguments = told.into_iter().filter_map(|(option, value): (_, Option<OsString>)| Some([option.into(), value?]));
+            agent::install(
+                agent::InstallOptions {
+                    arguments: arguments.flatten().collect(),
+                    overrides: source.overrides(),
+                    unsigned_from,
+                    wait: std::time::Duration::from_secs(wait),
+                },
+                report,
+            )
+        }
         #[cfg(windows)]
         InstallPart::App { source } => app::install(&source.overrides(), report),
         #[cfg(unix)]
@@ -642,8 +686,6 @@ fn install(part: InstallPart, report: &Report) -> Result<(), String> {
             )
         }
         #[allow(unreachable_patterns)]
-        InstallPart::Agent { .. } => Err(unsupported("agent this way (on Linux, hawk-agent installs itself)")),
-        #[allow(unreachable_patterns)]
         InstallPart::Relay { .. } => Err(unsupported("relay (it runs on Linux)")),
         #[allow(unreachable_patterns)]
         InstallPart::App { .. } => Err(unsupported("app this way (on Linux, download it from the release)")),
@@ -658,7 +700,6 @@ fn update(part: Part, check: bool, scheduled: bool, overrides: &Overrides, repor
         EXIT_UPDATE_AVAILABLE
     };
     match part {
-        #[cfg(windows)]
         Part::Agent => match agent::update(check, overrides, report)? {
             agent::UpdateOutcome::Available(version) => Ok(available(&version)),
             agent::UpdateOutcome::UpToDate | agent::UpdateOutcome::Updated => Ok(0),
@@ -678,7 +719,6 @@ fn update(part: Part, check: bool, scheduled: bool, overrides: &Overrides, repor
 #[allow(unused_variables)]
 fn uninstall(part: Part, keep_data: bool, delete_data: bool, report: &Report) -> Result<(), String> {
     match part {
-        #[cfg(windows)]
         Part::Agent => agent::uninstall(keep_data, report),
         #[cfg(windows)]
         Part::App => app::uninstall(report),
@@ -704,7 +744,7 @@ fn status(json: bool) -> Result<(), String> {
             println!("  version   {}", agent.version.as_deref().unwrap_or("unknown"));
             println!("  service   {}", agent.service.as_deref().unwrap_or("missing"));
             if let Some(status) = &agent.status {
-                println!("  status    {}", agent::describe(status));
+                println!("  status    {}", agent_status::describe(status));
             }
             if agent.settings_read || windows::is_admin() {
                 println!("  relay     {}", agent.relay.as_deref().unwrap_or("not set"));
@@ -728,11 +768,14 @@ fn status(json: bool) -> Result<(), String> {
     }
     #[cfg(unix)]
     {
-        let relay = relay::summary();
+        let (agent, relay) = (agent::summary(), relay::summary());
         if json {
-            println!("{}", serde_json::to_string_pretty(&relay).map_err(|error| error.to_string())?);
+            let value = serde_json::json!({ "agent": agent, "relay": relay });
+            println!("{}", serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?);
             return Ok(());
         }
+        println!("Agent");
+        agent.print();
         println!("Relay");
         if relay.installed {
             println!("  version   {}", relay.version.as_deref().unwrap_or("unknown"));
@@ -780,8 +823,8 @@ fn waiting(accept: bool) -> Result<(), String> {
         }
         Ok(())
     }
-    #[cfg(not(windows))]
-    Err("on a Linux machine that's: sudo hawk-agent waiting".into())
+    #[cfg(unix)]
+    agent::waiting(accept)
 }
 
 fn relay_cert_deploy() -> Result<(), String> {

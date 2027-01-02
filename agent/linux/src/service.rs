@@ -1,4 +1,5 @@
-//! Installing the agent as a systemd service, and removing it.
+//! Making the agent a systemd service, and removing it. hawk-setup asks for it, as it
+//! has the releases (setup/src/agent_linux.rs).
 
 use std::fs;
 use std::io::ErrorKind;
@@ -51,8 +52,9 @@ pub fn meanwhile<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, Strin
     })
 }
 
-/// Puts this program where the service runs it from, and starts it.
-pub fn install() -> Result<(), String> {
+/// Puts this program where the service runs it from, and starts it. hawk-setup has
+/// a new version do it, and the one before it if that one fails.
+pub fn place() -> Result<(), String> {
     let failed = |path: &str, error: std::io::Error| format!("{path}: {error}");
     let this = fs::File::open("/proc/self/exe").and_then(|file| file.metadata()).map_err(|error| failed("this program", error))?;
     let installed = fs::metadata(PROGRAM).is_ok_and(|there| (there.dev(), there.ino()) == (this.dev(), this.ino()));
@@ -63,6 +65,8 @@ pub fn install() -> Result<(), String> {
             fs::create_dir_all("/usr/local/bin")?;
             fs::copy("/proc/self/exe", &new)?;
             fs::set_permissions(&new, fs::Permissions::from_mode(0o755))?;
+            // Or a power cut now could leave an empty program.
+            fs::File::open(&new)?.sync_all()?;
             fs::rename(&new, PROGRAM)
         };
         put().map_err(|error| failed(PROGRAM, error))?;

@@ -287,7 +287,7 @@ class _SetupFilesBlockState extends State<SetupFilesBlock> {
       ),
       Copyable('hawk-setup install agent --setup-file $name', name: 'command for Windows'),
       const Prose('On Linux:'),
-      Copyable('sudo ./hawk-agent install --setup-file $name', name: 'command for Linux'),
+      Copyable('sudo ./hawk-setup install agent --setup-file $name', name: 'command for Linux'),
       const Prose('They show up in the fleet by themselves, with nothing to approve.'),
       HawkButton('Done', onPressed: () => setState(() => _file = null)),
     ];

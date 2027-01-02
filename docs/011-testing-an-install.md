@@ -34,11 +34,11 @@ It leaves a folder, `target/test-release`:
 
 | | |
 |---|---|
-| `try` | Runs setup on this folder. What you give it goes to `hawk-setup install relay` |
+| `try` | Runs setup on this folder. What you give it goes to `hawk-setup install relay`, or after `agent` to `hawk-setup install agent` |
 | `hawk-setup` | Setup itself |
 | `hawk-relay-…tar.gz`, `hawk-beta.json` | The release, and its list of files, signed |
 | `key` | The public key it's signed with, made for this build only |
-| `hawk-agent` | The agent for a Linux machine |
+| `hawk-agent-<version>-linux-x64` | The agent for a Linux machine |
 | `hawk-<version>-linux-x64` | `hawk`, for a terminal |
 | `commit` | What it was built from |
 
@@ -102,11 +102,11 @@ one from **Admin**, with another address, in a private window.
 
 ## 5. A machine
 
-**On Linux**, copy the agent there, then run the command that **Machines → Add
-machine** shows, in the same folder:
+**On Linux**, copy the folder there as well, then run this with what **Machines → Add
+machine** shows after `install agent`:
 
 ```sh
-scp target/test-release/hawk-agent root@machine.example.com:
+./hawk-test/try agent --relay … --pin … --code …
 ```
 
 **On Windows**, take the programs from GitHub: on the commit's **windows** run
@@ -159,7 +159,7 @@ Put `commit` in the issue, with the log's last lines.
 ```
 
 Without `--delete-data` they stay, and the next install picks them up. On a
-Linux machine it's `sudo hawk-agent uninstall`.
+Linux machine it's `sudo hawk-setup uninstall agent`.
 
 A real release can be installed over a test one with its own `hawk-setup
 install relay`, and keeps everything. A server that was only for trying is

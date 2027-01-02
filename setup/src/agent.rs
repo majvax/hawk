@@ -18,6 +18,7 @@ use windows_service::service::{
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
 use crate::agent_config::{self, UpdateSettings};
+use crate::agent_status::{ServiceStatus, describe};
 use crate::probe::{self, RelayAddress};
 use crate::recommended::{self, CHOICES, Profile, Said};
 use crate::release::{Overrides, Release, Staging};
@@ -71,39 +72,9 @@ fn save_installed(version: &str) -> Result<(), String> {
     fs::write(install_dir().join("install.json"), json).map_err(|error| format!("install.json: {error}"))
 }
 
-/// What the service last said it was doing (see WriteStatus in the
-/// service's main.cpp).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ServiceStatus {
-    pub state: String,
-    #[serde(default)]
-    pub detail: String,
-    #[serde(default)]
-    pub version: String,
-    #[serde(default)]
-    pub at: i64,
-}
-
+/// What the service last said it was doing.
 pub fn service_status() -> Option<ServiceStatus> {
-    let text = fs::read_to_string(data_dir().join("status.json")).ok()?;
-    serde_json::from_str(&text).ok()
-}
-
-/// Plain words for a status.
-pub fn describe(status: &ServiceStatus) -> String {
-    let detail = if status.detail.is_empty() { String::new() } else { format!(" ({})", status.detail) };
-    match status.state.as_str() {
-        "connecting" => format!("connecting to the relay{detail}"),
-        "connected" => "connected to the relay".into(),
-        "enrolled" => "enrolled: the machine is in your dashboard".into(),
-        "not_enrolled" => "waiting for an enrollment code".into(),
-        "unreachable" => format!("can't reach the relay{detail}"),
-        "pin_mismatch" => format!("the relay's key doesn't match the pin{detail}"),
-        "rejected" => format!("the relay refused the enrollment{detail}"),
-        "refused" => format!("the relay refused this machine{detail}"),
-        "misconfigured" => format!("not set up{detail}"),
-        other => format!("{other}{detail}"),
-    }
+    ServiceStatus::read(&data_dir().join("status.json"))
 }
 
 // ---- checks -----------------------------------------------------------------

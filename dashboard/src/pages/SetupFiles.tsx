@@ -223,7 +223,7 @@ export function SetupFiles({
               </span>
               <CodeBlock value={`hawk-setup install agent --setup-file ${file.name}`} />
               <span className="field-hint">On Linux:</span>
-              <CodeBlock value={`sudo ./hawk-agent install --setup-file ${file.name}`} />
+              <CodeBlock value={`sudo ./hawk-setup install agent --setup-file ${file.name}`} />
             </li>
             <li>
               <span>They show up in {name} by themselves, with nothing to approve.</span>
