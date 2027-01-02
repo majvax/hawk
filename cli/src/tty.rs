@@ -1,27 +1,41 @@
 //! The terminal hawk runs in: what's typed, as it's typed, and how it's left.
 
-use std::fs::File;
-use std::io::{ErrorKind, IsTerminal, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
-
-use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
-use tokio::io::unix::AsyncFd;
+use std::io::IsTerminal;
 
 use crate::machines::clean;
+use crate::system::{Keys, Shown};
 
 /// F12, which leaves a terminal running on the machine, where it starts in
-/// `typed`. Programs that ask for whole keys get it with the lock keys.
+/// `typed`. Programs that ask for whole keys get it with the lock keys, and
+/// those on Windows that ask for its own keys get one of those.
 pub fn leave_key(typed: &[u8]) -> Option<usize> {
-    const START: &[u8] = b"\x1b[24";
     (0..typed.len()).find(|&at| {
-        let Some(rest) = typed[at..].strip_prefix(START) else { return false };
-        let Some(end) = rest.iter().position(|&byte| byte == b'~') else { return false };
+        let Some(rest) = typed[at..].strip_prefix(b"\x1b[") else { return false };
+        let Some(end) = rest.iter().position(|byte| !matches!(byte, b'0'..=b'9' | b';' | b':')) else { return false };
         let Ok(parameters) = std::str::from_utf8(&rest[..end]) else { return false };
-        let Some(parameters) = parameters.strip_prefix(';') else { return parameters.is_empty() };
-        let (modifiers, kind) = parameters.split_once(':').unwrap_or((parameters, "1"));
-        // One more than Caps Lock (64) and Num Lock (128), pressed or held.
-        matches!(modifiers, "1" | "65" | "129" | "193") && matches!(kind, "1" | "2")
+        match rest[end] {
+            b'~' => is_f12(parameters),
+            b'_' => is_windows_f12(parameters),
+            _ => false,
+        }
     })
+}
+
+fn is_f12(parameters: &str) -> bool {
+    let (key, rest) = parameters.split_once(';').unwrap_or((parameters, "1"));
+    let (modifiers, kind) = rest.split_once(':').unwrap_or((rest, "1"));
+    // One more than Caps Lock (64) and Num Lock (128), pressed or held.
+    key == "24" && matches!(modifiers, "1" | "65" | "129" | "193") && matches!(kind, "1" | "2")
+}
+
+/// Key, scan code, character, whether it's down, modifiers, how often.
+fn is_windows_f12(parameters: &str) -> bool {
+    const F12: u32 = 123;
+    // Alt, Ctrl and Shift, of the left and the right. The others are locks.
+    const MODIFIERS: u32 = 0x1f;
+    let parts: Vec<u32> = parameters.split(';').map(|part| part.parse().unwrap_or(0)).collect();
+    let part = |at: usize| parts.get(at).copied().unwrap_or(0);
+    part(0) == F12 && part(3) == 1 && part(4) & MODIFIERS == 0
 }
 
 /// What programs on the machine turned on in this terminal, to turn it off
@@ -112,30 +126,25 @@ impl Modes {
 }
 
 pub struct Tty {
-    input: AsyncFd<File>,
+    keys: Keys,
+    shown: Shown,
     raw: bool,
     pub modes: Modes,
 }
 
 impl Tty {
-    /// Opened once more, so that reading can wait for other things too, while
-    /// stdin and stdout stay as they are.
     pub fn open() -> Result<Self, String> {
         if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
             return Err("this needs a terminal to run in".into());
         }
-        let file = File::options().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open("/dev/tty");
-        let file = file.map_err(|error| format!("the terminal: {error}"))?;
-        // SAFETY: the file stays open, and the same one, for as long as it's registered.
-        let input = unsafe { AsyncFd::register(file) }.map_err(|error| format!("the terminal: {error}"))?;
-        Ok(Self { input, raw: false, modes: Modes::default() })
+        let keys = Keys::open().map_err(|error| format!("the terminal: {error}"))?;
+        Ok(Self { keys, shown: Shown::default(), raw: false, modes: Modes::default() })
     }
 
     /// Whether each key comes at once and unseen, Ctrl+C too.
     pub fn set_raw(&mut self, raw: bool) {
         if raw != self.raw {
-            // It fails when the terminal is gone, which reading tells too.
-            let _ = if raw { enable_raw_mode() } else { disable_raw_mode() };
+            self.keys.set_raw(raw);
             self.raw = raw;
         }
     }
@@ -146,20 +155,7 @@ impl Tty {
 
     /// None once the terminal is gone.
     pub async fn read(&self) -> Option<Vec<u8>> {
-        let mut buffer = vec![0; 16 * 1024];
-        loop {
-            let mut ready = self.input.readable().await.ok()?;
-            match ready.try_io(|input| input.get_ref().read(&mut buffer)) {
-                Ok(Ok(0)) => return None,
-                Ok(Ok(read)) => {
-                    buffer.truncate(read);
-                    return Some(buffer);
-                }
-                Ok(Err(error)) if error.kind() == ErrorKind::Interrupted => {}
-                Ok(Err(_)) => return None,
-                Err(_would_block) => {}
-            }
-        }
+        self.keys.read().await
     }
 
     /// A line, seen as it's typed. None on Ctrl+C.
@@ -167,7 +163,7 @@ impl Tty {
         self.set_raw(false);
         self.write(format!("{question}: ").as_bytes());
         tokio::select! {
-            line = self.read() => Some(String::from_utf8_lossy(&line?).trim().to_owned()),
+            line = self.keys.line() => line,
             _ = tokio::signal::ctrl_c() => {
                 self.write(b"\n");
                 None
@@ -183,9 +179,7 @@ impl Tty {
     }
 
     pub fn write(&self, bytes: &[u8]) {
-        let mut out = std::io::stdout().lock();
-        // As with reading.
-        let _ = out.write_all(bytes).and_then(|()| out.flush());
+        self.shown.write(bytes);
     }
 }
 
@@ -207,6 +201,11 @@ mod tests {
         assert_eq!(leave_key(b"ls\x1b[24~x"), Some(2));
         for locked in [&b"\x1b[24;129~"[..], b"\x1b[24;65:1~", b"\x1b[24;1:2~"] {
             assert_eq!(leave_key(locked), Some(0));
+        }
+        // In Windows' own way, with Num Lock; then let go of, with Shift, and F11.
+        assert_eq!(leave_key(b"a\x1b[123;88;0;1;32;1_"), Some(1));
+        for other in [&b"\x1b[123;88;0;0;0;1_"[..], b"\x1b[123;88;0;1;16;1_", b"\x1b[122;87;0;1;0;1_"] {
+            assert_eq!(leave_key(other), None, "{other:?}");
         }
         // Let go of, with Shift, F11, F4, a paste that ends early.
         for other in [&b"\x1b[24;1:3~"[..], b"\x1b[24;2~", b"\x1b[23~", b"\x1bOS", b"\x1b[24", b"24~", b""] {

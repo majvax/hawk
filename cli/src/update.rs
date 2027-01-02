@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use clap::ValueEnum;
-use hawk_update::{Channel, Error, Feed, Manifest, artifact_name, copy_local, download, replace};
+use hawk_update::{Channel, Error, Feed, Manifest, artifact_name, copy_local, download, replace, replaced};
 
 use crate::machines::{clean, size};
 
@@ -42,6 +42,17 @@ pub struct Wanted {
     /// The key that releases are signed with, in place of the one in this hawk
     #[arg(long, value_name = "KEY", conflicts_with = "machine", default_value = "")]
     public_key: String,
+}
+
+/// Where the new one waits to take its place. Windows only runs what's called
+/// a program.
+const NEW: &str = if cfg!(windows) { "hawk.new.exe" } else { ".hawk.new" };
+
+/// Removes the one before this, which Windows couldn't while it ran.
+pub fn tidy() {
+    if cfg!(windows) && let Ok(program) = std::env::current_exe() {
+        let _ = std::fs::remove_file(replaced(&program));
+    }
 }
 
 /// Put there by a package manager, which is who replaces it.
@@ -108,17 +119,17 @@ pub fn itself(wanted: &Wanted) -> Result<ExitCode, String> {
 fn install(manifest: &Manifest, from: Option<&Path>, program: &Path) -> Result<(), String> {
     let folder = program.parent().ok_or("it's in no folder")?;
     let artifact = manifest.artifact(&artifact_name(ARTIFACT)).map_err(|error| error.to_string())?;
-    let name = ".hawk.new";
     let new = match from {
-        Some(from) => copy_local(artifact, &from.join(artifact.file_name()), folder, name),
+        Some(from) => copy_local(artifact, &from.join(artifact.file_name()), folder, NEW),
         None => {
             eprintln!("Getting hawk {} ({})…", clean(&manifest.version), size(artifact.size));
-            download(artifact, folder, name)
+            download(artifact, folder, NEW)
         }
     };
     let new = new.map_err(|error| match error {
         Error::Io(error) if error.kind() == ErrorKind::PermissionDenied => {
-            format!("you may not write in {}: run it again with sudo", folder.display())
+            let how = if cfg!(windows) { "in a terminal that's an administrator's" } else { "with sudo" };
+            format!("you may not write in {}: run it again {how}", folder.display())
         }
         error => error.to_string(),
     })?;
@@ -130,9 +141,12 @@ fn install(manifest: &Manifest, from: Option<&Path>, program: &Path) -> Result<(
 }
 
 fn runs(new: &Path, version: &str) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
     let why = |error| format!("the new one doesn't run here, so this one stays: {error}");
-    std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o755)).map_err(|error| why(error.to_string()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(new, std::fs::Permissions::from_mode(0o755)).map_err(|error| why(error.to_string()))?;
+    }
     let said = Command::new(new).arg("--version").output().map_err(|error| why(error.to_string()))?;
     let is = String::from_utf8_lossy(&said.stdout).trim() == format!("hawk {version}");
     if said.status.success() && is { Ok(()) } else { Err(why("it doesn't say that it's that version".into())) }

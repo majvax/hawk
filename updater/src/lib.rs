@@ -325,7 +325,8 @@ fn save_checked(mut reader: impl Read, artifact: &Artifact, directory: &Path, na
 }
 
 /// Puts a program where another is, at once: the one that's running goes on
-/// with the file it has open.
+/// with the file it has open. Windows keeps that one until it ends, under
+/// another name (`replaced`).
 pub fn replace(new: &Path, old: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
@@ -333,7 +334,21 @@ pub fn replace(new: &Path, old: &Path) -> std::io::Result<()> {
         let mode = fs::metadata(old).map_or(0o755, |file| file.permissions().mode() | 0o100);
         fs::set_permissions(new, fs::Permissions::from_mode(mode))?;
     }
+    #[cfg(windows)]
+    {
+        let aside = replaced(old);
+        let _ = fs::remove_file(&aside);
+        fs::rename(old, &aside)?;
+        fs::rename(new, old).inspect_err(|_| drop(fs::rename(&aside, old)))
+    }
+    #[cfg(not(windows))]
     fs::rename(new, old)
+}
+
+/// What Windows has of the program that was there before, to remove once it
+/// has ended.
+pub fn replaced(program: &Path) -> PathBuf {
+    program.with_extension("old.exe")
 }
 
 /// SHA-256 of a file, lowercase hex.

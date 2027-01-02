@@ -13,12 +13,12 @@ use hawk_client::protocol::{Command, Machine, Wants};
 use hawk_client::session::{Reply, Request};
 use hawk_client::view::Update;
 use serde_json::json;
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::link::{Heard, Link};
 use crate::machines::{ago, clean, find, size};
+use crate::system::{Interrupts, interrupts};
 use crate::progress::Progress;
 use crate::run::confirm;
 use crate::shell;
@@ -284,7 +284,7 @@ impl<'a> Open<'a> {
 
     /// Until this is so of its files.
     async fn until(&mut self, so: impl Fn(&FilesNow) -> bool) -> Result<(), Stop> {
-        let mut interrupted = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;
+        let mut interrupted = interrupts()?;
         while !so(&self.now) {
             self.step(&mut interrupted).await?;
         }
@@ -292,7 +292,7 @@ impl<'a> Open<'a> {
     }
 
     /// Takes whatever comes next.
-    async fn step(&mut self, interrupted: &mut tokio::signal::unix::Signal) -> Result<(), Stop> {
+    async fn step(&mut self, interrupted: &mut Interrupts) -> Result<(), Stop> {
         let gone = self.away.map(|since| since + PATIENCE);
         let asking = self.asking.is_some();
         tokio::select! {
@@ -364,7 +364,7 @@ impl<'a> Open<'a> {
 
     /// Until these transfers are over, saying how each went.
     async fn move_all(&mut self, count: usize) -> Result<ExitCode, Stop> {
-        let mut interrupted = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;
+        let mut interrupted = interrupts()?;
         let mut told = vec![false; count];
         let mut speed = Speed::start();
         loop {
