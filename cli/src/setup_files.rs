@@ -4,7 +4,6 @@
 //! dashboard/src/pages/SetupFiles.tsx: change them together.
 
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -86,8 +85,7 @@ pub struct File {
 /// In the folder this was started in, for this user alone. It can't be made
 /// again, so one that's there is never written over.
 fn open(path: &Path) -> Result<std::fs::File, No> {
-    let file = std::fs::File::options().write(true).create_new(true).mode(0o600).open(path);
-    file.map_err(|error| {
+    crate::system::private_file(path, true).map_err(|error| {
         let why = if error.kind() == std::io::ErrorKind::AlreadyExists { "it's there already: move it away first".into() } else { error.to_string() };
         No::Because(format!("{}: {why}", path.display()))
     })

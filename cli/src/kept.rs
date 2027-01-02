@@ -3,11 +3,12 @@
 
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 
 use hawk_client::vault::{self, VaultError};
 use serde::{Deserialize, Serialize};
+
+use crate::system::private_file;
 
 /// Its name in the keyring, beside the app's.
 const NAME: &str = "hawk";
@@ -155,15 +156,15 @@ fn write(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     name.push(".new");
     let new = path.with_file_name(name);
     let _ = std::fs::remove_file(&new);
-    let mut file = std::fs::File::options().write(true).create_new(true).mode(0o600).open(&new)?;
+    let mut file = private_file(&new, true)?;
     file.write_all(text.as_bytes())?;
+    // Windows doesn't rename what's open.
+    drop(file);
     std::fs::rename(new, path)
 }
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
-
     use super::*;
 
     #[test]
@@ -197,7 +198,11 @@ mod tests {
         assert_eq!(store.load().await.unwrap(), Kept::default());
         store.change(|kept| kept.email = "me@example.com".into()).await.unwrap();
         assert_eq!(store.load().await.unwrap().email, "me@example.com");
-        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
         std::fs::remove_file(&path).unwrap();
     }
 }

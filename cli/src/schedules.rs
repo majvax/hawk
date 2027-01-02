@@ -500,6 +500,7 @@ pub async fn save(link: &mut Link, plan: &Plan) -> Result<Vec<Told>, String> {
         Some(language) => language.clone(),
         None => run::guessed(wanted.iter().map(|machine| machine.scripts.as_slice()))?.to_owned(),
     };
+    let script = run::lines_for(&language, script);
     let keeps = run::keeps_copies(&link.api).await?;
     let (mut done, mut questions) = (Vec::new(), Vec::new());
     for machine in wanted {

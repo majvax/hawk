@@ -134,7 +134,8 @@ impl Screen {
 
     fn key(&mut self, key: KeyEvent, machines: &[Machine]) -> Effect {
         self.note = None;
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
+        // With Alt it's AltGr, which types @ and the like on many keyboards.
+        if key.modifiers.contains(KeyModifiers::CONTROL) && !key.modifiers.contains(KeyModifiers::ALT) {
             return if key.code == KeyCode::Char('c') { Effect::Quit } else { Effect::None };
         }
         if let Some(pick) = &mut self.pick {
@@ -857,6 +858,11 @@ mod tests {
         assert!(drawn(&mut screen, &machines, &State::Connected).contains("Quiet office is offline"));
         press(&mut screen, KeyCode::Esc, &machines);
         assert!(drawn(&mut screen, &machines, &State::Connected).contains("Living room"));
+        // AltGr, as Windows tells of it.
+        press(&mut screen, KeyCode::Char('/'), &machines);
+        screen.key(KeyEvent::new(KeyCode::Char('@'), KeyModifiers::CONTROL | KeyModifiers::ALT), &machines);
+        assert!(drawn(&mut screen, &machines, &State::Connected).contains("/@_"));
+        press(&mut screen, KeyCode::Esc, &machines);
         assert_eq!(press(&mut screen, KeyCode::Char('q'), &machines), Effect::Quit);
     }
 

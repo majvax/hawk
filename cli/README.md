@@ -42,8 +42,8 @@ administrator, though `hawk relay` shows the same pages to an account that may. 
 | `src/account.rs`, `src/kept.rs` | Signing in, and what's kept in the keyring |
 | `src/machines.rs` | Finding and listing machines |
 
-It builds everywhere, and runs on Linux only for now. Releases have it as one static file
-for each processor (`.github/workflows/release.yml`).
+It runs on Linux and Windows. What they do differently is in `src/system/`. Releases have it
+as one file for each (`.github/workflows/release.yml`).
 
 ```
 cargo test -p hawk-cli

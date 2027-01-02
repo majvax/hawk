@@ -164,7 +164,7 @@ jobs:
           bun run build:setup
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --locked -p hawk-update -p hawk-setup -p hawk-client --features hawk-client/files
+      - run: cargo test --locked -p hawk-update -p hawk-setup -p hawk-client -p hawk-cli --features hawk-client/files
       - run: cargo build --locked -p hawk-setup --features gui
       # Without this in its manifest, Windows takes a program called "setup" for
       # an installer and won't start it without an administrator.
@@ -181,6 +181,7 @@ jobs:
             out/hawk-agent.exe
             out/hawk-capture.exe
             target/debug/hawk-setup.exe
+            target/debug/hawk.exe
 
   app-android:
     # The app (app/). The APK is there to try, signed with a debug

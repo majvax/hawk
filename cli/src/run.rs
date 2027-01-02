@@ -1,7 +1,7 @@
 //! `hawk run`: a script on one machine or many, and what came of it.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, Read, Write};
+use std::io::{Read, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -16,7 +16,6 @@ use hawk_client::saved;
 use hawk_client::waiting::Mailbox;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::sleep_until;
 
 use crate::account;
@@ -187,6 +186,23 @@ async fn read(wanted: &mut Chosen, api: &Api, identity: &Identity) -> Result<Scr
     from_file(&path).map_err(|why| format!("the script's file comes last, and {why}"))
 }
 
+/// Windows' own programs say at the start how a text is written, and
+/// PowerShell's `>` writes two bytes for each character.
+fn decoded(text: Vec<u8>) -> Option<String> {
+    if let Some(wide) = text.strip_prefix(b"\xff\xfe") {
+        let units: Vec<u16> = wide.as_chunks().0.iter().map(|unit| u16::from_le_bytes(*unit)).collect();
+        return String::from_utf16(&units).ok();
+    }
+    let text = String::from_utf8(text).ok()?;
+    Some(text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text))
+}
+
+/// As it's run in this language. To a shell on Linux, how Windows ends a line
+/// is part of the last word.
+pub fn lines_for(language: &str, script: String) -> String {
+    if language == "shell" { script.replace("\r\n", "\n") } else { script }
+}
+
 /// A file, or stdin if it's "-".
 pub fn from_file(path: &str) -> Result<Script, String> {
     let text = if path == "-" {
@@ -196,7 +212,7 @@ pub fn from_file(path: &str) -> Result<Script, String> {
         std::fs::read(path)
     };
     let text = text.map_err(|error| format!("{path} can't be read: {error}"))?;
-    let text = String::from_utf8(text).map_err(|_| format!("{path} isn't text"))?;
+    let text = decoded(text).ok_or_else(|| format!("{path} isn't text"))?;
     let name = std::path::Path::new(path).file_name().filter(|_| path != "-");
     let name = name.map_or_else(|| name_of(&text), |name| name.to_string_lossy().chars().take(60).collect());
     // Its first line says what runs it, and only there does that count.
@@ -278,14 +294,7 @@ pub fn unable(machine: &Machine, kinds: Result<&[String], String>, language: &st
 
 /// From the person, wherever the script came from. None if nobody is there.
 pub async fn ask(question: String) -> Option<String> {
-    let ask = move || {
-        let mut terminal = std::fs::File::options().read(true).write(true).open("/dev/tty").ok()?;
-        write!(terminal, "{question}").ok()?;
-        let mut line = String::new();
-        std::io::BufReader::new(terminal).read_line(&mut line).ok().filter(|read| *read > 0)?;
-        Some(line.trim().to_owned())
-    };
-    tokio::task::spawn_blocking(ask).await.ok()?
+    tokio::task::spawn_blocking(move || crate::system::ask(&question)).await.ok()?
 }
 
 /// What to run, if machines take one like that.
@@ -356,13 +365,14 @@ pub async fn run(link: &mut Link, mut wanted: Wanted) -> Result<ExitCode, String
         return Ok(ExitCode::FAILURE);
     }
     let keeps = keeps_copies(&link.api).await?;
+    let script_text = lines_for(&language, script.text);
     let order = Order {
         id: random::<16>().iter().map(|byte| format!("{byte:02x}")).collect(),
         name: script.name,
         language,
         minutes: chosen.minutes.or(script.minutes).unwrap_or(MINUTES),
         account,
-        script: script.text,
+        script: script_text,
     };
     let run: String = order.id.chars().take(8).collect();
     let (off, on): (Vec<_>, Vec<_>) = takes.into_iter().partition(|(machine, why)| why.is_none() && !machine.online);
@@ -484,7 +494,7 @@ impl<'a> Driver<'a> {
         let started = Instant::now();
         let (mut reach, mut stopped, mut told) = (HashSet::new(), false, false);
         let mut asking = None;
-        let mut interrupted = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;
+        let mut interrupted = crate::system::interrupts()?;
         let mut tick = tokio::time::interval(Duration::from_millis(500));
         while !self.is_over() {
             let wanted = self.runner.wanted();
@@ -639,6 +649,11 @@ mod tests {
         assert_eq!(language_of("a/Clean Up.PS1"), Some("powershell"));
         assert_eq!(language_of("run.bat"), Some("cmd"));
         assert_eq!(language_of("run"), None);
+        assert_eq!(decoded(b"\xef\xbb\xbf#!/bin/sh".to_vec()).unwrap(), "#!/bin/sh");
+        assert_eq!(decoded(b"\xff\xfel\0s\0\xe9\0".to_vec()).unwrap(), "ls\u{e9}");
+        assert_eq!(decoded(b"\xff\xfe\x00\xd8".to_vec()), None);
+        assert_eq!(lines_for("shell", "a\r\nb\n".into()), "a\nb\n");
+        assert_eq!(lines_for("cmd", "a\r\n".into()), "a\r\n");
     }
 
     #[test]

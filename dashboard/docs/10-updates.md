@@ -93,9 +93,9 @@ checks it, and only replaces the one you have once the new one runs on your comp
 | `hawk update --channel beta` | Gets a release candidate. It then stays on beta until the next stable release |
 | `hawk update --from FOLDER` | Takes it from a folder with a downloaded release, for a computer without internet: `hawk-stable.json` and its `.minisig` from the release feed, and the file for your computer |
 
-If it's in a folder that's not yours, such as `/usr/local/bin`, run it with `sudo`. `hawk` looks for a new
-version each time its full window opens, and never as part of a command. To have it not look, set
-`HAWK_LOOK_FOR_UPDATES=off`.
+If it's in a folder that's not yours, such as `/usr/local/bin`, run it with `sudo`, or on Windows in
+a terminal that's an administrator's. `hawk` looks for a new version each time its full window opens,
+and never as part of a command. To have it not look, set `HAWK_LOOK_FOR_UPDATES=off`.
 
 ## Channels
 

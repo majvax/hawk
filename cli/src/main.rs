@@ -2,92 +2,50 @@
 //! and the app are. On its own it's all on one screen; its commands do one
 //! thing each. It's for one's own computer, where this account's key may be.
 
-#[cfg(target_os = "linux")]
 mod access;
-#[cfg(target_os = "linux")]
 mod account;
-#[cfg(target_os = "linux")]
 mod activity;
-#[cfg(target_os = "linux")]
 mod add;
-#[cfg(target_os = "linux")]
 mod alerts;
-#[cfg(target_os = "linux")]
 mod change;
-#[cfg(target_os = "linux")]
 mod config;
-#[cfg(target_os = "linux")]
 mod files;
-#[cfg(target_os = "linux")]
 mod fleet;
-#[cfg(target_os = "linux")]
 mod fleet_forms;
-#[cfg(target_os = "linux")]
 mod fleets;
-#[cfg(target_os = "linux")]
 mod form;
-#[cfg(target_os = "linux")]
 mod groups;
-#[cfg(target_os = "linux")]
 mod hand_over;
-#[cfg(target_os = "linux")]
 mod health;
-#[cfg(target_os = "linux")]
 mod history;
-#[cfg(target_os = "linux")]
 mod kept;
-#[cfg(target_os = "linux")]
 mod link;
-#[cfg(target_os = "linux")]
 mod machine;
-#[cfg(target_os = "linux")]
 mod machines;
-#[cfg(target_os = "linux")]
 mod own;
-#[cfg(target_os = "linux")]
 mod page;
-#[cfg(target_os = "linux")]
 mod permissions;
-#[cfg(target_os = "linux")]
 mod pick;
-#[cfg(target_os = "linux")]
 mod progress;
-#[cfg(target_os = "linux")]
 mod results;
-#[cfg(target_os = "linux")]
 mod relay;
-#[cfg(target_os = "linux")]
 mod run;
-#[cfg(target_os = "linux")]
 mod runner;
-#[cfg(target_os = "linux")]
 mod runs;
-#[cfg(target_os = "linux")]
 mod schedule_form;
-#[cfg(target_os = "linux")]
 mod schedule_page;
-#[cfg(target_os = "linux")]
 mod schedules;
-#[cfg(target_os = "linux")]
 mod screen;
-#[cfg(target_os = "linux")]
 mod settings;
-#[cfg(target_os = "linux")]
 mod setup_files;
-#[cfg(target_os = "linux")]
 mod sharing;
-#[cfg(target_os = "linux")]
 mod shell;
-#[cfg(target_os = "linux")]
+mod system;
 mod times;
-#[cfg(target_os = "linux")]
 mod tty;
-#[cfg(target_os = "linux")]
 mod ui;
-#[cfg(target_os = "linux")]
 mod update;
 
-#[cfg(target_os = "linux")]
 mod command {
     use std::io::IsTerminal;
     use std::process::ExitCode;
@@ -97,7 +55,7 @@ mod command {
     use crate::link::Link;
     use crate::machines::{clean, find, no_terminal, table, to_json};
     use crate::shell::{self, Ended, Wanted};
-    use crate::{account, add, files, fleet, groups, history, kept, machine, now, relay, run, schedules, screen, setup_files, sharing, update};
+    use crate::{account, add, files, fleet, groups, history, kept, machine, now, relay, run, schedules, screen, setup_files, sharing, system, update};
 
     #[derive(Parser)]
     #[command(name = "hawk", version, about = "Your machines, from a terminal", long_about = None)]
@@ -255,6 +213,8 @@ mod command {
 
     pub fn main() -> ExitCode {
         let arguments = Arguments::parse();
+        let _console = system::Console::prepare();
+        update::tidy();
         let runtime = tokio::runtime::Runtime::new().expect("it starts threads");
         let done = match arguments.command {
             None => everything(&runtime),
@@ -396,7 +356,6 @@ mod command {
 }
 
 /// Whoever reads it may have had enough, as with `| head`.
-#[cfg(target_os = "linux")]
 fn print(text: &str) {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
@@ -404,24 +363,15 @@ fn print(text: &str) {
 }
 
 /// For programs to read, and that's all of it.
-#[cfg(target_os = "linux")]
 fn printed(value: &serde_json::Value) -> Result<std::process::ExitCode, String> {
     print(&format!("{value:#}\n"));
     Ok(std::process::ExitCode::SUCCESS)
 }
 
-#[cfg(target_os = "linux")]
 fn now() -> i64 {
     std::time::UNIX_EPOCH.elapsed().map_or(0, |elapsed| elapsed.as_secs().cast_signed())
 }
 
-#[cfg(target_os = "linux")]
 fn main() -> std::process::ExitCode {
     command::main()
-}
-
-#[cfg(not(target_os = "linux"))]
-fn main() {
-    eprintln!("hawk runs on Linux only, for now.");
-    std::process::exit(1);
 }

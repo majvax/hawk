@@ -12,10 +12,10 @@ use hawk_client::view::Update;
 use ratatui::crossterm::terminal::size;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::signal::unix::{SignalKind, signal};
 
 use crate::link::{Heard, Link, State};
 use crate::machines::clean;
+use crate::system::resizes;
 use crate::tty::{Tty, leave_key};
 
 mod op {
@@ -398,8 +398,9 @@ impl Terminal<'_> {
 
     /// Passes everything on, both ways.
     async fn pass(&mut self, id: &str) -> Stop {
-        let Ok(mut resized) = signal(SignalKind::window_change()) else {
-            return Stop::Ended(Ended::Failed("the terminal's size can't be followed".into()));
+        let mut resized = match resizes() {
+            Ok(resized) => resized,
+            Err(why) => return Stop::Ended(Ended::Failed(why)),
         };
         self.tty.set_raw(true);
         loop {

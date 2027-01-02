@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
@@ -29,7 +29,6 @@ use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Row, Table, TableState, Wrap};
 use serde::Deserialize;
 use serde_json::json;
-use tokio::signal::unix::{SignalKind, signal};
 
 use crate::change::{Change, Panel};
 use crate::kept;
@@ -298,8 +297,7 @@ fn operators(sees: OperatorsSee) -> String {
 
 /// Written for this user alone: whoever has it can add a machine.
 fn save(name: &str, text: &str) -> Result<(), String> {
-    let file = std::fs::File::options().write(true).create(true).truncate(true).mode(0o600).open(name);
-    file.and_then(|mut file| file.write_all(text.as_bytes())).map_err(|error| format!("{name}: {error}"))
+    crate::system::private_file(Path::new(name), false).and_then(|mut file| file.write_all(text.as_bytes())).map_err(|error| format!("{name}: {error}"))
 }
 
 /// Again after a fresh code, if it wants one and there's somebody to ask.
@@ -353,7 +351,7 @@ pub async fn add(link: &mut Link, place: Option<Place>, profile: &Profile, setup
     }
     eprintln!("\nWaiting for it. Ctrl+C stops waiting, and the code still works.");
 
-    let mut interrupted = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;
+    let mut interrupted = crate::system::interrupts()?;
     let left = u64::try_from(new.expires_at - now()).unwrap_or(HOUR).min(HOUR);
     let over = tokio::time::sleep(Duration::from_secs(left));
     tokio::pin!(over);

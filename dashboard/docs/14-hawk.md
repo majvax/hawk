@@ -2,21 +2,38 @@
 
 `hawk` is Hawk without a window: your machines and how they're doing, a terminal on each,
 scripts on many, and files to and from them, from the terminal you're in. It signs in to your
-relay like the dashboard and the app do. Use it on **your own computer**, for now on Linux.
+relay like the dashboard and the app do. Use it on **your own computer**, with Linux or Windows.
 
 ![hawk with five machines: their state, whose they are, their tags and their version, with the keys to use at the bottom](images/hawk.png)
 
 ## Install it
 
-It's one file, which runs on any Linux. Get `hawk-<version>-linux-x64` (or `-arm64`, for an ARM
-processor) from the [releases](https://github.com/majvax/hawk/releases), and put it where your
-terminal finds programs:
+It's one file, from the [releases](https://github.com/majvax/hawk/releases).
+
+### On Linux
+
+It runs on any. Get `hawk-<version>-linux-x64` (or `-arm64`, for an ARM
+processor), and put it where your terminal finds programs:
 
 ```
 install -D -m 755 hawk-*-linux-x64 ~/.local/bin/hawk
 ```
 
 If `hawk` isn't found then, open a new terminal, or add `~/.local/bin` to your `PATH`.
+
+### On Windows
+
+It needs Windows 10 or 11. Get `hawk-<version>-windows-x64.exe`, and in PowerShell, in the folder
+it's in, put it where your terminal finds programs. It needs no administrator:
+
+```powershell
+Move-Item hawk-*-windows-x64.exe $env:LOCALAPPDATA\Microsoft\WindowsApps\hawk.exe
+```
+
+It isn't signed with a certificate that Windows knows, so Windows may ask before it runs the first
+time: **More info**, then **Run anyway**.
+
+### Update or remove it
 
 `hawk update` [updates it](/docs/updates#hawk-in-a-terminal). To remove it, `hawk logout`, then delete
 the file.
@@ -32,8 +49,8 @@ certificate is its own, add its pin: `--pin …`. `hawk` can't use
 passkeys yet: if they're all your account has, enter a recovery code.
 
 You stay signed in until `hawk logout`, or until the session ends. The session and your
-account's key are kept in your computer's keyring, as the app keeps its own. Without a
-keyring they're forgotten when `hawk` ends. To keep them in a file that only you can read, set
+account's key are kept in your computer's keyring, as the app keeps its own; on Windows, in a
+file that only your account there can decrypt. Without a keyring they're forgotten when `hawk` ends. To keep them in a file that only you can read, set
 `HAWK_KEEP_IN` to its path.
 
 **Don't sign in on the relay's server.** Your account's key would be beside the relay, and
@@ -380,6 +397,8 @@ Updated 14 packages in 3.2 s
 | `--detach` | Ends once the machines have it, without waiting for the results. It says how to see them later |
 | `--json` | The results for programs |
 
+A script that was written on Windows runs on Linux too: how its lines end is set right on the way.
+
 `Ctrl+C` stops the script on the machines. If the connection drops, they go on, and `hawk` picks
 up where it was; it stops waiting for a machine that's gone for two minutes.
 
@@ -558,3 +577,5 @@ known is `null`.
 - What's for people, such as "Saved.", goes to standard error.
 - `hawk login` takes the password from its input when that isn't a terminal. `hawk shell` needs a
   terminal itself.
+- **In Windows PowerShell**, accents get lost between programs until you say that it's UTF-8:
+  `[Console]::OutputEncoding = $OutputEncoding = [Text.UTF8Encoding]::new()`.

@@ -42,6 +42,7 @@ ARTIFACTS = {
     "setup-linux-arm64": "hawk-setup-{v}-linux-arm64",
     "agent-linux-x64": "hawk-agent-{v}-linux-x64",
     "agent-linux-arm64": "hawk-agent-{v}-linux-arm64",
+    "hawk-windows-x64": "hawk-{v}-windows-x64.exe",
     "hawk-linux-x64": "hawk-{v}-linux-x64",
     "hawk-linux-arm64": "hawk-{v}-linux-arm64",
     "dashboard": "hawk-dashboard-{v}.tar.gz",

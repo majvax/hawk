@@ -382,7 +382,8 @@ impl Screen {
     }
 
     fn key(&mut self, key: KeyEvent) -> Effect {
-        if key.modifiers.contains(KeyModifiers::CONTROL) {
+        // With Alt it's AltGr, which types @ and the like on many keyboards.
+        if key.modifiers.contains(KeyModifiers::CONTROL) && !key.modifiers.contains(KeyModifiers::ALT) {
             return if key.code == KeyCode::Char('c') { Effect::Quit } else { Effect::None };
         }
         match self.popup.take() {
