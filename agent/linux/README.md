@@ -34,6 +34,8 @@ What each share may do, and what's on by default, is the same on both.
 | `src/screen/capture.rs` | Taking pictures while someone watches. |
 | `src/screen/ffmpeg.rs`, `flv.rs` | Encoding them. |
 | `src/screen/input.rs`, `inject.rs`, `keymap.rs` | The mouse and keyboard. |
+| `src/screen/clipboard.rs` | The clipboard. |
+| `src/pictures.rs` | Pictures on it, to viewers and from them. As in `agent/windows/service/clipboard_images.cpp`: change them together. |
 | `src/power.rs` | Locking, signing out, sleeping, restarting and shutting down, by logind. Only as the service: the tests' agents mustn't do it to your computer. |
 | `src/metrics/` | How busy the computer is, and has been: `read.rs` from `/proc` and `/sys`, `mod.rs` the history. |
 | `src/relay.rs` | Enrolling, and the connection. |
@@ -78,6 +80,15 @@ its config lets anyone use them, it says as each viewer joins.
 - **A keyframe or another bitrate is a new `ffmpeg`**, which takes about 60 ms.
 - **Two keyboards**: one with the desktop's own layout for keys and shortcuts,
   one with a layout made of the characters typed, for text.
+
+## The clipboard
+
+- **Whoever copied something is asked for it at each paste**, and takes it along when
+  they end. So the helper keeps what a viewer pasted until something else is copied,
+  whether or not anyone still watches.
+- **A paste is there before the next key is pressed**: the helper waits for the desktop.
+- **Only while someone watches** is it read, and every copy told only if the config says
+  `sync`.
 
 Closing a shell hangs up on it, as closing a terminal window does. What was
 started to outlive that (`nohup`, `tmux`) does, unlike on Windows.

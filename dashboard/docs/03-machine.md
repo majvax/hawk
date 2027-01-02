@@ -196,7 +196,7 @@ with a window.
 
 On Linux you get a **terminal**, **[files](#files)**, its
 [**analytics**](/docs/analytics), and on some desktops the **screen**, with the
-mouse and keyboard. There's no sound or clipboard yet. The agent is one program,
+mouse, keyboard and clipboard. There's no sound yet. The agent is one program,
 `hawk-agent`, which runs as a service, as on Windows.
 
 ![A Linux desktop in the app, with two terminals side by side](images/linux-screen.png)
@@ -221,8 +221,8 @@ mouse and keyboard. There's no sound or clipboard yet. The agent is one program,
    computer or a server (`--profile personal`, `--profile server`). Add `--shell on` or
    `--files on` to have only those, or turn them on later in its
    [config file](#its-config-file). With `--loosen-from-afar on`, you can turn
-   them on from the dashboard too. `--new-access`, `--system` and `--screens` are
-   there as well, as [on Windows](#from-a-terminal). What you leave out is as Hawk and
+   them on from the dashboard too. `--new-access`, `--system`, `--screens` and
+   `--clipboard` are there as well, as [on Windows](#from-a-terminal). What you leave out is as Hawk and
    your relay recommend, and it says what's looser than that.
 
 That's all: it runs now, and whenever the machine does. It needs systemd, which
@@ -273,7 +273,8 @@ They're off until you turn them on: `sudo ./hawk-agent install --files on`, or
 It needs:
 
 - **Hyprland, Sway** or another desktop with wlroots' protocols
-  (`wlr-screencopy`, `virtual-pointer` and `virtual-keyboard`). GNOME and KDE
+  (`wlr-screencopy`, `virtual-pointer`, `virtual-keyboard`, and `wlr-data-control` for
+  the clipboard). GNOME and KDE
   don't have them, and neither does X11: there you get the rest without it.
 - **`ffmpeg`** 5.1 or later, from your distribution. It encodes with the
   graphics card if it can, otherwise with the processor.
@@ -294,6 +295,8 @@ desktop by itself once you sign in, within 15 seconds.
 
 - **The sign-in screen isn't there**: it shows the desktop once somebody is
   signed in, and follows when another user takes over the screen.
+- **[The clipboard](/docs/using#clipboard)** is there while someone watches, for text and
+  pictures. What you pasted stays until something else is copied there, also after you leave.
 - **Several screens** are shown one at a time. *All displays* changes nothing
   yet.
 

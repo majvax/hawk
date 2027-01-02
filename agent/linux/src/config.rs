@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table};
 
+use crate::screen::clipboard::MOST_TEXT;
 use crate::state::write;
 
 /// A path or a command line.
@@ -118,6 +119,31 @@ const QUALITIES: &[&str] = &["auto", "low", "balanced", "high", "max"];
 
 /// In the order the dashboard shows them, a table at a time.
 const SETTINGS: &[Setting] = &[
+    Setting {
+        key: "clipboard.mode",
+        kind: Kind::Choice { default: "pull", of: &["off", "pull", "sync"] },
+        description: "What viewers may do with this machine's clipboard: off, pull (paste in, and read it when asked) \
+                      or sync (pull, plus every copy here is sent to them).",
+        live: true,
+        afar: Afar::Any,
+        broken: Some(Value::Text(String::new())), // which is off
+    },
+    Setting {
+        key: "clipboard.max_size",
+        kind: Kind::Number { default: MOST_TEXT as u64, min: 1, max: MOST_TEXT as u64, unit: "bytes" },
+        description: "The most text taken or sent at once.",
+        live: true,
+        afar: Afar::Any,
+        broken: None,
+    },
+    Setting {
+        key: "clipboard.images",
+        kind: Kind::Flag(true),
+        description: "Pictures too, not only text: copied images go as PNG, up to 8 MB each, the same ways text does.",
+        live: true,
+        afar: Afar::Any,
+        broken: None,
+    },
     Setting {
         key: "stream.quality",
         kind: Kind::Choice { default: "auto", of: QUALITIES },
@@ -354,6 +380,16 @@ fn find(key: &str) -> Option<&'static Setting> {
     SETTINGS.iter().find(|setting| setting.key == key)
 }
 
+/// What viewers may have of the clipboard, unless it's off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clipboard {
+    /// Every copy is sent to them.
+    pub sync: bool,
+    pub pictures: bool,
+    /// In bytes.
+    pub most_text: usize,
+}
+
 /// See [`Config::parts`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Parts {
@@ -361,6 +397,7 @@ pub struct Parts {
     pub scripts: bool,
     /// Where they are, and how large they may be.
     pub files: Option<(String, u64)>,
+    pub clipboard: Option<Clipboard>,
     pub history_days: Option<u32>,
 }
 
@@ -424,6 +461,16 @@ impl Config {
         self.text("displays.shareable") != "all"
     }
 
+    pub fn clipboard(&self) -> Option<Clipboard> {
+        let sync = match self.text("clipboard.mode") {
+            "sync" => true,
+            "pull" => false,
+            _ => return None,
+        };
+        let most_text = usize::try_from(self.number("clipboard.max_size")).unwrap_or(MOST_TEXT);
+        Some(Clipboard { sync, pictures: self.flag("clipboard.images"), most_text })
+    }
+
     pub fn files(&self) -> bool {
         self.flag("files.enabled")
     }
@@ -469,6 +516,7 @@ impl Config {
             shells: self.shells(),
             scripts: self.scripts(),
             files: self.files().then(|| (self.drop_folder().to_owned(), self.max_file_size())),
+            clipboard: self.clipboard(),
             history_days: self.history_days(),
         }
     }
@@ -957,6 +1005,7 @@ mod tests {
         let new = set_up(&relay, recommended(&Said::new()));
         assert!(!file.is_new() && looser(&new.chosen(), &Said::new()).is_empty());
         assert!(!new.shells() && new.relay() == Some(relay.clone()));
+        assert_eq!(new.clipboard(), Some(Clipboard { sync: false, pictures: true, most_text: 256 * 1024 }));
         assert!(!new.files() && new.drop_folder().is_empty() && new.max_file_size() == 1 << 30);
         assert!(set_up(&relay, on("shell.enabled")).scripts());
         assert!(file.set_up(&Wanted { settings: Said::from([("shell.enabled".into(), "?".into())]), ..Wanted::default() }).is_err());
@@ -995,10 +1044,15 @@ mod tests {
         }
         assert!(!load("[[shell]]\nenabled = true\n[[scripts]]\nenabled = 1\n").scripts());
         assert!(load("[[displays]]\nshareable = \"some\"\n").only_primary());
+        let sync = load("[[clipboard]]\nmode = \"sync\"\nmax_size = 9\nimages = false\n").clipboard();
+        assert_eq!(sync, Some(Clipboard { sync: true, pictures: false, most_text: 9 }));
+        for wrong in ["mode = \"on\"", "mode = \"sync\"\nmax_size = 262145", "images = 1"] {
+            assert_eq!(load(&format!("[[clipboard]]\n{wrong}\n")).clipboard(), None, "{wrong}");
+        }
         assert!(load("[[relay]]\nurl = \"https://relay.example.com\"\n").relay().is_none());
         // Nothing can be made of it, or of what it locks.
         let config = load("[[shell]\nenabled = true");
-        assert!(!config.shells() && config.only_primary());
+        assert!(!config.shells() && config.only_primary() && config.clipboard().is_none());
         for text in ["[[locked]]\nkeys = [\"shel.enabled\"]", "[[locked]]\nkeys = \"shell.enabled\"", "[[shel]]\nenabled = true", "x"] {
             let config = load(text);
             assert!(SETTINGS.iter().all(|setting| config.is_locked(setting)), "{text}");
@@ -1179,7 +1233,8 @@ mod tests {
         assert_eq!((&shown["writable"], &shown["saved"], &shown["error"]), (&json!(false), &json!(false), &json!("")));
         let settings = shown["settings"].as_array().unwrap();
         assert_eq!(settings.len(), SETTINGS.len());
-        assert_eq!((&settings[0]["value"], &settings[0]["default"], &settings[0]["apply"]), (&json!("high"), &json!("auto"), &json!("live")));
+        let quality = settings.iter().find(|setting| setting["key"] == "stream.quality").unwrap();
+        assert_eq!((&quality["value"], &quality["default"], &quality["apply"]), (&json!("high"), &json!("auto"), &json!("live")));
 
         let ask = json!({ "version": shown["version"], "changes": { "stream.quality": "low" } }).to_string();
         let running = Config::default();
@@ -1187,6 +1242,7 @@ mod tests {
         assert_eq!(file.change(ask.as_bytes(), by).unwrap().quality(), "low");
         let why = file.change(ask.as_bytes(), by).unwrap_err();
         assert!(why.contains("changed on the machine"));
-        assert_eq!(show(false, &why)["settings"][0]["value"], "low");
+        let quality = |shown: &Json| shown["settings"].as_array().unwrap().iter().find(|one| one["key"] == "stream.quality").unwrap()["value"].clone();
+        assert_eq!(quality(&show(false, &why)), "low");
     }
 }

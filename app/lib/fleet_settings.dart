@@ -81,8 +81,8 @@ const fleetOptions = <({String name, List<FleetOption> settings})>[
         ('sync', 'Every copy is sent to viewers'),
         ('pull', 'Paste in, and read when asked'),
         ('off', 'Off'),
-      ], hint: 'On Windows'),
-      FleetOption('clipboard.images', 'Copied pictures', _onOff, hint: 'On Windows'),
+      ]),
+      FleetOption('clipboard.images', 'Copied pictures', _onOff),
     ],
   ),
   (

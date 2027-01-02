@@ -1,6 +1,7 @@
 //! The screen of whoever is signed in. As a service the agent is root, and the
 //! desktop is the user's: a helper (helper.rs) started as them watches and
-//! controls it. Pictures are passed on as they are; all else is JSON.
+//! controls it. Pictures and what's copied are passed on as they are; all else
+//! is JSON.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -12,11 +13,14 @@ use tokio::time::{Instant, timeout};
 
 use crate::account::{Account, Accounts};
 use crate::helper::{self, json, read_frame, write_frame};
+use crate::screen::clipboard::{Clip, Rules};
 use crate::screen::input::Input;
 use crate::screen::{self, Display, Event, Local, Rate};
 
 const JSON: u8 = 0;
 const PICTURE: u8 = 1;
+/// What's on the clipboard, or is to be.
+const CLIP: u8 = 2;
 /// Between looks at who is signed in.
 const LOOK: Duration = Duration::from_secs(2);
 /// Before starting a helper that ended by itself again.
@@ -28,13 +32,17 @@ const FIRST_LOOK: Duration = Duration::from_secs(10);
 #[derive(Debug, Serialize, Deserialize)]
 enum Order {
     /// Which run it is comes back with all that's told of it.
-    Start { run: u64, display: Option<String>, only_primary: bool, rate: Rate },
+    Start { run: u64, display: Option<String>, only_primary: bool, rate: Rate, clipboard: Option<Rules> },
     Stop,
     Show(String),
     OnlyPrimary(bool),
     Rate(Rate),
     Keyframe,
     Act(Input, String),
+    /// A frame of its own.
+    #[serde(skip)]
+    Put(Clip),
+    ReadClipboard,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -88,7 +96,11 @@ impl Helper {
         let (alive, ended) = watch::channel(());
         tokio::spawn(async move {
             while let Some(order) = ordered.recv().await {
-                if write_frame(&mut to, JSON, &json(&order)).await.is_err() {
+                let (kind, frame) = match &order {
+                    Order::Put(clip) => (CLIP, clip.frame()),
+                    other => (JSON, json(other)),
+                };
+                if write_frame(&mut to, kind, &frame).await.is_err() {
                     break;
                 }
             }
@@ -126,6 +138,11 @@ fn heard(kind: u8, frame: Vec<u8>, there: &watch::Sender<Option<bool>>) -> Optio
         let number = |at: usize| u64::from_le_bytes(head[at..at + 8].try_into().expect("8 bytes"));
         let event = Event::Picture { keyframe: head[16] != 0, time: number(8).cast_signed(), data: data.to_vec() };
         return Some((number(0), event));
+    }
+    if kind == CLIP {
+        let (head, clip) = frame.split_first_chunk::<9>()?;
+        let run = u64::from_le_bytes(head[..8].try_into().expect("8 bytes"));
+        return Some((run, Event::Copied { pushed: head[8] != 0, clip: Clip::read(clip)? }));
     }
     match serde_json::from_slice(&frame).ok()? {
         Told::There(is) => {
@@ -200,12 +217,12 @@ impl Desk {
         self.there.borrow().unwrap_or(false)
     }
 
-    pub fn watch(&mut self, display: Option<String>, only_primary: bool, rate: Rate) -> Screen {
+    pub fn watch(&mut self, display: Option<String>, only_primary: bool, rate: Rate, clipboard: Option<Rules>) -> Screen {
         self.runs += 1;
         // One waits here, some in the pipe: more would only make what's
         // shown older.
         let (sender, events) = mpsc::channel(1);
-        let order = Order::Start { run: self.runs, display, only_primary, rate };
+        let order = Order::Start { run: self.runs, display, only_primary, rate, clipboard };
         let _ = self.asked.send(Asked::Start(order, self.runs, sender));
         Screen { asked: self.asked.clone(), events }
     }
@@ -225,6 +242,16 @@ impl Screen {
     /// spot is something else.
     pub fn act(&self, input: Input, display: &str) {
         self.order(Order::Act(input, display.to_owned()));
+    }
+
+    /// What's asked for after it finds it there.
+    pub fn put(&self, clip: Clip) {
+        self.order(Order::Put(clip));
+    }
+
+    /// Answered with [`Event::Copied`].
+    pub fn read_clipboard(&self) {
+        self.order(Order::ReadClipboard);
     }
 
     pub fn show(&self, display: String) {
@@ -285,6 +312,9 @@ fn told(run: u64, event: Event) -> (u8, Vec<u8>) {
             let head = [run.to_le_bytes(), time.to_le_bytes()].concat();
             return (PICTURE, [head.as_slice(), &[u8::from(keyframe)], &data].concat());
         }
+        Event::Copied { pushed, clip } => {
+            return (CLIP, [run.to_le_bytes().as_slice(), &[u8::from(pushed)], &clip.frame()].concat());
+        }
         Event::Displays(displays, shown) => Told::Displays(run, displays, shown),
         Event::Rate(rate) => Told::Rate(run, rate),
         Event::Failed(why) => Told::Failed(run, why),
@@ -306,8 +336,12 @@ async fn talk(
 ) {
     let (order, mut orders) = mpsc::unbounded_channel::<Order>();
     tokio::spawn(async move {
-        while let Some((_, frame)) = read_frame(&mut from).await {
-            if let Ok(known) = serde_json::from_slice(&frame)
+        while let Some((kind, frame)) = read_frame(&mut from).await {
+            let known = match kind {
+                CLIP => Clip::read(&frame).map(Order::Put),
+                _ => serde_json::from_slice(&frame).ok(),
+            };
+            if let Some(known) = known
                 && order.send(known).is_err()
             {
                 return;
@@ -339,8 +373,8 @@ async fn talk(
         tokio::select! {
             order = orders.recv() => match (order, &screen) {
                 (None, _) => return,
-                (Some(Order::Start { run, display, only_primary, rate }), _) => {
-                    screen = Some((run, Local::start(display, only_primary, rate)));
+                (Some(Order::Start { run, display, only_primary, rate, clipboard }), _) => {
+                    screen = Some((run, Local::start(display, only_primary, rate, clipboard)));
                 }
                 (Some(Order::Stop), _) => screen = None,
                 (Some(order), Some((_, screen))) => match order {
@@ -349,6 +383,8 @@ async fn talk(
                     Order::Rate(rate) => screen.set_rate(rate),
                     Order::Keyframe => screen.keyframe(),
                     Order::Act(input, display) => screen.act(input, &display),
+                    Order::Put(clip) => screen.put(clip).await,
+                    Order::ReadClipboard => screen.read_clipboard(),
                     Order::Start { .. } | Order::Stop => {}
                 },
                 (Some(_), None) => {}
@@ -393,6 +429,7 @@ mod tests {
             Event::Picture { keyframe: false, time: 1 << 40, data: Vec::new() },
             Event::Displays(vec![display.clone()], "DP-1".into()),
             Event::Rate(rate),
+            Event::Copied { pushed: true, clip: Clip::Text("é".into()) },
             Event::Failed("why".into()),
         ];
         let sent = tokio::spawn(async move {
@@ -415,7 +452,8 @@ mod tests {
         assert!(matches!(&seen[1], Event::Picture { keyframe: false, time: 0x100_0000_0000, data } if data.is_empty()));
         assert!(matches!(&seen[2], Event::Displays(all, shown) if *all == [display] && shown == "DP-1"));
         assert!(matches!(&seen[3], Event::Rate(same) if *same == rate));
-        assert!(matches!(&seen[4], Event::Failed(why) if why == "why"));
+        assert!(matches!(&seen[4], Event::Copied { pushed: true, clip: Clip::Text(text) } if text == "é"));
+        assert!(matches!(&seen[5], Event::Failed(why) if why == "why"));
 
         let act = Order::Act(Input::Hold { what: Held::Key(30), down: true }, "DP-1".into());
         let back: Order = serde_json::from_slice(&json(&act)).unwrap();
@@ -428,6 +466,7 @@ mod tests {
         assert!(read_frame(&mut [4, 0, 0, 0, 1, 0].as_slice()).await.is_none());
         let (tell, _there) = watch::channel(None);
         assert!(heard(PICTURE, vec![0; 16], &tell).is_none());
+        assert!(heard(CLIP, vec![0; 9], &tell).is_none());
         assert!(heard(JSON, b"{\"Failed\":3}".to_vec(), &tell).is_none());
     }
 
@@ -452,7 +491,7 @@ mod tests {
         let mut desk = Desk::start(Accounts::Service, false);
         desk.settle().await;
         assert!(!desk.is_there());
-        let mut screen = desk.watch(None, false, Rate { bitrate: 1, fps: 1 });
+        let mut screen = desk.watch(None, false, Rate { bitrate: 1, fps: 1 }, None);
         assert!(matches!(timeout(RETRY, screen.next_event()).await, Ok(Event::Failed(_))));
     }
 }

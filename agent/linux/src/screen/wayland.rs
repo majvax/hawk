@@ -3,7 +3,7 @@
 //! Hyprland, Sway and others like them, but not GNOME or KDE.
 
 use std::fs::File;
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -17,6 +17,7 @@ use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::{zwp_virtual_keyboa
 use wayland_protocols_wlr::screencopy::v1::client::{zwlr_screencopy_frame_v1, zwlr_screencopy_manager_v1};
 use wayland_protocols_wlr::virtual_pointer::v1::client::{zwlr_virtual_pointer_manager_v1, zwlr_virtual_pointer_v1};
 
+use super::clipboard::Seen;
 use super::ffmpeg::Turn;
 
 /// One of the desktop's screens.
@@ -51,6 +52,7 @@ pub struct State {
     pub taking: Taking,
     /// Its keyboard layout, the first it said: later ones may be ours.
     pub layout: Option<String>,
+    pub clipboard: Seen,
     has_keyboard: bool,
 }
 
@@ -129,6 +131,11 @@ impl Desktop {
 
     /// Hears what it says until `deadline`, or something it said.
     pub fn listen(&mut self, deadline: Instant) -> Result<(), String> {
+        self.listen_too(deadline, None)
+    }
+
+    /// Or until there's something in `other`.
+    pub fn listen_too(&mut self, deadline: Instant, other: Option<BorrowedFd>) -> Result<(), String> {
         if self.queue.dispatch_pending(&mut self.state).map_err(lost)? > 0 {
             return Ok(());
         }
@@ -137,12 +144,12 @@ impl Desktop {
         let wait = deadline.saturating_duration_since(Instant::now());
         let wait = Timespec { tv_sec: i64::try_from(wait.as_secs()).unwrap_or(1), tv_nsec: wait.subsec_nanos().into() };
         let socket = reading.connection_fd();
-        let ready = match poll(&mut [PollFd::new(&socket, PollFlags::IN)], Some(&wait)) {
-            Ok(ready) => ready,
-            Err(rustix::io::Errno::INTR) => 0,
+        let mut all: Vec<_> = [Some(socket), other].into_iter().flatten().map(|one| PollFd::from_borrowed_fd(one, PollFlags::IN)).collect();
+        match poll(&mut all, Some(&wait)) {
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
             Err(error) => return Err(lost(error)),
-        };
-        if ready > 0 {
+        }
+        if !all[0].revents().is_empty() {
             reading.read().map_err(lost)?;
             self.queue.dispatch_pending(&mut self.state).map_err(lost)?;
         }

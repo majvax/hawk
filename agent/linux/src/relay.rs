@@ -28,9 +28,11 @@ use crate::access::{Access, Admission, unix_seconds};
 use crate::account::{Accounts, As};
 use crate::config::{Config, Editor, Parts};
 use crate::desk::{Desk, Screen};
-use crate::hub::{self, Allows, Channel, Command, Hub, Message};
+use crate::hub::{self, Allows, Channel, ClipboardAsked, Command, Hub, Message};
 use crate::metrics::{self, Lists, Metrics};
+use crate::pictures::{self, Pictures};
 use crate::power;
+use crate::screen::clipboard::{Clip, Rules};
 use crate::screen::input::{self, Held, Input};
 use crate::screen::{Event, Rate};
 use crate::scripts::{self, Scripts};
@@ -366,6 +368,9 @@ struct Views {
     rate: Rate,
     display: Option<String>,
     only_primary: bool,
+    /// None where it's off.
+    clipboard: Option<Rules>,
+    pictures: Pictures,
     held: HashMap<u64, BTreeSet<Held>>,
     /// Who gets each new sample.
     counting: HashSet<u64>,
@@ -381,7 +386,9 @@ fn preset(name: &str) -> Option<(&'static str, Rate)> {
 
 impl Views {
     fn new(screen: bool, metrics: bool, config: &Config, lists: Lists, checked: UnboundedSender<Checked>) -> Self {
-        let allows = Allows { screen, metrics, shells: config.shells(), files: config.files() };
+        // It's the desktop's.
+        let clipboard = config.clipboard().filter(|_| screen);
+        let allows = Allows { screen, metrics, shells: config.shells(), files: config.files(), clipboard };
         let (preset, rate) = preset(config.quality()).unwrap_or(PRESETS[0]);
         Self {
             hub: Hub::new(allows),
@@ -396,6 +403,8 @@ impl Views {
             rate,
             display: None,
             only_primary: config.only_primary(),
+            clipboard: clipboard.map(|shared| Rules { sync: shared.sync, pictures: shared.pictures }),
+            pictures: Pictures::default(),
             held: HashMap::new(),
             counting: HashSet::new(),
             lists,
@@ -412,7 +421,7 @@ impl Views {
             self.failed = None;
         } else if self.screen.is_none() && self.failed.is_none_or(|when| when.elapsed() > RETRY_SCREEN) {
             tracing::info!("the screen is being watched");
-            self.screen = Some(desk.watch(self.display.clone(), self.only_primary, self.rate));
+            self.screen = Some(desk.watch(self.display.clone(), self.only_primary, self.rate, self.clipboard));
         }
     }
 
@@ -455,6 +464,12 @@ impl Views {
             }
         }
         screen.act(input, &display);
+    }
+
+    /// They aren't here any more.
+    fn forget(&mut self, viewer: u64) {
+        self.pictures.drop_viewer(viewer);
+        self.let_go(viewer);
     }
 
     /// Lets go of what only this viewer held down, who is gone or may no
@@ -739,6 +754,7 @@ impl Agent {
                         self.take_what_waits(&mut views.hub, &mut link).await?;
                     }
                     views.attend(&mut self.desk);
+                    views.pictures.tick();
                     if views.hub.is_empty() && self.desk.is_there() != screen {
                         return Err(Ended::Changed);
                     }
@@ -772,7 +788,7 @@ impl Agent {
                     self.keep_notes();
                 }
                 self.drop_viewer(viewer);
-                views.let_go(viewer);
+                views.forget(viewer);
                 rekey(views, link).await
             }
             Command::FleetChanges { changes, more } => {
@@ -921,6 +937,56 @@ impl Agent {
                 tracing::info!("viewer {viewer} asked for {action:?}{}", if allowed { "" } else { ", which they may not" });
                 if allowed { self.power(action, link).await } else { Ok(()) }
             }
+            Command::Clipboard { viewer, sealed } => {
+                let (Some(asked), Some(who)) = (hub.open_clipboard(viewer, &sealed), self.now(hub, viewer)) else {
+                    return Ok(());
+                };
+                let Some(screen) = &views.screen else { return Ok(()) };
+                match asked {
+                    ClipboardAsked::Read if who.may(may::CLIPBOARD_READ) => {
+                        tracing::info!("viewer {viewer} asked for the clipboard");
+                        hub.await_clipboard(viewer);
+                        screen.read_clipboard();
+                    }
+                    ClipboardAsked::Put(text) if who.may(may::CLIPBOARD_PASTE) => {
+                        tracing::info!("viewer {viewer} set the clipboard ({} bytes)", text.len());
+                        // As lines end here, wherever it was copied.
+                        screen.put(Clip::Text(text.replace("\r\n", "\n")));
+                    }
+                    _ => tracing::warn!("viewer {viewer} may not do that with the clipboard"),
+                }
+                Ok(())
+            }
+            Command::ClipboardImage { viewer, sealed } => {
+                let Some(answer) = hub.open(viewer, Channel::Picture, &sealed) else { return Ok(()) };
+                let may_read = self.now(hub, viewer).is_some_and(|who| who.may(may::CLIPBOARD_READ));
+                match answer.op {
+                    pictures::op::HELLO => hub.take_pictures(viewer),
+                    pictures::op::ACK if !may_read => views.pictures.drop_viewer(viewer),
+                    pictures::op::ACK | pictures::op::CANCEL => {
+                        let more = views.pictures.on_answer(viewer, &answer);
+                        return send_pictures(link, hub, more).await;
+                    }
+                    _ => {}
+                }
+                Ok(())
+            }
+            Command::ClipboardImagePut { viewer, sealed } => {
+                let Some(chunk) = hub.open(viewer, Channel::PicturePut, &sealed) else { return Ok(()) };
+                let refusal = match &views.screen {
+                    None => Some("the machine's clipboard isn't reachable right now"),
+                    Some(_) => hub.refuses_pictures(viewer),
+                };
+                let (answer, whole) = views.pictures.receive(viewer, chunk, refusal);
+                let done = whole.map(|(id, png)| {
+                    tracing::info!("viewer {viewer} put a picture on the clipboard ({} bytes)", png.len());
+                    if let Some(screen) = &views.screen {
+                        screen.put(Clip::Picture(png));
+                    }
+                    pictures::done(viewer, &id)
+                });
+                send_pictures(link, hub, answer.into_iter().chain(done)).await
+            }
             Command::ConfigGet { viewer, sealed } => {
                 if self.opened(hub, viewer, may::CONFIG_SEE, &sealed, hub::CONFIG_GET).is_none() {
                     return Ok(());
@@ -1006,7 +1072,7 @@ impl Agent {
         link.say(&answer).await?;
         if refused {
             self.drop_viewer(viewer);
-            views.let_go(viewer);
+            views.forget(viewer);
             rekey(views, link).await?;
         } else if let Some(screen) = &views.screen {
             screen.keyframe();
@@ -1073,7 +1139,7 @@ impl Agent {
         let (refused, fewer) = views.hub.turn_away(&self.access, now);
         for (viewer, rejection) in &refused {
             self.drop_viewer(*viewer);
-            views.let_go(*viewer);
+            views.forget(*viewer);
             link.say(rejection).await?;
         }
         let holding: Vec<u64> = views.held.keys().copied().collect();
@@ -1122,6 +1188,7 @@ async fn on_screen(event: Event, views: &mut Views, link: &mut Link) -> Result<(
             link.say(&json!({ "type": "displays", "displays": displays, "current": current })).await
         }
         Event::Rate(rate) => link.say(&quality(views.preset, rate)).await,
+        Event::Copied { pushed, clip } => on_copied(&clip, pushed, views, link).await,
         Event::Failed(why) => {
             tracing::warn!("the screen can't be shown: {why}");
             views.screen = None;
@@ -1129,6 +1196,40 @@ async fn on_screen(event: Event, views: &mut Views, link: &mut Link) -> Result<(
             Ok(())
         }
     }
+}
+
+/// Gives those who may what's on the clipboard.
+async fn on_copied(clip: &Clip, pushed: bool, views: &mut Views, link: &mut Link) -> Result<(), Ended> {
+    for (viewer, takes_pictures) in views.hub.clipboard_readers(pushed) {
+        let pictures = match clip {
+            Clip::Picture(png) if takes_pictures => {
+                tracing::info!("viewer {viewer} gets the picture on the clipboard ({} bytes)", png.len());
+                views.pictures.send(viewer, Arc::clone(png), pushed)
+            }
+            Clip::TooLarge if takes_pictures => vec![pictures::skipped(viewer, pushed)],
+            _ => {
+                let text = if let Clip::Text(text) = clip { text } else { "" };
+                // That there's nothing is only said to who asked.
+                if pushed && text.is_empty() {
+                    continue;
+                }
+                if let Some(said) = views.hub.seal_clipboard(viewer, pushed, text) {
+                    tracing::info!("viewer {viewer} gets the clipboard ({} bytes)", text.len());
+                    link.say(&said).await?;
+                }
+                continue;
+            }
+        };
+        send_pictures(link, &mut views.hub, pictures).await?;
+    }
+    Ok(())
+}
+
+async fn send_pictures(link: &mut Link, hub: &mut Hub, replies: impl IntoIterator<Item = Reply>) -> Result<(), Ended> {
+    for (viewer, message) in replies {
+        send(link, hub, pictures::channel(&message), [(viewer, message)]).await?;
+    }
+    Ok(())
 }
 
 async fn next_notice(noticed: &mut Option<watch::Receiver<()>>) {

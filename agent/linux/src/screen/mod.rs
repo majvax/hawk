@@ -1,8 +1,9 @@
 //! This computer's screen: pictures of it, and the pointer and keyboard.
 //! Each has a thread and a connection to the desktop of its own, so that a
-//! slow picture never holds up a key.
+//! slow picture never holds up a key. So has the clipboard (clipboard.rs).
 
 mod capture;
+pub mod clipboard;
 mod ffmpeg;
 mod flv;
 mod inject;
@@ -16,6 +17,7 @@ use std::thread;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{Receiver, channel as events_channel};
 
+use clipboard::{Clip, Clipboard, Rules};
 pub use ffmpeg::Rate;
 use inject::Action;
 
@@ -40,6 +42,8 @@ pub enum Event {
     Displays(Vec<Display>, String),
     /// What it's encoded at now.
     Rate(Rate),
+    /// What's on the clipboard: as it was asked for, or because it was copied.
+    Copied { pushed: bool, clip: Clip },
     /// It can't go on.
     Failed(String),
 }
@@ -63,17 +67,23 @@ pub fn is_there() -> Result<(), String> {
 pub struct Local {
     orders: Sender<Order>,
     actions: Sender<Action>,
+    /// None where it's off.
+    clipboard: Option<Clipboard>,
     events: Receiver<Event>,
     /// The one shown, as far as was heard.
     shown: String,
 }
 
 impl Local {
-    pub fn start(display: Option<String>, only_primary: bool, rate: Rate) -> Self {
+    pub fn start(display: Option<String>, only_primary: bool, rate: Rate, clipboard: Option<Rules>) -> Self {
         let (sender, events) = events_channel(WAITING);
         let (orders, to_capture) = channel();
         let (actions, to_inject) = channel();
         let failures = sender.clone();
+        let clipboard = clipboard.and_then(|rules| {
+            let started = Clipboard::start(rules, sender.clone());
+            started.inspect_err(|why| tracing::warn!("the clipboard can't be used: {why}")).ok()
+        });
         thread::spawn(move || {
             let ended = capture::Capture::new(display, only_primary, rate, sender.clone()).and_then(|capture| capture.run(&to_capture));
             if let Err(why) = ended {
@@ -86,7 +96,7 @@ impl Local {
                 let _ = failures.blocking_send(Event::Failed(why));
             }
         });
-        Self { orders, actions, events, shown: String::new() }
+        Self { orders, actions, clipboard, events, shown: String::new() }
     }
 
     /// Dropping the future loses nothing.
@@ -112,6 +122,20 @@ impl Local {
             return;
         }
         let _ = self.actions.send(Action::Do(input));
+    }
+
+    /// Done once it's there, so that a key pressed after it pastes it.
+    pub async fn put(&self, clip: Clip) {
+        if let Some(clipboard) = &self.clipboard {
+            clipboard.put(clip).await;
+        }
+    }
+
+    /// Answered with [`Event::Copied`].
+    pub fn read_clipboard(&self) {
+        if let Some(clipboard) = &self.clipboard {
+            clipboard.read();
+        }
     }
 
     pub fn show(&self, display: String) {

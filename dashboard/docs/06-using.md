@@ -290,7 +290,7 @@ it, with enough swap.
 Under **More ▾**, while the screen shows:
 
 - **Paste my clipboard to the machine** sends text or a picture from your
-  computer to the machine's clipboard (needs control). Then press `Ctrl+V`
+  computer to the machine's clipboard (needs *Paste into it*). Then press `Ctrl+V`
   on the machine. If your browser won't hand over your clipboard, a box
   appears to paste the text into.
 - **Copy the machine's clipboard to mine** reads it onto your computer:

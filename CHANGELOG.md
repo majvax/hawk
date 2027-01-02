@@ -326,6 +326,8 @@ Each release's section becomes its release notes (see
   to `hawk-setup.exe` and the setup window offers to use it, naming the relay
   first; in a script, `--setup-file FILE`. Your browser makes the file, so
   the relay still never sees the code.
+- **The clipboard of Linux machines.** Copy and paste text and pictures between you and a machine with
+  Hyprland, Sway or a desktop like them, as on Windows, with the same settings.
 - **Power for Linux machines.** Lock one, sign out, restart it, turn it off or have it sleep, from the
   dashboard, the app and `hawk power`, as on Windows. Once awake, a Linux machine is back online at once.
 - **Linux machines.** Run the new `hawk-agent` on one and it's in your
