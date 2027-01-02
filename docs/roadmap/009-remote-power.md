@@ -12,7 +12,10 @@ hibernate (a PC with Modern Standby can't be put to sleep), and ends its
 connection before any sleep, so it's offline at once and connects anew when
 it wakes. Lock is a disconnect of the
 console session (`WTSDisconnectSession`), which the service can do
-without going through the helper. The original plan:
+without going through the helper. On Linux, logind does
+it (`agent/linux/src/power.rs`), only for the installed service. Where a program
+blocks it and logind wants a password, as since systemd 257, systemd is asked
+itself. The original plan:
 
 The usual reason to still need someone physically at the machine is that it
 needs a restart, or it's off.

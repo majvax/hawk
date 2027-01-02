@@ -210,7 +210,15 @@ impl Accounts {
     pub fn at_the_screen(&self) -> Option<u32> {
         match self {
             Self::Own(account) => Some(account.uid),
-            Self::Service => signed_in(Path::new(LOGIND)),
+            Self::Service => signed_in(Path::new(LOGIND)).map(|(_, uid)| uid),
+        }
+    }
+
+    /// Theirs at the screen, by logind's name for it.
+    pub fn session(&self) -> Option<String> {
+        match self {
+            Self::Own(_) => None,
+            Self::Service => signed_in(Path::new(LOGIND)).map(|(session, _)| session),
         }
     }
 
@@ -290,19 +298,20 @@ fn first_persons(defs: &str) -> u32 {
     said.unwrap_or(1000)
 }
 
-/// The number of the user whose session is the one shown on this computer's
-/// screen. Not the sign-in screen's own.
-fn signed_in(logind: &Path) -> Option<u32> {
+/// The session shown on this computer's screen, and the number of its user. Not
+/// the sign-in screen's own.
+fn signed_in(logind: &Path) -> Option<(String, u32)> {
     let read = |file: PathBuf| -> Option<BTreeMap<String, String>> {
         let text = std::fs::read_to_string(file).ok()?;
         Some(text.lines().filter_map(|line| line.split_once('=')).map(|(key, value)| (key.into(), value.into())).collect())
     };
     let seat = read(logind.join("seats/seat0"))?;
-    let session = seat.get("ACTIVE").filter(|id| !id.is_empty() && !id.contains('/'))?;
-    let session = read(logind.join("sessions").join(session))?;
+    let id = seat.get("ACTIVE").filter(|id| !id.is_empty() && !id.contains('/'))?;
+    let session = read(logind.join("sessions").join(id))?;
     // "user", "user-light" and so on; others are "greeter" and "lock-screen".
     session.get("CLASS").filter(|class| class.starts_with("user"))?;
-    session.get("UID")?.parse().ok().filter(|uid| *uid != 0)
+    let uid = session.get("UID")?.parse().ok().filter(|uid| *uid != 0)?;
+    Some((id.clone(), uid))
 }
 
 #[cfg(test)]
@@ -343,7 +352,7 @@ pub mod tests {
         write("seats/seat0", "# private\nIS_SEAT0=1\nACTIVE=3\nACTIVE_UID=1000\nSESSIONS=c1 3\n");
         assert_eq!(signed_in(&scratch.0), None);
         write("sessions/3", "UID=1000\nCLASS=user\nTYPE=wayland\nSTATE=active\n");
-        assert_eq!(signed_in(&scratch.0), Some(1000));
+        assert_eq!(signed_in(&scratch.0), Some(("3".into(), 1000)));
         // The sign-in screen has a session too, and root isn't for viewers.
         write("sessions/3", "UID=969\nCLASS=greeter\n");
         assert_eq!(signed_in(&scratch.0), None);
