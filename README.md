@@ -39,6 +39,7 @@ dashboard, or in [dashboard/docs](dashboard/docs).
    * **Arch Linux:** download the release's `PKGBUILD` into an empty folder, then `makepkg -si`. pacman updates it with the next release's `PKGBUILD`.
    * **Other Linux:** `hawk-app-<version>-linux-x64.AppImage`: `chmod +x` and run it. It shows screens with your system's FFmpeg (`ffmpeg`), and GTK 3.
    * **Android** 8 or later: open `hawk-app-<version>-android-arm64.apk` on the phone, and let the app you opened it from install others.
+5. **From a terminal** (optional), on Linux: `hawk-<version>-linux-x64` (or `-arm64`) is [`hawk`](dashboard/docs/14-hawk.md), which does what the dashboard does but for the screen. `install -D -m 755 hawk-*-linux-x64 ~/.local/bin/hawk`, then `hawk login relay.example.com`. `hawk update` updates it.
 
 Releases aren't signed with a Windows code-signing certificate, so SmartScreen warns on the first run. What protects the install is hawk-setup's own check: everything it installs must match a manifest signed with the project's key (`minisign.pub`).
 

@@ -88,8 +88,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      - name: Relay, hawk-setup and hawk-agent, static
-        run: cargo build --locked --release --target ${{ matrix.target }} -p hawk-relay -p hawk-setup -p hawk-agent
+      - name: Relay, hawk-setup, hawk-agent and hawk, static
+        run: cargo build --locked --release --target ${{ matrix.target }} -p hawk-relay -p hawk-setup -p hawk-agent -p hawk-cli
       - uses: actions/download-artifact@v4
         with:
           name: dashboard-dist
@@ -105,6 +105,8 @@ jobs:
           tar -C package -czf "out/hawk-relay-$VERSION-linux-${{ matrix.arch }}.tar.gz" hawk-relay hawk-setup dashboard website
           cp package/hawk-setup "out/hawk-setup-$VERSION-linux-${{ matrix.arch }}"
           cp target/${{ matrix.target }}/release/hawk-agent "out/hawk-agent-$VERSION-linux-${{ matrix.arch }}"
+          cp target/${{ matrix.target }}/release/hawk "out/hawk-$VERSION-linux-${{ matrix.arch }}"
+          "out/hawk-$VERSION-linux-${{ matrix.arch }}" --version
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux-${{ matrix.arch }}

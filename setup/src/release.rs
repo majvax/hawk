@@ -55,33 +55,18 @@ impl Source {
     }
 
     pub fn resolve(&self, report: &Report) -> Result<Release, String> {
-        let feed = self.feed().or_else(|error| match &self.from {
-            // A folder still needs a key to check it against, but not a URL.
-            Some(_) if !self.public_key.is_empty() || hawk_update::DEFAULT_PUBLIC_KEY.is_some() => Ok(Feed {
-                url: String::new(),
-                public_key: if self.public_key.is_empty() {
-                    hawk_update::DEFAULT_PUBLIC_KEY.unwrap_or_default().to_owned()
-                } else {
-                    self.public_key.clone()
-                },
-                channel: self.channel,
-            }),
-            _ => Err(error),
-        })?;
         let manifest = match &self.from {
             Some(folder) => {
-                let name = format!("hawk-{}.json", self.channel.as_str());
                 report.detail(format!("Reading the release in {}", folder.display()));
-                let body = std::fs::read(folder.join(&name)).map_err(|error| format!("{name}: {error}"))?;
-                let signature = std::fs::read_to_string(folder.join(format!("{name}.minisig")))
-                    .map_err(|error| format!("{name}.minisig: {error}"))?;
-                feed.verify(&body, &signature).map_err(|error| error.to_string())?
+                Feed::of_a_folder(&self.public_key, self.channel).and_then(|feed| feed.read(folder))
             }
             None => {
+                let feed = self.feed()?;
                 report.detail(format!("Checking {}", feed.manifest_url()));
-                feed.fetch().map_err(|error| error.to_string())?
+                feed.fetch()
             }
-        };
+        }
+        .map_err(|error| error.to_string())?;
         report.detail(format!("Release {} ({}), signature verified", manifest.version, manifest.channel.as_str()));
         Ok(Release { manifest, from: self.from.clone() })
     }
@@ -91,7 +76,7 @@ impl Release {
     /// Fetches artifact `name` into `directory`, checked against the manifest.
     pub fn fetch(&self, name: &str, directory: &Path, report: &Report) -> Result<PathBuf, String> {
         let artifact = self.manifest.artifact(name).map_err(|error| error.to_string())?;
-        let file_name = artifact.url.rsplit('/').next().filter(|file| !file.is_empty()).unwrap_or(name).to_owned();
+        let file_name = Some(artifact.file_name()).filter(|file| !file.is_empty()).unwrap_or(name).to_owned();
         let saved = match &self.from {
             Some(folder) => hawk_update::copy_local(artifact, &folder.join(&file_name), directory, &file_name),
             None => {

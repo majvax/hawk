@@ -6,7 +6,7 @@
 For each channel the release goes to (a plain version: stable and beta; one
 with a suffix like -rc.1: beta only) this writes, into the same folder:
 
-  hawk-<channel>.json   what hawk-setup and the app read: every artifact with its
+  hawk-<channel>.json   what hawk-setup, the app and hawk read: every artifact with its
                         SHA-256 and size. Signed later, offline, by
                         release-sign.py: the one signature covers them all.
 
@@ -42,6 +42,8 @@ ARTIFACTS = {
     "setup-linux-arm64": "hawk-setup-{v}-linux-arm64",
     "agent-linux-x64": "hawk-agent-{v}-linux-x64",
     "agent-linux-arm64": "hawk-agent-{v}-linux-arm64",
+    "hawk-linux-x64": "hawk-{v}-linux-x64",
+    "hawk-linux-arm64": "hawk-{v}-linux-arm64",
     "dashboard": "hawk-dashboard-{v}.tar.gz",
 }
 

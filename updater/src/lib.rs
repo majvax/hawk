@@ -118,6 +118,13 @@ pub struct Artifact {
     pub size: u64,
 }
 
+impl Artifact {
+    /// What it's called in the release.
+    pub fn file_name(&self) -> &str {
+        self.url.rsplit('/').next().unwrap_or_default()
+    }
+}
+
 /// What a feed announces: the newest release on a channel.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Manifest {
@@ -175,6 +182,26 @@ impl Feed {
             return Err(Error::NotConfigured("release signing key"));
         }
         Ok(Self { url: url.to_owned(), public_key: public_key.to_owned(), channel })
+    }
+
+    /// For a downloaded release: it needs a key to check it against, but no URL.
+    pub fn of_a_folder(public_key: &str, channel: Channel) -> Result<Self, Error> {
+        let public_key = if public_key.trim().is_empty() { DEFAULT_PUBLIC_KEY.unwrap_or("") } else { public_key.trim() };
+        if public_key.is_empty() {
+            return Err(Error::NotConfigured("release signing key"));
+        }
+        Ok(Self { url: String::new(), public_key: public_key.to_owned(), channel })
+    }
+
+    /// The channel's manifest in `folder`, held to the same standard as one
+    /// that's fetched.
+    pub fn read(&self, folder: &Path) -> Result<Manifest, Error> {
+        let name = format!("hawk-{}.json", self.channel.as_str());
+        let missing = |name: &str, error: std::io::Error| std::io::Error::new(error.kind(), format!("{name}: {error}"));
+        let body = fs::read(folder.join(&name)).map_err(|error| missing(&name, error))?;
+        let name = format!("{name}.minisig");
+        let signature = fs::read_to_string(folder.join(&name)).map_err(|error| missing(&name, error))?;
+        self.verify(&body, &signature)
     }
 
     pub fn manifest_url(&self) -> String {
@@ -295,6 +322,18 @@ fn save_checked(mut reader: impl Read, artifact: &Artifact, directory: &Path, na
     }
     fs::rename(&partial, &target)?;
     Ok(target)
+}
+
+/// Puts a program where another is, at once: the one that's running goes on
+/// with the file it has open.
+pub fn replace(new: &Path, old: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(old).map_or(0o755, |file| file.permissions().mode() | 0o100);
+        fs::set_permissions(new, fs::Permissions::from_mode(mode))?;
+    }
+    fs::rename(new, old)
 }
 
 /// SHA-256 of a file, lowercase hex.
