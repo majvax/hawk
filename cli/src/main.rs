@@ -84,6 +84,8 @@ mod times;
 mod tty;
 #[cfg(target_os = "linux")]
 mod ui;
+#[cfg(target_os = "linux")]
+mod update;
 
 #[cfg(target_os = "linux")]
 mod command {
@@ -95,7 +97,7 @@ mod command {
     use crate::link::Link;
     use crate::machines::{clean, find, no_terminal, table, to_json};
     use crate::shell::{self, Ended, Wanted};
-    use crate::{account, add, files, fleet, groups, history, kept, machine, now, relay, run, schedules, screen, setup_files, sharing};
+    use crate::{account, add, files, fleet, groups, history, kept, machine, now, relay, run, schedules, screen, setup_files, sharing, update};
 
     #[derive(Parser)]
     #[command(name = "hawk", version, about = "Your machines, from a terminal", long_about = None)]
@@ -141,8 +143,10 @@ mod command {
         Set(machine::Set),
         /// Lock, restart or shut down a machine, or have it sleep
         Power(machine::Power),
-        /// Install the newer Hawk a machine was offered, and wait until it's back with it
-        Update(machine::Updating),
+        /// Update hawk itself, or with a name, the Hawk of a machine
+        ///
+        /// A machine is waited for until it's back with the new version.
+        Update(update::Wanted),
         /// Add a machine: makes the code to install it with, and waits for it
         ///
         /// The machine's key is checked against the code before it goes in the fleet.
@@ -254,6 +258,7 @@ mod command {
         let runtime = tokio::runtime::Runtime::new().expect("it starts threads");
         let done = match arguments.command {
             None => everything(&runtime),
+            Some(Task::Update(wanted)) if wanted.machine.is_none() => update::itself(&wanted),
             Some(Task::Relay { task: None }) => the_relay(&runtime),
             Some(task) => runtime.block_on(one(task)),
         };
@@ -334,7 +339,11 @@ mod command {
             Task::Settings(wanted) => return with_link(async |link| machine::settings(link, wanted).await).await,
             Task::Set(wanted) => return with_link(async |link| machine::set(link, wanted).await).await,
             Task::Power(wanted) => return with_link(async |link| machine::power(link, wanted).await).await,
-            Task::Update(wanted) => return with_link(async |link| machine::update(link, wanted).await).await,
+            Task::Update(update::Wanted { machine: Some(name), yes, .. }) => {
+                return with_link(async |link| machine::update(link, &name, yes).await).await;
+            }
+            // By `main`, as it waits for no one else.
+            Task::Update(_) => {}
             Task::Add(wanted) => return with_link(async |link| add::run(link, wanted).await).await,
             Task::Access(wanted) => return with_link(async |link| sharing::look(link, wanted).await).await,
             Task::Share(wanted) => return with_link(async |link| sharing::give(link, wanted).await).await,

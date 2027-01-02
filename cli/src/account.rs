@@ -41,7 +41,7 @@ pub fn incompatible(how: Compatibility) -> Option<&'static str> {
     match how {
         Compatibility::Same => None,
         Compatibility::RelayTooOld => Some("the relay is older than this hawk: it has to be updated first"),
-        Compatibility::RelayTooNew => Some("the relay is newer than this hawk: update hawk"),
+        Compatibility::RelayTooNew => Some("the relay is newer than this hawk: run `hawk update`"),
     }
 }
 

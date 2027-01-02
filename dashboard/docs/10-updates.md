@@ -13,6 +13,7 @@ signed one, is never installed over a newer one.
 |---|---|---|
 | Agent, on Windows | `hawk-setup` (installed beside it) checks once a day, and installs when the policy says so or when you press **Update** in the dashboard. If the new agent doesn't come back up, it rolls back. | `[[update]]` in `C:\ProgramData\HawkAgent\config.toml` |
 | Relay and dashboard | A daily systemd timer runs `hawk-setup update relay`. The database is backed up before each update, and the previous version and database come back if the new relay doesn't answer `/healthz`. | `/etc/hawk/update.toml` |
+| `hawk`, in a terminal | Its full window says when a new version is out, and `hawk update` installs it. See [hawk in a terminal](#hawk-in-a-terminal). | |
 | App | It looks when it starts, then once a day. On Windows, on Android and as an AppImage it installs updates itself, without an administrator. Installed from the `PKGBUILD`, it says an update is out and pacman installs it (each release has a new `PKGBUILD`). See [The app](#the-app). | The app's **Settings → App updates** |
 
 ## Policies
@@ -78,6 +79,23 @@ never closes itself while you're using it.
 
 Android only takes a version signed with the same key as the one you have. A
 test build isn't: uninstall it first, and sign in again.
+
+## hawk in a terminal
+
+`hawk update`, with no machine's name, updates [`hawk`](/docs/hawk) itself. It fetches the new version,
+checks it, and only replaces the one you have once the new one runs on your computer. You stay signed in.
+
+![The full window of hawk. At the bottom it says that hawk 1.1.0 is out, and to quit and run hawk update](images/hawk-update.png)
+
+| | |
+|---|---|
+| `hawk update --check` | Only says whether there's a newer one |
+| `hawk update --channel beta` | Gets a release candidate. It then stays on beta until the next stable release |
+| `hawk update --from FOLDER` | Takes it from a folder with a downloaded release, for a computer without internet: `hawk-stable.json` and its `.minisig` from the release feed, and the file for your computer |
+
+If it's in a folder that's not yours, such as `/usr/local/bin`, run it with `sudo`. `hawk` looks for a new
+version each time its full window opens, and never as part of a command. To have it not look, set
+`HAWK_LOOK_FOR_UPDATES=off`.
 
 ## Channels
 

@@ -2,7 +2,7 @@
 
 `hawk-update` is the library that finds, verifies and downloads Hawk
 releases. `hawk-setup` uses it for every install and update, and the
-[app](../app/README.md) for its own.
+[app](../app/README.md) and [`hawk`](../cli/README.md) for their own.
 
 - **A feed** is a JSON manifest per channel (`hawk-stable.json`,
   `hawk-beta.json`) with a minisign signature beside it. The manifest lists

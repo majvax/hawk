@@ -168,7 +168,7 @@ def main() -> None:
         if not exists:
             run(
                 "gh", "release", "create", FEED_TAG, "--repo", repo, "--prerelease", "--title", "Update feed",
-                "--notes", "Signed manifests of the newest release on each channel, read by hawk-setup and the app. "
+                "--notes", "Signed manifests of the newest release on each channel, read by hawk-setup, the app and hawk. "
                 "Not a release itself: download releases from the list.",
             )
         run("gh", "release", "upload", FEED_TAG, "--repo", repo, "--clobber", *map(str, manifests + signatures))

@@ -6,8 +6,20 @@ relay like the dashboard and the app do. Use it on **your own computer**, for no
 
 ![hawk with five machines: their state, whose they are, their tags and their version, with the keys to use at the bottom](images/hawk.png)
 
-It isn't in the releases yet. Until then, build it from Hawk's source with
-[Rust](https://rustup.rs): `cargo build --release -p hawk-cli` makes `target/release/hawk`.
+## Install it
+
+It's one file, which runs on any Linux. Get `hawk-<version>-linux-x64` (or `-arm64`, for an ARM
+processor) from the [releases](https://github.com/majvax/hawk/releases), and put it where your
+terminal finds programs:
+
+```
+install -D -m 755 hawk-*-linux-x64 ~/.local/bin/hawk
+```
+
+If `hawk` isn't found then, open a new terminal, or add `~/.local/bin` to your `PATH`.
+
+`hawk update` [updates it](/docs/updates#hawk-in-a-terminal). To remove it, `hawk logout`, then delete
+the file.
 
 ## Sign in
 

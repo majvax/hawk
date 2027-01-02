@@ -39,6 +39,7 @@ It leaves a folder, `target/test-release`:
 | `hawk-relay-…tar.gz`, `hawk-beta.json` | The release, and its list of files, signed |
 | `key` | The public key it's signed with, made for this build only |
 | `hawk-agent` | The agent for a Linux machine |
+| `hawk-<version>-linux-x64` | `hawk`, for a terminal |
 | `commit` | What it was built from |
 
 Setup checks the signature as it does a release's. The build doesn't know of

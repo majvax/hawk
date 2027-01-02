@@ -29,6 +29,7 @@ administrator, though `hawk relay` shows the same pages to an account that may. 
 | `src/setup_files.rs`, `src/own.rs`, `src/hand_over.rs` | For a whole fleet: setup files that add many machines, who reaches it from above, and its next owner |
 | `src/fleets.rs`, `src/fleet_forms.rs` | All of that on one screen |
 | `src/relay.rs` | Running the relay from afar: `hawk relay`. The pages are shared with `hawk-relay manage`, in [`client/src/relay_pages`](../client/src/relay_pages) |
+| `src/update.rs` | `hawk update` of itself, from the signed feed that [`updater/`](../updater/README.md) reads |
 | `src/form.rs` | What a share and a group both ask for: what they may do, and for how long |
 | `src/permissions.rs`, `src/times.rs` | What there is to allow, as the dashboard has it, and until when |
 | `src/alerts.rs` | What a machine tells its owner with nobody looking, and by which ways |
@@ -41,7 +42,8 @@ administrator, though `hawk relay` shows the same pages to an account that may. 
 | `src/account.rs`, `src/kept.rs` | Signing in, and what's kept in the keyring |
 | `src/machines.rs` | Finding and listing machines |
 
-It builds everywhere, and runs on Linux only for now.
+It builds everywhere, and runs on Linux only for now. Releases have it as one static file
+for each processor (`.github/workflows/release.yml`).
 
 ```
 cargo test -p hawk-cli

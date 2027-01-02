@@ -57,6 +57,9 @@ Each release's section becomes its release notes (see
   lets only its own groups reach a fleet or a machine, and `hawk fleet hand-over` offers a fleet to
   its next owner, who takes it with `take-over` or turns it down with `decline`. All of it is
   behind `f` in the full window too.
+- **`hawk` is in the releases**, for Linux: one file that runs on any, for x64 and ARM. `hawk update`
+  installs the next version after checking its signature and that it runs, and the full window says
+  when there is one.
 - **A machine's page as commands.** `hawk show`, `processes`, `programs`, `activity` and `settings` print
   what the page shows, and `hawk set`, `power`, `end` and `update` change it. Every list of `hawk` now
   takes `--json`: fleets, groups, who has access, proposals and setup files too.

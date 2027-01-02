@@ -32,7 +32,7 @@ use crate::link::{Heard, Link, State};
 use crate::machines::{HEADER, cells, clean, no_terminal};
 use crate::page::{Page, Say, can_look};
 use crate::pick::Pick;
-use crate::relay;
+use crate::{relay, update};
 use crate::run::{self, Saved};
 use crate::schedule_page::Schedules;
 use crate::schedules::{self, Act};
@@ -65,6 +65,8 @@ struct Screen {
     pick: Option<Pick>,
     /// Or of any of them.
     choose: Option<Choose>,
+    /// A newer hawk, and how to have it.
+    newer: Option<String>,
     /// This account has a part in running the relay.
     runs_relay: bool,
     /// How the last thing went, until the next key.
@@ -87,6 +89,7 @@ enum Fetched {
     ForFleets(Said),
     /// What this account may do on the relay itself.
     May(Vec<String>),
+    Newer(String),
     /// With one that isn't in a fleet. Its code, if that's used up by it.
     Done { machine: Box<Machine>, doing: Doing, done: Result<String, No> },
 }
@@ -253,7 +256,7 @@ impl Screen {
         let note = match (note, seen.state) {
             (Some(note), _) => Span::styled(note.as_str(), WARN),
             (None, State::Lost(reason)) => Span::styled(format!("Trying again: {reason}"), WARN),
-            _ => Span::raw(""),
+            _ => Span::styled(self.newer.as_deref().unwrap_or_default(), DIM),
         };
         frame.render_widget(Line::from(note), state);
         let line = match (&self.pick, &self.page, on_page) {
@@ -411,6 +414,7 @@ impl Around<'_> {
                         fleets.answered(*answer);
                     }
                 }
+                (Fetched::Newer(newer), _, _) => screen.newer = Some(newer),
                 (Fetched::May(may), _, _) => screen.runs_relay = !may.is_empty(),
                 (Fetched::ForFleets(said), _, _) => screen.fleets.iter_mut().for_each(|fleets| fleets.recommends(said.clone())),
                 (Fetched::Fleets(Err(why)), _, _) => screen.fleets.iter_mut().for_each(|fleets| fleets.wrong_code(why.clone())),
@@ -587,6 +591,15 @@ impl Around<'_> {
         }
     }
 
+    fn newer(&self) {
+        let fetch = self.fetch.clone();
+        self.runtime.spawn_blocking(move || {
+            if let Some(newer) = update::notice() {
+                let _ = fetch.send(Fetched::Newer(newer));
+            }
+        });
+    }
+
     fn may(&self) {
         let (api, fetch) = (Arc::clone(&self.link.api), self.fetch.clone());
         self.runtime.spawn(async move {
@@ -681,6 +694,7 @@ fn main_loop(runtime: &Runtime, link: &mut Link, terminal: &mut DefaultTerminal)
     let mut screen = Screen::default();
     let mut drawn: Option<Instant> = None;
     around.may();
+    around.newer();
     loop {
         if around.news(&mut screen)? {
             drawn = None;
@@ -844,6 +858,18 @@ mod tests {
         press(&mut screen, KeyCode::Esc, &machines);
         assert!(drawn(&mut screen, &machines, &State::Connected).contains("Living room"));
         assert_eq!(press(&mut screen, KeyCode::Char('q'), &machines), Effect::Quit);
+    }
+
+    #[test]
+    fn a_newer_hawk_is_told_of_unless_theres_something_else_to_say() {
+        let machines = [machine("A", false)];
+        let mut screen = Screen { newer: Some("hawk 1.1.0 is out".into()), ..Screen::default() };
+        assert!(drawn(&mut screen, &machines, &State::Connected).contains("hawk 1.1.0 is out"));
+        assert!(!drawn(&mut screen, &machines, &State::Lost("no network".into())).contains("is out"));
+        press(&mut screen, KeyCode::Char('t'), &machines);
+        assert!(drawn(&mut screen, &machines, &State::Connected).contains("A is offline"));
+        press(&mut screen, KeyCode::Down, &machines);
+        assert!(drawn(&mut screen, &machines, &State::Connected).contains("is out"));
     }
 
     #[test]

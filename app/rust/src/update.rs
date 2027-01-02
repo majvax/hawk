@@ -6,10 +6,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::{env, fs, io};
+use std::{env, fs};
 
 use anyhow::{Context, Result, anyhow, bail};
-use hawk_update::{Artifact, Channel, Feed, Manifest, artifact_name, download, sha256_file};
+use hawk_update::{Artifact, Channel, Feed, Manifest, artifact_name, download, replace, sha256_file};
 
 use crate::api::{AppUpdate, UpdateFeed, UpdatesBy};
 
@@ -185,17 +185,6 @@ fn leave_behind(next: &mut Command) {
     };
     // SAFETY: it does nothing but that call, which is fine after a fork.
     unsafe { next.pre_exec(close) };
-}
-
-/// The one that's running goes on with the file it has open.
-fn replace(new: &Path, old: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(old).map_or(0o755, |file| file.permissions().mode() | 0o100);
-        fs::set_permissions(new, fs::Permissions::from_mode(mode))?;
-    }
-    fs::rename(new, old)
 }
 
 /// In the browser.

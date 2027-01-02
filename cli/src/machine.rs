@@ -109,15 +109,6 @@ pub struct End {
     yes: bool,
 }
 
-#[derive(Args)]
-pub struct Updating {
-    /// The machine's name, or the start of it
-    machine: String,
-    /// Without asking
-    #[arg(long)]
-    yes: bool,
-}
-
 /// The one they mean, in a fleet.
 async fn named(link: &mut Link, name: &str) -> Result<Machine, String> {
     link.ready().await?;
@@ -551,9 +542,9 @@ pub async fn end(link: &mut Link, wanted: End) -> Result<ExitCode, String> {
     }
 }
 
-/// `hawk update`. It takes no view, and no code: a machine only installs what Hawk signed.
-pub async fn update(link: &mut Link, wanted: Updating) -> Result<ExitCode, String> {
-    let machine = named(link, &wanted.machine).await?;
+/// `hawk update web-1`. It takes no view, and no code: a machine only installs what Hawk signed.
+pub async fn update(link: &mut Link, machine: &str, yes: bool) -> Result<ExitCode, String> {
+    let machine = named(link, machine).await?;
     let name = clean(&machine.name);
     if !machine.permissions.has(may::UPDATE) {
         return Err(format!("you may not update {name}"));
@@ -566,7 +557,7 @@ pub async fn update(link: &mut Link, wanted: Updating) -> Result<ExitCode, Strin
         return Err(format!("{name} is offline"));
     }
     let about = format!("It has {}. Its agent restarts once the new one is installed.", clean(machine.version.as_deref().unwrap_or("an older one")));
-    agreed(&[about], &format!("Install Hawk {} on {name}?", clean(&version)), wanted.yes).await?;
+    agreed(&[about], &format!("Install Hawk {} on {name}?", clean(&version)), yes).await?;
     link.client.install_update(&machine.id);
     eprintln!("{}", Change::Update.sent(&name).unwrap_or_default());
     let end = tokio::time::Instant::now() + UPDATING;

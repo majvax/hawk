@@ -30,7 +30,7 @@ out=$(cd "$out" && pwd)
 # All at once. Waiting for each by itself is what notices one that failed.
 (cd dashboard && bun run build) & dashboard=$!
 (cd dashboard && bun run build:website) & website=$!
-cargo build --locked --release ${TARGET:+--target "$TARGET"} -p hawk-relay -p hawk-setup -p hawk-agent
+cargo build --locked --release ${TARGET:+--target "$TARGET"} -p hawk-relay -p hawk-setup -p hawk-agent -p hawk-cli
 wait "$dashboard"
 wait "$website"
 built=target/${TARGET:+$TARGET/}release
@@ -43,8 +43,10 @@ cp -r dashboard/dist-website "$package/website"
 archive=hawk-relay-$version-linux-$arch.tar.gz
 tar -C "$package" -czf "$out/$archive" hawk-relay hawk-setup dashboard website
 cp "$built/hawk-setup" "$built/hawk-agent" "$out/"
+cp "$built/hawk" "$out/hawk-$version-linux-$arch"
 
-python3 scripts/release/make-manifest.py --version "$version" --repo example/hawk --only "relay-linux-$arch" "$out"
+python3 scripts/release/make-manifest.py --version "$version" --repo example/hawk \
+  --only "relay-linux-$arch" --only "hawk-linux-$arch" "$out"
 cargo run --quiet --locked -p hawk-update --example sign-test-release -- "$out/hawk-beta.json" > "$out/key"
 git describe --always --dirty > "$out/commit"
 
