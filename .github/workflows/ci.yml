@@ -52,7 +52,7 @@ jobs:
           HAWK_RELAY_BIN: target/debug/hawk-relay
       # The Linux agent, with shells opened through that relay, and the screen
       # of a desktop started just for it.
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg sway
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg sway wl-clipboard
       - run: |
           export XDG_RUNTIME_DIR=$(mktemp -d)
           WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman \

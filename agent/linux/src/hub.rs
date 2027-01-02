@@ -21,14 +21,18 @@ use hawk_client::protocol::PowerAction;
 
 use crate::access::{Access, Admission};
 use crate::account::As;
+use crate::config::Clipboard;
 use crate::metrics::Target;
 use crate::power;
+use crate::screen::clipboard::start_of;
 
 pub const INPUT: &[u8] = b"hawk-input-v1";
 pub const QUALITY: &[u8] = b"hawk-quality-v1";
 pub const DISPLAY: &[u8] = b"hawk-display-v1";
 pub const CONFIG_GET: &[u8] = b"hawk-config-get-v1";
 const CONFIG_SET: &[u8] = b"hawk-config-set-v1";
+/// Text, either way.
+const CLIPBOARD: &[u8] = b"hawk-clipboard-v1";
 pub const POWER: &[u8] = b"hawk-power-v1";
 const END_PROCESS: &[u8] = b"hawk-end-process-v1";
 
@@ -40,6 +44,12 @@ pub enum Channel {
     Metrics,
     /// This one only answers.
     Config,
+    /// Those on the clipboard (pictures.rs).
+    Picture,
+    /// More of one a viewer pastes: this one only asks.
+    PicturePut,
+    /// And this one only answers.
+    PictureReply,
 }
 
 impl Channel {
@@ -49,6 +59,9 @@ impl Channel {
             Self::Shell => b"hawk-shell-v1",
             Self::Metrics => b"hawk-metrics-v1",
             Self::Config => b"hawk-config-v1",
+            Self::Picture => b"hawk-clipboard-image-v1",
+            Self::PicturePut => b"hawk-clipboard-image-put-v1",
+            Self::PictureReply => b"hawk-clipboard-image-reply-v1",
         }
     }
 
@@ -58,6 +71,9 @@ impl Channel {
             Self::Shell => "shell",
             Self::Metrics => "metrics",
             Self::Config => "config",
+            Self::Picture => "clipboard_image",
+            Self::PicturePut => "clipboard_image_put",
+            Self::PictureReply => "clipboard_image_reply",
         }
     }
 }
@@ -117,7 +133,19 @@ struct Viewer {
     file: Replies,
     shell: Replies,
     metrics: Replies,
+    picture: Replies,
     config: Replies,
+    /// They asked for what's on the clipboard.
+    awaits_clipboard: bool,
+    /// They can take pictures from it.
+    takes_pictures: bool,
+}
+
+/// What a viewer wants of the clipboard.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ClipboardAsked {
+    Read,
+    Put(String),
 }
 
 impl Viewer {
@@ -127,6 +155,10 @@ impl Viewer {
 
     fn has(&self) -> &Permissions {
         &self.admission.permissions
+    }
+
+    fn may_use_clipboard(&self) -> bool {
+        self.admission.may(may::CLIPBOARD_READ) || self.admission.may(may::CLIPBOARD_PASTE)
     }
 
     /// The stream's key, for this viewer's eyes only.
@@ -153,6 +185,7 @@ pub struct Allows {
     /// Scripts too.
     pub shells: bool,
     pub files: bool,
+    pub clipboard: Option<Clipboard>,
 }
 
 impl Hub {
@@ -241,7 +274,7 @@ impl Hub {
             EphemeralPrivateKey::generate(&ECDH_P256, &SystemRandom::new()).map_err(|_| "key exchange failed")?;
         let public = exchange.compute_public_key().map_err(|_| "key exchange failed")?;
         let hash = sha256(request.statement.as_bytes());
-        // Nine keys of 32 bytes, of which this needs seven.
+        // Nine keys of 32 bytes, of which this needs eight.
         let keys = agree_ephemeral(exchange, &UnparsedPublicKey::new(&ECDH_P256, ephemeral), |shared| {
             hkdf::<288>(shared, &hash, "hawk-session-v1")
         })
@@ -266,16 +299,22 @@ impl Hub {
             file: Replies::new(nth(3)),
             shell: Replies::new(nth(4)),
             metrics: Replies::new(nth(5)),
+            picture: Replies::new(nth(8)),
             config: Replies::new(nth(7)),
+            awaits_clipboard: false,
+            takes_pictures: false,
         };
         let analytics = self.allows.metrics && session.has().has_health();
         let shell = self.allows.shells && session.has().has_shells();
         let files = self.allows.files && session.has().has_files();
+        let shared = self.allows.clipboard.filter(|_| session.may_use_clipboard());
+        let clipboard = shared.map_or("off", |clipboard| if clipboard.sync { "sync" } else { "pull" });
         let wrapped = self.stream.as_ref().filter(|_| session.may_watch()).map(|stream| session.wrap(stream));
         self.viewers.insert(viewer, session);
         let accept = json!({
             "type": "viewer_accept", "viewer": viewer, "statement": answer.statement, "signature": answer.signature,
-            "wrapped_key": wrapped.unwrap_or_default(), "clipboard": "off", "files": files, "analytics": analytics, "shell": shell,
+            "wrapped_key": wrapped.unwrap_or_default(), "clipboard": clipboard,
+            "clipboard_images": shared.is_some_and(|clipboard| clipboard.pictures), "files": files, "analytics": analytics, "shell": shell,
         });
         Ok(accept)
     }
@@ -346,7 +385,10 @@ impl Hub {
             Channel::File => self.allows.files && who.has().has_files(),
             Channel::Shell => self.allows.shells && who.has().has_shells(),
             Channel::Metrics => self.allows.metrics && who.has().has_health(),
-            Channel::Config => false,
+            Channel::Picture => self.allows.clipboard.is_some_and(|clipboard| clipboard.pictures) && who.may_use_clipboard(),
+            // They're told why, if they may not.
+            Channel::PicturePut => true,
+            Channel::Config | Channel::PictureReply => false,
         };
         if !may {
             return None;
@@ -368,8 +410,64 @@ impl Hub {
             Channel::Shell => &mut session.shell,
             Channel::Metrics => &mut session.metrics,
             Channel::Config => &mut session.config,
+            Channel::Picture => &mut session.picture,
+            Channel::PicturePut | Channel::PictureReply => &mut session.replies,
         };
         Some(json!({ "type": channel.name(), "viewer": viewer, "sealed": replies.seal(&plain, channel.kind()) }))
+    }
+
+    /// What a viewer wants of the clipboard. Whether they may is for whoever
+    /// does it to check.
+    pub fn open_clipboard(&mut self, viewer: u64, sealed: &str) -> Option<ClipboardAsked> {
+        let shared = self.allows.clipboard?;
+        let plain = self.open_as(viewer, sealed, CLIPBOARD)?;
+        match plain.split_first()? {
+            (1, text) if text.len() <= shared.most_text => String::from_utf8(text.to_vec()).ok().map(ClipboardAsked::Put),
+            (2, []) => Some(ClipboardAsked::Read),
+            _ => None,
+        }
+    }
+
+    /// They get the next answer about it.
+    pub fn await_clipboard(&mut self, viewer: u64) {
+        if let Some(viewer) = self.viewers.get_mut(&viewer) {
+            viewer.awaits_clipboard = true;
+        }
+    }
+
+    pub fn take_pictures(&mut self, viewer: u64) {
+        if let Some(viewer) = self.viewers.get_mut(&viewer) {
+            viewer.takes_pictures = true;
+        }
+    }
+
+    /// Who is to have what's on the clipboard, each with whether they can take
+    /// a picture: those who asked, or everyone when it was `pushed`.
+    pub fn clipboard_readers(&mut self, pushed: bool) -> Vec<(u64, bool)> {
+        let Some(shared) = self.allows.clipboard.filter(|shared| shared.sync || !pushed) else { return Vec::new() };
+        let reads = |viewer: &mut Viewer| {
+            (std::mem::take(&mut viewer.awaits_clipboard) || pushed) && viewer.admission.may(may::CLIPBOARD_READ)
+        };
+        let all = self.viewers.iter_mut();
+        all.filter_map(|(id, viewer)| reads(viewer).then_some((*id, shared.pictures && viewer.takes_pictures))).collect()
+    }
+
+    /// As much of the text as they may have.
+    pub fn seal_clipboard(&mut self, viewer: u64, pushed: bool, text: &str) -> Option<Value> {
+        let text = start_of(text, self.allows.clipboard?.most_text);
+        let plain = [&[if pushed { 4 } else { 3 }], text.as_bytes()].concat();
+        let sealed = self.viewers.get_mut(&viewer)?.replies.seal(&plain, CLIPBOARD);
+        Some(json!({ "type": "clipboard", "viewer": viewer, "sealed": sealed }))
+    }
+
+    /// Why this viewer can't paste a picture, if so.
+    pub fn refuses_pictures(&self, viewer: u64) -> Option<&'static str> {
+        let may = self.admission(viewer).is_some_and(|who| who.may(may::CLIPBOARD_PASTE));
+        match self.allows.clipboard {
+            Some(shared) if may && !shared.pictures => Some("the machine's config keeps its clipboard to text"),
+            Some(_) if may => None,
+            _ => Some("you may not paste into this machine's clipboard"),
+        }
     }
 
     /// What a viewer wants done to the whole computer. Whether they may is for
@@ -424,6 +522,9 @@ pub enum Command {
     Metrics { viewer: u64, sealed: String },
     EndProcess { viewer: u64, sealed: String },
     Power { viewer: u64, sealed: String },
+    Clipboard { viewer: u64, sealed: String },
+    ClipboardImage { viewer: u64, sealed: String },
+    ClipboardImagePut { viewer: u64, sealed: String },
     ConfigGet { viewer: u64, sealed: String },
     ConfigSet { viewer: u64, sealed: String },
     StartCapture {},
@@ -550,7 +651,7 @@ mod tests {
     #[test]
     fn each_share_may_do_what_it_says() {
         let mut setting = Setting::new();
-        setting.hub = Hub::new(Allows { screen: true, metrics: true, shells: true, files: true });
+        setting.hub = Hub::new(Allows { screen: true, metrics: true, shells: true, files: true, clipboard: None });
         let may = |setting: &mut Setting, viewer: u64, permissions: &str| {
             let mut view = if permissions == "owner" {
                 setting.owners_view()
@@ -607,6 +708,58 @@ mod tests {
             assert_eq!(setting.hub.open(1, Channel::File, &shell), None, "sealed as something else");
             assert_eq!(setting.hub.open(1, Channel::File, &list).is_some(), files);
         }
+    }
+
+    #[test]
+    fn the_clipboard_goes_to_who_may_read_it_and_asked() {
+        let mut setting = Setting::new();
+        let shared = Clipboard { sync: false, pictures: true, most_text: 5 };
+        let join = |setting: &mut Setting, viewer: u64, permissions: &str| {
+            let guest = Identity::generate();
+            setting.home.share(&guest, permissions, &[]);
+            let mut view = setting.view(&guest);
+            let accept = setting.join(viewer, view.join());
+            view.accept(&answer(&accept)).unwrap();
+            (view, [accept["clipboard"].clone(), accept["clipboard_images"].clone()])
+        };
+        assert_eq!(join(&mut setting, 1, "screen.watch,clipboard.read").1, [json!("off"), json!(false)]);
+        setting.hub = Hub::new(Allows { screen: true, clipboard: Some(shared), ..Allows::default() });
+        assert_eq!(join(&mut setting, 1, "screen.watch").1, [json!("off"), json!(false)]);
+        let (mut reader, said) = join(&mut setting, 2, "screen.watch,clipboard.read");
+        assert_eq!(said, [json!("pull"), json!(true)]);
+        let (mut paster, _) = join(&mut setting, 3, "screen.watch,clipboard.paste");
+
+        let hub = &mut setting.hub;
+        let put = |view: &mut ViewSession, text: &str| view.seal(Request::Clipboard, &[b"\x01", text.as_bytes()].concat()).unwrap();
+        assert_eq!(hub.open_clipboard(3, &put(&mut paster, "h\u{e9}y")), Some(ClipboardAsked::Put("h\u{e9}y".into())));
+        assert_eq!(hub.open_clipboard(3, &put(&mut paster, "too much")), None);
+        assert_eq!(hub.open_clipboard(2, &reader.seal(Request::Clipboard, b"\x02").unwrap()), Some(ClipboardAsked::Read));
+        assert!(hub.clipboard_readers(false).is_empty(), "nobody asked");
+        hub.await_clipboard(2);
+        hub.await_clipboard(3);
+        assert_eq!(hub.clipboard_readers(false), [(2, false)]);
+        assert!(hub.clipboard_readers(false).is_empty() && hub.clipboard_readers(true).is_empty());
+        let sealed = hub.seal_clipboard(2, false, "abcd\u{e9}").unwrap();
+        assert_eq!(reader.open(Reply::Clipboard, sealed["sealed"].as_str().unwrap()).unwrap(), b"\x03abcd");
+
+        // Every copy, to all who may, and as a picture to those who can take it.
+        hub.allows.clipboard = Some(Clipboard { sync: true, ..shared });
+        let hello = reader.seal_message(Request::ClipboardImage, 1, &json!({}), b"").unwrap();
+        assert_eq!(hub.open(2, Channel::Picture, &hello).unwrap().op, 1);
+        hub.take_pictures(2);
+        assert_eq!(hub.clipboard_readers(true), [(2, true)]);
+        let chunk = Message { op: 17, header: b"{}".to_vec(), data: vec![1] };
+        for (channel, reply) in [(Channel::Picture, Reply::ClipboardImage), (Channel::PictureReply, Reply::ClipboardImageReply)] {
+            let sealed = hub.seal(2, channel, &chunk).unwrap();
+            assert_eq!(sealed["type"], channel.name());
+            assert_eq!(reader.open_message(reply, sealed["sealed"].as_str().unwrap()).unwrap().data, [1]);
+        }
+        let put = paster.seal_message(Request::ClipboardImagePut, 4, &json!({}), b"png").unwrap();
+        assert_eq!(hub.open(3, Channel::PicturePut, &put).unwrap().data, b"png");
+        assert!(hub.refuses_pictures(2).unwrap().contains("may not") && hub.refuses_pictures(3).is_none());
+        hub.allows.clipboard = Some(Clipboard { pictures: false, ..shared });
+        assert!(hub.refuses_pictures(3).unwrap().contains("to text"));
+        assert!(hub.open(2, Channel::Picture, &reader.seal_message(Request::ClipboardImage, 1, &json!({}), b"").unwrap()).is_none());
     }
 
     #[test]

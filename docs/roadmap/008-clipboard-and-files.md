@@ -70,6 +70,10 @@ How it works:
   checks every one against the viewer's role and the config, whatever the
   dashboard showed. It logs who did what and how many bytes, never the
   text or the picture.
+* On Linux, the helper that shows the desktop does it over `wlr-data-control`
+  (`agent/linux/src/screen/clipboard.rs`), with the same settings and limits. There
+  a copy lives in the program it was made in, so what a viewer pasted stays in the
+  helper until something else is copied, even after they left.
 * In sync mode, a copy is reported once the clipboard settles, so one copy
   is one push. What a viewer pasted isn't pushed back. A newer picture
   replaces one still on its way.

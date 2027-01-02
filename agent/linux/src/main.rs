@@ -47,6 +47,7 @@ mod metrics;
 #[cfg(target_os = "linux")]
 mod pty;
 #[cfg(target_os = "linux")]
+mod pictures;
 mod power;
 #[cfg(target_os = "linux")]
 mod relay;

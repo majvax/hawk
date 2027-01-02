@@ -74,10 +74,9 @@ export const FLEET_SETTINGS: readonly { name: string; settings: readonly FleetSe
       {
         key: "clipboard.mode",
         label: "Clipboard",
-        hint: "On Windows",
         values: [["sync", "Every copy is sent to viewers"], ["pull", "Paste in, and read when asked"], ["off", "Off"]],
       },
-      { key: "clipboard.images", label: "Copied pictures", hint: "On Windows", values: ON_OFF },
+      { key: "clipboard.images", label: "Copied pictures", values: ON_OFF },
     ],
   },
   {

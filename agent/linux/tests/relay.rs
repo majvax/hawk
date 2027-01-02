@@ -10,6 +10,8 @@
 //!   WLR_BACKENDS=headless WLR_RENDERER=pixman sway -c agent/linux/tests/sway.conf
 //!   HAWK_TEST_DESKTOP=$XDG_RUNTIME_DIR/wayland-N ...
 //!
+//! The clipboard's needs wl-clipboard too, for programs to copy and paste in.
+//!
 //! Installing it as a service is tried in a container: service/run.sh.
 #![cfg(target_os = "linux")]
 
@@ -24,7 +26,7 @@ use hawk_client::api::{Api, LogIn, RelayAddress};
 use hawk_client::crypto::{from_base64, sha256, to_base64};
 use hawk_client::enrollment::Code;
 use hawk_client::results::{Handed, Key, Part};
-use hawk_client::protocol::{Answer, Command, Event, Machine, PowerAction, Wants};
+use hawk_client::protocol::{Answer, ClipboardAccess, Command, Event, Machine, PowerAction, Wants};
 use hawk_client::session::{Frame, Message, Reply, Request};
 use hawk_client::setup_file::Contents;
 use hawk_client::socket::{self, Incoming, Receiver, Sender};
@@ -213,6 +215,54 @@ impl Viewer {
         .await
     }
 
+    async fn copied(&mut self) -> (String, bool) {
+        let Update::Clipboard { text, pushed } = self.update(|update| matches!(update, Update::Clipboard { .. })).await else {
+            unreachable!()
+        };
+        (text, pushed)
+    }
+
+    async fn paste(&mut self, text: &str) {
+        let command = self.view.paste(text).unwrap();
+        self.sender.send(&command).await.unwrap();
+    }
+
+    async fn read_clipboard(&mut self) {
+        let command = self.view.read_clipboard().unwrap();
+        self.sender.send(&command).await.unwrap();
+    }
+
+    async fn about_picture(&mut self, request: Request, op: u8, header: Value, data: &[u8]) {
+        let command = self.view.message(request, op, &header, data).unwrap();
+        self.sender.send(&command).await.unwrap();
+    }
+
+    /// The whole of one, and whether it was pushed.
+    async fn copied_picture(&mut self) -> (Vec<u8>, bool) {
+        let mut png = Vec::new();
+        loop {
+            let chunk = |update: &Update| matches!(update, Update::Message(Reply::ClipboardImage, _));
+            let Update::Message(_, chunk) = self.update(chunk).await else { unreachable!() };
+            assert_eq!((chunk.op, &chunk.header["offset"]), (17, &json!(png.len())));
+            png.extend(chunk.data);
+            self.about_picture(Request::ClipboardImage, 2, json!({ "id": chunk.header["id"], "received": png.len() }), &[]).await;
+            if chunk.header["size"] == json!(png.len()) {
+                return (png, chunk.header["pushed"] == true);
+            }
+        }
+    }
+
+    /// Whether it went on the clipboard, or what was said.
+    async fn paste_picture(&mut self, png: &[u8]) -> Result<(), String> {
+        for (at, chunk) in png.chunks(64 * 1024).enumerate() {
+            let header = json!({ "id": "p1", "offset": at * 64 * 1024, "size": png.len() });
+            self.about_picture(Request::ClipboardImagePut, 4, header, chunk).await;
+        }
+        let over = |update: &Update| matches!(update, Update::Message(Reply::ClipboardImageReply, answer) if answer.op != 19);
+        let Update::Message(_, answer) = self.update(over).await else { unreachable!() };
+        if answer.op == 20 { Ok(()) } else { Err(answer.header["message"].as_str().unwrap().to_owned()) }
+    }
+
     async fn ask(&mut self, op: u8, header: Value, data: &[u8]) {
         let command = self.view.message(Request::Shell, op, &header, data).unwrap();
         self.sender.send(&command).await.unwrap();
@@ -331,6 +381,45 @@ async fn enrolled(desktop: Option<PathBuf>) -> (World, Api, Identity) {
     (world, api, me)
 }
 
+/// The programs on that desktop that copy and paste.
+struct Programs(PathBuf);
+
+impl Programs {
+    fn start(&self, name: &str, kind: &str) -> Process {
+        let mut program = Process::new(name);
+        program.env("XDG_RUNTIME_DIR", self.0.parent().unwrap()).env("WAYLAND_DISPLAY", self.0.file_name().unwrap());
+        program.args(["--type", kind]).stderr(Stdio::null());
+        program
+    }
+
+    /// It stays, to be asked for it.
+    fn copy(&self, kind: &str, data: &[u8]) {
+        let mut program = self.start("wl-copy", kind).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().expect("wl-clipboard is installed");
+        program.stdin.take().unwrap().write_all(data).unwrap();
+        assert!(program.wait().unwrap().success());
+    }
+
+    fn paste(&self, kind: &str) -> Vec<u8> {
+        self.start("wl-paste", kind).arg("--no-newline").output().expect("wl-clipboard is installed").stdout
+    }
+
+    async fn pastes(&self, kind: &str, wanted: &[u8]) {
+        soon(async {
+            while self.paste(kind) != wanted {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+    }
+}
+
+/// As much of a PNG as is looked at on its way.
+fn png(length: usize) -> Vec<u8> {
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x02\x80\0\0\x01\xe0".to_vec();
+    png.extend((png.len()..length).map(|at| (at % 251) as u8));
+    png
+}
+
 /// The same file on every computer, and twice on one of them.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a built relay in HAWK_RELAY_BIN"]
@@ -443,6 +532,85 @@ async fn a_screen_through_a_real_relay() {
         let Update::Displays { displays, current } = viewer.update(only).await else { unreachable!() };
         assert!(displays[0].primary && displays[0].id == current);
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn the_clipboard_through_a_real_relay() {
+    let Some(desktop) = std::env::var_os("HAWK_TEST_DESKTOP").map(PathBuf::from) else {
+        return eprintln!("skipped: HAWK_TEST_DESKTOP names no desktop to show");
+    };
+    let text = "text/plain;charset=utf-8";
+    let programs = Programs(desktop.clone());
+    programs.copy(text, b"from before");
+    let (world, api, me) = enrolled(Some(desktop)).await;
+    let (mut viewer, _, answer) = Viewer::meet(&api, &me).await;
+    assert!(answer.clipboard == ClipboardAccess::Pull && answer.clipboard_images);
+    viewer.about_picture(Request::ClipboardImage, 1, json!({}), &[]).await;
+    viewer.picture().await;
+
+    viewer.read_clipboard().await;
+    assert_eq!(viewer.copied().await, ("from before".into(), false));
+    viewer.paste("h\u{e9} \u{1f985}\r\nthere").await;
+    programs.pastes(text, "h\u{e9} \u{1f985}\nthere".as_bytes()).await;
+    // Its own is there to be read as well.
+    viewer.read_clipboard().await;
+    assert_eq!(viewer.copied().await, ("h\u{e9} \u{1f985}\nthere".into(), false));
+    programs.copy(text, b"from here");
+    viewer.read_clipboard().await;
+    assert_eq!(viewer.copied().await, ("from here".into(), false));
+
+    let (small, large) = (png(500), png(600_000));
+    programs.copy("image/png", &large);
+    viewer.read_clipboard().await;
+    assert!(viewer.copied_picture().await == (large.clone(), false));
+    assert_eq!(viewer.paste_picture(&small).await, Ok(()));
+    programs.pastes("image/png", &small).await;
+    assert_eq!(viewer.paste_picture(&large).await, Ok(()));
+    programs.pastes("image/png", &large).await;
+    assert!(viewer.paste_picture(b"GIF89a").await.unwrap_err().contains("isn't a PNG"));
+    programs.copy("application/x-else", b"something else");
+    // The relay passes on a few of these in a row, and then no more for a moment.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    viewer.read_clipboard().await;
+    assert_eq!(viewer.copied().await, (String::new(), false));
+
+    // Every copy, once its config says so; but not what was pasted here, or
+    // was there before.
+    let shown = viewer.config(Request::ConfigGet, "").await;
+    let change = json!({ "version": shown["version"], "changes": { "clipboard.mode": "sync" } }).to_string();
+    assert_eq!(viewer.config(Request::ConfigSet, &change).await["saved"], true);
+    drop(viewer);
+    let (mut viewer, answer) = soon(async {
+        loop {
+            let (viewer, _, answer) = Viewer::meet(&api, &me).await;
+            if answer.clipboard == ClipboardAccess::Sync {
+                return (viewer, answer);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
+    assert!(answer.clipboard_images);
+    viewer.about_picture(Request::ClipboardImage, 1, json!({}), &[]).await;
+    viewer.picture().await;
+    viewer.paste("from afar").await;
+    programs.pastes(text, b"from afar").await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    programs.copy(text, b"copied here");
+    assert_eq!(viewer.copied().await, ("copied here".into(), true));
+    programs.copy("image/png", &large);
+    assert!(viewer.copied_picture().await == (large, true));
+
+    // What was pasted stays after everyone left, until something else is copied.
+    viewer.paste("left behind").await;
+    programs.pastes(text, b"left behind").await;
+    drop(viewer);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(programs.paste(text), b"left behind");
+    programs.copy(text, b"the last");
+    assert_eq!(programs.paste(text), b"the last");
+    drop(world);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1096,6 +1264,9 @@ async fn a_service_through_a_real_relay() {
         let mut viewer = Viewer::connect(&api, &me).await;
         assert!(viewer.picture().await.keyframe);
         assert!(viewer.typed("i", "user", "id -un").await.contains(someone));
+        viewer.paste("for whoever sits there").await;
+        viewer.read_clipboard().await;
+        assert_eq!(viewer.copied().await, ("for whoever sits there".into(), false));
         let helper = Process::new("pgrep").args(["-u", someone, "-f", "exe desktop"]).output().unwrap();
         assert!(helper.status.success(), "the desktop's helper isn't root");
         viewer.file(1, json!({}), &[]).await;

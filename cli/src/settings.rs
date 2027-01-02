@@ -84,10 +84,10 @@ pub const SETTINGS: &[(&str, &[FleetSetting])] = &[
             plain(
                 "clipboard.mode",
                 "Clipboard",
-                "On Windows",
+                "",
                 &[("sync", "Every copy is sent to viewers"), ("pull", "Paste in, and read when asked"), ("off", "Off")],
             ),
-            plain("clipboard.images", "Copied pictures", "On Windows", ON_OFF),
+            plain("clipboard.images", "Copied pictures", "", ON_OFF),
         ],
     ),
     (

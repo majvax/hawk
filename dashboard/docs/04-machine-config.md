@@ -57,11 +57,11 @@ starts:
 sudo systemctl restart hawk-agent
 ```
 
-It has the tables for what it can do so far: `[[stream]]`, `[[displays]]`,
-`[[files]]`, `[[shell]]`, `[[scripts]]`, `[[metrics]]`, `[[relay]]`,
+It has the tables for what it can do so far: `[[clipboard]]`, `[[stream]]`,
+`[[displays]]`, `[[files]]`, `[[shell]]`, `[[scripts]]`, `[[metrics]]`, `[[relay]]`,
 `[[remote]]` and `[[locked]]`. What differs:
 
-- **A table or a setting it doesn't have is a mistake**, `[[clipboard]]`
+- **A table or a setting it doesn't have is a mistake**, `[[audio]]`
   included. An unknown table also locks every setting.
 - **`files.drop_dir`** starts with `/`, or with `~/` for the user's home. Empty, it's
   `Hawk` in their downloads.
@@ -71,7 +71,8 @@ It has the tables for what it can do so far: `[[stream]]`, `[[displays]]`,
   they ticked it for, as it does SYSTEM on Windows.
 - **`relay.url`** is where its relay is, which enrolling writes there.
 - **The primary display** is the one at the top left, at 0,0.
-- **A file others can write to** is ignored, and shells and files are off.
+- **A file others can write to** is ignored, and shells, files and the
+  clipboard are off.
 - Its log is `journalctl -u hawk-agent`.
 
 ## A full example
@@ -294,7 +295,7 @@ the viewer told so; it's never cut down. When the clipboard holds text as
 well as a picture (cells copied from a spreadsheet), the text goes. A
 picture pasted into the machine goes on its clipboard in the formats
 Windows apps paste from (`PNG`, `CF_DIBV5`, and `CF_DIB` laid over white
-for those that ignore transparency). Machines and dashboards from before
+for those that ignore transparency), and on Linux as `image/png`. Machines and dashboards from before
 pictures stay text-only.
 
 ## Files

@@ -105,6 +105,11 @@ struct Setup {
     /// less; left as it is otherwise
     #[arg(long)]
     screens: Option<Screens>,
+    /// Whether what's copied here can be read: "sync" for every copy as it's made, "pull" for
+    /// when a viewer asks. "pull" on a new machine, unless the relay recommends less; left as it
+    /// is otherwise
+    #[arg(long)]
+    clipboard: Option<Clipboard>,
     /// Whether shells, files and the rest that lets people do more can be turned on later
     /// from the dashboard and this machine's fleet too: "wait" for only by its fleet, and a
     /// day later. Off on a new machine, and once stricter only set back here; left as it is
@@ -128,6 +133,13 @@ fn profiles() -> impl TypedValueParser<Value = &'static Profile> {
 enum Screens {
     All,
     Primary,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Clipboard {
+    Sync,
+    Pull,
+    Off,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -164,6 +176,11 @@ impl Setup {
             ("displays.shareable", self.screens.map(|screens| match screens {
                 Screens::All => "all",
                 Screens::Primary => "primary",
+            })),
+            ("clipboard.mode", self.clipboard.map(|clipboard| match clipboard {
+                Clipboard::Sync => "sync",
+                Clipboard::Pull => "pull",
+                Clipboard::Off => "off",
             })),
             ("remote.loosen", self.loosen_from_afar.map(|loosen| match loosen {
                 Loosen::On => "auto",
