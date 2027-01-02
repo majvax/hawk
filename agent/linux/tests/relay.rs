@@ -24,7 +24,7 @@ use hawk_client::api::{Api, LogIn, RelayAddress};
 use hawk_client::crypto::{from_base64, sha256, to_base64};
 use hawk_client::enrollment::Code;
 use hawk_client::results::{Handed, Key, Part};
-use hawk_client::protocol::{Answer, Command, Event, Machine, Wants};
+use hawk_client::protocol::{Answer, Command, Event, Machine, PowerAction, Wants};
 use hawk_client::session::{Frame, Message, Reply, Request};
 use hawk_client::setup_file::Contents;
 use hawk_client::socket::{self, Incoming, Receiver, Sender};
@@ -139,6 +139,8 @@ struct Viewer {
     view: View,
     /// The machine's id.
     machine: String,
+    /// Whether it can be restarted and the like.
+    has_power: bool,
 }
 
 impl Viewer {
@@ -162,7 +164,7 @@ impl Viewer {
         let (view, join) = View::start(me, trust::check(me, &machine, &list.fleet, pinned.as_deref()).unwrap(), Wants::Screen);
         sender.send(&join).await.unwrap();
         sender.send(&Command::elevate(&machine.id)).await.unwrap();
-        let mut viewer = Self { sender, receiver, view, machine: machine.id.clone() };
+        let mut viewer = Self { sender, receiver, view, machine: machine.id.clone(), has_power: machine.power };
         let Update::Accepted { answer, .. } = viewer.update(|update| matches!(update, Update::Accepted { .. })).await
         else {
             unreachable!()
@@ -170,7 +172,7 @@ impl Viewer {
         let screen = machine.features.as_ref().unwrap().iter().any(|feature| feature == "screen");
         assert!(answer.wrapped_key.is_empty() != screen);
         // What this relay offers a Windows machine's viewers.
-        assert!(!machine.power && !machine.sas && !machine.audio_devices && machine.config && machine.end_process);
+        assert!(!machine.sas && !machine.audio_devices && machine.config && machine.end_process);
         assert!(machine.quality == screen && machine.text == screen && machine.displays == screen);
         (viewer, machine, answer)
     }
@@ -189,6 +191,11 @@ impl Viewer {
             }
         })
         .await
+    }
+
+    async fn power(&mut self, action: PowerAction) {
+        let command = self.view.power(action).unwrap();
+        self.sender.send(&command).await.unwrap();
     }
 
     async fn picture(&mut self) -> Frame {
@@ -729,6 +736,8 @@ async fn files_through_a_real_relay() {
 async fn a_shell_through_a_real_relay() {
     let (_world, api, me) = enrolled(None).await;
     let mut viewer = Viewer::connect(&api, &me).await;
+    // Not by an agent that somebody runs: it'd be their own computer.
+    assert!(!viewer.has_power);
     viewer.ask(1, json!({ "id": "a", "cols": 80, "rows": 24, "keep": true }), &[]).await;
     assert_eq!(viewer.shell().await.op, 17);
     viewer.ask(2, json!({ "id": "a" }), b"echo it-w$((1))rks\n").await;
@@ -984,6 +993,7 @@ async fn a_service_through_a_real_relay() {
 
     // Shells are of the user that's named, and what decides about them is out of reach.
     let mut viewer = Viewer::connect(&api, &me).await;
+    assert!(viewer.has_power);
     let seen = viewer.typed("a", theirs, "echo $(id -un) $HOME $(stat -c %U $(tty)); touch ~/.hawk-test && rm ~/.hawk-test").await;
     let entry = Process::new("getent").args(["passwd", &user]).output().unwrap().stdout;
     let home = String::from_utf8(entry).unwrap().split(':').nth(5).unwrap().to_owned();
@@ -1092,8 +1102,19 @@ async fn a_service_through_a_real_relay() {
         let (op, listing, _) = viewer.filed().await;
         let theirs = format!("/{someone}/Downloads/Hawk");
         assert!(op == 17 && listing["dir"].as_str().unwrap().ends_with(&theirs) && listing["files"] == json!([]), "{listing}");
-        Service::systemctl(&["stop", unit]);
-        tokio::time::sleep(Duration::from_secs(3)).await;
+
+        // Their desktop is told to lock. Then they're signed out.
+        let mut told = Process::new("dbus-monitor").args(["--system", "type='signal',member='Lock'"]).stdout(Stdio::piped()).spawn().unwrap();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        viewer.power(PowerAction::Lock).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        told.kill().unwrap();
+        let told = String::from_utf8(told.wait_with_output().unwrap().stdout).unwrap();
+        assert!(told.contains("member=Lock"), "{told}");
+        viewer.power(PowerAction::SignOut).await;
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let desk = Process::new("systemctl").args(["is-active", unit]).output().unwrap().stdout;
+        assert!(!desk.starts_with(b"active"), "{someone} is still signed in");
         assert!(viewer.typed("j", "user", "id -un").await.contains("nobody is signed in"));
     }
 

@@ -34,6 +34,7 @@ What each share may do, and what's on by default, is the same on both.
 | `src/screen/capture.rs` | Taking pictures while someone watches. |
 | `src/screen/ffmpeg.rs`, `flv.rs` | Encoding them. |
 | `src/screen/input.rs`, `inject.rs`, `keymap.rs` | The mouse and keyboard. |
+| `src/power.rs` | Locking, signing out, sleeping, restarting and shutting down, by logind. Only as the service: the tests' agents mustn't do it to your computer. |
 | `src/metrics/` | How busy the computer is, and has been: `read.rs` from `/proc` and `/sys`, `mod.rs` the history. |
 | `src/relay.rs` | Enrolling, and the connection. |
 

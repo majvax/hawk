@@ -235,7 +235,7 @@ fn is_in(folder: &Folder, relay: &RelayAddress, key: &Key) -> Result<bool, Strin
     if !same_relay || !folder.changes()?.first().is_some_and(|first| key.is_for(first)) {
         return Ok(false);
     }
-    runtime()?.block_on(relay::is_known(relay, &machine, &features(false)))
+    runtime()?.block_on(relay::is_known(relay, &machine, &features(false, false)))
 }
 
 /// Enrolls it if there's a code, and changes what was said in its config.
@@ -263,7 +263,7 @@ fn set_up(paths: &Paths, setup: &Setup) -> Result<(), String> {
     let text = file.set_up(&Wanted { relay: relay.clone(), settings })?;
     if let (Some(relay), Some(code)) = (&relay, &setup.code) {
         // Whether there's a screen, it says once it runs.
-        let features = features(false);
+        let features = features(false, false);
         let new = if !setup_file::is_key(code) {
             Some(runtime()?.block_on(relay::enroll(relay, pin, code, features))?)
         } else {

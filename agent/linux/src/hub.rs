@@ -17,16 +17,19 @@ use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
 use hawk_client::may;
+use hawk_client::protocol::PowerAction;
 
 use crate::access::{Access, Admission};
 use crate::account::As;
 use crate::metrics::Target;
+use crate::power;
 
 pub const INPUT: &[u8] = b"hawk-input-v1";
 pub const QUALITY: &[u8] = b"hawk-quality-v1";
 pub const DISPLAY: &[u8] = b"hawk-display-v1";
 pub const CONFIG_GET: &[u8] = b"hawk-config-get-v1";
 const CONFIG_SET: &[u8] = b"hawk-config-set-v1";
+pub const POWER: &[u8] = b"hawk-power-v1";
 const END_PROCESS: &[u8] = b"hawk-end-process-v1";
 
 /// What carries messages both ways, each sealed under its own name.
@@ -369,6 +372,13 @@ impl Hub {
         Some(json!({ "type": channel.name(), "viewer": viewer, "sealed": replies.seal(&plain, channel.kind()) }))
     }
 
+    /// What a viewer wants done to the whole computer. Whether they may is for
+    /// whoever does it to check: it depends on what it is.
+    pub fn open_power(&mut self, viewer: u64, sealed: &str) -> Option<PowerAction> {
+        self.viewers.get(&viewer).filter(|viewer| viewer.has().has_power())?;
+        power::read(&self.open_as(viewer, sealed, POWER)?)
+    }
+
     /// The change a viewer wants made to this machine's config.
     pub fn open_config_set(&mut self, viewer: u64, sealed: &str) -> Option<Vec<u8>> {
         self.open_with(viewer, may::CONFIG_CHANGE, sealed, CONFIG_SET)
@@ -413,6 +423,7 @@ pub enum Command {
     Shell { viewer: u64, sealed: String },
     Metrics { viewer: u64, sealed: String },
     EndProcess { viewer: u64, sealed: String },
+    Power { viewer: u64, sealed: String },
     ConfigGet { viewer: u64, sealed: String },
     ConfigSet { viewer: u64, sealed: String },
     StartCapture {},
@@ -661,7 +672,7 @@ mod tests {
     #[test]
     fn commands_it_does_not_know_are_passed_over() {
         let read = |text| serde_json::from_str::<Command>(text).unwrap();
-        assert!(matches!(read(r#"{"type":"power","viewer":3,"sealed":"s"}"#), Command::Other(_)));
+        assert!(matches!(read(r#"{"type":"sas","viewer":3,"sealed":"s"}"#), Command::Other(_)));
         assert!(matches!(read(r#"{"type":"start_capture","audio":true}"#), Command::StartCapture {}));
         assert!(matches!(read(r#"{"type":"stop_capture"}"#), Command::StopCapture {}));
         assert!(matches!(read(r#"{"type":"viewer_left","viewer":3}"#), Command::ViewerLeft { viewer: 3 }));

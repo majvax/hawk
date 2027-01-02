@@ -4,7 +4,7 @@
 transfer, and with its screen, mouse and keyboard on Hyprland, Sway and other wlroots desktops,
 through [`hawk-agent`](../../agent/linux/README.md). A machine lists what it has in
 its hello (`features`), and the relay and dashboard leave out the rest, so
-sound and the clipboard can be added one at a time. It works as a Windows
+sound and the clipboard can be added one at a time. Power actions are there, too. It works as a Windows
 machine does: the same config file, defaults, locked settings and share levels,
 and a service that starts shells and shows the desktop as the signed-in user.
 Still open: GNOME and KDE, through the portal, and macOS. What follows was written before

@@ -13,6 +13,7 @@ use hawk_client::crypto::{fingerprint, from_base64, to_base64};
 use hawk_client::enrollment::{Code, Key};
 use hawk_client::fleet::Fleet;
 use hawk_client::may;
+use hawk_client::protocol::PowerAction;
 use hawk_client::statement::Signed;
 use hawk_client::tls::{self, Pin};
 use serde_json::{Value, json};
@@ -29,6 +30,7 @@ use crate::config::{Config, Editor, Parts};
 use crate::desk::{Desk, Screen};
 use crate::hub::{self, Allows, Channel, Command, Hub, Message};
 use crate::metrics::{self, Lists, Metrics};
+use crate::power;
 use crate::screen::input::{self, Held, Input};
 use crate::screen::{Event, Rate};
 use crate::scripts::{self, Scripts};
@@ -51,6 +53,8 @@ const PING_EVERY: Duration = Duration::from_secs(20);
 /// After this long without a word, not even an answer to a ping, the
 /// connection is dead whatever TCP says.
 const SILENCE: Duration = Duration::from_secs(60);
+/// After this long asleep the connection is dead, though nothing says so.
+const SLEPT: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_secs(5);
 /// Before trying a screen that failed again.
 const RETRY_SCREEN: Duration = Duration::from_secs(5);
@@ -61,9 +65,10 @@ const MOST_PEOPLE: usize = 20;
 
 /// What this computer has, by the relay's names (`feature` in its
 /// protocol.rs), whether or not its config lets anyone use it.
-pub fn features(screen: bool) -> Vec<&'static str> {
+pub fn features(screen: bool, power: bool) -> Vec<&'static str> {
     let mut had = vec!["shell", "metrics", "config", "files"];
     had.extend(screen.then_some("screen"));
+    had.extend(power.then_some("power"));
     had
 }
 
@@ -672,8 +677,12 @@ impl Agent {
         let (relay, pin) = (self.relay.clone(), self.machine.pin);
         let mut link = self.meanwhile(async move { Link::open(&relay, pin).await }).await?;
         let screen = self.desk.is_there();
-        link.introduce(&self.machine.key, &features(screen), json!({
-            "machine": self.machine.id, "fleet_number": self.access.number(), "scripts": if self.scripts.is_some() { &scripts::LANGUAGES[..] } else { &[] },
+        let accounts = self.accounts.clone();
+        let sleeps = self.meanwhile(async move { power::sleeps(&accounts).await }).await;
+        let slept = power::slept();
+        link.introduce(&self.machine.key, &features(screen, power::is_there(&self.accounts)), json!({
+            "machine": self.machine.id, "fleet_number": self.access.number(), "sleep": sleeps.sleep,
+            "hibernate": sleeps.hibernate, "scripts": if self.scripts.is_some() { &scripts::LANGUAGES[..] } else { &[] },
         })).await?;
         tracing::info!("connected to {}", self.relay);
 
@@ -731,6 +740,10 @@ impl Agent {
                     }
                     views.attend(&mut self.desk);
                     if views.hub.is_empty() && self.desk.is_there() != screen {
+                        return Err(Ended::Changed);
+                    }
+                    if power::slept().saturating_sub(slept) > SLEPT {
+                        tracing::info!("this computer was asleep: connecting again");
                         return Err(Ended::Changed);
                     }
                     if link.heard.elapsed() > SILENCE {
@@ -902,6 +915,12 @@ impl Agent {
                     None => Ok(()),
                 }
             }
+            Command::Power { viewer, sealed } => {
+                let Some(action) = hub.open_power(viewer, &sealed) else { return Ok(()) };
+                let allowed = self.now(hub, viewer).is_some_and(|who| who.may(power::permission(action)));
+                tracing::info!("viewer {viewer} asked for {action:?}{}", if allowed { "" } else { ", which they may not" });
+                if allowed { self.power(action, link).await } else { Ok(()) }
+            }
             Command::ConfigGet { viewer, sealed } => {
                 if self.opened(hub, viewer, may::CONFIG_SEE, &sealed, hub::CONFIG_GET).is_none() {
                     return Ok(());
@@ -942,6 +961,26 @@ impl Agent {
                 Ok(())
             }
             Command::Challenge { .. } | Command::Enrolled { .. } | Command::Join { .. } | Command::Other(_) => Ok(()),
+        }
+    }
+
+    async fn power(&self, action: PowerAction, link: &mut Link) -> Result<(), Ended> {
+        let goes_down = matches!(action, PowerAction::Restart | PowerAction::ShutDown);
+        // First: this may be stopped before the order is even answered.
+        if goes_down {
+            link.say(&json!({ "type": "going_down", "restart": action == PowerAction::Restart })).await?;
+        }
+        match power::perform(action, &self.accounts).await {
+            Err(why) => {
+                tracing::error!("{action:?} didn't work: {why}");
+                // Connecting again takes that back.
+                if goes_down { Err(Ended::Changed) } else { Ok(()) }
+            }
+            // So that it's shown as offline at once: asleep, it can't say so.
+            Ok(()) if matches!(action, PowerAction::Sleep | PowerAction::Hibernate) => {
+                Err(Ended::Lost("this computer goes to sleep".to_owned()))
+            }
+            Ok(()) => Ok(()),
         }
     }
 

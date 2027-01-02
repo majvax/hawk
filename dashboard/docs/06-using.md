@@ -274,8 +274,16 @@ for each, and a fresh code):
 - **Shut down** turns it off. It stays off until someone turns it on.
 
 Sign out, Restart and Shut down close every app, **saved or not**, so
-they ask for a second click, as Sleep and Hibernate do. A machine older
-than this dashboard has no Power menu until it's updated.
+they ask for a second click, as Sleep and Hibernate do. They go ahead even
+if a program asks to wait. A machine older than this dashboard has no Power
+menu until it's updated.
+
+**On Linux**, all of it takes `hawk-agent` [installed as a
+service](/docs/machine#linux-machines). **Lock** asks the desktop to lock.
+GNOME and KDE do. Hyprland and Sway need a program that listens, such as
+`hypridle` or `swayidle`; without one, nothing happens, so look at the screen
+after the first time. Hibernate is there only if the computer is set up for
+it, with enough swap.
 
 ## Clipboard
 

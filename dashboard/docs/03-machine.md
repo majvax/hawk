@@ -326,6 +326,9 @@ sudo systemctl restart hawk-agent
   shell. `enabled = false` under `[[scripts]]` keeps them off. Those
   [on a schedule](/docs/using#on-a-schedule) run while the service does, by the
   machine's own clock.
+- **[Power](/docs/using#power)** locks it, signs out, and restarts it or turns it off, and has it
+  sleep if it can. That's for the installed service only, and never for an agent that
+  somebody runs themselves.
 - **Its key** is in `/var/lib/hawk-agent`, which only root can read. It isn't
   kept in a TPM, so the dashboard shows *Software*.
 - **What it allows**, with what its fleet decides, is what `sudo hawk-agent status` says.
