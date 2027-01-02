@@ -80,7 +80,8 @@ Each release's section becomes its release notes (see
   and with what to heed; power, installing an update, and ending a process. What can't be undone asks
   first.
 - **Alerts from a terminal.** A machine's page in `hawk` has its alerts: what it tells you about, by
-  which ways, and what happened lately. Ways to be told are added, tested and removed there too.
+  which ways, and what happened lately. Ways to be told are added, tested and removed there too. As
+  commands, they're `hawk alerts`, `hawk alert`, `hawk ways` and `hawk way`.
 - **Adding machines from a terminal.** `hawk add` makes a code, shows the command to install the machine
   with, waits for it, checks its key and puts it in the fleet. `a` does it in the full window.
 - **Sharing machines from a terminal.** `hawk share` gives someone a machine, with what they may do and

@@ -293,8 +293,8 @@ impl Person {
     }
 }
 
-/// What an authenticator app shows for a base32 secret.
-fn totp(secret: &str) -> String {
+/// What an authenticator app shows for a base32 secret, at that time.
+fn totp(secret: &str, at: i64) -> String {
     let (mut bits, mut buffer, mut key) = (0, 0u32, Vec::new());
     for symbol in secret.bytes().filter(u8::is_ascii_alphanumeric) {
         let value = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".iter().position(|known| *known == symbol).unwrap();
@@ -306,7 +306,7 @@ fn totp(secret: &str) -> String {
         }
     }
     let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &key);
-    let tag = ring::hmac::sign(&key, &(now() / 30).to_be_bytes());
+    let tag = ring::hmac::sign(&key, &(at / 30).to_be_bytes());
     let at = usize::from(tag.as_ref()[19] & 0xf);
     let number = u32::from_be_bytes(tag.as_ref()[at..at + 4].try_into().unwrap()) & 0x7fff_ffff;
     format!("{:06}", number % 1_000_000)
@@ -400,7 +400,7 @@ async fn terminals_through_a_real_relay() {
     let setup: Value = api.post("/api/account/mfa/totp/setup", &json!({})).await.unwrap();
     let secret = setup["secret"].as_str().unwrap();
     let added = json!({
-        "secret": secret, "code": totp(secret), "label": "test",
+        "secret": secret, "code": totp(secret, now()), "label": "test",
         "password": api.auth_key(EMAIL, PASSWORD).await.unwrap().as_str(),
     });
     let added: Value = api.post("/api/account/mfa/totp", &added).await.unwrap();
@@ -468,6 +468,16 @@ async fn terminals_through_a_real_relay() {
     person.sees("authenticator");
     person.types(&format!("{}\r", recovery(4)));
     person.sees("Added.");
+    // And as a command, which says where to find its address.
+    world.forget_codes();
+    let mut other = Person::start(world.hawk(&["way", "add", "ntfy", "--name", "Second"]));
+    other.sees("ntfy.sh/your-topic");
+    other.types("https://ntfy.example.com/second\r");
+    other.sees("Code from your authenticator app: ");
+    // The next one: it can be the same as when it was set up, and each works once.
+    other.types(&format!("{}\r", totp(secret, now() + 30)));
+    other.sees("Added.");
+    other.ends_with(0);
     person.types("\x03");
     person.ends_with(0);
 
@@ -1574,6 +1584,41 @@ async fn plain_commands_through_a_real_relay() {
     // This computer has none of it to do from afar.
     refuses(&["power", "this-pc", "restart", "--yes"], "can't do that");
     assert!(text(&world.said(&["update", "this-pc"], "").stderr).contains("nothing newer"));
+
+    // What it tells its owner. It's only written down, so that nothing is called from here.
+    let does = |arguments: &[&str], input: &str, said: &str| {
+        let done = world.said(arguments, input);
+        assert!(done.status.success() && text(&done.stderr).contains(said), "{arguments:?}: {done:?}");
+    };
+    let alerts = reads(&["alerts", "this-pc"]);
+    assert!(alerts["offline"]["on"] == false && alerts["cpu"]["on"] == false && alerts["happened"].is_array(), "{alerts}");
+    does(&["ways"], "", "No ways to tell you yet");
+    refuses(&["way", "add", "email"], "doesn't send any email");
+    // Its address isn't for everyone to see, so it can come from elsewhere.
+    does(&["way", "add", "ntfy", "--name", "Phone"], "https://ntfy.example.com/mine\n", "Added.");
+    refuses(&["way", "add", "webhook", "http://192.168.1.2/"], "https://");
+    let ways = reads(&["ways"]);
+    assert!(ways[0]["name"] == "Phone" && ways[0]["to"] == "ntfy.example.com" && ways[0]["confirmed"] == true, "{ways}");
+    assert!(!ways.to_string().contains("mine"), "{ways}");
+    does(&["alert", "this-pc", "memory", "--over", "1", "--for", "1s"], "", "Nobody is told of it yet");
+    does(&["alert", "this-pc", "disk", "--under", "1%", "--tell", "phone"], "", "Saved.");
+    does(&["alert", "this-pc", "disk", "--under", "1%", "--tell", "phone"], "", "already");
+    does(&["alert", "this-pc", "offline", "--for", "10m", "--tell", "phone", "--back", "off"], "", "Saved.");
+    refuses(&["alert", "this-pc", "cpu", "--over", "500"], "from 1 to 100");
+    let alerts = reads(&["alerts", "this-pc"]);
+    assert_eq!(alerts["offline"], serde_json::json!({ "on": true, "seconds": 600, "tells": ["Phone"], "back": false }));
+    assert_eq!(alerts["memory"], serde_json::json!({ "on": true, "limit": 1.0, "seconds": 1, "tells": [] }));
+    assert_eq!(alerts["disk"]["tells"][0], "Phone");
+    assert!(prints(&["alerts", "this-pc"]).contains("under 1%"));
+    // Memory is always over 1%.
+    let end = Instant::now() + Duration::from_secs(20);
+    while !reads(&["alerts", "this-pc"])["happened"].to_string().contains("(now") {
+        assert!(Instant::now() < end, "nothing happened");
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    refuses(&["way", "remove", "phone"], "nothing was changed");
+    does(&["way", "remove", "phone", "--yes"], "", "Removed.");
+    assert_eq!(reads(&["alerts", "this-pc"])["disk"]["tells"], serde_json::json!([]));
 
     // And those of fleets.
     let fleets = reads(&["fleets"]);

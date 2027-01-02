@@ -171,6 +171,9 @@ margin stops at 0% or 100%: CPU over 1% is over at 0%, free space under 99% at
 100% free. You're told that too, unless you turn it off. At most 40 messages
 an hour go out for one account, and at most 20 text messages a day.
 
+From a terminal, or for many machines at once in a script, there's
+[`hawk alert`](/docs/hawk#alerts-as-commands).
+
 **Who reads them:** unlike the numbers themselves, an alert isn't end-to-end
 encrypted. The relay passes it on, and so does the service you chose. Tick a
 way under **Without details** and it only says that the machine needs

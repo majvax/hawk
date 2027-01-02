@@ -55,7 +55,7 @@ mod command {
     use crate::link::Link;
     use crate::machines::{clean, find, no_terminal, table, to_json};
     use crate::shell::{self, Ended, Wanted};
-    use crate::{account, add, files, fleet, groups, history, kept, machine, now, relay, run, schedules, screen, setup_files, sharing, system, update};
+    use crate::{account, add, alerts, files, fleet, groups, history, kept, machine, now, relay, run, schedules, screen, setup_files, sharing, system, update};
 
     #[derive(Parser)]
     #[command(name = "hawk", version, about = "Your machines, from a terminal", long_about = None)]
@@ -101,6 +101,19 @@ mod command {
         Set(machine::Set),
         /// Lock, restart or shut down a machine, or have it sleep
         Power(machine::Power),
+        /// List what a machine tells its owner about, by which ways, and what happened lately
+        Alerts(machine::Look),
+        /// Change one of a machine's alerts: `hawk alert web cpu --over 90 --for 5m --tell ntfy`
+        Alert(alerts::commands::Set),
+        /// List the ways to tell you, for the alerts of all your machines
+        Ways {
+            /// For programs to read
+            #[arg(long)]
+            json: bool,
+        },
+        /// Add a way to tell you, try it, or remove it
+        #[command(subcommand)]
+        Way(alerts::commands::Task),
         /// Update hawk itself, or with a name, the Hawk of a machine
         ///
         /// A machine is waited for until it's back with the new version.
@@ -299,6 +312,10 @@ mod command {
             Task::Settings(wanted) => return with_link(async |link| machine::settings(link, wanted).await).await,
             Task::Set(wanted) => return with_link(async |link| machine::set(link, wanted).await).await,
             Task::Power(wanted) => return with_link(async |link| machine::power(link, wanted).await).await,
+            Task::Alerts(wanted) => return with_link(async |link| alerts::commands::show(link, wanted).await).await,
+            Task::Alert(wanted) => return with_link(async |link| alerts::commands::set(link, wanted).await).await,
+            Task::Ways { json } => return alerts::commands::ways(json).await,
+            Task::Way(task) => return alerts::commands::way(task).await,
             Task::Update(update::Wanted { machine: Some(name), yes, .. }) => {
                 return with_link(async |link| machine::update(link, &name, yes).await).await;
             }

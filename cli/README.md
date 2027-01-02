@@ -20,6 +20,7 @@ administrator, though `hawk relay` shows the same pages to an account that may. 
 | `src/results.rs` | What they said, the same together, as on the dashboard |
 | `src/page.rs`, `src/pick.rs` | In the full window: a machine's page, and choosing a script |
 | `src/machine.rs` | What's on a machine's page as plain commands: `hawk show`, `processes`, `settings`, `set`, `power` and the others |
+| `src/alerts.rs`, `src/alerts/commands.rs` | What a machine tells its owner, on its page and as `hawk alerts` and `hawk alert`, and the ways to be told: `hawk ways` |
 | `src/health.rs`, `src/activity.rs` | How a machine is doing, as it says, and what happened on it, as the relay does |
 | `src/config.rs` | A machine's settings: what each can be, who decides, and what to heed |
 | `src/add.rs` | New machines: the code, what to install them with, and checking their key |
@@ -32,7 +33,6 @@ administrator, though `hawk relay` shows the same pages to an account that may. 
 | `src/update.rs` | `hawk update` of itself, from the signed feed that [`updater/`](../updater/README.md) reads |
 | `src/form.rs` | What a share and a group both ask for: what they may do, and for how long |
 | `src/permissions.rs`, `src/times.rs` | What there is to allow, as the dashboard has it, and until when |
-| `src/alerts.rs` | What a machine tells its owner with nobody looking, and by which ways |
 | `src/change.rs` | What changes a machine: it asks first, and waits for a fresh code |
 | `src/ui.rs` | What the screens share |
 | `src/files.rs` | `hawk files`, `send` and `get`, with what the client has for that |
