@@ -208,7 +208,7 @@ export function Viewer({
   useEffect(() => {
     if (listsDevices) requestAudioDevices();
   }, [listsDevices, requestAudioDevices, displays]);
-  // One that has no sound to send, such as a Linux machine, lists none.
+  // One that has no sound to send lists none.
   const silent = secured && can("screen.sound") && (!listsDevices || audioDevices?.sound === false);
   const defaultName = audioDevices?.devices.find((device) => device.default)?.name;
   // The stream's quality preset: whoever controls it picks it for everyone

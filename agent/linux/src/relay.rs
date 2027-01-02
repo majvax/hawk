@@ -69,7 +69,7 @@ const MOST_PEOPLE: usize = 20;
 /// protocol.rs), whether or not its config lets anyone use it.
 pub fn features(screen: bool, power: bool) -> Vec<&'static str> {
     let mut had = vec!["shell", "metrics", "config", "files"];
-    had.extend(screen.then_some("screen"));
+    had.extend(screen.then_some(["screen", "audio"]).into_iter().flatten());
     had.extend(power.then_some("power"));
     had
 }
@@ -370,6 +370,10 @@ struct Views {
     only_primary: bool,
     /// None where it's off.
     clipboard: Option<Rules>,
+    /// The config lets it out.
+    sound: bool,
+    /// It's being listened to.
+    sounding: bool,
     pictures: Pictures,
     held: HashMap<u64, BTreeSet<Held>>,
     /// Who gets each new sample.
@@ -404,6 +408,8 @@ impl Views {
             display: None,
             only_primary: config.only_primary(),
             clipboard: clipboard.map(|shared| Rules { sync: shared.sync, pictures: shared.pictures }),
+            sound: config.sound(),
+            sounding: false,
             pictures: Pictures::default(),
             held: HashMap::new(),
             counting: HashSet::new(),
@@ -414,6 +420,7 @@ impl Views {
 
     /// Captures while someone let in watches, and at no other time.
     fn attend(&mut self, desk: &mut Desk) {
+        let sound = self.sound && self.hub.heard();
         if !self.wanted || !self.hub.watched() {
             if self.screen.take().is_some() {
                 tracing::info!("nobody watches the screen any more");
@@ -421,7 +428,19 @@ impl Views {
             self.failed = None;
         } else if self.screen.is_none() && self.failed.is_none_or(|when| when.elapsed() > RETRY_SCREEN) {
             tracing::info!("the screen is being watched");
-            self.screen = Some(desk.watch(self.display.clone(), self.only_primary, self.rate, self.clipboard));
+            self.screen = Some(desk.watch(self.display.clone(), self.only_primary, self.rate, self.clipboard, sound));
+            self.sounding = sound;
+            self.list_outputs();
+        } else if let Some(screen) = self.screen.as_ref().filter(|_| self.sounding != sound) {
+            screen.sound(sound);
+            self.sounding = sound;
+        }
+    }
+
+    /// For who waits for it. That's once there's someone to ask.
+    fn list_outputs(&self) {
+        if let Some(screen) = self.screen.as_ref().filter(|_| self.hub.outputs_awaited()) {
+            screen.list_outputs();
         }
     }
 
@@ -444,6 +463,10 @@ impl Views {
         self.only_primary = config.only_primary();
         if let Some(screen) = &self.screen {
             screen.only_primary(self.only_primary);
+        }
+        if std::mem::replace(&mut self.sound, config.sound()) != self.sound {
+            self.hub.await_outputs(None);
+            self.list_outputs();
         }
         let new = preset(config.quality()).filter(|(name, _)| !self.chose && *name != self.preset);
         if let Some((name, rate)) = new {
@@ -865,6 +888,24 @@ impl Agent {
                 }
                 Ok(())
             }
+            Command::AudioDevices { viewer, sealed } => {
+                if self.opened(hub, viewer, may::SOUND, &sealed, hub::OUTPUTS).is_some() {
+                    hub.await_outputs(Some(viewer));
+                    views.list_outputs();
+                }
+                Ok(())
+            }
+            Command::AudioSelect { viewer, sealed } => {
+                let chosen = self.opened(hub, viewer, may::SOUND, &sealed, hub::OUTPUT);
+                let chosen = chosen.and_then(|id| String::from_utf8(id).ok());
+                if let (Some(id), Some(screen)) = (chosen, &views.screen) {
+                    tracing::info!("viewer {viewer} chose the output {id:?}");
+                    // It's for everyone who hears it.
+                    hub.await_outputs(None);
+                    screen.choose_output(id);
+                }
+                Ok(())
+            }
             // The relay's to say only on Auto, and only within its range.
             Command::Bitrate { bitrate } => {
                 if views.preset == PRESETS[0].0 && views.screen.is_some() {
@@ -1070,6 +1111,9 @@ impl Agent {
         }
         let refused = views.hub.admission(viewer).is_none();
         link.say(&answer).await?;
+        if let Some(key) = views.hub.sound_key(viewer) {
+            link.say(&key).await?;
+        }
         if refused {
             self.drop_viewer(viewer);
             views.forget(viewer);
@@ -1184,6 +1228,14 @@ async fn on_screen(event: Event, views: &mut Views, link: &mut Link) -> Result<(
             Some(frame) => link.send(Frame::binary(frame)).await,
             None => Ok(()),
         },
+        Event::Sound { time, data } => match views.hub.seal_sound(time, &data) {
+            Some(packet) => link.send(Frame::binary(packet)).await,
+            None => Ok(()),
+        },
+        Event::Outputs(outputs) => {
+            let lists = views.hub.list_outputs(&outputs, views.sound);
+            send(link, &mut views.hub, Channel::Sound, lists).await
+        }
         Event::Displays(displays, current) => {
             link.say(&json!({ "type": "displays", "displays": displays, "current": current })).await
         }

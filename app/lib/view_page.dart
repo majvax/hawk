@@ -763,7 +763,7 @@ class _ViewPageState extends State<ViewPage> {
     if (_watching && _onScreen && widget.machine.listsOutputs && _can('screen.sound')) widget.client.askOutputs();
   }
 
-  /// One that has no sound to send, such as a Linux machine, lists no outputs.
+  /// One that has no sound to send lists no outputs.
   bool get _silent => _watching && (!widget.machine.listsOutputs || _outputs.value?.sound == false);
 
   Future<void> _chooseOutput() async {

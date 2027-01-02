@@ -145,6 +145,14 @@ const SETTINGS: &[Setting] = &[
         broken: None,
     },
     Setting {
+        key: "audio.enabled",
+        kind: Kind::Flag(true),
+        description: "Send what this computer plays to everyone watching who may hear it, with the picture.",
+        live: true,
+        afar: Afar::Any,
+        broken: Some(Value::Flag(false)),
+    },
+    Setting {
         key: "stream.quality",
         kind: Kind::Choice { default: "auto", of: QUALITIES },
         description: "How the picture is encoded until a viewer with control picks otherwise: auto (follows the \
@@ -469,6 +477,11 @@ impl Config {
         };
         let most_text = usize::try_from(self.number("clipboard.max_size")).unwrap_or(MOST_TEXT);
         Some(Clipboard { sync, pictures: self.flag("clipboard.images"), most_text })
+    }
+
+    /// Whether viewers hear what it plays.
+    pub fn sound(&self) -> bool {
+        self.flag("audio.enabled")
     }
 
     pub fn files(&self) -> bool {
@@ -1052,7 +1065,7 @@ mod tests {
         assert!(load("[[relay]]\nurl = \"https://relay.example.com\"\n").relay().is_none());
         // Nothing can be made of it, or of what it locks.
         let config = load("[[shell]\nenabled = true");
-        assert!(!config.shells() && config.only_primary() && config.clipboard().is_none());
+        assert!(!config.shells() && config.only_primary() && config.clipboard().is_none() && !config.sound());
         for text in ["[[locked]]\nkeys = [\"shel.enabled\"]", "[[locked]]\nkeys = \"shell.enabled\"", "[[shel]]\nenabled = true", "x"] {
             let config = load(text);
             assert!(SETTINGS.iter().all(|setting| config.is_locked(setting)), "{text}");

@@ -11,6 +11,11 @@
 //!   HAWK_TEST_DESKTOP=$XDG_RUNTIME_DIR/wayland-N ...
 //!
 //! The clipboard's needs wl-clipboard too, for programs to copy and paste in.
+//! The sound's needs a sound server, where it makes outputs of its own, and
+//! pactl and ffmpeg:
+//!
+//!   pulseaudio -n -L module-native-protocol-unix --exit-idle-time=-1
+//!   HAWK_TEST_SOUND=$XDG_RUNTIME_DIR/pulse/native ...
 //!
 //! Installing it as a service is tried in a container: service/run.sh.
 #![cfg(target_os = "linux")]
@@ -19,7 +24,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Child, Command as Process, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hawk_client::account::Identity;
 use hawk_client::api::{Api, LogIn, RelayAddress};
@@ -49,6 +54,8 @@ struct World {
     agent: Option<Child>,
     /// The only one the agent may show.
     desktop: Option<PathBuf>,
+    /// The sound server it may hear.
+    sound: Option<PathBuf>,
 }
 
 impl Drop for World {
@@ -98,12 +105,13 @@ impl World {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        (Self { folder, address, relay, agent: None, desktop: None }, invite)
+        (Self { folder, address, relay, agent: None, desktop: None, sound: None }, invite)
     }
 
     fn agent(&self, arguments: &[&str]) -> Process {
         let mut agent = Process::new(env!("CARGO_BIN_EXE_hawk-agent"));
-        agent.env_remove("WAYLAND_DISPLAY").env_remove("XDG_RUNTIME_DIR");
+        agent.env_remove("WAYLAND_DISPLAY").env_remove("XDG_RUNTIME_DIR").env_remove("PULSE_SERVER");
+        agent.envs(self.sound.as_ref().map(|sound| ("PULSE_SERVER", sound)));
         if let Some(desktop) = &self.desktop {
             agent.env("XDG_RUNTIME_DIR", desktop.parent().unwrap()).env("WAYLAND_DISPLAY", desktop.file_name().unwrap());
         }
@@ -174,7 +182,7 @@ impl Viewer {
         let screen = machine.features.as_ref().unwrap().iter().any(|feature| feature == "screen");
         assert!(answer.wrapped_key.is_empty() != screen);
         // What this relay offers a Windows machine's viewers.
-        assert!(!machine.sas && !machine.audio_devices && machine.config && machine.end_process);
+        assert!(!machine.sas && machine.audio_devices == screen && machine.config && machine.end_process);
         assert!(machine.quality == screen && machine.text == screen && machine.displays == screen);
         (viewer, machine, answer)
     }
@@ -213,6 +221,51 @@ impl Viewer {
             }
         })
         .await
+    }
+
+    /// What the sound is, in Hz, once a third of a second of it came. None
+    /// when none does for as long.
+    async fn hears(&mut self) -> Option<u32> {
+        let (mut samples, mut before, mut left) = (Vec::new(), None, Duration::from_millis(350));
+        let mut decoder = Decoder::new();
+        while samples.len() < 16_000 {
+            let asked = Instant::now();
+            let Ok(frame) = tokio::time::timeout(left, self.picture()).await else { return None };
+            left = left.saturating_sub(asked.elapsed());
+            if !frame.audio {
+                continue;
+            }
+            // One after another, unless it was quiet between them.
+            let step = before.map_or(20_000, |before| frame.timestamp - before);
+            assert!(step > 19_000, "{step}");
+            if !(19_000..21_000).contains(&step) {
+                samples.clear();
+            }
+            (before, left) = (Some(frame.timestamp), Duration::from_millis(350));
+            samples.extend(decoder.decode(&frame.data));
+        }
+        let crossings = samples.windows(2).filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0).count();
+        Some(u32::try_from(crossings * 48_000 / samples.len()).unwrap())
+    }
+
+    /// Waits for that sound: what was played before may still be on its way.
+    async fn comes_to_hear(&mut self, wanted: Option<u32>) {
+        let near = |heard: Option<u32>| heard.zip(wanted).map_or(heard == wanted, |(heard, wanted)| heard.abs_diff(wanted) < 15);
+        let mut heard = None;
+        for _ in 0..40 {
+            heard = self.hears().await;
+            if near(heard) {
+                return;
+            }
+        }
+        panic!("{heard:?} instead of {wanted:?}");
+    }
+
+    async fn outputs(&mut self) -> Value {
+        let Update::Message(_, list) = self.update(|update| matches!(update, Update::Message(Reply::Audio, _))).await else {
+            unreachable!()
+        };
+        list.header
     }
 
     async fn copied(&mut self) -> (String, bool) {
@@ -357,8 +410,12 @@ async fn add(api: &Api, me: &Identity) {
 
 /// A relay with an account that has this computer, which is running.
 async fn enrolled(desktop: Option<PathBuf>) -> (World, Api, Identity) {
+    enrolled_with(desktop, None).await
+}
+
+async fn enrolled_with(desktop: Option<PathBuf>, sound: Option<PathBuf>) -> (World, Api, Identity) {
     let (mut world, api, me) = signed_up().await;
-    world.desktop = desktop;
+    (world.desktop, world.sound) = (desktop, sound);
     let enroll = |code: &str| {
         let relay = world.address.clone();
         world.agent(&["enroll", "--relay", &relay, "--code", code, "--shell", "on", "--files", "on"]).output().unwrap()
@@ -410,6 +467,83 @@ impl Programs {
             }
         })
         .await;
+    }
+}
+
+/// The left side of it.
+struct Decoder(*mut opusic_sys::OpusDecoder);
+
+// SAFETY: it's only used by whoever has it.
+unsafe impl Send for Decoder {}
+
+impl Decoder {
+    fn new() -> Self {
+        let mut error = 0;
+        // SAFETY: it only writes the error, which is checked.
+        let decoder = Self(unsafe { opusic_sys::opus_decoder_create(48_000, 2, &raw mut error) });
+        assert_eq!(error, 0);
+        decoder
+    }
+
+    fn decode(&mut self, packet: &[u8]) -> Vec<f32> {
+        let (mut samples, length) = (vec![0.0; 960 * 2], i32::try_from(packet.len()).unwrap());
+        // SAFETY: both lengths are true.
+        let decoded = unsafe { opusic_sys::opus_decode_float(self.0, packet.as_ptr(), length, samples.as_mut_ptr(), 960, 0) };
+        assert_eq!(decoded, 960);
+        samples.into_iter().step_by(2).collect()
+    }
+}
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        // SAFETY: made by opus_decoder_create, and not used after this.
+        unsafe { opusic_sys::opus_decoder_destroy(self.0) }
+    }
+}
+
+/// An output made for the test, with a tone played on it.
+struct Speakers {
+    server: PathBuf,
+    name: String,
+    module: String,
+    playing: Option<Child>,
+}
+
+fn pactl(server: &PathBuf, arguments: &[&str]) -> String {
+    let said = Process::new("pactl").env("PULSE_SERVER", server).args(arguments).output().expect("pactl is installed");
+    assert!(said.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&said.stderr));
+    String::from_utf8(said.stdout).unwrap().trim().to_owned()
+}
+
+impl Speakers {
+    fn new(server: &PathBuf, name: &str, hertz: u32) -> Self {
+        let about = [format!("sink_name={name}"), format!("sink_properties=device.description={name}-speakers")];
+        let module = pactl(server, &["load-module", "module-null-sink", &about[0], &about[1]]);
+        let mut speakers = Self { server: server.clone(), name: name.to_owned(), module, playing: None };
+        speakers.play(hertz);
+        speakers
+    }
+
+    fn play(&mut self, hertz: u32) {
+        let tone = format!("sine={hertz}:duration=90");
+        let mut playing = Process::new("ffmpeg");
+        playing.env("PULSE_SERVER", &self.server).args(["-loglevel", "error", "-re", "-f", "lavfi", "-i", &tone]);
+        playing.args(["-ac", "2", "-f", "pulse", "-device", &self.name, "tone"]).stdin(Stdio::null());
+        self.playing = Some(playing.spawn().expect("ffmpeg is installed"));
+    }
+
+    fn stop(&mut self) {
+        if let Some(mut playing) = self.playing.take() {
+            let _ = playing.kill();
+            let _ = playing.wait();
+        }
+    }
+}
+
+impl Drop for Speakers {
+    fn drop(&mut self) {
+        self.stop();
+        pactl(&self.server, &["unload-module", &self.module]);
     }
 }
 
@@ -611,6 +745,57 @@ async fn the_clipboard_through_a_real_relay() {
     programs.copy(text, b"the last");
     assert_eq!(programs.paste(text), b"the last");
     drop(world);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a built relay in HAWK_RELAY_BIN"]
+async fn the_sound_through_a_real_relay() {
+    let from = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    let (Some(desktop), Some(server)) = (from("HAWK_TEST_DESKTOP"), from("HAWK_TEST_SOUND")) else {
+        return eprintln!("skipped: HAWK_TEST_DESKTOP and HAWK_TEST_SOUND name nothing to watch and hear");
+    };
+    let mut desk = Speakers::new(&server, "hawk-desk", 440);
+    let mut phones = Speakers::new(&server, "hawk-phones", 1000);
+    pactl(&server, &["set-default-sink", "hawk-desk"]);
+    let (_world, api, me) = enrolled_with(Some(desktop), Some(server.clone())).await;
+    let mut viewer = Viewer::connect(&api, &me).await;
+    viewer.comes_to_hear(Some(440)).await;
+
+    let list = viewer.view.request(Request::AudioDevices, &[]).unwrap();
+    viewer.sender.send(&list).await.unwrap();
+    let outputs = viewer.outputs().await;
+    assert!(outputs["sound"] == true && outputs["selected"] == "", "{outputs}");
+    let named = |outputs: &Value, id: &str| outputs["devices"].as_array().unwrap().iter().find(|output| output["id"] == id).cloned();
+    let expected = json!({ "id": "hawk-desk", "name": "hawk-desk-speakers", "default": true });
+    assert_eq!(named(&outputs, "hawk-desk"), Some(expected), "{outputs}");
+
+    // Another one, for everyone; one that isn't there changes nothing.
+    for (id, now) in [("hawk-phones", "hawk-phones"), ("gone", "hawk-phones"), ("", "")] {
+        let choice = viewer.view.request(Request::AudioSelect, id.as_bytes()).unwrap();
+        viewer.sender.send(&choice).await.unwrap();
+        assert_eq!(viewer.outputs().await["selected"], now);
+        viewer.comes_to_hear(Some(if now.is_empty() { 440 } else { 1000 })).await;
+    }
+
+    // The default is followed, also when it goes away; silence isn't sent.
+    // PipeWire would move the tone there too.
+    desk.stop();
+    pactl(&server, &["set-default-sink", "hawk-phones"]);
+    viewer.comes_to_hear(Some(1000)).await;
+    phones.stop();
+    viewer.comes_to_hear(None).await;
+    drop(phones);
+    desk.play(440);
+    viewer.comes_to_hear(Some(440)).await;
+
+    for on in [false, true] {
+        let shown = viewer.config(Request::ConfigGet, "").await;
+        let change = json!({ "version": shown["version"], "changes": { "audio.enabled": on } }).to_string();
+        assert_eq!(viewer.config(Request::ConfigSet, &change).await["saved"], true);
+        assert_eq!(viewer.outputs().await["sound"], on);
+        viewer.comes_to_hear(on.then_some(440)).await;
+    }
+    drop(desk);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1267,6 +1452,13 @@ async fn a_service_through_a_real_relay() {
         viewer.paste("for whoever sits there").await;
         viewer.read_clipboard().await;
         assert_eq!(viewer.copied().await, ("for whoever sits there".into(), false));
+        // And so is what it plays. Their sound server starts when it's first asked.
+        let id = Process::new("id").args(["-u", someone]).output().unwrap().stdout;
+        let server = PathBuf::from(format!("/run/user/{}/pulse/native", String::from_utf8(id).unwrap().trim()));
+        let speakers = Speakers::new(&server, "hawk-desk", 440);
+        pactl(&server, &["set-default-sink", "hawk-desk"]);
+        viewer.comes_to_hear(Some(440)).await;
+        drop(speakers);
         let helper = Process::new("pgrep").args(["-u", someone, "-f", "exe desktop"]).output().unwrap();
         assert!(helper.status.success(), "the desktop's helper isn't root");
         viewer.file(1, json!({}), &[]).await;

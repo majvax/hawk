@@ -326,6 +326,9 @@ Each release's section becomes its release notes (see
   to `hawk-setup.exe` and the setup window offers to use it, naming the relay
   first; in a script, `--setup-file FILE`. Your browser makes the file, so
   the relay still never sees the code.
+- **The sound of Linux machines.** You hear what one plays along with its screen, as on Windows, and can
+  choose the output it's taken from. It's on unless `enabled = false` under `[[audio]]`, and needs
+  PipeWire or PulseAudio there.
 - **The clipboard of Linux machines.** Copy and paste text and pictures between you and a machine with
   Hyprland, Sway or a desktop like them, as on Windows, with the same settings.
 - **Power for Linux machines.** Lock one, sign out, restart it, turn it off or have it sleep, from the
@@ -337,7 +340,7 @@ Each release's section becomes its release notes (see
   days of history kept on it. What viewers may do is up to its own config file,
   as on Windows: shells and scripts are off until you turn them on. One command
   installs it as a service, and shells are the signed-in user's or another
-  account's, or root's if you allow that. No sound or clipboard yet, and no screen on GNOME or
+  account's, or root's if you allow that. No screen yet on GNOME or
   KDE. Update the relay first. See [Linux machines](/docs/machine#linux-machines).
 - **Files on Linux machines.** Send files and whole folders, to servers without a
   screen too, and download from the machine's drop folder, in the native app as well.

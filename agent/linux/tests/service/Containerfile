@@ -2,7 +2,7 @@
 FROM docker.io/library/ubuntu:24.04
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ca-certificates dbus dbus-user-session ffmpeg libpam-systemd procps sway systemd systemd-sysv \
+        ca-certificates dbus dbus-user-session ffmpeg libpam-systemd procps pulseaudio pulseaudio-utils sway systemd systemd-sysv \
     && rm -rf /var/lib/apt/lists/*
 # kim has no screen here. sam signs in at it when desk.service starts.
 RUN userdel -r ubuntu; useradd -m -s /bin/bash sam && useradd -m -s /bin/bash -G users kim

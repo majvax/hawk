@@ -80,7 +80,7 @@ pub const SETTINGS: &[(&str, &[FleetSetting])] = &[
                 "Until a viewer picks another",
                 &[("auto", "Auto"), ("max", "Max"), ("high", "High"), ("balanced", "Balanced"), ("low", "Low")],
             ),
-            plain("audio.enabled", "Sound", "On Windows", ON_OFF),
+            plain("audio.enabled", "Sound", "", ON_OFF),
             plain(
                 "clipboard.mode",
                 "Clipboard",

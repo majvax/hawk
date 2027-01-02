@@ -70,7 +70,7 @@ export const FLEET_SETTINGS: readonly { name: string; settings: readonly FleetSe
         hint: "Until a viewer picks another",
         values: [["auto", "Auto"], ["max", "Max"], ["high", "High"], ["balanced", "Balanced"], ["low", "Low"]],
       },
-      { key: "audio.enabled", label: "Sound", hint: "On Windows", values: ON_OFF },
+      { key: "audio.enabled", label: "Sound", values: ON_OFF },
       {
         key: "clipboard.mode",
         label: "Clipboard",
