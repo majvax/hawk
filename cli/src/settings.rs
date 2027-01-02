@@ -100,7 +100,7 @@ pub const SETTINGS: &[(&str, &[FleetSetting])] = &[
     (
         "Who decides",
         &[
-            for_good("update.policy", "New versions of Hawk", "On Windows", &[("notify", "Someone installs them"), ("off", "None")]),
+            for_good("update.policy", "New versions of Hawk", "", &[("notify", "Someone installs them"), ("off", "None")]),
             for_good(
                 "remote.loosen",
                 "Letting people do more",

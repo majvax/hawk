@@ -11,7 +11,7 @@ signed one, is never installed over a newer one.
 
 | Part | How | Where to set it |
 |---|---|---|
-| Agent, on Windows | `hawk-setup` (installed beside it) checks once a day, and installs when the policy says so or when you press **Update** in the dashboard. If the new agent doesn't come back up, it rolls back. | `[[update]]` in `C:\ProgramData\HawkAgent\config.toml` |
+| Agent | `hawk-setup` (installed beside it) checks once a day, and installs when the policy says so or when you press **Update** in the dashboard. If the new agent doesn't come back up, it rolls back. | `[[update]]` in the machine's [config file](/docs/machine-config) |
 | Relay and dashboard | A daily systemd timer runs `hawk-setup update relay`. The database is backed up before each update, and the previous version and database come back if the new relay doesn't answer `/healthz`. | `/etc/hawk/update.toml` |
 | `hawk`, in a terminal | Its full window says when a new version is out, and `hawk update` installs it. See [hawk in a terminal](#hawk-in-a-terminal). | |
 | App | It looks when it starts, then once a day. On Windows, on Android and as an AppImage it installs updates itself, without an administrator. Installed from the `PKGBUILD`, it says an update is out and pacman installs it (each release has a new `PKGBUILD`). See [The app](#the-app). | The app's **Settings → App updates** |
@@ -43,8 +43,12 @@ policy = "notify"
 channel = "stable"
 ```
 
-Or by hand, any time: `hawk-setup update agent` on a PC, `hawk-setup
+Or by hand, any time: `hawk-setup update agent` on a machine (with `sudo` on Linux), `hawk-setup
 update relay` on the server, and `--check` to only look.
+
+An update restarts the agent, which ends the shells and scripts that are running there. On a
+Linux machine, what an update from the dashboard or by itself did is in `journalctl -u
+hawk-agent-update`.
 
 ## The app
 

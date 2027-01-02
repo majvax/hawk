@@ -124,7 +124,7 @@ fn ready(fleet: &Fleet, wanted: &File, path: &Path, until: i64, proposed: bool) 
     let waits = if proposed { "It works once a second person agrees to it.\n" } else { "" };
     format!(
         "{} is ready: {}\n{waits}It adds up to {} until {}. It can't be made again. Keep it where only those who set up computers can read it, and stop it once they're done.\n\n\
-         On each computer, with the file in the same folder, as an administrator:\n\n  hawk-setup install agent --setup-file {file}\n\nOn Linux:\n\n  sudo ./hawk-agent install --setup-file {file}\n\n\
+         On each computer, with the file in the same folder, as an administrator:\n\n  hawk-setup install agent --setup-file {file}\n\nOn Linux:\n\n  sudo ./hawk-setup install agent --setup-file {file}\n\n\
          They're in {} by themselves, with nothing to approve.",
         clean(&wanted.name),
         path.display(),
@@ -483,7 +483,7 @@ pub mod tests {
         let wanted = File { fleet: "top".into(), into: "paris".into(), name: "L".into(), machines: 1, lasts: DAY, profile: "server", later: Later::Never };
         let text = ready(fleet, &wanted, Path::new("/home/me/hawk-setup-relay.json"), crate::now() + DAY, true);
         assert!(text.starts_with("L is ready: /home/me/hawk-setup-relay.json\nIt works once a second person") && text.contains("up to 1 machine until"), "{text}");
-        assert!(text.contains("hawk-agent install --setup-file hawk-setup-relay.json\n") && text.ends_with("They're in Paris by themselves, with nothing to approve."), "{text}");
+        assert!(text.contains("sudo ./hawk-setup install agent --setup-file hawk-setup-relay.json\n") && text.ends_with("They're in Paris by themselves, with nothing to approve."), "{text}");
         all.me = kim;
         assert!(every(&all).is_empty());
     }

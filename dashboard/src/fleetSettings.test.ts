@@ -26,12 +26,11 @@ describe("a fleet's settings", () => {
   test("are ones both agents have, with values they take", () => {
     const linux = readFileSync(new URL("../../agent/linux/src/config.rs", import.meta.url), "utf8");
     const windows = readFileSync(new URL("../../agent/windows/service/config.cpp", import.meta.url), "utf8");
-    for (const { key, hint, looser, forGood } of FLEET_SETTINGS.flatMap(({ settings }) => settings)) {
+    for (const { key, looser, forGood } of FLEET_SETTINGS.flatMap(({ settings }) => settings)) {
       const entry = windows.split(`.key = "${key}"`)[1]?.split(/Setting\{|\n\};/)[0] ?? "";
       expect(entry, key).toContain(".set =");
       expect(entry.includes("Afar::stricter"), key).toBe(looser !== undefined);
       expect(entry.includes("Afar::onwards"), key).toBe(forGood === true);
-      if (hint === "On Windows") continue;
       const named: Record<string, string> = { "remote.loosen": "LOOSEN", "remote.access": "ACCESS", "remote.wait_hours": "WAIT" };
       const one = linux.split(`key: ${named[key] ?? `"${key}"`}`)[1]?.split(/Setting \{|\n\];/)[0] ?? "";
       expect(one.includes("Afar::Stricter"), key).toBe(looser !== undefined);

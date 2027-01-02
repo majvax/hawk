@@ -145,9 +145,9 @@ class _AddMachineState extends State<AddMachine> {
               if (code.pin case final pin?) ...[const Label('Key pin'), Copyable(pin, name: 'key pin')],
               const Prose('Or from an elevated terminal, for a script or a PC without a screen:'),
               Copyable(installCommand(code, relay, _profile), name: 'command for Windows'),
-              const Prose('On Linux, in the folder with hawk-agent:'),
+              const Prose('On Linux, in the folder with hawk-setup:'),
               Copyable(
-                installCommand(code, relay, _profile, program: 'sudo ./hawk-agent install'),
+                installCommand(code, relay, _profile, program: 'sudo ./hawk-setup install agent'),
                 name: 'command for Linux',
               ),
               if (code.pin != null)

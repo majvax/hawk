@@ -42,19 +42,23 @@ cp -r dashboard/dist "$package/dashboard"
 cp -r dashboard/dist-website "$package/website"
 archive=hawk-relay-$version-linux-$arch.tar.gz
 tar -C "$package" -czf "$out/$archive" hawk-relay hawk-setup dashboard website
-cp "$built/hawk-setup" "$built/hawk-agent" "$out/"
+cp "$built/hawk-setup" "$out/"
+for program in hawk-agent hawk-setup; do cp "$built/$program" "$out/$program-$version-linux-$arch"; done
 cp "$built/hawk" "$out/hawk-$version-linux-$arch"
 
 python3 scripts/release/make-manifest.py --version "$version" --repo example/hawk \
-  --only "relay-linux-$arch" --only "hawk-linux-$arch" "$out"
+  --only "relay-linux-$arch" --only "hawk-linux-$arch" --only "agent-linux-$arch" --only "setup-linux-$arch" "$out"
 cargo run --quiet --locked -p hawk-update --example sign-test-release -- "$out/hawk-beta.json" > "$out/key"
 git describe --always --dirty > "$out/commit"
 
 cat > "$out/try" <<'T'
 #!/bin/sh
-# Installs this test release's relay, with hawk-setup's own questions or options.
+# Installs this test release's relay, with hawk-setup's own questions or options;
+# or its agent, when that's the first word.
 here=$(cd "$(dirname "$0")" && pwd)
-exec "$here/hawk-setup" install relay --from "$here" --channel beta --public-key "$(cat "$here/key")" "$@"
+part=relay
+case ${1:-} in relay|agent) part=$1; shift ;; esac
+exec "$here/hawk-setup" install "$part" --from "$here" --channel beta --public-key "$(cat "$here/key")" "$@"
 T
 chmod +x "$out/try"
 echo "$(cat "$out/commit") is ready in $out"

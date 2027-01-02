@@ -15,6 +15,8 @@
 // service, swaps the binaries, starts it again and rolls back if it doesn't
 // come back. All the service does is ask it, on a timer and when the owner
 // says so from the dashboard.
+//
+// As in agent/linux/src/updater.rs: change them together.
 namespace hawk::service {
 
 class Updater {

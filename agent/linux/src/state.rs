@@ -4,7 +4,7 @@
 //! doesn't say (`access.json`), how much of it someone here accepted
 //! (`accepted`), how busy the computer has been (`metrics.bin`) and when to
 //! say so (`alerts.json`), and the scripts it was sent, with what came of them
-//! (`scripts/`).
+//! (`scripts/`). And what it's doing now (`status.json`).
 
 use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Write};
@@ -17,6 +17,7 @@ use hawk_client::statement::Signed;
 use hawk_client::tls::Pin;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 use crate::config::ConfigFile;
 
@@ -31,6 +32,8 @@ const ALERTS: &str = "alerts.json";
 const SCRIPTS: &str = "scripts";
 const CONFIG: &str = "config.toml";
 const MAILBOX: &str = "mailbox.json";
+/// As setup/src/agent_status.rs reads it.
+const STATUS: &str = "status.json";
 
 /// An enrolled machine. Where its relay is, its config says.
 pub struct Machine {
@@ -260,6 +263,16 @@ impl Folder {
 
     pub fn save_notes(&self, notes: &impl Serialize) -> Result<(), String> {
         self.write(ACCESS, notes)
+    }
+
+    /// What it's doing, for hawk-setup: it waits for this after an update before it
+    /// calls that one good.
+    pub fn say(&self, state: &str, detail: &str) {
+        let at = crate::access::unix_seconds();
+        let status = json!({ "state": state, "detail": detail, "version": env!("CARGO_PKG_VERSION"), "at": at });
+        if let Err(why) = self.write(STATUS, &status) {
+            tracing::warn!("{why}");
+        }
     }
 
     fn write(&self, name: &str, value: &impl Serialize) -> Result<(), String> {

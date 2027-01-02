@@ -326,6 +326,11 @@ Each release's section becomes its release notes (see
   to `hawk-setup.exe` and the setup window offers to use it, naming the relay
   first; in a script, `--setup-file FILE`. Your browser makes the file, so
   the relay still never sees the code.
+- **Linux machines install and update like Windows ones.** `sudo ./hawk-setup install agent` gets the agent
+  from the releases, checks it and sets it up, in place of `hawk-agent install`. It then looks for new
+  versions once a day, and installs one when you press **Update**, or by itself with `--updates auto`. If a
+  new one doesn't come up, the one before is put back. Run it once, without options, on the machines
+  you have: they stay enrolled.
 - **The sound of Linux machines.** You hear what one plays along with its screen, as on Windows, and can
   choose the output it's taken from. It's on unless `enabled = false` under `[[audio]]`, and needs
   PipeWire or PulseAudio there.

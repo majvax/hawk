@@ -41,6 +41,9 @@ enum Command {
         #[arg(long)]
         keep_data: bool,
     },
+    /// Has the service run this version, as it's set up already
+    #[command(hide = true)]
+    Place,
     /// Adds this computer to your account, without the service
     Enroll(Setup),
     /// Connects to the relay and stays connected: what the service does
@@ -121,6 +124,19 @@ struct Setup {
     /// and once stricter only set back here; left as it is otherwise
     #[arg(long)]
     new_access: Option<NewAccess>,
+    /// New versions of Hawk: installed as they come, once somebody says so, or never looked
+    /// for. "notify" on a new machine; left as it is otherwise
+    #[arg(long)]
+    updates: Option<Updates>,
+    /// The releases it gets, if not those this one is from
+    #[arg(long)]
+    channel: Option<Channel>,
+    /// Where they're announced
+    #[arg(long, hide = true)]
+    feed_url: Option<String>,
+    /// The key they're signed with
+    #[arg(long, hide = true)]
+    public_key: Option<String>,
 }
 
 /// The names a machine's `--profile` takes, each with what it is.
@@ -154,6 +170,19 @@ enum NewAccess {
     Auto,
     Wait,
     Accept,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Updates {
+    Auto,
+    Notify,
+    Off,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Channel {
+    Stable,
+    Beta,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -192,6 +221,17 @@ impl Setup {
                 NewAccess::Wait => "wait",
                 NewAccess::Accept => "accept",
             })),
+            ("update.policy", self.updates.map(|updates| match updates {
+                Updates::Auto => "auto",
+                Updates::Notify => "notify",
+                Updates::Off => "off",
+            })),
+            ("update.channel", self.channel.map(|channel| match channel {
+                Channel::Stable => "stable",
+                Channel::Beta => "beta",
+            })),
+            ("update.manifest_url", self.feed_url.as_deref()),
+            ("update.public_key", self.public_key.as_deref()),
         ];
         all.into_iter().filter_map(|(key, value)| Some((key.to_owned(), value?.to_owned()))).collect()
     }
@@ -409,10 +449,14 @@ fn start(cli: Cli) -> Result<(), String> {
             let paths = Paths::usual()?;
             service::meanwhile(|| {
                 set_up(&paths, &setup)?;
-                service::install()
+                service::place()
             })?;
             println!("It's running, and starts with this computer. Its log: journalctl -u hawk-agent");
             Ok(())
+        }
+        Command::Place => {
+            service::check()?;
+            service::place()
         }
         Command::Uninstall { keep_data } => {
             service::check()?;

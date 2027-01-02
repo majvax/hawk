@@ -34,10 +34,9 @@ applies, and who decided it:
 
 ```sh
 hawk-setup status
-sudo hawk-agent status
 ```
 
-The first is for Windows, as an administrator; the second for Linux. Both say, for example,
+On Windows that's as an administrator, and on Linux with `sudo`. It says, for example,
 `Terminals and scripts: On (set by Paris)`.
 
 On Windows, `hawk-setup`'s window shows it too, under **Change relay, features or enroll again**:
@@ -57,12 +56,10 @@ starts:
 sudo systemctl restart hawk-agent
 ```
 
-It has the tables for what it can do so far: `[[clipboard]]`, `[[stream]]`,
-`[[displays]]`, `[[files]]`, `[[shell]]`, `[[scripts]]`, `[[metrics]]`, `[[relay]]`,
-`[[remote]]` and `[[locked]]`. What differs:
+It has the same tables. What differs:
 
-- **A table or a setting it doesn't have is a mistake**, `[[audio]]`
-  included. An unknown table also locks every setting.
+- **A table or a setting it doesn't have is a mistake.** An unknown table also locks
+  every setting.
 - **`files.drop_dir`** starts with `/`, or with `~/` for the user's home. Empty, it's
   `Hawk` in their downloads.
 - **`shell.command`** is empty for your login shell. Anything else is a command

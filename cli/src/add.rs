@@ -344,8 +344,8 @@ pub async fn add(link: &mut Link, place: Option<Place>, profile: &Profile, setup
     }
     eprintln!("On a PC, as an administrator, in the folder with hawk-setup.exe:\n");
     crate::print(&format!("{}\n", command("hawk-setup install agent", &link.relay, &new, profile)));
-    eprintln!("\nOn Linux, in the folder with hawk-agent:\n");
-    crate::print(&format!("{}\n", command("sudo ./hawk-agent install", &link.relay, &new, profile)));
+    eprintln!("\nOn Linux, in the folder with hawk-setup:\n");
+    crate::print(&format!("{}\n", command("sudo ./hawk-setup install agent", &link.relay, &new, profile)));
     if let Ok(joining) = api.joining().await {
         eprintln!("\n{}", operators(joining.operators));
     }
