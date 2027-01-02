@@ -22,6 +22,8 @@ use crate::change::{Change, Panel};
 use crate::machines::{ago, clean};
 use crate::ui::{BOLD, DIM, KEY, WARN, draw_titled, hints, step, steps};
 
+pub mod commands;
+
 mod op {
     pub const ALERTS: u8 = 5;
     pub const SET_ALERTS: u8 = 6;
@@ -348,6 +350,12 @@ fn on_off(on: bool) -> String {
     if on { "On" } else { "Off" }.into()
 }
 
+/// "90% for 60 s".
+fn value(rule: &Rule, field: &Field) -> String {
+    let lasts = if field.timed { format!(" for {} s", rule.seconds) } else { String::new() };
+    format!("{}{}{lasts}", rule.limit, field.unit)
+}
+
 fn minutes(seconds: u32) -> String {
     format!("{} min", (seconds + 30) / 60)
 }
@@ -539,13 +547,7 @@ impl Alerts {
         }
         if let (Some(rules), Some(had)) = (&self.draft.rules, &self.had.rules) {
             for (at, ((field, rule), old)) in FIELDS.iter().zip(rules.all()).zip(had.all()).enumerate() {
-                let mut value = on_off(false);
-                if rule.enabled {
-                    value = format!("{}{}", rule.limit, field.unit);
-                    if field.timed {
-                        value += &format!(" for {} s", rule.seconds);
-                    }
-                }
+                let value = if rule.enabled { value(rule, field) } else { on_off(false) };
                 rows.push((Some(On::Rule(at)), [format!("  {}", field.label), value, self.told(rule.enabled, &rule.tell), mark(rule != old)]));
             }
             rows.push((Some(On::Over), ["  Back to normal, too".into(), on_off(rules.over), String::new(), mark(rules.over != had.over)]));

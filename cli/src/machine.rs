@@ -15,6 +15,7 @@ use hawk_client::view::{ProcessEnded, Update, View};
 use serde_json::{Value, json};
 
 use crate::activity;
+use crate::alerts::Alerts;
 use crate::change::{Change, can, warning};
 use crate::config::{Config, Draft, Line, Setting};
 use crate::fleet::{agreed, recommended};
@@ -28,7 +29,7 @@ use crate::run::confirm;
 use crate::times;
 
 /// How long a machine gets to answer.
-const PATIENCE: Duration = Duration::from_secs(10);
+pub const PATIENCE: Duration = Duration::from_secs(10);
 /// How long an update may take, which it downloads first.
 const UPDATING: Duration = Duration::from_secs(600);
 /// What a process takes is counted from one list to the next.
@@ -37,10 +38,10 @@ const BETWEEN: Duration = Duration::from_secs(1);
 #[derive(Args)]
 pub struct Look {
     /// The machine's name, or the start of it
-    machine: String,
+    pub machine: String,
     /// For programs to read
     #[arg(long)]
-    json: bool,
+    pub json: bool,
 }
 
 #[derive(Args)]
@@ -110,7 +111,7 @@ pub struct End {
 }
 
 /// The one they mean, in a fleet.
-async fn named(link: &mut Link, name: &str) -> Result<Machine, String> {
+pub async fn named(link: &mut Link, name: &str) -> Result<Machine, String> {
     link.ready().await?;
     let machine = find(&link.machines, name)?;
     if machine.fleet.is_none() {
@@ -120,7 +121,7 @@ async fn named(link: &mut Link, name: &str) -> Result<Machine, String> {
 }
 
 /// Why it can't be asked now, if so.
-fn closed(machine: &Machine, may: &[&str]) -> Option<String> {
+pub fn closed(machine: &Machine, may: &[&str]) -> Option<String> {
     let name = clean(&machine.name);
     if !may.iter().any(|one| machine.permissions.has(one) || machine.permissions.has_as_any(one)) {
         Some(format!("you may not do that on {name}"))
@@ -134,7 +135,7 @@ fn closed(machine: &Machine, may: &[&str]) -> Option<String> {
 }
 
 /// A machine that's asked something. Nobody there is told that someone watches.
-struct Open<'a> {
+pub struct Open<'a> {
     link: &'a mut Link,
     machine: Machine,
     name: String,
@@ -144,18 +145,20 @@ struct Open<'a> {
     elevated: Option<bool>,
     ended: Option<ProcessEnded>,
     heard: bool,
+    pub alerts: Alerts,
 }
 
 impl<'a> Open<'a> {
-    async fn start(link: &'a mut Link, name: &str, may: &[&str]) -> Result<Self, String> {
+    pub async fn start(link: &'a mut Link, name: &str, may: &[&str]) -> Result<Self, String> {
         let machine = named(link, name).await?;
         if let Some(why) = closed(&machine, may) {
             return Err(why);
         }
         link.client.open(&machine.id, Wants::Numbers);
         let name = clean(&machine.name);
-        let health = Health::default();
-        let mut open = Self { link, machine, name, may: None, health, config: None, elevated: None, ended: None, heard: false };
+        let (health, mut alerts) = (Health::default(), Alerts::default());
+        alerts.of(&machine);
+        let mut open = Self { link, machine, name, may: None, health, config: None, elevated: None, ended: None, heard: false, alerts };
         open.until(PATIENCE, |now| now.may.is_some()).await?;
         // It goes by its fleet's list, whatever the relay thinks.
         let has = open.may.as_ref().is_some_and(|has| may.iter().any(|one| has.has(one) || has.has_as_any(one)));
@@ -163,7 +166,7 @@ impl<'a> Open<'a> {
     }
 
     /// Until this is so.
-    async fn until(&mut self, patience: Duration, so: impl Fn(&Self) -> bool) -> Result<(), String> {
+    pub async fn until(&mut self, patience: Duration, so: impl Fn(&Self) -> bool) -> Result<(), String> {
         let end = tokio::time::Instant::now() + patience;
         while !so(self) {
             match tokio::time::timeout_at(end, self.link.next()).await {
@@ -189,10 +192,15 @@ impl<'a> Open<'a> {
                 if answer.analytics {
                     self.health = Health::start(permissions.clone());
                 }
+                self.alerts.start(answer.analytics);
                 self.may = Some(permissions);
             }
             Update::Elevated(elevated) => self.elevated = Some(elevated),
-            Update::Message(Reply::Metrics, message) => self.health.hear(&message),
+            Update::Message(Reply::Metrics, message) => {
+                if !self.alerts.hear(&message) {
+                    self.health.hear(&message);
+                }
+            }
             Update::Message(Reply::Config, message) => self.config = Config::read(&message.header).or(self.config.take()),
             Update::ProcessEnded(ended) => self.ended = Some(ended),
             Update::Pong(_) => self.heard = true,
@@ -203,7 +211,7 @@ impl<'a> Open<'a> {
         Ok(())
     }
 
-    async fn act(&self, act: impl FnOnce(&mut View) -> Result<Command, hawk_client::session::SessionError> + Send + 'static) -> Result<(), String> {
+    pub async fn act(&self, act: impl FnOnce(&mut View) -> Result<Command, hawk_client::session::SessionError> + Send + 'static) -> Result<(), String> {
         self.link.client.act(act).await.map_err(|_| format!("the connection to {} was lost", self.name))
     }
 

@@ -130,6 +130,8 @@ two-factor, adding and removing ask for a fresh code. A phone adds itself, in Ha
 
 On a machine shared with you, you see what its owner is told about if you may, and not by which ways.
 
+The same as commands: [`hawk alerts` and `hawk ways`](#alerts-as-commands).
+
 ## Add a machine
 
 ```
@@ -506,6 +508,44 @@ What's on [a machine's page](#a-machines-page), as commands:
 
 You see and change what you may on that machine, as everywhere. Changes that could cost somebody
 something ask first, and say what to heed.
+
+### Alerts as commands
+
+```
+hawk way add ntfy --name Phone
+hawk alert web-1 disk --under 10 --tell Phone
+hawk alerts web-1
+```
+
+```
+ALERT           WHEN               TELLS
+offline         for 10 min         Phone
+cpu             over 90% for 60 s  Phone
+memory          off
+disk            under 10%          Phone
+temperature     off
+back-to-normal  on
+
+14:48  CPU over 90% (now 97%)
+```
+
+**`hawk alert MACHINE WHAT`** changes one of them, and the rest stays. It doesn't ask first:
+
+| | |
+|---|---|
+| `cpu`, `memory`, `temperature` | `--over 90`, and `--for 5m`: for how long before you're told |
+| `disk` | `--under 10`: the percentage of a drive that's free |
+| `offline` | `--for 10m`, and `--back off` if you don't want to hear that it's back. The machine may be off |
+| `back-to-normal` | `--on` or `--off`, for all the others |
+| `without-details` | The ways that only hear that the machine needs attention |
+
+`--tell` and `--dont-tell` choose the ways, several if you repeat them. `--off` turns an alert off and
+keeps its limit; `--on`, a limit, a time or a `--tell` turns it on.
+
+**`hawk ways`** lists your account's ways to be told. `hawk way add` takes `email`, `ntfy`, `sms`,
+`discord`, `slack` or `webhook`, and asks for the address, or reads it from its input in a script.
+Anyone who has that address can often use it, so leave it out of the command, which your shell
+remembers. `hawk way test Phone` tries one, and `hawk way remove Phone` removes it for all machines.
 
 ## Files
 
